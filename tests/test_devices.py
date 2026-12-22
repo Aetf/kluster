@@ -22,6 +22,7 @@ from credentials_command_tree import named_leaves
 from fake_pulumi import RecordedPulumi, Unanswering
 
 from kluster import conventions
+from kluster.lib import stack_environment
 from kluster.scripts.credentials import devices, escrow, pulumi_config
 from kluster.scripts.credentials.kdbx import KdbxError
 
@@ -37,11 +38,11 @@ def refuses(prompt: str) -> str:
 
 
 #: What a machine that holds every passphrase can tell a `pulumi` run. The
-#: operator stacks, `github` among them, are encrypted under the operator
-#: passphrase and `physical` under its own rather than the stack passphrase
-#: (`pulumi_config.APART`, `pulumi_config.PHYSICAL`), so a helper that left
-#: either out would have every case about those stacks failing on the
-#: passphrase instead of on its subject.
+#: operator stacks (`conventions.OPERATOR_STACKS`), `github` among them, are
+#: encrypted under the operator passphrase, and `physical`
+#: (`pulumi_config.PHYSICAL`) under its own, rather than the stack
+#: passphrase, so a helper that left either out would have every case about
+#: those stacks failing on the passphrase instead of on its subject.
 FULLY_EQUIPPED = pulumi_config.BackendEnvironment(
     passphrase=lambda: 'the-stack-passphrase',
     operator=lambda: 'the-operator-passphrase',
@@ -482,10 +483,10 @@ def test_a_stack_encrypted_apart_refuses_on_a_machine_that_holds_no_passphrase_f
         run=runner,
     )
 
-    # The row is read off the census that decides it rather than typed here: a
-    # rename moves both, where a literal would go on matching a message that
-    # had stopped naming a command that exists (`docs/style/testing.md`).
-    fills = pulumi_config.APART[GITHUB_ADMIN.stack]
+    # The row is read off its declaration rather than typed here: a rename
+    # moves both, where a literal would go on matching a message that had
+    # stopped naming a command that exists (`docs/style/testing.md`).
+    fills = stack_environment.OPERATOR_PASSPHRASE_ROW
     with pytest.raises(pulumi_config.MachineRefused) as refusal:
         _ = devices.borrow(GITHUB_ADMIN, stack=bare)
 
@@ -527,6 +528,6 @@ def test_a_stack_on_the_stack_passphrase_is_handed_that_one() -> None:
         name=GITHUB_ADMIN.stack, directory=pulumi_config.project_dir(), environment=FULLY_EQUIPPED
     )
 
-    assert devices.DNS_STACK not in pulumi_config.APART
+    assert devices.DNS_STACK not in conventions.OPERATOR_STACKS
     assert equipped.env[pulumi_config.PASSPHRASE_ENV] == 'the-stack-passphrase'
     assert apart.env[pulumi_config.PASSPHRASE_ENV] == 'the-operator-passphrase'
