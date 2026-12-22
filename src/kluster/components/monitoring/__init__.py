@@ -10,11 +10,11 @@ constraint, the home site for a fact about nodes the scheduler cannot see
 (`kluster.lib.k8s.Constraints`): alertmanager posts to Home Assistant at Home
 Assistant's own address, which no cloud node has a route to (rfc-008 §4.1,
 operations.md §4; `ALERTMANAGER_CONSTRAINTS`). Every other pod is free
-(`UNCONSTRAINED`) but the stores, which their claims keep to their nodes
-(`stores`, `logs`), and the node exporter and the log agents, which run on
-every node they serve, at the class per-node agents run at
-(`conventions.NODE_AGENT_PRIORITY_CLASS`), so no free pod placed on their
-node first can leave them pending. vmagent is free
+(`UNCONSTRAINED`) but the stores and the metrics stores' backup jobs, which
+the stores' claims keep to their nodes (`stores`, `logs`), and the node
+exporter and the log agents, which run on every node they serve, at the class
+per-node agents run at (`conventions.NODE_AGENT_PRIORITY_CLASS`), so no free
+pod placed on their node first can leave them pending. vmagent is free
 because every target it scrapes answers it from any node, a control plane's
 own etcd listener included (`components.talos.CONTROL_PLANE_OPENINGS`).
 
@@ -31,10 +31,10 @@ every other. vmagent writes the history's class to it through a second
 remote write, and vmalert writes its recording rules through vmagent, so they
 reach both stores the same way. Grafana reads the history as a datasource of
 its own. Each store's volume is of `local`, which binds on the node the
-store is first placed on and keeps the store there, at the held priority, and
-each store's pod runs in the blockio class `conventions.ETCD_DISK_WRITER`,
-which caps what it writes to the disk etcd shares where that node is a
-control plane (cluster/nodes.md §1.2). **Each metrics store is
+first pod that mounts it is placed on and keeps the store there, at the held
+priority, and each store's pod runs in the blockio class
+`conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
+shares where that node is a control plane (cluster/nodes.md §1.2). **Each metrics store is
 backed up hourly to the backup bucket and restores itself before it starts**
 (`stores`), under the monitoring namespace's writer key on the bucket
 (`conventions.sealed.writer_key`), which `k8s-base` holds sealed. Each
@@ -265,13 +265,11 @@ from kluster.conventions.routes import ROUTE_LABEL, Exposure
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     Ciphertext,
-    Keeper,
     LooserLevel,
     PodSecurity,
     at_home,
     helm_chart,
     immutable_config_map,
-    kept,
     namespace,
     sealed_value,
     writer_annotations,
@@ -537,18 +535,13 @@ ALERTMANAGER_CONSTRAINTS = at_home(
 )
 
 
-#: A store's constraints: no site, and its claim's hold, since a claim of
-#: `local` keeps its store to the node it is bound on, so the store runs at
-#: the held priority.
-_STORE_CONSTRAINTS = kept(Keeper.VOLUME, 'its claim is bound on the node it is first placed on')
-
-
 def _store_pod() -> dict[str, object]:
     """What a store's pod carries: its claim's hold, the blockio class of a claim of `local`, and its claim's group.
 
-    The claim binds on the node its store is first placed on, which may be a
-    control plane, where the blockio class caps what the store writes to the
-    disk etcd shares (cluster/nodes.md §1.2). The claim keeps the store to
+    The claim binds on the node the first pod that mounts it is placed on
+    (`stores.CONSTRAINTS`), which may be a control plane, where the blockio
+    class caps what the store writes to the disk etcd shares
+    (cluster/nodes.md §1.2). The claim keeps the store to
     that node, which the scheduler reads from the volume, so the store states
     no affinity and runs at the held priority. The operator puts
     `podMetadata`'s annotations on the store's pod template.
@@ -564,7 +557,7 @@ def _store_pod() -> dict[str, object]:
     operator v0.74.0).
     """
     return {
-        **_STORE_CONSTRAINTS.pod_fields_json(),
+        **stores.CONSTRAINTS.pod_fields_json(),
         'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL))},
         'securityContext': {'fsGroup': stores.BUCKET_USER, 'fsGroupChangePolicy': 'OnRootMismatch'},
     }

@@ -161,10 +161,10 @@ classes its objects fall into (§1.2):
     cloud node reaches ([rfc-008](../rfc/rfc-008-workload-migration.md)
     §4.1). Each store, the two of metrics and the one of logs, is kept
     by its claim to the node the claim binds on, and runs at the held
-    priority (item 11), and a metrics store's backup job runs where the
-    claim it mounts is. The node exporter and the log agents run on
-    every node, at `system-node-critical`, so no free pod placed first
-    leaves them pending. Every other pod is free, vmagent among them,
+    priority (item 11), and a metrics store's backup job, which mounts
+    that claim, runs there at the same priority. The node exporter and
+    the log agents run on every node, at `system-node-critical`, so no
+    free pod placed first leaves them pending. Every other pod is free, vmagent among them,
     since a control plane opens etcd's metrics listener to the pod
     ranges (below). **Its memory is planned at 0.7 GiB** (nodes.md
     §4.4), at the home site, which rfc-008 §6.1 reserves as a request.

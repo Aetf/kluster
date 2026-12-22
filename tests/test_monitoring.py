@@ -1160,7 +1160,7 @@ def test_every_container_the_stack_runs_requests_and_is_limited_in_cpu_and_memor
 
 
 def test_every_container_of_every_job_requests_and_is_limited_in_cpu_and_memory(applied: Run) -> None:
-    """A job's pod is a free pod too, which the scheduler may place on a cloud node (workloads.md §1)."""
+    """The scheduler may place a job's pod on a cloud node too (workloads.md §1)."""
     jobs = [it for it in applied.monitor.of_type(CRONJOB) if it.name.startswith(f'{STACK}-')]
 
     assert jobs
@@ -2632,6 +2632,23 @@ def test_each_store_is_backed_up_hourly_from_its_own_claim_read_only(applied: Ru
         assert pod['securityContext']['fsGroup'] == group, claim
         assert job['spec']['concurrencyPolicy'] == 'Forbid'
     assert len(minutes) == len(jobs), 'two backups at one minute'
+
+
+def test_every_job_that_mounts_a_claim_runs_at_the_held_priority(applied: Run) -> None:
+    """The claim keeps the job's pod to the node it is bound on, so free pods that filled the node first would leave it pending."""
+    pods = {
+        job.inputs['metadata']['name']: job.inputs['spec']['jobTemplate']['spec']['template']['spec']
+        for job in applied.monitor.of_type(CRONJOB)
+        if job.inputs['metadata']['namespace'] == conventions.MONITORING_NAMESPACE
+    }
+    mounting = {
+        name: pod for name, pod in pods.items() if any('persistentVolumeClaim' in it for it in pod.get('volumes', []))
+    }
+
+    assert mounting
+    for name, pod in mounting.items():
+        assert pod.get('priorityClassName') == conventions.HELD_PRIORITY_CLASS, name
+        assert 'affinity' not in pod, name
 
 
 def _pod_containers(job: Mapping[str, Any]) -> list[dict[str, Any]]:
