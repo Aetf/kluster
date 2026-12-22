@@ -171,34 +171,47 @@ what `curl` fetched, and what fails prints its error in place of the
 count line. Such a run is taken again, and an answer of no rows is one
 that ends on `0 rows`.
 
-**The expected answer** for a zone in `ZONE_ISSUERS` is that every row's
-issuer is a member of that zone's set, and every name is a name the
-declaration carries, in the shape its asker mints: the pair — apex and
-`*.<zone>` in one certificate — from any permitted issuer, since the
-edge mints one for every zone it hosts and the cluster for every zone in
-its scope (§4) and the log does not say which asked; the wildcard
-*alone* for each zone the gateway's ACME scope names
-(`derived.GATEWAY_ACME_ZONES` — today the primary, whose
-`*.<ZONE_PRIMARY>` covers the console and resolver vhosts, and
+**The expected answer**, for every zone the read covers, is that every
+row's issuer is a member of the zone's set, where `ZONE_ISSUERS` gives
+the zone one, and every name is a name the declaration carries, in the
+shape its asker mints: the pair — apex and `*.<zone>` in one certificate
+— from any permitted issuer, since the edge mints one for every zone it
+hosts and the cluster for every zone in its scope (§4) and the log does
+not say which asked; the wildcard *alone* for each zone the gateway's
+ACME scope names (`derived.GATEWAY_ACME_ZONES` — today the primary,
+whose `*.<ZONE_PRIMARY>` covers the console and resolver vhosts, and
 `ZONE_SHORT` for `*.<ZONE_LEGACY>` while the legacy census has a row,
 which is the zone the scope sheds at the end of Wave D), since the
 gateway asks for the wildcard and never the apex (§4,
 `gateway/container.py`); and a single name a record block
-(`dns/base.py`, `dns/legacy.py`) or a route row (`conventions/routes.py`)
-declares, which is what the legacy VPS obtains for a name it serves off
-the proxy; and, for a raw port of the route census that serves its own
-TLS, the names it is dialed at, together in one certificate from the
-cluster's issuer (§4 item 2). A lone `*.<zone>` from a permitted issuer
-for a zone outside that scope is as much a finding as a name nothing
-declares — only a token scoped like the gateway's produces that shape. The log shows
-issuance, not use: a permitted
-issuer's certificate for a declared name is expected even when nothing
-serves it, and the read draws no conclusion from one. The issuer column
-is a distinguished name and the set holds CAA identities, so the
-comparison is to the domain the authority publishes as its CAA identity,
-and membership is by the domain before any parameter
-(`pki.goog; cansignhttpexchanges=yes` is `pki.goog`). The set's members,
-as crt.sh prints them:
+(`dns/base.py`, `dns/legacy.py`) or a route row
+(`conventions/routes.py`) declares, which is what the legacy VPS obtains
+for a name it serves off the proxy; and, for a raw port of the route
+census that serves its own TLS, the names it is dialed at, together in
+one certificate from the cluster's issuer (§4 item 2). A lone `*.<zone>`
+from a permitted issuer for a zone outside that scope is as much a
+finding as a name nothing declares — only a token scoped like the
+gateway's produces that shape.
+
+**Until the legacy cluster stops, the primary has one more expected
+shape**: `<zone>`, `*.<zone>`, `*.hosts.<zone>` and `*.stats.<zone>`
+together in one certificate from `letsencrypt.org`. The legacy cluster
+asks for it and renews it, and its names are declared in kluster-code,
+in the `certificates` list of `src/index.ts`, rather than here. The
+shape retires when that cluster stops (item 2 of
+[cluster/migration.md](../cluster/migration.md) §4): one issued after
+the stop is a finding, and the first read whose window starts after the
+stop deletes this paragraph. The certificate that cluster asks for over
+the apex of jiahui.id alone, from the same list, needs no shape of its
+own: it is a single name a record block declares.
+
+The log shows issuance, not use: a permitted issuer's certificate for a
+declared name is expected even when nothing serves it, and the read
+draws no conclusion from one. The issuer column is a distinguished name
+and the set holds CAA identities, so the comparison is to the domain the
+authority publishes as its CAA identity, and membership is by the domain
+before any parameter (`pki.goog; cansignhttpexchanges=yes` is
+`pki.goog`). The set's members, as crt.sh prints them:
 
 -   `O=Let's Encrypt` is `letsencrypt.org`.
 -   `O=Google Trust Services` and `O=Google Trust Services LLC` are
@@ -215,18 +228,21 @@ An intermediate named for its customer maps to its operator's identity,
 not the customer's. An issuer not listed here is resolved from its
 Certification Practice Statement, or from the Cloudflare
 certificate-authorities page `base.py` cites where it is one of the
-edge's. A zone absent from `ZONE_ISSUERS` has no set to compare against;
-its rows say who issues for it, which is what a pin would have to name
-(§1.1).
+edge's. A zone absent from `ZONE_ISSUERS` has no set to compare against,
+so every issuer counts as permitted there, and its rows are judged by
+their shapes alone: in jiahui.id the edge's pairs are expected, and a
+name nothing declares is a finding. Its rows also say who issues for it,
+which is what a pin would have to name (§1.1).
 
-**A finding** is a row whose issuer is outside the zone's set, or whose
-name the declaration does not carry. Findings are filed as issues in
-the ops repository (dispatch.md §4), one per distinct issuer-and-names
-pair rather than per row, since a renewal repeats the row every cycle:
-the issue names the issuer and the names and lists its rows' crt.sh ids
-and not-before dates. It is never resolved by widening the set to fit:
-whether the set is behind who legitimately issues, or the certificate
-is one nobody here asked for, is the issue's question.
+**A finding** is a row whose issuer is outside the zone's set, or which
+matches no shape the expected answer lists for the zone, by its names
+and, where the shape names an issuer, by its issuer. Findings are filed
+as issues in the ops repository (dispatch.md §4), one per distinct
+issuer-and-names pair rather than per row, since a renewal repeats the
+row every cycle: the issue names the issuer and the names and lists its
+rows' crt.sh ids and not-before dates. It is never resolved by widening
+the set to fit: whether the set is behind who legitimately issues, or
+the certificate is one nobody here asked for, is the issue's question.
 
 ### 1.3 A zone's DS, and taking it away
 
