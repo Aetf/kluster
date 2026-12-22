@@ -232,16 +232,28 @@ DEVICE_PORT = 9443
 #: read-only root with no network. It starts the case's device, an echo
 #: server at `$DEVICE` (on `$PEM` where that serves TLS), then the relay with
 #: the pod's own two addresses, `"$@"`, and waits for each listener's log
-#: line rather than for any time to pass. A first client connects through the
-#: relay and is held open, a second connects and is answered while the first
-#: is held, and the first is answered again after it. Each client writes its
-#: line and reads the answer before its input ends, so no answer races the
-#: wait `socat` makes after a side closes.
+#: line rather than for any time to pass. What a listener logs is on the
+#: container's stderr, and one that ends without that line ends the script.
+#: Each logs to a FIFO of its own, so the end of file `up` reads is that
+#: listener's and no earlier one's. A first client connects through the relay
+#: and is held open, a second connects and is answered while the first is
+#: held, and the first is answered again after it. Each client writes its line
+#: and reads the answer before its input ends, so no answer races the wait
+#: `socat` makes after a side closes.
 SCRIPT = r"""
 set -u
-mkfifo /tmp/ready /tmp/held-in /tmp/held-out /tmp/second-in /tmp/second-out
+mkfifo /tmp/held-in /tmp/held-out /tmp/second-in /tmp/second-out
 printf %s "$PEM" >/tmp/device.pem
-up() { "$@" 2>&1 | { grep -q -m1 'listening on'; echo up >/tmp/ready; cat >/dev/null; } & read -r _ </tmp/ready; }
+up() {
+    rm -f /tmp/log; mkfifo /tmp/log
+    "$@" 2>/tmp/log &
+    exec 7</tmp/log
+    while read -r line <&7; do
+        echo "$line" >&2
+        case $line in *'listening on'*) cat <&7 >&2 & exec 7<&-; return ;; esac
+    done
+    exit 1
+}
 up socat -d -d "$DEVICE" EXEC:cat
 up socat -d -d "$@"
 socat - "TCP4:127.0.0.1:$RELAY_PORT" </tmp/held-in >/tmp/held-out &
