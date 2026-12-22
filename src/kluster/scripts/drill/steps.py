@@ -505,28 +505,6 @@ def _serves_committed(ctx: Context) -> Verdict:
     return FAIL
 
 
-def _restores_itself(ctx: Context) -> Verdict:
-    """Whether every backed claim is of `local`, read off its source: a claim of `local-path` comes back empty."""
-    listed = ctx.kubectl('get', 'replicationsource', '-A', '-l', conventions.RETENTION_LABEL, '-o', 'json')
-    sources = _items(ctx, listed, "the backed claims' sources")
-    if not sources:
-        ctx.note('the listing holds no source of a backed claim')
-        return NO_READING
-    direct = [
-        f'{source["metadata"]["namespace"]}/{_name(source)}'
-        for source in sources
-        if source['spec']['restic']['copyMethod'] == 'Direct'
-    ]
-    if direct:
-        ctx.note(
-            'a rebuild runs once every backed claim is of `local`, which restores itself as it is made. Still of '
-            f'`local-path`: {", ".join(direct)}'
-        )
-        return FAIL
-    ctx.note(f'every backed claim is of `local`: {len(sources)} source(s) read')
-    return PASS
-
-
 def _preview(ctx: Context, stack: str) -> bool:
     """A refreshed preview that plans no change: `physical` with its program run, as every preview of it is."""
     program = ['--run-program'] if stack == PHYSICAL else []
@@ -2231,7 +2209,6 @@ STEPS: tuple[Step, ...] = (
             Part('converged', _converged),
             Part('baselines', _take_baselines),
             Part('sealing', _serves_committed),
-            Part('claims', _restores_itself),
             Part('declared', _declared),
             Part('gateway-health', _gateway_at_the_opening),
             Part('go', _go),

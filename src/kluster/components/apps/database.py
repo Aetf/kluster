@@ -594,7 +594,7 @@ def database(
     start = _start(resource_name, name, origin, dbname=dbname, namespace=namespace, opts=opts)
     # The instance's claim keeps it to the node it is bound on; the drill's
     # recovered instance has a fresh claim each run, which keeps it nowhere.
-    held = instance.constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL, backed=False)
+    held = instance.constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL)
     rendered = resources.rendered()
     cluster = crds.postgresql.v1.Cluster(
         resource_name,

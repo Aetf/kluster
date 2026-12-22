@@ -55,7 +55,6 @@ from kluster.lib.k8s import (
     HOME_NODE_SELECTOR_JSON,
     KUBECONFIG_KEY,
     UNCONSTRAINED,
-    BackedVolumeBesideNodeVolume,
     Ciphertext,
     Constraints,
     Cpu,
@@ -69,7 +68,6 @@ from kluster.lib.k8s import (
     PortedSecret,
     Resources,
     Start,
-    TwoBackedVolumes,
     at_home,
     client_certificate_expiry,
     kept,
@@ -1676,24 +1674,6 @@ def test_holds_compose_with_a_site_and_each_one_is_kept_once() -> None:
     assert both.pod_fields_json()['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
 
 
-def test_two_backed_volumes_of_one_pod_are_refused_naming_both() -> None:
-    """Another pod may bind each first, so the two could bind on two nodes and the pod run on neither."""
-    with pytest.raises(TwoBackedVolumes) as refused:
-        _ = kept(Keeper.BACKED_VOLUME, 'the first claim') & kept(Keeper.BACKED_VOLUME, 'the second claim')
-
-    assert 'the first claim' in str(refused.value)
-    assert 'the second claim' in str(refused.value)
-
-
-def test_a_backed_volume_beside_a_node_volume_is_refused_naming_both() -> None:
-    """Another pod may bind the backed one first, off the node the node volume is on."""
-    with pytest.raises(BackedVolumeBesideNodeVolume) as refused:
-        _ = kept(Keeper.NODE_VOLUME, 'the cache') & kept(Keeper.BACKED_VOLUME, 'the data')
-
-    assert 'the cache' in str(refused.value)
-    assert 'the data' in str(refused.value)
-
-
 #: A constraint of each kind a binder is held to, each saying what implies it.
 BINDER_KINDS = {
     'device': hold(Keeper.DEVICE, 'the constraint'),
@@ -1703,44 +1683,26 @@ BINDER_KINDS = {
 
 
 @pytest.mark.parametrize('constraint', list(BINDER_KINDS.values()), ids=list(BINDER_KINDS))
-def test_a_backed_volume_whose_binder_is_held_to_a_constraint_is_not_refused_beside_it_or_a_volume(
+def test_a_moving_volume_whose_destination_is_held_to_a_constraint_is_not_refused_beside_it(
     constraint: Constraints,
 ) -> None:
-    """A volume that binds where this pod is placed follows the backed one's node, and the binder binds that only where the constraint admits."""
-    backed = kept(Keeper.BACKED_VOLUME, 'a claim', binder_held_to=constraint.binder_requirements)
-    both = backed & kept(Keeper.VOLUME, 'a claim') & constraint
+    """The destination binds the volume only where the constraint admits, so the pod finds it there."""
+    volume = kept(Keeper.MOVING_VOLUME, 'a claim', binder_held_to=constraint.binder_requirements)
 
-    assert {it.keeper for it in both.kept} >= {Keeper.BACKED_VOLUME, Keeper.VOLUME}
-
-
-#: Each kind of volume another pod may bind in the pod's stead: a backed
-#: volume's restic mover, a moving volume's copy destination.
-WITH_A_BINDER = [it for it in Keeper if it.has_binder]
+    assert {it.keeper for it in (volume & constraint).kept} >= {Keeper.MOVING_VOLUME}
+    assert {it.keeper for it in (constraint & volume).kept} >= {Keeper.MOVING_VOLUME}
 
 
-@pytest.mark.parametrize('keeper', WITH_A_BINDER, ids=str)
-@pytest.mark.parametrize('constraint', list(BINDER_KINDS.values()), ids=list(BINDER_KINDS))
-def test_a_volume_whose_binder_is_held_to_a_constraint_is_not_refused_beside_it(
-    keeper: Keeper, constraint: Constraints
-) -> None:
-    """The binder binds the volume only where the constraint admits, so the pod finds it there."""
-    volume = kept(keeper, 'a claim', binder_held_to=constraint.binder_requirements)
-
-    assert {it.keeper for it in (volume & constraint).kept} >= {keeper}
-    assert {it.keeper for it in (constraint & volume).kept} >= {keeper}
-
-
-@pytest.mark.parametrize('keeper', WITH_A_BINDER, ids=str)
 @pytest.mark.parametrize('constraint', list(BINDER_KINDS.values()), ids=list(BINDER_KINDS))
 @pytest.mark.parametrize(
     'binder_held_to', [(), (NodeRequirement('example.com/other', 'elsewhere'),)], ids=['nothing', 'elsewhere']
 )
 @pytest.mark.parametrize('order', ['volume first', 'constraint first'])
-def test_a_volume_beside_a_constraint_its_binder_was_not_given_is_refused_naming_both(
-    keeper: Keeper, constraint: Constraints, binder_held_to: tuple[NodeRequirement, ...], order: str
+def test_a_moving_volume_beside_a_constraint_its_destination_was_not_given_is_refused_naming_both(
+    constraint: Constraints, binder_held_to: tuple[NodeRequirement, ...], order: str
 ) -> None:
-    """The binder may bind the volume first on a node the constraint refuses, and the pod, which needs both, would run nowhere."""
-    volume = kept(keeper, 'the data', binder_held_to=binder_held_to)
+    """The destination may bind the volume on a node the constraint refuses, and the pod, which needs both, would run nowhere."""
+    volume = kept(Keeper.MOVING_VOLUME, 'the data', binder_held_to=binder_held_to)
 
     with pytest.raises(ValueError) as refused:
         _ = volume & constraint if order == 'volume first' else constraint & volume

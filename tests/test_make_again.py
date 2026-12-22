@@ -798,16 +798,6 @@ def test_a_workload_apps_does_not_declare_keeps_its_database_from_being_made(wor
     assert (held.count(stray), held.count(APP), held.ready(DB)) == (1, COUNTS[APP], False)
 
 
-def test_a_claim_of_local_path_is_named_and_not_made(world: _World) -> None:
-    by_hand = Ref(NOTES, CLAIM, 'old')
-    state = world.state(by_hand, {'spec': {'storageClassName': conventions.SC_LOCAL_PATH}})
-    steps = [*items(world.preview(), 'steps'), {'urn': _urn(by_hand), 'op': 'create', 'newState': state}]
-
-    assert _run(world, preview={'steps': steps}) == 1
-    assert by_hand not in world.objects
-    assert any(str(by_hand) in it for it in world.said)
-
-
 def test_what_the_program_no_longer_declares_is_not_declared(world: _World) -> None:
     """Its refresh reads it as it stands, and the delete planned for it comes after."""
     state = world.state(Ref(NOTES, CLAIM, 'retired'), _program('db')[FILES])

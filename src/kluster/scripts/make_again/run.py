@@ -141,10 +141,6 @@ class Run:
     def _turn(self) -> tuple[str, ...] | None:
         """One reading of the cluster and what it calls for: what is left to wait for, nothing at the end, or None where the turn itself made the reading old."""
         live = self.cluster.read()
-        for claim in self.declared.by_hand:
-            if claim not in self._started and not live.stands(claim):
-                self._started.add(claim)
-                self._leave(f'{claim} is gone, and no run makes it again: it comes back by steps 1 to 6 of {RUNBOOK}')
         work = plan(self.declared, live, self._refused, applied=self._applied)
         if any(it.ref not in self._started for it in work.databases):
             self._start_points(work.databases)

@@ -68,7 +68,6 @@ __all__ = (
     'ApiClients',
     'ApplicationNamespace',
     'Architecture',
-    'BackedVolumeBesideNodeVolume',
     'Basis',
     'Ciphertext',
     'Constraint',
@@ -94,7 +93,6 @@ __all__ = (
     'SealingScope',
     'SecretTemplate',
     'Start',
-    'TwoBackedVolumes',
     'Unprobed',
     'application_namespace',
     'at_home',
@@ -1452,15 +1450,6 @@ class Keeper(StrEnum):
 
     VOLUME = 'volume'
     """A volume that binds on the node the pod is first placed on, and keeps it there."""
-    BACKED_VOLUME = 'backed volume'
-    """A volume its own backup's mover mounts, which binds on the node the pod, or the mover, is first placed on.
-
-    Which of the two is placed first decides the node, so a pod that mounts
-    two such volumes could find them bound on two nodes. The mover, the
-    volume's binder, is held to the nodes its hold names
-    (`Kept.binder_held_to`). A backed volume whose mover mounts a copy of it
-    has no binder but the pod, and is a `VOLUME`.
-    """
     MOVING_VOLUME = 'moving volume'
     """A volume being copied to the nodes a move names, which binds on the node the copy's destination is placed on.
 
@@ -1474,19 +1463,6 @@ class Keeper(StrEnum):
     """A volume that is on one node before any pod is placed, which the volume's own class decides."""
     DEVICE = 'device'
     """A device that a node offers, which the pod requests: the nodes that offer it carry a label (`Kept.offered_on`)."""
-
-    @property
-    def has_binder(self) -> bool:
-        """Whether another pod may bind the volume in the pod's stead: a backed volume's restic mover, a moving volume's destination."""
-        return self in (Keeper.BACKED_VOLUME, Keeper.MOVING_VOLUME)
-
-
-class TwoBackedVolumes(ValueError):
-    """Two backed volumes on one pod: each may be bound by another pod first, so they could bind on two nodes, and the pod run on neither."""
-
-
-class BackedVolumeBesideNodeVolume(ValueError):
-    """A backed volume beside a node volume on one pod: another pod may bind the first off the node the second is on, and the pod run on neither."""
 
 
 class MovingVolumeBesideVolume(ValueError):
@@ -1511,7 +1487,7 @@ class Kept:
     offered_on: NodeRequirement | None = None
     """For a device, and for a device alone, the label of the nodes that offer it."""
     binder_held_to: tuple[NodeRequirement, ...] = ()
-    """For a volume with a binder (`Keeper.has_binder`), and for it alone, the node requirements of the pod that may bind it in the pod's stead."""
+    """For a moving volume, and for it alone, the node requirements of the copy's destination, which binds it in the pod's stead."""
 
     def __post_init__(self) -> None:
         if not self.declaration.strip():
@@ -1520,7 +1496,7 @@ class Kept:
             raise ValueError(
                 f'{self.declaration}: a device, and nothing else, names the label of the nodes that offer it'
             )
-        if self.binder_held_to and not self.keeper.has_binder:
+        if self.binder_held_to and self.keeper is not Keeper.MOVING_VOLUME:
             raise ValueError(f'{self.declaration}: a {self.keeper} has no binder for its hold to name')
 
 
@@ -1556,12 +1532,11 @@ class Constraints:
     that reach the node first can leave it pending, since it can run nowhere
     else.
 
-    **A pod that binds a volume on this pod's behalf** — a backed volume's
-    restic mover, a moving volume's copy destination — requests no device
-    the pod requests, so the scheduler reads nothing of it off the binder.
-    `binder_requirements` is what the binder states instead: the pod's own
-    `requirements`, and the label of the nodes that offer each device the
-    pod requests (`Kept.offered_on`).
+    **The pod that binds a moving volume on this pod's behalf**, the copy's
+    destination, requests no device the pod requests, so the scheduler reads
+    nothing of it off the binder. `binder_requirements` is what the binder
+    states instead: the pod's own `requirements`, and the label of the nodes
+    that offer each device the pod requests (`Kept.offered_on`).
 
     **It renders what a pod carries** (`pod_fields`, typed, and
     `pod_fields_json`, for a spec handed over as JSON): its required node
@@ -1576,22 +1551,17 @@ class Constraints:
 
     **Constraints compose** with `&`: a pod under two takes both, with every
     declaration behind each. Two of one kind that disagree are refused,
-    since no node would admit the pod. So is a backed volume
-    (`Keeper.BACKED_VOLUME`) beside a second backed volume
-    (`TwoBackedVolumes`) or beside a node volume
-    (`BackedVolumeBesideNodeVolume`): another pod may bind the backed one
-    first, off the node the other is or will be bound on, and the pod, which
-    needs both, would run on neither. A moving volume
+    since no node would admit the pod. A moving volume
     (`Keeper.MOVING_VOLUME`) is refused beside any second volume, of any
     kind, a second moving volume included (`MovingVolumeBesideVolume`): its
     destination binds it on the target, while the second stays bound where
     it is, or is bound by a destination of its own, placed apart from the
-    first's. The hold of a volume with a binder (`Keeper.has_binder`)
-    records the requirements the binder was given (`Kept.binder_held_to`),
-    and such a volume beside any constraint whose requirement they leave
-    out, of `binder_requirements` — a site, an architecture, or the nodes
-    that offer a device (`Keeper.DEVICE`) — is refused as a `ValueError`:
-    the binder could bind the volume on a node that constraint refuses. So every constraint is composed into those the
+    first's. Its hold records the requirements the destination was given
+    (`Kept.binder_held_to`), and a moving volume beside any constraint whose
+    requirement they leave out, of `binder_requirements` — a site, an
+    architecture, or the nodes that offer a device (`Keeper.DEVICE`) — is
+    refused as a `ValueError`: the destination could bind the volume on a
+    node that constraint refuses. So every constraint is composed into those the
     binder is derived from, before the volume's hold, and not onto the
     pod's after it. A contradiction across kinds, such as
     the home site and an architecture no home node runs, is not refused,
@@ -1605,11 +1575,9 @@ class Constraints:
     """Each hold of the pod to one node by what it mounts or requests (`kept`)."""
 
     def __post_init__(self) -> None:
-        backed = [it.declaration for it in self.kept if it.keeper is Keeper.BACKED_VOLUME]
-        on_a_node = [it.declaration for it in self.kept if it.keeper is Keeper.NODE_VOLUME]
-        moving = [it.declaration for it in self.kept if it.keeper is Keeper.MOVING_VOLUME]
+        moving = [it for it in self.kept if it.keeper is Keeper.MOVING_VOLUME]
         volumes = [it.declaration for it in self.kept if it.keeper is not Keeper.DEVICE]
-        for volume in (it for it in self.kept if it.keeper.has_binder):
+        for volume in moving:
             off = [it for it in self.binder_requirements if it not in volume.binder_held_to]
             if off:
                 missing = ', '.join(f'{it.key}={it.value}' for it in off)
@@ -1621,16 +1589,6 @@ class Constraints:
             raise MovingVolumeBesideVolume(
                 f'{"; ".join(volumes)}: one pod mounts a moving volume beside a second volume, '
                 "and the move's destination binds the first apart from where the second is bound"
-            )
-        if len(backed) > 1:
-            raise TwoBackedVolumes(
-                f'{"; ".join(backed)}: one pod mounts more than one backed volume, which another pod may bind first, '
-                'so they could bind on different nodes'
-            )
-        if backed and on_a_node:
-            raise BackedVolumeBesideNodeVolume(
-                f'{"; ".join(backed)}; {"; ".join(on_a_node)}: one pod mounts a backed volume beside a node volume, '
-                'and another pod may bind the first off the node the second is on'
             )
 
     def __and__(self, other: Constraints) -> Constraints:
@@ -1776,9 +1734,9 @@ def kept(
     :param offered_on: For a device, the label of the nodes that offer it,
         which a pod that binds a volume in this pod's stead is held to
         (`Constraints.binder_requirements`).
-    :param binder_held_to: For a volume with a binder (`Keeper.has_binder`),
-        the node requirements its binder was given; a constraint whose
-        requirement they leave out is refused beside it.
+    :param binder_held_to: For a moving volume, the node requirements its
+        copy's destination was given; a constraint whose requirement they
+        leave out is refused beside it.
     """
     return Constraints(kept=(Kept(keeper, declaration, offered_on=offered_on, binder_held_to=binder_held_to),))
 
