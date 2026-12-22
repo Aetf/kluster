@@ -1,7 +1,7 @@
 ---
 name: kluster-builder
 description: Implementation agent for kluster parallel construction. One issue, one workspace, one PR, per AGENTS.md and docs/framework/dispatch.md. Always dispatched with an explicit brief; never self-selects work.
-model: opus
+model: claude-opus-5-6
 effort: high
 disallowedTools: Agent
 hooks:
