@@ -220,10 +220,11 @@ async def main() -> None:
         opts=pulumi.ResourceOptions(providers=[cloud, talos]),
     )
     # The worker's own artifact: the fleet's Talos version, a schematic of its
-    # own (x86, and the A380's driver and firmware, which the GPU cutover wants
-    # present from day 0), and a file on this machine rather than an entry in a
-    # cloud catalog. No cloud provider on it, only the chain's: nothing it
-    # declares reaches the account. The disk it becomes is §3's.
+    # own (x86, and the driver and firmware of the A380 its domain holds, part of
+    # the image so that a new disk boots with them: physical/homelab-host.md
+    # §3), and a file on this machine rather than an entry in a cloud catalog.
+    # No cloud provider on it, only the chain's: nothing it declares reaches
+    # the account. The disk it becomes is §3's.
     worker_image = TalosNocloudImage(f'{conventions.CLUSTER_NAME}-worker', talos_version=talos_version, opts=on_talos)
     load_balancer = NodeLoadBalancer(
         conventions.CLUSTER_NAME,

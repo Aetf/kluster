@@ -18,9 +18,6 @@ itself must provide. Sizing and the host inventory live in
 > nodatacow subvolume, the libvirt service user, the NFS exports and the
 > HAOS domain's XML are all live, and so is §4's overlay whitelist,
 > which the change-set carries as a drop-in of `zerotier-one.service`.
-> §3's GPU
-> passthrough is the one item still ahead by design — it is a Wave C
-> step.
 
 ## 1. VM disks: raw sparse files, virtio-blk; the system disk on the root btrfs, the pool disk on `fast`
 
@@ -265,7 +262,7 @@ in place. The rule is general: **a guest whose link-layer-derived
 address a declaration depends on declares its MAC, and a next hop on a
 shared link is the neighbor's link-local, derived from that MAC.**
 
-## 3. GPU: the A380, passed through in two phases
+## 3. GPU: the A380, passed through to the worker
 
 The host has two GPUs, and the worker gets the discrete one:
 
@@ -280,26 +277,25 @@ The host has two GPUs, and the worker gets the discrete one:
     requirement rather than a leftover. With the firmware console on the
     A380, `simpledrm` leaves a dangling
     `/dev/dri/by-path/pci-0000:03:00.0-platform-simple-framebuffer.0-card`
-    link, the legacy cluster's GPU device plugin maps it into containers,
+    link, a GPU device plugin serving that card maps it into containers,
     and containerd fails them with `CreateContainerError`. With the
     console on the iGPU, as it is, `simpledrm` leaves the same kind of
     link under the iGPU's address,
     `pci-0000:00:02.0-platform-simple-framebuffer.0-card`, which points
-    at `card0`: the A380 on a boot where the A380 takes that name, and
-    nothing once the A380 is bound to vfio-pci. The plugin maps every
-    by-path entry under the address of the card it serves, so the legacy
-    plugin serves the iGPU only with its by-path mounts off, in the
-    kluster-code change that moves it there, or with that stale link
-    removed on the host (kluster-ops#670 settles which); without either,
-    a rollback onto the iGPU after the bind fails the same way on any
-    boot where the iGPU is not `card0`. Keeping the iGPU costs nothing:
+    at `card0`, and at nothing on a boot where the iGPU does not take
+    that name, the A380 being on `vfio-pci`. A plugin maps every
+    by-path entry under the address of the card it serves, so one that
+    serves the iGPU runs with its by-path mounts off, or its containers
+    fail the same way on such a boot. Keeping the iGPU costs nothing:
     it idles in RC6 at about zero watts, so disabling it in the
     firmware would save nothing either.
 
-The VM bootstraps with no hostdev — the host's `i915` keeps the A380
-serving the legacy cluster — but its Talos schematic carries the
-A380's extensions from day 0 (harmless without a GPU) so the later
-cutover touches no OS image. There are two of them:
+**The worker's domain takes the card by its address.** The domain
+carries one PCI hostdev at `conventions.HOMELAB_GPU`'s `address`, which
+the domain's stylesheet writes (declarative/physical.md §3), and the
+guest's own `i915` drives it. The Talos schematic carries the two
+extensions that takes, and they are part of the image, so a new disk
+boots with them:
 
 -   `siderolabs/i915` is the driver and its firmware: the `i915` kernel
     module, and the whole `i915/` directory of `linux-firmware`, which
@@ -310,21 +306,69 @@ cutover touches no OS image. There are two of them:
     and `i915` reaches the GSC through the `mei-gsc` and `mei_pxp`
     kernel modules, which this extension carries.
 
-The cutover itself — drain → host binds vfio-pci → domain gains
-the PCI hostdev → reboot → device plugin sees the GPU — is the
-drained window of migration.md Wave C. Ahead of it, at the wave's head,
-a kluster-code change has the legacy cluster's device plugin advertise
-the iGPU in place of the A380, and every legacy GPU consumer (immich's
-transcoding and machine learning, jellyfin) is restarted onto it. They
-serve there until the stop, which follows the window, at the lower
-throughput their batch work outgrew, which is what the A380 is there
-for; the change waits for the head of the wave because until then that
-batch work keeps the A380. With the legacy plugin on the iGPU, and its
-by-path mounts kept clear of the stale link above, the rollback of
-migration.md §0 rule 1 starts each app with a GPU at any point in the
-wave. The new immich and jellyfin take the A380 from their first start. No probe on a scratch VM comes
-first: GPU passthrough is known to work on this host, so the cutover is
-the first time the A380 goes through VFIO for the cluster.
+**The host binds the card, and a start of the domain never does.** The
+hostdev is unmanaged (`managed='no'`). A managed one has libvirt detach
+whatever device sits at the address from its driver when the domain
+starts, and a card added to the host or moved can renumber the bus, which
+can leave a storage controller at that address. Unmanaged, the domain
+starts only while the device at the address is on `vfio-pci`, and
+otherwise libvirt refuses the start and leaves the device alone. The
+host's half is the bind, made at boot by the card's vendor and device,
+which no slot changes (§4). The address is read again, with
+`lspci -Dnn`, after any change of the host's cards.
+
+**What a start of the domain needs of the host** is therefore the card on
+`vfio-pci`, which `lspci -nnk -s 03:00.0` shows as the kernel driver in
+use, and 32 GiB of memory, all of it at once: a domain that holds a PCI
+hostdev has its whole memory locked when it starts (cluster/nodes.md
+§4.1). Two occasions start it anew:
+
+-   **A run that replaces the domain**, a rebuild of the whole cluster
+    (operations.md §3.5) among them, needs no step on a host whose card
+    is bound. Deleting the old domain leaves the card on `vfio-pci`,
+    since libvirt hands only a managed device back to the host, and the
+    new domain takes it from there. The bind is read before the run
+    starts, which in the deploy chain is before `up-physical` is
+    approved (operations.md §3.2), because the run deletes the old domain
+    before it starts the new one, and a card on another driver fails the
+    run with no worker.
+-   **A restart of the host** needs the bind made before libvirt starts
+    its `autostart` domains, which §4's change-set does in the host's
+    early-boot image, ahead of `i915`. Where `i915` has the card
+    instead, the domain stays down, nothing on the host tries it again,
+    and `NodeNotReady` reports the worker (operations.md §3). The host's
+    own stop needs the worker shut down rather than saved: a domain that
+    holds a PCI hostdev cannot be saved, so the host's `libvirt-guests`
+    runs with `ON_SHUTDOWN=shutdown` (`roles/kvm-homelab.bash` in the
+    host's configuration management).
+
+**Where the card is not on `vfio-pci`**, it is bound first, on the host,
+as a member of the `libvirt` group:
+
+    virsh -c qemu:///system nodedev-detach pci_0000_03_00_0
+
+What follows depends on what left the worker down:
+
+-   **After a restart of the host**, the domain is the one `physical`'s
+    state holds, and it is started:
+
+        virsh -c qemu:///system start kluster-worker
+
+-   **After a run that replaced the domain and failed at its start**, the
+    domain on the host is not started by hand. `physical`'s state does
+    not hold it, so it would serve while every later run failed. It is
+    removed and the run continued, as operations.md §3.2 gives it under
+    "A run that deleted the old domain and left no worker".
+
+A bind made by hand lasts until the host's next boot, so the change-set
+is what is repaired after it. `nodedev-reattach` with the same name hands
+the card back to the host's `i915`, and only with the worker's domain
+gone or declared without the hostdev.
+
+**The legacy cluster has the iGPU.** Its device plugin offers the UHD
+770, with its by-path mounts off, so the stale link above reaches no
+container. What runs there, and until when, is migration.md §2's, under
+Wave C.
 
 ## 4. Host preparation: one aconfmgr change-set
 
@@ -482,8 +526,17 @@ contents, so nothing is discovered mid-bootstrap:
     the exporter's `textfile` collector serves. Each count covers one boot,
     so a reboot starts it again at 0.
 
-The A380's vfio-pci host binding is deliberately *not* here — it lands
-in the Wave C cutover (§3, migration.md).
+-   the **A380's bind to `vfio-pci`**, the host's half of §3: a
+    `modprobe.d` line that gives `vfio-pci` the card's vendor and device,
+    `8086:56a5`, and a soft dependency that loads `vfio-pci` ahead of
+    `i915`. Both are in the early-boot image (`initramfs`) with the VFIO
+    modules, because the host loads `i915` there, for its console on the
+    iGPU. The bind is by identifier and not by address, so it holds in
+    any slot, and it takes no other device: the iGPU and the card's audio
+    function have identifiers of their own. The change-set's comment names
+    `conventions.HOMELAB_GPU` as the other half, and another card is a
+    change to both in one sitting. An edit takes effect at the host's
+    next boot, once that image is made again.
 
 ## 5. NAS access from the cluster: NFS over the host leg
 

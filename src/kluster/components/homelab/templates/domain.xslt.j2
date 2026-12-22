@@ -27,4 +27,14 @@
     </xsl:copy>
   </xsl:template>
   <xsl:template match="/domain/devices/graphics"/>
+  <xsl:template match="/domain/devices">
+    <xsl:copy>
+      <xsl:apply-templates select="node()|@*"/>
+      <hostdev mode="subsystem" type="pci" managed="no">
+        <source>
+          <address domain="{{ '0x%04x' % gpu.domain }}" bus="{{ '0x%02x' % gpu.bus }}" slot="{{ '0x%02x' % gpu.slot }}" function="{{ '0x%x' % gpu.function }}"/>
+        </source>
+      </hostdev>
+    </xsl:copy>
+  </xsl:template>
 </xsl:stylesheet>

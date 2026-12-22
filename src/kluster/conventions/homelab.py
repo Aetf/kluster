@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from ipaddress import IPv4Address
 
 from kluster.conventions.site import SERVER_LAN, SiteHost, eui64_link_local
@@ -166,6 +167,49 @@ HOMELAB_POOL_DISK_GIB = 210
 #: a position, so the selector holds whatever other disks the domain carries
 #: (declarative/physical.md §2, §3).
 HOMELAB_POOL_DISK_SERIAL = 'kluster-pool'
+
+
+@dataclass(frozen=True, kw_only=True)
+class PciAddress:
+    """A place on a machine's PCI bus, its four parts as numbers.
+
+    `lspci -D` prints it as `<domain>:<bus>:<slot>.<function>`, every part in
+    hexadecimal. A part outside the range PCI gives it is refused.
+    """
+
+    domain: int
+    bus: int
+    slot: int
+    function: int
+
+    def __post_init__(self) -> None:
+        for part, limit in (('domain', 0xFFFF), ('bus', 0xFF), ('slot', 0x1F), ('function', 0x7)):
+            if not 0 <= getattr(self, part) <= limit:
+                raise ValueError(f'the {part} of {self} is outside 0 to {limit:#x}')
+
+
+@dataclass(frozen=True, kw_only=True)
+class PciDevice:
+    """A PCI device, by what it is and by where it sits.
+
+    `identifier` is its vendor and device, `<vendor>:<device>`, and names it in
+    any slot.
+    """
+
+    identifier: str
+    address: PciAddress
+
+
+#: The card the worker holds, the Arc A380's display function: the host binds
+#: it to `vfio-pci` by its identifier at boot, and the worker's domain takes it
+#: by its address, `0000:03:00.0` (physical/homelab-host.md §3). The two are
+#: facts of one card, and the host's change-set carries the identifier too, so
+#: another card is a change here and there in the same sitting.
+#:
+#: **A card added to the host, removed or moved can renumber its bus**, so the
+#: address is read again with `lspci -Dnn` after any such change. At an address
+#: that no longer holds a device on `vfio-pci`, the domain does not start.
+HOMELAB_GPU = PciDevice(identifier='8086:56a5', address=PciAddress(domain=0x0000, bus=0x03, slot=0x00, function=0x0))
 
 #: The host's SSH host key, pinned. It is code rather than configuration for
 #: two reasons: a public key is not a secret, and a pin typed in beside the

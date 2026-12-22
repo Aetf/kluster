@@ -416,6 +416,7 @@ from kluster.conventions.dns import (
 from kluster.conventions.homelab import (
     HOMELAB_BRIDGE,
     HOMELAB_DISK_GIB,
+    HOMELAB_GPU,
     HOMELAB_HOST,
     HOMELAB_HOST_EXPORTER_PORT,
     HOMELAB_HOST_KEY,
@@ -541,6 +542,7 @@ __all__ = (
     'HISTORY_STORE',
     'HOMELAB_BRIDGE',
     'HOMELAB_DISK_GIB',
+    'HOMELAB_GPU',
     'HOMELAB_HOST',
     'HOMELAB_HOST_EXPORTER_PORT',
     'HOMELAB_HOST_KEY',

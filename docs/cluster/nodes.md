@@ -993,17 +993,19 @@ reasons**: qbittorrent-nox (blocked on IPv6, solved by architecture.md
 reads NAS hardlink counts — both reachable in-cluster). distccd is
 retired or containerized opportunistically.
 
-**GPU** (2026-10-19): legacy workloads hold 3× `gpu.intel.com/i915` allocations
-(immich ML/transcode, jellyfin), all on the host's Arc A380, to which
-the legacy device plugin is limited. Plan of record: VFIO-passthrough
-the A380 (`0000:03:00.0`, alone in its `iommu_group`; its HDMI audio
-function stays with the host) into the Talos VM + Intel device plugin
-in the guest, while the UHD 770 iGPU stays with the host as its BIOS
-primary display; fallback is CPU transcode at reduced quality-of-life.
-The bind is a scheduled migration cutover with no probe ahead of it,
-since passthrough is known to work on this host
-(physical/homelab-host.md §3 has both devices and the reasons,
-migration.md Wave C the window).
+**GPU**: the worker holds the Arc A380, passed through to its domain by
+VFIO (`0000:03:00.0`, alone in its `iommu_group`), and the Intel device
+plugin in the guest offers it to pods. The card's HDMI audio function
+stays with the host, and so does the UHD 770 iGPU, its BIOS primary
+display, which the legacy cluster's own device plugin offers until that
+cluster's GPU workloads have moved. Without the A380 the fallback is CPU
+transcode at reduced quality-of-life. physical/homelab-host.md §3 has
+both devices, the reasons, and what the host owes the passthrough.
+
+**The worker's memory is pinned on the host.** A domain that holds a PCI
+hostdev has all its memory locked when it starts, so the worker takes its
+whole 32 GiB from the host for as long as it runs, whatever its guest
+uses, and no memory the guest frees returns to the host.
 
 ### 4.2 VM sizing
 

@@ -79,8 +79,8 @@ SECTOR_BYTES = 4096
 #: for every format but qcow2.
 SEED_FORMAT = 'iso'
 
-#: Q35, for the PCIe hostdev the Wave C cutover adds (declarative/physical.md
-#: §3, "Domain").
+#: Q35, for the PCIe hostdev the domain carries (declarative/physical.md §3,
+#: "Domain").
 MACHINE_TYPE = 'q35'
 
 #: The host's CPU as it is (declarative/physical.md §3, "Domain").
@@ -176,16 +176,19 @@ def connection_uri(*, host: str, private_key: str, root: Path | None = None) -> 
 def domain_xslt(*, disk_volume: str, seed_volume: str, pool_disk_volume: str, pool_serial: str) -> str:
     """The stylesheet that turns the provider's domain into the one the worker runs.
 
-    It makes four changes, each matched by what it changes and nothing wider.
+    Each change is matched by what it changes and nothing wider.
     The system disk, matched by its volume's name, gets a driver element
     written whole rather than patched, so the result does not depend on the
     attributes the provider emits: `cache=none`, `discard=unmap`, and the
     format the volume is created in. The pool disk, matched by its volume's
     name, gets the same driver, the serial `pool_serial`, and 4096-byte
     logical and physical sectors. The seed, matched by its volume's name, is
-    read-only. The display is removed. The reasons are declarative/physical.md
-    §3, "What the provider cannot declare is one stylesheet layer", "Seed"
-    and "Pool disk", and physical/homelab-host.md §1.
+    read-only. The display is removed. The devices gain one PCI hostdev, the
+    card `conventions.HOMELAB_GPU` names, unmanaged, so libvirt takes it only
+    from `vfio-pci` and refuses to start the domain otherwise. The reasons are
+    declarative/physical.md §3, "What the provider cannot declare is one
+    stylesheet layer", "Seed", "Pool disk" and "GPU hostdev", and
+    physical/homelab-host.md §1 and §3.
 
     The template carries none of them, because its rendering is the domain's
     `xml.xslt` input: an edit to it, a comment included, is a change to the
@@ -200,6 +203,7 @@ def domain_xslt(*, disk_volume: str, seed_volume: str, pool_disk_volume: str, po
         pool_disk_volume=pool_disk_volume,
         pool_serial=pool_serial,
         sector_bytes=SECTOR_BYTES,
+        gpu=conventions.HOMELAB_GPU.address,
     )
 
 

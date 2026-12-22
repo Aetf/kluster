@@ -1273,7 +1273,7 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     system disk on a nodatacow subvolume and the pool disk in a ZFS
     dataset, virtio-blk), the second host bridge over the
     tagged VLAN interface with the host's own leg beside it, the
-    two-phase GPU passthrough, and the host-prep aconfmgr change-set
+    GPU passthrough, and the host-prep aconfmgr change-set
     the program assumes — is
     **[physical/homelab-host.md](../physical/homelab-host.md)**; this
     section owns only how it is declared. Talos via the `nocloud`
@@ -1371,12 +1371,12 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     of the disk itself replaces it, which a rebuild of the whole cluster
     needs (cluster/storage.md §3.4). Talos finds it by the serial the
     domain's stylesheet gives it (§2, "Document kinds").
--   **Domain**: the machine type is q35. It is fixed when the domain is
-    defined, and the GPU the Wave C cutover adds is a PCIe hostdev
-    (homelab-host.md §3), which the provider's default i440fx has no
-    PCIe bus for. The CPU is the host's as it is (`host-passthrough`):
-    with one host there is no migration target, and a portable model
-    would hide instruction sets from the guest for nothing. The domain
+-   **Domain**: the machine type is q35, because the GPU is a PCIe
+    hostdev (homelab-host.md §3), which the provider's default i440fx has
+    no PCIe bus for. It is fixed when the domain is defined. The CPU is
+    the host's as it is (`host-passthrough`): with one host there is no
+    migration target, and a portable model would hide instruction sets
+    from the guest for nothing. The domain
     starts with the host (`autostart`), since a node a host reboot
     leaves stopped is one somebody has to remember to start. It is
     declared running, so an apply that finds the domain stopped starts
@@ -1457,9 +1457,10 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     applied when the domain and the volumes are created: each disk's
     `cache=none` and `discard=unmap` (homelab-host.md §1), the pool
     disk's serial and its 4096-byte logical and physical sectors, the
-    seed's read-only flag, a domain with no display — the provider adds
-    a SPICE display, and the host's QEMU has none — a volume's mode,
-    `0600` where the provider writes `0644`, and each disk's capacity,
+    seed's read-only flag, the GPU's hostdev, a domain with no display —
+    the provider adds a SPICE display, and the host's QEMU has none — a
+    volume's mode, `0600` where the provider writes `0644`, and each disk's
+    capacity,
     beside its source or with none, with an allocation of zero, since libvirt
     allocates a volume that states no allocation in full on the host
     (libvirt v11.8.0, `src/conf/storage_conf.c`, and `createRawFile` in
@@ -1493,13 +1494,16 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     and a `capacity` that may be larger than the source image, with an
     `allocation` beside it, in its `internal/provider/volume_resource.go`
     — and its transport offers the agent's keys first.
--   **GPU hostdev**: the Arc A380, not present at bootstrap (the
-    two-phase plan, homelab-host.md §3); when the Wave C cutover adds it,
-    pulumi-libvirt's hostdev support is thin — a template in the
-    domain's stylesheet above may be needed for the PCI device XML (the
-    home-automation domain on the same host proves the libvirt side
-    works), and it replaces the domain inside the cutover's drained
-    reboot.
+-   **GPU hostdev**: the Arc A380, one PCI hostdev at the address
+    `conventions.HOMELAB_GPU` names, `managed='no'`, so the domain starts
+    only while the host has the card on `vfio-pci` (homelab-host.md §3).
+    The provider's `Domain` takes no hostdev at the pin, so the domain's
+    stylesheet above appends it. The stylesheet is an input of the domain
+    that forces a replacement (`terraform-provider-libvirt` v0.8.1,
+    `libvirt/resource_libvirt_domain.go`), so adding the card, moving it
+    or taking it away replaces the domain and none of its volumes, in a
+    drained window (operations.md §3.2). The card's audio function is not
+    passed.
 -   **The session**: `qemu+ssh` as the host's own service user, and the
     provider is built inside the component that owns the connection,
     which is where its private key is read and the only place that key

@@ -613,15 +613,18 @@ def test_the_transcript_is_the_installed_providers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_domain_stylesheet_makes_exactly_its_four_changes(tmp_path: Path) -> None:
-    """The two disks get their drivers, the pool disk its serial and sectors, the seed goes read-only, the display goes.
+async def test_the_domain_stylesheet_makes_exactly_its_changes(tmp_path: Path) -> None:
+    """The disks get their drivers, the pool disk its serial and sectors, the seed goes read-only, the GPU replaces the display.
 
     Both disks are driven in the format their volumes are created in, with
     `cache=none` and `discard=unmap` (homelab-host.md §1). The pool disk
     carries the serial Talos finds it by, and presents 4096-byte sectors,
     since ZFS refuses a direct request smaller than a page. The seed is
     read-only, so Talos leaves it out of provisioning. The provider's SPICE
-    display is one the host's QEMU cannot offer. Nothing else moves.
+    display is one the host's QEMU cannot offer. The GPU is a PCI hostdev at
+    the address the convention names, and an unmanaged one, so libvirt takes
+    no device from a driver of the host's (homelab-host.md §3). Nothing else
+    moves.
     """
     host = build()
     xml = await host.domain.xml.future()
@@ -656,6 +659,17 @@ async def test_the_domain_stylesheet_makes_exactly_its_four_changes(tmp_path: Pa
     seed_disk.append(etree.Element('readonly'))
     devices = expected.find('devices')
     devices.remove(devices.find('graphics'))
+    hostdev = etree.SubElement(devices, 'hostdev', mode='subsystem', type='pci', managed='no')
+    source = etree.SubElement(hostdev, 'source')
+    gpu = conventions.HOMELAB_GPU.address
+    _ = etree.SubElement(
+        source,
+        'address',
+        domain=f'0x{gpu.domain:04x}',
+        bus=f'0x{gpu.bus:02x}',
+        slot=f'0x{gpu.slot:02x}',
+        function=f'0x{gpu.function:x}',
+    )
     assert _canonical(transformed) == _canonical(expected)
 
 
