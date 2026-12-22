@@ -701,11 +701,14 @@ belongs to — this section holds the cluster-level statements).
     the acceptance does not cover it. The key's rotation is
     credentials.md §3.
 
-### 4.2 L7 Observability (Hubble)
+### 4.2 Flow Observability (Hubble)
 
-By enabling Hubble within Cilium, the eBPF datapath and Envoy proxies provide
-deep observability into HTTP paths, gRPC codes, and DNS queries without
-requiring application modification.
+Hubble, in Cilium's agent on every node, exports flow-level metrics
+alone, today dropped packets, TCP flags, flows processed and ICMP
+messages. The monitoring stack scrapes them from each agent, and no
+application is modified for them. Hubble's Relay and its UI are off, so
+the flow records themselves are read one node at a time, with
+`hubble observe` inside that node's agent pod (cluster-infra.md §2).
 
 ### 4.3 Alert discipline & delivery
 
