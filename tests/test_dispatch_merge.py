@@ -132,7 +132,9 @@ class Forge(MemoryForge):
     fail: set[str] = field(default_factory=set[str])
     blocked: bool = False
     #: Called once, as the first merge is asked for: another merge landing on `main` first.
-    before_merge: Callable[[], None] | None = None
+    before_merge: Callable[[], object] | None = None
+    #: Called once, as an `end` record has been posted: another claim landing while the merge closes out.
+    after_end: Callable[[], object] | None = None
     closed: list[str] = field(default_factory=list[str])
     merges: int = 0
     reported: list[Check] = field(default_factory=list[Check])
@@ -189,9 +191,13 @@ class Forge(MemoryForge):
         self.requests[number] = replace(self.requests[number], state='MERGED')
 
     def comment(self, number: int, body: str) -> None:
-        if body.startswith(record.HEADING) and '"event": "end"' in body:
+        ends = body.startswith(record.HEADING) and '"event": "end"' in body
+        if ends:
             self._failing('end-record')
         super().comment(number, body)
+        if ends and self.after_end is not None:
+            after, self.after_end = self.after_end, None
+            after()
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
         self._failing('relabel')
@@ -639,10 +645,15 @@ def test_a_merge_ends_its_own_dispatch_and_leaves_the_issues_other_one_live(
     assert not [f for f in found if f.anomaly is audit.Anomaly.WORKSPACE_WITHOUT_RECORD]
 
 
-def _claim_beside(world: World, workspace: str, branch: str, closes: bool) -> brief.Brief:
-    """Another builder dispatch on the issue, in `workspace` on `branch`; its brief."""
+def _beside(world: World, workspace: str, branch: str, closes: bool) -> brief.Brief:
+    """The brief of another builder dispatch on the issue, in `workspace` on `branch`, not claimed yet."""
     front = f'issue: {ISSUE}\nrole: builder\ndone: Its work lands.\nowned: [other.txt]\ncloses: {str(closes).lower()}\n'
-    beside = _brief(world.checkout.parent, f'---\n{front}workspace: {workspace}\nbranch: {branch}\n---\n')
+    return _brief(world.checkout.parent, f'---\n{front}workspace: {workspace}\nbranch: {branch}\n---\n')
+
+
+def _claim_beside(world: World, workspace: str, branch: str, closes: bool) -> brief.Brief:
+    """`_beside`'s dispatch, claimed; its brief."""
+    beside = _beside(world, workspace, branch, closes)
     _ = claim.claim(world.forge, claim.Dispatch(beside, SESSION), ISSUE, frozenset({'AGENTS.md'}))
     return beside
 
@@ -661,6 +672,95 @@ def test_a_merge_leaves_a_workspace_a_live_dispatch_still_names(
     assert [d.name.branch for d in world.dispatches()] == ['b-917-other']
     assert WORKSPACE in _workspaces(world)
     assert built.is_dir()
+
+
+@pytest.mark.parametrize('late', [False, True], ids=['in-the-wait-on-ci', 'after-the-end-record'])
+def test_a_dispatch_claimed_while_the_merge_runs_keeps_the_label_and_its_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    """The raced dispatch works in the workspace the merge would remove.
+
+    `late` is a claim whose checks passed before the merge's `end` record and
+    whose own record lands after it.
+    """
+    world = _world(tmp_path, monkeypatch, closes=False)
+    built = _build(world, WORKSPACE)
+    world.review(world.reported)
+    if late:
+        beside = _beside(world, WORKSPACE, 'b-917-other', closes=False)
+        raced = record.Record(record.Event.CLAIM, SESSION, front=beside.front, brief=beside.sha256)
+        world.forge.after_end = lambda: world.forge.comment(ISSUE, raced.render())
+    else:
+        world.forge.before_merge = lambda: _claim_beside(world, WORKSPACE, 'b-917-other', closes=False)
+
+    _ = world.merge(remains='the other branch')
+
+    assert world.forge.requests[PULL].state == 'MERGED'
+    assert ledger.CLAIMED in world.forge.issue(ISSUE).labels
+    assert [d.name.branch for d in world.dispatches()] == ['b-917-other']
+    assert WORKSPACE in _workspaces(world)
+    assert built.is_dir()
+    # The issue's next claim finds the label, so it starts no run that would end the raced dispatch.
+    _ = world.sibling()
+    assert [d.name.branch for d in world.dispatches()] == ['b-917-other', SIBLING_BRANCH]
+
+
+def test_the_close_out_closes_no_issue_under_a_dispatch_claimed_in_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.before_merge = world.sibling
+
+    _ = world.merge()
+
+    assert world.forge.issue(ISSUE).open
+    assert not world.forge.issue(OTHER).open
+    assert [d.name.workspace for d in world.dispatches()] == [SIBLING]
+
+
+def test_a_review_of_the_pull_request_claimed_in_the_wait_ends_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    front = f'issue: {ISSUE}\nrole: review\ndone: A second angle is read.\nowned: []\npr: {PULL}\n'
+    angle = _brief(tmp_path, f'---\n{front}workspace: r-917-style\n---\n')
+    world.forge.before_merge = lambda: claim.claim(
+        world.forge, claim.Dispatch(angle, SESSION), ISSUE, frozenset({'AGENTS.md'})
+    )
+
+    _ = world.merge()
+
+    world.landed()
+
+
+@pytest.mark.parametrize('late', [False, True], ids=['in-the-wait-on-ci', 'after-the-end-record'])
+def test_a_record_posted_while_the_merge_runs_that_does_not_read_stops_the_close_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
+) -> None:
+    """Nothing says what is live, so the label and the workspace stay; once it is taken away, a second merge ends it."""
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+
+    def posts() -> None:
+        world.forge.comment(ISSUE, f'{record.HEADING}\n\nA record with no block.')
+
+    if late:
+        world.forge.after_end = posts
+    else:
+        world.forge.before_merge = posts
+
+    with pytest.raises(Stopped, match='close-out stopped'):
+        _ = world.merge()
+
+    assert world.forge.requests[PULL].state == 'MERGED'
+    assert ledger.CLAIMED in world.forge.issue(ISSUE).labels
+    assert WORKSPACE in _workspaces(world)
+
+    _ = world.forge.issues_[ISSUE].comments.pop()
+    _ = world.merge()
+    world.landed()
 
 
 def test_a_merge_ends_every_dispatch_on_its_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

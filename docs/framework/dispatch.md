@@ -876,8 +876,16 @@ retry starts afresh:
     issue's other dispatches, their
     workspaces and the claim label they stand under are left as they
     are, and so is the issue itself, open, while any of them is live.
-    Each of those steps is skipped where it is done already, and run on
-    a pull request that is already merged it finds the dispatch its
+    The issue's records are read again once the pull request has merged,
+    and once more right before the claim label comes off, so a dispatch
+    claimed while the merge waited is ended where it is the pull
+    request's and left as it is where it is not. An issue the forge
+    closed as it merged, by the description's keyword, stays closed under
+    a dispatch left live. Where a record posted since the merge was
+    checked does not read, the close-out stops with the label on, and the
+    same command finishes it once the record reads.
+    Each step of the close-out is skipped where it is done already, and
+    run on a pull request that is already merged it finds the dispatch its
     `end` ended, so a close-out that stopped part way is finished by
     running the command again. A run that posts the `end` record of a
     pull request merged already reads the stack previews at its head

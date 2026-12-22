@@ -22,13 +22,14 @@ wait that runs out stops it with nothing merged, and so does a stack preview
 that failed or was cancelled, unless the operator's word names it (`Word`),
 which the `end` record then quotes beside each preview it went past. A stop after
 the push leaves the forge's head as the dispatcher's own rebase, which a
-second run takes up. Once merged it ends the pull request's dispatches, which are
+second run takes up. Once merged it reads the records again, since a dispatch
+may be claimed while it waits, and ends the pull request's dispatches, which are
 every dispatch on its branch and each on its issue whose `pr` it is, and nothing else on
 the issue: each issue the merge closes and left open closed, unless a
 live dispatch the merge does not end stands on it or its records do not
 read, or, where the record leaves its issue open, a comment saying what
 remains; an `end` record naming those dispatches; the claim label off once
-no dispatch on the issue is live; and each workspace those dispatches name,
+the records, read again right before, leave no dispatch on the issue live; and each workspace those dispatches name,
 and no live one does, forgotten and removed, and the directory each keeps off
 its checkout (`products`), the workspace gone already or not. Each of those steps is skipped
 where it is done already, so a close-out that stopped part way is finished by
@@ -45,15 +46,15 @@ import re
 import shlex
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Protocol
 
 from . import hooks, ledger, prbody, products, record
-from .brief import Role
+from .brief import FrontMatter, Role
 from .claim import Precondition, Refusal, Refused, refuse_blank_word
 from .forge import Bucket, Check, ForgeError, PullForge, PullRequest, run_local
-from .prcheck import Dispatched, dispatched
+from .prcheck import Dispatched, PullUnreadable, dispatched
 from .record import Event, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
@@ -689,7 +690,7 @@ def close_out(
     forge: MergeForge,
     repository: Repository,
     pull: PullRequest,
-    dispatch: Dispatched,
+    front: FrontMatter,
     session: str,
     remains: str | None,
     waiver: Waiver | None = None,
@@ -697,6 +698,14 @@ def close_out(
     built: products.Products,
 ) -> None:
     """End the dispatches of a merged pull request, skipping each step that is done already.
+
+    `front` is the front matter the merge was checked under, which says
+    whether the merge closes the issue. The dispatches are read here, and once
+    more right before the claim label comes off, so one claimed since the
+    check that the merge does not end keeps the label on and its workspace
+    standing, and the close-out does not close its issue. Raises `PullUnreadable` or
+    `RecordUnreadable` where a record posted since does not read, with the
+    label left on.
 
     The steps: each issue the merge closes (`_closing`) closed where the
     merge left it open, unless a live dispatch the merge does not end stands
@@ -707,12 +716,12 @@ def close_out(
     workspace is gone already as where it stands. A directory that cannot be
     removed is left with a warning, and the steps after it go on.
     """
+    dispatch = replace(dispatched(forge, pull, ended=True), front=front)
     number = dispatch.issue.number
-    others = dispatch.others
     closing = _closing(pull, dispatch)
     for standing in _standing(forge, pull, dispatch):
-        live = '; '.join(f'{d.name} is live on it' for d in standing.live)
-        log.warning('not closing #%d: %s', standing.issue, live or f'its records do not read: {standing.unreadable}')
+        why = '; '.join(f'{d.name} is live on it' for d in standing.live)
+        log.warning('not closing #%d: %s', standing.issue, why or f'its records do not read: {standing.unreadable}')
         closing.discard(standing.issue)
     for issue in sorted(closing):
         if forge.issue(issue).open:
@@ -727,12 +736,14 @@ def close_out(
     if ending:
         log.info('posting the end record on #%d for %s', number, '; '.join(map(str, ending)))
         forge.comment(number, Record(event=Event.END, session=session, waiver=waiver, ends=ending).render())
-    if others:
-        log.info('leaving `%s` on #%d, where %d dispatches stay live', ledger.CLAIMED, number, len(others))
-    elif ledger.CLAIMED in forge.issue(number).labels:
+    claimed = ledger.claimed(forge.issue(number))
+    live = record.dispatches(number, forge.comments(number)) if claimed else ()
+    if live:
+        log.info('leaving `%s` on #%d, where %d dispatches stay live', ledger.CLAIMED, number, len(live))
+    elif claimed:
         forge.relabel(number, remove=[ledger.CLAIMED])
     standing = repository.workspaces()
-    kept = {d.name.workspace for d in others}
+    kept = {d.name.workspace for d in live}
     names = dict.fromkeys(
         d.name.workspace for d in dispatch.ending if d.name.workspace is not None and d.name.workspace not in kept
     )
@@ -810,8 +821,8 @@ def merge(
         log.info('#%d is merged already, and its end record is posted', number)
     waiver = Waiver(quote=word.quote, passed=passed) if word is not None and passed else None
     try:
-        close_out(forge, repository, checked.pull, checked.dispatch, session, remains, waiver, built=built)
-    except (ForgeError, OSError) as exc:
+        close_out(forge, repository, checked.pull, checked.dispatch.front, session, remains, waiver, built=built)
+    except (ForgeError, OSError, PullUnreadable, RecordUnreadable) as exc:
         again = f'dispatch merge {number} {reported}' + (f' {word.flags()}' if waiver is not None and word else '')
         raise Stopped(f'#{number} is merged, and its close-out stopped: {exc}. `{again}` finishes it') from exc
     return forge.pull_request(number)
