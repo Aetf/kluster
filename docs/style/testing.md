@@ -193,9 +193,12 @@ the operator acts on, and stays. Today's instances include `Precondition`
 of `kluster.scripts.dispatch.claim` and of `.merge`, `Anomaly` of
 `.audit`, and `Check` of `.prcheck`.
 
-A refusal no program catches by name is raised as `kluster.lib.Refused`
-itself. A `main`'s catch of the base names no type, so being caught
-there is no reader.
+A refusal no program catches by name takes no type of its own. Where
+[python.md](python.md) gives a plain type, to a script's refusal and to
+one a Pulumi program makes while it declares its resources ("The receiver
+of a refusal decides its type"), it is raised as that. A `main`'s catch
+of `kluster.lib.Refused` names the base and no type of its own, so being
+caught there is no reader.
 
 **Two branches need telling apart in a test only where they differ in
 more than their sentence:** in what they leave behind, or in how a

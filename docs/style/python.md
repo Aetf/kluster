@@ -95,6 +95,31 @@ what it catches into one line and its own refusal exit status, never a
 traceback. A refusal type keeps a built-in base beside `Refused` only
 where an `except` of that built-in must receive it.
 
+**The receiver of a refusal decides its type.** A refusal a script's
+`main` can receive takes the type the rule above gives it: a `Refused`
+wherever the code that raises it can import `kluster.lib`. A refusal a
+Pulumi program makes while it declares its resources, in a constructor or
+in an `async_output` coroutine that prepares a resource's input, is a
+built-in `ValueError`: a component's, a stack program's, or that of code
+in `kluster.lib` or `kluster.conventions` which only a declaration calls.
+It ends the run in the engine, where no `main` of this repository catches
+it, so `Refused` there would promise its reader a catch that does not
+exist; and it is `ValueError` among the built-ins because what a
+declaration refuses is a value it was given or has read. The operator is
+shown the same for either type: `pulumi preview` reports
+`Program failed with an unhandled exception` and a traceback, whose last
+line is the type's name and the sentence. The sentence is therefore
+written as a script's is, with the repair where there is one. When a
+refusal takes a type of its own instead is [testing.md](testing.md)'s
+rule ("Refusals are told apart by type, and a type has a reader beyond
+its tests").
+
+The rule reaches a script's refusal and a declaration's, and stops there.
+It gives no type to a refusal a resource hook raises, to one a custom
+provider raises in an operation the engine calls, or to one a program
+under `src/kluster/components/` raises where it runs in a pod, under a
+`main` of its own.
+
 **Long literals are not code.** Another program's configuration
 language (a config file, a rules program) lives in a file beside the
 module, loaded by the shared mechanism — string literals in Python are
