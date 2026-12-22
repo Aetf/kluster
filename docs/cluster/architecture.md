@@ -1175,9 +1175,10 @@ The entire stack is deployed via Pulumi using multiple providers:
     and 8). The peer-port
     forward is declared only once qbittorrent runs on the worker
     (`qbittorrentOnWorker`, physical/gateway.md §4.2): until its
-    migration wave the legacy qbittorrent on the homelab host holds the
-    port by its UPnP lease (physical/gateway.md §4.2 rule 8), and moving
-    it is a step of that wave (migration.md §2, Wave D). Provider selection: the UDM runs the
+    migration wave the legacy qbittorrent binds the port on the homelab
+    host and nothing holds it at the WAN address, neither a lease nor a
+    forward (physical/gateway.md §4.2 rule 6); moving it is a step of
+    that wave (migration.md §2, Wave D). Provider selection: the UDM runs the
     **zone-based firewall** (measured, §3.4), whose v2 API the
     pulumiverse/unifi provider cannot drive — it bridges the stalled
     paultyng/ubiquiti-community lineage, whose `firewall_rule` targets

@@ -263,8 +263,8 @@ without its state.
     provider writes to this controller: the targeted apply creates the
     cluster zone and the zone policies, and the orders that rank them
     through the controller's API (gateway.md §4.2). It creates no port
-    forward: the census's one forward waits for qbittorrent to move onto the worker, and the legacy host's
-    hold on that port is untouched by the window. The zone-policy
+    forward: the census's one forward waits for qbittorrent to move
+    onto the worker (gateway.md §4.2 rule 6). The zone-policy
     resource is marked experimental upstream, and whether it
     round-trips — create, a clean
     preview, delete — decides which provider declares the rules
