@@ -22,7 +22,7 @@
     are written into the text: the chart pins and sealed values in stack
     configuration, local-path declared natively, the recommended Cilium
     installation on Talos, the Gateway's certificate renewal over SDS,
-    and §15.1 ruled (a). §15.3 records the two decisions left to later
+    and §15.1 ruled (a). §15.3 records the decisions left to later
     changes.
 *   **Created:** 2026-09-28
 *   **Updated:** 2026-10-02 — §3.4, as slice 4 built it: a chart pin
@@ -310,6 +310,8 @@
     its row" does not hold of what was built: the component calls
     `expose`, the call every application makes, which declares a row's
     route and its record together.
+*   **Updated:** 2026-12-22 — the status: its sentence on §15.3 gave a
+    count that section never held, and gives none now.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
