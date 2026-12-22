@@ -26,7 +26,7 @@ visible in a rendered resource. So the suite asserts them directly:
 -   the cluster VLAN is a network object with no DHCP server, alone in a zone
     of its own, and everything that names the worker names that zone;
 -   the peer's IPv4 forward exists only once the application runs on the
-    worker, because until then the port is the legacy host's;
+    worker;
 -   an allow asks for its return leg wherever the controller lets it:
     everywhere but toward `External`, whose reverse pair already holds the
     controller's return-only policy, and toward `Gateway`, whose reply is the
@@ -917,14 +917,10 @@ def test_no_two_rows_open_the_same_port_at_the_wan_address() -> None:
 
 @pytest.mark.asyncio
 async def test_no_port_forward_exists_until_the_application_runs_on_the_worker(mocks: Controller) -> None:
-    """Before its move, the application's legacy copy holds the WAN port.
+    """With `peer_on_worker` off, the component declares no forward (physical/gateway.md §4.2 rule 6).
 
-    It holds it by the UPnP lease it asks for, and a forward declared beside
-    the lease stands with it, the gateway's port-mapping daemon not seeing
-    the controller's forwards, so which one answers the port is the order of
-    their chains. The component declares none and leaves the port to its
-    holder. The pinhole is untouched by the flag: it names the worker's own
-    address, which nothing else holds.
+    The pinhole is untouched by the flag: it names the worker's own address,
+    which nothing else holds.
     """
     async with declaring():
         firewall = build(peer_on_worker=False)

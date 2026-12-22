@@ -717,16 +717,12 @@ def test_no_two_resources_declare_one_image_file(ran: Run) -> None:
 
 @pytest.mark.asyncio
 async def test_the_peer_forward_waits_for_qbittorrent_to_run_on_the_worker(setup: Installation) -> None:
-    """Until its own wave, the legacy qbittorrent holds the peer port's WAN side.
+    """With `qbittorrentOnWorker` absent, the peer port's forward is not declared.
 
-    The window that brings the gateway under this program applies the whole
-    firewall component, and qbittorrent moves onto the worker waves later.
-    Until then the legacy copy holds the port by the UPnP lease it asks for,
-    and a forward declared beside the lease stands with it, so which of the
-    two answers the port is the order of their chains, with nothing reporting
-    it. So with `qbittorrentOnWorker` absent — the state of every apply before
-    that wave — the forward is not declared, and nothing else goes with it:
-    the pinhole names the worker's own address, which nothing else holds.
+    That is the state of every apply before qbittorrent's own wave, the
+    gateway cutover window's included (physical/gateway.md §4.2 rule 6).
+    Nothing else goes with the forward: the pinhole names the worker's own
+    address, which nothing else holds.
     """
     pulumi.runtime.set_all_config(
         {key: value for key, value in STACK_CONFIG.items() if key != f'kluster:{physical.QBITTORRENT_ON_WORKER}'}

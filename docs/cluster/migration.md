@@ -665,13 +665,15 @@ spends its way back (rfc-008 §5.9).
     (`/var/lib/qBittorrent` profile copy; verify seedwatch category
     paths and hardlink counts survive; outbound-v6 via masquerade
     first, inbound pinhole later) + seedwatch together. **The v4 peer
-    port moves with it.** Until this wave the legacy qbittorrent holds
-    the port's WAN side and `physical` declares no forward for it
-    (physical/gateway.md §4.2), so the move is: read the console for
-    what holds the port (the port-forward list, and the UPnP lease
-    table, which holds the legacy qbittorrent's lease); stop the legacy qbittorrent and delete a hand-kept
-    forward if one exists; confirm the lease table no longer lists the
-    peer port. A stopped client's NAT-PMP mapping lapses within its
+    port moves with it.** Until this wave the legacy qbittorrent binds
+    the port on the homelab host, nothing holds it at the WAN address,
+    and `physical` declares no forward for it (physical/gateway.md §4.2
+    rule 6). A device on the server LAN maps a port by asking (rule 8),
+    so the move opens with a reading: read the console for what holds
+    the port (the port-forward list, and the UPnP lease table); stop the legacy
+    qbittorrent and delete a hand-kept forward if one exists; confirm
+    the lease table does not list the peer port. A stopped client's
+    NAT-PMP mapping lapses within its
     lifetime, and its UPnP lease can last seven days. A lease left on
     the port stands beside the declared forward, since the gateway's
     port-mapping daemon does not see the controller's forwards, so one
