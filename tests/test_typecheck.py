@@ -1,11 +1,14 @@
-"""`typecheck` runs the check under its heap, fails a run that emptied its type cache, and otherwise exits as the check did.
+"""`typecheck` runs the check in its own environment and under its heap, and fails a run that emptied its type cache.
+
+A run that kept its cache exits as the check did.
 
 The exits are read against a stand-in: a Python process printing what
-basedpyright prints. The rest is read on the real check, over a generated
-tree that outgrows a small heap in a few seconds, as a full run of this tree
+basedpyright prints. The environment is read on the real check, over a tree
+made for it. The rest is read on the real check too, over a generated tree
+that outgrows a small heap in a few seconds, as a full run of this tree
 outgrows Node's default one: `main` run on it exits `EVICTED`, and the pinned
 basedpyright run on it under that heap still drops the report of a stale
-ignore. That second case is the tripwire of the layer `typecheck` is: when
+ignore. That last case is the tripwire of the layer `typecheck` holds: when
 the defect is fixed upstream, it fails and names the layer to remove.
 
 Node counts its young generation, 192 MiB by default, into the limit
@@ -20,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 import process_sessions
@@ -99,6 +103,15 @@ def test_a_run_logs_the_peak_resident_memory_of_the_check() -> None:
 def test_a_failed_run_that_emptied_its_cache_keeps_the_checks_status(caplog: pytest.LogCaptureFixture) -> None:
     assert typecheck.check(checker(EVICTION_LINE, '1 error, 0 warnings, 0 notes', status=1), os.environ) == 1
     assert 'emptied its type cache once,' in caplog.text
+
+
+def test_a_stray_venv_does_not_change_the_environment_the_check_reads(tmp_path: Path) -> None:
+    """An import only this environment has resolves, though the project's root holds an empty `.venv`."""
+    venv.create(tmp_path / '.venv', symlinks=True)
+    _ = (tmp_path / 'pyrightconfig.json').write_text('{"typeCheckingMode": "standard"}')
+    _ = (tmp_path / 'module.py').write_text('import pytest\n\nX = pytest.approx(1.0)\n')
+    run = process_sessions.run([*typecheck.COMMAND, '-p', str(tmp_path)], timeout=STOP_LOSS, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
 
 
 @pytest.mark.parametrize('caller', [SMALL_YOUNG_GENERATION, f'{SMALL_YOUNG_GENERATION} --max-old-space-size=4096'])

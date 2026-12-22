@@ -234,12 +234,16 @@ that rule.
 uv can keep a workspace's environment in a directory of the agent's own
 elsewhere, with `UV_PROJECT_ENVIRONMENT=<dir>/venv`, where `<dir>` is
 the dispatch's directory above, so that the workspace holds nothing
-but the checkout. `pyproject.toml` names no
-environment for `basedpyright`, which therefore resolves imports
-through the first `python` on `PATH`: under `uv run`, the environment's
-own, in the tree or out of it, so the gate's command is the one AGENTS.md
-gives. Invoked without `uv run`, it can find a system interpreter instead
-and report thousands of errors against the wrong packages. **A pass is
+but the checkout. The gate's type check, `typecheck`, has `basedpyright`
+resolve imports through the interpreter it runs in itself: under
+`uv run`, the environment's own, in the tree or out of it, so the gate's
+command is the one AGENTS.md gives. A `.venv` in the workspace, which one
+`uv run` without `UV_PROJECT_ENVIRONMENT` leaves there, changes nothing
+it reads. `basedpyright` invoked by itself does read that `.venv`,
+because `pyproject.toml` names no environment for it: it resolves imports
+through the `.venv` in the project's root if there is one, and through
+the first `python3` on `PATH` if not, and can report thousands of errors
+against the wrong packages. **A pass is
 exit status 0**, not the `0 errors` line: any error `basedpyright` logs
 of its own, such as a configured environment it cannot find, makes it
 exit 3 beside a summary that still reads `0 errors`, and a type error in
