@@ -271,7 +271,7 @@ def _run(args: argparse.Namespace) -> int:
         operator_word=args.operator_word,
         file=claim.BriefFile(Path(args.brief).name, content.decode()),
     )
-    verdict = claim.claim(forge, dispatch, args.issue, serialized.read())
+    verdict = claim.claim(forge, dispatch, args.issue, serialized.read(), built=products.Products())
     for passed in verdict.passed:
         log.warning("past on the operator's word: %s", passed)
     for overlap in verdict.overlaps:

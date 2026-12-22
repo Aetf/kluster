@@ -17,6 +17,11 @@ name what a public page must not. They refuse nothing, whatever status a
 gate's calibration earns: that status is measured on pull requests, and
 says nothing of how the gate reads a brief.
 
+A claim handed the dispatches' directories, as the command line hands them,
+also writes the project's release age at their root
+(`products.Products.hold_release_age`), before it asks a gate or posts a
+record, so no dispatch starts where that failed.
+
 The forge is read by `check` and written after the gates answer, so the
 window between the two runs as long as the model takes. Another dispatcher
 that claims the same issue inside it passes the same check, and both post a
@@ -51,6 +56,7 @@ from .gates.run import Prepared, asked, messages, prepare
 from .gates.tree import Tree, checkout
 from .gates.verdict import reason
 from .paths import OwnedPath
+from .products import Products
 from .record import Event, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
@@ -428,16 +434,25 @@ def _ask(dispatch: Dispatch, verdict: Verdict, asking: Asking | None) -> Verdict
 
 
 def claim(
-    forge: Forge, dispatch: Dispatch, number: int, serialized: frozenset[str], asking: Asking | None = None
+    forge: Forge,
+    dispatch: Dispatch,
+    number: int,
+    serialized: frozenset[str],
+    asking: Asking | None = None,
+    built: Products | None = None,
 ) -> Verdict:
     """Claim issue `number` for the dispatch: the record, then `in-flight`. Raises `Refused`.
 
-    Once every precondition passes, the brief is asked about by the gates of `asking`,
-    this checkout's where none is given (`ask_about_brief`).
+    Once every precondition passes, this checkout's release age is written at
+    the root of `built`, where it is given, and the brief is asked about by
+    the gates of `asking`, this checkout's where none is given
+    (`ask_about_brief`).
     """
     verdict = check(forge, dispatch, number, serialized)
     if verdict.refusals:
         raise Refused(verdict.refusals)
+    if built is not None:
+        built.hold_release_age(workstation.repo_root())
     verdict = _ask(dispatch, verdict, asking)
     log.info('posting the dispatch record on #%d', number)
     forge.comment(number, _record(dispatch, Event.CLAIM, verdict))

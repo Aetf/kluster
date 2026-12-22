@@ -221,14 +221,33 @@ uv's environment is its `venv/`, the directory given to `pytest` as
 `--basetemp` is its `pytest/`, and anything else the dispatch keeps off
 the checkout's disk sits beside them, a clone of another repository of
 the project among them. That holds for every dispatch of the project,
-on any of its repositories, and nothing else writes under the root, so
-every directory there is a dispatch's. **Whether that dispatch is live
-is the ledger's answer**: the live dispatches the claim records name,
+on any of its repositories, and nothing else makes a directory under
+the root, so every one there is a dispatch's. **Whether that dispatch is
+live is the ledger's answer**: the live dispatches the claim records name,
 not the list of `jj` workspaces, so a clone of another repository is
 judged as a workspace here is. `dispatch merge` removes the directory
 of each dispatch it ends, and `dispatch audit` names a directory no
 live dispatch names (§2.1). A brief names a dispatch's directory by
 that rule.
+
+**An install from a dispatch's directory takes no release younger than
+the project's own bound**, the `exclude-newer` of `pyproject.toml`. `uv`
+is held to it by the `uv.toml` that `dispatch claim` writes at the root,
+because `uv` reads the nearest settings at or above the directory it
+runs in: a project with a `[tool.uv]` table of its own reads that
+instead, and `uvx` and `uv tool install` read neither and are given
+`--exclude-newer`. A clone of another project that has no `[tool.uv]`
+table reads the root's file as well, and its lock records no age. There
+`uv sync --locked` and `uv lock --check` refuse, saying that the lock
+needs an update, and `uv run`, `uv sync` and `uv lock` exit zero with the
+clone's `uv.lock` rewritten under this project's age, a pin younger than
+it moved back. Neither is that repository's change: in such a clone `uv`
+runs with `--frozen`, which installs the lock as written, or with
+`--no-config`. A probe with another installer sets the age itself:
+`min-release-age` for `npm`, from 11.10, `registry.global-min-publish-age`
+for `cargo`, from 1.100, and `--uploaded-prior-to` for `pip`, which takes
+an age from 26.1. With an older release of one of these, or an installer
+that has no such setting, a probe installs in a container.
 
 **An environment kept outside the workspace changes no gate command.**
 uv can keep a workspace's environment in a directory of the agent's own
