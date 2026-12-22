@@ -22,9 +22,6 @@ of a claim names the claim, and the schedule of a database's base backups
 names the database. Each has to be read, and a claim of `local` with the
 restore that fills it. What names a claim as its owner has to be of a kind
 that is read.
-
-A claim of `conventions.SC_LOCAL_PATH` is read for its name alone: it comes
-back by the steps of docs/operations.md §3.8, not by a run.
 """
 
 from __future__ import annotations
@@ -93,8 +90,6 @@ class Declared:
     """What a run reads of the program of `apps`."""
 
     claims: tuple[Claim, ...]
-    by_hand: tuple[Ref, ...]
-    """The claims of `local-path`."""
     databases: tuple[Database, ...]
     counts: Mapping[Ref, int]
     """The count of each workload."""
@@ -112,24 +107,18 @@ def parse(printed: str) -> Declared:
             found.append((Resource(ref, urn, recorded=bool(step.old)), step.new))
 
     claims: list[Claim] = []
-    by_hand: list[Ref] = []
     databases: list[Database] = []
     counts: dict[Ref, int] = {}
     for resource, it in found:
         ref, inputs = resource.ref, at(it, 'inputs')
         if ref.kind == CLAIM:
-            match at(inputs, 'spec', 'storageClassName'):
-                case conventions.SC_LOCAL:
-                    claims.append(_claim(resource, found))
-                case conventions.SC_LOCAL_PATH:
-                    by_hand.append(ref)
-                case _:
-                    pass
+            if at(inputs, 'spec', 'storageClassName') == conventions.SC_LOCAL:
+                claims.append(_claim(resource, found))
         elif ref.kind == DATABASE:
             databases.append(Database(resource, _own_archive(inputs)))
         elif ref.kind in WORKLOADS:
             counts[ref] = _count(ref, at(inputs, 'spec', 'replicas'))
-    _refuse_short(found, claims, by_hand, databases)
+    _refuse_short(found, claims, databases)
     if not claims and not databases:
         raise Refused('the preview of `apps` declares no claim of `local` and no database')
     held = [(_ref(it.old), it.urn) for it in read]
@@ -142,15 +131,12 @@ def parse(printed: str) -> Declared:
             )
     return Declared(
         tuple(sorted(claims, key=lambda it: it.ref)),
-        tuple(sorted(by_hand)),
         tuple(sorted(databases, key=lambda it: it.ref)),
         counts,
     )
 
 
-def _refuse_short(
-    found: list[tuple[Resource, object]], claims: list[Claim], by_hand: list[Ref], databases: list[Database]
-) -> None:
+def _refuse_short(found: list[tuple[Resource, object]], claims: list[Claim], databases: list[Database]) -> None:
     """Refuse a preview that declares copies of what was not read, or of a claim of `local` whose restore was not.
 
     What declares the copies is found by the `kind` it is declared with and
@@ -167,7 +153,7 @@ def _refuse_short(
         for ref, it in handed
         if at(it, 'kind') == SCHEDULE
     }
-    read = {*(it.ref for it in claims), *by_hand, *(it.ref for it in databases)}
+    read = {*(it.ref for it in claims), *(it.ref for it in databases)}
     if unread := sorted((backed | archived) - read):
         raise Refused(f'the preview of `apps` is read short: it declares copies of {unread[0]}, which is not read')
     if bare := sorted(it.ref for it in claims if it.ref in backed and it.restore is None):

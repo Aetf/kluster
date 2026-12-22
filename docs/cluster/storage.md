@@ -13,7 +13,7 @@ resort, object storage used directly where an app supports it.
 > §2.1). 2026-08-22: JuiceFS root causes documented (§1), VPS
 > syncthing/dav disposition decided (§6), and — economy pass —
 > **Longhorn deferred out of the initial build** in favor of
-> local-path + VolSync (§3), with adoption criteria on file.
+> volumes on the node + VolSync (§3), with adoption criteria on file.
 > Snapshot-capable local volumes are the cluster's default class,
 > `local`, served by `TopoLVM` (§3.4). Companion to
 > [nodes.md](nodes.md); topology and pools per
@@ -60,10 +60,9 @@ resort, object storage used directly where an app supports it.
 
 | Class | Backing | Access | Use for | Not for |
 | --- | --- | --- | --- | --- |
-| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the metrics stores, which restore themselves from their own backups (§5); the log store, which is backed up nowhere and starts empty; a cache too large for an `emptyDir`, made with its pod; the class the claims under `local-path` cross to | anything that may need to change nodes |
+| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the metrics stores, which restore themselves from their own backups (§5); the log store, which is backed up nowhere and starts empty; a cache too large for an `emptyDir`, made with its pod | anything that may need to change nodes |
 | `local-clone` | the same pools, bound at once rather than at the first mount | RWO, on its source's node | a volume made from another one: the clone a backup's mover reads (§3.1) | a claim with no source, which would bind before its pod has a node; a workload |
-| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | a claim under `off` that has not crossed to `local`; none is declared | a claim declared from now on |
-| `local-path` + VolSync | same local-path, plus a per-claim restic schedule to the backup bucket: `claim` under a retention class, its class named | RWO, node-pinned; **movable by copy** (§3.1) | a backed claim that has not crossed to `local` | a claim declared from now on |
+| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | nothing: no claim is declared of it | any claim |
 | ~~`longhorn`~~ (deferred, §3.2) | Longhorn v1 engine | RWO | — not in the initial build — | — |
 | NAS (`nas_claim`) | a static NFS PersistentVolume over a path of the host's one export, and its claim | RWX or read-only, the worker only | bulk media, large read-mostly sets | a pod that may not be held at home; databases |
 | `cloud-block-<row>` | `local-path` served from an OCI block volume on a cloud node, one per node (`conventions.NODE_VOLUMES`), mounted at `/var/mnt/<name>` (§6) | RWO, node-pinned | the preserved dataset on a cloud node: the hath cache | a pod held at home; anything a node may have to lose |
@@ -76,20 +75,19 @@ declares, whose claim Kubernetes makes with the pod and deletes with it.
 It is for a cache too large for an `emptyDir`, which is on the disk of the
 node's images, and it counts in the node's pool as any claim of its size
 does. `claim` is the one call for a claim on a node that outlives its pod.
-It is of `local` unless its call names another class: a node volume's, or
-`local-path`, which marks a claim that has not yet crossed to `local`.
-Its retention is required: `backed(<class>, <key>)`, a retention class
-with the namespace's writer key (§4), which the claim's repository
-Secret carries, or `off('<reason>')`, which emits the claim alone. A
-claim under a retention class is of one of the two classes on a node's
-shared disk, and `claim` refuses one on a node volume. A claim under
-`off` has no writer scope and takes no key. The class and the key are
-one value, so a claim under a class with no key, and one under `off`
-with a key, do not type-check. A namespace with no claim under a class
-has no `volsync` family in `conventions.backup.BACKED_NAMESPACES`, so
-`physical` mints it no such key. `nas_claim` is the one claim on the
-NAS, with no retention to set, since the source's own regime is its
-safety net. declarative/workloads.md §2 says how each is chosen.
+It is of `local` unless its call names a node volume's class. Its
+retention is required: `backed(<class>, <key>)`, a retention class with
+the namespace's writer key (§4), which the claim's repository Secret
+carries, or `off('<reason>')`, which emits the claim alone. A claim under
+a retention class is of `local`, whose snapshots its copies and its
+restore go through, so `claim` takes `storage_class` beside `off` alone. A
+claim under `off` has no writer scope and takes no key. The class and the
+key are one value, so a claim under a class with no key, and one under
+`off` with a key, do not type-check. A namespace with no claim under a
+class has no `volsync` family in `conventions.backup.BACKED_NAMESPACES`, so
+`physical` mints it no such key. `nas_claim` is the one claim on the NAS,
+with no retention to set, since the source's own regime is its safety net.
+declarative/workloads.md §2 says how each is chosen.
 
 A snapshot of a volume of `local` is asked for through the
 `VolumeSnapshotClass` `local`, the default one.
@@ -130,8 +128,8 @@ a reboot and a `talosctl upgrade`, which keeps `/var`. It is lost on
 `talosctl reset`, whose default wipe takes the whole system disk; when
 the node is reinstalled, or replaced by a new cloud instance or a
 rebuilt worker VM; and with the system disk itself. Nothing on
-it outlives its node, which is why the class holds data a backup copies
-to the bucket (§3.1, §5) and data that can be derived again.
+it outlives its node, which is why the class holds only data that can be
+derived again.
 
 **New rule: a volume's root is closed when it is mounted and given to
 the mounting pod's group; the driver closes it, and the pod's `fsGroup`
@@ -227,19 +225,19 @@ mechanism serves as:
     `rsync-tls` mover (below), which loses nothing. Both work identically
     same-site and cross-site, with no claimRef surgery.
 
-**New rule: the form of a backed claim follows its class. One of `local`
-restores itself each time it is made; one of `local-path` is restored by
-hand (operations.md §3.8) until it is made again on `local`.**
+**New rule: a backed claim is of `local`, and restores itself each time
+it is made.**
 
-| | A backed claim of `local` | A backed claim of `local-path` |
-| --- | --- | --- |
-| Its copy | `Clone`: the claim as it stood at one instant, read from a clone | `Direct`: the claim itself, read file by file while its application writes, since the class has no snapshots |
-| What it starts from when it is made | its repository's newest copy, or the one its declaration names | nothing |
-| Where it binds | where its pod is placed; nothing is restored for a workload with no pod | where its pod or its source's mover is placed, whichever comes first |
-| Beside it on one pod | a node volume's claim or one nothing backs up, and no second backed claim | a claim nothing backs up, and neither a second backed claim nor a node volume's claim |
-| How it changes node | by being made again where its pod is placed, without what was written since its newest copy | by the move below, which loses nothing |
+-   **Its copy** is a `Clone`: the claim as it stood at one instant, read
+    from a clone.
+-   **It starts from** its repository's newest copy, or the one its
+    declaration names.
+-   **It binds** where its pod is placed; nothing is restored for a
+    workload with no pod.
+-   **It changes node** by being made again where its pod is placed,
+    without what was written since its newest copy.
 
-**How a claim of `local` restores itself.** Its `dataSourceRef` names a
+**How a claim restores itself.** Its `dataSourceRef` names a
 `ReplicationDestination` of the claim's own name, which the same call
 declares. The pod is placed first, by its constraints and by capacity
 (§3.4). The destination's mover follows it: it requires the node of a
@@ -346,77 +344,41 @@ the Kubernetes versions whose scheduler the third was. A pin outside
 either fails `tests/test_volsync_layers.py`, which says what to read and
 what each finding decides.
 
-**A `Direct` copy of an embedded database can be torn.** The mover
-reads the claim file by file while the application keeps writing to
-it, which is what `Direct` means. So a claim of `local-path` whose
-application keeps an embedded database in it, an engine the application
-links and that writes files of its own on the claim rather than a server
-it connects to, can be copied in a state that no crash leaves behind. A
-SQLite file can be read beside a write-ahead log that a checkpoint has
-already folded into it. A `RocksDB` manifest can name table files that a
-compaction created after the copy listed the directory, or deleted
-before the copy read them. Such a copy restores faithfully and matches
-its checksums, yet the engine refuses to open it.
-
-The definition decides which claims these are. Among the applications
-rfc-008 §4.2 gives a backed claim, they are today:
-
--   matrix, whose continuwuity keeps `RocksDB`;
--   golinks, whose store is a `LevelDB` directory
-    (`docker/golinks.Containerfile`);
--   syncthing's index, which is `LevelDB` before syncthing 2.0 and
-    SQLite from it;
--   authelia, jellyfin's database and settings, spoolman and shoko,
-    each on SQLite.
-
-qbittorrent's resume data is not among them: it runs
-`--relative-fastresume`, which keeps the data as files of its own, and
-its SQLite resume store is a setting it is not given. seedwatch's
-history is two JSON-lines files the application appends to itself
-(`docker/seedwatch.Containerfile`), which the definition above leaves out.
-
-What answers the case on `local-path` is a procedure. A torn copy is
-found at the restore, when the application does not open it, and the
-copy before it is restored instead (operations.md §3.8), which is the
-RPO §5 states for such a claim. What ends it is the claim's crossing to
-`local`, whose copy is the state a power cut leaves, which every engine
-above is built to recover from (§3.4). The metrics stores are not this
-case: `vmbackup` copies them from a snapshot of their own, and VolSync
-does not copy them at all (§5).
+**A copy is the state a power cut leaves**, which an embedded database, an
+engine the application links and that keeps files of its own on the claim,
+is built to recover from (§3.4). A copy whose application refuses it all
+the same is answered by the one before it (operations.md §3.8).
 
 **The snapshot definitions are VolSync's to start.** Its controller
-watches `VolumeSnapshot` objects and does not start on a cluster that
-does not serve the kind, so `k8s-base` installs `external-snapshotter`'s
+watches `VolumeSnapshot` objects and does not start on a cluster that does
+not serve the kind, so `k8s-base` installs `external-snapshotter`'s
 `snapshot.storage.k8s.io` definitions ahead of it
-(declarative/cluster-infra.md §1, item 5), with the snapshot
-controller of the same release behind them. The one snapshot an
-application's namespace ever holds is a restore's image, since a source
-copies a clone or the claim itself.
+(declarative/cluster-infra.md §1, item 5), with the snapshot controller of
+the same release behind them. The one snapshot an application's namespace
+ever holds is a restore's image, since a source copies a clone.
 
 **A move carries a claim whose data no restore brings back**: one under
-`off`, or a backed one of `local-path`. `claim` refuses `moving_to` on a
-backed claim of `local`, which is made again instead.
+`off`, beside which alone `claim` takes `moving_to`. A backed claim is made
+again instead.
 
 **A move is asked for, and it backs nothing up.** VolSync 0.16.0 has no
-idle mover to leave standing: every source syncs on its first
-reconcile, whatever its trigger, so a restic source declared on a claim
-is a backup at declaration, and restic has no retention of zero, so a
-move through the bucket would leave a snapshot behind it. The
-`rsync-tls` mover needs no bucket, repository or credential: a source
-and a destination copy claim to claim over a Service in the namespace,
-on port 8000. So a claim's name and its restic source's carry a
-generation, the move generation, while its repository, its password and
-its Secret are keyed by its base name, which a move leaves as it is,
-and `claim` takes `moving_to`, the node
-labels the new generation is made on. A move is three merges:
+idle mover to leave standing: every source syncs on its first reconcile,
+whatever its trigger, so a restic source declared on a claim is a backup
+at declaration, and restic has no retention of zero, so a move through the
+bucket would leave a snapshot behind it. The `rsync-tls` mover needs no
+bucket, repository or credential: a source and a destination copy claim to
+claim over a Service in the namespace, on port 8000. So a claim's name
+carries a generation, and `claim` takes `moving_to`, the node labels the
+new generation is made on. A backed claim's source carries the generation
+too, while its repository, its password and its Secret are keyed by its
+base name, which is the same under every generation. A move is three
+merges:
 
 1.  **Copy.** The generation is raised with `moving_to` set, and the
-    workload's replicas are set to zero. The claim of the generation before stays with
-    its restic source, if it has one; the new claim is added, with no
-    source, since one would back up a claim the copy has not filled;
-    and an `rsync-tls` source and destination of one name, both
-    `copyMethod: Direct` and started by hand (`trigger.manual`), copy
-    the one into the other. A copy of a claim in use is torn, and the
+    workload's replicas are set to zero. The claim of the generation
+    before stays, the new claim is added, and an `rsync-tls` source and
+    destination of one name, both `copyMethod: Direct` and started by
+    hand (`trigger.manual`), copy the one into the other. A copy of a claim in use is torn, and the
     apply that sets the replicas to zero orders the request to stop, not
     the end of the pods, which can still be writing their shutdown
     inside their grace period. So the source waits for the pods rather
@@ -438,15 +400,14 @@ labels the new generation is made on. A move is three merges:
     selects every pod of the namespace. The destination's mover is the
     new claim's first consumer, since the claim waits for one, so it binds the claim
     in the workload's stead and the node it lands on is the workload's
-    after the finish. It is held as a restic mover is, to the binder
-    requirements of the constraints the claim is handed (below), and to
-    `moving_to` beside them, which narrows the nodes the workload admits
-    to the target: a disk label, or one node by name. A `moving_to` that
+    after the finish. It is held to the binder requirements of the
+    constraints the claim is handed (below), and to `moving_to` beside
+    them, which narrows the nodes the workload admits to the target: a disk label, or one node by name. A `moving_to` that
     gives one of those labels another value, another site or a value
     of the device's label its nodes do not carry, admits no node, and
     `claim` refuses it rather than render a destination
-    that is never scheduled. The new claim's hold, whatever its class and
-    retention, is a moving volume's (`kluster.lib.k8s.Keeper.MOVING_VOLUME`), which
+    that is never scheduled. The new claim's hold, whatever its class,
+    is a moving volume's (`kluster.lib.k8s.Keeper.MOVING_VOLUME`), which
     records what the destination was given, so a constraint composed onto
     the `Claim`'s constraints after `claim` that the destination was not
     given is refused, as below. The apply waits
@@ -461,9 +422,6 @@ labels the new generation is made on. A move is three merges:
 2.  **Protection off**, where the old claim is protected (§3.3).
 3.  **Finish.** The same generation without `moving_to` removes the old
     claim and the movers, and the workload is scaled up on the target.
-    Under a class, the new source takes its own cache on the target and
-    syncs to the same repository on its first reconcile, and the old
-    source's removal takes its cache.
 
 Every mover states its pod security context, without which `restricted`
 refuses it, as the user the workload runs as, so that it can read the
@@ -487,19 +445,16 @@ claim's class places the destination, which the class's allowed topology
 holds to the volume's node. Data the cluster owns is moved with
 `moving_to` instead.
 
-**New rule:** a seed fills only a node volume's claim, under `off`, that
-is not moving, and `claim` refuses every other before anything is
-registered. On a node's shared disk the destination, the claim's first
-consumer, would bind the claim wherever it landed, in the workload's
-stead, which is a move's case under another name; a node volume's class
-places the claim through its allowed topology, so being first decides
-nothing there. Under a retention class the restic source, which syncs on
-its first reconcile, would keep a snapshot of the half-filled claim for
-the class's whole retention. Beside `moving_to` it is a second copy into
-the claim at the same time. An empty tag is refused too: with no
-schedule it is VolSync's trigger-less sync, which starts again as soon
-as each one ends (`statemachine/machine.go`, `shouldSync`, VolSync
-0.16.0).
+**New rule:** a seed fills only a node volume's claim that is not moving,
+and `claim` refuses every other before anything is registered. Like the
+move, it is taken beside `off` alone. On a node's shared disk the
+destination, the claim's first consumer, would bind the claim wherever it
+landed, in the workload's stead, which is a move's case under another
+name; a node volume's class places the claim through its allowed topology,
+so being first decides nothing there. Beside `moving_to` it is a second
+copy into the claim at the same time. An empty tag is refused too: with no
+schedule it is VolSync's trigger-less sync, which starts again as soon as
+each one ends (`statemachine/machine.go`, `shouldSync`, VolSync 0.16.0).
 
 **New rule:** a waited tag is set only while the pass before it is idle,
 and every tag is new to the pair, which has never recorded it. VolSync
@@ -513,42 +468,26 @@ already there, so a pass asked for again, after a rollback in which the
 source was written, takes a new tag. Idle reads as `lastManualSync`
 holding the previous tag and no `lastSyncStartTime`, on both objects.
 
-**The mover of a `Direct` copy runs where the workload does.** A
-`local-path` claim binds on the node its first consumer is scheduled to,
-and VolSync 0.16.0 places a `Direct` mover beside a pod that uses the
-claim and gives it no node selection at all while no pod does. So a
-source that reaches a claim before the workload's pod would bind the
-claim wherever its mover landed, which may be a node the workload can
-never run on. `claim` therefore takes the workload's `constraints`
-(`kluster.lib.k8s.Constraints`, declarative/workloads.md §1), which the
-`Claim` it returns records, with the claim's own hold composed in, and
-the workload's pod states from there, so the two are one value. The
-mover of a `Direct` copy carries their required node affinity as
-`moverAffinity`, which decides the nodes the claim may bind on, and the
-node chosen is the workload's for the claim's whole life. Whichever of
-the mover and the workload's pod is scheduled first, whether on the
-claim's first sync or after the claim is made again, the claim binds on
-a node the workload's constraints admit.
+**A move's destination runs where the workload may.** A claim on a node's
+shared disk binds on the node its first consumer is scheduled to, and
+that is the destination's mover, which VolSync 0.16.0 gives no node
+selection of its own. So `claim` takes the workload's `constraints`
+(`kluster.lib.k8s.Constraints`, declarative/workloads.md §1), and the
+destination carries what they require. The `Claim` it returns records them,
+with the claim's own hold composed in, and the workload's pod states them
+from there, so the two are one value.
 
 **New rule:** the constraints are every node constraint the workload is
 under. A pod that a volume already holds to its site, as a `nas_claim`
 does, hands its claims the home site too (`NasClaim.constraints`), since
-otherwise a claim's mover may bind the claim on a node the volume never
-reaches. During a copy, the constraints are the workload's on the claim
-being copied; the copy names the target in the finish.
+otherwise a move's destination may bind the claim on a node the volume
+never reaches. During a copy, the constraints are the workload's on the
+claim being copied; the copy names the target in the finish.
 
-**New rule:** a workload mounts at most one backed claim of `local-path`,
-and none beside a node volume's claim. `claim` refuses a backed claim of
-`local-path` handed the constraints of either, the form a workload's
-second claim takes (`<first>.constraints`): its movers could bind on
-different nodes. Each claim's mover binds its own claim and is scheduled
-apart from the others, and the constraints state no node, so a mover can
-bind its claim on one node while the pod's other claim is on another,
-and the pod, which needs both, then runs on neither. A claim of `local`,
-and one nothing backs up, binds where its pod is placed, so either may
-stand beside a node volume's claim. A second backed claim has no place
-on a pod whatever its class: `Claim.pod` writes the volume and the label
-of one claim, and refuses a second by name.
+**New rule:** a workload mounts at most one backed claim. `Claim.pod`
+writes the volume and the label of one claim, and refuses a second by
+name. The same pod may mount a node volume's claim or one nothing backs
+up as well, since a backed claim binds where its pod is placed.
 
 **New rule:** a claim is moved only while it is the one claim on a node
 its pod mounts, and two claims of one pod are not moved together. That
@@ -567,60 +506,55 @@ composition of their constraints is refused the same way
 site rather than to one node, so it stays beside a claim being moved.
 The finish removes `moving_to`, and with it the rule.
 
-**New rule:** a workload that requests the GPU hands each of its claims
-on a node's shared disk the GPU's hold
-(`kluster.components.apps.GPU_HOLD`). The mover of a `Direct` copy, and
-the destination of a move, bind the claim in the workload's stead and
-request no GPU, so the scheduler would place either on a node without
-one, and the claim bound there would leave the workload, which needs the
-claim and the GPU, no node to run on. The hold names the label and value
-the GPU plugin's node rule sets on a node with the GPU
+**New rule:** a workload that requests the GPU hands each of its claims on
+a node's shared disk the GPU's hold (`kluster.components.apps.GPU_HOLD`).
+The destination of a move binds the claim in the workload's stead and
+requests no GPU, so the scheduler could place it on a node without one,
+and the claim bound there would leave the workload, which needs the claim
+and the GPU, no node to run on. The hold names the label and value the GPU
+plugin's node rule sets on a node with the GPU
 (`kluster.components.gpu.GPU_NODE`), which the plugin selects its nodes
-by, and each such binder carries it in its affinity beside the
-workload's requirements
-(`kluster.lib.k8s.Constraints.binder_requirements`), so it binds the
-claim only on a node the GPU plugin serves. Such a node offers
+by, and the destination carries it in its affinity beside the workload's
+requirements (`kluster.lib.k8s.Constraints.binder_requirements`), so it
+binds the claim only on a node the GPU plugin serves. Such a node offers
 `GPU_RESOURCE` while its GPU is bound to `i915`, the one driver the
-worker's image carries; the rule labels a GPU bound to `xe` as well,
-which the plugin offers as another resource. The workload's pod states
-no such requirement, since the scheduler reads its request.
+worker's image carries; the rule labels a GPU bound to `xe` as well, which
+the plugin offers as another resource. The workload's pod states no such
+requirement, since the scheduler reads its request.
 
-The hold of a backed claim of `local-path`, and of a claim being moved,
-records what its binder was given, and a constraint composed onto that
-claim's constraints that its binder was not given is refused
-(`kluster.lib.k8s.Constraints`): a site, an architecture or a device the
-claim was not handed. So no constraint can reach the pod and miss the
-binder. Any other claim has no binder, so its hold refuses nothing
-composed after it; the render holds every claim on a shared disk to the
-rule all the same: whatever is held to the binder requirements of the
-constraints a claim records admits only nodes its pod, with the GPU it
-requests, can run on (`tests/test_apps_placement.py`). No node carries
-the label until the worker's GPU is bound to the device plugin
-(declarative/cluster-infra.md §1, item 7), and until then a binder of
-such a claim stays pending, as the workload does.
+The hold of a claim being moved records what its destination was given,
+and a constraint composed onto that claim's constraints that the
+destination was not given is refused (`kluster.lib.k8s.Constraints`): a
+site, an architecture or a device the claim was not handed. So no
+constraint can reach the pod and miss the destination. Any other claim is
+bound by its pod, so its hold refuses nothing composed after it; the
+render holds every claim on a shared disk to the rule all the same:
+whatever is held to the binder requirements of the constraints a claim
+records admits only nodes its pod, with the GPU it requests, can run on
+(`tests/test_apps_placement.py`). No node carries the label until the
+worker's GPU is bound to the device plugin (declarative/cluster-infra.md
+§1, item 7), and until then the destination of such a claim stays pending,
+as the workload does.
 
-Every claim with a mover, a restic source's, a restore's, a move's pair
-or a seed's, carries the allow for its movers' traffic, which reaches
-the claim's namespace, the cluster's DNS and, for a restic mover, the
-bucket's endpoint, and nothing else. The allow is a narrowing: its first
-egress rule turns default-deny on for the movers' egress, and without it
-a mover is held only by its namespace's own policies, under which a
-seed's movers on an `off` claim would reach the public internet.
-**Unproven live**: the whole form of a backed claim of `local`, its
-restore and its release; a seed's destination placed by the class's
-topology alone on a claim that is not yet bound, and its source reading
-a read-only NFS volume under `all_squash` with `rsync -A`; the
-destination's mover placing a claim that is not yet bound, a restic
-mover's affinity holding such a claim to its workload's constraints and
-to the nodes the GPU plugin's rule labels, the destination's affinity
-doing the same beside `moving_to`, the destination's Service resolving
-by its DNS name in the source's `address`, the copy's timeout per GiB,
-the movers' resource figures, restic's calls on the bucket itself under
-a key scoped to one prefix, and the copy's source held pending by a
-terminating pod of the workload, read during the first copy's apply as
-the source mover's `FailedScheduling` events for pod anti-affinity while
-the pod is `Terminating`, and its `PodScheduled` time after the pod is
-gone.
+Every claim with a mover, a restic source's, a restore's, a move's pair or
+a seed's, carries the allow for its movers' traffic, which reaches the
+claim's namespace, the cluster's DNS and, for a restic mover, the bucket's
+endpoint, and nothing else. The allow is a narrowing: its first egress
+rule turns default-deny on for the movers' egress, and without it a mover
+is held only by its namespace's own policies, under which a seed's movers
+on an `off` claim would reach the public internet. **Unproven live**: a
+restore from a copy that `restore_as_of` names; a seed's destination
+placed by the class's topology alone on a claim that is not yet bound, and
+its source reading a read-only NFS volume under `all_squash` with `rsync
+-A`; the destination of a move placing a claim that is not yet bound, its
+affinity holding that claim to its workload's constraints and to the nodes
+the GPU plugin's rule labels beside `moving_to`, its Service resolving by
+its DNS name in the source's `address`, the copy's timeout per GiB, the
+resource figures of an `rsync-tls` mover, and the copy's source held
+pending by a terminating pod of the workload, read during the first copy's
+apply as the source mover's `FailedScheduling` events for pod
+anti-affinity while the pod is `Terminating`, and its `PodScheduled` time
+after the pod is gone.
 
 The cost is planned downtime proportional to volume size per move —
 acceptable because moves are rare, deliberate events (the legacy cluster
@@ -921,24 +855,10 @@ the pool is lost, the `Node` is deleted, the worker's as any other's
 (operations.md §3.1, §3.2). So a claim that stands has its volume, and a
 lost one is absent.
 
-**New rule: a claim declared from now on is of `local`.** A claim that
-names `local-path` at its call is one still to cross. A backed one
-crosses by being made again as a new generation on `local`, which
-restores it from its repository's newest copy. What was written since
-that copy is lost, so the crossing takes one first, with the workload
-stopped; its procedure is not written yet
-([Aetf/kluster-ops#1203](https://github.com/Aetf/kluster-ops/issues/1203)).
-One under `off` crosses by §3.1's move.
-The metrics and log stores' claims are made by no `claim`, but by the
-VictoriaMetrics operator, of `local`. On a claim made again a metrics
-store restores itself (§5), and the log store starts empty.
-A database's instance is of `local`, and one whose claim was made of
-`local-path` crosses when its `Cluster` is made again, from its own
-archive (§3.3, §5). **Evidence** that a claim's crossing should
-not wait is a restore whose newest copy holds an embedded database the
-engine refuses, while a copy before it opens. One such reading is
-enough, since it is the failure `Direct` allows, observed (operations.md
-§3.8).
+**New rule: a claim declared from now on is of `local`.** The metrics and
+log stores' claims are made by no `claim`, but by the VictoriaMetrics
+operator, of `local`. On a claim made again a metrics store restores itself
+(§5), and the log store starts empty. A database's instance is of `local`.
 
 What the driver does not change: Barman and `vmbackup` stay, and a lost
 node is restored from the bucket, since a snapshot is in its volume's
@@ -1348,16 +1268,13 @@ too. `--live` hides all the same, for a source that cannot open what the
 prefix holds and so writes nothing (step 1 of `BackupStale`, below), and
 for a database that returns to a volume from before a recovery (item 3).
 
-RPO: ≤1 h for etcd, ~0 for CNPG (WAL), ≤1 h for the metrics history,
-and for a volume the period of its retention class's schedule
-(`conventions.backup.RETENTION_CLASSES`): ≤24 h under the daily
-`STANDARD` and `PRECIOUS`, ≤7 days under the weekly `BULKY`. A volume
-of `local-path` whose application keeps an embedded database (§3.1) holds
-that period while its latest copy opens, and up to twice it when it does
-not, since its restore then takes the copy before it: ≤24 h and up to 48
-h under a daily class. When neither opens, the restore goes back a copy
-at a time until one does (operations.md §3.8). RTO: rebuild either site
-from Pulumi + backups in ~1–2 h hands-on.
+RPO: ≤1 h for etcd, ~0 for CNPG (WAL), ≤1 h for the metrics history, and
+for a volume the period of its retention class's schedule
+(`conventions.backup.RETENTION_CLASSES`): ≤24 h under the daily `STANDARD`
+and `PRECIOUS`, ≤7 days under the weekly `BULKY`. A copy its application
+refuses costs one period more, since the restore then takes the copy
+before it (operations.md §3.8). RTO: rebuild either site from Pulumi +
+backups in ~1–2 h hands-on.
 
 **`BackupStale`**, `routine`: a backup whose last success is older
 than its retention class allows (`conventions.backup.RETENTION_CLASSES`,
@@ -1597,4 +1514,4 @@ reason to write the criterion, not a license to skip it.
     unchanged verdicts — SeaweedFS's cloud modes lose either caching or
     encryption; S3QL is single-mounter; s3backer is a block device with the
     same mobility problems as local-path. None beat "object storage direct
-    where possible, local-path + VolSync otherwise".
+    where possible, volumes on the node + VolSync otherwise".

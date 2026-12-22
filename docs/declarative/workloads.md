@@ -171,9 +171,8 @@ be preserved (see the worked example).
     JuiceFS quarantine gate (storage.md §6), per app, in writing.
 
 **A claim's pod writes in its component's `blockio` class.** A claim on a
-node's shared disk, of `local` or of `local-path`, is held to no site,
-and on a control plane the class caps what the pod writes to the disk
-etcd shares (nodes.md §1.2). Every pod of the workload that mounts the
+node's shared disk is held to no site, and on a control plane the class
+caps what the pod writes to the disk etcd shares (nodes.md §1.2). Every pod of the workload that mounts the
 claim carries the annotation the `Claim` holds for it
 (`pod_annotations`), which `Claim.pod` writes; a mover carries none.
 
@@ -193,8 +192,9 @@ claim, never at the claim's root.
     a node that outlives its pod, of `size` GiB. A cache that lives as
     long as its pod and is too large for an `emptyDir` is a generic
     ephemeral volume of `local` in the pod instead (storage.md §2).
-    `storage_class` is named only for a node volume's claim, and for a
-    claim still on `local-path` (storage.md §3.4). `retention` is
+    `storage_class` is named only for a node volume's claim. It,
+    `moving_to` and `stopped` are taken beside `off` alone, since a
+    claim under a class is of `local` and restores itself. `retention` is
     `backed(<class>, <key>, restore_as_of=None)`, a retention class (§3)
     with the namespace's writer key, or `off('<reason>')`, which emits
     the claim alone and takes no key, since `off` has no writer scope. The key is the ciphertext of the namespace's sealed writer
@@ -215,30 +215,24 @@ claim, never at the claim's root.
     writes. A claim of `local` binds where its pod is placed, so it may
     stand beside a node volume's claim or one under `off`; `Claim.pod`
     writes one claim's volume and label, so a pod mounts one backed
-    claim. The mover of a backed claim of `local-path` may reach the
-    claim first, so it carries the constraints' node affinity and the
-    label of the nodes that offer each device they hold the pod to
-    (`Constraints.binder_requirements`), and binds the claim only on a
-    node the workload may run on (storage.md §3.1). A workload mounts at
-    most one such claim, and none beside a node volume's claim, since
-    the mover could bind it on another node than the pod's other claim;
-    `claim` refuses it under such a claim's constraints, and refuses any
-    constraint composed onto its own that its mover was not given, a
-    site, an architecture or a device. The generation, `moving_to` and
-    `stopped`, the match labels of the workload's pod selector, whose
-    pods the copy's source waits to be gone, are how a claim moves that
-    does not restore itself (storage.md §3.1). During a copy its
-    destination binds the new claim, so the same refusal holds against
-    what the destination was given, whatever the claim's class and
-    retention, and a claim is moved only while it is the one claim on a
-    node its pod mounts: `claim` refuses a claim being moved, into any
-    class, beside a second claim on a node, of any kind, a second claim
-    being moved included. `protect` protects the claim, for precious
-    data and for a node volume's (storage.md §3.3). The caller's `opts`
+    claim. The generation, `moving_to` and `stopped`, the match labels
+    of the workload's pod selector, whose pods the copy's source waits
+    to be gone, are how a claim moves that does not restore itself
+    (storage.md §3.1). During a copy its destination binds the new
+    claim, so it carries the constraints' node affinity and the label of
+    the nodes that offer each device they hold the pod to
+    (`Constraints.binder_requirements`), and `claim` refuses any
+    constraint composed onto its own that the destination was not given,
+    a site, an architecture or a device. A claim is moved only while it
+    is the one claim on a node its pod mounts: `claim` refuses a claim
+    being moved, into any class, beside a second claim on a node, of any
+    kind, a second claim being moved included. `protect` protects the
+    claim, for precious data and for a node volume's (storage.md §3.3).
+    The caller's `opts`
     carries the dependency on the namespace, which `namespace` names as
     a plain string, since the repository's path is built from it.
 -   **`AsOf(time, previous=0)`**, as the `restore_as_of` of `backed`,
-    names the copy a claim of `local` starts from: the newest taken at or
+    names the copy a backed claim starts from: the newest taken at or
     before `time`, or the `previous`-th before that one. Without it a
     claim starts from its repository's newest copy. `time` carries its
     zone, and a count cannot be written without one, since a count from
@@ -250,7 +244,6 @@ claim, never at the claim's root.
     the merge after it; while a claim carries one, every run of the
     program warns, naming the claim and the copy. A value left set
     restores that old copy at every later making, a lost node's included.
-    `claim` refuses it on `local-path`, where nothing would read it.
 -   **`may_be_empty='<reason>'`**, the other option of `backed`, declares a
     claim whose empty copy is no finding (§3). An empty reason is refused.
 -   **`Claim.pod(*, volume, labels, containers, volumes,
@@ -330,9 +323,8 @@ per-app number:
     across every affected app.
 -   **A `claim` under a class** emits, beside the claim, a VolSync
     `ReplicationSource` with the restic mover, scheduled by the retention
-    class. It copies a clone of a claim of `local` (`copyMethod: Clone`)
-    and a claim of `local-path` itself (`Direct`), which has no snapshots
-    (cluster/storage.md §3.1). It writes to the repository at
+    class. It copies a clone of the claim (cluster/storage.md §3.1), and
+    writes to the repository at
     `conventions.volsync_repo_path` of its namespace and its base name
     (`<bucket>/volsync/<namespace>/<name>`). The repository's password
     is generated into state and protected, since restic opens the

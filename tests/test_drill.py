@@ -353,18 +353,6 @@ def _discovered(uuid: str | None, partition_uuid: str | None, *, label: str = f'
     return '\n'.join(json.dumps({'node': '10.20.0.11', 'spec': each}, indent=2) for each in (other, spec))
 
 
-def _sources(copy_methods: dict[str, str]) -> str:
-    """The backed claims' sources, by `<namespace>/<name>`, as `kubectl get -o json` lists them."""
-    items = [
-        {
-            'metadata': dict(zip(('namespace', 'name'), key.split('/'), strict=True)),
-            'spec': {'restic': {'copyMethod': how}},
-        }
-        for key, how in copy_methods.items()
-    ]
-    return json.dumps({'items': items})
-
-
 def estate() -> Estate:
     """The estate as a rebuild meets it: every read answers whole, every write succeeds."""
     stand = Estate()
@@ -400,7 +388,6 @@ def estate() -> Estate:
         cluster.history(readings.EARLIEST_QUERY),
         reply=done('{"data":{"result":[{"value":[0,"1700000000"]}]}}'),
     )
-    stand.answer('kubectl', 'get', 'replicationsource', reply=done(_sources({'apps/one': 'Clone'})))
     stand.answer('ssh', reply=done())
     stand.answer('credentials', reply=done())
     stand.answer('perf', reply=done())
@@ -626,7 +613,7 @@ class Stores:
             )
             for source in self.sources
         ]
-        return Declared(tuple(claims), (), (Database(made(DB), self.own_archive),), {})
+        return Declared(tuple(claims), (Database(made(DB), self.own_archive),), {})
 
     def snapshots(self, prefix: hide.Prefix, outputs: Mapping[str, object]) -> Sequence[str]:
         assert outputs == {'keys': SECRET}
@@ -2201,7 +2188,7 @@ def test_the_dispatched_run_is_waited_for_until_the_forge_lists_it(drill: Drill)
     assert _watched(drill) == ['2']
 
 
-@pytest.mark.parametrize(('step', 'next_part'), [('0', 'claims'), (steps.STEP_9, 'chain')])
+@pytest.mark.parametrize(('step', 'next_part'), [('0', 'declared'), (steps.STEP_9, 'chain')])
 def test_a_controller_serving_another_certificate_than_the_committed_one_stops_the_step(
     drill: Drill, step: str, next_part: str
 ) -> None:
@@ -2212,18 +2199,6 @@ def test_a_controller_serving_another_certificate_than_the_committed_one_stops_t
     assert drill.run(step) == cli.STOPPED
 
     assert f'-- {next_part}' not in drill.said
-
-
-def test_a_backed_claim_of_local_path_stops_the_rebuild_before_the_go(drill: Drill) -> None:
-    drill.stand.answer(
-        'kubectl', 'get', 'replicationsource', reply=done(_sources({'apps/one': 'Clone', 'apps/two': 'Direct'}))
-    )
-
-    assert drill.run('0') == cli.STOPPED
-
-    assert drill.record().verdict('0') is Verdict.FAIL
-    assert any('apps/two' in line and 'apps/one' not in line for line in drill.said)
-    assert not any('Type `go`' in question for question in drill.person.asked)
 
 
 # --------------------------------------------------------------------------

@@ -28,8 +28,8 @@ what its claim records for its pod, fails here whichever component it is:
     mounts the claim being restored;
 -   a pod held to the binder requirements of what a claim on a node's shared
     disk records admits only nodes the claim's pod can run on, the GPU it
-    requests included, so whatever binds the claim in the pod's stead, a
-    restic mover or a move's destination, binds it where the pod runs;
+    requests included, so a move's destination, which binds the claim in the
+    pod's stead, binds it where the pod runs;
 -   a pod that mounts a claim on a node's shared disk writes in the blockio
     class `conventions.ETCD_DISK_WRITER`, and a mover in none;
 -   a pod a volume or a device keeps to one node runs at the held priority;
@@ -635,7 +635,7 @@ def binder_spec(constraints: Constraints) -> dict[str, Any]:
 def test_a_binder_held_to_what_a_claim_on_a_shared_disk_was_handed_binds_it_only_where_its_pod_can_run(
     program: Program,
 ) -> None:
-    """A restic mover, or a move's destination, binds the claim in its pod's stead, held to the constraints the claim records.
+    """A move's destination binds the claim in its pod's stead, held to the constraints the claim records.
 
     It requests no GPU, so a constraint the pod composes onto the claim's
     after `claim`, a device's hold most of all, never reaches it. Read on
