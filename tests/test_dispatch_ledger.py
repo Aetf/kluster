@@ -609,7 +609,18 @@ def _block(data: dict[str, object]) -> str:
     return f'{record.HEADING}\n\n```json\n{json.dumps(data)}\n```\n'
 
 
+#: A claim record that reads, but for what a case writes after its block.
+READABLE = _block(
+    {
+        'event': 'claim',
+        'session': SESSION,
+        'front': {'issue': 30, 'role': 'builder', 'done': 'It merges.', 'owned': ['a.py']},
+    }
+)
+
 UNREADABLE = {
+    'text after the block': f'{READABLE}\n---\nand a line of its own\n',
+    'the attribution twice': f'{READABLE}\n{record.ATTRIBUTION}\n\n{record.ATTRIBUTION}',
     'no block': f'{record.HEADING}\n\nquoted in a review, the block left out',
     'another issue': _block(
         {'event': 'claim', 'session': SESSION, 'front': {'issue': 31, 'role': 'builder', 'owned': ['a.py']}}
@@ -786,6 +797,15 @@ def test_a_blank_operators_word_is_refused_wherever_it_is_taken(forge: MemoryFor
     with pytest.raises(claim.WordRefused):
         claim.abandon(forge, 17, SESSION, word)
     assert ledger.CLAIMED in forge.issues_[17].labels and not forge.issues_[17].comments
+
+
+def test_a_record_a_cloud_sessions_proxy_ended_with_its_attribution_reads(forge: MemoryForge) -> None:
+    forge.add(17, PARALLEL, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
+    (written,) = forge.issues_[17].comments
+    forge.issues_[17].comments[0] = Comment(f'{written.body}\n\n{record.ATTRIBUTION}', mine=True)
+    (live,) = ledger.claims(forge).live[17]
+    assert live.owned == (OwnedPath.parse('tests/test_one.py'),)
 
 
 def test_a_record_saved_with_crlf_line_endings_reads(forge: MemoryForge) -> None:
