@@ -19,13 +19,13 @@ configured is the gateway census's answer (`conventions.gateway.RESOLVERS`), so
 no instance is spelled out here either.
 
 The addresses of two blocks are not written down: the anchors, `kluster.hosts`
-and `vip1.hosts`, and the apex of each zone the cluster answers at its apex
-(`base.SERVED_APEX_ZONES`), which carries `kluster.hosts`'s two addresses
-because a zone apex cannot alias it. Those addresses are machine
-facts the `physical` stack hands out, so they come across the StackReference,
-and they are the only thing that does. The blocks' shape — labels, families,
-TTLs and comments — is census data and lives with the rest of it; what this
-program supplies is three addresses.
+and `vip1.hosts`, and the apex of each zone an `Apex` row of the exposure
+census names (`conventions.routes.apex_zones`), which carries
+`kluster.hosts`'s two addresses because a zone apex cannot alias it. Those
+addresses are machine facts the `physical` stack hands out, so they come
+across the StackReference, and they are the only thing that does. The blocks'
+shape — labels, families, TTLs and comments — is census data and lives with
+the rest of it; what this program supplies is three addresses.
 """
 
 from __future__ import annotations

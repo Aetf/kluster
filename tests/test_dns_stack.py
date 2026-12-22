@@ -8,8 +8,8 @@ censuses imply, through one resource per instance.
 Every run here is under the parent backstop `kluster.main` installs before a
 real run declares anything, so a resource the program leaves unparented fails
 the run here rather than in `pulumi preview`. The exposure census is set by
-each run rather than inherited: one run holds it empty and one holds a single row,
-because what the stack declares in the rule list is a function of that state.
+each run rather than inherited: one run holds it empty and one holds a route and
+an apex, because the rule list and the served apexes are functions of that state.
 """
 
 import re
@@ -57,10 +57,15 @@ CLIENT_RULE = re.compile(r'\|\|[^^]+\^\$client=(?P<client>\S+)')
 #: A per-domain upstream line: the zone, and where its queries go.
 FORWARDED = re.compile(r'\[/(?P<zone>[^/]+)/\](?P<upstream>\S+)')
 
-#: The one row the routed run declares: a name answered on both sides,
-#: published in the primary zone alone.
+#: The routed run's route: a name answered on both sides, published in the
+#: primary zone alone.
 ROUTE = conventions.routes.Route(host='photos', internet=conventions.routes.PROXIED, lan=conventions.routes.REWRITE)
-EXPOSURE = conventions.routes.Exposure(routes=(ROUTE,))
+#: The routed run's apex, in one zone that is neither a website's nor parked.
+APEX = conventions.routes.Apex(('jiahui.love',))
+EXPOSURES = {
+    'photos': conventions.routes.Exposure(routes=(ROUTE,)),
+    'site': conventions.routes.Exposure(routes=(APEX,)),
+}
 
 
 class AppliedPhysical(Recorder):
@@ -100,8 +105,8 @@ async def stack() -> AppliedPhysical:
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def routed() -> AppliedPhysical:
-    """The program with a census of one row, `ROUTE`."""
-    return await declare_program({'photos': EXPOSURE})
+    """The program with a census of two rows, `ROUTE` and `APEX`."""
+    return await declare_program(EXPOSURES)
 
 
 def records_of(stack: AppliedPhysical, zone: str) -> dict[str, dict[str, Any]]:
@@ -204,6 +209,26 @@ def test_the_anchors_live_only_in_the_primary_zone(stack: AppliedPhysical) -> No
         declared_names = {record['name'] for record in records_of(stack, zone).values()}
         for anchor in (conventions.ANCHOR_CLUSTER, conventions.ANCHOR_VIP1):
             assert f'{anchor}.{zone}' not in declared_names, zone
+
+
+def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_its_zone(routed: AppliedPhysical) -> None:
+    """The row is what declares the apex's records: both of the balancer's families in its zones, and no address elsewhere.
+
+    A route attaches at the apex listener of its zone, behind the balancer,
+    and a request reaches it only where the apex carries the balancer's
+    addresses. A parked zone's apex is the legacy VPS's and is no row's.
+    """
+    for zone in conventions.ALL_ZONES:
+        if zone in conventions.PARKED_ZONES:
+            continue
+        addresses = {
+            (record['type'], record['content'], record['proxied'])
+            for record in records_of(routed, zone).values()
+            if record['name'] == zone and record['type'] in ('A', 'AAAA')
+        }
+        balancer = {('A', LB_ADDRESS, True), ('AAAA', LB_ADDRESS_V6, True)}
+
+        assert addresses == (balancer if zone in APEX.zones else set()), zone
 
 
 def test_the_vip_anchor_is_declared_and_is_v4_only(stack: AppliedPhysical) -> None:
@@ -426,7 +451,7 @@ def test_the_rule_list_is_rendered_from_the_censuses(stack: AppliedPhysical) -> 
 
 
 def test_a_route_in_the_census_is_answered_on_every_resolver(routed: AppliedPhysical) -> None:
-    """The wiring from the exposure census to the rule list, held on a census of one row.
+    """The wiring from the exposure census to the rule list, held on a census of one route.
 
     What a row implies is `rewrites`' subject (`test_dns_rewrites.py`); what
     is asserted here is that the program hands that derivation the census

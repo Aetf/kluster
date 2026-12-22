@@ -5,8 +5,9 @@ by tests — and one only the `dns` program decides and declares from, so it is
 data in this area rather than a convention (style/pulumi.md, dns.md §1). What
 is here is what has nothing to co-locate with: mail, site verifications,
 certificate authority authorization, the family zones, the anchors, and the
-web origin: each apex the cluster answers, which no application's row can
-publish, and the parked zones' apex and `www`, which the legacy VPS answers.
+web origin: the apex of each zone an `Apex` row of the exposure census names,
+for which `apps` publishes nothing, and the parked zones' apex and `www`,
+which the legacy VPS answers.
 
 **The unit is the block: records that appear together, in every zone of one
 set.** The zone set belongs to the block rather than to the record, which is
@@ -23,14 +24,14 @@ module reads `legacy.py` for the retiring VPS's address and anchor name, so
 that both retire with the module that empties at Wave F.
 
 Two blocks carry addresses another stack decides: the cluster anchors, and
-the apex of each zone the cluster answers at its apex (`SERVED_APEX_ZONES`),
-which answers at the balancer's addresses because a zone apex cannot alias
-the anchor that carries them. Their labels, families,
-TTLs and comments are here with the rest of the census, and the three
-addresses behind them come across the `dns` stack's one StackReference. The
-overlay block reaches no other stack — it is derived from the roster in
-`conventions`, the same table `physical` admits members by, and a roster entry
-carries the member's address itself.
+the served apexes, which answer at the balancer's addresses because a zone
+apex cannot alias the anchor that carries them. The served apexes' zones are
+the exposure census's (`conventions.routes.apex_zones`). The two blocks'
+labels, families, TTLs and comments are here with the rest of the records,
+and the three addresses behind them come across the `dns` stack's one
+StackReference. The overlay block reaches no other stack — it is derived from
+the roster in `conventions`, the same table `physical` admits members by, and
+a roster entry carries the member's address itself.
 """
 
 from __future__ import annotations
@@ -49,7 +50,6 @@ __all__ = (
     'CLOUDFLARE_ISSUERS',
     'CLUSTER_ISSUERS',
     'MAIL_ZONES',
-    'SERVED_APEX_ZONES',
     'WORKSPACE_MAIL',
     'ZONE_ISSUERS',
     'AnchorAddresses',
@@ -342,18 +342,13 @@ BASE_RECORDS: tuple[Block, ...] = (
         ),
     ),
     # jiahui.love's labels: each aliases the zone's apex rather than an
-    # anchor, so the apex's records, a served apex's (`SERVED_APEX_ZONES`),
+    # anchor, so the apex's records, a served apex's (`_served_apex`),
     # are the one place that says where the zone answers.
     Block(('jiahui.love',), tuple(cname(label, 'jiahui.love') for label in ('www', 'gift', 'ji', 'peifeng'))),
     # CAA: per zone, by who issues for it. One block per issuer set.
     *caa_blocks(ZONE_ISSUERS),
 )
 
-
-#: The zones whose apex the cluster answers: the website zones, and
-#: `jiahui.love`. An `Apex` row of the exposure census names these zones and
-#: no other (`conventions.routes`).
-SERVED_APEX_ZONES: tuple[str, ...] = (*conventions.WEB_ZONES, 'jiahui.love')
 
 #: Both families of a served apex say the same thing to a reader of the
 #: Cloudflare dashboard, so they say it in the same words.
@@ -381,10 +376,15 @@ def _served_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
 
 
 def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
-    """The base census, with the blocks whose addresses the program supplies: the served apexes and the anchors."""
+    """The base census, with the blocks whose addresses the program supplies: the served apexes and the anchors.
+
+    The served apexes are those the exposure census's `Apex` rows name, so a
+    row is what addresses its zones' apexes at the balancer, and no apex is
+    addressed there without one.
+    """
     anchor_records = _anchor_records(anchors)
     return (
         *BASE_RECORDS,
-        Block(SERVED_APEX_ZONES, _served_apex(anchor_records)),
+        Block(conventions.routes.apex_zones(), _served_apex(anchor_records)),
         Block(conventions.PRIMARY_ONLY, anchor_records),
     )

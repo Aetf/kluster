@@ -316,15 +316,14 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     low TTLs, and one clause names where an address may sit outside it:
     **where the name cannot be an alias**. That is structural rather than
     an exception granted: a zone apex cannot be a CNAME, so the web
-    origin's apex is an address. In each zone whose apex the cluster
-    answers, the website zones and jiahui.love
-    (`base.SERVED_APEX_ZONES`), it is an `A` and an `AAAA` carrying the
-    cluster anchor's own two addresses, which the program supplies as it
-    supplies the anchor's; in the parked zones it is an `A` at the legacy
-    VPS. `base.py` says the same beside the records. An `Apex` row in the
-    exposure census (§5) publishes no record of its own: its address is
-    this web origin, and the census holds each apex row's zone to one
-    that carries the balancer's addresses.
+    origin's apex is an address. In each zone an `Apex` row of the
+    exposure census (§5) names (`conventions.routes.apex_zones`), it is
+    an `A` and an `AAAA` carrying the cluster anchor's own two addresses,
+    which the program supplies as it supplies the anchor's; in the parked
+    zones it is an `A` at the legacy VPS. `base.py` says the same beside
+    the records. An application publishes nothing for its `Apex` row: the
+    row's record is this web origin, which the `dns` stack derives from
+    the row.
     New anchors:
     `kluster.hosts` → the NLB, an A *and* an AAAA because the load
     balancer is dual-stack and serves every port it forwards on both
@@ -350,11 +349,10 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     anchor `archvps.hosts` is in the primary zone alone for the same
     reason: every CNAME that names the VPS, in every zone, targets that
     one record, and it retires with the machine.
-    Declaring the anchors, and the apex of each zone the cluster answers
-    at its apex (`base.SERVED_APEX_ZONES`), which carries the cluster
-    anchor's addresses, reaches across a StackReference and nothing else
-    in this stack does, and each address is checked where
-    it is read: one `physical` has not published, or one that is not an
+    Declaring the anchors, and the apex of each zone an `Apex` row
+    names, which carries the cluster anchor's addresses, reaches across a
+    StackReference and nothing else in this stack does, and each address
+    is checked where it is read: one `physical` has not published, or one that is not an
     address of its record's family, stops the run naming the output, in
     a preview and an update alike. All three names are exported by
     `physical`, so what stands between those records and a value is
@@ -810,9 +808,8 @@ in `tests/test_conventions.py` against the census and against a census
 that breaks it: each zone a row names is declared by the installation;
 a port is claimed once on each front, the Gateways' ports
 (`conventions.GATEWAY_PORTS`) counted on the balancer and on both VIPs;
-an apex's zone holds the web origin's address, the balancer's; a row is
-held exactly while a legacy record holds its name (below); and **one host, one
-answer** — rows that share a host publish one record and one rewrite,
+a row is held exactly while a legacy record holds its name (below); and
+**one host, one answer** — rows that share a host publish one record and one rewrite,
 so they agree on both. A raw port's `Host` shares a name only with a
 row published `Direct`, since a proxied record would hide the raw port,
 every home side on the name answers at one VIP, and any other shared
@@ -868,15 +865,13 @@ since that verification needs the zone's certificate. The relation is
 the invariant above in both directions: a row on `internet` is held if
 and only if such a record holds its host in one of its zones, and a row
 on a home Gateway alone publishes no record to collide with and is
-never held. An `Apex` publishes no record and has no held state, so **an
-apex row lands at its cut**: the census refuses one whose zone's web
-origin is not the balancer's addresses. The census tests hold that rule
-while the served apexes (`base.SERVED_APEX_ZONES`) are a list beside the
-census; deriving them from its `Apex` rows
-([Aetf/kluster-ops#1248](https://github.com/Aetf/kluster-ops/issues/1248))
-would hold it by construction. The `Held` wrapper leaves with the last
-such record, and the class, the branch in each derivation that reads it,
-and its invariant go with it, with no row changing shape.
+never held. An `Apex` has no held state: adding the row is itself what
+moves the apex of each zone it names to the balancer (§2), so any other
+address record of that apex is deleted in the same change: a zone
+refuses two records under one state key (`ManagedZone`). The `Held`
+wrapper leaves with the last such record, and the class, the branch in
+each derivation that reads it, and its invariant go with it, with no row
+changing shape.
 
 **Every rewrite derives from the rows** (`rewrites.rewrites`, §3). A
 row by name with a home side is rewritten to that
@@ -897,12 +892,14 @@ on the host carries what it hears to the VIP
 ([rfc-008](../rfc/rfc-008-workload-migration.md) §4.1). Both families
 are written.
 
-**Every record but the apex's derives from the rows** too
-(`conventions.routes.public_names`): a row on `internet` publishes a
+**Every record derives from the rows** too. The names come through
+`conventions.routes.public_names`: a row on `internet` publishes a
 CNAME to the cluster anchor in each zone it names, proxied, or direct
 with the reason `Direct` carries, and a raw port's `Host` publishes one
 direct, in the primary, needing no reason of its own since a raw port
-cannot cross the proxy. A row published direct, and every record it
+cannot cross the proxy. An apex's record is the web origin (§2), in the
+zones `conventions.routes.apex_zones` reads off the `Apex` rows. A row
+published direct, and every record it
 aliases, holds the chain relation of §2, and the website co-host
 carries no name of the primary's applications, from a row as from a
 block (`tests/test_dns_records.py`). The certificates follow

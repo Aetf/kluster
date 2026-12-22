@@ -81,6 +81,7 @@ from kluster.conventions.routes import (
     Passthrough,
     PortRedirect,
     Route,
+    apex_zones,
     bare_names,
     served_zones,
     unwrapped,
@@ -95,7 +96,6 @@ __all__ = (
     'InternetPoolMembers',
     'PassthroughRefused',
     'apex_listener',
-    'apex_zones',
     'bare_labels',
     'bare_listener',
     'certificate_secret',
@@ -140,15 +140,6 @@ def _rows(exposures: Iterable[Exposure]) -> Iterator[Route | Passthrough | PortR
     """Every route row of the census, held or not: a held row's route attaches all the same."""
     for exposure in exposures:
         yield from map(unwrapped, exposure.routes)
-
-
-def apex_zones(exposures: Iterable[Exposure]) -> tuple[str, ...]:
-    """Each zone an `Apex` names, once, in census order."""
-    zones: list[str] = []
-    for row in _rows(exposures):
-        if isinstance(row, Apex):
-            zones.extend(zone for zone in row.zones if zone not in zones)
-    return tuple(zones)
 
 
 def passthroughs(exposures: Iterable[Exposure]) -> tuple[Passthrough, ...]:

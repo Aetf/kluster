@@ -1016,6 +1016,17 @@ def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certifica
     assert routes.served_zones()[0] == 'unlimited-code.works'
 
 
+def test_the_apex_zones_are_each_zone_an_apex_names_once_in_census_order() -> None:
+    """One resource per zone is declared from this, in this order, so a zone two rows name is one, where it came first."""
+    census = _of(
+        routes.Apex(('b.example', 'a.example')),
+        routes.Route('www', internet=routes.PROXIED, zones=('d.example',)),
+        routes.Apex(('a.example', 'c.example')),
+    )
+
+    assert routes.apex_zones(_census(census)) == ('b.example', 'a.example', 'c.example')
+
+
 # A front is an address a port is claimed at: the balancer, the dedicated
 # node's address, the site's forward, and the two VIPs. The balancer answers
 # the management ports and the Gateways' ports besides its raw rows, and each
@@ -1350,47 +1361,6 @@ def test_a_row_is_held_exactly_while_the_dns_stack_points_its_name_at_the_legacy
             'spool'
         ]
         assert _held_out_of_step(_census(_of(routes.Route('spool', lan=routes.REWRITE))), blocks) == []
-
-
-def _apex_zones_off_the_balancer(exposures: Iterable[routes.Exposure], blocks: Iterable[Block]) -> set[str]:
-    """Every zone an apex row names whose apex the `dns` stack does not address at the cluster anchor's addresses.
-
-    The apex is addressed there when its address records are the anchor's,
-    type and content, and no others.
-    """
-    blocks = tuple(blocks)
-    anchor = {
-        (record.type, record.content)
-        for block in blocks
-        for record in block.records
-        if record.label == conventions.ANCHOR_CLUSTER and record.type in ('A', 'AAAA')
-    }
-
-    def apex(zone: str) -> set[tuple[str, object]]:
-        return {
-            (record.type, record.content)
-            for record in zone_records(zone, blocks)
-            if record.label == '@' and record.type in ('A', 'AAAA')
-        }
-
-    zones = {zone for row, _ in _route_rows(exposures) if isinstance(row, routes.Apex) for zone in row.zones}
-    return {zone for zone in zones if not anchor or apex(zone) != anchor}
-
-
-def test_an_apex_rows_zone_answers_at_the_balancer() -> None:
-    """The apex's record is the `dns` stack's web origin, so a row naming an apex addressed anywhere else answers nothing.
-
-    A route attaches at the apex listener of its zone, behind the balancer,
-    and a request reaches it only where the apex carries the balancer's
-    addresses: an apex with no address answers nothing, and one at the legacy
-    VPS answers there.
-    """
-    assert _apex_zones_off_the_balancer(_census(_of(routes.Apex(conventions.WEB_ZONES))), _dns_blocks()) == set()
-    assert _apex_zones_off_the_balancer(_census(), _dns_blocks()) == set()
-    # A zone whose apex carries no address.
-    assert _apex_zones_off_the_balancer(_census(_of(routes.Apex(('jiahui.id',)))), _dns_blocks()) == {'jiahui.id'}
-    # A zone whose apex is still the legacy VPS's.
-    assert _apex_zones_off_the_balancer(_census(_of(routes.Apex(('peifeng.phd',)))), _dns_blocks()) == {'peifeng.phd'}
 
 
 # --------------------------------------------------------------------------
