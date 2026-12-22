@@ -959,20 +959,8 @@ producers' shapes:
     of the issue leg opens no issue, since alertmanager sends a
     resolution only after a firing it delivered: the metrics store's
     `ALERTS` series keep it, and the missed check-in says when to look.
-    **The playbook, when alertmanager's notifications are failing**:
-    read alertmanager's log on the worker (`kubectl -n monitoring logs`
-    on its StatefulSet) for the integration that fails and the answer
-    it got. Refused or not found from Home Assistant is a webhook id
-    that no longer matches Home Assistant's automation: make the
-    automation's webhook again, run `credentials derived alert-webhook
-    record`, and merge the stack file it writes. Unreachable is Home
-    Assistant down, or its address moved. A 502 from the issue receiver
-    is the receiver out of the commenter's reach, and a 500 is GitHub
-    refusing the receiver or the commenter, or out of their reach: the
-    commenter's log says which, and the log of the one that failed names
-    the answer (operations.md §4). While the issue leg fails, a firing
-    `routine` alert reaches nobody but the alert list itself (`kubectl
-    -n monitoring port-forward` to alertmanager).
+    **When it fires**, the response is its entry in operations.md §4,
+    `AlertNotificationsFailing`.
 
 Costs and facts on record:
 

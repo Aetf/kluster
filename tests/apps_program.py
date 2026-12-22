@@ -1,4 +1,4 @@
-"""The `apps` program declared against mocks, and the playbook gate every alert rule a program declares is held to.
+"""The `apps` program declared against mocks, and the playbook gate every alert is held to, a program's rule or a workflow's alert.
 
 `declared` runs the program as its stack file holds it: every sealed value the
 stack declares sealed in, and every Secret ported to it
@@ -10,9 +10,11 @@ program reads only then is handed in `config`.
 `assert_playbooks_resolve` is the playbook rule as a gate
 (cluster/architecture.md §4.3, operations.md §5): an alert whose response
 procedure is not written down is not shipped. `tests/test_monitoring.py` holds the rules of
-`k8s-base` and of `apps` with a database wired beside it to it, and
+`k8s-base` and of `apps` with a database wired beside it to it,
 `tests/test_gpu_canary.py` those of `apps` with a component wired whose pods
-use the GPU.
+use the GPU, and `tests/test_conventions.py` every alert a workflow of this
+repository raises, each in the shape of a rule, its key in the place of the
+rule's name.
 """
 
 from __future__ import annotations
