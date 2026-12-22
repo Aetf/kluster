@@ -70,6 +70,17 @@ SHEBANG = SCRIPT.read_text().splitlines()[0].removeprefix('#!')
 PINNED_TOOLS = {'awk': 'gawk'}
 HOST_TOOLS = ('date', 'mktemp', 'rm', 'stat')
 
+#: Where `box_tools` finds the `HOST_TOOLS`: the host's standard path, the
+#: directories its C library names as holding its standard utilities (POSIX
+#: `confstr`, `_CS_PATH`), which `command -p` searches too. A file found
+#: there is the host's own tool and no wrapper of it, because a wrapper takes
+#: a tool's name by standing ahead of the tool on `PATH`, and nothing put on
+#: `PATH` changes the C library's answer. A search of `PATH` would find the
+#: wrapper, which starts the next file of its own name on `PATH`: under a
+#: run's `PATH`, which holds the stubs alone, that is the stub that started
+#: it.
+STANDARD_PATH = os.confstr('CS_PATH') or ''
+
 
 #: How each executable in the box's directory numbers and records its call
 #: before it does anything else.
@@ -139,19 +150,20 @@ def box_tools(directory: Path, record: Path) -> None:
 
     Each is a stub under the name the script calls it that records its call
     under `record`, then runs the binary a run here reaches -- the pinned one
-    for a pinned tool, whichever the host has under that name -- by the path
-    it resolves to, so it holds however short the `PATH` it is run under. The
-    box's `awk` is `gawk`, and a run here reaches the pinned one under that
-    name, whichever `awk` the host has.
+    for a pinned tool, the host's own (`STANDARD_PATH`) for the rest -- by the
+    path it resolves to, so it holds however short the `PATH` it is run under.
+    The box's `awk` is `gawk`, and a run here reaches the pinned one under
+    that name, whichever `awk` the host has.
     """
     pinned_tools.require(*PINNED_TOOLS.values())
-    found = {tool: shutil.which(tool) for tool in HOST_TOOLS}
+    found = {tool: shutil.which(tool, path=STANDARD_PATH) for tool in HOST_TOOLS}
     missing = [tool for tool, path in found.items() if path is None]
     if not os.access(SHEBANG, os.X_OK):
         missing.insert(0, SHEBANG)
     if missing:
         pytest.fail(
-            f'not on this host: {", ".join(missing)}, which the box runs the dump script with, as a run here does'
+            f"not in this host's standard directories ({STANDARD_PATH}): {', '.join(missing)}, "
+            'which the box runs the dump script with, as a run here does'
         )
     reached = {name: pinned_tools.located(binary) for name, binary in PINNED_TOOLS.items()}
     reached |= {tool: path for tool, path in found.items() if path is not None}
