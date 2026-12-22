@@ -2,12 +2,21 @@
 
     mise x uv -- uv run typecheck
 
-It runs basedpyright with the project's configuration and `--stats`, under a
-Node heap limit of `HEAP_MB`, prints everything basedpyright prints as it
-prints it, and exits with basedpyright's own status, but for one case: a run
-that logged `EVICTION` and was otherwise clean exits `EVICTED`. Every run then
-logs its peak resident memory beside the heap at which basedpyright empties its
-type cache, so each run reads the margin the tree has left under `HEAP_MB`.
+It runs basedpyright with the project's configuration, `--pythonpath` naming
+the interpreter it runs in itself, and `--stats`, under a Node heap limit of
+`HEAP_MB`, prints everything basedpyright prints as it prints it, and exits
+with basedpyright's own status, but for one case: a run that logged `EVICTION`
+and was otherwise clean exits `EVICTED`. Every run then logs its peak resident
+memory beside the heap at which basedpyright empties its type cache, so each
+run reads the margin the tree has left under `HEAP_MB`.
+
+`--pythonpath` is what makes the environment `uv run` chose the one imports
+resolve in. Without it, and with no environment configured, basedpyright takes
+`.venv/bin/python` in the project's root wherever that file exists, ahead of
+the first `python3` on `PATH`. A `uv run` in a workspace that keeps its
+environment elsewhere (docs/framework/dispatch.md §1.2), but without
+`UV_PROJECT_ENVIRONMENT`, leaves such a `.venv`, and the check would read it,
+stale or empty, with nothing in its output naming it.
 
 basedpyright empties its type cache when its Node heap nears its limit, and a
 file it parses again after that loses one report, and only that one:
@@ -31,20 +40,26 @@ level to the one the line is logged at, as `--verbose` does, without the
 hundreds of lines of import resolution `--verbose` adds. What it does add is
 a table of timings after the summary.
 
-The heap, the check and the command that carries them are one workaround
-layer, for a basedpyright defect whose symptom microsoft/pyright#5202
-describes. The layer is this module, `tests/test_typecheck.py`, the
-`typecheck` entry in `[project.scripts]`, the sentences that say why the gate
-runs it (AGENTS.md's gate bullet, the Types step of `checks.yml`, the comment
-beside `reportUnnecessaryTypeIgnoreComment` in `pyproject.toml`, the exception
-in `tests/test_script_imports.py`), and every command line that runs it, which
-`git grep -n 'run typecheck'` lists. Outside the repository, anything that
-admits a `typecheck` run by free memory is sized for `HEAP_MB`, and goes with
-the layer. The layer goes once basedpyright reports an unnecessary ignore in a
-file it parsed again, which is when the removal case in
-`tests/test_typecheck.py` fails. An emptied cache then costs time and loses
-nothing, each of those command lines runs `basedpyright` again, and keeping a
-heap for speed is a separate decision.
+The heap and the eviction check are one workaround layer, for a basedpyright
+defect whose symptom microsoft/pyright#5202 describes. The layer is `HEAP_MB`,
+`EVICTION_RATIO`, `EVICTION`, `EVICTED`, `environment`, `--stats` in `COMMAND`,
+and all of `check` but the run of its command; every case of
+`tests/test_typecheck.py` but the one over a stray `.venv`; and the sentences
+that say the gate's check runs under a heap (AGENTS.md's gate bullet, the Types
+step of `checks.yml`, the comment beside `reportUnnecessaryTypeIgnoreComment`
+in `pyproject.toml`). Outside the repository, anything that admits a
+`typecheck` run by free memory is sized for `HEAP_MB`, and goes with the layer.
+The layer goes once basedpyright reports an unnecessary ignore in a file it
+parsed again, which is when the removal case in `tests/test_typecheck.py`
+fails. An emptied cache then costs time and loses nothing, `main` runs
+`COMMAND` and returns its status, and keeping a heap for speed is a separate
+decision.
+
+The script is not the layer, and stays. `--pythonpath` answers no defect, and
+a command line cannot name the interpreter `uv run` gives it, so the
+`typecheck` entry in `[project.scripts]`, the command lines that run it, the
+exception in `tests/test_script_imports.py` and the case over a stray `.venv`
+stay with it.
 """
 
 from __future__ import annotations
@@ -95,8 +110,9 @@ EVICTION = 'Emptying type cache to avoid heap overflow'
 EVICTED = 5
 
 #: The type check the gate runs: the project's configuration, the whole tree,
-#: and the log level that prints `EVICTION`.
-COMMAND = (sys.executable, '-m', 'basedpyright', '--stats')
+#: imports resolved in the environment this runs in, and the log level that
+#: prints `EVICTION`.
+COMMAND = (sys.executable, '-m', 'basedpyright', '--pythonpath', sys.executable, '--stats')
 
 
 def build_parser() -> argparse.ArgumentParser:
