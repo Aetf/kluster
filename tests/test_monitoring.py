@@ -432,7 +432,7 @@ def test_grafanas_admin_is_a_secret_the_program_declares_with_a_password_generat
 # -- Grafana's route and sign-in ---------------------------------------------------
 
 #: Grafana's client, the census's row the portal registers for it.
-(GRAFANA_CLIENT,) = [client for client in conventions.sso.CLIENTS if client.name == 'grafana']
+GRAFANA_CLIENT = conventions.sso.client_of(conventions.sso.GRAFANA_APPLICATION)
 
 
 def _grafana_row(host: str) -> grafana.GrafanaRoute:

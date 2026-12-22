@@ -217,6 +217,7 @@ __all__ = (
     'User',
     'access_rules',
     'gate_endpoints',
+    'gated_routes',
     'portal_configuration',
     'portal_url',
 )
@@ -369,7 +370,7 @@ class AccessRule:
     every path where empty."""
 
 
-def _gated(exposure: Exposure) -> Iterable[Route]:
+def gated_routes(exposure: Exposure) -> Iterable[Route]:
     """The routes of `exposure` the gate guards: on `internet` behind the proxy with a gate, held by the legacy VPS or not."""
     for row in map(conventions.routes.unwrapped, exposure.routes):
         if isinstance(row, Route) and isinstance(row.internet, Proxied) and row.internet.gate is not None:
@@ -389,7 +390,7 @@ def access_rules(
     rows = [
         row
         for exposure in (conventions.routes.EXPOSURES.values() if exposures is None else exposures)
-        for row in _gated(exposure)
+        for row in gated_routes(exposure)
     ]
     hosts = {row.host for row in rows}
     if stray := sorted(admissions.keys() - hosts):

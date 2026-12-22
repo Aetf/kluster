@@ -45,8 +45,11 @@ stack's configuration, under the one key `conventions.sealed.CONFIG_KEY`, read o
 per value by its census row or its ported Secret
 (`kluster.lib.k8s.sealed_ciphertext`) and handed to the component that
 declares it (rfc-007 §6.2); one the stack does not hold stops the run,
-naming it. No two exposures the program wires publish one name
-(`kluster.components.apps.exposure.published_once`). **The GPU
+naming it. The rows the program hands out are those of the applications
+`NAMESPACES` names. From them it holds that no two publish one name
+(`kluster.components.apps.exposure.published_once`), and derives the
+namespaces whose routes the gate guards, those whose rows carry a gate, which
+the portal's grant names. **The GPU
 canary goes with the GPU's consumers**: the program declares it once, when a
 component it wires uses the GPU, and not while none does
 (`kluster.components.gpu.canary`). The
@@ -62,6 +65,8 @@ zones token, the credential the `dns` stack opens its provider with too
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import pulumi
 import pulumi_cloudflare as cloudflare
 import pulumi_kubernetes as k8s
@@ -71,6 +76,8 @@ from kluster import conventions
 from kluster.components.apps import (
     Fronts,
     authelia,
+    blog,
+    doors,
     emailproxy,
     exim,
     golinks,
@@ -78,12 +85,11 @@ from kluster.components.apps import (
     matrix,
     splitpro,
     spoolman,
+    stdiscosrv,
     syncthing,
 )
 from kluster.components.apps.authelia import Authelia
-from kluster.components.apps.blog import blog
 from kluster.components.apps.device import DeviceRelay
-from kluster.components.apps.doors import doors
 from kluster.components.apps.emailproxy import EmailProxy
 from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
@@ -122,6 +128,27 @@ SPOOLMAN = 'spoolman'
 #: (`DeviceRelay`): every exposure of the census that names a device. Today
 #: they are Home Assistant's, the UPS card's and thread-dashboard's.
 DEVICES = tuple(key for key, exposure in conventions.routes.EXPOSURES.items() if exposure.device is not None)
+
+#: Each exposed application wired here, and the namespace its component
+#: declares. The program takes a row of the census out of these alone, so an
+#: application wired with no entry stops the run at the lookup of its row, and
+#: what the program derives from the rows it wires covers every one of them.
+NAMESPACES: Mapping[str, str] = {
+    AUTHELIA: authelia.NAMESPACE,
+    BLOG: blog.NAME,
+    SPLITPRO: splitpro.NAMESPACE,
+    MATRIX: matrix.NAMESPACE,
+    SYNCTHING: syncthing.NAME,
+    WEBDAV: webdav.NAME,
+    STDISCOSRV: stdiscosrv.NAME,
+    HATH: hath.NAMESPACE,
+    DOORS: doors.NAME,
+    # A relay's namespace is named after its row.
+    **{device: device for device in DEVICES},
+    GOLINKS: golinks.NAME,
+    EMAILPROXY: emailproxy.NAMESPACE,
+    SPOOLMAN: spoolman.NAME,
+}
 
 #: The devices the NAS's syncthing instance drops from the configuration it
 #: keeps: the legacy cloud replica, `Aetf-Arch-VPS`, which goes with Wave A2
@@ -164,25 +191,8 @@ async def main() -> None:
     # Each sealed value is read so that an absent one stops the run, naming it.
     sealed = config.get_object(conventions.sealed.CONFIG_KEY)
 
-    exposures = conventions.routes.EXPOSURES
-    published_once(
-        exposures[application]
-        for application in (
-            AUTHELIA,
-            BLOG,
-            SPLITPRO,
-            MATRIX,
-            SYNCTHING,
-            WEBDAV,
-            STDISCOSRV,
-            HATH,
-            DOORS,
-            *DEVICES,
-            GOLINKS,
-            EMAILPROXY,
-            SPOOLMAN,
-        )
-    )
+    exposures = {application: conventions.routes.EXPOSURES[application] for application in NAMESPACES}
+    published_once(exposures.values())
     issuer = conventions.sso.issuer(exposures[AUTHELIA])
     (discovery,) = exposures[STDISCOSRV].ports
     wired = [
@@ -204,12 +214,15 @@ async def main() -> None:
             config_secrets=sealed_ciphertext(authelia.CONFIG_SECRETS, sealed),
             storage_key=sealed_ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, sealed),
             writer_key=_writer_key(authelia.NAMESPACE, sealed),
-            # The namespaces of the routes the program wires behind a gate.
-            gated=(syncthing.NAME, webdav.NAME, spoolman.NAME),
+            gated=[
+                NAMESPACES[application]
+                for application, exposure in exposures.items()
+                if any(authelia.gated_routes(exposure))
+            ],
             fronts=fronts,
             opts=opts,
         ),
-        blog(
+        blog.blog(
             exposure=exposures[BLOG],
             matrix=conventions.sso.client_of(MATRIX),
             image=versions.image['static-site'],
@@ -279,7 +292,7 @@ async def main() -> None:
             fronts=fronts,
             opts=opts,
         ),
-        doors(exposure=exposures[DOORS], image=versions.image['static-site'], fronts=fronts, opts=opts),
+        doors.doors(exposure=exposures[DOORS], image=versions.image['static-site'], fronts=fronts, opts=opts),
         *(
             DeviceRelay(
                 device,

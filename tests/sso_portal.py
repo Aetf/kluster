@@ -22,6 +22,5 @@ ISSUER = conventions.sso.issuer(PORTAL)
 
 
 def client(name: str) -> Client:
-    """The census's client of that name, which the program hands its application."""
-    (found,) = [it for it in conventions.sso.CLIENTS if it.name == name]
-    return found
+    """The census's client of the application of that name, which the program hands it."""
+    return conventions.sso.client_of(name)
