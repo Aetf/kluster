@@ -931,13 +931,16 @@ the reader does not know is dropped, and nothing else is refused but a
 field of the wrong type, an empty string, or an owned path that does
 not parse. So a field a later brief adds, or a rule of a role or of
 `rfc`'s form tightened later, leaves every earlier record readable;
-what an owned path may be is a rule over records as well as briefs. A
-record that does not end in its block, is newer than the reader, whose
-front matter does not read, or that names another issue than the one
-it sits on does not read: `dispatch audit` names its issue, and it
-refuses claims of that issue and every claim of a serialized file (§2
-rule 3), but no other. The record sits in the private repository
-because a brief may name what a public pull request must not.
+what an owned path may be is a rule over records as well as briefs. The
+GitHub proxy of a Claude Code cloud session ends each comment the
+session posts with an attribution (`record.ATTRIBUTION`), and a record's
+block may be followed by that alone. A record whose block is followed by
+anything else, that has none, is newer than the reader, whose front
+matter does not read, or that names another issue than the one it sits
+on does not read: `dispatch audit` names its issue, and it refuses
+claims of that issue and every claim of a serialized file (§2 rule 3),
+but no other. The record sits in the private repository because a brief
+may name what a public pull request must not.
 
 ### 2.2 The hooks
 
