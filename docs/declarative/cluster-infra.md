@@ -155,42 +155,52 @@ classes its objects fall into (§1.2):
     prometheus-operator stack at ~1/5 the RAM (nodes.md §4.4), from the
     VictoriaMetrics stack chart, with metrics-server beside it, both in
     the one monitoring component (`components/monitoring`). **The
-    scheduler places it** within one constraint, the home site for a
-    fact about nodes (declarative/workloads.md §1): alertmanager posts
-    to Home Assistant at Home Assistant's own address, which no cloud
-    node reaches ([rfc-008](../rfc/rfc-008-workload-migration.md)
-    §4.1). Every other pod is free, vmagent among them, since a control
-    plane opens etcd's metrics listener to the pod ranges (below), and
-    the node exporter and the log agents run on every node, at
-    `system-node-critical`, so no free pod placed first leaves them
-    pending. **Its memory is planned at 0.7 GiB** (nodes.md §4.4),
-    at the home site, which rfc-008 §6.1 reserves as a request.
+    scheduler places it** within one stated constraint, the home site
+    for a fact about nodes (declarative/workloads.md §1): alertmanager
+    posts to Home Assistant at Home Assistant's own address, which no
+    cloud node reaches ([rfc-008](../rfc/rfc-008-workload-migration.md)
+    §4.1). Each store, the two of metrics and the one of logs, is kept
+    by its claim to the node the claim binds on, and runs at the held
+    priority (item 11), and a metrics store's backup job runs where the
+    claim it mounts is. The node exporter and the log agents run on
+    every node, at `system-node-critical`, so no free pod placed first
+    leaves them pending. Every other pod is free, vmagent among them,
+    since a control plane opens etcd's metrics listener to the pod
+    ranges (below). **Its memory is planned at 0.7 GiB** (nodes.md
+    §4.4), at the home site, which rfc-008 §6.1 reserves as a request.
     Every container the component runs, its jobs' and the ones that
-    restore each metrics store before it starts among them, takes a request and a limit of CPU and of
-    memory from one table, `components/monitoring/memory.py`, since the
-    scheduler may place any of its pods on a cloud node; how the figures
-    are sized is nodes.md §4.4. Grafana stays within the plan by reading
-    its data sources, the two stores, from its own chart's configuration
-    when it starts, which rolls it when they change, rather than through
-    a second sidecar, and by downloading no plugin at start. **Two stores keep what is scraped**, so that every period
+    restore each metrics store before it starts among them, takes a
+    request and a limit of CPU and of memory from
+    `components/monitoring/memory.py`, a standing container's from the
+    table there and a job's or a restore's beside it, since the scheduler
+    may place every pod but alertmanager's on a cloud node; how the
+    figures are sized is nodes.md §4.4. Grafana stays within the plan by
+    reading its data sources, the two stores, from its own chart's
+    configuration when it starts, which rolls it when they change,
+    rather than through a second sidecar, and by downloading no plugin
+    at start. **Two stores keep what is scraped**, so that every period
     compares with every other
     ([Aetf/kluster-ops#790](https://github.com/Aetf/kluster-ops/issues/790)).
     The chart's vmsingle is the *recent* store: every series, kept 31
     days. The *history* store is a second vmsingle the component
-    declares, kept for good, and written only the series that measure
-    what a node, etcd or a container consumes and how long an operation
-    of etcd or the API server takes, the workloads' state the
-    per-wave gate reads, each route's requests at Envoy, the portal's
-    password verifications and whether each API server answered its
-    scrape, beside the recording rules under
-    `kluster:` and OCI's volume and VNIC series. vmagent writes that class
-    to it through a second remote write, and vmalert writes its
-    recording rules through vmagent, so they reach both stores the same
-    way. The history keeps inputs rather than results: a reading defined
-    later is computed over every period on record. VictoriaMetrics'
-    open-source release has one retention per instance and no
-    downsampling, so a subset kept for good needs an instance of its
-    own. Grafana reads the history as a datasource of its own. The
+    declares, kept for good, and written one class of series alone,
+    which `HISTORY_CLASS` (`components/monitoring/stores.py`) declares
+    and which holds series no reading defined today (below) selects.
+    Among its series are what a node, etcd or a container consumes; how
+    long an operation of etcd takes; the API server's requests, by count
+    and in flight, and not how long they take; a pod's node, its
+    requests and limits and its phase, which a reading attributes that
+    consumption by; the workloads' state the per-wave gate reads; OCI's
+    volume and VNIC series; and the recording rules under `kluster:`,
+    from which a reading whose inputs the class leaves out is read, the
+    API server's latency among them. vmagent writes that class to it
+    through a second remote write, and vmalert writes its recording
+    rules through vmagent, so they reach both stores the same way. The
+    history keeps inputs rather than results wherever it can: a reading
+    defined later is computed over every period on record.
+    VictoriaMetrics' open-source release has one retention per instance
+    and no downsampling, so a subset kept for good needs an instance of
+    its own. Grafana reads the history as a datasource of its own. The
     history store runs at the release the chart runs the recent store
     at, pinned beside its backup and restore images
     (`versions:image-metrics-*`). Its memory, a 150 Mi request, is a line
@@ -1177,10 +1187,10 @@ All decided behavior from architecture.md §3, expressed as config:
     BGP configuration on the controller (physical/gateway.md §1.3); the
     session only establishes once both stacks are up — acceptable,
     nothing LAN-facing exists before apps deploy. As declared
-    (`components/cilium/bgp.py`): the cluster configuration selects
-    every node without the `node-role.kubernetes.io/control-plane`
-    label Talos puts on each control plane node, which is the homelab
-    worker alone, since every other node is control plane; its one
+    (`components/cilium/bgp.py`): the cluster configuration selects the
+    nodes at the home site, which is the homelab worker alone, since
+    every other node is in the cloud, by the site label each node's
+    machine configuration sets (`conventions.SITE_LABEL`); its one
     instance is `conventions.CLUSTER_ASN` and listens on the port the
     worker's firewall opens to the gateway, and its one peer is the
     gateway's leg on the cluster VLAN, the worker's default route, at
