@@ -165,13 +165,8 @@ def test_a_second_drill_recipient_on_file_is_refused_by_naming_the_rotation(dril
 
     with pytest.raises(age.AgeError, match='one slot') as refused:
         _ = config.drill_recipient(drill_recipient_file)
-    ((_, args),) = named_commands(str(refused.value))
-    assert (args['subject'], args['member'], args['action'], args['rotate']) == (
-        'derived',
-        derived.DRILL_AGE_IDENTITY_ROW,
-        'generate',
-        True,
-    )
+    ((leaf, args),) = named_commands(str(refused.value))
+    assert (leaf, args['rotate']) == (('derived', derived.DRILL_AGE_IDENTITY_ROW, 'generate'), True)
 
 
 @pytest.fixture

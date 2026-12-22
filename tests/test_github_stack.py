@@ -28,7 +28,7 @@ from typing import Any, cast
 import pulumi
 import pytest
 import pytest_asyncio
-from credentials_command_tree import named_commands
+from credentials_command_tree import named_leaves
 from mock_monitor import Recorder, declaring, run_under_backstop
 from workflow_files import github_name, read_workflow, workflow_jobs, workflows_and_actions
 
@@ -328,8 +328,7 @@ async def test_a_run_without_the_token_refuses_by_name_and_names_what_fills_it()
         # renamed leaf or row fails here, where a message rebuilt by the same
         # formula would match itself, and so does the row named only as an
         # option's value (`derived sync --only <row>`, which refuses it).
-        ((_, parsed),) = named_commands(str(refusal.value))
-        assert parsed['member'] == devices.DEVICES[devices.GITHUB_ADMIN].member
+        assert named_leaves(str(refusal.value)) == [('derived', devices.DEVICES[devices.GITHUB_ADMIN].member, 'record')]
         assert monitor.declared == [], 'the refusal must come before anything is declared'
     finally:
         pulumi.runtime.set_all_config({f'kluster:{program.ADMIN_TOKEN}': TOKEN})

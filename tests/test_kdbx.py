@@ -314,8 +314,8 @@ def test_the_prompt_names_the_command_that_stops_it(
     KdbxStore(path=path).unlock()
 
     assert not secret_store
-    ((_, parsed),) = named_commands(caplog.text)
-    assert (parsed['subject'], parsed['member'], parsed['action']) == ('kit', 'password', 'remember')
+    ((leaf, _),) = named_commands(caplog.text)
+    assert leaf == ('kit', 'password', 'remember')
 
 
 def _refuse(_prompt: str) -> str:

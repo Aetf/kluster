@@ -32,7 +32,7 @@ from typing import cast, get_args
 import pytest
 from committed_stack_files import StackFiles
 from credentials_command_tree import commands as cli_commands
-from credentials_command_tree import named_commands, quoted_commands
+from credentials_command_tree import named_leaves, quoted_commands
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from fake_gh import RecordedGh
@@ -1494,9 +1494,9 @@ def test_a_minted_row_refuses_by_naming_the_command_that_delivers_it() -> None:
     with pytest.raises(SlotRefused) as refusal:
         _ = slots.ROWS[name].resolve(context(RecordedGh()))
 
-    named = named_commands(str(refusal.value))
+    named = named_leaves(str(refusal.value))
     assert named, f'the refusal names no `credentials` command: {refusal.value}'
-    outside = [argv for argv, parsed in named if parsed['member'] != name]
+    outside = [leaf for leaf in named if leaf[:2] != ('derived', name)]
     assert outside == [], f'the refusal names a command outside {name}: {refusal.value}'
 
 

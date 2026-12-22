@@ -1219,8 +1219,8 @@ def _sweep(iam: Iam, user_id: str, keep: str) -> None:
 
 
 #: The command that records a seed row's identity domain, which is what a sweep
-#: that could not make room usually lacks (credentials.md §4.3): the subject,
-#: the member and the action, as the CLI dispatches on them.
+#: that could not make room usually lacks (credentials.md §4.3): the words
+#: that reach its leaf, the subject, the member and the verb.
 DOMAIN_REPAIR = ('seed', entries.OCI, 'domain')
 
 

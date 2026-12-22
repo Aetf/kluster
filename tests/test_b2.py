@@ -28,7 +28,7 @@ from typing import Any, override
 import pytest
 import requests
 from b2_api import ACCOUNT_ID, FakeApi
-from credentials_command_tree import named_commands
+from credentials_command_tree import Leaf, named_leaves
 from fake_kubeseal import sealed_as_marked
 from fake_pulumi import RecordedPulumi
 from memory_kit import MemoryKit
@@ -396,8 +396,8 @@ def _create_seed_as_root(kit: KdbxStore, api: FakeApi) -> object:
 @pytest.mark.parametrize(
     ('refused_by', 'refused_command'),
     [
-        pytest.param(_mint_management_as_seed, ['derived', derived.B2_MANAGEMENT_ROW, 'mint'], id='seed'),
-        pytest.param(_create_seed_as_root, ['seed', masters.B2, 'create'], id='root'),
+        pytest.param(_mint_management_as_seed, ('derived', derived.B2_MANAGEMENT_ROW, 'mint'), id='seed'),
+        pytest.param(_create_seed_as_root, ('seed', masters.B2, 'create'), id='root'),
     ],
 )
 def test_a_refusal_names_both_repairs_and_each_is_a_command_that_exists(
@@ -405,7 +405,7 @@ def test_a_refusal_names_both_repairs_and_each_is_a_command_that_exists(
     kit: KdbxStore,
     monkeypatch: pytest.MonkeyPatch,
     refused_by: Callable[[KdbxStore, FakeApi], object],
-    refused_command: list[str],
+    refused_command: Leaf,
 ) -> None:
     """Which of the two accounts is stale decides the repair, so both are spelled out.
 
@@ -428,12 +428,11 @@ def test_a_refusal_names_both_repairs_and_each_is_a_command_that_exists(
     for name in named:
         assert hasattr(getattr(conventions, name), 'account_id'), f'{name} records no account_id'
 
-    commands = named_commands(message)
+    commands = named_leaves(message)
     assert commands, message
-    for argv, parsed in commands:
-        assert [parsed['subject'], parsed['member'], parsed['action']] != refused_command, (
-            f'the refusal sends the operator back to the command that refused: {argv}'
-        )
+    assert refused_command not in commands, (
+        f'the refusal sends the operator back to the command that refused: {message}'
+    )
 
 
 def test_an_installation_that_records_no_account_is_refused_and_told_which_one_to_record(

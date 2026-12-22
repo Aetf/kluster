@@ -618,9 +618,11 @@ def test_a_sync_whose_forge_opens_after_its_backend_was_stopped_at_the_bound_sta
 
     monkeypatch.setattr(pulumi_cli, 'run_pulumi', counted)
     monkeypatch.setattr(cli.lifecycle, 'environment', environment)
-    context = cli._sync_context(  # pyright: ignore[reportPrivateUsage]
-        argparse.Namespace(bundle_dir=None), MemoryKit(), escrow.Registry(root=tmp_path / 'escrow')
+    command = cli._Context(  # pyright: ignore[reportPrivateUsage]
+        argparse.Namespace(bundle_dir=None, escrow=tmp_path / 'escrow')
     )
+    command.kit = MemoryKit()
+    context = cli._sync_context(command)  # pyright: ignore[reportPrivateUsage]
     walked = {name: slots.ROWS[name] for name in ('kubeconfig', 'zerotier-network')}
     assert not walked['kubeconfig'].sinks and walked['zerotier-network'].sinks
 

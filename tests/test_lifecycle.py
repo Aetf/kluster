@@ -58,7 +58,7 @@ from kluster.scripts.credentials import (
     workstation,
 )
 from kluster.scripts.credentials import slots as slot_map
-from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
+from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore
 from kluster.scripts.credentials.masters import CredentialRejected
 
 PASSWORD = 'kit-password'
@@ -808,8 +808,8 @@ def test_a_successor_whose_marker_was_never_written_is_refused_naming_kit_ls(
     with pytest.raises(KdbxError) as refused:
         _ = lifecycle.rotate(kit, _successor(path), prompt=_refuse, registry=registry)
 
-    ((_, args),) = named_commands(str(refused.value))
-    assert (args['kdbx'], args['subject'], args['member']) == (path, 'kit', 'ls')
+    ((leaf, args),) = named_commands(str(refused.value))
+    assert (args['kdbx'], leaf) == (path, ('kit', 'ls'))
     assert whole.tenancy.identity.keys[whole.user_id] == [whole.oci_key]
     assert whole.console_visits == []
 
@@ -1528,11 +1528,23 @@ def _sync_context(machine: NoBundle, kit: KdbxStore, registry: escrow.Registry) 
     The forge among it: its admin token is read out of the `github` stack the
     context opens, so a walk refused there is refused as the command's is.
     """
-    context = cli._sync_context(  # pyright: ignore[reportPrivateUsage]
-        argparse.Namespace(bundle_dir=machine.bundle_dir), kit, registry
+    command = cli._Context(  # pyright: ignore[reportPrivateUsage]
+        argparse.Namespace(bundle_dir=machine.bundle_dir, escrow=registry.root)
     )
+    # The fixture's kit, unlocked already, where the command opens the one it is pointed at.
+    command.kit = kit
+    context = cli._sync_context(command)  # pyright: ignore[reportPrivateUsage]
     context.ask = _refuse
     return context
+
+
+def test_derived_sync_with_no_kit_named_is_refused_before_its_walk_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refusal is raised where the walk's context is made, so it comes once, ahead of any row."""
+    monkeypatch.delenv(PATH_ENV, raising=False)
+    command = cli._Context(argparse.Namespace(kdbx=None))  # pyright: ignore[reportPrivateUsage]
+
+    with pytest.raises(KdbxError, match='no kit named'):
+        _ = cli._sync_context(command)  # pyright: ignore[reportPrivateUsage]
 
 
 #: The rows a `derived sync --only <row>` reads or writes a stack for: a state

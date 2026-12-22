@@ -640,8 +640,13 @@ def test_a_kit_carrying_no_such_row_sends_the_operator_to_the_console(kit: KdbxS
     with pytest.raises(escrow.EscrowError) as refused:
         _ = escrow.from_kit(kit, escrow.DISPATCH_KEY)
 
-    ((_, parsed),) = named_commands(str(refused.value))
-    assert (parsed['action'], parsed['label']) == (escrow.register()[escrow.DISPATCH_KEY].verb, escrow.DISPATCH_KEY)
+    ((leaf, parsed),) = named_commands(str(refused.value))
+    assert leaf == (
+        'derived',
+        escrow.row_name(escrow.DISPATCH_KEY),
+        escrow.register()[escrow.DISPATCH_KEY].verb,
+    )
+    assert parsed['label'] == escrow.DISPATCH_KEY
     assert not parsed.get('from_kit'), 'the console path is the record without the kit'
 
 
@@ -974,8 +979,8 @@ def test_a_kit_without_a_recovery_key_is_sent_to_bootstrap(registry: escrow.Regi
     with pytest.raises(escrow.EscrowError) as refused:
         _ = escrow.Vault.open(MemoryKit(), registry)
 
-    ((_, parsed),) = named_commands(str(refused.value))
-    assert (parsed['subject'], parsed['action'], parsed['only']) == ('kit', 'bootstrap', entries.RECOVERY)
+    ((leaf, parsed),) = named_commands(str(refused.value))
+    assert (leaf, parsed['only']) == (('kit', 'bootstrap'), entries.RECOVERY)
 
 
 def test_check_is_happy_with_a_full_registry(vault: escrow.Vault) -> None:
