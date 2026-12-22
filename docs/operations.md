@@ -4780,11 +4780,19 @@ one-minute data for seven days.
    `oci-metrics-pull`.
    `mise x -- kubectl -n monitoring describe pod` names which.
 5. **OCI refused the key** (`NotAuthenticated`, a 401). The key the
-   cluster holds is not one the reader's user carries: re-running
+   cluster holds is not one the reader's user carries. A mint leaves
+   that behind until its ciphertext is applied:
    `credentials derived oci-metrics mint` retires the old key once the
-   new ciphertext is written into the stack file, and every run fails
-   until `k8s-base` is applied with the new one. Apply `k8s-base`
-   through the merge chain; the next run fills the gap.
+   new ciphertext is written into `Pulumi.k8s-base.yaml`, at
+   `sealedSecrets.oci-metrics`, and the commit, the merge and the apply
+   are the operator's steps after it. So find what holds the last
+   mint's ciphertext before minting again. An uncommitted change to
+   that file, in the checkout the mint ran in, is committed. A commit
+   that `k8s-base` has not been applied with since, on a branch, in an
+   open pull request or on `main`, needs no mint either. Only where
+   neither holds it, re-run the mint and commit the file it writes.
+   In every case, apply `k8s-base` through the merge chain: every run
+   fails until that apply, and the next run after it fills the gap.
 6. **OCI refused the request** (`NotAuthorizedOrNotFound`). The
    reader's policy reads the metric namespaces `oci_blockstore` and
    `oci_vcn` of `physical`'s compartment and nothing else

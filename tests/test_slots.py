@@ -1555,9 +1555,9 @@ def test_a_row_that_cannot_produce_its_value_does_not_stop_the_walk(caplog: pyte
     gh = RecordedGh()
     both = {name: slots.ROWS[name] for name in ('zerotier-identity-dns', 'pulumi-passphrase')}
 
-    # Most of the map is waiting on something, so a whole-map run has to deliver
-    # what it can and report the rest — and still exit non-zero, because the map
-    # is not filled.
+    # A row read out of a stack's state has no value until that stack has run, so
+    # a run over several rows has to deliver what it can and report the rest — and
+    # still exit non-zero, because the map is not filled.
     with pytest.raises(SlotRefused, match='zerotier-identity-dns'):
         _ = slots.sync(context(gh, open_vault=opened), rows=both)
 

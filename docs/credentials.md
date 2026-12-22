@@ -2022,19 +2022,11 @@ writes its own Pulumi state and, for `physical`, the device secrets.
     no steps to print: the installation's other automation installs them
     (§3), and what is left here is a paste into `physical`'s
     configuration.
--   Part of the **CI Environment half** (ci.md §3). The sink exists (§4)
-    and fills what a workstation can obtain: the stack passphrase into
-    every Environment but `physical`'s, `physical`'s own into those two,
-    the `ci` client bundle into every Environment, the overlay network's id
-    into the Environments whose jobs join it, and the dispatch App's and
-    the alerts App's keys as repository secrets. What is left waits on something other than
-    the sink — the ZeroTier CI identities, on the `physical` stack that
-    generates them.
--   The **ops-repo channel** lands through the sink (§4) for every row
-    whose workflow is designed down to the secret it reads: the drill
-    age identity's private half, which its generator pushes, and the
-    drill's OCI and B2 keys, which their mint pushes as five carriers,
-    both in the `drill` Environment; and, as repository secrets, the
+-   The **ops-repo channel** is filled by the commands of §4 that push a
+    GitHub secret, for every row whose workflow is designed down to the
+    secret it reads: the drill age identity's private half, which its
+    generator pushes, and the drill's OCI and B2 keys, which their mint
+    pushes as five carriers, both in the `drill` Environment; and, as repository secrets, the
     trigger App's key, which stage 10 pushes, and the Home Assistant
     webhook, which stage 10 asks for and pushes.
     Of the workflows reading those secrets, one exists as of
@@ -2062,7 +2054,7 @@ declares; the stack passphrase and `physical`'s; the zones token, the gateway's 
 hand that a stack reads — the
 UniFi key, the AdGuard login, the ZeroTier Central token, the BGP
 session password and the GitHub admin token; the App keys into the
-escrow; the GitHub secrets whose values a workstation can obtain; the
+escrow; the GitHub secrets `credentials derived sync` pushes; the
 kubeconfig's copy into `k8s-base`'s and `apps`'s configuration, at
 `k8s-base`'s bring-up; the values sealed into `k8s-base`'s
 configuration — the BGP session password's copy, the DNS-01 token,
