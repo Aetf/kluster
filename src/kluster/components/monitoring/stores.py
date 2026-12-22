@@ -12,8 +12,9 @@ downsamples nothing, so a subset kept for good needs an instance of its own.
 instant snapshot of hard links to the store's immutable parts, under
 `conventions.backup.metrics_repo_path`: one CronJob per store, the two at
 different minutes, mounting the store's claim, so the job's pod lands on the
-store's node with it. Each of its containers that reads the claim mounts it
-read-only, and the pod states the store's pod's `fsGroup`, `BUCKET_USER`:
+store's node with it and, since it can run nowhere else, runs at the held
+priority as the store does (`CONSTRAINTS`). Each of its containers that reads
+the claim mounts it read-only, and the pod states the store's pod's `fsGroup`, `BUCKET_USER`:
 the kubelet gives a claim's root to the group of whichever pod mounts it
 first, read-write, while no other pod has it mounted, so the claim's source
 is read-write and every pod of the claim states one group
@@ -64,12 +65,13 @@ from kluster.components.backup import KEY_VARIABLES
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
-from kluster.lib.k8s import Resources
+from kluster.lib.k8s import Keeper, Resources, kept
 from kluster.lib.monitoring.jobs import APISERVER_JOB, AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB
 from kluster.lib.monitoring.vmsingle import METRICS_STORES, VMSINGLE_PORT, stack_fullname, vmsingle_workload
 
 __all__ = (
     'BUCKET_USER',
+    'CONSTRAINTS',
     'DATA_DIR',
     'DATA_VOLUME',
     'HISTORY_CLASS',
@@ -99,6 +101,12 @@ __all__ = (
     'vmagent_url',
     'work_volume',
 )
+
+#: The constraints of every pod that mounts a store's claim, the store's own
+#: and its backup job's: no site, and the claim's hold, since a claim of
+#: `local` keeps each of them to the node it is bound on, so each runs at the
+#: held priority.
+CONSTRAINTS = kept(Keeper.VOLUME, "the store's claim is bound on the node the first pod that mounts it is placed on")
 
 #: How long the recent store keeps a sample: a month of full detail, for
 #: investigating what a reading of the history flagged (Aetf/kluster-ops#790,
@@ -294,7 +302,7 @@ def history_relabeling() -> list[dict[str, Any]]:
         {
             'action': 'keep',
             'sourceLabels': ['job', '__name__'],
-            'regex': '|'.join(f'({kept.job});({kept.names})' for kept in HISTORY_CLASS),
+            'regex': '|'.join(f'({it.job});({it.names})' for it in HISTORY_CLASS),
         },
         {'action': 'drop', 'sourceLabels': ['__name__'], 'regex': _HISTORY_EXCLUDED},
     ]
@@ -538,6 +546,7 @@ def backup_pod(
     mounted = {mount['name'] for step in steps for mount in step['volumeMounts']}
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
+        **CONSTRAINTS.pod_fields(),
         security_context=k8s.core.v1.PodSecurityContextArgs(
             fs_group=BUCKET_USER, fs_group_change_policy='OnRootMismatch'
         ),

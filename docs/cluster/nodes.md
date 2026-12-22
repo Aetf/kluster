@@ -1122,7 +1122,10 @@ and the declaration says so beside it. A job's container — a
 store's backup, the pull of OCI's series, the state backend's checks —
 runs for minutes of each hour and is in no row; its memory request is
 what a run peaks at where it was read in the image, so the scheduler
-places it where that fits.
+places it where that fits. A store's backup runs on the node of the
+claim it mounts, at the held priority, so where that node has no room
+for it the scheduler preempts a free pod there
+(declarative/cluster-infra.md §1).
 
 **A CPU figure is the work of one core of the node it was read on**,
 and the node classes differ:

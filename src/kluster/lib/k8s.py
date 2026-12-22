@@ -1530,13 +1530,19 @@ class Constraints:
     volume's node affinity or the device request, so it renders no affinity,
     but it holds the pod all the same: without the held priority, free pods
     that reach the node first can leave it pending, since it can run nowhere
-    else.
+    else. A job's pod the program renders that mounts a claim bound on a node
+    states its hold as a workload's does: pending past its deadline, its run
+    fails, and so does each later run for as long as its node is full.
 
     **The pod that binds a moving volume on this pod's behalf**, the copy's
     destination, requests no device the pod requests, so the scheduler reads
     nothing of it off the binder. `binder_requirements` is what the binder
     states instead: the pod's own `requirements`, and the label of the nodes
-    that offer each device the pod requests (`Kept.offered_on`).
+    that offer each device the pod requests (`Kept.offered_on`). VolSync
+    renders the pod of each of its movers, the destination's among them, and
+    that pod names no priority class, though what it mounts may keep it to one
+    node: VolSync's resources carry a mover's affinity and no field for a
+    class.
 
     **It renders what a pod carries** (`pod_fields`, typed, and
     `pod_fields_json`, for a spec handed over as JSON): its required node
