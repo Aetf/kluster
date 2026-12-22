@@ -48,9 +48,10 @@ from renovate_text import (
     reaches,
     renovate_config,
 )
+from requests.adapters import HTTPAdapter
 from tqdm import tqdm
 
-from kluster.lib import Refused, source_files
+from kluster.lib import Refused
 from kluster.lib.versions import CHART, KUBERNETES, MANIFEST, SOURCE, TALOS, ChartPin, Floor, ProjectFile, Versions
 from kluster.scripts.update_crds import cli, pins, record, sources, values
 from kluster.scripts.update_crds.values import (
@@ -757,9 +758,9 @@ def test_a_source_pin_is_read_by_the_programs_alone(tmp_path: Path, monkeypatch:
 
     fetched: list[str] = []
 
-    def get(url: str, **_: object) -> requests.Response:
-        fetched.append(url)
-        raise AssertionError(f'a run fetched {url}')
+    def send(_adapter: HTTPAdapter, request: requests.PreparedRequest, **_: object) -> requests.Response:
+        fetched.append(str(request.url))
+        raise AssertionError(f'a run fetched {request.url}')
 
     def nothing(*_: object, **__: object) -> list[str]:
         return []
@@ -773,7 +774,8 @@ def test_a_source_pin_is_read_by_the_programs_alone(tmp_path: Path, monkeypatch:
     def find_helm() -> Path:
         return tmp_path / 'helm'
 
-    monkeypatch.setattr(source_files.requests, 'get', get)
+    # Below both ways a run fetches, `fetch_pinned`'s session and a bare `requests.get`.
+    monkeypatch.setattr(HTTPAdapter, 'send', send)
     monkeypatch.setattr(sources, 'find_helm', find_helm)
     monkeypatch.setattr(sources, 'chart_value_paths', value_paths)
     monkeypatch.setattr(sources, 'chart_app_version', app_version)

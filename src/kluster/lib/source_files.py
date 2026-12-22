@@ -14,11 +14,38 @@ from __future__ import annotations
 import hashlib
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
 
 from kluster.lib import Refused
 from kluster.lib.versions import SourcePin
 
 __all__ = ('fetch_pinned', 'fetch_source_files')
+
+#: How many times one request is sent again after a transport error. The
+#: errors worth outwaiting, a connection dropped on the way or one server of
+#: many failing, are gone within seconds, and these spread over about six. An
+#: outage that lasts longer fails the run that met it, which is run again. Few,
+#: because a server that never answers costs each attempt its whole timeout.
+RETRIES = 3
+
+#: The longest a server's `Retry-After` is waited out, in seconds: the minute a
+#: rate limit is commonly metered over. Without it `urllib3` waits as long as
+#: the server names, up to six hours.
+RETRY_AFTER_MAX = 60
+
+#: What is sent again: a connection that is not made, one that ends or falls
+#: silent before the response's headers, the TLS handshake included, and a 429
+#: or a 5xx. `total` alone bounds them, since `urllib3` counts a failed connect,
+#: a failed read and a status apart, and a bound on each would add up. The last
+#: status is handed back rather than raised, for `raise_for_status` to name.
+TRANSPORT_RETRY = Retry(
+    total=RETRIES,
+    status_forcelist=frozenset({429, *range(500, 600)}),
+    backoff_factor=1,
+    retry_after_max=RETRY_AFTER_MAX,
+    raise_on_status=False,
+)
 
 
 def fetch_pinned(key: str, url: str, sha256: str) -> str:
@@ -30,8 +57,17 @@ def fetch_pinned(key: str, url: str, sha256: str) -> str:
     A mismatch names the pin's key, the URL and both digests, because the one
     thing the caller has to decide is whether the pin is stale or the download
     is not the file it claims to be.
+
+    A transport error is retried as `TRANSPORT_RETRY` says, each request of a
+    redirect under a bound of its own. Two failures are not: a mismatch, which
+    is a refusal of bytes that arrived whole, and a body cut short, which
+    raises: the adapter has handed the response over by the time it is read.
     """
-    response = requests.get(url, timeout=60)
+    with requests.Session() as session:
+        # Every prefix the session serves, copied because a mount reorders them.
+        for prefix in list(session.adapters):
+            session.mount(prefix, HTTPAdapter(max_retries=TRANSPORT_RETRY))
+        response = session.get(url, timeout=60)
     _ = response.raise_for_status()
     digest = hashlib.sha256(response.content).hexdigest()
     if digest != sha256:

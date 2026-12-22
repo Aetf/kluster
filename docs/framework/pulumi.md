@@ -463,7 +463,14 @@ bytes to what was proposed, and every such file goes through one fetch,
 sha256 is the pin's: a manifest through `lib/release_assets.py`, a
 source pin's files from `raw.githubusercontent.com` at the commit
 rather than the tag, since a tag can be moved and a commit cannot, each
-file against the sha256 the pin writes beside its path. Renovate tracks
+file against the sha256 the pin writes beside its path. `fetch_pinned`
+sends a request again after a transport error — a connection refused,
+reset or timed out before the response's headers, a 429 or a 5xx — a
+bounded number of times, so a connection dropped once before the
+response begins fails no run. The bound and its reason stand at
+`RETRIES`, beside `fetch_pinned`. A sha256 that does not match is
+refused on the first answer, and a body cut short fails the fetch.
+Renovate tracks
 every kind but the Kubernetes release, which moves by hand: within a
 minor in the Talos pull request it belongs to, and onto another minor in
 a pull request of its own (operations.md §1). A source pin it tracks

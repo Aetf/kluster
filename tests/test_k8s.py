@@ -40,6 +40,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 import pytest
 import pytest_asyncio
+import requests
 from client_kubeconfig import NOT_AFTER, USER, certificate_user, kubeconfig
 from k8s_base_installation import Run, applied
 from mock_monitor import Recorder, declaring, run_with, the_run_failed_with
@@ -414,11 +415,11 @@ def serve(monkeypatch: pytest.MonkeyPatch, content: bytes) -> list[str]:
 
     requested: list[str] = []
 
-    def get(url: str, **_: object) -> FakeAsset:
+    def get(_session: requests.Session, url: str, **_: object) -> FakeAsset:
         requested.append(url)
         return FakeAsset(content)
 
-    monkeypatch.setattr(source_files.requests, 'get', get)
+    monkeypatch.setattr(source_files.requests.Session, 'get', get)
     return requested
 
 
