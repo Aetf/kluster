@@ -1,18 +1,30 @@
-"""The end of a dispatch's directory that holds what another user wrote (dispatch.md §1.2).
+"""What the dispatches' directories are held to: the release age of an install there, and their end (dispatch.md §1.2).
 
+Which settings an install from a directory reads is `uv`'s to say, so the
+case of the age installs with the pinned `uv`, from an index of its own.
+
+The rest are of the end of a directory that holds what another user wrote.
 Whose files a container leaves, and what the root of another container may
 remove, are rootless podman's mapping of users, which nothing here declares.
-So the first case runs real containers: one leaves the files as a user other
-than its root, as PostgreSQL's image does, and `Products.remove` starts its
-own. The cases of a removal that fails need no such files.
+So the first of them runs real containers: one leaves the files as a user
+other than its root, as PostgreSQL's image does, and `Products.remove`
+starts its own. The cases of a removal that fails need no such files.
 """
 
 from __future__ import annotations
 
 import errno
+import functools
+import json
+import shutil
+import sys
+import threading
 import uuid
+import zipfile
 from collections.abc import Generator
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from http import server as http_server
 from pathlib import Path
 
 import process_sessions
@@ -27,6 +39,78 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 #: A user of a container that is not its root: PostgreSQL's in its own image.
 USER = '999:999'
 WORKSPACE = 'b-foreign'
+#: The releases the case's index serves of its one package, `probe`, by how long ago each was uploaded.
+AGED, YOUNG = '1.0', '2.0'
+UPLOADED = {AGED: timedelta(days=30), YOUNG: timedelta(hours=1)}
+#: How long one `uv` over a local index is given: a stop-loss, below the case's own bound.
+UV_TIMEOUT = 20
+
+
+@contextmanager
+def _index(directory: Path) -> Generator[str]:
+    """A package index on `127.0.0.1` serving `UPLOADED`, at the URL it yields."""
+    files: list[dict[str, object]] = []
+    (directory / 'probe').mkdir(parents=True)
+    for version, age in UPLOADED.items():
+        wheel, info = f'probe-{version}-py3-none-any.whl', f'probe-{version}.dist-info'
+        with zipfile.ZipFile(directory / wheel, 'w') as archive:
+            archive.writestr(f'{info}/METADATA', f'Metadata-Version: 2.1\nName: probe\nVersion: {version}\n')
+            archive.writestr(f'{info}/WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+            archive.writestr(f'{info}/RECORD', '')
+        uploaded = (datetime.now(UTC) - age).strftime('%Y-%m-%dT%H:%M:%SZ')
+        files.append({'filename': wheel, 'url': f'/{wheel}', 'hashes': {}, 'upload-time': uploaded})
+    simple = {'meta': {'api-version': '1.1'}, 'name': 'probe', 'versions': list(UPLOADED), 'files': files}
+    _ = (directory / 'probe' / 'index.html').write_text(json.dumps(simple))
+
+    class Serving(http_server.SimpleHTTPRequestHandler):
+        # The directory's index is JSON by the simple API's own type, which carries the upload time.
+        extensions_map = {'.html': 'application/vnd.pypi.simple.v1+json', '.whl': 'application/zip'}  # noqa: RUF012 -- the base class's own
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's own name
+            pass
+
+    server = http_server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Serving, directory=str(directory)))
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    try:
+        yield f'http://127.0.0.1:{server.server_port}/'
+    finally:
+        server.shutdown()
+        server.server_close()
+        serving.join()
+
+
+def _installed(directory: Path, index: str, cache: Path, *flags: str) -> str:
+    """The release of `probe` that `uv pip install`, given `flags`, takes from `index` when run in `directory`."""
+    directory.mkdir(parents=True)
+    _ = process_sessions.run(
+        [
+            *('uv', 'pip', 'install', '--python', sys.executable, '--target', 'installed'),
+            *('--cache-dir', str(cache), '--default-index', index, *flags, 'probe'),
+        ],
+        cwd=directory,
+        timeout=UV_TIMEOUT,
+        check=True,
+    )
+    (info,) = (directory / 'installed').glob('probe-*.dist-info')
+    return info.name.removeprefix('probe-').removesuffix('.dist-info')
+
+
+@pytest.mark.skipif(shutil.which('uv') is None, reason='the pinned uv is not on PATH')
+def test_an_install_from_a_dispatchs_directory_takes_no_release_younger_than_the_projects_bound(
+    tmp_path: Path,
+) -> None:
+    """Whatever depth below the root it runs at; the same install takes the young release where `uv` reads no settings."""
+    checkout, root = tmp_path / 'checkout', tmp_path / 'dispatch'
+    checkout.mkdir()
+    _ = (checkout / 'pyproject.toml').write_text('[tool.uv]\nexclude-newer = "7 days"\n')
+    built = Products(root)
+
+    built.hold_release_age(checkout)
+
+    with _index(tmp_path / 'index') as index:
+        assert _installed(built.of('b-probe') / 'nested', index, tmp_path / 'cache') == AGED
+        assert _installed(built.of('b-unheld'), index, tmp_path / 'cache', '--no-config') == YOUNG
 
 
 def _in_container(image: str, user: str, mounted: Path, script: str) -> None:

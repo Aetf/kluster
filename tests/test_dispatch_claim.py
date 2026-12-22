@@ -10,13 +10,18 @@ model can be asked, its canonical section does not read, or its samples
 leave the brief undecided, each of which the log names. A gate whose
 trigger names no brief, as a trigger of every path does not, asks nothing
 about one. The command line hands the claim the brief's file, so
-`dispatch claim` asks the gates as the step does. The rest of the claim's preconditions are `test_dispatch_ledger.py`'s.
+`dispatch claim` asks the gates as the step does.
+
+A claim handed the dispatches' directories writes the project's release age
+at their root, or refuses with the forge untouched. The rest of the claim's
+preconditions are `test_dispatch_ledger.py`'s.
 """
 
 from __future__ import annotations
 
 import logging
 import shutil
+import tomllib
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -26,13 +31,14 @@ from gate_stub import Recorded, reply
 from memory_forge import MemoryForge
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import brief, claim, cli, ledger, serialized
+from kluster.scripts.dispatch import brief, claim, cli, ledger, products, serialized
 from kluster.scripts.dispatch.claim import Asking, BriefFile
 from kluster.scripts.dispatch.forge import Milestone
 from kluster.scripts.dispatch.gates import conclusion
 from kluster.scripts.dispatch.gates.calibration import FINDINGS, PULL_REQUESTS, Calibration, Status
 from kluster.scripts.dispatch.gates.gate import RECORD, Gate, named
 from kluster.scripts.dispatch.gates.model import KeyMissing, Model
+from kluster.scripts.dispatch.products import UV_SETTINGS, Products
 
 PARALLEL = 'Parallel — non-blocking'
 ISSUE = 917
@@ -207,6 +213,8 @@ def test_the_command_line_hands_the_claim_the_brief_and_the_gates_ask_about_it(
     _ = written.write_text(TEXT)
     monkeypatch.setattr(cli, 'Gh', lambda: forge)
     monkeypatch.setattr(claim, 'workstation_asking', _asking)
+    built = Products(tmp_path / 'dispatch')
+    monkeypatch.setattr(products, 'Products', lambda: built)
     monkeypatch.setenv(cli.SESSION, SESSION)
 
     with caplog.at_level(logging.WARNING):
@@ -214,6 +222,7 @@ def test_the_command_line_hands_the_claim_the_brief_and_the_gates_ask_about_it(
 
     assert f'conclusion, shadow: {SHOWN}:{FOUND}' in caplog.text
     assert ledger.CLAIMED in forge.issues_[ISSUE].labels
+    assert (built.root / UV_SETTINGS).is_file()
 
 
 def test_a_gate_whose_trigger_names_no_brief_asks_nothing_about_one(tmp_path: Path) -> None:
@@ -223,3 +232,29 @@ def test_a_gate_whose_trigger_names_no_brief_asks_nothing_about_one(tmp_path: Pa
 
     assert verdict.brief_evidence is not None
     assert [r.gate for r in verdict.brief_evidence.gates] == ['conclusion']
+
+
+def test_a_claim_leaves_the_projects_release_age_over_the_dispatches_directories(tmp_path: Path) -> None:
+    """The one `uv` holds the project itself to, whatever stood there before."""
+    built = Products(tmp_path / 'dispatch')
+    built.root.mkdir()
+    _ = (built.root / UV_SETTINGS).write_text('exclude-newer = "0 days"\n')
+
+    _ = claim.claim(_forge(), _dispatch(), ISSUE, serialized.read(), _asking(), built)
+
+    project = tomllib.loads((workstation.repo_root() / 'pyproject.toml').read_text())['tool']['uv']
+    held = tomllib.loads((built.root / UV_SETTINGS).read_text())
+    assert held == {'exclude-newer': project['exclude-newer']}
+
+
+def test_a_claim_that_cannot_write_the_release_age_leaves_the_forge_as_it_was(tmp_path: Path) -> None:
+    """A file stands in the root's place, which refuses a write to every user."""
+    root = tmp_path / 'dispatch'
+    _ = root.write_text('')
+    forge = _forge()
+
+    with pytest.raises(OSError, match=root.name):
+        _ = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking(), Products(root))
+
+    assert not forge.comments(ISSUE)
+    assert ledger.CLAIMED not in forge.issues_[ISSUE].labels

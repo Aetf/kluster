@@ -3,9 +3,10 @@
 Every dispatch of the project keeps what it puts off its checkout in one
 directory of its own, `<root>/<workspace>/`: uv's environment at `venv/`,
 pytest's basetemp at `pytest/`, and a clone of another repository beside
-them. Nothing else writes under the root, so every directory there is a
+them. Nothing else makes a directory under the root, so every one there is a
 dispatch's, and it is live exactly while the ledger names a live dispatch
-by that workspace.
+by that workspace. Beside them stands `uv.toml`, by which `uv` run in any of
+them holds a release to the project's own age (`hold_release_age`).
 
 A test can leave a directory without its owner's permission, which a plain
 recursive removal cannot empty; `remove` gives the owner's permission back
@@ -18,12 +19,15 @@ whose root, over rootless podman, may remove what any container's user wrote.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shlex
 import shutil
 import stat
 import subprocess as sp
+import tempfile
+import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +44,9 @@ ROOT = Path('/var/lib/build/kluster/dispatch')
 #: busybox's `find`. Its pin is a constant of `kluster.lib`, so naming it reads
 #: no file of a checkout.
 IMAGE = settings.RCLONE_IMAGE
+
+#: The file `uv` reads its settings from, in the working directory or the nearest one above it that holds some.
+UV_SETTINGS = 'uv.toml'
 
 
 class NameRefused(ValueError):
@@ -72,6 +79,26 @@ class Products:
         """Every directory under the root, each a dispatch's; none where the root does not exist."""
         if self.root.is_dir():
             yield from sorted(p for p in self.root.iterdir() if p.is_dir() and not p.is_symlink())
+
+    def hold_release_age(self, checkout: Path) -> None:
+        """Write the release age of `checkout`'s `pyproject.toml` where `uv` finds it from every dispatch's directory.
+
+        That file's `exclude-newer` is the age's one home, and the root's
+        `uv.toml` says it again only as this writes it. The file is replaced
+        whole, since a `uv` that read a part of it would hold to no age.
+        """
+        project = tomllib.loads((checkout / 'pyproject.toml').read_text())
+        # Every age `uv` takes is ASCII, which JSON and TOML write alike.
+        text = f'exclude-newer = {json.dumps(project["tool"]["uv"]["exclude-newer"])}\n'
+        path = self.root / UV_SETTINGS
+        if path.is_file() and path.read_text() == text:
+            return
+        log.info('writing %s, which holds an install from a dispatch directory to the release age', path)
+        self.root.mkdir(parents=True, exist_ok=True)
+        # A name of this process's own, since two dispatchers may claim at once.
+        with tempfile.NamedTemporaryFile('w', dir=self.root, prefix=f'.{path.name}.', delete=False) as staged:
+            _ = staged.write(text)
+        _ = Path(staged.name).replace(path)
 
     def remove(self, workspace: str) -> None:
         """Remove the directory of the dispatch in `workspace`, whatever user wrote in it. Raises `NameRefused`, `NotRemoved`.
