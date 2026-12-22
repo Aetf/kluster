@@ -78,7 +78,7 @@ from kluster.conventions import (
 )
 from kluster.lib import k8s as lib_k8s
 from kluster.scripts import noop_automerge
-from kluster.scripts.credentials import cli, pulumi_config, slots
+from kluster.scripts.credentials import cli, slots
 
 # --------------------------------------------------------------------------
 # The site, zone, gateway and cloud censuses.
@@ -3202,13 +3202,6 @@ def test_every_operator_stack_is_a_stack_of_the_census() -> None:
     # the `credentials` command generates and escrows, for a stack nothing
     # declares.
     assert set(conventions.OPERATOR_STACKS) <= set(conventions.STACK_NAMES)
-
-
-def test_the_stacks_encrypted_apart_are_the_operator_stacks() -> None:
-    # What sets a stack apart is that no CI job runs it, so the passphrase
-    # no Environment holds covers exactly the stacks the census says CI does
-    # not run.
-    assert set(pulumi_config.APART) == set(conventions.OPERATOR_STACKS)
 
 
 # --------------------------------------------------------------------------

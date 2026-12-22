@@ -925,11 +925,11 @@ def test_an_operator_stack_is_given_the_passphrase_the_chain_finds(
     escrowed = escrow.generate(escrow.Vault.open(kit, registry), escrow.OPERATOR_PASSPHRASE)
     slots.mkdir(parents=True)
     _ = (slots / stack_environment.OPERATOR_PASSPHRASE_SLOT).write_text('from-the-slot\n')
-    assert pulumi_config.APART, 'nothing to exercise: no stack is encrypted apart from the others'
+    assert conventions.OPERATOR_STACKS, 'nothing to exercise: the census holds no operator stack'
 
     found = lifecycle.environment(kit, tmp_path / 'absent', registry)
 
-    for stack in pulumi_config.APART:
+    for stack in conventions.OPERATOR_STACKS:
         passphrase = found.variables(stack)[pulumi_config.PASSPHRASE_ENV]
         assert passphrase == 'from-the-slot'
         assert passphrase != escrowed
@@ -954,11 +954,11 @@ def test_an_operator_stack_the_chain_does_not_answer_for_is_refused_naming_recov
 
     found = lifecycle.environment(kit, tmp_path / 'absent', registry)
 
-    assert pulumi_config.APART, 'nothing to exercise: no stack is encrypted apart from the others'
-    for stack, row in pulumi_config.APART.items():
+    assert conventions.OPERATOR_STACKS, 'nothing to exercise: the census holds no operator stack'
+    for stack in conventions.OPERATOR_STACKS:
         with pytest.raises(pulumi_config.MachineRefused) as refusal:
             _ = found.variables(stack)
-        assert ('derived', row, 'recover') in named_leaves(str(refusal.value))
+        assert ('derived', stack_environment.OPERATOR_PASSPHRASE_ROW, 'recover') in named_leaves(str(refusal.value))
 
 
 @needs_age
@@ -1047,8 +1047,8 @@ def test_a_command_asks_for_the_operator_passphrase_at_most_once(
         return 'typed-at-the-terminal'
 
     monkeypatch.setattr('getpass.getpass', typed)
-    assert pulumi_config.APART, 'nothing to exercise: no stack is encrypted apart from the others'
-    stack = next(iter(pulumi_config.APART))
+    assert conventions.OPERATOR_STACKS, 'nothing to exercise: the census holds no operator stack'
+    stack = next(iter(conventions.OPERATOR_STACKS))
 
     found = lifecycle.environment(kit, tmp_path / 'absent', registry)
     given = [found.variables(stack)[pulumi_config.PASSPHRASE_ENV] for _ in range(3)]
@@ -1683,7 +1683,7 @@ def test_recording_the_admin_token_with_no_operator_passphrase_is_refused_before
     with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = devices.deliver(admin, stack=stack, prompt=_refuse)
 
-    assert ('derived', pulumi_config.APART[admin.stack], 'recover') in named_leaves(str(refused.value))
+    assert ('derived', stack_environment.OPERATOR_PASSPHRASE_ROW, 'recover') in named_leaves(str(refused.value))
     assert started == []
     _unprinted(admin, caplog)
 

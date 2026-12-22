@@ -1744,21 +1744,22 @@ def test_every_row_the_tree_mints_is_listed_as_minted_by_that_command() -> None:
         assert f'credentials derived {row} mint' in source.describe(), row
 
 
-def test_a_stack_encrypted_apart_has_a_row_that_generates_its_passphrase() -> None:
-    """The census in `pulumi_config` cannot name a stack the register does not serve.
+def test_the_operator_passphrase_has_a_row_that_recovers_it_from_the_escrow() -> None:
+    """The row a refused operator stack's run names is one the register serves out of the kit.
 
-    A stack taken off the stack passphrase needs somewhere for its own to come
-    from and somewhere for it to be recovered from; naming one in `APART` with
-    no such row would make every command against that stack refuse forever.
+    The refusal names it by `stack_environment.OPERATOR_PASSPHRASE_ROW`, which
+    this map spells for itself; with no such row, or one the escrow does not
+    fill, a machine whose chain holds nothing could never be given it.
     """
-    for stack, row in pulumi_config.APART.items():
-        assert row in slots.ROWS, f'{stack} is encrypted apart but {row} is no row of the map'
-        assert isinstance(slots.ROWS[row].source, slots.Derived), (
-            f'{row} has to be recoverable from the kit: it is the only way back into the {stack} stack'
-        )
+    row = stack_environment.OPERATOR_PASSPHRASE_ROW
+
+    assert row in slots.ROWS, f'the operator stacks are encrypted under {row}, which is no row of the map'
+    assert isinstance(slots.ROWS[row].source, slots.Derived), (
+        f'{row} has to be recoverable from the kit: it is the only way back into the operator stacks'
+    )
 
 
-def test_the_passphrase_of_a_stack_encrypted_apart_reaches_no_github_secret() -> None:
+def test_the_operator_passphrase_reaches_no_github_secret() -> None:
     """The property the operator passphrase exists for, held rather than merely true.
 
     Every Environment holds a passphrase under `PULUMI_CONFIG_PASSPHRASE`
@@ -1768,12 +1769,10 @@ def test_the_passphrase_of_a_stack_encrypted_apart_reaches_no_github_secret() ->
     among it -- unreadable by anything CI can start. A sink added to that row
     would undo it silently, so the emptiness is the assertion.
     """
-    assert pulumi_config.APART, 'nothing to check: no stack is encrypted apart from the others'
-    for name in pulumi_config.APART.values():
-        row = slots.ROWS[name]
+    row = slots.ROWS[stack_environment.OPERATOR_PASSPHRASE_ROW]
 
-        assert row.sinks == (), 'an operator passphrase that reaches a GitHub secret is the stack passphrase again'
-        assert row.pending == {}, 'no channel is waiting: reaching no CI secret is the design, not a gap'
+    assert row.sinks == (), 'an operator passphrase that reaches a GitHub secret is the stack passphrase again'
+    assert row.pending == {}, 'no channel is waiting: reaching no CI secret is the design, not a gap'
 
     # The contrast, so this cannot pass by the map having lost its GitHub
     # secrets altogether.

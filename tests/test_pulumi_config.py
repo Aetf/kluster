@@ -789,12 +789,12 @@ def test_with_no_backend_no_method_starts_pulumi(method: str, tmp_path: Path) ->
 
 
 def test_only_the_operator_stacks_are_given_the_operator_passphrase() -> None:
-    """The operator passphrase goes to the stacks in `APART` and to no other, and is not looked for otherwise.
+    """The operator passphrase goes to the operator stacks and to no other, and is not looked for otherwise.
 
-    A stack outside that census is handed the stack passphrase without the
-    finder being called at all, so a command that never points at an operator
-    stack never reaches the chain; an operator stack is handed what the finder
-    answers, never the stack passphrase.
+    A stack outside the census (`conventions.OPERATOR_STACKS`) is handed the
+    stack passphrase without the finder being called at all, so a command that
+    never points at an operator stack never reaches the chain; an operator
+    stack is handed what the finder answers, never the stack passphrase.
     """
     asked: list[str] = []
 
@@ -803,12 +803,12 @@ def test_only_the_operator_stacks_are_given_the_operator_passphrase() -> None:
         return 'the-operator-passphrase'
 
     environment = pulumi_config.BackendEnvironment(passphrase=lambda: 'the-stack-passphrase', operator=find)
-    assert pulumi_config.APART, 'nothing to exercise: no stack is encrypted apart from the others'
-    operator_stack = next(iter(pulumi_config.APART))
+    assert conventions.OPERATOR_STACKS, 'nothing to exercise: the census holds no operator stack'
+    operator_stack = next(iter(conventions.OPERATOR_STACKS))
 
     estate = environment.variables(STACK)
 
-    assert STACK not in pulumi_config.APART
+    assert STACK not in conventions.OPERATOR_STACKS
     assert estate[pulumi_config.PASSPHRASE_ENV] == 'the-stack-passphrase'
     assert asked == []
     assert environment.variables(operator_stack)[pulumi_config.PASSPHRASE_ENV] == 'the-operator-passphrase'
@@ -833,7 +833,7 @@ def test_only_physical_is_given_its_own_passphrase() -> None:
     )
 
     assert environment.variables(STACK)[pulumi_config.PASSPHRASE_ENV] == 'the-stack-passphrase'
-    for stack in pulumi_config.APART:
+    for stack in conventions.OPERATOR_STACKS:
         assert environment.variables(stack)[pulumi_config.PASSPHRASE_ENV] == 'the-operator-passphrase'
     assert asked == []
     assert environment.variables(pulumi_config.PHYSICAL)[pulumi_config.PASSPHRASE_ENV] == 'the-physical-passphrase'
@@ -1220,7 +1220,7 @@ def test_the_stack_passphrase_is_looked_for_only_for_a_stack_that_takes_it(tmp_p
     environment = pulumi_config.BackendEnvironment(
         url='file:///nowhere', passphrase=find, operator=lambda: 'operator', physical=lambda: 'own'
     )
-    for name in (*pulumi_config.APART, pulumi_config.PHYSICAL):
+    for name in (*conventions.OPERATOR_STACKS, pulumi_config.PHYSICAL):
         _ = environment.variables(name, checkout=tmp_path)
 
     assert looked == []

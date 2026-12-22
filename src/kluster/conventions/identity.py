@@ -45,10 +45,10 @@ class _StackNames(Name):
     STACK_NAMES`). The Pulumi program dispatches on it
     (`kluster.stacks.STACKS`) and names the stack a StackReference reaches
     into by it; the `credentials` command refuses a delivery aimed at a name
-    outside it, and names by it the stacks whose configuration is encrypted
-    under a passphrase of their own (`scripts.credentials.pulumi_config`). A
-    script may import no stack program, so the dispatch table cannot be the
-    census itself.
+    outside it, and derives from it the stacks under the stack passphrase
+    (`scripts.credentials.pulumi_config.ON_STACK_PASSPHRASE`). A script may
+    import no stack program, so the dispatch table cannot be the census
+    itself.
 
     One member per stack, and no two share a name: `unique` refuses that at
     import. A new stack is a member here and a program in the dispatch table,
@@ -98,12 +98,11 @@ class StateHome(Enum):
 
 
 #: Every **operator stack** -- a stack no CI job runs -- and where its state
-#: lives. The census the rest reads: the passphrase that encrypts these
-#: stacks apart from the others covers exactly these
-#: (`scripts.credentials.pulumi_config.APART`), the census over the workflows
-#: keeps every one of them out of CI (`test_conventions`), and the
-#: `operator-stack` driver runs these and nothing else, with a backend chosen
-#: by the home recorded here (`kluster.lib.stack_environment`).
+#: lives. The census the rest reads: the operator passphrase encrypts these and
+#: no other stack, the census over the workflows keeps every one of them out
+#: of CI (`test_conventions`), and the `operator-stack` driver runs these and
+#: nothing else. Which passphrase a run is given, and which backend, by the
+#: home recorded here, is `kluster.lib.stack_environment`'s to choose.
 #:
 #: `state-backend` is the one whose state is committed: rfc-006 §4 declares the
 #: appliance in it, the backend every other stack keeps its state in, which

@@ -99,42 +99,28 @@ def project_dir() -> Path:
 BACKEND_URL_ENV = stack_environment.BACKEND_URL_ENV
 PASSPHRASE_ENV = stack_environment.PASSPHRASE_ENV
 
-#: Every operator stack (`conventions.identity.OPERATOR_STACKS`), and the
-#: register row (§3) its passphrase comes from: the operator passphrase. Which
-#: passphrase a run is given is chosen by `stack_environment.variables`, from
-#: the census itself; a machine that cannot give an operator stack its
-#: passphrase is refused by name (`BackendEnvironment._operator`) instead of
-#: being run under the stack passphrase, which `pulumi` would answer with
-#: `error: incorrect passphrase`, a refusal that names neither the stack nor
-#: the fix. This mapping is the census with each stack's register row, and
-#: `ON_STACK_PASSPHRASE` below reads it.
-#:
-#: Read off the operator-stack census (`conventions.identity.OPERATOR_STACKS`)
-#: rather than written beside it: what sets a stack apart is that no CI job
-#: runs it, and every stack of that kind is under the operator passphrase, the
-#: one no CI Environment holds (framework/pulumi.md §3.3).
-APART: Mapping[str, str] = dict.fromkeys(conventions.OPERATOR_STACKS, stack_environment.OPERATOR_PASSPHRASE_ROW)
-
-#: The stack CI runs that is **not** on the stack passphrase either, and the
+#: The stack CI runs that is **not** on the stack passphrase, and the
 #: register row its own passphrase comes from. `physical`'s provider
 #: credentials can root the gateway, and the stack passphrase is in every
 #: Environment a pull request can reach, so `physical` is encrypted under a
 #: passphrase that reaches only `physical-plan` and `physical`, which take
 #: protected branches only (rfc-005 §5.1). Refused by name where this machine
-#: cannot give it (`BackendEnvironment._physical`), for the reason `APART`
-#: is: a run under the stack passphrase would end in `error: incorrect
-#: passphrase`, which names neither the stack nor the fix.
+#: cannot give it (`BackendEnvironment._physical`), as an operator stack is
+#: (`BackendEnvironment._operator`): a run under the stack passphrase would
+#: end in `error: incorrect passphrase`, which names neither the stack nor
+#: the fix.
 PHYSICAL = stack_environment.PHYSICAL_STACK
 PHYSICAL_ROW = stack_environment.PHYSICAL_PASSPHRASE_ROW
 
 #: Every stack under the stack passphrase, in the census's order: each stack
-#: of the project that is neither apart (`APART`) nor `physical`. Derived
-#: rather than listed, so a stack added to `conventions.STACK_NAMES`
-#: is one `credentials derived pulumi-passphrase re-encrypt` moves without a
-#: second edit, and the test holding it asks `BackendEnvironment.variables`
-#: which stacks a run hands the stack passphrase to.
+#: of the project that is neither an operator stack
+#: (`conventions.OPERATOR_STACKS`) nor `physical`. Derived rather than
+#: listed, so a stack added to `conventions.STACK_NAMES` is one `credentials
+#: derived pulumi-passphrase re-encrypt` moves without a second edit, and the
+#: test holding it asks `BackendEnvironment.variables` which stacks a run
+#: hands the stack passphrase to.
 ON_STACK_PASSPHRASE: tuple[str, ...] = tuple(
-    name for name in conventions.STACK_NAMES if name not in APART and name != PHYSICAL
+    name for name in conventions.STACK_NAMES if name not in conventions.OPERATOR_STACKS and name != PHYSICAL
 )
 
 
@@ -183,7 +169,7 @@ class BackendEnvironment:
     #: Never set beside a `url`, which is refused on construction: the two are
     #: one fact, that there is a backend or why there is none.
     no_backend: str | None = None
-    #: Where the operator passphrase is found, for the stacks in `APART` and
+    #: Where the operator passphrase is found, for the operator stacks and
     #: no other: the acquisition chain (`stack_environment.operator_passphrase`)
     #: for a run on a workstation. A function rather than a value, so it is
     #: called only when such a stack is asked for and a command that never
