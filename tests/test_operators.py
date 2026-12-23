@@ -11,6 +11,8 @@ manifest, which the database operator declares, and what keeps the GPU plugin in
 NFD's worker and the GPU plugin run at the class the node exporter runs at;
 the plugin's comes from a mutating admission policy, which the API server the
 cluster runs applies here to DaemonSets the way the operator writes its own.
+The operator's serving certificate is held to a subject the chart gives it none
+of, until the chart gives it one.
 
 Literals written here are upstream contracts: the charts' value names, the
 label the GPU plugin chart's `NodeFeatureRule` sets. What the program derives
@@ -20,12 +22,13 @@ from a pin is held to that pin.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Awaitable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import pinned_image
+import pulumi
 import pytest
 import pytest_asyncio
 import yaml
@@ -145,6 +148,67 @@ def test_the_gpu_plugin_runs_only_on_nodes_its_own_rule_labels(applied: Run) -> 
 def test_the_device_plugin_operator_runs_the_gpus_controller_alone(applied: Run) -> None:
     """The operator manages every Intel device kind unless told which; this cluster has a GPU and nothing else."""
     assert applied.values(INTEL_OPERATOR)['manager']['devices'] == {'gpu': True}
+
+
+# -- The device-plugin operator's serving certificate ---------------------------
+
+
+def serving_certificate(**spec: Any) -> dict[str, Any]:
+    """The operator's `Certificate` as its chart renders it (`templates/operator.yaml` at 0.36.0), with `spec` added."""
+    service = 'inteldeviceplugins-webhook-service.inteldeviceplugins-system.svc'
+    return {
+        'apiVersion': 'cert-manager.io/v1',
+        'kind': 'Certificate',
+        'metadata': {'name': 'inteldeviceplugins-serving-cert', 'namespace': 'inteldeviceplugins-system'},
+        'spec': {
+            'dnsNames': [service, f'{service}.cluster.local'],
+            'issuerRef': {'kind': 'Issuer', 'name': 'inteldeviceplugins-selfsigned-issuer'},
+            'secretName': 'webhook-server-cert',
+            **spec,
+        },
+    }
+
+
+def installed(applied: Run, rendered: dict[str, Any]) -> dict[str, Any]:
+    """`rendered`, an object of the operator's chart, as the transforms the program installs that chart with leave it."""
+    props: dict[str, Any] = rendered
+    for transform in applied.monitor.transforms_of(INTEL_OPERATOR, CHART):
+        result = transform(
+            pulumi.ResourceTransformArgs(
+                custom=True,
+                type_=f'kubernetes:{props["apiVersion"]}:{props["kind"]}',
+                name=f'{INTEL_OPERATOR}:{props["metadata"]["name"]}',
+                props=props,
+                opts=pulumi.ResourceOptions(),
+            )
+        )
+        assert not isinstance(result, Awaitable)
+        if result is not None:
+            props = dict(result.props)
+    return props
+
+
+def test_the_operators_serving_certificate_names_a_subject_and_is_otherwise_the_charts(applied: Run) -> None:
+    """Its issuer is self-signed, so its issuer DN is its subject, which a common name fills (64 characters at most)."""
+    rendered = serving_certificate()
+
+    spec = installed(applied, rendered)['spec']
+
+    assert 0 < len(spec.pop('commonName')) <= 64
+    assert spec == rendered['spec']
+
+
+@pytest.mark.parametrize(
+    'named',
+    [{'commonName': 'webhook'}, {'subject': {'organizations': ['intel']}}, {'literalSubject': 'CN=webhook'}],
+    ids=['commonName', 'subject', 'literalSubject'],
+)
+def test_a_chart_that_names_its_certificates_subject_is_refused_while_the_layer_stands_in(
+    applied: Run, named: dict[str, Any]
+) -> None:
+    """The layer's tripwire: the preview of the chart that no longer needs it fails, and the layer goes."""
+    with pytest.raises(ValueError):
+        _ = installed(applied, serving_certificate(**named))
 
 
 # -- Namespaces ---------------------------------------------------------------

@@ -41,6 +41,9 @@ after up to the 10 s default timeout when the worker is unreachable. Chart
 SGX's controller, and Aetf/kluster#428, renovate's in-cluster bump, moves both
 Intel pins to it.
 
+Its chart's serving certificate names no subject, and takes none as a value,
+so a transform names one as the chart is installed (`named_certificate`).
+
 Both namespaces are `privileged` (cluster-infra.md §0), each with its reason
 at its declaration: NFD's worker reads the host through host paths, and the
 plugin mounts the GPU's device nodes. The plugin's DaemonSet runs in the
@@ -57,9 +60,9 @@ sets it on that DaemonSet as the operator writes it (`plugin_priority`).
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import Any, TypedDict, cast
 
 import pulumi
 import pulumi_kubernetes as k8s
@@ -82,6 +85,7 @@ __all__ = (
     'PluginPriority',
     'gpu_request',
     'gpu_values',
+    'named_certificate',
     'nfd_values',
     'operator_values',
     'plugin_daemonset',
@@ -352,6 +356,58 @@ def plugin_priority(resource_name: str, *, plugin: str, opts: pulumi.ResourceOpt
     return PluginPriority(policy=policy, binding=binding)
 
 
+# -- The serving certificate's subject: a layer over an upstream gap -----------
+#
+# The layer `named_certificate` describes. Removing it deletes:
+#
+# -   this section, from here to `NodeFeatureDiscovery`;
+# -   its name in `__all__`, and the imports only it uses: `Mapping`, `Any`
+#     and `cast`;
+# -   in `IntelGpuPlugin`, the `transforms` the operator's chart is installed
+#     with;
+# -   the module docstring's paragraph on the serving certificate;
+# -   the section on it in `tests/test_operators.py`, with the imports only it
+#     uses, `Awaitable` and `pulumi`, and its sentence in the module docstring.
+
+#: The fields of a `Certificate`'s spec that name its subject.
+_SUBJECT_FIELDS = frozenset({'commonName', 'subject', 'literalSubject'})
+
+
+def named_certificate(args: pulumi.ResourceTransformArgs) -> pulumi.ResourceTransformResult | None:
+    """The transform the operator's chart is installed with: its `Certificate` is named, by its own object's name.
+
+    **A layer over an upstream gap, removed whole.** The chart's `Certificate`
+    for the operator's webhook, whose issuer is self-signed, names no subject,
+    and no value of the chart reaches it (`templates/operator.yaml`, from
+    0.36.0 through 0.37.3). A self-signed certificate's issuer is its subject,
+    so this one has an empty issuer DN, which RFC 5280 forbids
+    (§4.1.2.4) and cert-manager reports as `BadConfig` (`Sign` in
+    `pkg/controller/certificaterequests/selfsigned/selfsigned.go` at
+    v1.21.1). The common name set here fills both. No client reads it: the
+    API server verifies the webhook's address against the DNS names, which
+    stay the chart's.
+
+    It is removed once the chart's `Certificate` names its subject itself.
+    The layer is its own tripwire: it refuses such a `Certificate`, so the
+    preview of the chart's bump fails, naming the layer.
+
+    A changed name has cert-manager issue the certificate again under a new
+    key, as a renewal does, and the webhook overlaps as it does then
+    (credentials.md §5.5).
+    """
+    props = cast('Mapping[str, Any]', args.props)
+    if props.get('kind') != 'Certificate':
+        return None
+    spec = cast('Mapping[str, Any]', props['spec'])
+    name = cast('Mapping[str, Any]', props['metadata'])['name']
+    if named := sorted(_SUBJECT_FIELDS & spec.keys()):
+        raise ValueError(
+            f'the operator chart names the subject of its certificate {name!r} itself ({", ".join(named)}): '
+            'remove `named_certificate` and the rest of its layer in `components.gpu`'
+        )
+    return pulumi.ResourceTransformResult(props={**props, 'spec': {**spec, 'commonName': name}}, opts=args.opts)
+
+
 class NodeFeatureDiscovery(Component, pulumi_type='kluster:gpu:NodeFeatureDiscovery'):
     """NFD and its definitions, from the chart's pin, in a namespace of their own.
 
@@ -435,7 +491,7 @@ class IntelGpuPlugin(Component, pulumi_type='kluster:gpu:IntelGpuPlugin'):
             pin=operator_chart,
             namespace=self.namespace.metadata.name,
             values=operator_values(),
-            opts=behind,
+            opts=pulumi.ResourceOptions.merge(behind, pulumi.ResourceOptions(transforms=[named_certificate])),
         )
         self.priority = plugin_priority(f'{name}-priority', plugin=GPU_PLUGIN, opts=behind)
         self.gpu = helm_chart(
