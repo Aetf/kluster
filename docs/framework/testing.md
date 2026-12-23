@@ -1533,9 +1533,9 @@ module's own temporary directory. Its CLI, its backend and its home are as
 the case above has them; it runs no program, and:
 
 -   **It fetches the Kubernetes provider plugin**, an exception to
-    fetching nothing that one case of `tests/test_update_crds.py` (below)
-    shares. The extension is that provider's, so generating it needs the
-    plugin.
+    fetching nothing that one case of `tests/test_update_crds.py` and
+    the cases of `tests/test_hubble_peer_layer.py` (both below) share. The
+    extension is that provider's, so generating it needs the plugin.
 -   **The plugin is downloaded once per worker that runs the module's
     cases**, into a `PULUMI_HOME` of the module's own that the module
     removes when it finishes, rather than into one per case.
@@ -1603,6 +1603,12 @@ own census. It runs the command as its module's `main`, with the
 release of the lock answered with success, since a case's backend is a
 directory, where `pulumi` deletes its own lock.
 
+`tests/test_hubble_peer_layer.py` is the tripwire of the layer that
+replaces the `hubble-peer` Service when its ports change
+(`replace_hubble_peer` in `src/kluster/components/cilium/__init__.py`).
+It runs the Kubernetes provider itself, not a stand-in, against the API
+server of `tests/control_plane.py`, so it fetches that provider's plugin.
+
 **A stand-in the engine imports is a provider plugin of the case's
 own**, served from the project's `plugins.providers` path, and it
 fetches nothing. An import's `Read` carries neither inputs nor state,
@@ -1623,8 +1629,9 @@ are:
 
 -   the engine modules above, `tests/test_homelab_engine.py`,
     `tests/test_targeted_import_engine.py`,
-    `tests/test_stack_plan_engine.py` and
-    `tests/test_refresh_before_update_engine.py`;
+    `tests/test_stack_plan_engine.py`,
+    `tests/test_refresh_before_update_engine.py` and
+    `tests/test_hubble_peer_layer.py`;
 -   `tests/test_extension_provider.py`, which runs `gen-sdk` and no
     program;
 -   the `real` cases of `tests/test_operator_stack.py`, which run the

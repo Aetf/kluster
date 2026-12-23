@@ -241,12 +241,17 @@ def replace_hubble_peer(args: pulumi.ResourceTransformArgs) -> pulumi.ResourceTr
 
     A detour around `pulumi-kubernetes`. The whole of it is this function,
     `HUBBLE_PEER_SERVICE`, the one `transforms` entry that installs it on the
-    chart, and the sentence on it in cluster-infra.md §2's Hubble entry.
+    chart, the sentence on it in cluster-infra.md §2's Hubble entry, its
+    tripwire, `tests/test_hubble_peer_layer.py`, `ApiServer.joining` in
+    `tests/control_plane.py` with the sentence of that module's docstring that
+    names it, which no other suite uses (a suite that comes to use them keeps
+    them), and the layer's entries in docs/style/README.md and
+    docs/framework/testing.md.
 
     The provider creates an object with a plain create, so the fields it sets
     belong to its manager under the `Update` operation, and an update first
     hands them to the manager it applies with -- but a preview skips that step
-    (`fixCSAFieldManagers` in `provider/pkg/await/await.go` L874 at v4.34.2),
+    (`fixCSAFieldManagers` in `provider/pkg/await/await.go` L874 at v4.35.2),
     so the preview's dry-run apply owns none of them. A list the API server
     merges by key then keeps the entry the new render drops. The chart serves
     the peer port on 443 with Hubble's TLS on and on 80 with it off, under one
@@ -254,13 +259,14 @@ def replace_hubble_peer(args: pulumi.ResourceTransformArgs) -> pulumi.ResourceTr
     server refuses the pair for the duplicate name, which stops the update
     before anything applies. A replacement previews as a create instead, which
     the provider lets pass where the object exists (`Create` in
-    `provider/pkg/provider/provider.go` L1811). Relay is off, so the Service
+    `provider/pkg/provider/provider.go` L1813). Relay is off, so the Service
     has no client, and deleting it first costs nothing.
 
     It goes once a preview of an update to an object the provider created
     applies under the ownership the update itself applies under, so that a
-    port the chart drops is dropped in the preview as well. Every other object
-    the chart renders passes through unchanged.
+    port the chart drops is dropped in the preview as well: the day the case of
+    the defect in `tests/test_hubble_peer_layer.py` turns red. Every other
+    object the chart renders passes through unchanged.
     """
     metadata = args.props.get('metadata')
     if args.type_ != 'kubernetes:core/v1:Service' or not isinstance(metadata, Mapping):

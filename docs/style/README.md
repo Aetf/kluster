@@ -119,7 +119,12 @@ takes an option that states an address to announce; the mark
 VictoriaMetrics resource, a digest of what it is rendered from, which goes
 once the operator takes a field a resource stops setting off its workload
 by itself, the day the case of the defect in `tests/test_operator_updates.py`
-turns red; and, in the test suite, `mocked_runs_release_their_tasks`
+turns red; the transform `replace_hubble_peer` in
+`src/kluster/components/cilium/__init__.py`, which replaces the `hubble-peer`
+Service when its ports change, and which goes once `pulumi-kubernetes`
+previews a changed port of a Service it created as the update applies it, the
+day the case of the defect in `tests/test_hubble_peer_layer.py` turns red;
+and, in the test suite, `mocked_runs_release_their_tasks`
 in `tests/conftest.py` and `_ReadFailures` in `tests/mock_monitor.py`,
 which go once the Pulumi SDK stops leaving a closed loop's outputs in its
 tracked set, and once its output awaits every future it was given; and the
