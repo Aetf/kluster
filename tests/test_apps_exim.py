@@ -9,6 +9,8 @@ read-only root with the spool on a scratch filesystem, and with the
 configuration owned by root, as the kubelet writes a ConfigMap's file. exim's
 answers to an SMTP session, and what it does with a queued message, are what
 say whom it relays for and how it hands mail on, not a reading of the file.
+The sessions that differ in the client's address alone run one after another
+in one container (`sessions`), and each case reads its own.
 
 Those cases run as `pinned_image` has them: skipped where podman is not on
 `PATH`, and failed on CI's runner, which has podman; the image pulled by its
@@ -27,6 +29,7 @@ from __future__ import annotations
 import io
 import ipaddress
 import re
+import subprocess
 import tarfile
 import uuid
 from collections.abc import Mapping
@@ -41,7 +44,7 @@ from apps_exim import DKIM, DKIM_DATA, IMAGE, SMTP_CIPHERTEXT, SMTP_DATA
 from committed_stack_files import StackFiles
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
 from kluster.components.apps.exim import CONFIGURATION, HOST, NAMESPACE, SMTP, Exim
@@ -401,10 +404,15 @@ class Placed:
     mode: int = 0o644
 
 
-def as_the_pod(
-    monitor: Recorder, script: str, files: Mapping[str, Placed], env: Mapping[str, str] | None = None
-) -> str:
-    """What `script` writes to its standard output in a container of the pinned image run as the pod runs.
+def run_as_the_pod(
+    monitor: Recorder,
+    script: str,
+    files: Mapping[str, Placed],
+    *arguments: str,
+    env: Mapping[str, str] | None = None,
+    timeout: float = COMMAND_TIMEOUT,
+) -> subprocess.CompletedProcess[bytes]:
+    """`script`, handed `arguments`, in a container of the pinned image run as the pod runs, ended by `timeout`.
 
     The files are laid in before the start, owned by root, through a stream
     `podman cp` reads, because the podman a case reaches may run where the
@@ -442,6 +450,8 @@ def as_the_pod(
                 'sh',
                 '-c',
                 script,
+                'sh',
+                *arguments,
             ],
             timeout=COMMAND_TIMEOUT,
             check=True,
@@ -453,7 +463,15 @@ def as_the_pod(
                 timeout=COMMAND_TIMEOUT,
                 check=True,
             )
-        done = process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT, check=True)
+        return process_sessions.run(['podman', 'start', '--attach', name], timeout=timeout)
+
+
+def as_the_pod(
+    monitor: Recorder, script: str, files: Mapping[str, Placed], env: Mapping[str, str] | None = None
+) -> str:
+    """What `script` writes to its standard output, run by `run_as_the_pod`; a script that fails fails the case."""
+    done = run_as_the_pod(monitor, script, files, env=env)
+    assert done.returncode == 0, f'status {done.returncode}: {(done.stderr or done.stdout).decode()}'
     return done.stdout.decode()
 
 
@@ -475,29 +493,15 @@ def test_the_pod_runs_as_the_exim_user_of_the_pinned_image(relay: Recorder) -> N
     assert out.split() == [str(int(context['runAsUser'])), str(int(context['runAsGroup']))] * 2
 
 
-def session(monitor: Recorder, client: ipaddress.IPv4Address | ipaddress.IPv6Address) -> list[str]:
-    """exim's replies to one SMTP session from `client`, which `-bh` runs against the declared configuration."""
-    commands = (
-        'EHLO sender.example\r\n'
-        f'MAIL FROM:<kluster@{conventions.ZONE_PRIMARY}>\r\n'
-        'RCPT TO:<someone@example.com>\r\n'
-        'QUIT\r\n'
-    )
-    out = as_the_pod(
-        monitor,
-        'printf %s "$SESSION" | exec exim -bh "$CLIENT"',
-        the_configuration(monitor),
-        env={'SESSION': commands, 'CLIENT': str(client)},
-    )
-    return replies(out)
-
-
 def reply_to_rcpt(said: list[str]) -> str:
     """The reply to the RCPT command: the last before the one to QUIT."""
     return said[-2]
 
 
-def inside() -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+type Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def inside() -> list[Address]:
     """The first and the last address of each pod range."""
     return [
         address
@@ -506,7 +510,7 @@ def inside() -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     ]
 
 
-def outside() -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+def outside() -> list[Address]:
     """The address just below and just above each pod range, and an address at home."""
     return [
         *(
@@ -518,23 +522,100 @@ def outside() -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     ]
 
 
+#: The clients a session is run from.
+CLIENTS = (*inside(), *outside())
+
+#: The bound on one session, a stop-loss: a session that ran into it is killed,
+#: and the ones after it run.
+SESSION_TIMEOUT = COMMAND_TIMEOUT
+
+#: The bound on a case that reads a session, any of which can be the one that
+#: runs them all: the image's pull, the check before it, the container's
+#: creation, the copy into it, its removal, and the sessions. A stop-loss,
+#: which nothing asserts on.
+SESSIONS_CASE_TIMEOUT = PULL_TIMEOUT + 5 * COMMAND_TIMEOUT + len(CLIENTS) * SESSION_TIMEOUT
+
+#: What the container lets its user write in: the spool, and the scratch
+#: filesystems podman mounts beside a read-only root.
+WRITABLE = (SPOOL, '/tmp', '/var/tmp', '/dev/shm', '/dev/mqueue')
+
+#: One session from each client the script is handed, with `WRITABLE` emptied
+#: ahead of it. What exim prints stands between a line naming the client and one giving
+#: exim's status. `timeout` executes exim, as the pod's runtime does, whatever
+#: the shell makes of the name. A directory that cannot be emptied ends the run.
+SESSIONS = f"""
+for client; do
+    find {' '.join(WRITABLE)} -mindepth 1 -delete || exit
+    echo "--- from $client"
+    echo "--- from $client" >&2
+    printf %s "$SESSION" | timeout -s KILL {SESSION_TIMEOUT} exim -bh "$client"
+    printf '\\n--- status %s\\n' "$?"
+done
+"""
+
+
+@dataclass(frozen=True)
+class Sessions:
+    """What the one run of `SESSIONS` printed: by client, exim's replies and its status, for each session that ended."""
+
+    ended: Mapping[str, tuple[list[str], int]]
+    errors: str
+
+    def replies_to(self, client: Address) -> list[str]:
+        """exim's replies to the session from `client`, which fails the case where exim failed, or never came to it."""
+        assert str(client) in self.ended, f'the run ended before the session from {client} did: {self.errors}'
+        said, status = self.ended[str(client)]
+        assert status == 0, f'exim exited {status} on the session from {client}: {self.errors}'
+        return said
+
+
+@pytest.fixture(scope='module')
+def sessions(relay: Recorder) -> Sessions:
+    """One SMTP session from each of `CLIENTS`, which `exim -bh` runs against the declared configuration.
+
+    Each session is an exim of its own, no file the one before it left is
+    there, and the container has no network and no resolver to keep an answer:
+    a session sees what it would see in a container to itself.
+    """
+    commands = (
+        'EHLO sender.example\r\n'
+        f'MAIL FROM:<kluster@{conventions.ZONE_PRIMARY}>\r\n'
+        'RCPT TO:<someone@example.com>\r\n'
+        'QUIT\r\n'
+    )
+    ran = run_as_the_pod(
+        relay,
+        SESSIONS,
+        the_configuration(relay),
+        *map(str, CLIENTS),
+        env={'SESSION': commands},
+        timeout=COMMAND_TIMEOUT + len(CLIENTS) * SESSION_TIMEOUT,
+    )
+    ended = {
+        client: (replies(said), int(status))
+        for client, said, status in re.findall(
+            r'^--- from (\S+)\n(.*?)^--- status (\d+)\n', ran.stdout.decode(), re.MULTILINE | re.DOTALL
+        )
+    }
+    return Sessions(ended, ran.stderr.decode())
+
+
+@pytest.mark.timeout(SESSIONS_CASE_TIMEOUT)
 @pytest.mark.parametrize('client', inside(), ids=str)
-def test_the_relay_accepts_mail_from_the_pod_ranges(
-    relay: Recorder, client: ipaddress.IPv4Address | ipaddress.IPv6Address
-) -> None:
-    assert reply_to_rcpt(session(relay, client)).startswith('250 ')
+def test_the_relay_accepts_mail_from_the_pod_ranges(sessions: Sessions, client: Address) -> None:
+    assert reply_to_rcpt(sessions.replies_to(client)).startswith('250 ')
 
 
+@pytest.mark.timeout(SESSIONS_CASE_TIMEOUT)
 @pytest.mark.parametrize('client', outside(), ids=str)
-def test_the_relay_refuses_mail_from_outside_the_pod_ranges(
-    relay: Recorder, client: ipaddress.IPv4Address | ipaddress.IPv6Address
-) -> None:
-    assert reply_to_rcpt(session(relay, client)).startswith('550 ')
+def test_the_relay_refuses_mail_from_outside_the_pod_ranges(sessions: Sessions, client: Address) -> None:
+    assert reply_to_rcpt(sessions.replies_to(client)).startswith('550 ')
 
 
-def test_the_relay_offers_its_senders_no_starttls(relay: Recorder) -> None:
+@pytest.mark.timeout(SESSIONS_CASE_TIMEOUT)
+def test_the_relay_offers_its_senders_no_starttls(sessions: Sessions) -> None:
     """It serves no certificate, so a sender that asks for TLS is told there is none to ask for."""
-    keywords = [line[4:] for line in session(relay, conventions.POD_CIDR_V4[1]) if line.startswith('250')]
+    keywords = [line[4:] for line in sessions.replies_to(inside()[0]) if line.startswith('250')]
 
     # The keywords its EHLO reply lists were read: one every exim offers.
     assert 'PIPELINING' in keywords

@@ -11,12 +11,14 @@ The cases that run the merge, and the server after it, run the image
 `Pulumi.yaml` pins, with podman, as the pod runs it: the declared command,
 user, group and environment, with every capability dropped and no network, the
 claim and the rendered files' mount each a scratch filesystem the case lays
-the files out in. The server's callers ask from a container of the curl image
-`Pulumi.yaml` pins, which holds the network the server's container joins and
-gives it the callers' addresses. They run as `pinned_image` has it: skipped
-where podman is not on `PATH`, and failed on CI's runner, which has podman;
-each image pulled by its digest; and every container carrying `--rm`, a
-`--timeout` and the module's label (framework/testing.md §1).
+the files out in. The merges that differ in the file the server kept alone run
+one after another in one container (`merges`), and each case reads its own.
+The server's callers ask from a container of the curl image `Pulumi.yaml`
+pins, which holds the network the server's container joins and gives it the
+callers' addresses. They run as `pinned_image` has it: skipped where podman is
+not on `PATH`, and failed on CI's runner, which has podman; each image pulled
+by its digest; and every container carrying `--rm`, a `--timeout` and the
+module's label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: the elements of
 Jellyfin's network configuration (`NetworkConfiguration.cs` at v10.11.4, and
@@ -31,16 +33,17 @@ Security label, and the Gateway API's spellings.
 
 from __future__ import annotations
 
+import base64
 import io
 import ipaddress
 import json
 import re
 import shlex
-import subprocess
 import tarfile
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -471,10 +474,9 @@ FILE_VARIABLE = 'KLUSTER_TEST_FILE_'
 #: multi-platform index, so `pulled` takes the host's own platform from it.
 PROBER = 'auth-canary'
 
-#: The bound on a case that runs the merge, which can make the first pull of
-#: the server's image, a download over half a gigabyte: the pull, the check
-#: before it, and the merge's container. A stop-loss, which nothing asserts on.
-MERGE_CASE_TIMEOUT = LARGE_PULL_TIMEOUT + 2 * COMMAND_TIMEOUT
+#: How long one merge may run: a stop-loss. A merge that ran into it is killed,
+#: and the ones after it run.
+MERGE_TIMEOUT = COMMAND_TIMEOUT
 
 #: The bound on the case that starts the server: the server's image's pull,
 #: the prober's, which is small, the merge, the server's start, which takes
@@ -527,16 +529,34 @@ KEPT_SUBNETS = strings(ET.fromstring(KEPT), 'LocalNetworkSubnets')
 CLOUDFLARE_EDGE = '172.68.10.20'
 
 
+#: The server's file each merge runs over, by its scenario; `None` is a server
+#: with none.
+KEPT_FILES: dict[str, str | None] = {
+    'none': None,
+    'whole': KEPT,
+    'byte-order-mark': BOM + KEPT,
+    'empty': '',
+    'cut-within-a-line': KEPT[: KEPT.index('<string>192.0.2.0/24') + len('<string>192.0')],
+    'cut-between-lines': KEPT[: KEPT.index('  <KnownProxies>')],
+}
+
+#: The bound on a case that reads a merge, any of which can be the one that
+#: runs them all and makes the first pull of the server's image, a download
+#: over half a gigabyte: the pull, the check before it, the container's own
+#: time and its removal, and the merges. A stop-loss, which nothing asserts on.
+MERGE_CASE_TIMEOUT = LARGE_PULL_TIMEOUT + 3 * COMMAND_TIMEOUT + len(KEPT_FILES) * MERGE_TIMEOUT
+
+
 def shape(element: ET.Element) -> tuple[str, str, list[Any]]:
     """An element as the server reads it: its name, its text, and each child's shape, whatever its indentation."""
     return element.tag, (element.text or '').strip(), [shape(it) for it in element]
 
 
-def lay_out(files: Mapping[str, str]) -> tuple[list[str], str]:
-    """The `podman run` options handing a container `files`, by path, and the shell lines that write each at its path."""
-    options = [f'--env={FILE_VARIABLE}{n}={contents}' for n, contents in enumerate(files.values())]
+def lay_out(files: Mapping[str, str], prefix: str = FILE_VARIABLE) -> tuple[list[str], str]:
+    """The `podman run` options handing a container `files`, by path, in variables under `prefix`, and the shell lines that write each at its path."""
+    options = [f'--env={prefix}{n}={contents}' for n, contents in enumerate(files.values())]
     lines = [
-        f'mkdir -p {shlex.quote(str(PurePosixPath(path).parent))} && printf %s "${FILE_VARIABLE}{n}" >{shlex.quote(path)}'
+        f'mkdir -p {shlex.quote(str(PurePosixPath(path).parent))} && printf %s "${prefix}{n}" >{shlex.quote(path)}'
         for n, path in enumerate(files)
     ]
     return options, '\n'.join(lines)
@@ -569,144 +589,182 @@ def network_files(monitor: Recorder, kept: str | None) -> dict[str, str]:
     return files | ({} if kept is None else {target: kept})
 
 
-def run_merge(monitor: Recorder, kept: str | None) -> tuple[subprocess.CompletedProcess[bytes], dict[str, bytes]]:
-    """The declared network init container run over `kept`, or over none, and each file of the directory it writes, by name."""
+@dataclass(frozen=True)
+class Merge:
+    """What one run of the merge left: its status, and an archive of the directory it writes."""
+
+    status: int
+    archive: bytes
+
+    @property
+    def written(self) -> dict[str, bytes]:
+        """Each file of the directory, by name."""
+        files: dict[str, bytes] = {}
+        with tarfile.open(fileobj=io.BytesIO(self.archive)) as archive:
+            for member in archive.getmembers():
+                extracted = archive.extractfile(member)
+                if extracted is not None:
+                    files[PurePosixPath(member.name).name] = extracted.read()
+        return files
+
+
+@dataclass(frozen=True)
+class Merges:
+    """The one run of the merge over each of `KEPT_FILES`: what each that ended left, by scenario, and what the run said."""
+
+    ended: Mapping[str, Merge]
+    said: str
+
+    def over(self, scenario: str) -> Merge:
+        """The merge over the scenario's file, which fails the case where the run never came to its end."""
+        assert scenario in self.ended, f'the run ended before the merge over {scenario!r} did: {self.said}'
+        return self.ended[scenario]
+
+    def merged(self, scenario: str) -> ET.Element:
+        """The server's network configuration after a merge over the scenario's file that succeeded."""
+        merge = self.over(scenario)
+        assert merge.status == 0, self.said
+        return ET.fromstring(merge.written['network.xml'])
+
+
+@pytest.fixture(scope='module')
+def merges(declared: Recorder) -> Merges:
+    """The declared network init container run over each of `KEPT_FILES` in turn, in one container of the pinned image.
+
+    Its command names the paths the pod mounts, so each merge runs at those
+    paths, on directories it finds as it would in a container to itself: every
+    directory the pod's user can write in, listed ahead of the first merge, is
+    emptied, and the merge's files laid out anew. `timeout` executes the command, as the pod's runtime
+    does, whatever a shell makes of its first word. A merge is one line of the
+    output, its scenario, its status and the archive of what it wrote; what it
+    says goes to stderr under its scenario's name. A directory that cannot be
+    emptied or laid out ends the run.
+    """
     require_podman(WHY)
     reference = pulled(pinned('jellyfin'), timeout=LARGE_PULL_TIMEOUT)
-    pod = pod_of(monitor)
+    pod = pod_of(declared)
     init = network_init(pod)
     *_, target, _ = init['command']
-    options, layout = lay_out(network_files(monitor, kept))
-    name = f'kluster-test-jellyfin-{uuid.uuid4().hex[:12]}'
-    # The merge's output goes to stderr, so stdout carries the directory alone.
-    script = '\n'.join(
-        [
-            'set -e',
-            layout,
-            'set +e',
-            '"$@" >&2',
-            'status=$?',
-            f'tar -c -C {shlex.quote(str(PurePosixPath(target).parent))} .',
-            'exit "$status"',
+    mounted = list(mounts(pod, init['name']))
+    written = shlex.quote(str(PurePosixPath(target).parent))
+    options: list[str] = []
+    steps = [r'writable=$(find / \( -path /proc -o -path /sys \) -prune -o -type d -writable -print 2>/dev/null)']
+    for n, (scenario, kept) in enumerate(KEPT_FILES.items()):
+        handed, layout = lay_out(network_files(declared, kept), f'{FILE_VARIABLE}{n}_')
+        options += handed
+        steps += [
+            f'echo "--- over {scenario}" >&2',
+            'find $writable -mindepth 1 -delete || exit',
+            f'(set -e\n{layout}) || exit',
+            f'timeout -s KILL {MERGE_TIMEOUT} "$@" >&2',
+            f'echo {scenario} "$?" "$(tar -c -C {written} . | base64 -w 0)"',
         ]
-    )
+    name = f'kluster-test-jellyfin-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
         ran = process_sessions.run(
             [
                 'podman',
                 'run',
-                *run_options(monitor, name, list(mounts(pod, init['name']))),
+                *run_options(declared, name, mounted),
                 *options,
                 '--entrypoint=/bin/sh',
                 reference,
                 '-c',
-                script,
+                '\n'.join(steps),
                 'sh',
                 *init['command'],
             ],
-            timeout=COMMAND_TIMEOUT,
+            timeout=COMMAND_TIMEOUT + len(KEPT_FILES) * MERGE_TIMEOUT,
         )
 
-    written: dict[str, bytes] = {}
-    with tarfile.open(fileobj=io.BytesIO(ran.stdout)) as archive:
-        for member in archive.getmembers():
-            extracted = archive.extractfile(member)
-            if extracted is not None:
-                written[PurePosixPath(member.name).name] = extracted.read()
-    return ran, written
-
-
-def merged(monitor: Recorder, kept: str) -> ET.Element:
-    """The server's network configuration after the declared init container has run over `kept`."""
-    ran, written = run_merge(monitor, kept)
-    assert ran.returncode == 0, ran.stderr
-    return ET.fromstring(written['network.xml'])
-
-
-@pytest.fixture(scope='module', name='kept_merged')
-def kept_merged_fixture(declared: Recorder) -> ET.Element:
-    """The server's network configuration after the declared init container has run over `KEPT`."""
-    return merged(declared, KEPT)
+    # A line cut short has no newline, and is the split's last.
+    lines = [line.split(' ') for line in ran.stdout.decode().split('\n')[:-1]]
+    ended = {scenario: Merge(int(status), base64.b64decode(archive)) for scenario, status, archive in lines}
+    return Merges(ended, ran.stderr.decode())
 
 
 @pytest.mark.timeout(MERGE_CASE_TIMEOUT)
 def test_a_server_with_no_network_configuration_takes_the_rendered_one_as_its_initial_state(
-    declared: Recorder,
+    declared: Recorder, merges: Merges
 ) -> None:
-    ran, written = run_merge(declared, None)
+    merge = merges.over('none')
 
-    assert ran.returncode == 0, ran.stderr
-    assert written == {'network.xml': rendered_network(declared).encode()}
+    assert merge.status == 0, merges.said
+    assert merge.written == {'network.xml': rendered_network(declared).encode()}
 
 
 @pytest.mark.timeout(MERGE_CASE_TIMEOUT)
-def test_the_merge_sets_each_setting_the_component_owns(declared: Recorder, kept_merged: ET.Element) -> None:
+def test_the_merge_sets_each_setting_the_component_owns(declared: Recorder, merges: Merges) -> None:
     """Each element the rendered file holds is the merged file's one of that name, whether the server's file held it at another value or not at all."""
     kept = ET.fromstring(KEPT)
+    merged = merges.merged('whole')
 
     for element in network_config(declared):
-        assert [shape(it) for it in kept_merged.findall(element.tag)] == [shape(element)], element.tag
+        assert [shape(it) for it in merged.findall(element.tag)] == [shape(element)], element.tag
         assert [shape(it) for it in kept.findall(element.tag)] != [shape(element)], element.tag
 
 
 @pytest.mark.timeout(MERGE_CASE_TIMEOUT)
-def test_the_merge_reads_a_file_the_servers_migration_wrote_with_a_byte_order_mark(declared: Recorder) -> None:
+def test_the_merge_reads_a_file_the_servers_migration_wrote_with_a_byte_order_mark(
+    declared: Recorder, merges: Merges
+) -> None:
     """The mark stays where it was, and each setting the component owns is set as in a file without one."""
-    ran, written = run_merge(declared, BOM + KEPT)
-    result = ET.fromstring(written['network.xml'])
+    result = merges.merged('byte-order-mark')
 
-    assert ran.returncode == 0, ran.stderr
-    assert written['network.xml'].startswith(BOM.encode())
+    assert merges.over('byte-order-mark').written['network.xml'].startswith(BOM.encode())
     for element in network_config(declared):
         assert [shape(it) for it in result.findall(element.tag)] == [shape(element)], element.tag
 
 
 @pytest.mark.timeout(MERGE_CASE_TIMEOUT)
-def test_the_merge_keeps_every_other_setting_where_the_server_had_it(
-    declared: Recorder, kept_merged: ET.Element
-) -> None:
+def test_the_merge_keeps_every_other_setting_where_the_server_had_it(declared: Recorder, merges: Merges) -> None:
     """A setting the dashboard set, and one this server no longer reads, stay as the server's file holds them, in its order."""
     owned = {it.tag for it in network_config(declared)}
     kept = [shape(it) for it in ET.fromstring(KEPT) if it.tag not in owned]
 
-    assert [shape(it) for it in kept_merged if it.tag not in owned] == kept
+    assert [shape(it) for it in merges.merged('whole') if it.tag not in owned] == kept
     assert ('HDHomerunPortRange', '65001-65100', []) in kept
     assert ('LocalNetworkSubnets', '', [('string', KEPT_SUBNETS[0], [])]) in kept
 
 
 @pytest.mark.timeout(MERGE_CASE_TIMEOUT)
-@pytest.mark.parametrize(
-    'kept',
-    [
-        pytest.param('', id='empty'),
-        pytest.param(KEPT[: KEPT.index('<string>192.0.2.0/24') + len('<string>192.0')], id='cut-within-a-line'),
-        pytest.param(KEPT[: KEPT.index('  <KnownProxies>')], id='cut-between-lines'),
-    ],
-)
-def test_the_merge_refuses_a_file_cut_short_and_leaves_it_as_it_was(declared: Recorder, kept: str) -> None:
+@pytest.mark.parametrize('scenario', ['empty', 'cut-within-a-line', 'cut-between-lines'])
+def test_the_merge_refuses_a_file_cut_short_and_leaves_it_as_it_was(merges: Merges, scenario: str) -> None:
     """The server reads a file it cannot parse as no configuration, and a merge over one would write back only what the cut left.
 
     The init container fails instead, so the pod does not start, and the file
-    is left for whoever restores it.
+    is left for whoever restores it. The status is the merge's own refusal:
+    `timeout` answers from 125 up for a command that cannot run or was killed
+    at its bound.
     """
-    ran, written = run_merge(declared, kept)
+    kept = KEPT_FILES[scenario]
+    assert kept is not None
+    merge = merges.over(scenario)
 
-    assert ran.returncode != 0
-    assert written == {'network.xml': kept.encode()}
+    assert 0 < merge.status < 125, merges.said
+    assert merge.written == {'network.xml': kept.encode()}
 
 
-def asked(prober: str, url: str, source: ipaddress.IPv4Address, forwarded: str | None) -> list[str]:
-    """What `url` answers `prober`'s curl from `source`, with `forwarded` as its `X-Forwarded-For`: the body's words, then the status."""
-    header = [] if forwarded is None else ['-H', f'X-Forwarded-For: {forwarded}']
-    return (
-        process_sessions.run(
-            ['podman', 'exec', prober, 'curl', '-s', '-w', ' %{http_code}', '--interface', str(source), *header, url],
-            timeout=COMMAND_TIMEOUT,
-        )
-        .stdout.decode()
-        .split()
-    )
+type Caller = tuple[ipaddress.IPv4Address, str | None]
+
+
+def asked(prober: str, url: str, callers: Mapping[str, Caller]) -> dict[str, list[str]]:
+    """What `url` answers `prober`'s curl for each of `callers`, by name: the body's words, then the status, which is `000` for no answer.
+
+    A caller is the address it connects from and the `X-Forwarded-For` it
+    sends. One `podman exec` asks for them all, and each answer is a line that
+    opens with its caller's name.
+    """
+    steps: list[str] = []
+    for name, (source, forwarded) in callers.items():
+        header = [] if forwarded is None else ['-H', f'X-Forwarded-For: {forwarded}']
+        curl = ['curl', '-s', '-m', str(COMMAND_TIMEOUT), '-w', ' %{http_code}\\n', '--interface', str(source)]
+        steps += [f'printf "%s " {name}', shlex.join([*curl, *header, url])]
+    said = process_sessions.run(
+        ['podman', 'exec', prober, 'sh', '-c', '\n'.join(steps)], timeout=(1 + len(callers)) * COMMAND_TIMEOUT
+    ).stdout.decode()
+    return {name: words for name, *words in (line.split() for line in said.splitlines() if line.strip())}
 
 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
@@ -733,7 +791,7 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
     The network settings the server logs are read from that same file. The
     server logs them while it builds its services, ahead of its start
     complete, and writes the file in the order it logs, so they are there
-    by the time the callers ask.
+    once that is.
     """
     require_podman(WHY)
     reference = pulled(pinned('jellyfin'), timeout=LARGE_PULL_TIMEOUT)
@@ -758,8 +816,7 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
     }
     cilium_host, pod_address, envoy = (conventions.POD_CIDR_V4[n] for n in (1, 10, 20))
     home_client = next(ipaddress.ip_network(KEPT_SUBNETS[0]).hosts())
-    # Each caller: the address it connects from, and the `X-Forwarded-For` it sends.
-    callers: dict[str, tuple[ipaddress.IPv4Address, str | None]] = {
+    callers: dict[str, Caller] = {
         'kubelet': (cilium_host, None),
         'internet': (envoy, f'198.51.100.50, {CLOUDFLARE_EDGE}'),
         'balancer': (envoy, '198.51.100.77'),
@@ -781,12 +838,15 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
             timeout=COMMAND_TIMEOUT,
             check=True,
         )  # fmt: skip
-        for address in {pod_address, *(source for source, _ in callers.values())}:
-            _ = process_sessions.run(
-                ['podman', 'exec', prober, 'ip', 'address', 'add', f'{address}/32', 'dev', 'lo'],
-                timeout=COMMAND_TIMEOUT,
-                check=True,
-            )
+        addresses = {pod_address, *(source for source, _ in callers.values())}
+        _ = process_sessions.run(
+            [
+                'podman', 'exec', prober, 'sh', '-c',
+                'for address; do ip address add "$address/32" dev lo || exit; done', 'sh', *map(str, addresses),
+            ],
+            timeout=COMMAND_TIMEOUT,
+            check=True,
+        )  # fmt: skip
         _ = process_sessions.run(
             [
                 'podman',
@@ -805,24 +865,20 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
             timeout=COMMAND_TIMEOUT,
             check=True,
         )
-        _ = process_sessions.run(
+        log = process_sessions.run(
             [
                 'podman',
                 'exec',
                 name,
                 'sh',
                 '-c',
-                'until grep -qs "Startup complete" "$JELLYFIN_LOG_DIR"/*.log; do sleep 0.2; done',
+                'until grep -qs "Startup complete" "$JELLYFIN_LOG_DIR"/*.log; do sleep 0.2; done\n'
+                'cat "$JELLYFIN_LOG_DIR"/*.log',
             ],
             timeout=COMMAND_TIMEOUT + 30,
             check=True,
-        )
-        answers = {caller: asked(prober, url, *how) for caller, how in callers.items()}
-        log = process_sessions.run(
-            ['podman', 'exec', name, 'sh', '-c', 'cat "$JELLYFIN_LOG_DIR"/*.log'],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
         ).stdout.decode()
+        answers = asked(prober, url, callers)
 
     subnets = re.findall(r'Defined LAN subnets: (\[.*\])', log)
     assert answers == {caller: ['Healthy', '200'] for caller in callers}
