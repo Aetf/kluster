@@ -237,7 +237,10 @@ CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
 #: source is held"), because `paused` only sets the mover's Job to no pods, so
 #: a sync that comes due still makes the clone, and a clone that exists is
 #: used as it is. The step goes once a held source makes no clone, or a
-#: resumed one makes its clone again.
+#: resumed one makes its clone again. A second step is a claim made again on
+#: purpose (operations.md §3.8): `lastManualSync` takes the tag the source
+#: holds when a copy ends, and a source that waits reads `WaitingForSchedule`
+#: (`internal/controller/statemachine/machine.go`).
 VOLSYNC_READ = ('0.16.0', '0.17.0')
 
 #: The Kubernetes minor versions whose scheduler was read for the layer below,

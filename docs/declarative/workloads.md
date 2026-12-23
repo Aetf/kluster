@@ -197,6 +197,20 @@ root nor change its mode. An application that must own a directory, or hold one 
 mode of its choosing, keeps it in a directory it creates inside its
 claim, never at the claim's root.
 
+**New rule: an application whose peers keep something of its count
+states, in its component, what its first start on a restored claim does
+about them.** A peer keeps how far it has read, as an index's sequence
+number or a sync token, or which numbers it has had, as a message's ID. A
+restored application counts on from its copy's value, under the identity
+its peers know. A peer that is ahead then misses what falls in between, or
+drops it as seen, and nothing says so. A start that does nothing about
+that is an answer too, and is stated with where the runbook says what its
+peers then see (operations.md §3.8). Today's instances are syncthing,
+whose devices remember how far they have read its index, and matrix, whose
+clients and federated servers remember its count. An application whose
+count is in a database is outside this rule: its recovery ends at the last
+archived segment (operations.md §3.8).
+
 **The calls.** The calls are on the application base
 (`kluster.components.apps.storage`), and the class is a name:
 
