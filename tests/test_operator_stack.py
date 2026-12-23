@@ -355,6 +355,8 @@ class FakeVcs:
 
     def commit(self, parent: str, paths: Sequence[str], message: str, *, bookmark: str) -> landing.Commit:
         self._fail('commit')
+        if self.local is not None:
+            raise landing.VcsError(f"another run's landing ({self.local.commit}) is on the bookmark {bookmark}")
         self.committed.append((parent, list(paths), message))
         self.local = LANDED
         self.messages[LANDED.commit] = message
@@ -3933,11 +3935,12 @@ def test_a_real_landing_that_loses_the_bookmark_to_another_run_is_not_landed_and
 
     first = landing.Landing(committed, checkout, Interleaved(checkout, between=the_second_run), FakeForge())
 
-    with pytest.raises(landing.NotLanded):
+    with pytest.raises(landing.NotLanded) as refused:
         _ = first.publish(main, ISSUE, command='up', status=0)
 
     (landed,) = second
     assert landed is not None
+    assert landed.commit in str(refused.value)
     # The bookmark and the forge's branch are the second run's. The first
     # run's change, which its restore had already filled, is abandoned: main
     # has no child but the landed commit and `@`.
@@ -3948,3 +3951,32 @@ def test_a_real_landing_that_loses_the_bookmark_to_another_run_is_not_landed_and
     assert (
         _jj('log', '--no-graph', '-r', f'children({main}) ~ {landed.commit} ~ @', '-T', 'change_id', cwd=checkout) == ''
     )
+
+
+@needs_jj
+def test_a_real_landing_over_a_stale_remote_bookmark_names_the_fetch_that_clears_it(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An earlier landing is pushed, its bookmark goes with its abandoned
+    # commit, and the forge deletes the branch, none of it fetched.
+    checkout, main = _jj_landing(repository, monkeypatch)
+    branch = stack_environment.landing_branch(committed)
+    earlier = landing.Landing(committed, checkout, landing.Jj(checkout), FakeForge()).publish(
+        main, ISSUE, command='up', status=0
+    )
+    assert earlier is not None
+    _ = _jj('abandon', earlier.commit, cwd=checkout)
+    _ = _git('push', '-q', 'origin', f':refs/heads/{branch}', cwd=repository.other)
+    lands = landing.Landing(committed, checkout, landing.Jj(checkout), FakeForge())
+    assert lands.standing(main, ISSUE, unchecked=True) is None
+
+    with pytest.raises(landing.NotLanded) as refused:
+        _ = lands.publish(main, ISSUE, command='up', status=0)
+
+    assert ['jj', 'git', 'fetch'] in _named_commands(refused.value)
+    assert _land_named(str(refused.value), committed)
+    # What it names is what clears it.
+    _ = _jj('git', 'fetch', cwd=checkout)
+    landed = lands.land(main, ISSUE, check=lambda: None)
+    assert landed is not None
+    assert _git('ls-remote', 'origin', f'refs/heads/{branch}', cwd=checkout).split()[0] == landed.commit

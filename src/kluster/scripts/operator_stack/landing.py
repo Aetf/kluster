@@ -96,9 +96,11 @@ class Vcs(Protocol):
         ...
 
     def commit(self, parent: str, paths: Sequence[str], message: str, *, bookmark: str) -> Commit:
-        """A commit on `parent` holding `paths` as the working copy does, described `message`, with `bookmark` on it.
+        """A commit on `parent` holding `paths` as the working copy does, described `message`, with a new `bookmark` on it.
 
-        The working copy is not edited, nor is any commit it rests on.
+        The working copy is not edited, nor is any commit it rests on. A
+        `bookmark` that exists is another run's landing: it stays where it
+        is, no commit is left, and the `VcsError` names the one it holds.
         """
         ...
 
@@ -219,13 +221,42 @@ class Jj:
         change = lines[0].split()[-1]
         try:
             _ = self._jj('restore', '--from', '@', '--into', change, *(f'root-file:{json.dumps(p)}' for p in paths))
-            _ = self._jj('bookmark', 'set', bookmark, '-r', change)
         except VcsError:
-            # This run's own change, which holds nothing of the landing yet;
-            # a bookmark another run set is refused as a sideways move.
-            _ = self._run(['jj', '--color=never', 'abandon', change])
+            self._abandon(change)
+            raise
+        try:
+            # `create` refuses a bookmark that exists. From `jj` 0.48, `set`
+            # moves it off another run's landing with only a warning.
+            _ = self._jj('bookmark', 'create', bookmark, '-r', change)
+        except VcsError as exc:
+            self._abandon(change)
+            refused = self._in_the_way(bookmark)
+            if refused is not None:
+                raise VcsError(refused) from exc
             raise
         return Commit(change=change, commit=self._jj('log', '--no-graph', '-r', change, '-T', 'commit_id').strip())
+
+    def _abandon(self, change: str) -> None:
+        """Abandon this run's own `change`, which no bookmark holds; a failure leaves it, and is not raised."""
+        _ = self._run(['jj', '--color=never', 'abandon', change])
+
+    def _in_the_way(self, name: str) -> str | None:
+        """What stands in the way of a new bookmark `name`, and what clears it; None where neither thing it knows does.
+
+        `jj`'s own refusals hint at `jj bookmark set`, which lands nothing in
+        either state: from 0.48 it takes the bookmark off another run's
+        landing, and beside a stale remote bookmark its push is refused.
+        """
+        theirs = self.bookmark(name)
+        if theirs is not None:
+            return f"another run's landing ({theirs.commit}) is on the bookmark {name}"
+        remote = f'exact:{json.dumps(name)}, remote=exact:{json.dumps(manual_run.REMOTE)}'
+        if self._jj('log', '--no-graph', '-r', f'tracked_remote_bookmarks({remote})', '-T', 'commit_id').strip():
+            return (
+                f'the bookmark {name} was deleted here while {name}@{manual_run.REMOTE} is still tracked, which '
+                '`jj git fetch` clears once the forge holds no such branch'
+            )
+        return None
 
     def message(self, commit: str) -> str:
         return self._out(['git', 'show', '-s', '--format=%B', commit])
