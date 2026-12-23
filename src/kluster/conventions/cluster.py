@@ -66,8 +66,8 @@ KUBEPRISM_PORT = 7445
 #: control plane opens it to the pod ranges alone
 #: (`components.talos.CONTROL_PLANE_OPENINGS`). Its readers are the operator,
 #: through the API server's node proxy (declarative/physical.md §6), and
-#: vmagent, a free pod, from whichever node it runs on
-#: (`components.monitoring`).
+#: vmagent, from the home site it is held at
+#: (`components.monitoring.VMAGENT_CONSTRAINTS`).
 ETCD_METRICS_PORT = 2381
 
 #: BGP (cluster-infra.md §2). The UDM's FRR is AS 65000; the cluster peers

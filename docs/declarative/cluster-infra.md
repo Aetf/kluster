@@ -156,25 +156,28 @@ classes its objects fall into (§1.2):
     VictoriaMetrics stack chart, with metrics-server beside it, both in
     the one monitoring component (`components/monitoring`). **The
     scheduler places it** within one stated constraint, the home site
-    for a fact about nodes (declarative/workloads.md §1): alertmanager
-    posts to Home Assistant at Home Assistant's own address, which no
-    cloud node reaches ([rfc-008](../rfc/rfc-008-workload-migration.md)
-    §4.1). Each store, the two of metrics and the one of logs, is kept
+    for a fact about nodes (declarative/workloads.md §1), which two pods
+    state: alertmanager posts to Home Assistant at Home Assistant's own
+    address, and vmagent scrapes the homelab host at its leg on the
+    cluster VLAN (below), neither of which a cloud node reaches
+    ([rfc-008](../rfc/rfc-008-workload-migration.md) §4.1). Each store,
+    the two of metrics and the one of logs, is kept
     by its claim to the node the claim binds on, and runs at the held
     priority (item 11), and a metrics store's backup job, which mounts
     that claim, runs there at the same priority. The node exporter and
     the log agents run on every node, at `system-node-critical`, so no
-    free pod placed first leaves them pending. Every other pod is free, vmagent among them,
-    since a control plane opens etcd's metrics listener to the pod
-    ranges (below). **Its memory is planned at 0.7 GiB** (nodes.md
+    free pod placed first leaves them pending. Every other pod is free.
+    Held at home, vmagent reads no cloud node while the home site is
+    down or cut off, so their series for that time are lost rather than
+    queued. **The stack's memory is planned at 0.7 GiB** (nodes.md
     §4.4), at the home site, which rfc-008 §6.1 reserves as a request.
     Every container the component runs, its jobs' and the ones that
     restore each metrics store before it starts among them, takes a
     request and a limit of CPU and of memory from
     `components/monitoring/memory.py`, a standing container's from the
     table there and a job's or a restore's beside it, since the scheduler
-    may place every pod but alertmanager's on a cloud node; how the
-    figures are sized is nodes.md §4.4. Grafana stays within the plan by
+    may place every pod but alertmanager's and vmagent's on a cloud node;
+    how the figures are sized is nodes.md §4.4. Grafana stays within the plan by
     reading its data sources, the two stores, from its own chart's
     configuration when it starts, which rolls it when they change,
     rather than through a second sidecar, and by downloading no plugin
@@ -501,8 +504,9 @@ classes its objects fall into (§1.2):
     `selectAllByDefault` declared by the component rather than left to
     the chart, since a component that declares a CronJob and its rules
     together declares them in its own namespace. The component declares the
-    scrape objects for etcd, for Cilium's metrics endpoints and for the
-    node pods of `TopoLVM`. They are instances of this chart's definitions,
+    scrape objects for etcd, for Cilium's metrics endpoints, for the
+    node pods of `TopoLVM` and for the homelab host. They are instances
+    of this chart's definitions,
     so they are declared beside the chart rather than with what each one
     reads. **An application's scrape is the application's**: its component
     declares it through `scraped`
@@ -527,11 +531,15 @@ classes its objects fall into (§1.2):
     uses, and keeps their `_count` and `_sum`. **etcd is scraped** on
     its metrics listener (`ETCD_METRICS_PORT`) on every control plane,
     by a node scrape the component declares, which drops etcd's
-    gRPC-server and debugging families. vmagent's request reaches
-    another node's listener over KubeSpan, which the node firewall
-    accepts ahead of every rule, and its own node's from its pod
-    address, which a control plane's firewall admits to that port
-    alone ([physical.md](physical.md) §2). **A row the
+    gRPC-server and debugging families. vmagent's request, from the
+    home site it is held at, reaches each listener over KubeSpan, which the node firewall
+    accepts ahead of every rule; a scraper on a control plane would reach
+    its own node's too, from its pod address, which the firewall admits
+    to that port alone ([physical.md](physical.md) §2). **The homelab
+    host is scraped** by a static scrape of the node exporter it runs at
+    its leg on the cluster VLAN, which keeps the series the host's rules
+    read and no other
+    ([homelab-host.md](../physical/homelab-host.md) §7). **A row the
     store ignores raises an alert**, `MetricsDropped`
     ([operations.md](../operations.md) §6.1). **Each metrics store's
     mutating endpoints take keys**: deleting series, taking snapshots and

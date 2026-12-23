@@ -845,7 +845,19 @@ plane and `$WORKER` for the worker:
     `virsh -c qemu:///system domstate kluster-worker`, run there as a
     member of the `libvirt` group; `running` with no answer is a hung
     machine, and `virsh -c qemu:///system reset kluster-worker` is its
-    reboot. Either comes back through step 3.
+    reboot. Either comes back through step 3. Any other state has its
+    cause on the host, read there, and the worker comes back once it is
+    dealt with, by the playbook named:
+
+    -   **`paused`**, and `domstate --reason` says `I/O error`: the
+        host's root filesystem is out of space
+        (physical/homelab-host.md §7.1).
+    -   **`shut off`**, with an `Out of memory: Killed process` line
+        naming QEMU in `journalctl -k -b`: the host ran out of memory
+        (physical/homelab-host.md §7.4).
+    -   **`shut off` since the host booted**, with `fast` missing from
+        `zpool list`: the pool that holds the worker's pool disk was not
+        imported (physical/homelab-host.md §7.3).
 
 **Where §3.1 takes over**: a control plane whose instance reads
 `TERMINATED` is §3.1's lost node, and one that is up and does not come
@@ -3876,7 +3888,9 @@ silently stops running is indistinguishable from a failing one: an
 ops-repository workflow by its dead-man timer, an in-cluster CronJob by
 the scheduled-job rule family (the rule below) and, behind the family,
 the cluster's check-in, and the daily check by the homelab host's
-check-in (both in the alert contract). The family is
+check-in (both in the alert contract). The host's kernel-log counter is
+covered by a rule of its own over the age of what it wrote,
+`HostKernelCountsStale`. The family is
 declared with the CronJob's facts: with the rest of the cluster's rules
 in `k8s-base` for the rows of `conventions.schedule`, and beside the
 CronJob by a component that declares both. A rule reads a CronJob only
@@ -3942,6 +3956,7 @@ reads it from outside.
 | The gateway controller's autobackup, monthly | The gateway itself: the controller's own schedule, a console setting | None | The gateway's daily check, which holds the newest autobackup to 32 days (physical/gateway.md §1.6) |
 | The gateway's weekly backup pull (`gateway-backup.timer`) | The homelab host: it keeps copies of the gateway's backups, and the gateway runs no timer of its own (physical/gateway.md §1.6) | The host's SSH access to the gateway | The daily check, which reads how fresh the copies are: a run that failed is reported at the next daily check, and a pull that stopped is reported within one of the controller's autobackup periods, plus eight days, of the stop. Both hold while the daily check runs, which its check-in watches |
 | The gateway's daily check (`check-gateway.timer`) | The homelab host: the check reads the gateway as `root` over SSH, which the cluster may not hold, and the host already reads the gateway (physical/gateway.md §1.6) | The host's SSH access to the gateway; the check-in's webhook id, in a file yadm encrypts on the host | Its findings, mailed with their playbooks, and its check-in to `timer.homelab_ops_check_gateway` after every run that delivered its findings or had none (the alert contract) |
+| The homelab host's kernel-log counter, every minute (`kernel-log-counter.timer`) | The homelab host: it counts lines of the host's own kernel log, which the host's node exporter serves; what judges the counts is the cluster's rules (physical/homelab-host.md §4, §7) | None | `HostKernelCountsStale`, once what it wrote is older than one and a half of its periods (physical/homelab-host.md §7.6), and `ScrapeTargetDown` where the host does not answer; then the cluster's check-in |
 | Slot-drift probe | The ops repository: it lists every repository's and Environment's secrets, which takes a GitHub credential (credentials.md §4) | A token that lists secrets | Its alert job, then its own timer |
 | Weekly drift trigger, `drift-trigger.yml` | The ops repository: the trigger App starts runs on this repository's `main`, which acts on GitHub (framework/ci.md §3) | The trigger App's key and client id | Its alert job, then its own timer |
 | The drift check, `drift.yml` | This repository's CI, dispatched by the trigger: it needs `physical`'s passphrase, which threat-model.md §3.1 keeps from every unmerged ref | The CI Environments | Its own alert job |
@@ -4365,6 +4380,12 @@ what it means.
 | §14.1 here | `CertificateRenewalOverdue` |
 | §15.1 here | `LogsDropped` |
 | cluster/storage.md §5 | `BackupStale` |
+| physical/homelab-host.md §7.1, an entry each | `HostRootDiskFilling`; `HostRootDiskRunningOut` |
+| physical/homelab-host.md §7.2 | `HostDiskStalled` |
+| physical/homelab-host.md §7.3, an entry each | `HostPoolDegraded`; `HostPoolUnavailable` |
+| physical/homelab-host.md §7.4, an entry each | `HostMemoryPressure`; `HostOutOfMemory` |
+| physical/homelab-host.md §7.5 | `HostUnitFailed` |
+| physical/homelab-host.md §7.6 | `HostKernelCountsStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed`; `StateBackendCheckpointStale`, `StateBackendCheckpointFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
 | framework/ci.md §3.1 | `kluster/checks`, `kluster/images` |
@@ -4377,6 +4398,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | --- | --- |
 | State backend (cert/CA, PG major, rebuild, age rotation; the state table's daily upkeep, a run that failed or the job gone stale; the cluster's dump, certificate and checkpoint checks, a run that failed or a check gone stale, which §6 there routes to its playbook; a box the checkpoint on `main` does not record) | physical/state-backend.md §6 and §7 |
 | Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
+| The homelab host (its root filesystem running out of space, a disk that stalls, a ZFS pool degraded or missing, memory running out, a failed unit; and its kernel-log counter stopped) | physical/homelab-host.md §7 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
 | etcd quorum lost (two control planes of three down, one member left) | §3.6 here |
 | etcd restored from the backup bucket (no member left, the account intact) | §3.7 here |
@@ -4791,9 +4813,10 @@ after it. vmagent writes no marker when it stops, which is why
    `NodeNotReady`. On one that is not,
    `mise x -- talosctl --talosconfig ~/.talos/kluster -n <node address> service <job>`
    gives the service's state and its last events, and `logs <job>` in place
-   of `service <job>` its log. Every other target is a pod, which runs, or
-   ran, and whose metrics endpoint does not answer vmagent. The pod is in the job's
-   namespace: `monitoring` for the platform's jobs, but `kube-system`
+   of `service <job>` its log. The target of `homelab-host` is the node
+   exporter of the homelab host, read there (physical/homelab-host.md §7).
+   Every other target is a pod, which runs, or ran, and whose metrics
+   endpoint does not answer vmagent. The pod is in the job's namespace: `monitoring` for the platform's jobs, but `kube-system`
    for Cilium's and `topolvm-system` for `topolvm-node`, and the
    application's own for a job an application declares.
    `mise x -- kubectl -n <namespace> get pods` shows a pod restarting or
@@ -4809,11 +4832,13 @@ after it. vmagent writes no marker when it stops, which is why
    last scrape met.
 3. **No target listed.** Service discovery finds nothing for the job. For
    `kubelet` and `etcd`, whose targets are nodes, its `vmnodescrape` is
-   gone. For any other, its workload is gone or scaled to nothing, its pod
+   gone, and for `homelab-host`, whose targets its scrape object states,
+   its `vmstaticscrape`. For any other, its workload is gone or scaled to
+   nothing, its pod
    has no address (`Pending`, waiting for a node, §3), or its Service or its
    scrape object is gone. `mise x -- kubectl -n <namespace> get pods,svc` in the
    job's namespace, and the scrape objects in every namespace,
-   `mise x -- kubectl get vmservicescrape,vmpodscrape,vmnodescrape -A`,
+   `mise x -- kubectl get vmservicescrape,vmpodscrape,vmnodescrape,vmstaticscrape -A`,
    name which: an application's scrape is a `vmpodscrape` named after its
    job, in the application's namespace, declared by its component.
    vmagent's `/service-discovery` page, beside the targets page of
@@ -4830,8 +4855,9 @@ after it. vmagent writes no marker when it stops, which is why
    store accepts what it writes. What it scraped and could not write is
    buffered on its disk and sent once the store accepts it again.
 5. **Repair** in the component that declares the scrape or the
-   workload: the chart's scrapes, etcd's, Cilium's and `topolvm-node`,
-   in `components.monitoring`, which a previewed apply of `k8s-base` lands;
+   workload: the chart's scrapes, etcd's, Cilium's, `topolvm-node` and
+   `homelab-host`, in `components.monitoring`, which a previewed apply of
+   `k8s-base` lands;
    an application's in its own component, which declares its scrape
    through `scraped`, and which a previewed apply of `apps` lands.
 6. **Confirm**: `up{job="<job>"}` reads 1 for every target, and the
@@ -5453,8 +5479,8 @@ of the logs it names.
     judged while the uplink is up. The control plane's holds through
     such a spell too, but the gate reads nothing of the control plane
     while its scraper cannot reach it, which is every spell of the
-    uplink down while the scraper runs at the home site: vmagent is
-    placed by the scheduler and runs there today. Over such a spell
+    uplink down: vmagent is held at the home site
+    (declarative/cluster-infra.md §1 item 6). Over such a spell
     every API server's `up` is 0 and every etcd member's series stale,
     whatever the control plane did, so the gate leaves the spell out of
     the control plane's lines as well, and nothing judges the control

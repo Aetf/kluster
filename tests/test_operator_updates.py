@@ -327,7 +327,7 @@ def history(restore: list[dict[str, Any]]) -> dict[str, object]:
 
 
 def test_a_field_dropped_from_a_resource_moves_its_mark() -> None:
-    """A field a resource stops setting gives it another mark: a constraint off vmagent, a store without its restore.
+    """A field a resource stops setting gives it another mark: a constraint off vmalert, a store without its restore.
 
     A free pod emits none of the fields its constraints would, and a store
     with no restore emits an empty list of init containers: both are shapes
@@ -335,7 +335,7 @@ def test_a_field_dropped_from_a_resource_moves_its_mark() -> None:
     """
     chart = pinned('1.0.0')
     free = unmarked(stack_values(RELEASE, chart, restore=[]))
-    held = memory.merged(free, {'vmagent': {'spec': at_home('a case').pod_fields_json()}})
+    held = memory.merged(free, {'vmalert': {'spec': at_home('a case').pod_fields_json()}})
     restoring = [{'name': 'restore', 'image': 'example.invalid/restore:1'}]
 
     before, after = marks(marked_values(chart, held)), marks(marked_values(chart, free))

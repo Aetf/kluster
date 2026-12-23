@@ -132,11 +132,10 @@ an API server answering, from the `up` vmagent writes of each server's
 scrape, which reads the servers rather than the balancer, since no store holds
 the balancer's view. Each budget holds `throughout`: the control plane's
 objective holds through a peak and a planned stop, so neither suspends it.
-Both are read by vmagent, which the scheduler places and which runs at the
-home site today; from there a spell of the home uplink down reads nothing of
-the control plane: every server's `up` is 0, and every member's series is
-stale, which leaves the quorum no value. The gate leaves such a spell out of
-these lines as out of every other.
+Both are read by vmagent, which is held at the home site; from there a spell
+of the home uplink down reads nothing of the control plane: every server's
+`up` is 0, and every member's series is stale, which leaves the quorum no
+value. The gate leaves such a spell out of these lines as out of every other.
 
 **The portal is read for what it spends** (`Resource.PORTAL`): the gate's
 checks by outcome, the requests to each route, and the passwords the portal

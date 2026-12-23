@@ -69,7 +69,7 @@ from k8s_base_installation import Run, applied
 from kluster import conventions
 from kluster.components.apps import authelia, hath
 from kluster.components.apps.database import drill_job
-from kluster.components.monitoring import EVALUATION_INTERVAL, backup_sizes, issues
+from kluster.components.monitoring import EVALUATION_INTERVAL, backup_sizes, homelab_host, issues
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
     BACKUP_SIZE_GROUP,
@@ -87,6 +87,8 @@ from kluster.components.monitoring.rules import (
     DRIVER_REQUESTS,
     HEARTBEAT,
     HEARTBEAT_REPEAT,
+    HOST_FAULT_WINDOW,
+    HOST_MEMORY_WINDOW,
     ISSUE_LEG_CHECK_IN,
     ISSUE_LEG_WINDOW,
     KIND_LABEL,
@@ -2055,6 +2057,323 @@ SECOND = dt.timedelta(seconds=1)
 RESTARTED_ROW = schedule.OCI_METRICS_PULL
 
 
+def _of_host(metric: str, points: Mapping[dt.timedelta, Point], until: dt.timedelta, **labels: str) -> Series:
+    """A series the homelab host's exporter serves."""
+    return series(metric, {JOB_LABEL: homelab_host.JOB, 'instance': '192.0.2.1:9109', **labels}, points, until)
+
+
+def _root(devices: Mapping[str, Mapping[dt.timedelta, Point]], until: dt.timedelta) -> list[Series]:
+    """The host's root filesystem, of 12000 bytes, with the unallocated of them under each name its device goes by; and another that has none left."""
+    start = dt.timedelta(0)
+    root, other = {'uuid': 'a'}, {'uuid': 'b'}
+    unused, size = homelab_host.BTRFS_UNUSED, homelab_host.BTRFS_SIZE
+    return [
+        _of_host(homelab_host.BTRFS_INFO, {start: 1}, until, **root, label='ROOT'),
+        _of_host(homelab_host.BTRFS_INFO, {start: 1}, until, **other, label='data'),
+        _of_host(size, {start: 12000}, until, **other, device='sda1'),
+        _of_host(unused, {start: 0}, until, **other, device='sda1'),
+        *(
+            each
+            for device, points in devices.items()
+            for each in (
+                _of_host(unused, points, until, **root, device=device),
+                _of_host(
+                    size,
+                    {at: STALE if left == STALE else 12000 for at, left in points.items()},
+                    until,
+                    **root,
+                    device=device,
+                ),
+            )
+        ),
+    ]
+
+
+def _falling(left: int, by: int, start: dt.timedelta, end: dt.timedelta) -> dict[dt.timedelta, Point]:
+    """`left` bytes at `start`, and `by` fewer at each scrape up to `end`."""
+    return {start + n * SCRAPE_INTERVAL: left - n * by for n in range((end - start) // SCRAPE_INTERVAL + 1)}
+
+
+def _states(pool: str, state: Mapping[dt.timedelta, str | None], until: dt.timedelta) -> list[Series]:
+    """A pool of the host in each state from its time on, by the states the scrape keeps; none of them for a pool that is not imported."""
+    return [
+        _of_host(
+            homelab_host.POOL_STATE,
+            {at: STALE if now is None else float(now == kept) for at, now in state.items()},
+            until,
+            zpool=pool,
+            state=kept,
+        )
+        for kept in ('online', 'degraded')
+    ]
+
+
+def _written(
+    points: Mapping[dt.timedelta, dt.timedelta | None], until: dt.timedelta, file: str = homelab_host.KERNEL_LOG_FILE
+) -> Series:
+    """When a file the host's textfile collector serves was last written, the kernel-log counter's by default, from each time on; no sample from a `None` on."""
+    return _of_host(
+        homelab_host.TEXTFILE_TIME,
+        {at: STALE if wrote is None else timestamp(wrote) for at, wrote in points.items()},
+        until,
+        file=file,
+    )
+
+
+def _each_minute(until: dt.timedelta) -> dict[dt.timedelta, dt.timedelta | None]:
+    """The counter's file written every minute up to `until`."""
+    return {_minutes(n): _minutes(n) for n in range(until // _minutes(1) + 1)}
+
+
+def host(group: Group) -> Iterator[Case]:
+    """The homelab host: each fault at its threshold and just short of it, a reboot, and a host that does not answer."""
+    yield from _host_root(group)
+    yield from _host_pools(group)
+    yield _host_faults(group)
+    yield _host_rebooted(group)
+    yield from _host_counts(group)
+    yield _host_memory(group)
+    yield _host_units(group)
+
+
+def _host_root(group: Group) -> Iterator[Case]:
+    filling, running_out = group.rule('HostRootDiskFilling'), group.rule('HostRootDiskRunningOut')
+    hold = _pending(filling)
+    start, rested = dt.timedelta(0), _minutes(8 * 60)
+    yield Case(
+        'the root filesystem stands under its margin, beside another that is full',
+        _root({'nvme1n1p2': {start: 1080}}, rested),
+        [
+            Check(hold - MARGIN, filling['alert']),
+            Check(hold + MARGIN, filling['alert'], [Alert(filling, reading='9% of its device unallocated')]),
+            Check(rested, running_out['alert']),
+        ],
+    )
+    # Two bytes a scrape, which take the 1080 in four and a half hours. The
+    # alert is out with three of them left, however long the filesystem stood.
+    empty = rested + _minutes(270)
+    yield Case(
+        'the root filesystem falls towards nothing after hours at rest under its margin',
+        _root({'nvme1n1p2': {start: 1080, **_falling(1080, 2, rested, empty)}}, empty),
+        [
+            Check(rested, running_out['alert']),
+            Check(
+                empty - _minutes(180),
+                running_out['alert'],
+                [Alert(running_out, reading='6% of its device unallocated')],
+            ),
+        ],
+    )
+    # The device has another name after the reboot. The filesystem takes a
+    # chunk of 27 bytes in its first minute, stands, and then loses three bytes
+    # a scrape, which leave it nothing in three hours.
+    back = rested + _minutes(2)
+    falls, until = back + _minutes(10), back + _minutes(50)
+    yield Case(
+        "a reboot renames the root filesystem's device",
+        _root(
+            {
+                'nvme1n1p2': {start: 1080, rested: STALE},
+                'nvme0n1p2': {back: 1080, back + _minutes(1): 1053, **_falling(1053, 3, falls, until)},
+            },
+            until,
+        ),
+        [
+            *(Check(at, running_out['alert']) for at in (back + _minutes(1), back + _minutes(2), falls)),
+            Check(until, running_out['alert'], [Alert(running_out, reading='6.775% of its device unallocated')]),
+        ],
+    )
+    # 9000 bytes in an hour, which the rate alone would take to nothing within
+    # the next, and which stop at a quarter of the device.
+    yield Case(
+        'a burst that stops above the margin',
+        _root({'nvme1n1p2': {start: 12000, **_falling(12000, 75, _minutes(60), _minutes(120))}}, rested),
+        [Check(_minutes(at), alert) for at in (110, 130, 300) for alert in (filling['alert'], running_out['alert'])],
+    )
+
+
+def _host_pools(group: Group) -> Iterator[Case]:
+    degraded = group.rule('HostPoolDegraded')
+    unavailable = {pool: group.rule('HostPoolUnavailable', zpool=pool) for pool in conventions.HOMELAB_HOST_POOLS}
+    name = degraded['alert'], next(iter(unavailable.values()))['alert']
+    hold = max(_pending(rule) for rule in unavailable.values())
+    start, turns = dt.timedelta(0), _minutes(10)
+    until = turns + hold + _minutes(10)
+    up = _of_host('up', {start: 1}, until)
+    first, *others = conventions.HOMELAB_HOST_POOLS
+    yield Case(
+        'a pool degraded, which serves all the same',
+        [
+            up,
+            *(it for pool in others for it in _states(pool, {start: 'online'}, until)),
+            *_states(first, {start: 'online', turns: 'degraded'}, until),
+        ],
+        [
+            Check(turns - MARGIN, name[0]),
+            Check(until, name[0], [Alert(degraded, {'zpool': first}, subject=f'the pool {first} on the homelab host')]),
+            Check(until, name[1]),
+        ],
+    )
+    yield Case(
+        'a pool gone, and the others neither online nor degraded',
+        [
+            up,
+            *(it for pool in others for it in _states(pool, {start: 'online', turns: 'suspended'}, until)),
+            *_states(first, {start: 'online', turns: None}, until),
+        ],
+        [
+            Check(turns + hold - MARGIN, name[1]),
+            Check(turns + hold + MARGIN, name[1], [Alert(rule) for rule in unavailable.values()]),
+            Check(until, name[0]),
+        ],
+    )
+
+
+def _host_faults(group: Group) -> Case:
+    """A drive that times out and another that does not, and a global OOM kill, each firing for the window it is read over."""
+    stalled, killed = group.rule('HostDiskStalled'), group.rule('HostOutOfMemory')
+    start, at = dt.timedelta(0), _minutes(10)
+    until = at + HOST_FAULT_WINDOW + _minutes(10)
+    drives = {'nvme0': 'one', 'nvme1': 'two'}
+    return Case(
+        'a drive timed out twice, and the host killed a process for memory once',
+        [
+            *(
+                _of_host(homelab_host.NVME_INFO, {start: 1}, until, device=device, model='A Drive', serial=serial)
+                for device, serial in drives.items()
+            ),
+            _of_host(homelab_host.NVME_TIMEOUTS, {start: 0}, until, device='nvme0'),
+            _of_host(homelab_host.NVME_TIMEOUTS, {start: 0, at: 2}, until, device='nvme1'),
+            _of_host(homelab_host.OOM_KILLS, {start: 0, at: 1}, until),
+        ],
+        [
+            *(Check(at - MARGIN, rule['alert']) for rule in (stalled, killed)),
+            Check(
+                at + MARGIN,
+                stalled['alert'],
+                [
+                    Alert(
+                        stalled,
+                        {'model': 'A Drive', 'serial': 'two'},
+                        subject='A Drive two on the homelab host',
+                        count=2,
+                    )
+                ],
+            ),
+            Check(at + MARGIN, killed['alert'], [Alert(killed, count=1)]),
+            *(Check(at + HOST_FAULT_WINDOW + MARGIN, rule['alert']) for rule in (stalled, killed)),
+        ],
+    )
+
+
+def _host_rebooted(group: Group) -> Case:
+    """Counts of faults older than the window start again at 0 with a reboot, which is no new fault."""
+    start, down = dt.timedelta(0), HOST_FAULT_WINDOW + _minutes(10)
+    back = down + _minutes(5)
+    until = back + _minutes(20)
+    counts: dict[dt.timedelta, Point] = {start: 3, down: STALE, back: 0}
+    return Case(
+        'a reboot starts the counts again',
+        [
+            _of_host(homelab_host.NVME_INFO, {start: 1}, until, device='nvme0', model='A Drive', serial='one'),
+            _of_host(homelab_host.NVME_TIMEOUTS, counts, until, device='nvme0'),
+            _of_host(homelab_host.OOM_KILLS, counts, until),
+        ],
+        [
+            Check(at, alert)
+            for at in (down - MARGIN, back + MARGIN, until)
+            for alert in ('HostDiskStalled', 'HostOutOfMemory')
+        ],
+    )
+
+
+def _host_counts(group: Group) -> Iterator[Case]:
+    rule = group.rule('HostKernelCountsStale')
+    alert = rule['alert']
+    allowed, hold = conventions.max_age(homelab_host.KERNEL_LOG_PERIOD), _pending(rule)
+    start, stops = dt.timedelta(0), _minutes(20)
+    until = stops + allowed + hold + _minutes(5)
+    up = _of_host('up', {start: 1}, until)
+    # Two other files the collector serves, written on clocks of their own.
+    others = [_written(_each_minute(until), until, '/run/a.prom'), _written({start: start}, until, '/run/b.prom')]
+    late = _each_minute(until)
+    del late[_minutes(5)], late[_minutes(6)]
+    yield Case(
+        'the kernel-log counter misses two runs',
+        [up, *others, _written(late, until)],
+        [Check(_minutes(at), alert) for at in (6, 15, until // _minutes(1))],
+    )
+    yield Case(
+        'the kernel-log counter stops',
+        [up, *others, _written(_each_minute(stops), until)],
+        [
+            Check(stops + allowed + hold - MARGIN, alert),
+            Check(stops + allowed + hold + 2 * MARGIN, alert, [Alert(rule)]),
+        ],
+    )
+    yield Case(
+        'the kernel-log counter wrote nothing the exporter could read',
+        [up, *others],
+        [Check(hold - MARGIN, alert), Check(hold + MARGIN, alert, [Alert(rule)])],
+    )
+    # Every rule that reads the absence of a series, over a host that stopped
+    # answering.
+    yield Case(
+        'the host does not answer',
+        [
+            _of_host('up', {start: 1, stops: 0}, until),
+            _written({**_each_minute(stops - _minutes(1)), stops: None}, until),
+            *(
+                it
+                for pool in conventions.HOMELAB_HOST_POOLS
+                for it in _states(pool, {start: 'online', stops: None}, until)
+            ),
+        ],
+        [Check(at, name) for at in (stops - MARGIN, until) for name in (alert, 'HostPoolUnavailable')],
+    )
+
+
+def _host_memory(group: Group) -> Case:
+    """Every task stalled for a twentieth of the time, then for a fifth of it."""
+    rule = group.rule('HostMemoryPressure')
+    rises, hold = _minutes(30), _pending(rule)
+    until = rises + HOST_MEMORY_WINDOW + hold + _minutes(5)
+    step = SCRAPE_INTERVAL.total_seconds()
+    labels = {JOB_LABEL: homelab_host.JOB, 'instance': '192.0.2.1:9109'}
+    return Case(
+        'the host waits for memory',
+        [counter(homelab_host.MEMORY_STALLED, labels, {dt.timedelta(0): step / 20, rises: step / 5}, until)],
+        [
+            Check(rises, rule['alert']),
+            Check(rises + hold, rule['alert']),
+            Check(until, rule['alert'], [Alert(rule, reading='waiting 20% of the time')]),
+        ],
+    )
+
+
+def _host_units(group: Group) -> Case:
+    """A unit that stays failed, and one that a restart brings back inside the hold."""
+    rule = group.rule('HostUnitFailed')
+    start, fails, hold = dt.timedelta(0), _minutes(5), _pending(rule)
+    until = fails + hold + _minutes(5)
+    states = {'broken.service': {start: 0, fails: 1}, 'restarted.service': {start: 0, fails: 1, fails + hold / 2: 0}}
+    return Case(
+        'a unit fails and stays so',
+        [
+            _of_host(homelab_host.UNIT_STATE, points, until, name=unit, state='failed')
+            for unit, points in states.items()
+        ],
+        [
+            Check(fails + hold - MARGIN, rule['alert']),
+            Check(
+                fails + hold + MARGIN,
+                rule['alert'],
+                [Alert(rule, {'name': 'broken.service'}, subject='broken.service on the homelab host')],
+            ),
+        ],
+    )
+
+
 def _clock(job: ScheduledJob) -> dt.timedelta:
     """The step of a row's series and of their evaluation, which its period sets.
 
@@ -3740,6 +4059,7 @@ FAMILIES: Mapping[str, Family] = {
     'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),
     'log-store': Family(log_store),
+    'homelab-host': Family(host),
     SCHEDULED_JOBS_GROUP: Family(scheduled_jobs, parts=SCHEDULED_JOB_PARTS),
     'scrape-targets': Family(scrape_targets),
     'kubeconfig-copy': Family(kubeconfig_copy),

@@ -63,6 +63,17 @@ HOMELAB_NODE_LINK_LOCAL = eui64_link_local(HOMELAB_NODE_MAC)
 #: worker reaches the NAS at (physical/homelab-host.md §2, §5).
 HOMELAB_HOST_LEG_IPV4 = IPv4Address('192.168.70.2')
 
+#: The port the host's node exporter listens on, at the host's leg alone: host
+#: preparation, as the leg is, which vmagent's scrape of the host names
+#: (physical/homelab-host.md §4, §7).
+HOMELAB_HOST_EXPORTER_PORT = 9109
+
+#: The ZFS pools the host has imported while it is whole: `fast` holds the
+#: worker's pool disk (`HOMELAB_POOL_DISK_DIR`), and `nas` the export
+#: (`NAS_EXPORT`). Host facts, which the alert on an unavailable pool is
+#: declared from, one for each (physical/homelab-host.md §7).
+HOMELAB_HOST_POOLS = ('fast', 'nas')
+
 #: The one NFS export the host serves the worker, whole: a single filesystem
 #: with no dataset boundary under it, so a NAS claim names its path under this
 #: root and no export changes for a new path (physical/homelab-host.md §5). It

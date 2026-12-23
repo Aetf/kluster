@@ -701,12 +701,12 @@ machine_secrets
     ranges alone**. It has two readers. The API server's node proxy makes
     a call between node addresses that rides KubeSpan to another control
     plane and enters on `lo` at its own, and the chain accepts `lo` ahead
-    of every rule too. vmagent, the monitoring stack's scraper, is a free
-    pod (`components.monitoring`): its scrape of another node leaves the
-    node it runs on masqueraded to that node's address, rides KubeSpan
-    and enters on `kubespan`, and on a control plane its scrape of its own node's
-    listener arrives on its pod's device with a pod-range source, which
-    the opening admits. The listener binds every address, because both
+    of every rule too. vmagent, the monitoring stack's scraper, is held
+    at the home site (`components.monitoring`), where no control plane is:
+    its scrape leaves its node masqueraded to that node's address, rides
+    KubeSpan and enters on `kubespan`. The opening admits a scraper on a control plane, whose
+    scrape of its own node's listener arrives on its pod's device with a
+    pod-range source. The listener binds every address, because both
     readers dial the node's internal address, and with no rule admitting
     any other source it answers nothing from outside the cluster. A
     worker runs no etcd and opens none of it. Inside the cluster more

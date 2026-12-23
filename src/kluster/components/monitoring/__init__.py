@@ -9,14 +9,16 @@ alertmanager, Grafana, kube-state-metrics and the node exporter.
 constraint, the home site for a fact about nodes the scheduler cannot see
 (`kluster.lib.k8s.Constraints`): alertmanager posts to Home Assistant at Home
 Assistant's own address, which no cloud node has a route to (rfc-008 §4.1,
-operations.md §4; `ALERTMANAGER_CONSTRAINTS`). Every other pod is free
-(`UNCONSTRAINED`) but the stores and the metrics stores' backup jobs, which
-the stores' claims keep to their nodes (`stores`, `logs`), and the node
-exporter and the log agents, which run on every node they serve, at the class
-per-node agents run at (`conventions.NODE_AGENT_PRIORITY_CLASS`), so no free
-pod placed on their node first can leave them pending. vmagent is free
-because every target it scrapes answers it from any node, a control plane's
-own etcd listener included (`components.talos.CONTROL_PLANE_OPENINGS`).
+operations.md §4; `ALERTMANAGER_CONSTRAINTS`), and vmagent scrapes the homelab
+host at its leg on the cluster VLAN, which none has either (`homelab_host`;
+`VMAGENT_CONSTRAINTS`). Every other pod is free (`UNCONSTRAINED`) but the
+stores and the metrics stores' backup jobs, which the stores' claims keep to
+their nodes (`stores`, `logs`), and the node exporter and the log agents, which
+run on every node they serve, at the class per-node agents run at
+(`conventions.NODE_AGENT_PRIORITY_CLASS`), so no free pod placed on their node
+first can leave them pending. Held at home, vmagent reads no cloud node while
+the home site is down or cut off, so their series for that time are lost rather
+than queued.
 
 **Grafana is reached through the routes of its roll of route rows**, at the
 name they give it, and signs in through the portal with the client it is
@@ -107,7 +109,9 @@ the buckets of the histogram families no reading needs
 each control plane by a node scrape of the component's own
 (`etcd_scrape_spec`). A row a store ignores for any reason raises
 `MetricsDropped` (`rules`). The log store's scrape and its agents' keep the
-series `LogsDropped` reads alone (`logs`).
+series `LogsDropped` reads alone (`logs`). The homelab host is a static
+target, its node exporter at the host's own leg, and its scrape keeps the
+series the host's rules read alone (`homelab_host`).
 
 **kube-state-metrics publishes a database's last base backup**
 (`custom_resources`): the time the Barman Cloud plugin records on each
@@ -248,6 +252,7 @@ from kluster.components.monitoring import (
     custom_resources,
     dashboard,
     grafana,
+    homelab_host,
     issues,
     logs,
     memory,
@@ -311,6 +316,7 @@ __all__ = (
     'SNAPSHOTS_MAX_AGE',
     'TOPOLVM_NODE_ENDPOINT',
     'TOPOLVM_NODE_LABELS',
+    'VMAGENT_CONSTRAINTS',
     'WEBHOOK_URL_KEY',
     'CiliumScrape',
     'Monitoring',
@@ -534,6 +540,13 @@ ALERTMANAGER_CONSTRAINTS = at_home(
     'posts to Home Assistant at its home address (`conventions.HOME_ASSISTANT`), which no cloud node reaches',
 )
 
+#: vmagent's constraints: the home site, since it scrapes the homelab host at
+#: the host's leg on the cluster VLAN, which no cloud node has a route to
+#: either. Every other target answers it from any node.
+VMAGENT_CONSTRAINTS = at_home(
+    'scrapes the homelab host at its leg on the cluster VLAN (`conventions.HOMELAB_HOST_LEG_IPV4`), which no cloud node reaches',
+)
+
 
 def _store_pod() -> dict[str, object]:
     """What a store's pod carries: its claim's hold, the blockio class of a claim of `local`, and its claim's group.
@@ -680,7 +693,10 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
             },
         },
         'vmagent': {
-            'spec': {**UNCONSTRAINED.pod_fields_json(), 'scrapeInterval': conventions.duration(SCRAPE_INTERVAL)},
+            'spec': {
+                **VMAGENT_CONSTRAINTS.pod_fields_json(),
+                'scrapeInterval': conventions.duration(SCRAPE_INTERVAL),
+            },
             'additionalRemoteWrites': [stores.history_remote_write(history)],
         },
         # The recording rules reach the stores through vmagent, so the history
@@ -857,9 +873,10 @@ TOPOLVM_NODE_ENDPOINT: Mapping[str, Any] = {
 class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     """The VictoriaMetrics stack and metrics-server, the history and log stores, the log agents, the rules, the receiver and the scrape objects.
 
-    The scrape objects are Cilium's, etcd's and TopoLVM's, and those of the
-    component's own programs. The stores' keys are a Secret beside the stack,
-    declared ahead of it, since each vmsingle mounts it.
+    The scrape objects are Cilium's, etcd's, TopoLVM's and the homelab
+    host's, and those of the component's own programs. The stores' keys are a
+    Secret beside the stack, declared ahead of it, since each vmsingle mounts
+    it.
 
     `writer_key` is the ciphertext the stack's configuration holds for the
     namespace's writer key on the backup bucket. `history_image`,
@@ -1217,6 +1234,13 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             spec=etcd_scrape_spec(),
             opts=after_the_chart,
         )
+        self.homelab_host_scrape = operator_object(
+            f'{name}-{homelab_host.JOB}-scrape',
+            kind='VMStaticScrape',
+            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=self.namespace.metadata.name),
+            spec=homelab_host.scrape_spec(),
+            opts=after_the_chart,
+        )
         self.dashboard = k8s.core.v1.ConfigMap(
             f'{name}-dashboard',
             metadata=k8s.meta.v1.ObjectMetaArgs(
@@ -1486,10 +1510,11 @@ def etcd_scrape_spec() -> dict[str, object]:
     by its presence: Talos gives it an empty value, and the operator turns a
     `matchLabels` entry into a relabeling that keeps a target whose label
     matches the value, which an absent label, read as empty, does too.
-    vmagent is a free pod, so its request reaches another node's listener
-    over KubeSpan, which the node firewall accepts ahead of every rule, and
-    its own node's from its pod address, which the control plane's opening
-    of the port admits (`components.talos.CONTROL_PLANE_OPENINGS`).
+    vmagent is held at the home site (`VMAGENT_CONSTRAINTS`), where no
+    control plane is, so its request reaches each listener over KubeSpan,
+    which the node firewall accepts ahead of every rule. Whichever node a
+    scraper runs on, a control plane included, the listener answers it
+    (`components.talos.CONTROL_PLANE_OPENINGS`).
     """
     return {
         'selector': {'matchExpressions': [{'key': conventions.CONTROL_PLANE_LABEL, 'operator': 'Exists'}]},

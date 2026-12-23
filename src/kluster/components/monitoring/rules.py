@@ -156,6 +156,16 @@ It is `routine`, the counterpart of `MetricsDropped`, and its playbook is
 operations.md §15.1. Its series reading zero over a span is one of the
 conditions under which the store holds the span whole.
 
+**The homelab host is watched by the host family** (`HOST_RULES`), read off the
+node exporter it runs (`components.monitoring.homelab_host`): its root
+filesystem, its disks, its ZFS pools, its memory and its units, each before or
+as it takes the worker or the volumes on the pools with it.
+`HostRootDiskRunningOut` and `HostPoolUnavailable` are `urgent`, and every
+other rule of it is `routine`. None reads a host that is down: the scraper is
+held at the home site, whose node is a guest there, and is down with it.
+`ScrapeTargetDown` reports a host that is up and does not answer. Its playbooks
+are physical/homelab-host.md §7.
+
 **The kubeconfig copy's expiry is the one rule built from a value the
 program reads** (`kubeconfig_copy`): `KubeconfigCopyExpiring` fires from
 `conventions.cluster.KUBECONFIG_ALERT_MARGIN` before the client certificate
@@ -176,7 +186,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from kluster import conventions
-from kluster.components.monitoring import backup_size_reader, issues, logs
+from kluster.components.monitoring import backup_size_reader, homelab_host, issues, logs
 from kluster.conventions import schedule
 from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.schedule import ScheduledJob
@@ -217,6 +227,9 @@ __all__ = (
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
     'HEARTBEAT_TIMER',
+    'HOST_FAULT_WINDOW',
+    'HOST_MEMORY_WINDOW',
+    'HOST_RULES',
     'IMPORTED',
     'ISSUE_LEG_CHECK_IN',
     'ISSUE_LEG_WINDOW',
@@ -1213,6 +1226,214 @@ VOLUME_RULES: tuple[AlertRule, ...] = (
 )
 
 
+# -- The homelab host --------------------------------------------------------------
+
+#: The share of its device the host's root filesystem keeps unallocated.
+#: Below it, `HostRootDiskFilling` fires, and `HostRootDiskRunningOut` judges
+#: how fast the rest goes. It is unallocated space, not free space, that a
+#: btrfs filesystem runs out of: the free space inside chunks already
+#: allocated to data serves no other kind.
+HOST_ROOT_MARGIN = 0.1
+
+#: The span `HostRootDiskRunningOut` reads the root filesystem's rate over, and
+#: how soon that rate has to leave nothing unallocated for it to fire. An hour
+#: is short enough that a fill which starts on a filesystem long at rest is not
+#: averaged away, and that a burst is out of the rate within the hour after it
+#: ends.
+HOST_ROOT_RATE_WINDOW = dt.timedelta(hours=1)
+HOST_ROOT_AHEAD = dt.timedelta(hours=4)
+
+#: The share of a span every task of the host stood waiting for memory past
+#: which `HostMemoryPressure` fires, and the span it is read over.
+HOST_MEMORY_STALLED_SHARE = 0.1
+HOST_MEMORY_WINDOW = dt.timedelta(minutes=5)
+
+#: The window the kernel-log counter's counts are read over, which is also how
+#: long an alert over one stays firing after the last it counted.
+HOST_FAULT_WINDOW = dt.timedelta(hours=1)
+
+_HOST = 'the homelab host'
+
+
+def _host_playbook(section: str) -> Playbook:
+    return Playbook('docs/physical/homelab-host.md', section)
+
+
+def _of_host(metric: str, *matchers: str) -> str:
+    """A series the host's exporter serves."""
+    return f'{metric}{{{", ".join((f'{JOB_LABEL}="{homelab_host.JOB}"', *matchers))}}}'
+
+
+#: The host's exporter answers. No label, so it joins what the other rules
+#: aggregate to one series.
+_HOST_ANSWERS = f'max({_of_host("up")}) == 1'
+
+
+def _of_root(devices: str) -> str:
+    """The sum of a series of btrfs devices, over the devices of the root filesystem, which its label names."""
+    root = _of_host(homelab_host.BTRFS_INFO, 'label="ROOT"')
+    return f'sum({devices} and on (uuid) {root})'
+
+
+def _root_unused_ahead() -> str:
+    """What the root filesystem has unallocated `HOST_ROOT_AHEAD` from now, at the rate of the window.
+
+    Only over devices that report now: a reboot can renumber the controllers,
+    and the name a device had before it keeps its prediction for the window.
+    """
+    unused = _of_host(homelab_host.BTRFS_UNUSED)
+    window, ahead = conventions.duration(HOST_ROOT_RATE_WINDOW), int(HOST_ROOT_AHEAD.total_seconds())
+    return _of_root(f'(predict_linear({unused}[{window}], {ahead}) and {unused})')
+
+
+#: The share of its device the root filesystem has unallocated.
+_ROOT_SHARE = f'{_of_root(_of_host(homelab_host.BTRFS_UNUSED))} / {_of_root(_of_host(homelab_host.BTRFS_SIZE))}'
+
+#: When the kernel-log counter last wrote its file, by that file alone: the
+#: exporter serves the time of every file its textfile collector reads, each
+#: written on a clock of its own.
+_COUNTS_WRITTEN = _of_host(homelab_host.TEXTFILE_TIME, f'file="{homelab_host.KERNEL_LOG_FILE}"')
+
+_ROOT_READING = '{{ $value | humanizePercentage }} of its device unallocated'
+
+
+def _host_faults(metric: str, by: str) -> str:
+    """How much a count of the kernel-log counter rose over the window, by `by`: across a reboot too, where it starts again at 0."""
+    return f'sum by ({by}) (increase({_of_host(metric)}[{conventions.duration(HOST_FAULT_WINDOW)}])) > 0'
+
+
+def _host_pool_unavailable(pool: str) -> AlertRule:
+    """`HostPoolUnavailable` for one of the host's pools: neither online nor degraded while the host answers.
+
+    A pool that is not imported serves no state at all, so what is read is the
+    absence of a state it works in rather than the presence of one it does
+    not. A host that does not answer is `ScrapeTargetDown`'s.
+    """
+    serving = _of_host(homelab_host.POOL_STATE, f'zpool="{pool}"', 'state=~"online|degraded"')
+    return AlertRule(
+        alert='HostPoolUnavailable',
+        expr=f'{_HOST_ANSWERS} unless on () (max({serving}) == 1)',
+        tier=Tier.URGENT,
+        subject=f'the pool {pool} on {_HOST}',
+        state='not imported, or serving nothing',
+        reading=None,
+        playbook=_host_playbook('7.3'),
+        # Past a scrape that the exporter's ZFS collector failed in.
+        pending=dt.timedelta(minutes=5),
+        labels={'zpool': pool},
+    )
+
+
+#: The host family's rules.
+HOST_RULES: tuple[AlertRule, ...] = (
+    AlertRule(
+        alert='HostRootDiskFilling',
+        expr=f'{_ROOT_SHARE} < {HOST_ROOT_MARGIN}',
+        tier=Tier.ROUTINE,
+        subject=f'the root filesystem of {_HOST}',
+        state='running low on unallocated space',
+        reading=_ROOT_READING,
+        playbook=_host_playbook('7.1'),
+        pending=dt.timedelta(minutes=30),
+    ),
+    # A root filesystem with nothing left pauses the worker, and with it
+    # alertmanager, which is held at the home site (`ALERTMANAGER_CONSTRAINTS`),
+    # so the push goes out on the rate, before that. Above the margin
+    # no rate is read: a build that takes tens of gigabytes and stops there is
+    # no finding.
+    AlertRule(
+        alert='HostRootDiskRunningOut',
+        expr=f'{_ROOT_SHARE} < {HOST_ROOT_MARGIN} and on () {_root_unused_ahead()} <= 0',
+        tier=Tier.URGENT,
+        subject=f'the root filesystem of {_HOST}',
+        state='out of unallocated space within hours, which pauses the worker',
+        reading=_ROOT_READING,
+        playbook=_host_playbook('7.1'),
+        # Past the first minutes of a series, where one chunk taken is a rate
+        # that empties the device.
+        pending=dt.timedelta(minutes=10),
+    ),
+    # Named by the drive, and by nothing else, since a controller's number
+    # moves with enumeration. The count is joined to the drive that has its
+    # number now, so for the window after a reboot that moved the numbers it
+    # can name the wrong one, which the playbook's reading settles.
+    AlertRule(
+        alert='HostDiskStalled',
+        expr=(
+            f'sum by (model, serial) (({_host_faults(homelab_host.NVME_TIMEOUTS, "device")})'
+            f' * on (device) group_left (model, serial) {_of_host(homelab_host.NVME_INFO)})'
+        ),
+        tier=Tier.ROUTINE,
+        subject=f'{{{{ $labels.model }}}} {{{{ $labels.serial }}}} on {_HOST}',
+        state='commands to it are timing out',
+        reading=_count('commands timed out', HOST_FAULT_WINDOW),
+        playbook=_host_playbook('7.2'),
+    ),
+    AlertRule(
+        alert='HostPoolDegraded',
+        expr=f'max by (zpool) ({_of_host(homelab_host.POOL_STATE, 'state="degraded"')}) == 1',
+        tier=Tier.ROUTINE,
+        subject=f'the pool {{{{ $labels.zpool }}}} on {_HOST}',
+        state='serving with less redundancy than it was built with',
+        reading=None,
+        playbook=_host_playbook('7.3'),
+    ),
+    *(_host_pool_unavailable(pool) for pool in conventions.HOMELAB_HOST_POOLS),
+    AlertRule(
+        alert='HostMemoryPressure',
+        expr=(
+            f'max(rate({_of_host(homelab_host.MEMORY_STALLED)}[{conventions.duration(HOST_MEMORY_WINDOW)}]))'
+            f' > {HOST_MEMORY_STALLED_SHARE}'
+        ),
+        tier=Tier.ROUTINE,
+        subject=_HOST,
+        state='every task on it is waiting for memory',
+        reading='waiting {{ $value | humanizePercentage }} of the time',
+        playbook=_host_playbook('7.4'),
+        pending=dt.timedelta(minutes=15),
+    ),
+    AlertRule(
+        alert='HostOutOfMemory',
+        expr=_host_faults(homelab_host.OOM_KILLS, ''),
+        tier=Tier.ROUTINE,
+        subject=_HOST,
+        state='out of memory, so its kernel is killing processes',
+        reading=_count('processes killed', HOST_FAULT_WINDOW),
+        playbook=_host_playbook('7.4'),
+    ),
+    AlertRule(
+        alert='HostUnitFailed',
+        expr=f'max by (name) ({_of_host(homelab_host.UNIT_STATE, 'state="failed"')}) == 1',
+        tier=Tier.ROUTINE,
+        subject=f'{{{{ $labels.name }}}} on {_HOST}',
+        state='failed',
+        reading=None,
+        playbook=_host_playbook('7.5'),
+        pending=dt.timedelta(minutes=10),
+    ),
+    # A counter that stopped leaves its counts standing, as a host with no fault does.
+    # A file that is fresh is what is read, so that one it never wrote, one
+    # the exporter cannot read and one it stopped writing are one condition.
+    # The age is the file's at the scrape, by the sample's own time: an
+    # evaluation reads a sample up to a scrape interval old, which is most of
+    # what `max_age` leaves over a period of a minute. The hold is past a run
+    # that a busy host delays.
+    AlertRule(
+        alert='HostKernelCountsStale',
+        expr=(
+            f'{_HOST_ANSWERS} unless on () (max(timestamp({_COUNTS_WRITTEN}) - {_COUNTS_WRITTEN})'
+            f' <= {conventions.duration(conventions.max_age(homelab_host.KERNEL_LOG_PERIOD))})'
+        ),
+        tier=Tier.ROUTINE,
+        subject=f'the kernel-log counter of {_HOST}',
+        state='writing no counts, so the alerts that read them are silent',
+        reading=None,
+        playbook=_host_playbook('7.6'),
+        pending=dt.timedelta(minutes=10),
+    ),
+)
+
+
 def rule_group_spec(group: RuleGroup) -> dict[str, object]:
     """One rule group as a `VMRule` spells it, every alert labeled with its tier and annotated with the rest."""
     return {'name': group.name, 'rules': [_rule_spec(rule) for rule in group.rules]}
@@ -1330,6 +1551,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
         ),
     ),
     RuleGroup('log-store', (LOGS_DROPPED,)),
+    RuleGroup('homelab-host', HOST_RULES),
     *READING_GROUPS,
     RuleGroup('scheduled-jobs', tuple(rule for job in schedule.SCHEDULED_JOBS for rule in scheduled_job_rules(job))),
 )
