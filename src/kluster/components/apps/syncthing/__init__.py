@@ -71,6 +71,28 @@ Local discovery is off, since a pod's broadcast reaches no device's segment.
 The default folder path is the export's mount, so a folder accepted in the
 interface lands on the NAS.
 
+**The instance drops its index IDs at every start**
+(`--debug-reset-delta-idxs`), so each device exchanges whole indexes with it,
+folder by folder, as the device next connects. A device remembers how far it
+has read this instance's index of a folder, by the index's ID and a sequence
+number, and is sent only what comes after. An index older than that record, as
+a claim restored from its night's copy holds, still has its ID, and once its
+sequence has passed the record the device is never sent the entries in between.
+With the ID dropped, no device's record continues, whatever index the start
+found. It is at every start because nothing the instance reads tells such an
+index from any other: the record is the device's. The exchange reads and hashes
+no file on the NAS and writes none. A start logs `Reinitializing delta index
+IDs` once, and then, for each folder, `Peer has mismatching index ID for us`, a
+warning, and `Peer has a new index ID` as a device connects. So these lines
+follow every start, and say nothing of the claim. A start ends, logging
+`Failed to drop index IDs`, where the main database lists a folder that has no
+database of its own; a start without the flag passes over that folder, then
+makes its database, or removes it where the configuration no longer holds it,
+so one such start clears it. The flag is one of syncthing's debug options,
+which it may rename or drop at any release: a bump of syncthing's pin reads
+`DebugResetDeltaIdxs` in `cmd/syncthing/main.go`, and what uses it in
+`lib/syncthing/syncthing.go`, at the new tag.
+
 **The interface is served plain to the Gateway**, which terminates TLS for the
 name and holds the gate. The container's `--gui-address` states the bind and
 its scheme; it outranks both the image's environment, which sets an address of
@@ -338,7 +360,7 @@ _READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
 #: 49.5 hours, 69.0 MiB rounded up, at a 59.9 MiB median. The limit covers the
 #: first pod after the cut, which ran at a 187 MiB median over 12.6 hours, and
 #: the soak's 313.2 MiB peak. The CPU limit is the burst of each restart's
-#: index exchange, and the runtime sizes `GOMAXPROCS` from it.
+#: exchange of whole indexes, and the runtime sizes `GOMAXPROCS` from it.
 _RESOURCES = Resources(
     Memory(request=72, limit=768),
     Cpu(request=100, limit=1000),
@@ -516,6 +538,9 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                         '--log-level=INFO',
                         f'--home={HOME}',
                         f'--gui-address=http://:{GUI_PORT}',
+                        # A start from a restored index must continue no index
+                        # ID a device holds a record under.
+                        '--debug-reset-delta-idxs',
                     ],
                     ports=[
                         k8s.core.v1.ContainerPortArgs(name='gui', container_port=GUI_PORT, protocol='TCP'),

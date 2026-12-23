@@ -7,7 +7,8 @@ is how the rows a component is handed decide what it declares, never what the
 census happens to say. The pins of syncthing and the WebDAV server are the
 test's own too; the merge's is the one `Pulumi.yaml` pins, because the merge
 script runs here under that image's busybox and its `yq`, the bytes the init
-container runs (`image_busybox`).
+container runs (`image_busybox`). The syncthing that `Pulumi.yaml` pins runs
+here for one thing, to read the arguments the pod gives it (`pinned_image`).
 
 Literals written here are the upstream projects' contracts: syncthing's
 listener schemes and the elements of its configuration, Kubernetes' Pod
@@ -19,6 +20,7 @@ from __future__ import annotations
 
 import stat
 import subprocess
+import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
@@ -46,6 +48,7 @@ from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
+from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
@@ -70,6 +73,10 @@ SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 CERTIFICATE = 'crds:cert-manager.io/v1:Certificate'
 
+
+#: The label of the container a case starts here, and so the census of what a
+#: run has left: `podman ps --all --filter label=kluster-test=test_apps_syncthing`.
+LABEL = f'kluster-test={Path(__file__).stem}'
 
 #: The same instance with a peer port on TCP alone, and no device retired.
 TCP_PEER = Port('st-peer', 22001, conventions.Transports.TCP, internet=Balancer((Host('st-dial'),)))
@@ -379,6 +386,42 @@ def test_the_interface_binds_plain_http_on_the_port_its_service_forwards_to(decl
     assert bind.scheme == 'http'
     assert bind.hostname is None
     assert bind.port == named[port['targetPort']]
+
+
+@pytest.mark.timeout(PULL_TIMEOUT + 3 * COMMAND_TIMEOUT)
+def test_the_pinned_syncthing_takes_every_argument_the_pod_gives_it(declared: Recorder) -> None:
+    """A release that renamed or dropped one of them would end at its start, and the instance would be down from that bump on.
+
+    Its image runs as the pod runs it, by the image's own entrypoint as the
+    pod's user, with `--help` after the pod's arguments: syncthing reads all of
+    them, prints its usage and exits 0, with no home read and nothing started,
+    or refuses the one it does not take.
+    """
+    require_podman("the pod's arguments are read by the pinned syncthing")
+    reference = pulled(pinned('syncthing'))
+    pod = pod_of(declared, syncthing_app.NAME)
+    name = f'kluster-test-syncthing-{uuid.uuid4().hex[:12]}'
+
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        ran = process_sessions.run(
+            [
+                'podman',
+                'run',
+                '--rm',
+                f'--timeout={CONTAINER_TIMEOUT}',
+                f'--label={LABEL}',
+                process_sessions.LOG_TO_FILE,
+                f'--name={name}',
+                '--network=none',
+                f'--user={int(pod["spec"]["securityContext"]["runAsUser"])}',
+                reference,
+                *container(pod, syncthing_app.NAME)['args'],
+                '--help',
+            ],
+            timeout=COMMAND_TIMEOUT,
+        )
+
+    assert ran.returncode == 0, ran.stderr.decode()
 
 
 def test_the_instance_reads_its_configuration_where_the_merge_writes_it(declared: Recorder) -> None:
