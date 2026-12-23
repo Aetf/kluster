@@ -9,9 +9,9 @@ VictoriaMetrics' open-source release keeps one retention per instance and
 downsamples nothing, so a subset kept for good needs an instance of its own.
 
 **Each store is copied hourly to the backup bucket by `vmbackup`**, from an
-instant snapshot of hard links to the store's immutable parts, under
-`conventions.repo_path`: one CronJob per store, the two at
-different minutes, mounting the store's claim, so the job's pod lands on the
+instant snapshot of hard links to the store's immutable parts, to where the
+namespace's writer key writes (`WRITER_KEY`): one CronJob per store, the two
+at different minutes, mounting the store's claim, so the job's pod lands on the
 store's node with it and, since it can run nowhere else, runs at the held
 priority as the store does (`CONSTRAINTS`). Each of its containers that reads
 the claim mounts it read-only, and the pod states the store's pod's `fsGroup`, `STORE_GROUP`:
@@ -102,6 +102,7 @@ __all__ = (
     'VMAGENT_PORT',
     'WORK_DIR',
     'WORK_VOLUME',
+    'WRITER_KEY',
     'Images',
     'Kept',
     'Store',
@@ -181,9 +182,15 @@ STORE_GROUP = BUCKET_USER
 #: store's snapshot key.
 BACKUP_USER = 65531
 
+#: The writer key the stores are backed up and restored with. The Secret its
+#: two halves are read from, the bucket and each store's path in it are all
+#: asked of this row, which is the component's one statement of the key's
+#: family and namespace, so no store's copy goes where the key cannot write.
+WRITER_KEY = conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM)
+
 #: The bucket the stores are backed up to, as rclone addresses it under the
 #: remote the steps' environment configures (`_bucket_env`).
-_BUCKET = f'{bucket.REMOTE}:{conventions.BackupFamily.VM.bucket}'
+_BUCKET = f'{bucket.REMOTE}:{WRITER_KEY.bucket}'
 
 #: Where each image keeps its one binary.
 _VMBACKUP = '/vmbackup-prod'
@@ -239,7 +246,7 @@ class Store:
     @property
     def repository(self) -> str:
         """Where its backup is in the bucket."""
-        return conventions.repo_path(conventions.BackupFamily.VM, conventions.MONITORING_NAMESPACE, self.name)
+        return WRITER_KEY.repo_path(self.name)
 
     @property
     def record(self) -> str | None:
@@ -382,28 +389,28 @@ def _secret_ref(name: str, secret: str, key: str) -> dict[str, Any]:
     return {'name': name, 'valueFrom': {'secretKeyRef': {'name': secret, 'key': key}}}
 
 
-def _writer_env(writer_secret: str) -> list[dict[str, Any]]:
-    """What `vmbackup` and `vmrestore` reach the bucket with: the account's region, and the writer key's two halves from `writer_secret`."""
+def _writer_env() -> list[dict[str, Any]]:
+    """What `vmbackup` and `vmrestore` reach the bucket with: the account's region, and the writer key's two halves from its Secret."""
     return [
         *_settings({'AWS_REGION': conventions.B2_ACCOUNT.region}),
-        *(_secret_ref(field, writer_secret, field) for field in sorted(conventions.WRITER_KEY_FIELDS)),
+        *(_secret_ref(field, WRITER_KEY.name, field) for field in sorted(conventions.WRITER_KEY_FIELDS)),
     ]
 
 
-def _bucket_env(writer_secret: str) -> list[dict[str, Any]]:
-    """rclone's remote on the backup account (`kluster.lib.bucket`), and the writer key's two halves from `writer_secret`.
+def _bucket_env() -> list[dict[str, Any]]:
+    """rclone's remote on the backup account (`kluster.lib.bucket`), and the writer key's two halves from its Secret.
 
     Each half is paired with the key of the Secret it is sealed under by
     `components.backup.KEY_VARIABLES`.
     """
     return [
         *_settings(bucket.remote(conventions.B2_ACCOUNT)),
-        *(_secret_ref(name, writer_secret, field) for name, field in KEY_VARIABLES.items()),
+        *(_secret_ref(name, WRITER_KEY.name, field) for name, field in KEY_VARIABLES.items()),
     ]
 
 
 def _bucket_url(store: Store) -> str:
-    return f's3://{conventions.BackupFamily.VM.bucket}/{store.repository}'
+    return f's3://{WRITER_KEY.bucket}/{store.repository}'
 
 
 def _mounts(*, data: bool, data_read_only: bool = True, snapshot_key: bool = False) -> list[dict[str, Any]]:
@@ -416,36 +423,33 @@ def _mounts(*, data: bool, data_read_only: bool = True, snapshot_key: bool = Fal
     ]
 
 
-def _bucket_step(
-    name: str, script: str, settings: Mapping[str, str], *, image: str, writer_secret: str, data: bool
-) -> dict[str, Any]:
+def _bucket_step(name: str, script: str, settings: Mapping[str, str], *, image: str, data: bool) -> dict[str, Any]:
     """A container in rclone's image that runs `script` with `settings` beside the bucket's remote.
 
-    The writer key's two halves come from the Secret `writer_secret`. It
-    mounts the scripts and the work volume, and the store's data, read-only,
-    where `data` holds. Its `resources` is a `Resources`, which the
+    It mounts the scripts and the work volume, and the store's data,
+    read-only, where `data` holds. Its `resources` is a `Resources`, which the
     container's spelling renders where it is given.
     """
     return {
         'name': name,
         'image': image,
         'command': ['/bin/sh', f'{SHELL_DIR}/{script}'],
-        'env': [*_settings({'BUCKET': _BUCKET, **settings, 'WORK': WORK_DIR}), *_bucket_env(writer_secret)],
+        'env': [*_settings({'BUCKET': _BUCKET, **settings, 'WORK': WORK_DIR}), *_bucket_env()],
         'volumeMounts': _mounts(data=data),
         'resources': memory.BUCKET_STEP,
     }
 
 
-def restore_containers(store: Store, *, images: Images, writer_secret: str) -> list[dict[str, Any]]:
+def restore_containers(store: Store, *, images: Images) -> list[dict[str, Any]]:
     """The two init containers that decide whether `store` is restored before it starts, and restore it.
 
     The first, in the bucket client's image, reads the data directory and the
     bucket and leaves its decision in the work directory; the second, in
     `vmrestore`'s, restores where it was decided to. Each reaches the bucket
-    with the writer key, which opens into the Secret `writer_secret`. Until
-    that Secret exists, the kubelet starts neither, so the store waits for its
-    key rather than starting empty. Each is spelled as the store's object
-    takes it, its resources the rendered map.
+    with the writer key (`WRITER_KEY`). Until the key's Secret exists, the
+    kubelet starts neither, so the store waits for its key rather than
+    starting empty. Each is spelled as the store's object takes it, its
+    resources the rendered map.
 
     The first runs as `BUCKET_USER`, and the second as its image's user,
     root, which the store runs as too. The second ends by giving the claim's
@@ -462,7 +466,6 @@ def restore_containers(store: Store, *, images: Images, writer_secret: str) -> l
                 # for it as an object first (`kluster.lib.bucket`).
                 {'DATA': DATA_DIR, 'PREFIX': f'{store.repository}/'},
                 image=images.bucket,
-                writer_secret=writer_secret,
                 data=True,
             ),
             'securityContext': {'runAsUser': BUCKET_USER, 'runAsGroup': BUCKET_USER, 'runAsNonRoot': True},
@@ -478,7 +481,7 @@ def restore_containers(store: Store, *, images: Images, writer_secret: str) -> l
                 f'-storageDataPath={DATA_DIR}',
                 f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
             ],
-            'env': [*_settings({'DATA': DATA_DIR, 'WORK': WORK_DIR}), *_writer_env(writer_secret)],
+            'env': [*_settings({'DATA': DATA_DIR, 'WORK': WORK_DIR}), *_writer_env()],
             'volumeMounts': _mounts(data=True, data_read_only=False),
             'resources': memory.VMRESTORE,
         },
@@ -522,15 +525,13 @@ def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
     )
 
 
-def backup_pod(
-    store: Store, *, images: Images, writer_secret: str, snapshot_key: tuple[str, str]
-) -> k8s.core.v1.PodSpecArgs:
+def backup_pod(store: Store, *, images: Images, snapshot_key: tuple[str, str]) -> k8s.core.v1.PodSpecArgs:
     """The pod of `store`'s backup job: `vmbackup` of a snapshot of the claim, mounted read-only, and around it the refusal to shrink.
 
-    `writer_secret` is the Secret the writer key opens into, which every
-    container that reaches the bucket reads it from. `snapshot_key` is the
-    Secret and the key in it that hold the store's snapshot key, which the
-    pod mounts as a file, that key alone. A store that keeps every row is
+    Every container that reaches the bucket reads the writer key
+    (`WRITER_KEY`) from its Secret. `snapshot_key` is the Secret and the key
+    in it that hold the store's snapshot key, which the pod mounts as a file,
+    that key alone. A store that keeps every row is
     checked ahead of the backup and its rows recorded after it, by containers
     in the bucket client's image. The containers run one after another, the
     last as the pod's container and the rest as its init containers, so each
@@ -548,12 +549,12 @@ def backup_pod(
     def bucket_step(name: str, script: str, record: str) -> dict[str, Any]:
         # The bucket and the store's address are all it reads: no data.
         settings = {'STORE': store.url, 'RECORD': record}
-        return _bucket_step(name, script, settings, image=images.bucket, writer_secret=writer_secret, data=False)
+        return _bucket_step(name, script, settings, image=images.bucket, data=False)
 
     record = store.record
     steps = [
         *([bucket_step('backup-check', 'backup-check.sh', record)] if record is not None else []),
-        *_snapshotted(store, copy, _writer_env(writer_secret), images=images, key_file=f'{SNAPSHOT_KEY_DIR}/{key}'),
+        *_snapshotted(store, copy, _writer_env(), images=images, key_file=f'{SNAPSHOT_KEY_DIR}/{key}'),
         *([bucket_step('backup-record', 'backup-record.sh', record)] if record is not None else []),
     ]
     volumes = {

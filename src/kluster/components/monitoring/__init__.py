@@ -38,7 +38,7 @@ the store there, at the held priority, and each store's pod runs in the blockio 
 shares where that node is a control plane (cluster/nodes.md §1.2). **Each metrics store is
 backed up hourly to the backup bucket and restores itself before it starts**
 (`stores`), under the monitoring namespace's writer key on the bucket
-(`conventions.sealed.writer_key`), which `k8s-base` holds sealed. Each
+(`stores.WRITER_KEY`), which `k8s-base` holds sealed. Each
 backup is a row of the scheduled-job family
 (`conventions.schedule.METRICS_BACKUPS`): one older than its period allows
 raises `MetricsBackupStale`, and one whose last run failed
@@ -1040,10 +1040,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         )
         # Behind the sealing controller, whose chart defines the kind, and the
         # namespace the key is sealed to.
-        writer = conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM)
         self.writer_key = sealed_value(
             f'{name}-writer-key',
-            writer,
+            stores.WRITER_KEY,
             ciphertext=writer_key,
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
@@ -1053,8 +1052,6 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             bucket=str(bucket_image),
             snapshot=str(snapshot_image),
         )
-        # The SealedSecret's name is the row's, and so is the Secret's.
-        writer_secret = writer.name
         self.shell = k8s.core.v1.ConfigMap(
             f'{name}-backup-shell',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=stores.SHELL_CONFIGMAP, namespace=self.namespace.metadata.name),
@@ -1084,7 +1081,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                 stack_values(
                     name,
                     stack_chart,
-                    restore=stores.restore_containers(recent, images=images, writer_secret=writer_secret),
+                    restore=stores.restore_containers(recent, images=images),
                     grafana_values=grafana_values,
                 ),
                 # The credentials are the component's Secret, so that the chart
@@ -1310,7 +1307,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                 stack_chart,
                 history_store_spec(
                     image=history_image,
-                    restore=stores.restore_containers(history, images=images, writer_secret=writer_secret),
+                    restore=stores.restore_containers(history, images=images),
                 ),
             ),
             opts=self.child_opts(depends_on=[self.chart, self.auth_keys, *restored]),
@@ -1319,7 +1316,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             k8s.batch.v1.CronJob(
                 f'{name}-{store.backup.cronjob}',
                 metadata=k8s.meta.v1.ObjectMetaArgs(name=store.backup.cronjob, namespace=self.namespace.metadata.name),
-                spec=_backup_cronjob(store, images=images, writer_secret=writer_secret),
+                spec=_backup_cronjob(store, images=images),
                 opts=self.child_opts(depends_on=[self.chart, self.history, *restored]),
             )
             for store in (recent, history)
@@ -1501,7 +1498,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         )
 
 
-def _backup_cronjob(store: Store, *, images: stores.Images, writer_secret: str) -> k8s.batch.v1.CronJobSpecArgs:
+def _backup_cronjob(store: Store, *, images: stores.Images) -> k8s.batch.v1.CronJobSpecArgs:
     """The store's backup every hour at its minute, one run at a time, cut off before the next is due.
 
     A failed run is left to the next hour's. A run that hangs is cut off at
@@ -1519,7 +1516,6 @@ def _backup_cronjob(store: Store, *, images: stores.Images, writer_secret: str) 
                     spec=stores.backup_pod(
                         store,
                         images=images,
-                        writer_secret=writer_secret,
                         snapshot_key=(AUTH_KEYS_SECRET, 'snapshotAuthKey'),
                     ),
                 ),

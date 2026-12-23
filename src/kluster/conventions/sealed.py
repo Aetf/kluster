@@ -36,11 +36,18 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from types import MappingProxyType
 
-from kluster.conventions.backup import BACKED_NAMESPACES, ETCD_READER_SCOPE, ETCD_SCOPE, BackupFamily, writer_scope
+from kluster.conventions.backup import (
+    BACKED_NAMESPACES,
+    ETCD_READER_SCOPE,
+    ETCD_SCOPE,
+    BackupFamily,
+    repo_path,
+    writer_scope,
+)
 from kluster.conventions.cluster import (
     BGP_SECRETS_NAMESPACE,
     CERT_MANAGER_NAMESPACE,
@@ -80,6 +87,7 @@ __all__ = (
     'SealedValue',
     'SealingCommand',
     'SealingScope',
+    'WriterKey',
     'config_path',
     'writer_key',
 )
@@ -445,7 +453,28 @@ QBITTORRENT_API_KEY_FORM = re.compile(
 WRITER_KEY_STACKS: Mapping[str, str] = MappingProxyType({MONITORING_NAMESPACE: STACK_NAMES.k8s_base})
 
 
-def writer_key(namespace: str, family: BackupFamily) -> SealedValue:
+@dataclass(frozen=True)
+class WriterKey(SealedValue):
+    """One namespace's writer key of one backup family (`writer_key`): its row, and where on the family's bucket it writes.
+
+    A store that is backed up under the key asks the row for its bucket and
+    its path, so the key it is handed and the place it writes to are of one
+    namespace and one family.
+    """
+
+    family: BackupFamily = field(kw_only=True)
+
+    @property
+    def bucket(self) -> str:
+        """The bucket the key writes to, the family's."""
+        return self.family.bucket
+
+    def repo_path(self, name: str = '') -> str:
+        """Where in the bucket the store `name` is, under the one prefix the key writes; with no name, that prefix (`backup.repo_path`)."""
+        return repo_path(self.family, self.namespace, name)
+
+
+def writer_key(namespace: str, family: BackupFamily) -> WriterKey:
     """One namespace's writer key of one family, on the family's bucket, sealed for the stack its consumers are in.
 
     `physical` mints the key (`conventions.backup.BACKED_NAMESPACES`) and
@@ -462,13 +491,14 @@ def writer_key(namespace: str, family: BackupFamily) -> SealedValue:
     every value ported from the legacy cluster under that application's own
     name.
     """
-    return SealedValue(
+    return WriterKey(
         name=f'writer-{writer_scope(namespace, family)}',
         namespace=namespace,
         keys=tuple(sorted(WRITER_KEY_FIELDS)),
         stack=WRITER_KEY_STACKS.get(namespace, STACK_NAMES.apps),
         sealed_by=SealingCommand('b2-writer', 'seal'),
         scope=SealingScope.NAMESPACE_WIDE,
+        family=family,
     )
 
 
