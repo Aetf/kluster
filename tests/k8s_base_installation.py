@@ -233,6 +233,8 @@ VERSIONS_CONFIG = {
     'versions:image-emailproxy': f'registry.example.invalid/emailproxy:9.41.0@sha256:{"c" * 32}{"5" * 32}',
     'versions:image-spoolman': f'registry.example.invalid/spoolman:9.42.0@sha256:{"d" * 32}{"5" * 32}',
     'versions:image-memhub': f'registry.example.invalid/mcp-sdk:9.44.0@sha256:{"e" * 32}{"6" * 32}',
+    'versions:image-immich-server': f'registry.example.invalid/immich-server:v9.44.0@sha256:{"e" * 32}{"6" * 32}',
+    'versions:image-immich-machine-learning': f'registry.example.invalid/immich-ml:v9.44.0-openvino@sha256:{"f" * 32}{"7" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',

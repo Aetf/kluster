@@ -32,8 +32,8 @@ The rows whose apply path is the CI chain apply through a merge, as far
 as a stack's program reads their pin: the Cilium and k8s-base charts,
 the definitions `k8s-base` applies from files and the images of the
 platform through `up-k8s-base`. **A pin no wired component reads waits
-for its application to land in `apps`** — an application's image, such as
-immich's server (cluster/migration.md §2). The UDM
+for its application to land in `apps`** — an application's image, until
+the land that wires the component reading it (cluster/migration.md §2). The UDM
 firmware row waits on nothing, a person at the console being its apply
 path, the row of
 renovate's `toolchain` and `mise release` groups on nothing either, its
@@ -7230,9 +7230,7 @@ document and a section that document has, beside a tier from the
 census and a summary (architecture.md §4.3); every one but a
 `heartbeat` to an entry named for it in that section; and the table of entries above
 to a row that names the alert beside its section. The gate is written
-once, in `tests/apps_program.py`, and `tests/test_gpu_canary.py` holds
-the GPU canary's rules to it, over the `apps` program with a component
-wired whose pods use the GPU, which is when the program declares them.
+once, in `tests/apps_program.py`.
 `tests/test_conventions.py` holds to it every alert a workflow of this
 repository raises, read as the producer builds it from what each caller
 passes (framework/ci.md §3); an alert of the ops repository's workflows
@@ -10111,9 +10109,9 @@ What to do when the GPU canary reports that a pod which starts now would
 not get the GPU, or could not do its work on it, and how to read whether
 an application's own work ran there. The canary is `components.gpu`'s
 (`kluster.components.gpu.canary`), and the `apps` program declares it
-once a component it wires uses the GPU. The GPU is offered by the Intel
-device plugin, whose DaemonSet, `intel-gpu-plugin-gpu`, runs in the
-namespace `inteldeviceplugins-system` on a node NFD labels
+even while no application it wires uses the GPU. The GPU is offered
+by the Intel device plugin, whose DaemonSet, `intel-gpu-plugin-gpu`, runs
+in the namespace `inteldeviceplugins-system` on a node NFD labels
 `intel.feature.node.kubernetes.io/gpu=true`
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
 item 7). The commands below run from the root of the checkout.
@@ -10218,8 +10216,9 @@ a transcode of jellyfin's fails in front of its viewer.
    [physical/homelab-host.md](physical/homelab-host.md) §3 is the known
    one. An image still being pulled is a run on a node that does not
    hold the images yet: the canary's first, or the first on a new worker.
-   A release of immich is no such run, since the canary moves to its
-   images only once immich's own pods run on them. The deadline ends the
+   Where `apps` wires immich, a release of it is no such run, since the
+   canary moves to its images only once immich's own pods run on them;
+   where it does not, a run pulls each release. The deadline ends the
    pull under way with the run, so the next run finds the images whose
    pull had finished, and pulls the rest. Runs that keep ending here are
    a node that cannot pull an image inside the deadline, and each image

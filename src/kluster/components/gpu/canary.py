@@ -34,10 +34,10 @@ holds the run until the deadline too, and one that is missing from the
 container, or that its driver cannot work, makes it exit non-zero. Each of
 these fails the run, and a canary that stops running goes stale.
 
-**It is declared by the `apps` program**, once, when a component the program
-wires uses the GPU (`kluster.components.gpu.uses_gpu`), and not otherwise:
-before a consumer is wired, a GPU nobody can be handed harms nobody, and the
-alert would fire for nothing.
+**The `apps` program declares it whether or not a component it wires uses the
+GPU**, so a GPU that cannot do its consumers' work is found ahead of them. It
+does need a node that offers the GPU: where none does, each run stays Pending
+until its deadline, and its alerts stand.
 
 Its namespace is `restricted`, and its pod runs as `CANARY_USER`, a number,
 under read-only root filesystems with nothing to write to. Nothing here calls
@@ -92,10 +92,10 @@ CANARY_NAMESPACE = 'gpu-canary'
 #: **The deadline is how long a run may wait for the GPU with nothing
 #: wrong**: a restart of the plugin's pod, after which the GPU is offered
 #: again, and the pull of its images on a node that holds neither, the
-#: canary's first or a new one. A new release's pull is no part of it
-#: (`GpuCanary`'s `after`). A run the controller cannot start within a minute
-#: of its time is skipped rather than run late, so the next run is its retry;
-#: both fit the period's slack.
+#: canary's first or a new one. The pull of a new release is no part of it
+#: where a workload runs in the image (`GpuCanary`'s `after`). A run the
+#: controller cannot start within a minute of its time is skipped rather than
+#: run late, so the next run is its retry; both fit the period's slack.
 GPU_CANARY = ScheduledJob(
     alert='GpuCanary',
     does='显卡巡检',
@@ -213,7 +213,8 @@ class GpuCanary(Component, pulumi_type='kluster:gpu:GpuCanary'):
     that pulled it itself could be cut off at its deadline, with nothing wrong
     with the GPU. A rollout that fails holds the canary on the images it had,
     so a workload that runs in neither image, held here, would keep the canary
-    off the images in use.
+    off the images in use. While no workload runs in an image, `after` holds
+    none for it, and a run pulls each release of it inside its own deadline.
 
     The Kubernetes provider arrives in `opts`.
     """

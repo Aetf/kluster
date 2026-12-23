@@ -55,10 +55,10 @@ naming it. The rows the program hands out are those of the applications
 (`kluster.components.apps.exposure.published_once`), and derives the
 namespaces whose routes the gate guards, those whose rows carry a gate, which
 the portal's grant names. **The GPU
-canary goes with the GPU's consumers**: the program declares it once, when a
-component it wires uses the GPU, and not while none does
-(`kluster.components.gpu.canary`). It runs in immich's images, immich being
-the consumer that goes on serving without the GPU. The
+canary is declared beside the applications, whether or not one of them uses
+the GPU** (`kluster.components.gpu.canary`), so a GPU that cannot do its
+consumers' work is found ahead of them. It runs in immich's images, immich
+being the consumer that goes on serving without the GPU. The
 Kubernetes provider is opened with the
 cluster-admin kubeconfig, which `credentials derived sync --only kubeconfig`
 copies there out of the `physical` stack's state, a StackReference being unable
@@ -111,7 +111,6 @@ from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.syncthing import Syncthing, webdav
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import internet_pool_members
-from kluster.components.gpu import uses_gpu
 from kluster.components.gpu.canary import GpuCanary
 from kluster.lib import stack_addresses, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, Ciphertext, kubeconfig_from, sealed_ciphertext
@@ -228,7 +227,7 @@ async def main() -> None:
         opts=opts,
     )
     (discovery,) = exposures[STDISCOSRV].ports
-    wired = [
+    _ = [
         Exim(
             EXIM,
             image=versions.image['exim'],
@@ -354,15 +353,14 @@ async def main() -> None:
             opts=opts,
         ),
     ]
-    if any(uses_gpu(component) for component in wired):
-        _ = GpuCanary(
-            GPU_CANARY,
-            video_image=versions.image['immich-server'],
-            compute_image=versions.image['immich-machine-learning'],
-            # No workload wired above runs in these images.
-            after=[],
-            opts=opts,
-        )
+    _ = GpuCanary(
+        GPU_CANARY,
+        video_image=versions.image['immich-server'],
+        compute_image=versions.image['immich-machine-learning'],
+        # No workload wired above runs in these images.
+        after=[],
+        opts=opts,
+    )
 
 
 def _writer_key(

@@ -671,9 +671,31 @@ spends its way back (rfc-008 §5.9).
         (drain → bind → hostdev → boot, physical/homelab-host.md §3). It
         replaces the worker's domain and none of its disks, and the
         legacy applications serve through it.
+
+        Once the window's own readings pass, a merge declares the GPU
+        canary in `apps`, whose run is the first work the card does in
+        the worker (operations.md §11). Before the worker offers the
+        card, each run would wait until its deadline, and its alerts
+        would fire. The canary's two images, which `Pulumi.yaml` pins as
+        `versions:image-immich-server` and
+        `versions:image-immich-machine-learning`, are pulled to the
+        worker ahead of that merge, each with
+        `mise x -- talosctl --talosconfig ~/.talos/kluster -n <worker> image pull <image>`,
+        so the first run reads the card alone: one that pulled them
+        itself could be cut off at its deadline with nothing wrong with
+        the card.
     3.  **The import** copies the legacy series of what moves to the
         control planes into the history store (§2.1).
-    4.  **The stop** takes legacy immich, jellyfin, shoko, the legacy
+    4.  **The stop** waits for a run of the GPU canary that passed on the
+        worker's card, so a card that cannot do the work there is found
+        while legacy immich and jellyfin still serve.
+        `mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" -n gpu-canary get cronjob gpu-canary -o jsonpath='{.status.lastSuccessfulTime}'`
+        prints when the last run that passed ended, which on a card that
+        works is within the last quarter of an hour, and nothing where
+        none has passed. A run that fails is answered by operations.md
+        §11.1, and the legacy applications serve on meanwhile.
+
+        The stop takes legacy immich, jellyfin, shoko, the legacy
         monitoring and the legacy mail relay, whose last senders those
         are. The legacy monitoring is also what alerts on the homelab
         host, so this cluster's own alerts on that host come first.

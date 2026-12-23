@@ -3,18 +3,14 @@
 `declared` runs the program as its stack file holds it: every sealed value the
 stack declares sealed in, and every Secret ported to it
 (`k8s_base_installation.sealed_values`), the pins `k8s_base_installation` hands every
-program, and a `physical` that has published. A case that changes what the
-program wires patches the program's module before the run, and a pin the
-program reads only then is handed in `config`.
+program, and a `physical` that has published.
 
 `assert_playbooks_resolve` is the playbook rule as a gate
 (cluster/architecture.md §4.3, operations.md §5): an alert whose response
 procedure is not written down is not shipped. `tests/test_monitoring.py` holds the rules of
-`k8s-base` and of `apps` with a database wired beside it to it,
-`tests/test_gpu_canary.py` those of `apps` with a component wired whose pods
-use the GPU, and `tests/test_conventions.py` every alert a workflow of this
-repository raises, each in the shape of a rule, its key in the place of the
-rule's name.
+`k8s-base` and of `apps`, with a database wired beside it, to it, and
+`tests/test_conventions.py` every alert a workflow of this repository raises,
+each in the shape of a rule, its key in the place of the rule's name.
 """
 
 from __future__ import annotations
@@ -128,11 +124,11 @@ def assert_playbooks_resolve(rules: Iterable[Mapping[str, Any]]) -> None:
         )
 
 
-async def declared(*beside: Callable[[], object], config: Mapping[str, str] | None = None) -> Recorder:
+async def declared(*beside: Callable[[], object]) -> Recorder:
     """The `apps` program, every sealed value and ported Secret its stack holds sealed in, against a `physical` that has published.
 
     `beside` is declared in the same run after the program, as a land wires a
-    component into it. `config` is added to the run's configuration.
+    component into it.
     """
     from kluster.stacks import apps as program
 
@@ -141,7 +137,7 @@ async def declared(*beside: Callable[[], object], config: Mapping[str, str] | No
         f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token-that-reaches-no-account',
     }
     plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(conventions.STACK_NAMES.apps))}
-    pulumi.runtime.set_all_config(secrets | plain | VERSIONS_CONFIG | dict(config or {}), secret_keys=list(secrets))
+    pulumi.runtime.set_all_config(secrets | plain | VERSIONS_CONFIG, secret_keys=list(secrets))
     monitor = await run_under_backstop(Physical(), stack=conventions.STACK_NAMES.apps)
     async with declaring():
         await program.main()
