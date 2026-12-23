@@ -1499,12 +1499,9 @@ The two backup buckets, their keys, and their lifecycle rules
 both declare through. (DNS — zones, base records, anchors — moved to the
 `dns` stack, declarative/dns.md.)
 
-`backup_keys` is one map over both buckets, by scope. A database
-namespace's scope, `cnpg-<namespace>`, names its key on the databases'
-bucket, and `retiring-cnpg-<namespace>` its key on the shared bucket, which
-reads and hides the archives left there. The databases archive with the
-first. The retiring keys are removed once those archives are hidden, with
-those keys.
+`backup_keys` is one map over both buckets, by scope. A family's keys are
+on the family's one bucket (`BackupFamily.bucket`), so a scope names one
+key, and a scope declared on both buckets refuses the run.
 
 ## 6. Bootstrap order & verification checklist
 

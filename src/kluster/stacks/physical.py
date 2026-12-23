@@ -452,12 +452,6 @@ async def main() -> None:
         scopes=(
             *FIXED_SCOPES,
             *writer_scopes(conventions.BACKED_NAMESPACES, conventions.BUCKET_BACKUP),
-            # The databases' keys on this bucket, the ones they archive with.
-            # B2 fixes a key's buckets when it makes the key, so these cannot
-            # be given the databases' own bucket, and the keys beside them are
-            # new. These are removed once no database writes here and the
-            # archives left here are hidden, with these keys.
-            *databases.scopes,
         ),
         opts=on_backups,
     )
@@ -565,9 +559,7 @@ async def main() -> None:
     # Names, endpoints and credentials, because that is what a consumer of a
     # bucket is configured with (physical.md §0). The keys are one per scope:
     # the etcd snapshots' uploader and reader, and a writer key per family of
-    # every backed namespace. Of a scope both buckets carry, the scope's name
-    # is the key on the databases' bucket, and `retiring-<scope>` the one on
-    # the shared bucket. `credentials derived b2-writer seal` reads each
+    # every backed namespace. `credentials derived b2-writer seal` reads each
     # writer key out of this stack's state by its scope and seals it into the
     # stack that declares what reads it, `apps` or `k8s-base`
     # (`conventions.sealed.WRITER_KEY_STACKS`), and `b2-reader seal` does the
@@ -576,13 +568,13 @@ async def main() -> None:
     pulumi.export(outputs.backup_endpoint, backup.endpoint)
     pulumi.export(
         outputs.backup_keys,
-        {
+        # A family has one bucket, so no scope is on both. A call takes a
+        # keyword once, so a scope declared on both refuses the run here,
+        # where a dict display would export one of its keys and drop the other.
+        dict(
             **{scope: _key_halves(databases, scope) for scope in databases.keys},
-            **{
-                f'retiring-{scope}' if scope in databases.keys else scope: _key_halves(backup, scope)
-                for scope in backup.keys
-            },
-        },
+            **{scope: _key_halves(backup, scope) for scope in backup.keys},
+        ),
     )
 
     # The key material of the two identities generated above, which is how a
