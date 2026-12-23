@@ -394,6 +394,10 @@ async def test_the_vip_is_the_primary_private_ip_of_its_node_which_launches_with
     OCI would refuse the reserved address beside.
     """
     assert await nodes.reserved_ip.private_ip_id.future() == primary_of(vnic_of(VIP_NODE_ID))
+    # The address waits for its own node alone, and the launch inputs of every
+    # node are read.
+    for instance in nodes.instances.values():
+        _ = await instance.urn.future()
     launched_bare = {
         node
         for node in nodes.instances
