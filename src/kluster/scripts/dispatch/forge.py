@@ -16,8 +16,9 @@ from __future__ import annotations
 import enum
 import json
 import subprocess as sp
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -42,11 +43,14 @@ class ForgeError(RuntimeError):
     """A call to the forge failed, or answered in a shape this module does not read."""
 
 
-def run_local(command: Sequence[str], root: Path, *, timeout: float, stdin: str | None = None) -> str:
+def run_local(
+    command: Sequence[str], root: Path, *, timeout: float, stdin: str | None = None, answers: Collection[int] = (0,)
+) -> str:
     """The standard output of a local `jj` or `git` `command` run in the checkout at `root`.
 
     A command that does not start, does not finish within `timeout`
-    seconds, or exits non-zero raises `ForgeError` with its standard error.
+    seconds, or exits with a status `answers` does not hold raises
+    `ForgeError` with its standard error.
     """
     try:
         done = sp.run(
@@ -54,7 +58,7 @@ def run_local(command: Sequence[str], root: Path, *, timeout: float, stdin: str 
         )
     except (OSError, sp.TimeoutExpired) as exc:
         raise ForgeError(f'`{" ".join(command)}` did not run: {exc}') from exc
-    if done.returncode != 0:
+    if done.returncode not in answers:
         raise ForgeError(f'`{" ".join(command)}` failed: {done.stderr.strip() or done.returncode}')
     return done.stdout
 
@@ -125,6 +129,18 @@ class PullRequest:
     @property
     def url(self) -> str:
         return f'https://github.com/{CODE}/pull/{self.number}'
+
+
+@dataclass(frozen=True)
+class Landing:
+    """Where a merged pull request landed on the branch it merged into."""
+
+    #: The full SHA of the head it merged at.
+    head: str
+    #: The full SHA of the commit it landed on.
+    base: str
+    #: The full SHA of the last commit it put there, which the forge writes anew under an id of its own.
+    tip: str
 
 
 class Bucket(enum.StrEnum):
@@ -336,6 +352,26 @@ class Gh:
             merge_state=str(raw['mergeStateStatus']),
             changed_files=int(raw['changedFiles']),
         )
+
+    def discussed(self, since: datetime) -> list[tuple[int, str]]:
+        # The endpoint lists the comments of issues and pull requests alike, and only the page's URL tells them apart.
+        moment = since.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+        pages = cast(
+            list[list[dict[str, Any]]],
+            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/issues/comments?since={moment}&per_page=100']),
+        )
+        return [
+            (int(str(raw['issue_url']).rsplit('/', 1)[1]), str(raw['body']))
+            for page in pages
+            for raw in page
+            if '/pull/' in str(raw['html_url'])
+        ]
+
+    def landing(self, number: int) -> Landing | None:
+        raw = cast(dict[str, Any], self._json(['api', f'repos/{CODE}/pulls/{number}']))
+        if raw['merged_at'] is None:
+            return None
+        return Landing(head=str(raw['head']['sha']), base=str(raw['base']['sha']), tip=str(raw['merge_commit_sha']))
 
     def required_checks(self, number: int) -> list[Check]:
         return self._checks(number, '--required')
