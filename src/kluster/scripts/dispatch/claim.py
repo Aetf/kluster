@@ -64,7 +64,7 @@ from .gates.model import Model
 from .gates.run import Prepared, asked, messages, prepare
 from .gates.tree import Tree, checkout
 from .gates.verdict import reason
-from .paths import OwnedPath
+from .paths import OwnedPath, section_number, section_places
 from .products import Products
 from .record import Event, Record, RecordUnreadable, Waiver
 
@@ -100,6 +100,9 @@ class Precondition(enum.StrEnum):
     #: The title of an RFC slice's issue, or of the pull request a merge
     #: lands, does not lead with the slice (rfc.md §3.4).
     RFC_TITLE = 'rfc-title'
+    #: An owned path narrowed to a section the dispatcher's checkout does not
+    #: hold, or holds more than once (§1.1).
+    SECTION = 'section'
     #: An earlier phase is not formally closed, or a milestone's title can be
     #: placed neither among the phases nor beside them (§3.1, §4; `milestones`).
     MILESTONE = 'milestone'
@@ -257,6 +260,7 @@ def _overlaps(
     unknown: Collection[int],
     pulls: Collection[Pull],
     serialized: frozenset[str],
+    text_of: Callable[[str], str | None],
 ) -> tuple[list[Refusal], list[str]]:
     """The serialized files' refusals, and the overlaps with other claims and pull requests, which only note.
 
@@ -266,6 +270,13 @@ def _overlaps(
     refuses while any stands, since any of them may hold it. A bot's pull
     request holds no paths: it is a pin or a lock file moving, whose conflict
     the next rebase answers.
+
+    A file another pull request changes is noted where no live dispatch of an
+    issue its description names owns some of it. Where one does, the file is
+    read by what those dispatches own of it, which the comparison with the
+    claims has judged. A pull request that changes the file outside them is
+    the finding of `prcheck.owned`, and is not noted here. `text_of` reads the
+    documents whose sections are compared.
     """
     others = [c for c in claims if c.issue != issue]
     strangers = [p for p in pulls if not p.by_bot and issue not in ledger.references(p.body)]
@@ -276,10 +287,12 @@ def _overlaps(
             f'{path} can touch what #{other.issue} owns as {theirs}'
             for other in others
             for theirs in other.owned
-            if path.overlaps(theirs)
+            if path.overlaps(theirs, text_of)
         ]
         for pull in strangers:
-            touched = sorted(f for f in pull.files if path.owns(f))
+            named = ledger.references(pull.body)
+            bounds = [theirs for other in others if other.issue in named for theirs in other.owned]
+            touched = sorted(f for f in pull.files if path.owns(f) and not any(theirs.owns(f) for theirs in bounds))
             if touched:
                 notes.append(f'{path} owns {", ".join(touched)}, open in #{pull.number}')
     refusals: list[Refusal] = []
@@ -303,8 +316,52 @@ def _overlaps(
     return refusals, notes
 
 
-def check(forge: Forge, dispatch: Dispatch, number: int, serialized: frozenset[str]) -> Verdict:
-    """Every precondition the dispatch of issue `number` under `dispatch` fails."""
+def _checkout(path: str) -> str | None:
+    file = workstation.repo_root() / path
+    return file.read_text() if file.is_file() else None
+
+
+def _unplaced(file: str, section: str, text: str | None) -> str | None:
+    """Why `section` is not one section of `file`, whose text is `text`, and what to own instead; None where it is one."""
+    adding = 'a brief that adds a section owns the section it goes into, or the file whole'
+    if text is None:
+        return f"the dispatcher's checkout holds no such file; {adding}"
+    places = section_places(text, section)
+    if len(places) == 1:
+        return None
+    number = section_number(section)
+    if number is not None and number != section:
+        places = section_places(text, number)
+        if len(places) == 1:
+            return (
+                f"`{file}#{number}` is that section: a section is named by its number alone, or by its heading's "
+                'whole text'
+            )
+    if places:
+        return f"{len(places)} sections of it go by that name in the dispatcher's checkout; own the section that holds them"
+    return f"no section of it goes by that name in the dispatcher's checkout; {adding}"
+
+
+def _sections(owned: Sequence[OwnedPath], text_of: Callable[[str], str | None]) -> list[Refusal]:
+    """The refusal of each owned section that is not one section of its file as `text_of` reads it."""
+    whys = [
+        (path, _unplaced(path.path, path.section, text_of(path.path))) for path in owned if path.section is not None
+    ]
+    return [Refusal(Precondition.SECTION, f'{path}: {why}') for path, why in whys if why is not None]
+
+
+def check(
+    forge: Forge,
+    dispatch: Dispatch,
+    number: int,
+    serialized: frozenset[str],
+    text_of: Callable[[str], str | None] = _checkout,
+) -> Verdict:
+    """Every precondition the dispatch of issue `number` under `dispatch` fails.
+
+    `text_of` reads a path of the tree whose sections the owned paths name:
+    the dispatcher's checkout.
+    """
     front = dispatch.brief.front
     log.info('reading #%d and its records', number)
     issue = forge.issue(number)
@@ -338,13 +395,14 @@ def check(forge: Forge, dispatch: Dispatch, number: int, serialized: frozenset[s
         return Verdict(issue=issue, refusals=tuple(refusals), passed=(), own=own)
     if front.rfc is not None and not issue.title.startswith(f'{front.rfc}:'):
         refusals.append(Refusal(Precondition.RFC_TITLE, f'the title of #{number} does not lead with `{front.rfc}:`'))
+    refusals += _sections(front.owned, text_of)
     gated, passed = _gates(forge, issue, front.role, dispatch.operator_word)
     refusals += gated
     log.info('reading every live dispatch and open pull request')
     read = ledger.claims(forge)
     claims = [live for found in read.live.values() for live in found]
     unknown = [n for n, found in read.live.items() if not found] + list(read.unreadable)
-    serial, overlaps = _overlaps(front.owned, number, claims, unknown, forge.pulls(), serialized)
+    serial, overlaps = _overlaps(front.owned, number, claims, unknown, forge.pulls(), serialized, text_of)
     refusals += serial
     return Verdict(issue=issue, refusals=tuple(refusals), passed=tuple(passed), own=own, overlaps=tuple(overlaps))
 
@@ -380,11 +438,6 @@ class Asking:
     model: Callable[[], Model]
     #: The repository the gates' tools read; made only where a gate is shown the brief.
     tree: Callable[[], Tree] = _checkout_tree
-
-
-def _checkout(path: str) -> str | None:
-    file = workstation.repo_root() / path
-    return file.read_text() if file.is_file() else None
 
 
 @cache
@@ -460,6 +513,7 @@ def claim(
     serialized: frozenset[str],
     asking: Asking | None = None,
     built: Products | None = None,
+    text_of: Callable[[str], str | None] = _checkout,
 ) -> Verdict:
     """Claim issue `number` for the dispatch: the record, then `in-flight`. Raises `Refused`.
 
@@ -467,9 +521,10 @@ def claim(
     the root of `built`, where it is given, and the brief is asked about by
     the gates of `asking`, this checkout's where none is given
     (`ask_about_brief`). Where the issue closed since the check, it is
-    reopened (`_settle`). A review's claim posts the record alone.
+    reopened (`_settle`). A review's claim posts the record alone. `text_of`
+    is `check`'s.
     """
-    verdict = check(forge, dispatch, number, serialized)
+    verdict = check(forge, dispatch, number, serialized, text_of)
     if verdict.refusals:
         raise Refused(verdict.refusals)
     if built is not None:

@@ -20,6 +20,7 @@ from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import brief, claim, prcheck
 from kluster.scripts.dispatch.forge import Milestone, PullRequest
+from kluster.scripts.dispatch.paths import OwnedPath, section_lines
 from kluster.scripts.dispatch.prcheck import Check, Git
 
 #: Each git call's bound: a stop-loss, which nothing asserts on.
@@ -121,7 +122,7 @@ def _claimed(tmp_path: Path, owned: str) -> MemoryForge:
         f'branch: {BRANCH}\n---\n\nWrite the runbook.\n'
     )
     dispatch = claim.Dispatch(brief=brief.read(path.read_bytes()), session=SESSION)
-    _ = claim.claim(forge, dispatch, ISSUE, frozenset({'AGENTS.md'}))
+    _ = claim.claim(forge, dispatch, ISSUE, frozenset({'AGENTS.md'}), text_of=BASE.get)
     return forge
 
 
@@ -183,6 +184,106 @@ def test_a_new_file_the_description_names_and_edits_within_the_section_pass(tmp_
         Check.OWNED,
         'tests/test_runbook.py is a new file outside the owned paths, which the description names',
     ) in (report.notes)
+
+
+#: Runbooks that are bold labels, in a list and in paragraphs, as a line to a case below.
+LABELED = """\
+# Operations
+
+## 3. Runbooks
+
+-   **§3.4 Resize.** Not **§3.6**, which a sentence names.
+
+-   **§3.5 Rebuild.** The first step.
+
+    **§3.5.1 The second step.** In the item.
+
+    The last step.
+-   A note that is no runbook.
+
+**§3.6 Quorum.** A paragraph, whose second line opens with
+**§3.4**, a mention.
+
+and another.
+
+**§3.7 Restore.** One line.
+
+```
+# a comment, which is no heading
+```
+
+#### What it leaves
+
+**§3.8 Twice.** Once.
+
+**§3.8 Twice.** And again.
+
+## 4. Drills
+
+1.  The first drill,
+    in two lines.
+2.  The second.
+
+After the list.
+
+## 5. Records
+
+**§5 is read last.** A mention of the heading.
+"""
+
+
+@pytest.mark.parametrize(
+    ('section', 'found'),
+    [
+        ('§3', (3, 30)),
+        ('§3.4', (5, 6)),
+        ('§3.5', (7, 11)),
+        ('§3.5.1', (9, 11)),
+        ('§3.6', (14, 18)),
+        ('§3.7', (19, 24)),
+        ('§3.8', None),
+        ('§3.9', None),
+        ('§4.1', (33, 34)),
+        ('§4.2', (35, 36)),
+        ('§5', (39, 42)),
+        ('What it leaves', (25, 30)),
+        ('§3.5: the last step', None),
+    ],
+)
+def test_a_section_ends_where_what_opens_it_does(section: str, found: tuple[int, int] | None) -> None:
+    """A label's section ends at the label after it, the heading after it or the end of its list item, the first of them.
+
+    A name two sections go by, or none does, has a reason in place of lines.
+    """
+    read = section_lines(LABELED, section)
+    assert (None if isinstance(read, str) else read) == found
+
+
+@pytest.mark.parametrize(
+    ('before', 'after', 'outside'),
+    [
+        ('The last step.', 'The last step, once more.', []),
+        ('A note that is', 'A note which is', ['docs/runbooks.md:3–3 lies outside §3.5, lines 1–2 at the base']),
+    ],
+    ids=['inside', 'after-its-list-item'],
+)
+def test_a_change_is_held_to_the_lines_of_a_runbook_that_is_a_label(
+    repository: Path, before: str, after: str, outside: list[str]
+) -> None:
+    text = '-   **§3.5 Rebuild.** The first step.\n    The last step.\n-   A note that is no runbook.\n'
+    base = _commit(repository, {'docs/runbooks.md': text})
+    tip = _commit(repository, {'docs/runbooks.md': text.replace(before, after)})
+    git = Git(repository)
+
+    findings, _ = prcheck.owned(
+        git.statuses(base, tip),
+        [OwnedPath.parse('docs/runbooks.md#§3.5')],
+        '',
+        lambda path: git.hunks(base, tip, path),
+        lambda path: git.text(base, path),
+    )
+
+    assert findings == outside
 
 
 def test_an_undisclosed_new_file_is_found(tmp_path: Path, repository: Path) -> None:

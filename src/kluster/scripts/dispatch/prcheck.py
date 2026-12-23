@@ -6,7 +6,7 @@ about, so a run reports every one at once:
 -   **Owned paths** (`owned`): every path the change touches is one the
     dispatch owns, or a new file the description names (§1.1 items 2 and
     5). A file owned only in a section of it is held hunk by hunk to that
-    section's lines at the base.
+    section's lines at the base, as `paths.sections` places them.
 -   **Host names** (`hosts`): every host name and address the description
     names occurs in the tree at the head, in a file's text or in a path, or
     in a path at the base, which a change that deletes a file names
@@ -39,7 +39,7 @@ from pathlib import Path
 from . import ledger, prbody, record
 from .brief import FrontMatter, Role
 from .forge import Forge, ForgeError, Gh, Issue, PullForge, PullRequest
-from .paths import OwnedPath
+from .paths import OwnedPath, section_lines
 
 log = logging.getLogger(__name__)
 
@@ -291,43 +291,6 @@ class Git:
 
 
 # -- owned paths --------------------------------------------------------------
-
-#: A markdown heading: its level and its text.
-_HEADING = re.compile(r'^(?P<level>#{1,6})[ \t]+(?P<name>.*?)[ \t]*#*[ \t]*$')
-#: A fenced block's opening or closing line.
-_FENCE = re.compile(r'^[ \t]*(?:```|~~~)')
-#: A section named by its number, `§3.5`.
-_NUMBERED = re.compile(r'§(?P<number>\d+(?:\.\d+)*)')
-
-
-def section_lines(text: str, section: str) -> tuple[int, int] | str:
-    """The first and last line of `section` in the markdown `text`; why not, where it has no one section.
-
-    A section is named by its number, `§3.5`, which a heading's text opens
-    with, or by a heading's whole text. It runs from its heading to the line
-    before the next heading of the same or a higher level.
-    """
-    headings: list[tuple[int, int, str]] = []
-    fenced = False
-    lines = text.split('\n')
-    for index, line in enumerate(lines, start=1):
-        if _FENCE.match(line):
-            fenced = not fenced
-            continue
-        heading = None if fenced else _HEADING.fullmatch(line)
-        if heading is not None:
-            headings.append((index, len(heading['level']), heading['name']))
-    numbered = _NUMBERED.fullmatch(section)
-    if numbered is not None:
-        opening = re.compile(rf'{re.escape(numbered["number"])}\.?(?:\s|$)')
-        matches = [h for h in headings if opening.match(h[2])]
-    else:
-        matches = [h for h in headings if h[2] == section.strip()]
-    if len(matches) != 1:
-        return f'{"no" if not matches else "more than one"} heading of the base names {section}'
-    start, level, _ = matches[0]
-    end = next((line - 1 for line, other, _ in headings if line > start and other <= level), len(lines))
-    return start, end
 
 
 def owned(

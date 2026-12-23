@@ -23,7 +23,12 @@ of the list under §0, a form the documents and the code both use), and every
 parent of one of those (§7 wherever §7.1 exists). Where §N has such a child,
 `§N.M` is that child and nothing else, and the list under §N is cited in
 words, "item M of §N": the rule is docs/style/README.md under "Comments and
-docs", and this sweep is what holds it.
+docs", and this sweep is what holds it. The reading is
+`kluster.scripts.dispatch.paths.sections`, which gives each number its lines
+too, since an owned path may name a section by it (dispatch.md §1.1): the
+runbooks of operations.md, which are labels, are held here to be sections of
+their own lines, and two numbers of any document to share a line only where
+one is a part of the other, which is how a claim tells their owners apart.
 
 An accepted RFC's body is frozen: it keeps the words and the numbers the
 decision was made in, and a cross-reference a later renumbering overtakes is
@@ -46,10 +51,15 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import combinations, pairwise
 from pathlib import Path
 
+import pytest
 from fences import prose
 from section_numbers import sections
+
+from kluster.scripts.dispatch import paths
+from kluster.scripts.dispatch.paths import OwnedPath, section_lines
 
 ROOT = Path(__file__).parent.parent
 
@@ -261,6 +271,45 @@ def test_every_section_reference_in_the_prose_lands() -> None:
     result = sweep(ROOT)
     assert result.checked > 0, 'the sweep read no reference at all'
     assert result.dangling == [], [str(finding) for finding in result.dangling]
+
+
+@pytest.mark.parametrize('chapter', ['2', '3'])
+def test_every_runbook_of_operations_is_a_section_of_its_own_lines(chapter: str) -> None:
+    """Each opens at its own label and holds the whole of its list item, and nothing after it."""
+    text = (ROOT / 'docs' / 'operations.md').read_text()
+    lines = text.split('\n')
+    whole = section_lines(text, f'§{chapter}')
+    assert not isinstance(whole, str)
+    opening = [
+        (at, match.group(1))
+        for at in range(whole[0], whole[1] + 1)
+        if (match := re.match(rf'- +\*\*§({chapter}\.\d+) ', lines[at - 1]))
+    ]
+    assert opening
+    for (label, number), (following, _) in pairwise([*opening, (whole[1] + 1, '')]):
+        found = section_lines(text, f'§{number}')
+        assert not isinstance(found, str), number
+        first, last = found
+        assert first == label and last < following, number
+        assert all(not line or line.startswith(' ') for line in lines[first:last]), number
+        assert last == following - 1 or re.match(r'\S', lines[last]), number
+
+
+def test_two_numbers_a_claim_calls_disjoint_share_no_line_of_a_document() -> None:
+    """`OwnedPath.overlaps` tells two numbers apart by themselves, without reading the document."""
+    corpus = Corpus(ROOT)
+    for document in corpus.documents:
+        name = str(document.relative_to(corpus.root))
+        placed = [
+            (OwnedPath(name, f'§{number}'), place)
+            for number, places in paths.sections(document.read_text()).items()
+            for place in places
+        ]
+        assert [
+            f'{one} and {other}'
+            for (one, lines), (other, others) in combinations(placed, 2)
+            if lines[0] <= others[1] and others[0] <= lines[1] and not one.overlaps(other)
+        ] == []
 
 
 # --------------------------------------------------------------------------

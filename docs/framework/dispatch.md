@@ -59,9 +59,11 @@ them:
     describe what is, not what was done: no "verified on", no
     narrative of attempts. The same holds for commit messages. Where
     this meets item 2 — a change falsifies prose the brief did not
-    single out — the **file** is what decides: an agent repairs prose
-    its own change falsified in any file its brief already names, and
-    stops and reports only when the file itself is outside the brief.
+    single out — the **file** is what decides, and in a file owned in
+    sections the section: an agent repairs prose its own change
+    falsified in any file its brief already names, and stops and
+    reports only when the file itself, or the section of a file owned in
+    sections, is outside the brief.
     Either way the pull request says which call it made and on what
     prose.
 5.  **A file the gate demands that no owned path can hold.** Where
@@ -100,13 +102,39 @@ pr: null                # a review names the pull request it reads
 file, which owns everything under it too should it be a directory; a
 directory, written with its trailing `/`; a pattern, in which `*` and
 `?` match within one path segment and `**` across segments; or a file
-narrowed to one of its sections after a `#`. A builder's brief
+narrowed to one of its sections after a `#`, by the section's number or
+by its heading's whole text. A builder's brief
 carries `closes` and owns at least one path. A review's carries `pr`,
 and it may own nothing, as may a design written on its issue. Every
 brief names a `workspace` or a `branch`, which name its dispatch
 (§2.1). A field outside this block refuses the brief. So does a `done` that holds a
 space and a `#` unquoted, which YAML reads as the start of a comment
 and cuts the sentence at: such a `done` is quoted.
+
+**A section is the lines a `§` reference to it lands on**
+([style/README.md](../style/README.md), "Comments and docs"): those of
+a numbered heading, down to the next heading of its level or above; or
+those of a bold label that opens a list item or a paragraph, as the
+runbooks of operations.md §3 do, down to the next label that is no part
+of it, the next heading or the end of the list item, whichever comes
+first. A numbered list item cited as a section is its own lines, and a
+heading named by its text is its lines the same way.
+`dispatch gates` holds the change to those lines at the base (§2.1).
+
+**A brief that works in one section of a document owns that section**,
+and owns the file whole only where its change is to the whole of it.
+What it owns is what its claim's overlaps are read from. A section and a
+part of it, `§3` and `§3.5`, overlap. An open pull request is read by
+the sections its issue's live dispatches own, and by the file alone
+where none of them owns the file. One that changes the file outside
+those sections is the finding of `dispatch gates`, and no claim notes
+it. `dispatch claim` refuses a brief whose section is not exactly one
+section of its file in the dispatcher's checkout, and says what to name
+instead. A section the change is to add is not there yet, so its brief
+owns the section it goes into, `docs/operations.md#§3` for a new runbook
+of §3, or the file whole where it goes into none. Item 4's repair stops
+at the section: prose the change falsifies elsewhere in a file the brief
+owns in sections is outside the brief, and the agent stops and reports.
 
 **A pull request's description has a form**, which a hook checks
 before `gh pr create` runs (§2.2). Its ledger line is

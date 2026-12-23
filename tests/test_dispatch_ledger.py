@@ -64,6 +64,31 @@ def forge() -> MemoryForge:
     return forge
 
 
+#: The documents whose sections the cases' briefs own, as the dispatcher's checkout holds them.
+CHECKOUT = {
+    'AGENTS.md': '# Agent notes\n\n## The gate\n\nIt passes.\n\n## Writing the code\n\nTyped.\n',
+    'docs/operations.md': """\
+# Operations
+
+## 3. Runbooks
+
+-   **§3.5 Rebuild.** The first step.
+-   **§3.6 Quorum.** The first step.
+
+## 12. The volumes
+
+### 12.4 A claim that is filling up
+
+1.  Read it.
+
+Then:
+
+1.  Grow it.
+""",
+    'docs/rules.md': '# Rules\n\n## Prose\n\n### As built\n\nSay what is.\n\n## Code\n\nType it.\n',
+}
+
+
 def _brief(issue: int, *owned: str, role: str = 'builder', **fields: object) -> brief.Brief:
     """A brief file's bytes, read the way `dispatch` reads one; named by a workspace of its role's where none is given."""
     lines = [f'issue: {issue}', f'role: {role}', 'done: The work merges and the gate passes.']
@@ -91,14 +116,14 @@ def _refused(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> set[P
     """What refuses the claim; the forge's issues are left exactly as they were."""
     before = {n: (set(i.labels), list(i.comments)) for n, i in forge.issues_.items()}
     with pytest.raises(claim.Refused) as refused:
-        _ = claim.claim(forge, dispatch, number, serialized.read())
+        _ = claim.claim(forge, dispatch, number, serialized.read(), text_of=CHECKOUT.get)
     assert {n: (set(i.labels), list(i.comments)) for n, i in forge.issues_.items()} == before
     return {r.precondition for r in refused.value.refusals}
 
 
 def _claimed(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> record.Dispatch:
     """Claim, and the live dispatch of the brief the forge then holds."""
-    _ = claim.claim(forge, dispatch, number, serialized.read())
+    _ = claim.claim(forge, dispatch, number, serialized.read(), text_of=CHECKOUT.get)
     name = record.Name.of(dispatch.brief.front)
     (live,) = [found for found in ledger.claims(forge).live[number] if found.name == name]
     return live
@@ -337,6 +362,47 @@ def test_a_claim_records_a_path_an_open_pull_request_changes(forge: MemoryForge)
     assert len(overlaps) == 1 and '#924' in overlaps[0]
 
 
+@pytest.mark.parametrize(
+    ('owned', 'noted'),
+    [
+        ('docs/operations.md#§3.6', False),
+        ('docs/operations.md#§3.5', True),
+        ('docs/operations.md#§3', True),
+        ('docs/operations.md', True),
+    ],
+)
+def test_an_open_pull_request_is_compared_by_the_sections_its_dispatch_owns(
+    forge: MemoryForge, owned: str, noted: bool
+) -> None:
+    forge.add(17, PARALLEL, *LABELS)
+    forge.add(23, PARALLEL, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5'), 17)
+    forge.pulls_.append(
+        Pull(
+            number=924,
+            body='Closes Aetf/kluster-ops#17',
+            files=frozenset({'docs/operations.md', 'tests/test_new.py'}),
+            by_bot=False,
+        )
+    )
+    # `tests/test_new.py` is a file its dispatch does not own, so nothing but the file bounds the change to it.
+    overlaps = _claimed(forge, _dispatch(23, owned, 'tests/'), 23).live.overlaps
+    assert [overlap for overlap in overlaps if '#924' in overlap] == ['tests/ owns tests/test_new.py, open in #924']
+    assert any('#17' in overlap for overlap in overlaps) == noted
+
+
+def test_an_open_pull_request_is_bounded_by_the_dispatches_of_its_own_issue_alone(forge: MemoryForge) -> None:
+    """The pull request's issue has no dispatch, and the section another issue's dispatch owns says nothing of it."""
+    forge.add(17, PARALLEL, *LABELS)
+    forge.add(23, PARALLEL, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5'), 17)
+    forge.pulls_.append(
+        Pull(number=924, body='Closes Aetf/kluster-ops#24', files=frozenset({'docs/operations.md'}), by_bot=False)
+    )
+    overlaps = _claimed(forge, _dispatch(23, 'docs/operations.md#§3.6'), 23).live.overlaps
+    assert len(overlaps) == 1 and '#924' in overlaps[0]
+
+
 def test_a_bots_pull_request_holds_no_paths(forge: MemoryForge) -> None:
     forge.add(23, PARALLEL, *LABELS)
     forge.pulls_.append(Pull(number=778, body='Update a pin.', files=frozenset({'pyproject.toml'}), by_bot=True))
@@ -359,6 +425,11 @@ def test_a_claim_ends_with_abandon_and_frees_its_paths(forge: MemoryForge) -> No
         ('tests/test_a.py', 'tests/test_b.py', False),
         ('docs/operations.md#§3.5', 'docs/operations.md#§3.6', False),
         ('docs/operations.md#§3.5', 'docs/operations.md', True),
+        ('docs/operations.md#§3', 'docs/operations.md#§3.5', True),
+        ('docs/operations.md#§3', 'docs/operations.md#§3.5.1', True),
+        ('docs/operations.md#§3.5', 'docs/operations.md#§3.50', False),
+        ('docs/operations.md#§3.5', 'docs/operations.md#§3.5: the last step', True),
+        ('AGENTS.md#The gate', 'AGENTS.md#Environment', True),
         ('src/kluster/components/apps/', 'src/kluster/components/apps/blog/__init__.py', True),
         ('src/kluster/components/apps/blog/', 'src/kluster/components/apps/hath/', False),
         ('tests/test_dispatch_*.py', 'tests/test_dispatch_ledger.py', True),
@@ -378,6 +449,53 @@ def test_a_claim_ends_with_abandon_and_frees_its_paths(forge: MemoryForge) -> No
 def test_two_owned_paths_overlap_exactly_when_they_can_touch_one_file(one: str, other: str, overlap: bool) -> None:
     a, b = OwnedPath.parse(one), OwnedPath.parse(other)
     assert (a.overlaps(b), b.overlaps(a)) == (overlap, overlap)
+
+
+@pytest.mark.parametrize(
+    ('one', 'other', 'overlap'),
+    [
+        ('Prose', 'As built', True),
+        ('Prose', 'Code', False),
+        ('Code', 'As built', False),
+        ('Code', 'A section since renamed', True),
+    ],
+)
+def test_sections_named_by_a_heading_overlap_where_they_share_a_line(one: str, other: str, overlap: bool) -> None:
+    a, b = OwnedPath.parse(f'docs/rules.md#{one}'), OwnedPath.parse(f'docs/rules.md#{other}')
+    assert (a.overlaps(b, CHECKOUT.get), b.overlaps(a, CHECKOUT.get)) == (overlap, overlap)
+
+
+# -- the sections a brief owns -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ('owned', 'says'),
+    [
+        ('docs/operations.md#§3.99', 'the file whole'),
+        ('docs/a-document-to-come.md#§1', 'the file whole'),
+        ('docs/operations.md#§12.4: the answer to a claim that fills', '`docs/operations.md#§12.4`'),
+        ('docs/operations.md#§12.4 A claim that is filling up', '`docs/operations.md#§12.4`'),
+        ('docs/operations.md#§12.4.1', 'the section that holds them'),
+        ('docs/operations.md#§12.4.1: read it', 'the section that holds them'),
+    ],
+)
+def test_a_claim_refuses_a_section_its_file_does_not_hold_once_and_says_what_to_own(
+    forge: MemoryForge, owned: str, says: str
+) -> None:
+    forge.add(17, PARALLEL, *LABELS)
+    dispatch = _dispatch(17, 'docs/operations.md#§3.5', owned)
+    verdict = claim.check(forge, dispatch, 17, serialized.read(), CHECKOUT.get)
+    assert [r.precondition for r in verdict.refusals] == [Precondition.SECTION]
+    assert verdict.refusals[0].detail.startswith(f'{owned}: ') and says in verdict.refusals[0].detail
+
+
+def test_a_record_naming_a_section_no_claim_would_take_still_reads(forge: MemoryForge) -> None:
+    """Its section meets every other of the file whose place its words do not settle."""
+    owned = ['docs/operations.md#§12.4: the answer to a claim that fills']
+    _plant(forge, 30, _block({'event': 'claim', 'session': SESSION, 'front': {**RECORDED, 'owned': owned}}))
+    forge.add(23, PARALLEL, *LABELS)
+    overlaps = _claimed(forge, _dispatch(23, 'docs/operations.md#§12.4'), 23).live.overlaps
+    assert len(overlaps) == 1 and '#30' in overlaps[0]
 
 
 # -- the serialized files ------------------------------------------------------
