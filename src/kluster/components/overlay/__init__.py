@@ -2,8 +2,9 @@
 
 The design is physical/gateway.md §2: the component's boundary in its
 opening, the roster and the assignment pools in §2.1, the routes in §2.2,
-the flow rules in §2.3, the adoption in §2.5, the CI identities in §2.6 and
-the managed DNS in §2.7.
+the flow rules in §2.3, the adoption in §2.5, the CI identities in §2.6,
+the managed DNS in §2.7, and the MTU, which `Overlay` does not declare, in
+§2.8.
 
 What `Overlay` guarantees:
 
@@ -143,7 +144,10 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
         # Central holds after the first run, and nothing is ignored. Protected,
         # because a replaced network is a new id every member has to re-join;
         # `protect` refuses the replace and the delete, and outlives the
-        # `import_` declaration (physical/gateway.md §2.5).
+        # `import_` declaration (physical/gateway.md §2.5). The MTU is the one
+        # setting this repository decides that is not below: the pinned
+        # provider has no argument for it, and Central holds it by hand
+        # (`conventions.overlay.MTU`, physical/gateway.md §2.8).
         self.network = zerotier.Network(
             f'{name}-network',
             name=conventions.CLUSTER_NAME,

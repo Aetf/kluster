@@ -1,4 +1,4 @@
-"""The overlay: its subnet, its roles, the routes it carries, its roster, its managed DNS.
+"""The overlay: its subnet, its roles, its MTU, the routes it carries, its roster, its managed DNS.
 
 The ZeroTier network every unattended run reaches the home site over, and a
 person's way into the home audience from away (physical/gateway.md §2).
@@ -35,6 +35,13 @@ from kluster.conventions.gateway import RESOLVERS
 NETWORK_ID = '83048a0632b6ba9b'
 
 SUBNET = IPv4Network('10.144.0.0/16')
+
+#: The MTU the network hands every member's overlay interface, chosen so that
+#: a full frame crosses a cellular path in one UDP packet (physical/gateway.md
+#: §2.8). Central holds it by hand: the pinned provider has no argument for it,
+#: so `Overlay` does not declare it. A change here therefore reaches no member
+#: until §2.8's request sets it at Central.
+MTU = 1280
 
 #: Static managed overlay addresses. The UDM is the next hop of the default
 #: route, the tunnel a device opens into the home (`MANAGED_ROUTES`); each CI identity is confined by the flow rules

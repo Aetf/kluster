@@ -1628,7 +1628,7 @@ host and stops with it.
 Architecture.md §5.3 decides *where* the overlay terminates (the UDM)
 and *what governs it* (ZeroTier Central config in the `physical` stack
 via the bridged `zerotier/zerotier` provider). This section is the network-level
-design: roster, addressing, routes, flow rules, managed DNS, and
+design: roster, addressing, routes, flow rules, managed DNS, MTU, and
 cutover.
 
 **The overlay is a component of its own, `Overlay`, beside the
@@ -3295,6 +3295,113 @@ the symptom of the provider dropping DNS settings on *creation*
 (`zerotier/terraform-provider-zerotier#43`), a path an adopted network
 does not take; seeing it would mean the network was created rather than
 adopted.
+
+### 2.8 The MTU: declared here, held at Central by hand
+
+The overlay's MTU is **1280**, `conventions.overlay.MTU`, where
+ZeroTier's default is 2800.
+
+**A cellular path forces it.** ZeroTier splits a frame that does not fit
+one of its UDP packets, and by default it fills each to a payload of
+1432 bytes, 1460 with the IP and UDP headers. The path measured, from
+the homelab host to a phone on a cellular network, drops a packet above
+about 1440 bytes and returns no "fragmentation needed". So neither TCP
+nor ZeroTier learns a smaller size: a connection opens and then stalls
+on its first full segment. At 1280 a frame and ZeroTier's overhead fit
+one packet that the path carries. The value goes no lower: 1280 is the
+floor every member's daemon raises a smaller one to, and the least IPv6
+allows a link.
+
+**It is the network's MTU because that is the one setting that covers
+both ends.** The controller hands it to every member, so it bounds what
+each of them sends. The daemon's own setting, a path's `mtu` in
+`local.conf`, bounds only what that one member sends, and a phone has no
+`local.conf`.
+
+**The program does not set it.** `zerotier.Network` has no argument for
+the MTU at the pinned release, so the value is set at Central by hand and
+the constant is its declaration: nothing in this repository reads the
+constant, and nothing compares it with what Central holds. A network
+created anew starts at 2800 and takes the request below before its
+members can rely on it.
+
+**How it is read.** This request reads what Central holds, from the root
+of the checkout that holds `.credentials/`:
+
+```sh
+{ printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
+    curl -sS -H @- https://api.zerotier.com/api/v1/network/83048a0632b6ba9b |
+    mise x -- jq .config.mtu                       # 1280
+```
+
+`netconf=` on the `zt-reading:` line that ends every CI join
+([ci.md](../framework/ci.md) §2) is what Central handed that member.
+
+**How it is set**, from the same place:
+
+```sh
+{ printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
+    curl -sS -X POST -H @- -H 'Content-Type: application/json' \
+        -d '{"config":{"mtu":1280}}' \
+        https://api.zerotier.com/api/v1/network/83048a0632b6ba9b |
+    mise x -- jq .config.mtu                       # 1280
+```
+
+A change of the value is this request and the constant, in one sitting.
+
+**What an apply does to it.** A refresh, a preview and an `up` that
+leaves the network unchanged do not touch it, because the provider
+neither reads nor plans the field. An update of the network does send
+it: the provider builds the whole configuration anew from its own
+arguments, and the client library writes the missing MTU as
+`"mtu": null`. Any change to the network's declared inputs is such an
+update, a roster change that places or frees an address included, since
+the pools derive from the roster (§2.1). Central kept 1280 when that null
+was sent to it by hand, on 2026-11-17. ZeroTier's published controller
+stores its default, 2800, for an MTU that is no number, so what keeps the
+value is Central's own handling of the null.
+
+**That the provider's update keeps it is unproven.** Either of these
+readings proves it, 1280 being the pass:
+
+-   **On the scratch network of §2.4.1**, with production untouched: set
+    the MTU to 1280 by the request that sets it, sent to the scratch
+    network's id. Change one declared field in the probe's program, such
+    as the domain of its DNS block, and run `probe up`, whose summary
+    shows the network updated. Then send the request that reads it to the
+    same id.
+-   **On production**, after the first `physical` apply that updates
+    `kluster-network`: the request that reads it, or `netconf=` on the
+    next CI join.
+
+A reading of 2800 means that every update of the network resets the MTU.
+The request that sets it then follows each of them, and holding the value
+by hand no longer suffices.
+
+**The bump that adds the argument is the other way to lose it.** The
+argument proposed upstream (`zerotier/terraform-provider-zerotier#73`)
+defaults to 2800 and is sent on every update, so under it a network that
+declares no MTU plans 2800. A bump of the provider merges with nobody
+reading it (ci.md §3), so the suite stops it: `tests/test_overlay.py`
+fails once `NetworkArgs` takes `mtu`.
+
+**What is held by hand, and until when.** The layer is:
+
+-   that case;
+-   the request that sets the MTU, and what this section says of holding
+    it by hand;
+-   the sentence on the MTU in the comment at the network in
+    `components/overlay/__init__.py`, and the clause of that module's
+    docstring saying `Overlay` does not declare the MTU;
+-   what the comment at `conventions.overlay.MTU` says of Central holding
+    it by hand and of a change reaching no member until the request;
+-   the MTU's clauses in row R7 of
+    [sources-of-truth.md](../sources-of-truth.md).
+
+It goes once the pinned `zerotier/zerotier` release takes `mtu` on
+`Network`, which is what turns the case red. The change that makes the
+bump declares `conventions.overlay.MTU` on the network and deletes the
+layer; the constant stays.
 
 ## 3. Failure & recovery (playbook census)
 

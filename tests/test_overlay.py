@@ -14,6 +14,7 @@ its own, because a member exists for one reason: an entry exists.
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any, final
 
 import pulumi
+import pulumi_zerotier as zerotier
 import pytest
 import pytest_asyncio
 from mock_monitor import Declaration, Recorder, declaring, run_with
@@ -267,8 +269,8 @@ def test_the_network_is_adopted_by_the_id_it_was_handed_protected_and_wholly_dec
     upserted onto the wrong one. Without `protect` a replace -- a delete and a
     create under a new id -- or a `destroy` of the stack takes the overlay
     down with every member on it. And nothing is ignored, because an adopted
-    resource graduates to declared (style/pulumi.md) and no field of this
-    network belongs to another owner: an `ignore_changes` here would leave a
+    resource graduates to declared (style/pulumi.md) and no field the provider
+    takes belongs to another owner: an `ignore_changes` here would leave a
     field Central holds that no declaration states.
     """
     request = stack.options_of(f'{NAME}-network', NETWORK)
@@ -276,6 +278,28 @@ def test_the_network_is_adopted_by_the_id_it_was_handed_protected_and_wholly_dec
     assert request.importId == NETWORK_ID
     assert request.protect is True
     assert list(request.ignoreChanges) == []
+
+
+def test_the_pinned_provider_has_no_argument_for_the_mtu() -> None:
+    """The tripwire of the MTU Central holds by hand (physical/gateway.md §2.8).
+
+    The argument upstream proposes defaults to 2800 and is sent on every
+    update (§2.8), so a bump to a release that ships it so overwrites the
+    value at Central. This turns red on the bump, before anything is applied.
+    `routes`, which `Overlay` declares, is the control: a signature that names
+    no argument would hide `mtu` from this case.
+    """
+    parameters = inspect.signature(zerotier.NetworkArgs.__init__).parameters
+
+    assert 'routes' in parameters, (
+        '`NetworkArgs` no longer names its arguments in its signature, so this case cannot see `mtu` arrive: '
+        'read the arguments the SDK takes some other way'
+    )
+    assert 'mtu' not in parameters, (
+        'the pinned zerotier provider now takes `mtu` on `Network`, and a network that does not declare it takes '
+        'whatever the provider then sends: declare `conventions.overlay.MTU` on the network in `Overlay`, in the same '
+        'change as the bump, and delete what docs/physical/gateway.md §2.8 lists as held by hand, this case included'
+    )
 
 
 def test_the_network_carries_the_census_routes_and_stamps_no_via_of_its_own(stack: Central) -> None:
