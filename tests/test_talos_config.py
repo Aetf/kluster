@@ -247,8 +247,8 @@ def test_a_control_plane_puts_its_sans_into_apids_certificate_as_into_the_apiser
 
 
 def test_a_worker_puts_no_sans_into_either_certificate() -> None:
-    # Nothing dials a worker's apid directly: a call reaches it through a
-    # control plane, which verifies it by the address the worker holds.
+    # A call reaches a worker's apid through a control plane or dials it
+    # directly, and either verifies it by the address the worker holds.
     assert 'certSANs' not in merged('machine', **SHAPES['homelab-worker'])
     assert 'apiServer' not in merged('cluster', **SHAPES['homelab-worker'])
 

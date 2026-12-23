@@ -998,10 +998,12 @@ machine_secrets
     every control plane renders it under `machine.certSANs` beside
     `cluster.apiServer.certSANs`, in the configuration it boots with
     and in every one applied to it, so a replacement boots reachable.
-    A worker renders neither, since nothing dials it directly. Each
-    call depends on the forward it is dialed through, the listener and
-    the backends, because the address exists before they do, and no
-    input carries that order.
+    A worker renders neither: what dials it directly, the drill's reset
+    of an old worker (operations.md §3.5) and a reading from the home LAN
+    (operations.md §3), names its cluster-VLAN address, which its
+    certificate carries. Each call of the stack depends on the forward it
+    is dialed through, the listener and the backends, because the address
+    exists before they do, and no input carries that order.
 -   **The health gate is ordered behind every machine it reads.** The
     check is an invoke, and it is made only once every input of it is
     known and every resource it depends on exists. A cloud node's

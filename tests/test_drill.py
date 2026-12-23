@@ -1851,6 +1851,7 @@ def test_a_plan_stepping_outside_the_scope_is_not_applied(drill: Drill) -> None:
     assert drill.run('5') == cli.STOPPED
 
     assert drill.stand.ran('pulumi', 'up') == []
+    assert drill.stand.ran('talosctl', 'reset') == []
     assert drill.record().fact(steps.SCOPE_CHECKS) == [[beyond]]
 
 
@@ -1931,6 +1932,95 @@ def test_step_5_run_again_after_an_up_that_failed_replaces_only_what_is_left(
     assert len(ups) == 2
     replaced = [word.removeprefix('--replace=') for word in ups[1].argv if word.startswith('--replace=')]
     assert set(replaced) == left
+
+
+def test_the_old_worker_leaves_the_discovery_service_ahead_of_the_up_that_replaces_it(drill: Drill) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    drill.state.resources = [each | {'protect': False} for each in drill.state.resources]
+    drill.stand.answer('talosctl', 'reset', reply=done())
+
+    _ = drill.run('5')
+
+    reset, up = drill.stand.ran('talosctl', 'reset'), drill.stand.ran('pulumi', 'up')
+    assert (len(reset), len(up)) == (1, 1)
+    assert drill.stand.calls.index(reset[0]) < drill.stand.calls.index(up[0])
+
+
+def test_a_worker_made_since_the_loss_is_not_reset(drill: Drill) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    drill.state.resources = [each | {'protect': False} for each in drill.state.resources]
+    drill.state.remake(IMAGE_URN, SYSTEM_DISK_URN)
+
+    _ = drill.run('5')
+
+    assert drill.stand.ran('talosctl', 'reset') == []
+    assert len(drill.stand.ran('pulumi', 'up')) == 1
+
+
+#: What the wait of step 5 says where no read of the peers gave a count.
+PEERS_UNREAD = 'whether that entry held the worker is not known'
+#: ... and where each count found no second one.
+NO_SECOND_PEER = 'no second peer labeled'
+
+
+@pytest.mark.parametrize(
+    ('peers_gone', 'peers_read', 'answers', 'waited', 'says'),
+    [
+        # The old entry expires, and the new worker answers.
+        (20, True, 21, 21, set[str]()),
+        # The old entry expired, and the worker is broken; the first count is a minute in.
+        (0, True, None, 1 + steps.ANSWERS_WITHIN // dt.timedelta(minutes=1), {NO_SECOND_PEER}),
+        # The old peer outlasts any entry the old worker can have had.
+        (None, True, None, steps.ENTRY_LIFETIME // dt.timedelta(minutes=1), set[str]()),
+        # No control plane says which it is.
+        (0, False, None, steps.ENTRY_LIFETIME // dt.timedelta(minutes=1), {PEERS_UNREAD}),
+    ],
+    ids=['late', 'broken', 'past the bound', 'peers unread'],
+)
+def test_a_worker_the_up_did_not_reach_is_waited_for_while_its_old_peer_stands(
+    drill: Drill, peers_gone: int | None, peers_read: bool, answers: int | None, waited: int, says: set[str]
+) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    drill.state.resources = [
+        each | {'protect': False, 'outputs': each['outputs'] | {'privateIp': NODES['cp1']}}
+        for each in drill.state.resources
+    ]
+
+    def unreached(argv: tuple[str, ...]) -> Completed:
+        _ = drill.state.upped(argv)
+        drill.state.install(drill.stand)
+        return done(f'dial tcp {conventions.HOMELAB_NODE_IPV4}:50000: i/o timeout', exit=1)
+
+    def minutes() -> int:
+        return (drill.now - NOW) // dt.timedelta(minutes=1)
+
+    def version(_: tuple[str, ...]) -> Completed:
+        if answers is not None and minutes() >= answers:
+            return done()
+        return done(exit=1, err='i/o timeout')
+
+    def peers(_: tuple[str, ...]) -> Completed:
+        drill.now += dt.timedelta(minutes=1)
+        if not peers_read:
+            return done(exit=1, err='i/o timeout')
+        held = 2 if peers_gone is None or minutes() < peers_gone else 1
+        labels = ['cp2', 'cp3', *([conventions.HOMELAB_NODE] * held)]
+        return done('\n'.join(json.dumps({'spec': {'label': label}}) for label in labels))
+
+    drill.stand.answer('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL, reply=unreached)
+    drill.stand.answer('talosctl', 'version', reply=version)
+    drill.stand.answer('talosctl', '-n', NODES['cp1'], 'get', 'kubespanpeerstatuses', reply=peers)
+    _ephemeral_reads(drill, conventions.HOMELAB_DISK_GIB - 4)
+
+    _ = drill.run('5')
+
+    assert minutes() == waited
+    assert {
+        sentence for sentence in (PEERS_UNREAD, NO_SECOND_PEER) if any(sentence in said for said in drill.said)
+    } == says
+    ups = drill.stand.ran('pulumi', 'up')
+    assert len(ups) == (1 if answers is None else 2)
+    assert drill.record().verdict('5') is (Verdict.FAIL if answers is None else Verdict.PASS)
 
 
 @pytest.mark.parametrize('step', steps.UP_TO_THE_REBUILD)

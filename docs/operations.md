@@ -1889,8 +1889,9 @@ replacement: §3.6, and §3.7 where no member is left.
     the `Bootstrap` and the `Kubeconfig`, so that a fresh etcd is
     bootstrapped under the kept PKI. With etcd go every object of
     `k8s-base` and `apps`, the KubeSpan keys and node identities, which
-    no object outside the cluster names, and the sealing keys in the
-    cluster, which step 8 writes again from the escrow.
+    nothing outside the cluster names but the discovery service, for as
+    long as an entry lives (step 5), and the sealing keys in the cluster,
+    which step 8 writes again from the escrow.
 
     **Nothing is sealed again.** Every ciphertext in the stack files that
     `credentials` sealed is sealed to a generation of the escrowed
@@ -2365,6 +2366,48 @@ replacement: §3.6, and §3.7 where no member is left.
     nothing. Refused, it changed nothing, and the run passes on a later
     plan inside the scope. The `up` ends on the Talos health gate, every
     node named.
+
+    **The old worker leaves the cluster's discovery ahead of that
+    `up`.** The discovery service is outside the cluster and knows it by
+    its identity, which the rebuild keeps, so the new control planes
+    read there what the old worker last wrote. Left in place, that entry
+    can hold the worker's address against the new worker until it
+    expires (§3.2). So once the plan has passed, and only while the old
+    system disk is still to be replaced, the drill dials the old worker
+    directly and resets it: `talosctl reset --graceful=false --wipe-mode
+    system-disk`, which asks the node to delete its own entry
+    ([`discovery_service.go` L272–277](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/controllers/cluster/discovery_service.go#L272-L277)),
+    wipes the disk the `up` replaces, and shuts the machine down. The
+    dial reaches the worker only from a host with a route to the cluster
+    VLAN, as the homelab host and the home LAN have and the overlay does
+    not (physical/gateway.md §2.2). From anywhere else, and where the
+    worker is dead, it is not reset, which is named and holds nothing
+    up, and the wait below is all there is. A reset that succeeded says
+    that the node was asked, not that the entry is gone, since nothing
+    in it waits for the delete.
+
+    **An `up` that did not reach the new worker is waited for**, where
+    it failed on `dial tcp 192.168.70.10:50000`. The drill asks the
+    worker for its version until it answers, and then goes on with a
+    second `up`, which replaces only what the first did not. The wait
+    ends 30 minutes from the failure at the latest: an entry lives that
+    long after its last renewal (§3.2), and the old machine is gone by
+    then. While the worker is silent, the drill counts the KubeSpan
+    peers labeled `worker` that a control plane holds:
+
+    -   **Two** are a worker that may be late, and the wait goes on.
+    -   **No second one for five minutes** is a worker that is broken,
+        and the step stops: §3's steps 4 and 5 read why. Five minutes
+        hold two tries of the worker's `apid` at the certificate it
+        starts on, which it asks a control plane for, a minute at a time
+        ([`remote.go`](https://github.com/siderolabs/talos/blob/v1.13.9/pkg/grpc/gen/remote.go)),
+        with a minute and a half between them at most.
+    -   **Not read** is neither, and the wait goes on. Where no read
+        gave a count by its end, the step says that whether the old
+        entry held the worker is not known.
+
+    Any other failure of the `up` stops the step at once.
+
     The new disk is created at the capacity `HOMELAB_DISK_GIB` declares
     (physical/homelab-host.md §1), so the worker needs no reboot to grow
     into it, and the drill holds its `EPHEMERAL` to 4 GiB less, within a
@@ -2742,7 +2785,7 @@ replacement: §3.6, and §3.7 where no member is left.
     termination that stopped half way leaves the instances it did not
     reach, and step 3 again ends them. After step 3 and until step 5
     passes, no control plane exists, the old worker idles until step 5
-    deletes it, and the balancer answers nothing; the reserved IP is
+    resets it, and the balancer answers nothing; the reserved IP is
     unassigned and the volume detached; the gateway, the overlay and the
     zones run as before, since nothing in them reads the cluster.
     Recovery is forward, with `drill rebuild`, which goes on inside the
@@ -2753,15 +2796,13 @@ replacement: §3.6, and §3.7 where no member is left.
     is bootstrapped; the launched nodes reboot on Talos's 70-minute
     timer. `drill rebuild` is run again, at intervals, until the
     instance launches, and the same way after a health gate that timed
-    out. Where the `up` failed applying the worker's configuration, its
-    `apid` out of reach behind the old worker's peer, `drill rebuild` is
-    run again once the worker answers (§3.2). Step 5 then replaces only
-    what the failed run did not: a disk made since step 3 is protected
-    again, as the program declares it, and stays. The image goes with
-    the system disk, whose new one is made from the file the image
-    fetches (§3.2). With nothing left to replace, the step is a plain
-    preview, the scope check and a plain `up`. §3.2 covers a worker left
-    half-built.
+    out. Where step 5 stopped on a worker that did not answer, it is run
+    again once the worker does. Step 5 then replaces only what the
+    failed run did not: a disk made since step 3 is protected again, as
+    the program declares it, and stays. The image goes with the system
+    disk, whose new one is made from the file the image fetches (§3.2).
+    With nothing left to replace, the step is a plain preview, the scope
+    check and a plain `up`. §3.2 covers a worker left half-built.
 
     From step 8 on, `deploy.yml` is enabled. A dispatched chain that
     fails leaves what its jobs applied, which the stacks' states record.
@@ -2789,7 +2830,10 @@ replacement: §3.6, and §3.7 where no member is left.
         the program, and with every instance still in state its own
         preview reads the health gate and stops there; step 4's refresh,
         run ahead of it, leaves the addresses unknown and the gate
-        unread.
+        unread;
+    -   whether step 5's reset of the old worker exits 0 inside its four
+        minutes with no control plane up, and whether a control plane
+        then lists one peer labeled `worker`.
 
 -   **§3.6 Quorum lost, one member left.** Trigger: two of the three
     control planes are lost, so etcd has no quorum and the API server

@@ -1401,7 +1401,109 @@ def _to_replace(ctx: Context) -> list[str] | None:
     return named
 
 
+#: How long the discovery service keeps a node's entry after its last renewal (operations.md §3.5, step 5).
+ENTRY_LIFETIME = dt.timedelta(minutes=30)
+#: How long a worker that no second peer stands beside may take to answer (operations.md §3.5, step 5).
+ANSWERS_WITHIN = dt.timedelta(minutes=5)
+#: The pause between two reads of a worker waited for, in seconds.
+WORKER_PAUSE = 30.0
+#: The minutes `talosctl` follows the old worker's reset for, inside the bound of a captured command.
+RESET_MINUTES = 4
+
+
+def _old_worker_leaves(ctx: Context) -> None:
+    """Reset the old worker, dialed itself, which asks it to delete its discovery entry (operations.md §3.5, step 5).
+
+    One that does not answer holds nothing up: `_worker_comes` waits its entry out.
+    """
+    worker = str(conventions.HOMELAB_NODE_IPV4)
+    ctx.note(
+        f'resetting the old worker at {worker}, and waiting until it stops its services: '
+        f'{RESET_MINUTES} minutes at most'
+    )
+    left = ctx.talosctl(
+        *('-e', worker, '-n', worker, 'reset', '--graceful=false', '--wipe-mode', 'system-disk'),
+        *('--timeout', f'{RESET_MINUTES}m'),
+    )
+    ctx.note(
+        'the old worker was reset, and so asked to delete its entry in the discovery service'
+        if left.ok
+        else f'the old worker did not say that it was reset, so its entry may stand until it expires: {left.said}'
+    )
+
+
+def _control_plane(ctx: Context) -> str | None:
+    """The address of a control plane; None, said, where the state holds none.
+
+    It is read off the instances: the stack's outputs are unknown after an
+    `up` that failed.
+    """
+    for resource in scope.resources(ctx.export().out) or []:
+        address = cast('dict[str, Any]', resource.get('outputs') or {}).get('privateIp')
+        if resource.get('type') == INSTANCE and address:
+            return str(address)
+    ctx.note("no control plane to ask for its peers is read off `physical`'s state")
+    return None
+
+
+def _worker_peers(ctx: Context, control_plane: str) -> int | None:
+    """How many KubeSpan peers labeled as the worker `control_plane` holds; None, said, where they are not read."""
+    read = ctx.talosctl('-n', control_plane, 'get', 'kubespanpeerstatuses', '-o', 'json')
+    if (documents := _documents(ctx, read, "a control plane's peers")) is None:
+        return None
+    return [readings.specification(each).get('label') for each in documents].count(conventions.HOMELAB_NODE)
+
+
+def _worker_comes(ctx: Context, up: Completed) -> bool:
+    """Whether `up` failed on a worker that was out of reach, and it answers within the wait of operations.md §3.5, step 5.
+
+    Only peers that were read call the worker broken: a read that failed says
+    nothing of a second one, and the wait goes on to its bound.
+    """
+    worker, label = str(conventions.HOMELAB_NODE_IPV4), conventions.HOMELAB_NODE
+    if f'dial tcp {worker}:{conventions.MANAGEMENT_PORTS.talos}' not in up.out:
+        return False
+    begun = ctx.clock()
+    ctx.note(
+        f'the `up` did not reach the worker: waiting for {worker} to answer, until {begun + ENTRY_LIFETIME:%H:%M:%SZ} '
+        "at most, while a control plane may hold the old worker's peer beside the new one's"
+    )
+    control_plane: str | None = None
+    # Whether any read gave a count, and since when each count has found no second peer.
+    counted, alone = False, None
+    while not ctx.talosctl('-n', worker, 'version', '--short').ok:
+        control_plane = control_plane or _control_plane(ctx)
+        peers = _worker_peers(ctx, control_plane) if control_plane is not None else None
+        at = ctx.clock()
+        if peers is not None:
+            counted = True
+            alone = None if peers > 1 else alone or at
+        if at - begun >= ENTRY_LIFETIME:
+            ctx.note(f'no answer in {ENTRY_LIFETIME}, in which any entry of the old worker has expired')
+            if not counted:
+                ctx.note(f'the peers labeled {label} were not read, so whether that entry held the worker is not known')
+            return False
+        if peers is not None and alone is not None and at - alone >= ANSWERS_WITHIN:
+            ctx.note(
+                f"no answer, and for {ANSWERS_WITHIN} no second peer labeled {label}: the old worker's entry is not "
+                "what holds it, and operations.md §3's steps 4 and 5 read what does"
+            )
+            return False
+        ctx.note(f'no answer yet; peers labeled {label}: {"not read" if peers is None else peers}')
+        ctx.pause(WORKER_PAUSE)
+    ctx.note('the worker answers, and `up` goes on')
+    return True
+
+
 def _rebuild(ctx: Context) -> Verdict:
+    up = _up_replacing(ctx)
+    if isinstance(up, Completed) and not up.ok and _worker_comes(ctx, up):
+        up = _up_replacing(ctx)
+    return up if isinstance(up, Verdict) else _verdict(up.ok)
+
+
+def _up_replacing(ctx: Context) -> Completed | Verdict:
+    """The `up` over what is left to replace; the verdict instead where nothing was applied."""
     selected = _to_replace(ctx)
     if selected is None:
         return FAIL
@@ -1419,7 +1521,9 @@ def _rebuild(ctx: Context) -> Verdict:
     if beyond:
         ctx.note('the plan steps outside the scope: nothing is applied until it has been read')
         return FAIL
-    return _verdict(ctx.pulumi(PHYSICAL, 'up', '--diff', *replace, '--yes', mode=Mode.SHOWN).ok)
+    if any(urn.endswith(f'::{scope.WORKER_DISK}') for urn in selected):
+        _old_worker_leaves(ctx)
+    return ctx.pulumi(PHYSICAL, 'up', '--diff', *replace, '--yes', mode=Mode.SHOWN)
 
 
 #: What a system disk holds beside EPHEMERAL, in GiB: the image's boot
