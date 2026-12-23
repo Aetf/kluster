@@ -342,10 +342,12 @@ clearing such a workspace is `jj workspace forget <name>` and then
 **A builder never fetches; the dispatcher fetches and rebases.** A
 branch that opens behind `main` is the expected case, because bringing
 it up to date is the merging dispatcher's step (§2 rule 4) and that is
-where `jj git fetch` and `jj rebase -d main` live. The one rebase that
-is not the dispatcher's is the one that conflicts, which rule 4 sends
-back: workspaces share a single store, so the builder rebases onto the
-`main` the fetch already brought in, still without fetching itself. The
+where `jj git fetch` and `jj rebase -d main` live. Two rebases are not
+the dispatcher's, and rule 4 sends both back: one that conflicts, and
+that of a stacked branch whose lower pull request landed another change
+than the head its review read. Workspaces share a single store, so the
+builder rebases onto the `main` the fetch already brought in, still
+without fetching itself. The
 hazard that a fetch abandons commits whose bookmark the forge has
 deleted is that dispatcher's precondition, not a general caution
 against fetching. A hook of the builder's agent definition refuses a
@@ -531,7 +533,12 @@ the one to keep: it carries the commit id an abandoned change is revived
 by (§2 rule 8). A change that genuinely merged still lists before that
 fetch; a change where nothing merged lists as empty after it. The
 verdict turns on the branch deletion alone, so it is a statement about
-what is still here, never about what landed.
+what is still here, never about what landed. The exception to the
+emptying is a stacked pull request: the upper branch holds the lower
+one's reviewed commits at that fetch, so they are not abandoned, and
+once the upper one has merged by its own commits (§2.1) they stay listed
+with no bookmark. `jj abandon` naming each of them clears them, after
+the forge says that both pull requests merged.
 
 ### 1.3 The three roles
 
@@ -630,7 +637,11 @@ milestone). The rules that keep them out of each other's way:
     parent. No one ever force-touches a branch that is not theirs. **A
     rebase that conflicts goes back to the builder** as a fix cycle
     (§3) naming the conflict: resolving it inside the builder's change
-    is implementation, which is not the dispatcher's (§1.3).
+    is implementation, which is not the dispatcher's (§1.3). **So does a
+    stacked branch whose lower pull request landed another change than
+    the head its review read**, to be rebased onto `main`, although
+    nothing need conflict: which commits are the branch's own is then the
+    builder's to say (§2.1).
 5.  **The primary workspace's `@` is the operator's, and a fetch
     carries it onto `main` rather than replacing it.** After every
     fetch it is rebased, `jj rebase -b @ -d main`, whatever it holds,
@@ -833,7 +844,8 @@ retry starts afresh:
     fork point gives (`git merge-tree`). A fold of the branch's commits
     is one, and so is a rebase whose hunks `main` already carries; a
     change to a single byte of what was reported, whitespace included,
-    is not. The issues the merge closes are each one the description
+    is not. For a stacked branch, `<head>`'s change is that of its own
+    commits (below). The issues the merge closes are each one the description
     closes and the dispatch's own where its record's `closes` is true.
     The merge ends dispatches on its own issue only, so on another
     issue every live dispatch is one it does not end. An issue that
@@ -875,6 +887,47 @@ retry starts afresh:
     dispatcher's rebase as the forge's head, which the same command
     takes up again, the review of `<head>` still standing: the routine
     retry after a check that failed and passed on a re-run of its job.
+
+    **A stacked branch is judged and rebased by its own commits.** Once
+    the pull request under it has merged, `main` holds that one's
+    commits under other ids, perhaps folded, and its branch may be
+    gone. What still names the head it had is its review (§3). The
+    branch's own commits begin after the nearest commit below `<head>`
+    that a review of a merged pull request read. Such a review is a
+    comment written by the account `gh` runs as, and the head it read is
+    the first commit it names; one it names after that is only cited.
+    What that pull request landed must be the same change. The three-way
+    merge of the change of the head it read onto the commit it landed on
+    is compared with what `main` holds there, in every path the merge
+    does not conflict in. A path it conflicts in was resolved by hand,
+    and it is compared with nothing: that the lower one's review read
+    the resolution is not checked.
+
+    The change `<head>` makes since that commit is then what is compared,
+    by the same exact merge that judges any branch, and only the commits
+    after it are rebased onto `main`. A branch here or on the forge that
+    the lower one's own rebase carried along stands on the head that one
+    merged at, and is compared there. So a stack whose lower half merged
+    lands under the review of `<head>`, and a branch whose own change
+    moved is refused. The exact merge lets through one thing a patch-id
+    would not: a change whose neighboring lines moved, where it still
+    applies cleanly, as it does for any branch `main` moved under. A
+    patch-id lets through a change of indentation and a hunk moved to
+    another place that reads the same, and it refuses a fold.
+
+    Where a review read the head and `main` holds another change, as when
+    the lower pull request had a fix cycle after the branch was built on
+    it, nothing says where the branch's own commits begin, and the merge
+    stops before it pushes: the branch goes back to its builder (rule 4).
+    Where no review of a merged pull request read a commit below
+    `<head>`, the whole branch is taken as its own.
+
+    Where a stack's two halves are dispatches of one issue, the lower one
+    is briefed `closes: false`: a merge that would close an issue with
+    another dispatch live on it is refused, and the upper half's
+    dispatch is live until it merges. The reading right before the merge
+    refuses it as well, so claiming the upper half while the lower one
+    waits on its checks stops the lower one.
 
     **A stack preview that did not pass stops the merge.** `main`'s
     protection requires no preview ([github.md](github.md) §3), so the
@@ -1133,8 +1186,9 @@ pull request merges reviewed by nobody but its author.
 **A review is a comment on the pull request whose first line is a
 heading whose text is `Review` and then `(`, `:` or a dash, or nothing
 more** (`## Review (combined)`, `## Review: style`, `## Review — head
-…`; `## Review answers` is none), and it names the head it read, in full or by its first twelve
-characters or more. `dispatch merge` refuses a head that no comment of
+…`; `## Review answers` is none), and it names the head it read, in
+full or by its first twelve characters or more, before any other commit.
+`dispatch merge` refuses a head that no comment of
 that form names, or for which no review of the pull request is
 dispatched on its issue (§2.1). So the round that ends a fix cycle is itself a review
 of the head that fix cycle reported, the one-line clean review above

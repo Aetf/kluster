@@ -29,8 +29,8 @@ place is named one of two ways:
 
 -   **at the comment's own pull request**, by a path, `path:line` or
     `path:first–last`, the path holding a letter. The head is the first
-    commit a review names by twelve characters or more that the local store
-    holds, outside the places it names at another head, and the change is
+    commit a review names by twelve characters or more, outside the places it
+    names at another head (`merge.head_read`), and the change is
     that head against its merge base with the pull request's base, as
     `dispatch gates` reads it. A ruling names no head of its own, so a
     place it names this way binds to nothing, and is reported.
@@ -79,7 +79,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from ..merge import REVIEW_HEADING
+from ..merge import REVIEW_HEADING, head_read
 from ..prcheck import Git, PullRequest
 from . import comment, tags, view
 from .cases import Case, record
@@ -88,15 +88,12 @@ from .comment import Evidence
 from .forge import GateForge, PullComment
 from .gate import CASES, Gate
 from .run import findings_comment
-from .tags import AT
 from .verdict import Verdict
 
 log = logging.getLogger(__name__)
 
 #: A ruling's first line. A review's is `merge.REVIEW_HEADING`.
 RULING = re.compile(r'\A## Ruling[ \t]*$', re.M)
-#: A commit a review names, by twelve characters or more.
-SHA = re.compile(r'(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])')
 
 
 class HarvestGit(Git):
@@ -113,7 +110,7 @@ class Kind(enum.StrEnum):
 
     #: The pull request holds no comment this account wrote that harvest reads.
     UNREAD = 'unread'
-    #: A review that names no commit the local store holds, or a ruling's place that names no head.
+    #: A review whose head the local store does not hold, or that names none, or a ruling's place that names no head.
     NO_HEAD = 'no head'
     #: A review whose head carries no findings comment to pair it against.
     UNPAIRED = 'unpaired'
@@ -255,8 +252,9 @@ class _Reader:
         return head in self._heads[pr]
 
     def own(self, body: str) -> str | None:
-        """A review's own head: the first commit it names that the local store holds, outside its `at` places."""
-        return next((full for full in map(self.git.resolve, _own_shas(body)) if full is not None), None)
+        """A review's own head, the one it read (`merge.head_read`); None where the local store does not hold it."""
+        named = head_read(body)
+        return self.git.resolve(named) if named is not None else None
 
     def shown(self, gate: Gate, changed: Change) -> dict[str, view.Part]:
         """What `gate` is shown of `changed`, by path, read once."""
@@ -273,12 +271,6 @@ def _read(body: str) -> bool | None:
     return False if REVIEW_HEADING.match(opening) else None
 
 
-def _own_shas(body: str) -> list[str]:
-    """The commits a comment names by twelve characters or more, outside the places it names at another head."""
-    outside = AT.sub(' ', body)
-    return SHA.findall(outside)
-
-
 def _comment(
     said: PullComment, ruling: bool, pull: PullRequest, reader: _Reader, held: Sequence[PullComment]
 ) -> tuple[dict[str, list[Case]], list[Note]]:
@@ -287,7 +279,7 @@ def _comment(
     url = said.url
     own = None if ruling else reader.own(said.body)
     if not ruling and own is None:
-        notes.append(Note(Kind.NO_HEAD, url, 'names no commit the local store holds; fetch the head it read'))
+        notes.append(Note(Kind.NO_HEAD, url, 'names no head the local store holds; fetch the one it read'))
     found = findings_comment(held, own) if own is not None else None
     evidence = comment.parse(found.body) if found else None
     if own is not None and found is None:

@@ -356,9 +356,10 @@ These references are not provenance, and stay:
   [dispatch.md](docs/framework/dispatch.md) §1.2.
 * **A builder never fetches; the dispatcher fetches and rebases.** A branch that opens behind `main` is the expected case,
   because bringing it up to date is a step of the merge rather than of
-  the work. The one exception is a rebase that conflicts: that one comes
-  back to the builder, onto the `main` the dispatcher's fetch has
-  already brought in, still without fetching.
+  the work. The exceptions are a rebase that conflicts and that of a
+  stacked branch whose lower pull request landed another change than the
+  head its review read: each comes back to the builder, onto the `main`
+  the dispatcher's fetch has already brought in, still without fetching.
 * Implementation-period issues live in the `kluster-ops` repo, not in this
   one and not in a checked-in list. What is unimplemented *here* announces
   itself: an unwritten stack raises from its entrypoint; a seed whose mint

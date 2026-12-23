@@ -9,7 +9,9 @@ carries a live dispatch the merge does not end, or records that do not read;
 a review dispatched for the pull request
 left a comment naming the head the builder reported; and the forge's head is
 that reported head, or the dispatcher's own rebase of it (§2 rule 8),
-compared before anything rewrites the branch.
+compared before anything rewrites the branch. A branch stacked on a pull
+request that merged is compared, and rebased, by its own commits alone,
+which `_stacked` finds.
 
 `merge` then lands it as §2 rule 4 and github.md §3 have it, at most
 `ATTEMPTS` times while `main` moves under it: fetch, compare again, rebase
@@ -49,15 +51,17 @@ import logging
 import re
 import shlex
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
 from . import hooks, ledger, prbody, products, record
 from .brief import FrontMatter, Role
 from .claim import Precondition, Refusal, Refused, refuse_blank_word
-from .forge import Bucket, Check, ForgeError, PullForge, PullRequest, run_local
+from .forge import Bucket, Check, ForgeError, Landing, PullForge, PullRequest, run_local
+from .gates.tags import AT
 from .prcheck import Dispatched, PullUnreadable, dispatched
 from .record import Event, Record, RecordUnreadable, Waiver
 
@@ -74,8 +78,8 @@ SHORT_SHA = 12
 #: the end of the line, as `## Review (round 2)`, `## Review: style` or `## Review — head …`; `## Review answers`
 #: is none. `harvest` reads a review by it too.
 REVIEW_HEADING = re.compile(r'\A#{1,6}[ \t]+Review[ \t]*(?:[(:\-–—]|$)', re.M)
-#: A run of hex digits standing alone, which is how a review names a head.
-_HEX = re.compile(r'(?<![0-9A-Za-z])[0-9a-f]{12,40}(?![0-9A-Za-z])')
+#: A commit a comment names, by twelve characters or more.
+_SHA = re.compile(r'(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])')
 #: What the comment on an issue left open says before what remains.
 REMAINS = 'What remains:'
 
@@ -95,6 +99,13 @@ MERGED = 'MERGED'
 
 class Stopped(Exception):
     """The merge stopped part way: before the merge with nothing merged, or in the close-out after it."""
+
+
+class StackUntold(Exception):
+    """Nothing says where a stacked branch's own commits begin, though a review names a merged pull request's head in it.
+
+    The branch's head is then refused: by `check`, or after it (`_refused_late`).
+    """
 
 
 class PastRefused(ValueError):
@@ -154,6 +165,14 @@ class MergeForge(PullForge, Protocol):
         """Close a ledger issue, with a comment."""
         ...
 
+    def discussed(self, since: datetime) -> list[tuple[int, str]]:
+        """Each comment on a pull request updated `since` then, whoever wrote it: the pull request, and the body."""
+        ...
+
+    def landing(self, number: int) -> Landing | None:
+        """Where the pull request landed; None for one that has not merged."""
+        ...
+
 
 class Repository(Protocol):
     """The `jj` repository the dispatcher's checkout and every workspace share."""
@@ -170,22 +189,53 @@ class Repository(Protocol):
         """The full id of the one commit `revision` names; None where it names none, or several."""
         ...
 
-    def rebase_of(self, reported: str, head: str) -> bool:
-        """Whether `head` is `reported`'s change carried forward along the forge's `main`, or folded.
+    def fork(self, commit: str) -> str | None:
+        """Where `commit` leaves the forge's `main`; None where it is on `main` itself, or not in the store."""
+        ...
 
-        A commit's fork point is where it leaves `main@origin`. `head`'s is
-        `reported`'s or a descendant of it, and `head`'s tree is exactly what
-        a three-way merge of `reported`'s change onto `head`'s fork point
-        gives: a rebase onto a later `main`, a fold of the branch's commits
-        into fewer, and a rebase whose hunks `main` already carries are all
-        that, and a change to a single byte of what was reported is not. A
-        merge that conflicts, and a commit the store does not hold, are no
-        rebase.
+    def forked_at(self, commit: str) -> datetime:
+        """When the commit at `commit`'s fork point was committed."""
+        ...
+
+    def below(self, commit: str) -> list[str]:
+        """The commits between the forge's `main` and `commit`, the nearest to `commit` first.
+
+        Empty where one of them is a merge, or the store does not hold `commit`.
         """
         ...
 
-    def rebase(self, branch: str) -> None:
-        """Rebase `branch` onto the forge's `main`."""
+    def contains(self, commit: str, ancestor: str) -> bool:
+        """Whether `ancestor` is `commit` or below it; False for a commit the store does not hold."""
+        ...
+
+    def carries(self, landing: Landing, commit: str, start: str) -> bool:
+        """Whether what `landing` put on `main` is `commit`'s change since `start`.
+
+        It is where the landing's tree is a three-way merge of that change
+        onto the commit it landed on, in every path the merge does not
+        conflict in. A path it conflicts in is compared with nothing.
+        """
+        ...
+
+    def rebase_of(self, reported: str, head: str, start: str | None, onto: str | None = None) -> bool:
+        """Whether `head` is `reported`'s change carried forward, along the forge's `main` or onto `onto`, or folded.
+
+        `reported`'s change is what it makes since `start`, or since its fork
+        point where that is None; a commit's fork point is where it leaves
+        `main@origin`. `head` stands on `onto`, or on its fork point where
+        that is None, which is then `reported`'s or a descendant of it.
+        `head`'s tree is exactly what a three-way merge of `reported`'s change
+        onto that commit gives: a rebase onto a later `main`, a fold of the
+        branch's commits into fewer, and a rebase whose hunks `main` already
+        carries are all that, and a change to a single byte of what was
+        reported is not. A merge that conflicts, and a commit the store does
+        not hold, are no rebase. What another comparison would let through is
+        dispatch.md §2.1.
+        """
+        ...
+
+    def rebase(self, branch: str, start: str | None) -> None:
+        """Rebase `branch`'s commits above `start` onto the forge's `main`, or all of its own where that is None."""
         ...
 
     def conflicted(self, branch: str) -> bool:
@@ -218,8 +268,8 @@ class Jj:
     #: How long one call may take; a fetch or a push is network work.
     timeout: float = 300
 
-    def _run(self, *args: str, program: str = 'jj', stdin: str | None = None) -> str:
-        return run_local([program, *args], self.root, timeout=self.timeout, stdin=stdin)
+    def _run(self, *args: str, program: str = 'jj', answers: Collection[int] = (0,)) -> str:
+        return run_local([program, *args], self.root, timeout=self.timeout, answers=answers)
 
     def fetch(self) -> None:
         unmerged = self._run('log', '-r', 'mutable() & ~::main & ~empty()', '--no-graph', '-T', 'builtin_log_oneline')
@@ -233,27 +283,60 @@ class Jj:
             return None
         return ids[0] if len(ids) == 1 else None
 
-    def _fork(self, commit: str) -> str | None:
-        """Where `commit` leaves the forge's `main`; None where it is on `main` itself, or not in the store."""
+    def fork(self, commit: str) -> str | None:
         fork = self.commit(f'heads(::{commit} & ::main@origin)')
         return fork if fork is not None and fork != commit else None
 
-    def rebase_of(self, reported: str, head: str) -> bool:
-        reported_fork, head_fork = self._fork(reported), self._fork(head)
-        if reported_fork is None or head_fork is None or self.commit(f'{reported_fork} & ::{head_fork}') is None:
+    def forked_at(self, commit: str) -> datetime:
+        seconds = self._run('show', '-s', '--format=%ct', self.fork(commit) or commit, program='git')
+        return datetime.fromtimestamp(int(seconds), UTC)
+
+    def below(self, commit: str) -> list[str]:
+        if self.commit(commit) is None:
+            return []
+        branch = f'main@origin..{commit}'
+        listed = self._run(
+            'log', '-r', branch, '--no-graph', '-T', 'commit_id ++ if(parents.len() > 1, " merge") ++ "\\n"'
+        ).splitlines()
+        return [] if any(' ' in line for line in listed) else [line for line in listed if line != commit]
+
+    def contains(self, commit: str, ancestor: str) -> bool:
+        return self.commit(f'{ancestor} & ::{commit}') is not None
+
+    def _merged(self, start: str, onto: str, commit: str) -> tuple[str, set[str]]:
+        """The tree of a three-way merge of `commit`'s change since `start` onto `onto`, and the paths in conflict."""
+        flags = ('--write-tree', '--no-messages', '--name-only', '-z', f'--merge-base={start}')
+        # It exits 1 where the merge conflicts.
+        merged = self._run('merge-tree', *flags, onto, commit, program='git', answers=(0, 1))
+        tree, *conflicts = merged.rstrip('\0').split('\0')
+        return tree, set(conflicts)
+
+    def carries(self, landing: Landing, commit: str, start: str) -> bool:
+        try:
+            tree, conflicts = self._merged(start, landing.base, commit)
+            differing = self._run(
+                'diff-tree', '-r', '--no-renames', '--name-only', '-z', tree, landing.tip, program='git'
+            )
+        except ForgeError:
+            return False
+        return set(differing.rstrip('\0').split('\0')) - {''} <= conflicts
+
+    def rebase_of(self, reported: str, head: str, start: str | None, onto: str | None = None) -> bool:
+        reported_fork, head_fork = self.fork(reported), self.fork(head)
+        if reported_fork is None or head_fork is None:
+            return False
+        if onto is None and not self.contains(head_fork, reported_fork):
             return False
         try:
-            # It exits 1 on a conflict, which no rebase of the reported change is.
-            merged = self._run(
-                'merge-tree', '--write-tree', f'--merge-base={reported_fork}', head_fork, reported, program='git'
-            )
+            merged, conflicts = self._merged(start or reported_fork, onto or head_fork, reported)
             tree = self._run('rev-parse', f'{head}^{{tree}}', program='git')
         except ForgeError:
             return False
-        return merged.split('\n', 1)[0].strip() == tree.strip()
+        return not conflicts and merged == tree.strip()
 
-    def rebase(self, branch: str) -> None:
-        _ = self._run('rebase', '-b', _symbol(branch), '-d', 'main@origin')
+    def rebase(self, branch: str, start: str | None) -> None:
+        moved = ('-b', _symbol(branch)) if start is None else ('-s', f'roots({start}..{_symbol(branch)})')
+        _ = self._run('rebase', *moved, '-d', 'main@origin')
 
     def conflicted(self, branch: str) -> bool:
         revset = f'main@origin..{_symbol(branch)}'
@@ -285,6 +368,116 @@ class Wait:
     clock: Callable[[], float] = field(default=time.monotonic)
 
 
+def own_shas(body: str) -> list[str]:
+    """The commits a comment names by twelve characters or more, in order, outside the places it names at another head."""
+    return _SHA.findall(AT.sub(' ', body))
+
+
+def head_read(body: str) -> str | None:
+    """The head a review read, as it names it: the first commit it names, whether or not the local store holds it.
+
+    A commit it names after that is only cited, so where the store lacks the
+    first, no other stands in for it. None where the review names no commit.
+    """
+    return next(iter(own_shas(body)), None)
+
+
+def _read(body: str, head: str) -> bool:
+    """Whether `body` is a review comment, and the head it read is `head`."""
+    named = head_read(body) if REVIEW_HEADING.match(body.lstrip()) else None
+    return named is not None and head.startswith(named)
+
+
+@dataclass(frozen=True)
+class Stacked:
+    """The merged pull request a branch is stacked on."""
+
+    #: The head of it the branch was built on, after which the branch's own commits begin.
+    start: str
+    #: Where it landed.
+    landing: Landing
+
+    def under(self, below: Sequence[str]) -> str | None:
+        """The head of it a branch over the commits `below` still stands on; None where the branch left it.
+
+        That is the head the branch was built on, or the one it merged at,
+        where its own rebase carried the branch along.
+        """
+        return next((head for head in (self.landing.head, self.start) if head in below), None)
+
+
+def _stacked(forge: MergeForge, repository: Repository, commit: str) -> Stacked | None:
+    """The merged pull request `commit` is stacked on; None where nothing says it is.
+
+    The lower pull request may have been rebased, folded and merged since, and
+    its branch deleted, and what still names the head it had is its reviews:
+    a review comment names the head it read (dispatch.md §3). So the branch's
+    own commits begin after the nearest commit below `commit` that a review of
+    a merged pull request read, provided what that pull request put on `main`
+    is that commit's change (`Repository.carries`). Where it is not, the lower
+    pull request changed after `commit` was built on it: nothing says where
+    the branch's own commits begin, and rebased whole it could land again what
+    the lower one dropped, so it raises `StackUntold`.
+    """
+    below, main = repository.below(commit), repository.commit('main@origin')
+    if not below or main is None:
+        return None
+    since = repository.forked_at(commit)
+    log.info(
+        "looking for a merged pull request %s is stacked on: listing the pull requests' comments since %s "
+        '(usually a few seconds)',
+        commit[:12],
+        since.date(),
+    )
+    discussed = forge.discussed(since)
+
+    def under(commits: list[str], onto: str) -> Stacked | None:
+        for index, head in enumerate(commits):
+            other: list[int] = []
+            for number in sorted({number for number, body in discussed if _read(body, head)}):
+                landing = forge.landing(number)
+                if landing is None or not repository.contains(onto, landing.tip):
+                    continue
+                if not any(_read(c.body, head) for c in forge.pull_request(number).comments if c.mine):
+                    continue
+                # The lower pull request may be stacked itself, on one that landed before it.
+                lower = under(commits[index + 1 :], landing.base)
+                start = lower.start if lower is not None else repository.fork(head)
+                if start is not None and repository.carries(landing, head, start):
+                    log.info('%s, below %s, landed with #%d as %s', head[:12], commit[:12], number, landing.tip[:12])
+                    return Stacked(head, landing)
+                other.append(number)
+            if other:
+                raise StackUntold(
+                    f'{commit} is built on {head}, which a review of the merged {", ".join(f"#{n}" for n in other)} '
+                    'read, and what landed on main is another change than it, so nothing says where the commits of '
+                    'its own begin: it goes back to the builder, to be rebased onto main as a fix cycle (§2 rule 4)'
+                )
+        return None
+
+    return under(below, main)
+
+
+def _rebased(forge: MergeForge, repository: Repository, reported: str, head: str) -> bool:
+    """Whether `head` is `reported` rebased or folded, by its own commits alone where it is stacked."""
+    stacked = _stacked(forge, repository, reported)
+    if stacked is None:
+        return repository.rebase_of(reported, head, None)
+    onto = stacked.under(repository.below(head))
+    if onto is not None:
+        return repository.rebase_of(reported, head, stacked.start, onto)
+    fork = repository.fork(head)
+    landed = fork is not None and repository.contains(fork, stacked.landing.tip)
+    return repository.rebase_of(reported, head, stacked.start if landed else None)
+
+
+def _own(forge: MergeForge, repository: Repository, reported: str, local: str) -> str | None:
+    """The commit `local`'s own commits begin after, where it still holds those of a pull request that merged."""
+    below = repository.below(local)
+    stacked = _stacked(forge, repository, reported) if below else None
+    return stacked.under(below) if stacked is not None else None
+
+
 def _review(dispatch: Dispatched, pull: PullRequest, head: str) -> Refusal | None:
     """The refusal when no review dispatched for the pull request names `head` on it."""
     reviews = [
@@ -299,8 +492,7 @@ def _review(dispatch: Dispatched, pull: PullRequest, head: str) -> Refusal | Non
             f'no review of #{pull.number} is dispatched on #{dispatch.issue.number} (§3)',
         )
     named = any(
-        REVIEW_HEADING.match(comment.body.lstrip())
-        and any(head.startswith(sha) for sha in _HEX.findall(comment.body) if len(sha) >= SHORT_SHA)
+        REVIEW_HEADING.match(comment.body.lstrip()) and any(map(head.startswith, own_shas(comment.body)))
         for comment in pull.comments
         if comment.mine
     )
@@ -439,18 +631,20 @@ def check(
     if not FULL_SHA.fullmatch(reported):
         refusals.append(Refusal(Precondition.HEAD, f'{reported!r} is not a full 40-character SHA'))
     elif pull.head != reported:
-        if repository.rebase_of(reported, pull.head):
+        moved = (
+            f"#{number}'s head on the forge is {pull.head}, neither the reported {reported} nor a rebase of it onto "
+            "main: someone else moved the branch (§2 rule 8), and the forge's timeline names when"
+        )
+        try:
+            rebased = _rebased(forge, repository, reported, pull.head)
+        except StackUntold as exc:
+            rebased, moved = False, f"#{number}'s head on the forge is {pull.head}, not the reported {reported}: {exc}"
+        if rebased:
             log.info(
                 "#%d's head %s is this checkout's rebase of the reported %s", number, pull.head[:12], reported[:12]
             )
         else:
-            refusals.append(
-                Refusal(
-                    Precondition.HEAD,
-                    f"#{number}'s head on the forge is {pull.head}, neither the reported {reported} nor a rebase of "
-                    "it onto main: someone else moved the branch (§2 rule 8), and the forge's timeline names when",
-                )
-            )
+            refusals.append(Refusal(Precondition.HEAD, moved))
     review = _review(dispatch, pull, reported)
     if review is not None:
         refusals.append(review)
@@ -554,12 +748,22 @@ def _merge_state(forge: MergeForge, number: int, wait: Wait) -> str:
     return state[0]
 
 
+def _refused_late(number: int, refusals: Sequence[Refusal]) -> Stopped:
+    """The stop on a precondition found failing after `check`, saying each refusal.
+
+    A claim made since is refused as `check` would refuse it now. A stacked
+    branch whose start nothing says is one `check` refuses only where the
+    forge's head is not the reported one.
+    """
+    return Stopped(f'#{number} is refused after its check: {"; ".join(map(str, refusals))}. Nothing was merged')
+
+
 def _refuse_claimed_since(forge: MergeForge, pull: PullRequest, front: FrontMatter) -> None:
     """Read the issues the merge closes again, and raise `Stopped` on what `check` would now refuse the merge for.
 
     That is a live dispatch the merge does not end, or records that do not
-    read, on an issue it closes (`_standing`), and the pull request's own
-    dispatch ended since, by `dispatch abandon`. `front` is the front matter
+    read, on an issue it closes (`_standing`). The pull request's own dispatch
+    ended since, by `dispatch abandon`, stops it too. `front` is the front matter
     the merge was checked under, and the pull request's own issue and those
     it closes are all that is read, so that little can land after it.
     """
@@ -570,8 +774,7 @@ def _refuse_claimed_since(forge: MergeForge, pull: PullRequest, front: FrontMatt
         raise Stopped(f'{exc}. Nothing was merged') from exc
     standing = _standing(forge, pull, dispatch)
     if standing:
-        refusals = '; '.join(str(_refusal(pull, dispatch, s)) for s in standing)
-        raise Stopped(f'since #{pull.number} was checked, {refusals}. Nothing was merged')
+        raise _refused_late(pull.number, [_refusal(pull, dispatch, s) for s in standing])
 
 
 def _merges(
@@ -669,13 +872,13 @@ def _land(
             local = repository.commit(_symbol(pull.branch))
             if local is None:
                 raise Stopped(f'the bookmark {pull.branch} names no single commit here; nothing was merged')
-            if local != expected and not repository.rebase_of(expected, local):
+            if local != expected and not _rebased(forge, repository, reported, local):
                 raise Stopped(
-                    f'the bookmark {pull.branch} here holds another change than {expected}, which the push would '
+                    f'the bookmark {pull.branch} here holds another change than {reported}, which the push would '
                     'carry; nothing was merged'
                 )
             log.info("rebasing %s onto the forge's main", pull.branch)
-            repository.rebase(pull.branch)
+            repository.rebase(pull.branch, _own(forge, repository, reported, local))
             if repository.conflicted(pull.branch):
                 raise Stopped(
                     f'{pull.branch} conflicts with main once rebased: it goes back to the builder as a fix cycle '
@@ -699,6 +902,8 @@ def _land(
             passed = _merges(forge, pull, front, pushed, wait, word)
             if passed is not None:
                 return passed
+        except StackUntold as exc:
+            raise _refused_late(pull.number, [Refusal(Precondition.HEAD, str(exc))]) from exc
         except ForgeError as exc:
             if not pushing:
                 raise

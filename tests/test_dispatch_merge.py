@@ -22,6 +22,7 @@ import shlex
 import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 import pinned_tools
@@ -31,7 +32,7 @@ from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import audit, brief, claim, cli, hooks, ledger, prcheck, record
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Milestone, PullRequest
+from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Landing, Milestone, PullRequest
 from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, PastRefused, Stopped, Wait, merge
 from kluster.scripts.dispatch.products import NameRefused, NotRemoved, Products
 
@@ -49,6 +50,8 @@ SIBLING = 'b-917-m2'
 SIBLING_BRANCH = 'b-917-m2-work'
 #: Another issue the description closes, beside the dispatch's own.
 OTHER = 918
+#: The pull requests the merging one is stacked on, the lowest first.
+LOWERS = (4901, 4902)
 #: The contexts `main`'s protection requires.
 CONTEXTS = frozenset({'checks', 'changes'})
 PASSED = [Check('checks', Bucket.PASS), Check('changes', Bucket.PASS)]
@@ -142,6 +145,8 @@ class Forge(MemoryForge):
     closed: list[str] = field(default_factory=list[str])
     merges: int = 0
     reported: list[Check] = field(default_factory=list[Check])
+    #: Where each pull request merged by hand landed, its branch deleted.
+    landings: dict[int, Landing] = field(default_factory=dict[int, Landing])
 
     def _failing(self, call: str) -> None:
         if call in self.fail:
@@ -159,10 +164,18 @@ class Forge(MemoryForge):
 
     def pull_request(self, number: int) -> PullRequest:
         held = self.requests[number]
+        if number in self.landings:
+            return held
         assert self.remote is not None
         head, base = self.remote.ref(held.branch), self.remote.ref('main')
         state = 'BEHIND' if self._behind(base, head) else 'BLOCKED' if self._blocked() else 'CLEAN'
         return replace(held, head=head, base=base, merge_state='UNKNOWN' if held.state == 'MERGED' else state)
+
+    def discussed(self, since: datetime) -> list[tuple[int, str]]:
+        return [(number, comment.body) for number, pull in self.requests.items() for comment in pull.comments]
+
+    def landing(self, number: int) -> Landing | None:
+        return self.landings.get(number)
 
     def required_checks(self, number: int) -> list[Check]:
         self._failing('checks-read')
@@ -266,6 +279,8 @@ class World:
     forge: Forge
     reported: str
     built: Products
+    #: The reviewed head of each pull request the merging one is stacked on, the lowest first.
+    lowers: list[str] = field(default_factory=list[str])
 
     def review(self, head: str, heading: str = '## Review (combined)') -> None:
         held = self.forge.requests[PULL]
@@ -330,12 +345,32 @@ def _brief(directory: Path, text: str) -> brief.Brief:
 
 #: A line the builder's work adds to `shared.txt`, as two changes each add one word-list entry.
 ENTRY = 'shared.txt at the base\nan entry\n'
+#: The line the builder's work adds to `shared.txt` where it is stacked.
+UPPER = 'the line of the work\n'
+#: The lines each lower pull request adds to `shared.txt`, a commit each.
+_LINES = ('a line of {}\n', 'another line of {}\n')
 
 
-def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, closes: bool = True, entry: bool = False) -> World:
+def _shared(lowers: int) -> str:
+    """`shared.txt` with the lines of the first `lowers` lower pull requests."""
+    return 'shared.txt at the base\n' + ''.join(line.format(n) for n in range(lowers) for line in _LINES)
+
+
+def _world(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    closes: bool = True,
+    entry: bool = False,
+    lowers: int = 0,
+    upper: str = UPPER,
+) -> World:
     """A remote whose `main` moved after the builder pushed its branch, and a claimed, reviewable pull request.
 
     With `entry`, the builder's work also adds `ENTRY`'s line to `shared.txt`.
+    With `lowers`, it is stacked on that many pull requests, each of two
+    commits that add a line to `shared.txt`, as the work does after them with
+    the line `upper`.
     """
     for name in [name for name in os.environ if name.startswith(('GIT_', 'JJ_'))]:
         monkeypatch.delenv(name)
@@ -366,7 +401,16 @@ def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, closes: bool = Tr
     (checkout / '.claude' / 'workspaces').mkdir(parents=True)
     _ = _run(checkout, 'jj', 'workspace', 'add', '-r', 'main', f'.claude/workspaces/{WORKSPACE}')
     workspace = checkout / '.claude' / 'workspaces' / WORKSPACE
+    under: list[str] = []
+    for lower in range(lowers):
+        for text in (_shared(lower) + _LINES[0].format(lower), _shared(lower + 1)):
+            _ = (workspace / 'shared.txt').write_text(text)
+            _ = _run(workspace, 'jj', 'describe', '-m', f'the change under it, {lower}')
+            _ = _run(workspace, 'jj', 'new')
+        under.append(_run(workspace, 'jj', 'log', '-r', '@-', '--no-graph', '-T', 'commit_id').strip())
     _ = (workspace / 'work.txt').write_text('the work\n')
+    if lowers:
+        _ = (workspace / 'shared.txt').write_text(_shared(lowers) + upper)
     if entry:
         _ = (workspace / 'shared.txt').write_text(ENTRY)
     _ = _run(workspace, 'jj', 'describe', '-m', 'the work')
@@ -395,7 +439,234 @@ def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, closes: bool = Tr
     reviewing = _brief(tmp_path, f'---\n{front}role: review\nowned: []\npr: {PULL}\n---\n')
     _ = claim.claim(forge, claim.Dispatch(reviewing, SESSION), ISSUE, frozenset({'AGENTS.md'}))
     built = Products(tmp_path / 'dispatch')
-    return World(remote, checkout, forge, reported, built)
+    return World(remote, checkout, forge, reported, built, under)
+
+
+def _land_lower(
+    world: World, lower: int, text: str | None = None, *, merged: str = 'f' * 40, mine: bool = True, said: str = ''
+) -> None:
+    """The lower pull request merged as one commit of the forge's own, reviewed at the head the work is built on.
+
+    `text` is what it left in `shared.txt`, its own change by default, and
+    `merged` the head it merged at. With `mine` False, another account wrote
+    the comment that names the head. `said` is the review's text in place of
+    one that read that head.
+    """
+    base = world.remote.ref('main')
+    tip = world.remote.commit('main', 'shared.txt', _shared(lower + 1) if text is None else text)
+    number = LOWERS[lower]
+    body = said or f'## Review — head {world.lowers[lower][:12]}\n\n**Verdict: approve.**'
+    review = Comment(body, mine=mine)
+    world.forge.requests[number] = PullRequest(number, 'the lower', '', 'MERGED', 'gone', merged, base, (review,))
+    world.forge.landings[number] = Landing(head=merged, base=base, tip=tip)
+
+
+def _restack(world: World) -> None:
+    """The work's own commit rebased onto the forge's `main` here, and not pushed."""
+    _ = _run(world.checkout, 'jj', 'git', 'fetch')
+    _ = _run(world.checkout, 'jj', 'rebase', '-r', BRANCH, '-d', 'main@origin')
+
+
+def _one_lower(world: World) -> None:
+    _land_lower(world, 0)
+
+
+def _one_lower_then_restacked(world: World) -> None:
+    _land_lower(world, 0)
+    _restack(world)
+
+
+def _one_lower_rebased_with_the_work_on_it(world: World) -> None:
+    """The dispatcher's rebase of the lower pull request, before it merged, carried the work along."""
+    _ = _run(world.checkout, 'jj', 'git', 'fetch')
+    _ = _run(world.checkout, 'jj', 'rebase', '-b', BRANCH, '-d', 'main@origin')
+    _land_lower(world, 0, merged=world.head(f'{BRANCH}-'))
+
+
+def _resolved_here(world: World) -> None:
+    """The lower pull request rebased and its conflict resolved in this checkout's store, which carried the work along.
+
+    `main` has a line where the lower one adds its own, so both its commits conflict.
+    """
+    first = _shared(0) + 'a line main has first\n'
+    _ = world.remote.commit('main', 'shared.txt', first)
+    _ = _run(world.checkout, 'jj', 'git', 'fetch')
+    _ = _run(world.checkout, 'jj', 'rebase', '-b', BRANCH, '-d', 'main@origin')
+    resolved = first
+    for above, line in ((f'{BRANCH}--', _LINES[0]), (f'{BRANCH}-', _LINES[1])):
+        resolved += line.format(0)
+        _ = _run(world.checkout, 'jj', 'new', above)
+        _ = (world.checkout / 'shared.txt').write_text(resolved)
+        _ = _run(world.checkout, 'jj', 'squash', '-u')
+    _ = _run(world.checkout, 'jj', 'new', 'main@origin')
+    _land_lower(world, 0, resolved, merged=world.head(f'{BRANCH}-'))
+
+
+def _resolved_here_and_pushed_then_restacked(world: World) -> None:
+    """The work was pushed as the lower one's rebase carried it, and holds its own commit alone here since."""
+    _resolved_here(world)
+    _ = _run(world.checkout, 'jj', 'git', 'push', '--bookmark', BRANCH)
+    _restack(world)
+
+
+def _both_rebased_and_pushed_before_the_lower_one_was_rebased_again(world: World) -> None:
+    """The work was pushed on a `main` older than the one the lower pull request's last rebase carried it onto."""
+    _ = _run(world.checkout, 'jj', 'git', 'fetch')
+    _ = _run(world.checkout, 'jj', 'rebase', '-b', BRANCH, '-d', 'main@origin')
+    _ = _run(world.checkout, 'jj', 'git', 'push', '--bookmark', BRANCH)
+    _ = world.remote.commit('main', 'between.txt', 'landed before the lower one\n')
+    _one_lower_rebased_with_the_work_on_it(world)
+    _ = _run(world.checkout, 'jj', 'git', 'fetch')
+
+
+def _two_lowers(world: World) -> None:
+    _land_lower(world, 0)
+    _ = world.remote.commit('main', 'between.txt', 'landed between the two\n')
+    _land_lower(world, 1)
+
+
+@pytest.mark.parametrize(
+    ('lowers', 'arrange'),
+    [
+        (1, _one_lower),
+        (1, _one_lower_then_restacked),
+        (1, _one_lower_rebased_with_the_work_on_it),
+        (1, _resolved_here),
+        (1, _resolved_here_and_pushed_then_restacked),
+        (1, _both_rebased_and_pushed_before_the_lower_one_was_rebased_again),
+        (2, _two_lowers),
+    ],
+)
+def test_a_stacked_pull_request_lands_by_its_own_commits_once_the_one_under_it_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lowers: int, arrange: Callable[[World], None]
+) -> None:
+    """The first merge pushes the rebase and stops on a red check, so the second compares the pushed head as well."""
+    world = _world(tmp_path, monkeypatch, lowers=lowers)
+    world.review(world.reported)
+    arrange(world)
+    under = world.remote.ref('main')
+    world.forge.reports = [[Check('checks', Bucket.FAIL)], PASSED]
+
+    with pytest.raises(Stopped, match='required checks'):
+        _ = world.merge()
+    assert world.remote.ref(BRANCH) != world.reported
+    _ = world.merge()
+
+    world.landed()
+    # The work alone landed: one commit, which adds its two lines.
+    assert _run(world.remote.bare, 'git', 'rev-list', f'{under}..main').split() == [world.remote.ref('main')]
+    changed = _run(world.remote.bare, 'git', 'diff', '--unified=0', under, 'main')
+    lines = [line for line in changed.splitlines() if line[0] in '+-' and line[:3] not in ('+++', '---')]
+    assert lines == [f'+{UPPER.strip()}', '+the work']
+
+
+@pytest.mark.parametrize('pushed', [False, True], ids=['here', 'on-the-forge'])
+def test_a_stacked_pull_request_whose_own_change_moved_is_not_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pushed: bool
+) -> None:
+    world = _world(tmp_path, monkeypatch, lowers=1)
+    world.review(world.reported)
+    _one_lower_then_restacked(world)
+    if pushed:
+        _ = _run(world.checkout, 'jj', 'git', 'push', '--bookmark', BRANCH)
+        # The indentation alone, which `git patch-id` ignores.
+        _ = world.remote.commit(BRANCH, 'work.txt', '    the work\n')
+        _ = _run(world.checkout, 'jj', 'git', 'fetch')
+    else:
+        _ = _run(world.checkout, 'jj', 'new', BRANCH)
+        _ = (world.checkout / 'work.txt').write_text('    the work\n')
+        _ = _run(world.checkout, 'jj', 'squash', '-u')
+
+    if pushed:
+        with pytest.raises(Refused) as refused:
+            _ = world.merge()
+        assert [r.precondition for r in refused.value.refusals] == [Precondition.HEAD]
+    else:
+        with pytest.raises(Stopped, match='holds another change'):
+            _ = world.merge()
+
+    world.unmerged()
+
+
+def _named_by_another_account(world: World) -> None:
+    _land_lower(world, 0, mine=False)
+
+
+def _merged_without_its_second_line(world: World) -> None:
+    """The lower pull request dropped a line after the work was built on it, which the work's branch still holds."""
+    _land_lower(world, 0, _shared(0) + _LINES[0].format(0))
+
+
+def _second_merged_without_its_second_line(world: World) -> None:
+    _land_lower(world, 0)
+    _land_lower(world, 1, _shared(1) + _LINES[0].format(1))
+
+
+@pytest.mark.parametrize(
+    ('lowers', 'arrange'),
+    [
+        # Nothing names it, so the whole branch is rebased and conflicts.
+        (1, _named_by_another_account),
+        (1, _merged_without_its_second_line),
+        (2, _second_merged_without_its_second_line),
+    ],
+)
+def test_a_stack_nothing_says_the_start_of_stops_with_nothing_pushed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lowers: int, arrange: Callable[[World], None]
+) -> None:
+    # The work leaves `shared.txt` alone, so its own commit would land with no conflict.
+    world = _world(tmp_path, monkeypatch, lowers=lowers, upper='')
+    world.review(world.reported)
+    arrange(world)
+
+    with pytest.raises(Stopped):
+        _ = world.merge()
+
+    assert world.remote.ref(BRANCH) == world.reported
+    world.unmerged()
+
+
+def test_a_restack_pushed_over_a_lower_change_that_moved_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch, lowers=1)
+    world.review(world.reported)
+    _merged_without_its_second_line(world)
+    _restack(world)
+    _ = _run(world.checkout, 'jj', 'new', BRANCH)
+    _ = (world.checkout / 'shared.txt').write_text(_shared(0) + _LINES[0].format(0) + UPPER)
+    _ = _run(world.checkout, 'jj', 'squash', '-u')
+    _ = _run(world.checkout, 'jj', 'git', 'push', '--bookmark', BRANCH)
+
+    with pytest.raises(Refused) as refused:
+        _ = world.merge()
+
+    assert [r.precondition for r in refused.value.refusals] == [Precondition.HEAD]
+    world.unmerged()
+
+
+def test_a_commit_the_review_of_another_pull_request_cites_is_the_branchs_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The branch's three commits are its own, and `main` conflicts with the first two where the other one landed.
+
+    Taken as the head that review read, the cited commit would be where the
+    branch's own commits begin, and the two would never land.
+    """
+    world = _world(tmp_path, monkeypatch, lowers=1, upper='')
+    world.review(world.reported)
+    first = _shared(0) + 'a line main has first\n'
+    _ = world.remote.commit('main', 'shared.txt', first)
+    cites = f'`shared.txt:2` will collide with the open branch at `{world.lowers[0][:12]}`.'
+    said = f'## Review — head {"e" * 40}\n\n1. {cites}\n\n**Verdict: approve.**'
+    _land_lower(world, 0, first + 'what the other one is about\n', merged='e' * 40, said=said)
+
+    with pytest.raises(Stopped) as stopped:
+        _ = world.merge()
+
+    assert stopped.type is Stopped
+    assert world.remote.ref(BRANCH) == world.reported
+    world.unmerged()
 
 
 def _workspaces(world: World) -> list[str]:
@@ -505,6 +776,11 @@ def _moved_and_fetched(text: str) -> Callable[[World], None]:
     return arrange
 
 
+def _reported_out_of_the_store(world: World) -> None:
+    world.reported = 'ab' * 20
+    world.review(world.reported)
+
+
 def _reviewed_earlier(world: World) -> None:
     # The review read the round before the builder's latest report.
     world.review('0123456789ab' + world.reported[12:])
@@ -546,6 +822,7 @@ def _closing_beside_a_sibling(world: World) -> None:
         (_reviewed_earlier, Precondition.REVIEW),
         (_moved_under_a_colon_heading, Precondition.HEAD),
         (_reviewed_under_another_heading, Precondition.REVIEW),
+        (_reported_out_of_the_store, Precondition.HEAD),
         (_closing_beside_a_sibling, Precondition.OTHERS_LIVE),
         (_closing_under_records_that_do_not_read, Precondition.RECORD_UNREADABLE),
     ],
@@ -556,6 +833,7 @@ def _closing_beside_a_sibling(world: World) -> None:
         'unreviewed-head',
         'moved-head-under-a-colon-review',
         'review-answers-is-no-review',
+        'reported-head-out-of-the-store',
         'closes-beside-another',
         'closes-unreadable',
     ],
@@ -689,35 +967,46 @@ def _unreadable_record(world: World) -> None:
 
 
 @pytest.mark.parametrize(
-    'lands',
-    [World.sibling, _claim_other, _unreadable_record],
-    ids=['a-dispatch-on-its-issue', 'a-dispatch-on-another-issue-it-closes', 'a-record-that-does-not-read'],
+    ('lowers', 'lands'),
+    [(0, World.sibling), (0, _claim_other), (0, _unreadable_record), (1, World.sibling)],
+    ids=[
+        'a-dispatch-on-its-issue',
+        'a-dispatch-on-another-issue-it-closes',
+        'a-record-that-does-not-read',
+        'a-dispatch-on-its-issue-the-branch-stacked',
+    ],
 )
 def test_what_lands_in_the_wait_on_an_issue_the_merge_closes_stops_it_with_nothing_merged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lands: Callable[[World], object]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lowers: int, lands: Callable[[World], object]
 ) -> None:
-    world = _world(tmp_path, monkeypatch)
+    world = _world(tmp_path, monkeypatch, lowers=lowers)
     world.forge.keywords = True
     world.review(world.reported)
+    if lowers:
+        _one_lower(world)
     world.forge.in_wait = lambda: lands(world)
 
     with pytest.raises(Stopped):
         _ = world.merge()
 
+    assert world.remote.ref(BRANCH) != world.reported
     assert world.forge.merges == 0
     assert world.forge.requests[PULL].state == 'OPEN'
     assert world.forge.issue(ISSUE).open and world.forge.issue(OTHER).open
 
 
+@pytest.mark.parametrize('lowers', [0, 1], ids=['on-main', 'stacked'])
 def test_a_dispatch_claimed_as_main_moves_under_the_merge_stops_the_next_round(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lowers: int
 ) -> None:
     """The first merge request finds `main` moved, and the next round waits on CI again."""
-    world = _world(tmp_path, monkeypatch)
+    world = _world(tmp_path, monkeypatch, lowers=lowers)
     world.review(world.reported)
+    if lowers:
+        _one_lower(world)
 
     def moves_and_claims() -> None:
-        _ = world.remote.commit('main', 'shared.txt', 'another merge\n')
+        _ = world.remote.commit('main', 'between.txt', 'another merge\n')
         _ = world.sibling()
 
     world.forge.before_merge = moves_and_claims
@@ -726,6 +1015,8 @@ def test_a_dispatch_claimed_as_main_moves_under_the_merge_stops_the_next_round(
         _ = world.merge()
 
     assert world.forge.merges == 1
+    # Up to date with the moved `main`, so the second round pushed.
+    assert world.forge.pull_request(PULL).merge_state == 'CLEAN'
     world.unmerged()
 
 
