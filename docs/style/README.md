@@ -110,7 +110,11 @@ The layers built this way today include the Renovate rule that looks
 pin's channel on; the section of `src/kluster/components/talos/__init__.py`
 that hands what `Secrets` generated on as each consumer's input type,
 which goes once an output type handed to an invoke reaches the provider
-under the provider's names (pulumi/pulumi#15883); the mark
+under the provider's names (pulumi/pulumi#15883); the listen addresses at
+names in `src/kluster/components/apps/syncthing/__init__.py`, which never
+bind and by which the NAS's instance announces the names it is dialed at,
+held by `tests/test_syncthing_announcement.py`, which go once syncthing
+takes an option that states an address to announce; the mark
 `src/kluster/components/monitoring/operator_updates.py` puts on each
 VictoriaMetrics resource, a digest of what it is rendered from, which goes
 once the operator takes a field a resource stops setting off its workload

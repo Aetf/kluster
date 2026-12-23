@@ -391,9 +391,20 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     all the same, its documentation does not state, and upstream calls
     inadvertent
     ([syncthing#8445](https://github.com/syncthing/syncthing/issues/8445)).
-    No offline test reads what syncthing announces, and both sides log
-    an announcement at `DEBUG` alone, so after the bump's `apps` apply
-    a lookup of the instance at the discovery server is the reading.
+    `tests/test_syncthing_announcement.py` holds it in the pin PR's
+    checks: it runs the two pinned images together, the instance on the
+    configuration the component renders, and reads the names back from
+    the server. The lean has ended where the names are missing from the
+    server's record, and where there is no record and the failure gives
+    the instance's `discoveryStatus` as `400 Bad Request`, which is the
+    server refusing every address. The bump then waits until the
+    component states the names another way, or the devices name the
+    instance's addresses themselves, rfc-008 §4.1's fallback. Any other
+    failure is the case's own arrangement, to be repaired there.
+
+    What the case does not read is the deployed pair. That reading is a
+    lookup of the instance at the discovery server after the bump's
+    `apps` apply, since both sides log an announcement at `DEBUG` alone.
     When it is taken depends on the pin:
 
     -   **syncthing's bump** replaces the instance's pod, which
@@ -441,12 +452,14 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     `quic://syncapi.<primary zone>:22000` among `addresses`; the
     instance's pod address, its STUN address and a `relay://` beside
     them are expected. A lookup that answers `200` without the names is
-    the lean broken: the devices then name the instance's addresses
-    themselves, rfc-008 §4.1's fallback. Where the new syncthing takes
-    an option that states an address to announce, the named listen
-    addresses are removable, and the component renders that option
-    instead (`kluster.components.apps.syncthing`, the comment on the
-    pins in `Pulumi.yaml`).
+    the lean broken.
+
+    No test sees syncthing gain an option that states an address to
+    announce, so syncthing's bump reads its release notes for one. Where
+    the new syncthing takes it, the named listen addresses are removable
+    with their case, and the component renders that option instead
+    (`kluster.components.apps.syncthing`, the comment on the pins in
+    `Pulumi.yaml`).
 
     syncthing's bump also reads `FolderConfiguration.Copy` in upstream's
     `lib/config/folderconfiguration.go` at the new tag. While it copies a

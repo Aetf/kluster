@@ -106,10 +106,11 @@ does not state, and upstream calls inadvertent
 ([syncthing#8445](https://github.com/syncthing/syncthing/issues/8445)): the
 named addresses, the last part of `_listen_addresses`, are a workaround for
 syncthing having no option that states an address to announce, and they go
-once the pinned syncthing takes one, which the component then renders. A bump
-of either pin reads the announcement, since no test reads what syncthing
-announces (operations.md §2.6). The instance announces to the discovery
-server at its raw port, by the name it is dialed at
+once the pinned syncthing takes one, which the component then renders. Their
+tripwire is `tests/test_syncthing_announcement.py`, red once the two pinned
+images no longer announce and keep such an address (operations.md §2.6). The
+instance announces to the discovery server at its raw port, by the name it is
+dialed at
 ([Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)).
 Its node answers that name, at the balancer's address or the LAN VIP alike, and
 hands the connection to the server's pod, so the instance arrives there as
