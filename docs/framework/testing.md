@@ -88,8 +88,9 @@ of the same Kubernetes release running the workload controllers beside
 it, and skips and fails as the cases above do. It pulls the server's
 images, the controller manager's and the operator's, each by its digest
 (§7, item 4), the operator's pinned in `tests/pinned_image.py` beside
-the census. A case judges by no elapsed time: it waits until the
-operator reports the resource's generation reconciled,
+the census. No case judges by elapsed time: one pass takes every case's
+resource through its two generations and waits, each time, until the
+operator reports each generation reconciled,
 `status.observedGeneration` at the generation with
 `status.updateStatus` at `operational`, which the operator writes once
 the workload is ready, and the harness's `READY_TIMEOUT` is a

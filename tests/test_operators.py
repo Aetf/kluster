@@ -26,11 +26,10 @@ from pathlib import Path
 from typing import Any, cast
 
 import pinned_image
-import pinned_tools
 import pytest
 import pytest_asyncio
 import yaml
-from control_plane import CASE_TIMEOUT, ApiServer, InServer, running, typed, until
+from control_plane import CASE_TIMEOUT, ApiServer, running, typed, until
 from k8s_base_installation import Run, applied, source_file
 
 from kluster.lib.versions import versions
@@ -347,8 +346,7 @@ def test_the_plugins_chart_is_installed_behind_the_policy_and_its_binding(applie
 
 
 # The policy is applied by the API server the cluster runs
-# (`tests/control_plane.py`), with the `kubectl` `mise.toml` pins copied into
-# the server's container as the client.
+# (`tests/control_plane.py`).
 
 #: A namespace other than the operator's.
 ELSEWHERE = 'elsewhere'
@@ -397,9 +395,8 @@ class Plugin:
 def plugin(applied: Run, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Plugin]:
     """The control plane's API server, holding the policy the program declares for the GPU plugin's class."""
     pinned_image.require_podman("the plugin's class policy is applied by the API server image the cluster runs")
-    kubectl = pinned_tools.located('kubectl')
     files = tmp_path_factory.mktemp('apiserver')
-    with running(LABEL, files, InServer(kubectl)) as apiserver:
+    with running(LABEL, files) as apiserver:
         namespace = applied.inputs(CHART, INTEL_OPERATOR)['namespace']
         for each in (namespace, ELSEWHERE):
             _ = apiserver.must('create', 'namespace', each)

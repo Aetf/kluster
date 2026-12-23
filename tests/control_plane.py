@@ -11,14 +11,36 @@ the release it belongs to, so a moved Kubernetes pin is refused by name until
 the digests of its release are here. `tests/test_apps_database.py`
 holds `etcd`'s tag to the Talos release's.
 
-The server and `etcd` share one network namespace of their own and publish
-nothing, so the client runs inside it too, the way a suite hands it
-(`Client`): a container of its own from an image that carries `kubectl`
-(`BesideServer`), or a static `kubectl` copied into the server's container
-(`InServer`). The server admits every request its authorizer is asked about,
-so what a case reads is admission alone; a request is sent as an account by
-impersonating it, and a write is sent with `--dry-run=server`, which
-admission judges and mutates as it does the write itself.
+The server and `etcd` share one network namespace of their own, and the
+server's port alone is published from it, on a loopback port of the host's.
+The client is the `kubectl` `mise.toml` pins, run on the host. The server
+admits every request its authorizer is asked about, so what a case reads is
+admission alone; a request is sent as an account by impersonating it, and a
+write is sent with `--dry-run=server`, which admission judges and mutates as
+it does the write itself.
+
+**The client reads and writes nothing of whoever runs the suite.** A
+workstation's default context is a live cluster, so `kubectl` is handed an
+environment of one variable, a `HOME` under the caller's `files`, rather than
+the process's own with names taken out of it. `KUBECONFIG`, `KUBERC` and a
+proxy are absent from it, every path `kubectl` finds by itself lies under that
+`HOME`, the discovery it caches included, and the server is the one the
+kubeconfig there names (`ApiServer.kubectl`).
+
+**Any process of the machine can connect to the port, and only the holder of
+the token is answered.** The port is bound on loopback alone, as the suite's
+other published ports are. The server takes no anonymous request, and its one
+token is drawn for it, reaches the client in a file under pytest's temporary
+directory, which its user alone can enter, rather than on a command line, and
+is known to no other server. What it opens is the state in this `etcd`, which
+goes with the containers.
+
+**The containers can dial out.** pasta, which publishes the port, also carries
+the namespace's own connections through the host, so the server, `etcd` and
+every container a suite starts beside them, the operator's image included,
+reach what the suite's user reaches on the network. No suite needs that, and
+it is accepted: it comes with the publisher, as it does for the state
+backend's boxes (`tests/test_state_roles.py`).
 
 **A suite that has a controller act on what it stores** runs the
 controller beside the server, in that network namespace, as the server's
@@ -37,13 +59,15 @@ import json
 import subprocess
 import time
 import uuid
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import host_ports
 import pinned_image
+import pinned_tools
 import process_sessions
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
@@ -93,42 +117,24 @@ CONTROL_PLANE_PINS = {
 _SERVER_IMAGES = ('kube-apiserver', 'etcd')
 #: The server's port, inside the network namespace the containers share.
 SERVER_PORT = 6443
+#: The host's address the server's port is published on.
+ADDRESS = '127.0.0.1'
 #: The user the server's one token authenticates, who sets the server up.
 ADMIN = 'admin'
 #: The bound on one command a case sends the server or podman.
 COMMAND_TIMEOUT = 30
-#: A stop-loss, which nothing asserts on: the waits for the server to answer
-#: and for a policy to take effect.
+#: A stop-loss, which nothing asserts on: the waits for the server to answer,
+#: for its definitions to be established and for a policy to take effect.
 READY_TIMEOUT = 60
 #: The bound on a case that reads the server, past the suite's own: the first
 #: case a worker runs starts the server, behind the pulls of its two images.
-CASE_TIMEOUT = 2 * pinned_image.PULL_TIMEOUT + 2 * READY_TIMEOUT
+CASE_TIMEOUT = 2 * pinned_image.PULL_TIMEOUT + 3 * READY_TIMEOUT
 
-#: Where `InServer` copies `kubectl` to in the server's container, and the
-#: directory it caches discovery in, on the container's writable mount.
-_IN_SERVER_KUBECTL = '/kubectl'
-_IN_SERVER_CACHE = '/certs/kubectl-cache'
 #: Where a container beside the server reads its kubeconfig from, named by
 #: `KUBECONFIG` in its environment and by the controller manager's flag.
 _KUBECONFIG = '/kubeconfig'
-
-
-@dataclass(frozen=True)
-class BesideServer:
-    """The client as a container of its own, from `image`, whose `kubectl` is on its `PATH`, beside the server."""
-
-    image: str
-    """The reference the image is run by, pulled already."""
-
-
-@dataclass(frozen=True)
-class InServer:
-    """The client as a static `kubectl` at `binary`, copied into the server's container and run there."""
-
-    binary: str
-
-
-Client = BesideServer | InServer
+#: What the client's kubeconfig is called, in its `HOME`.
+_CLIENT_KUBECONFIG = 'kubeconfig'
 
 
 def podman(*args: str) -> str:
@@ -150,11 +156,12 @@ def typed(api_version: str, kind: str, inputs: Mapping[str, Any]) -> dict[str, A
 
 @dataclass(frozen=True)
 class ApiServer:
-    """The control plane's API server, reached through `kubectl` as `kubectl` runs it."""
+    """The control plane's API server, reached through `kubectl` on the host."""
 
-    kubectl_argv: tuple[str, ...]
-    """The command that runs `kubectl` inside the server's network namespace, before its own arguments."""
-    token: str
+    _binary: str
+    """The `kubectl` `mise.toml` pins, private as `_home` is, so that no case starts it with another environment."""
+    _home: Path
+    """The client's `HOME`, which holds a kubeconfig that reaches the server as `ADMIN` from the host, `_CLIENT_KUBECONFIG`."""
     label: str
     """The label every container beside the server carries."""
     network: str
@@ -185,26 +192,63 @@ class ApiServer:
             yield name
 
     def kubectl(
-        self, *args: str, user: str | None = None, document: Mapping[str, Any] | None = None
+        self,
+        *args: str,
+        user: str | None = None,
+        document: Mapping[str, Any] | Sequence[Mapping[str, Any]] = (),
+        timeout: float = COMMAND_TIMEOUT,
     ) -> subprocess.CompletedProcess[str]:
-        """`kubectl` with `args`, as `user` where one is named and as `ADMIN` otherwise, reading `document`."""
+        """`kubectl` with `args`, as `user` where one is named and as `ADMIN` otherwise, reading `document`.
+
+        Its environment is `HOME` alone (the module's docstring), so nothing
+        of the caller's reaches it. Several documents go to it one after
+        another rather than as the items of a `List`: it validates a `List`
+        whole, and an item it refuses there keeps every other from being sent.
+        """
+        documents = (document,) if isinstance(document, Mapping) else document
         return process_sessions.run(
             [
-                *self.kubectl_argv,
-                f'--server=https://127.0.0.1:{SERVER_PORT}', '--insecure-skip-tls-verify', f'--token={self.token}',
+                self._binary,
+                f'--kubeconfig={self._home / _CLIENT_KUBECONFIG}',
                 *([f'--as={user}'] if user is not None else []),
                 *args,
             ],
             text=True,
-            timeout=COMMAND_TIMEOUT,
-            input=json.dumps(document) if document is not None else None,
-        )  # fmt: skip
+            timeout=timeout,
+            env={'HOME': str(self._home)},
+            input='\n'.join(map(json.dumps, documents)) if documents else None,
+        )
 
-    def must(self, *args: str, document: Mapping[str, Any] | None = None) -> str:
+    def must(self, *args: str, document: Mapping[str, Any] | Sequence[Mapping[str, Any]] = ()) -> str:
         """`kubectl` with `args` as `ADMIN`, which must succeed."""
         done = self.kubectl(*args, document=document)
         assert done.returncode == 0, done.stderr
         return done.stdout
+
+    def defined(self, *definitions: Mapping[str, Any]) -> None:
+        """Create the custom resource `definitions` and return once the server has established each.
+
+        The server stores a new definition with `status.conditions: null`,
+        a field it never omits, and fills it once its own controllers have
+        judged the definition's names. So a null here reads as not
+        established yet. `kubectl wait --for=condition=` does not read it so:
+        it fails at once with `accessor error: <nil> is of the type <nil>`
+        (`checkCondition` in `kubectl`'s `pkg/cmd/wait/condition.go`, at
+        v0.36.6).
+        """
+        _ = self.must('create', '-f', '-', document=definitions)
+        names = {it['metadata']['name'] for it in definitions}
+
+        def established() -> bool:
+            stored = json.loads(self.must('get', 'customresourcedefinitions', '-o', 'json'))['items']
+            return names <= {
+                it['metadata']['name']
+                for it in stored
+                for condition in it['status']['conditions'] or ()
+                if (condition['type'], condition['status']) == ('Established', 'True')
+            }
+
+        until(established, f'the server did not establish {", ".join(sorted(names))}')
 
     def written(
         self, verb: str, document: Mapping[str, Any], user: str | None = None
@@ -225,15 +269,15 @@ def _common(label: str) -> list[str]:
     return ['--rm', '--label', label, '--timeout', str(pinned_image.CONTAINER_TIMEOUT), process_sessions.LOG_TO_FILE]
 
 
-def _kubeconfig(token: str) -> dict[str, object]:
-    """A kubeconfig that reaches the server as the user `token` authenticates, from inside its network namespace."""
+def _kubeconfig(token: str, port: int) -> dict[str, object]:
+    """A kubeconfig that reaches the server at `port` of loopback, as the user `token` authenticates."""
     return {
         'apiVersion': 'v1',
         'kind': 'Config',
         'clusters': [
             {
                 'name': 'server',
-                'cluster': {'server': f'https://127.0.0.1:{SERVER_PORT}', 'insecure-skip-tls-verify': True},
+                'cluster': {'server': f'https://{ADDRESS}:{port}', 'insecure-skip-tls-verify': True},
             }
         ],
         'users': [{'name': ADMIN, 'user': {'token': token}}],
@@ -243,16 +287,20 @@ def _kubeconfig(token: str) -> dict[str, object]:
 
 
 @contextmanager
-def running(label: str, files: Path, client: Client, *, controllers: tuple[str, ...] = ()) -> Generator[ApiServer]:
-    """The server, answering, with `client` beside it, for as long as the block lasts; every container is removed after.
+def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Generator[ApiServer]:
+    """The server, answering, for as long as the block lasts; every container is removed after.
 
     Each container carries `label`, the census of what a run left, and is
     bounded by `pinned_image.CONTAINER_TIMEOUT`. `files` is a directory of the
     caller's, which takes the server's service-account key, token file and
-    kubeconfig. Where `controllers` names any, the controller manager runs
-    those controllers beside the server, as `ADMIN`, with no leader election
-    and nothing served.
+    kubeconfig, and the client's `HOME`. Where `controllers` names any, the
+    controller manager runs those controllers beside the server, as `ADMIN`,
+    with no leader election and nothing served.
+
+    The port the server is published on is one `host_ports` reserved, never
+    one podman picks (framework/testing.md §1.2).
     """
+    kubectl = pinned_tools.located('kubectl')
     names = (*_SERVER_IMAGES, *(('kube-controller-manager',) if controllers else ()))
     images = {name: pinned_image.pulled(CONTROL_PLANE_PINS[name]) for name in names}
     key = ec.generate_private_key(ec.SECP256R1())
@@ -261,48 +309,42 @@ def running(label: str, files: Path, client: Client, *, controllers: tuple[str, 
     token = uuid.uuid4().hex
     _ = (files / 'tokens.csv').write_text(f'{token},{ADMIN},{ADMIN},"system:masters"\n')
     kubeconfig = files / 'kubeconfig'
-    _ = kubeconfig.write_text(json.dumps(_kubeconfig(token)))
+    _ = kubeconfig.write_text(json.dumps(_kubeconfig(token, SERVER_PORT)))
+    home = files / 'client'
+    home.mkdir()
     suffix = uuid.uuid4().hex[:12]
-    etcd, server, beside = (f'kluster-test-{role}-{suffix}' for role in ('etcd', 'apiserver', 'client'))
+    etcd, server = (f'kluster-test-{role}-{suffix}' for role in ('etcd', 'apiserver'))
     common = _common(label)
-    shared = ['--network', f'container:{etcd}']
-    # The two beside etcd go first: podman refuses to remove a container whose network another shares.
-    with process_sessions.removing(beside, server, etcd, timeout=COMMAND_TIMEOUT):
+    # The server goes first: podman refuses to remove a container whose network another shares.
+    with process_sessions.removing(server, etcd, timeout=COMMAND_TIMEOUT):
+        # `etcd`'s container is the one whose network the others join, so it
+        # publishes the server's port. pasta is named rather than left to the
+        # host's default, and binds the port before `podman run` returns.
+        with host_ports.reserved(ADDRESS) as port:
+            _ = podman(
+                'run', '--detach', '--name', etcd, *common,
+                '--network', 'pasta', '--publish', f'{ADDRESS}:{port}:{SERVER_PORT}', '--tmpfs', '/data',
+                images['etcd'], 'etcd', '--data-dir=/data',
+                '--listen-client-urls=http://127.0.0.1:2379', '--advertise-client-urls=http://127.0.0.1:2379',
+                '--listen-peer-urls=http://127.0.0.1:2380',
+            )  # fmt: skip
+        _ = (home / _CLIENT_KUBECONFIG).write_text(json.dumps(_kubeconfig(token, port)))
+        # The server binds every address of the namespace, since which of them
+        # pasta delivers the host's connections to is its release's to choose.
+        # Nothing reaches the namespace but through the published port.
         _ = podman(
-            'run', '--detach', '--name', etcd, *common, '--network', 'none', '--tmpfs', '/data',
-            images['etcd'], 'etcd', '--data-dir=/data',
-            '--listen-client-urls=http://127.0.0.1:2379', '--advertise-client-urls=http://127.0.0.1:2379',
-            '--listen-peer-urls=http://127.0.0.1:2380',
-        )  # fmt: skip
-        _ = podman(
-            'create', '--name', server, *common, *shared, '--tmpfs', '/certs',
+            'create', '--name', server, *common, '--network', f'container:{etcd}', '--tmpfs', '/certs',
             images['kube-apiserver'], 'kube-apiserver',
             '--etcd-servers=http://127.0.0.1:2379', f'--secure-port={SERVER_PORT}',
-            '--bind-address=127.0.0.1', '--advertise-address=127.0.0.1', '--cert-dir=/certs',
+            '--bind-address=0.0.0.0', '--advertise-address=127.0.0.1', '--cert-dir=/certs',
             '--service-cluster-ip-range=10.0.0.0/24', '--service-account-issuer=https://kubernetes.default.svc',
             '--service-account-key-file=/sa.pub', '--service-account-signing-key-file=/sa.key',
-            '--token-auth-file=/tokens.csv', '--authorization-mode=AlwaysAllow',
+            '--token-auth-file=/tokens.csv', '--anonymous-auth=false', '--authorization-mode=AlwaysAllow',
         )  # fmt: skip
         for name in ('sa.key', 'sa.pub', 'tokens.csv'):
             _ = podman('cp', str(files / name), f'{server}:/{name}')
-        match client:
-            case InServer(binary):
-                _ = podman('cp', binary, f'{server}:{_IN_SERVER_KUBECTL}')
-                argv = (
-                    'podman',
-                    'exec',
-                    '--interactive',
-                    server,
-                    _IN_SERVER_KUBECTL,
-                    f'--cache-dir={_IN_SERVER_CACHE}',
-                )
-                _ = podman('start', server)
-            case BesideServer(image):
-                _ = podman('start', server)
-                _ = podman('run', '--detach', '--name', beside, *common, *shared, '--entrypoint', 'sleep', image,
-                           str(pinned_image.CONTAINER_TIMEOUT))  # fmt: skip
-                argv = ('podman', 'exec', '--interactive', beside, 'kubectl')
-        apiserver = ApiServer(argv, token, label, f'container:{etcd}', kubeconfig)
+        _ = podman('start', server)
+        apiserver = ApiServer(kubectl, home, label, f'container:{etcd}', kubeconfig)
         until(lambda: apiserver.kubectl('get', '--raw', '/readyz').returncode == 0, 'the API server did not answer')
         if not controllers:
             yield apiserver

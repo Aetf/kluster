@@ -40,10 +40,12 @@ workaround for an upstream defect is a layer of its own"). Its members:
 -   this module and `tests/test_host_ports.py`;
 -   the reservation around each `podman run` that publishes a port: in
     `_network` of `tests/test_state_roles.py`, which every network
-    container there is started through, and in the `box` fixture of
-    `tests/test_release_lock.py`;
+    container there is started through, in the `box` fixture of
+    `tests/test_release_lock.py`, and in `running` of
+    `tests/control_plane.py`, which every suite's API server is started
+    through;
 -   the `port` those sites pass to `_published` and `_network_container`,
-    and to `--publish` in that fixture;
+    and to `--publish` in that fixture and in `running`;
 -   `test_the_port_a_box_is_reached_on_lies_outside_the_ephemeral_range`
     and the tripwire,
     `test_remove_the_reserved_ports_once_podman_holds_the_port_it_picks`,

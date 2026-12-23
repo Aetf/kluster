@@ -11,13 +11,21 @@ bundle `update_crds` writes from the charts the cluster installs
 a `VMAgent`, which the operator renders as a Deployment, and on a
 `VMAlertmanager`, which it renders as a StatefulSet, each of zero replicas,
 since no node runs a pod here. The first generation of each places its pod
-(`PLACED`); the second is the case's.
+(`PLACED`); the second is the case's (`generations`).
 
-A case judges by no elapsed time. It waits for the operator to have
-finished reconciling the resource's generation (`reconciled`): the
-resource's `status.observedGeneration` at its `metadata.generation`, with
-`status.updateStatus` `operational`, which the operator writes once the
-workload is ready (`reconcile/status.go` L405-425 at operator v0.74.0).
+**One pass drives them all** (`driven`): it creates every resource, waits
+for the operator, replaces every resource and waits again, so the cases wait
+as long as the slowest of them rather than one after another. Each case has a
+resource of its own per kind and reads that resource's workload by its name,
+and a resource that fell short in the pass fails its own case alone, with
+what the pass found of it.
+
+No case judges by elapsed time. A resource counts once the operator has
+finished reconciling the generation the pass wrote (`finished`): the
+resource's `metadata.generation` and `status.observedGeneration` both at that
+number, with `status.updateStatus` `operational`, which the operator writes
+once the workload is ready and in one patch with the generation
+(`reconcile/status.go` L398-440 at operator v0.74.0).
 `control_plane.READY_TIMEOUT` is the stop-loss.
 
 -   **The defect**: a second generation that drops the three fields leaves
@@ -42,18 +50,17 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import pinned_image
-import pinned_tools
 import process_sessions
 import pytest
 import pytest_asyncio
 import yaml
-from control_plane import COMMAND_TIMEOUT, CONTROL_PLANE_PINS, READY_TIMEOUT, ApiServer, InServer, running, until
+from control_plane import COMMAND_TIMEOUT, CONTROL_PLANE_PINS, READY_TIMEOUT, ApiServer, running
 from k8s_base_installation import Run, applied
 
 from kluster.components.monitoring import history_store_spec, memory, stack_values
@@ -81,8 +88,8 @@ WATCHED = 'monitoring'
 
 #: The bound on a tripwire case, past the suite's own: the first a worker
 #: runs starts the server and the controllers behind the pulls of the control
-#: plane's pins and the operator's, and waits for the server and the
-#: definitions; each case waits for two reconciles.
+#: plane's pins and the operator's, and waits for the server, the
+#: definitions and the two generations of the pass.
 TRIPWIRE_TIMEOUT = (len(CONTROL_PLANE_PINS) + 1) * pinned_image.PULL_TIMEOUT + 4 * READY_TIMEOUT
 
 #: What a first generation sets: each of the three fields a pod's constraints
@@ -110,6 +117,10 @@ REQUIRED: dict[str, dict[str, Any]] = {
     'VMAgent': {'remoteWrite': [{'url': 'http://store.invalid:8428/api/v1/write'}]},
     'VMAlertmanager': {},
 }
+
+
+#: The cases of the tripwire, which name the resources each reads.
+DEFECT, DETOUR, CONTROL = 'defect', 'detour', 'control'
 
 
 def stack_chart() -> ChartPin:
@@ -141,62 +152,106 @@ class Operated:
 def operated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Operated]:
     pinned_image.require_podman('the tripwire runs the operator image the cluster runs')
     operator = pinned_image.pulled(pinned_image.VICTORIA_METRICS_OPERATOR)
-    kubectl = pinned_tools.located('kubectl')
     files = tmp_path_factory.mktemp('apiserver')
-    with running(LABEL, files, InServer(kubectl), controllers=CONTROLLERS) as apiserver:
-        bundled = definitions()
-        _ = apiserver.must('create', '-f', '-', document={'apiVersion': 'v1', 'kind': 'List', 'items': bundled})
-        _ = apiserver.must(
-            'wait', '--for=condition=Established', *(f'crd/{it["metadata"]["name"]}' for it in bundled),
-            f'--timeout={READY_TIMEOUT}s',
-        )  # fmt: skip
+    with running(LABEL, files, controllers=CONTROLLERS) as apiserver:
+        apiserver.defined(*definitions())
         _ = apiserver.must('create', 'namespace', WATCHED)
         with apiserver.alongside('vm-operator', operator, env={'WATCH_NAMESPACE': WATCHED}) as container:
             yield Operated(apiserver, container)
 
 
-def resource(kind: str, name: str, spec: Mapping[str, Any]) -> dict[str, Any]:
-    """A `kind` of zero replicas named `name`, with `spec` beside what the kind requires."""
+@dataclass(frozen=True)
+class Resource:
+    """The resource of `kind` a case of the tripwire reads, named for the case and the kind."""
+
+    case: str
+    kind: str
+
+    @property
+    def name(self) -> str:
+        return f'{self.case}-{self.kind.lower()}'
+
+    @property
+    def workload(self) -> str:
+        """The name of the workload the operator renders the resource as."""
+        return f'{WORKLOADS[self.kind][1]}-{self.name}'
+
+    def __str__(self) -> str:
+        return f'{self.kind}/{self.name}'
+
+
+def manifest(resource: Resource, spec: Mapping[str, Any]) -> dict[str, Any]:
+    """`resource`, of zero replicas, with `spec` beside what its kind requires."""
     return {
         'apiVersion': TRIPWIRE_VERSION,
-        'kind': kind,
-        'metadata': {'name': name, 'namespace': WATCHED},
-        'spec': {'replicaCount': 0, **REQUIRED[kind], **spec},
+        'kind': resource.kind,
+        'metadata': {'name': resource.name, 'namespace': WATCHED},
+        'spec': {'replicaCount': 0, **REQUIRED[resource.kind], **spec},
     }
 
 
-def read(apiserver: ApiServer, kind: str, name: str) -> dict[str, Any]:
-    return cast('dict[str, Any]', json.loads(apiserver.must('get', kind, name, '--namespace', WATCHED, '-o', 'json')))
+def objects(apiserver: ApiServer, kinds: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Every object of `kinds` in the watched namespace, by its name."""
+    found = json.loads(apiserver.must('get', ','.join(kinds), '--namespace', WATCHED, '-o', 'json'))
+    return {it['metadata']['name']: it for it in cast('list[dict[str, Any]]', found['items'])}
 
 
-def reconciled(operated: Operated, kind: str, name: str) -> None:
-    """Return once the operator has finished reconciling the resource's generation, within the stop-loss.
+def finished(stored: Mapping[str, Any], generation: int) -> bool:
+    """Whether `stored`, the object the server holds for a resource, is at `generation` and reconciled there."""
+    status = stored.get('status', {})
+    return (
+        stored['metadata']['generation'] == status.get('observedGeneration') == generation
+        and status.get('updateStatus') == 'operational'
+    )
 
-    A miss carries the operator's last log lines, which name what it waits on.
+
+@dataclass(frozen=True)
+class Reached:
+    """What the server holds for a resource the operator has finished reconciling: its own object, and its workload's."""
+
+    stored: dict[str, Any]
+    workload: dict[str, Any]
+
+
+def reconciled(
+    operated: Operated, verb: str, generation: int, manifests: Mapping[Resource, Mapping[str, Any]]
+) -> tuple[dict[Resource, Reached], dict[Resource, str]]:
+    """Send `manifests` through `verb`, which makes each resource's `generation`, and wait for every one.
+
+    Returns the resources the operator finished, and what was found of each
+    it did not. `kubectl wait` watches one resource after another under a
+    single bound, so it reports every resource behind one that never finished
+    as unfinished too. Its status therefore decides nothing: each resource is
+    judged by its own state, read after the wait. The workloads are read
+    after the resources, so each is the one of a reconcile already seen
+    finished.
     """
-
-    def finished() -> bool:
-        stored = read(operated.apiserver, kind, name)
-        status = stored.get('status', {})
-        return (
-            status.get('observedGeneration') == stored['metadata']['generation']
-            and status.get('updateStatus') == 'operational'
-        )
-
-    try:
-        until(finished, f'the operator finished no reconcile of {kind} {name}')
-    except AssertionError as missed:
-        logs = process_sessions.run(
-            ['podman', 'logs', '--tail', '20', operated.operator], text=True, timeout=COMMAND_TIMEOUT
-        )
-        missed.add_note(logs.stdout + logs.stderr)
-        raise
-
-
-def workload(operated: Operated, kind: str, name: str) -> dict[str, Any]:
-    """The workload the operator renders the resource `name` of `kind` as."""
-    typ, prefix = WORKLOADS[kind]
-    return read(operated.apiserver, typ, f'{prefix}-{name}')
+    apiserver = operated.apiserver
+    sent = apiserver.kubectl(verb, '-f', '-', document=list(manifests.values()))
+    waited = apiserver.kubectl(
+        'wait', f'--for=jsonpath={{.status.observedGeneration}}={generation}',
+        '--for=jsonpath={.status.updateStatus}=operational', *(str(it) for it in manifests),
+        '--namespace', WATCHED, f'--timeout={READY_TIMEOUT}s', timeout=READY_TIMEOUT + COMMAND_TIMEOUT,
+    )  # fmt: skip
+    stored = objects(apiserver, WORKLOADS)
+    workloads = objects(apiserver, (typ for typ, _ in WORKLOADS.values()))
+    reached = {
+        it: Reached(stored[it.name], workloads[it.workload])
+        for it in manifests
+        if it.name in stored and it.workload in workloads and finished(stored[it.name], generation)
+    }
+    if len(reached) == len(manifests):
+        return reached, {}
+    logs = process_sessions.run(
+        ['podman', 'logs', '--tail', '40', operated.operator], text=True, timeout=COMMAND_TIMEOUT
+    )
+    said = '\n'.join((sent.stderr, waited.stderr, logs.stdout + logs.stderr))
+    return reached, {
+        it: f'the operator finished no reconcile of generation {generation} of {it}, stored as '
+        f'{json.dumps(stored.get(it.name))}\n{said}'
+        for it in manifests
+        if it not in reached
+    }
 
 
 def pod_fields(rendered: Mapping[str, Any]) -> dict[str, Any]:
@@ -205,48 +260,73 @@ def pod_fields(rendered: Mapping[str, Any]) -> dict[str, Any]:
     return {key: pod[key] for key in PLACED if key in pod}
 
 
-def updated(
-    operated: Operated, kind: str, name: str, first: Mapping[str, Any], second: Mapping[str, Any]
-) -> dict[str, Any]:
-    """The workload of a resource created with the spec `first` and replaced with `second`, each reconciled."""
-    _ = operated.apiserver.must('create', '-f', '-', document=resource(kind, name, first))
-    reconciled(operated, kind, name)
-    assert pod_fields(workload(operated, kind, name)) == {key: first[key] for key in PLACED if key in first}, (
-        'the first generation did not reach the workload'
-    )
-    stored = read(operated.apiserver, kind, name)
-    stored['spec'] = resource(kind, name, second)['spec']
-    _ = operated.apiserver.must('replace', '-f', '-', document=stored)
-    reconciled(operated, kind, name)
-    return workload(operated, kind, name)
+def generations() -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
+    """The two specs each case's resources are given, one after the other, by the case."""
+    chart = stack_chart()
+    return {
+        DEFECT: (PLACED, {}),
+        DETOUR: (marked_spec(chart, PLACED), marked_spec(chart, {})),
+        CONTROL: (PLACED, {**PLACED, 'priorityClassName': 'kluster-test-second'}),
+    }
+
+
+@dataclass(frozen=True)
+class Driven:
+    """What the pass left of each resource: its workload after the second generation, or what it fell short with."""
+
+    workloads: Mapping[Resource, dict[str, Any]]
+    missed: Mapping[Resource, str]
+
+    def rendered(self, case: str, kind: str) -> dict[str, Any]:
+        """The workload of the resource `case` has of `kind`; a resource that fell short fails the caller, and it alone."""
+        resource = Resource(case, kind)
+        assert resource not in self.missed, self.missed[resource]
+        return self.workloads[resource]
+
+
+@pytest.fixture(scope='module')
+def driven(operated: Operated) -> Driven:
+    """Every resource of the tripwire's cases, taken through its two generations at once.
+
+    A first generation that did not reach its workload leaves nothing for
+    the second to take away, so that resource is not taken further.
+    """
+    specs = generations()
+    resources = [Resource(case, kind) for case in specs for kind in WORKLOADS]
+    first, missed = reconciled(operated, 'create', 1, {it: manifest(it, specs[it.case][0]) for it in resources})
+    seconds: dict[Resource, dict[str, Any]] = {}
+    for it, reached in first.items():
+        if (found := pod_fields(reached.workload)) == PLACED:
+            seconds[it] = {**reached.stored, 'spec': manifest(it, specs[it.case][1])['spec']}
+        else:
+            missed[it] = f'the first generation of {it} did not reach its workload, which carries {found}'
+    second, fell_short = reconciled(operated, 'replace', 2, seconds)
+    return Driven({it: reached.workload for it, reached in second.items()}, {**missed, **fell_short})
 
 
 @pytest.mark.timeout(TRIPWIRE_TIMEOUT)
 @pytest.mark.parametrize('kind', sorted(WORKLOADS))
-def test_the_operator_leaves_on_the_workload_a_field_its_resource_stops_setting(operated: Operated, kind: str) -> None:
+def test_the_operator_leaves_on_the_workload_a_field_its_resource_stops_setting(driven: Driven, kind: str) -> None:
     """The defect: a second generation that sets none of the three fields leaves the workload carrying all three.
 
     The comparison skips a difference whose desired value is a nil pointer,
     an empty string or an empty slice, and nothing else changed. Red once
     the operator applies the removal by itself: `operator_updates` then goes.
     """
-    rendered = updated(operated, kind, f'defect-{kind.lower()}', PLACED, {})
-
-    assert pod_fields(rendered) == PLACED
+    assert pod_fields(driven.rendered(DEFECT, kind)) == PLACED
 
 
 @pytest.mark.timeout(TRIPWIRE_TIMEOUT)
 @pytest.mark.parametrize('kind', sorted(WORKLOADS))
-def test_a_resource_the_layer_marks_reaches_its_workload_whole(operated: Operated, kind: str) -> None:
+def test_a_resource_the_layer_marks_reaches_its_workload_whole(driven: Driven, kind: str) -> None:
     """The detour: the same two generations, each marked, leave the workload with none of the three, and the second's mark.
 
     The operator copies the mark onto the workload and, on a changed
     annotation, replaces the workload's whole spec. Red once either stops.
     """
-    chart = stack_chart()
-    first, second = marked_spec(chart, PLACED), marked_spec(chart, {})
+    _, second = generations()[DETOUR]
 
-    rendered = updated(operated, kind, f'detour-{kind.lower()}', first, second)
+    rendered = driven.rendered(DETOUR, kind)
 
     assert pod_fields(rendered) == {}
     assert rendered['metadata']['annotations'][RENDERED_FROM] == mark_of(second)
@@ -254,13 +334,11 @@ def test_a_resource_the_layer_marks_reaches_its_workload_whole(operated: Operate
 
 @pytest.mark.timeout(TRIPWIRE_TIMEOUT)
 @pytest.mark.parametrize('kind', sorted(WORKLOADS))
-def test_a_field_its_resource_changes_reaches_the_workload(operated: Operated, kind: str) -> None:
+def test_a_field_its_resource_changes_reaches_the_workload(driven: Driven, kind: str) -> None:
     """The control: a second generation that changes one field reaches the workload, so the second is reconciled."""
-    second = {**PLACED, 'priorityClassName': 'kluster-test-second'}
+    _, second = generations()[CONTROL]
 
-    rendered = updated(operated, kind, f'control-{kind.lower()}', PLACED, second)
-
-    assert pod_fields(rendered) == second
+    assert pod_fields(driven.rendered(CONTROL, kind)) == second
 
 
 # The layer's own cases.

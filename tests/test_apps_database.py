@@ -34,7 +34,7 @@ import process_sessions
 import pytest
 import pytest_asyncio
 import yaml
-from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, BesideServer, typed, until
+from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, typed, until
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
 from talos_images import default_images
@@ -931,8 +931,7 @@ def test_a_drill_stopped_at_its_deadline_still_removes_its_cluster(declared: Rec
 # -- The drill, admitted ------------------------------------------------------------------
 #
 # The drills' policy is judged by the API server the cluster runs
-# (`tests/control_plane.py`), with `kubectl` from the drill's own image as the
-# client, beside it.
+# (`tests/control_plane.py`).
 
 #: The policy's types, and the one CRD the policy is about.
 ADMISSION_POLICY = 'kubernetes:admissionregistration.k8s.io/v1:ValidatingAdmissionPolicy'
@@ -981,11 +980,9 @@ def drill_account(monitor: Recorder, namespace: str, database: str | None = None
 def apiserver(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ApiServer]:
     """The control plane's API server, holding the drills' policy and the parameters of every declared drill."""
     pinned_image.require_podman("the drills' policy is judged by the API server image the cluster runs")
-    client_image = pinned_image.pulled(DRILL_IMAGE)
     files = tmp_path_factory.mktemp('apiserver')
-    with control_plane.running(LABEL, files, BesideServer(client_image)) as running:
-        _ = running.must('create', '-f', '-', document=definition(CLUSTER_DEFINITION))
-        _ = running.must('wait', '--for=condition=Established', f'crd/{CLUSTER_DEFINITION}', '--timeout=30s')
+    with control_plane.running(LABEL, files) as running:
+        running.defined(definition(CLUSTER_DEFINITION))
         namespaces = {'ledger', 'pair', BARE}
         for namespace in sorted(namespaces):
             _ = running.must('create', 'namespace', namespace)
