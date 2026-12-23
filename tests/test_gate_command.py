@@ -25,8 +25,9 @@ summary.
 **Part of the suite** is a launch whose positional argument names a path under
 `tests/`, a `.py` file or a node id, a drill's `tests/live` (testing.md §5)
 among them, and it carries its own `<N>`. So does a launch that passes
-`--pull-images`, which runs no case: it pulls the images the suite runs and
-exits (`pinned_image.PULL_IMAGES`). Every other launch is **the gate**, and
+`--part`, which runs one of the parts CI splits the suite into, and one that
+passes `--pull-images`, which runs no case: it pulls the images the suite runs
+and exits (`pinned_image.PULL_IMAGES`). Every other launch is **the gate**, and
 every gate launch carries one `<N>`.
 """
 
@@ -56,6 +57,8 @@ PROSE_LAUNCH = re.compile(r'\brun(?:\s+-\S+)*(?:\s+--)?\s+pytest\b')
 FORM = re.compile(r'(?:[A-Z_][A-Z0-9_]*=\S* )*timeout (\d+) mise x (?:uv )?-- uv run pytest(?: \S+)*')
 #: Options whose value is the next word, which is therefore not a test path.
 TAKES_A_VALUE = {'-k', '-m', '-p', '-c', '-o', '-n', '--ignore', '--deselect', '--rootdir', '--confcutdir'}
+#: Options that leave a launch with less than the suite to run.
+LESS_THAN_THE_SUITE = {pinned_image.PULL_IMAGES, '--part'}
 PART_OF_THE_SUITE = re.compile(r'tests/.|.*\.py\b|.*::')
 #: A double-backtick span may quote a single backtick (CommonMark §6.1).
 SPAN = re.compile(r'(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)', re.DOTALL)
@@ -70,7 +73,7 @@ class Launch(NamedTuple):
 
 
 def _the_gate(arguments: str) -> bool:
-    """Whether a launch runs the whole suite: up to the command's end, no positional argument selects tests, and no option pulls the images instead."""
+    """Whether a launch runs the whole suite: up to the command's end, no positional argument selects tests, and no option leaves it less to run."""
     try:
         words = iter(shlex.split(arguments, comments=True))
     except ValueError:  # a quote opened before the launch closes after it
@@ -78,7 +81,7 @@ def _the_gate(arguments: str) -> bool:
     for word in words:
         if any(operator in word for operator in '|;&<>'):
             break
-        if word == pinned_image.PULL_IMAGES:
+        if word in LESS_THAN_THE_SUITE:
             return False
         if word in TAKES_A_VALUE:
             next(words, None)
@@ -200,7 +203,9 @@ def every_launch() -> list[Launch]:
         ('uv run pytest tests/live', True, None, False),
         ('timeout 60 mise x -- uv run pytest test_b2.py', True, '60', False),
         ('timeout 60 mise x -- uv run pytest -q test_b2::test_one', True, '60', False),
-        # So is the launch that pulls the suite's images and runs no case.
+        # So is the launch of one of CI's parts, and the one that pulls the
+        # suite's images and runs no case.
+        ('timeout 900 mise x -- uv run pytest -q --part "$PART"', True, '900', False),
         ('timeout 840 mise x -- uv run pytest --pull-images', True, '840', False),
         ('timeout 3600 mise x -- uv run pytest -q && echo --pull-images', True, '3600', True),
         # Prose launches only through `run`; it names the script and its path
@@ -311,7 +316,7 @@ def test_the_prose_code_is_every_code_line_but_pythons() -> None:
 def test_the_scan_finds_the_places_testing_md_names() -> None:
     """The positive control: the form test alone would pass on a scan that finds nothing."""
     places = {launch.place for launch in every_launch() if launch.gate}
-    named = {'.github/workflows/checks.yml', '.github/workflows/sdk-regenerate.yml', *PROSE}
+    named = {'.github/workflows/sdk-regenerate.yml', *PROSE}
 
     assert named <= places, f'the scan no longer finds {sorted(named - places)}'
 

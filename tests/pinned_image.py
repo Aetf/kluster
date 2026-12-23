@@ -24,7 +24,7 @@ refuses an image the census does not hold, by its name, so a pull added
 without its entry fails on its first run. The census is what CI fetches
 ahead of the suite: `pytest --pull-images` (`PULL_IMAGES`, registered in
 `conftest`) pulls the whole of it and exits before collecting anything
-(`pull_images`), and the `Images` step of `checks` runs it before `Tests`
+(`pull_images`), and the `Images` step of `checks.yml` runs it before `Tests`
 (framework/ci.md §3). A pull inside the suite competes with the four
 workers' containers, and with the other workers pulling the same image for
 a module fixture of their own, and has been seen at a fraction of the rate

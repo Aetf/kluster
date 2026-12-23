@@ -56,12 +56,33 @@ at once, and `auto` would start a worker per core for each of them. So a
 case shares the machine with three others of the suite's own, and holds
 only state that is its own: its `tmp_path`, its backend and its
 `PULUMI_HOME`, a container named for the case. A run aimed at one case
-passes `-n 0`, which runs it in the `pytest` process itself. `addopts`
-also passes `-rfEs`: the summary `pytest` gives by default, failures and
-errors, with every skipped case and its reason added.
+passes `-n 0`, which runs it in the `pytest` process itself.
+
+`addopts` also passes `--dist worksteal`, under which a worker with nothing
+left takes half of the longest queue. In the default order of
+`pytest-xdist`, a worker is handed a run of neighboring cases, so a module
+of slow ones runs on one worker while the others end. And it passes `-rfEs`:
+the summary `pytest` gives by default, failures and errors, with every
+skipped case and its reason added.
+
+CI's gate runs the suite in parts side by side, one job each, and
+`--part I/N` is the part a run takes, counted from zero:
+
+```bash
+timeout 1200 mise x uv -- uv run pytest --part 0/3
+```
+
+The part a module falls to is a hash of its own path
+(`pytest_ignore_collect` in `tests/conftest.py`). So every module is in
+exactly one part, a new one is in a part from the day it is written with no
+list to add it to, and the parts together are the suite. A module goes
+whole, so what its cases share is set up in one part only, and a part
+that collects nothing fails, `pytest`'s own exit 5. How many parts there
+are, and why, is [ci.md](ci.md) §3.
+
 `tests/test_state_roles.py` skips where the Postgres image it runs is
-not local, and runs on CI as it does on a workstation, because `checks`
-pulls that image before the tests ([ci.md](ci.md) §3), apart from the
+not local, and runs on CI as it does on a workstation, because
+`checks.yml` pulls that image before the tests ([ci.md](ci.md) §3), apart from the
 tripwire on each of its workarounds, whose verdict is the runner's:
 where the podman or pasta it runs on no longer has the defect a
 workaround answers, that tripwire fails on CI and skips anywhere else.
@@ -73,7 +94,7 @@ instead.
 
 Every image a case pulls is in the census of `tests/pinned_image.py`, and
 `pulled`, through which every case pulls one, refuses an image the census
-does not hold, naming it. On CI the `Images` step of `checks` pulls the
+does not hold, naming it. On CI the `Images` step of each part pulls the
 whole census before the run, with `pytest --pull-images`, which pulls and
 exits without collecting a case, so each case finds its images local rather
 than pulling them beside the workers' containers ([ci.md](ci.md) §3). On a
@@ -124,15 +145,17 @@ and the run is bounded twice against that, at two scales:
     summary is printed. A kill there ends with status 124 and no summary,
     so the bound is a hang guard the ordinary run never approaches rather
     than a budget: about three times the suite's duration on the slower
-    class of the GitHub-hosted runners `checks` runs on, read off the
-    `Tests` step of its green runs, and read again from that record when
-    the suite outgrows it. The suite's duration there falls into two
+    class of GitHub's hosted runners, read off the `Tests` step of green
+    runs of the whole suite, today those of `sdk-regenerate.yml`, and read
+    again from that record when the suite outgrows it. The suite's duration there falls into two
     classes, and the `Types` step, one `basedpyright` process, splits the
     same way, so the classes are read as two speeds of machine rather
     than as load: as of 2026-12-01 the faster runs the suite in 683–987 s,
     median 813 s, and the slower, about a third of the runs, in 1070 s to
     past 1200 s (one run was killed at the old bound), median 1121 s,
-    which puts the bound at 3600 s. The step prints the runner's CPU model, which
+    which puts the bound at 3600 s. A part carries a bound of its own,
+    1200 s, by the same rule over the longest part. The `Tests` step of
+    `checks.yml` prints the runner's CPU model, which
     turns that reading into an observation, and through `--durations=30`
     the slowest cases and setups, which are what the next reading splits
     the suite by.
@@ -145,11 +168,12 @@ form, timed and through `mise`, and every launch of the whole suite to one
 number. What CI executes it finds by definition: every launch it knows
 the spelling of — `pytest` or `py.test` as a word or at the end of a path,
 or `-m pytest` — in any workflow or local action, today the `Tests` step
-of `checks.yml` and of `sdk-regenerate.yml`. The prose it reads is a
+of `sdk-regenerate.yml` for the whole suite, and of `checks.yml` for a
+part of it. The prose it reads is a
 named set of documents, each read whole — AGENTS.md, README.md and this
 one, the ones that write the command out. Any other document points at
 one of those rather than writing its own. A run aimed at part of the
-suite, such as a drill's (§5), is not the gate and carries its own number,
+suite, such as a drill's (§5) or one of CI's parts, is not the gate and carries its own number,
 and so does the launch that pulls the census and runs no case,
 `pytest --pull-images`, whose number is its step's.
 

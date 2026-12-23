@@ -53,6 +53,11 @@ authenticated with the job's token, and that token reaches no step that runs
 the program, a console script that runs a `pulumi` subcommand of the program
 read as that subcommand.
 
+And `checks`, the one job of the gate branch protection requires, answers for
+every other job of its workflow (framework/ci.md §3): it needs each of them
+but the alert, runs for a pull request whatever they came to, and passes only
+when all of them succeeded.
+
 And every `Up` step that applies a stack whose objects start pods on the
 control planes runs `pulumi up` at the parallelism the workflow's own `env`
 holds (cluster/nodes.md §1.2), held by running the step against stand-ins for
@@ -325,7 +330,7 @@ USES_LINE = re.compile(r'^[ \t-]*uses:[ \t]*(.*?)[ \t]*$', re.MULTILINE)
 
 
 def _parsed_uses(path: Path) -> list[object]:
-    """Every `uses:` value a workflow's jobs and steps, or an action's steps, set."""
+    """Every `uses:` value a workflow's jobs and steps, or an action's steps, set, a step an alias repeats read once."""
     where = github_name(path)
     document = read_workflow(path)
     if path.parent.name == 'workflows':
@@ -333,12 +338,14 @@ def _parsed_uses(path: Path) -> list[object]:
     else:
         jobs = [mapping(document.get('runs'), f'{where} runs:')]
     found: list[object] = []
+    #: By identity: the YAML read hands every alias the one object its anchor is.
+    steps: dict[int, dict[str, object]] = {}
     for job in jobs:
         if 'uses' in job:
             found.append(job['uses'])
-        steps = cast('list[object]', job.get('steps', []))
-        found.extend(step['uses'] for step in (mapping(s, f'{where} step') for s in steps) if 'uses' in step)
-    return found
+        for step in cast('list[object]', job.get('steps', [])):
+            steps[id(step)] = mapping(step, f'{where} step')
+    return found + [step['uses'] for step in steps.values() if 'uses' in step]
 
 
 def test_every_action_from_outside_this_repository_is_pinned_by_commit() -> None:
@@ -391,6 +398,59 @@ def test_every_workflow_denies_its_jobs_the_actions_cache() -> None:
         if 'cache-mode' in declared
     ]
     assert overriding == [], f'jobs with a mode of their own: {overriding}'
+
+
+CHECKS = GITHUB / 'workflows' / 'checks.yml'
+#: One job's own result, as an expression reads it.
+NEEDED_RESULT = re.compile(r'\$\{\{ needs\.([\w-]+)\.result \}\}')
+
+
+def test_the_parts_of_the_suite_are_the_whole_of_it() -> None:
+    """A module whose part no job runs is a module CI never runs, and nothing else says so."""
+    jobs = workflow_jobs(read_workflow(CHECKS), 'checks.yml')
+    parts = [
+        str(mapping(job.get('env'), f'{name} env:')['PART'])
+        for name, job in jobs.items()
+        if any('--part "$PART"' in str(step.get('run')) for step in _steps(job, name))
+    ]
+
+    assert parts, 'no job of checks.yml runs a part of the suite'
+    assert sorted(parts) == [f'{part}/{len(parts)}' for part in range(len(parts))]
+
+
+# `abandoned` is what GitHub gives a job no runner took, though its documentation does not list it.
+@pytest.mark.parametrize('result', ['success', 'failure', 'cancelled', 'skipped', 'abandoned', ''])
+def test_the_required_context_passes_only_when_every_job_of_the_gate_succeeded(tmp_path: Path, result: str) -> None:
+    """A job of the gate that `checks` does not need, or whose result it lets by, reports and never blocks.
+
+    `result` is each job's in turn, with every other a success. A required
+    context whose job is skipped counts as passed, so the condition is held to
+    run the job whatever the ones it needs came to. No job of the gate is a
+    matrix, whose one result stands for jobs that can disagree.
+    """
+    jobs = workflow_jobs(read_workflow(CHECKS), 'checks.yml')
+    verdict = jobs['checks']
+    needed = set(_needs(verdict))
+    assert needed == set(jobs) - {'checks', 'alert'}
+    assert [name for name in needed if 'strategy' in jobs[name]] == []
+
+    condition = Condition(str(verdict.get('if', '')), 'checks.yml checks')
+    assert condition.runs({'github.event_name': 'pull_request'}, succeeded=result == 'success')
+
+    (step,) = _steps(verdict, 'checks.yml checks')
+    env = mapping(step.get('env'), 'checks.yml checks env:')
+    for name in needed:
+
+        def as_ended(read: re.Match[str], bad: str = name) -> str:
+            return result if read.group(1) == bad else 'success'
+
+        done = process_sessions.run(
+            ['bash', '-e', '-c', str(step['run'])],
+            cwd=tmp_path,
+            env=os.environ | {key: NEEDED_RESULT.sub(as_ended, str(value)) for key, value in env.items()},
+            timeout=PLAN_STEP_TIMEOUT,
+        )
+        assert (done.returncode == 0) == (result == 'success'), f'{name} ended {result!r}'
 
 
 ZEROTIER = GITHUB / 'actions' / 'zerotier' / 'action.yml'

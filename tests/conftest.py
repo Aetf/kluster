@@ -45,6 +45,10 @@ them (`pinned_image.pull_images`). The option is here, in the `pytest`
 process, because the census it pulls is test code, which no console script
 under `src/` can import.
 
+`pytest --part I/N` runs one of the `N` parts the suite is split into, the
+modules whose path falls to it (`pytest_ignore_collect`), so that `N` runners
+share it (framework/testing.md §1).
+
 The last two are workarounds for the Pulumi SDK, each kept apart so that it
 can be deleted whole: `mocked_runs_release_their_tasks` drops from the SDK's
 set of tracked outputs every task whose event loop has closed; and the last
@@ -60,6 +64,7 @@ has finished.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import pickle
 import threading
@@ -111,11 +116,26 @@ pytest_plugins = ('committed_stack_files',)
 FLOOR = {'I': 1, 'M': 8192, 'P': 1}
 
 
+#: The option that runs one part of the suite.
+PART = '--part'
+
+
+def _part(text: str) -> tuple[int, int]:
+    """`I/N` as the part and how many there are; a part that is not one of them is refused as a usage error."""
+    part, _, parts = text.partition('/')
+    if not 0 <= int(part) < int(parts):
+        raise ValueError(text)
+    return int(part), int(parts)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         pinned_image.PULL_IMAGES,
         action='store_true',
         help='pull every image the suite runs (pinned_image.census) and exit without collecting',
+    )
+    parser.addoption(
+        PART, type=_part, metavar='I/N', help='run part I of the N the suite is split into, counted from 0'
     )
 
 
@@ -124,6 +144,24 @@ def pytest_cmdline_main(config: pytest.Config) -> int | None:
     if config.getoption(pinned_image.PULL_IMAGES):
         return pinned_image.pull_images(pinned_image.census())
     return None
+
+
+def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
+    """Whether `--part` leaves this module to another part: the hash of its path falls to exactly one of them.
+
+    The path is taken from the root of the checkout, so every process and
+    every machine splits the suite alike. A module goes whole, so what its
+    cases share is set up in one part, and it is left out before it is
+    imported. A part no module falls to collects nothing, which `pytest`
+    exits non-zero on. A module named on the command line runs whatever its
+    part: `pytest` asks nothing about a path it was given.
+    """
+    part: tuple[int, int] | None = config.getoption(PART)
+    if part is None or collection_path.is_dir():
+        return None
+    path = collection_path.relative_to(config.rootpath).as_posix()
+    falls_to = int.from_bytes(hashlib.sha256(path.encode()).digest()) % part[1]
+    return True if falls_to != part[0] else None
 
 
 #: Where the patch that closes the file layer is kept between the two hooks below.

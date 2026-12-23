@@ -115,6 +115,12 @@ def test_main_requires_only_checks_that_always_run(stack: Forge) -> None:
 PULL_REQUEST_TYPES = frozenset({'opened', 'synchronize', 'reopened'})
 
 
+#: The condition of a job that runs on every pull request, whatever the jobs it
+#: needs came to. Compared whole, because one that merely contains these words
+#: can mean their opposite.
+RUNS_WHATEVER_IT_NEEDS = "always() && github.event_name == 'pull_request'"
+
+
 def checks_every_pull_request_reports(branch: str) -> set[str]:
     """The check name of every job that runs, under that name, on each pull request to `branch`.
 
@@ -123,8 +129,8 @@ def checks_every_pull_request_reports(branch: str) -> set[str]:
     `branches` (or names none, and does not ignore it), and runs for every
     activity a pull request's commits bring (its `types`, where it names
     any). A job of it counts when nothing can skip it or expand its name: no
-    `if:`, no `needs:` -- a job is skipped when one it needs fails -- and no
-    matrix. Each such job reports a check under its `name:`, or its id where
+    matrix, and either `RUNS_WHATEVER_IT_NEEDS` as its condition or no `if:`
+    and no `needs:`, since a job is skipped when one it needs fails. Each such job reports a check under its `name:`, or its id where
     it has none.
     """
     names: set[str] = set()
@@ -149,7 +155,8 @@ def checks_every_pull_request_reports(branch: str) -> set[str]:
         names |= {
             str(job.get('name', name))
             for name, job in workflow_jobs(workflow, github_name(path)).items()
-            if not {'if', 'needs'} & job.keys() and 'matrix' not in cast('dict[str, object]', job.get('strategy') or {})
+            if (not {'if', 'needs'} & job.keys() or job.get('if') == RUNS_WHATEVER_IT_NEEDS)
+            and 'matrix' not in cast('dict[str, object]', job.get('strategy') or {})
         }
     return names
 

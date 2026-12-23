@@ -322,15 +322,17 @@ with their addressing and role tag: physical/gateway.md §2.1.
 Job names below are the ones the checks tab shows.
 
 ```
-PR      checks.yml:         checks
+PR      checks.yml:         static | prose | tests-0 | tests-1 | tests-2 ─→ checks
 push                          (AGENTS.md's gate as CI runs it, without
-                               the cloud; the gate is one job, so that
-                               `checks` is the one required context it
-                               reports (§5) — the step list is the
-                               workflow's own, and a pull request runs
-                               every step a push does; the `alert` job
-                               beside it runs only on a push)
-                            ──failed on a push──→ alert
+                               the cloud; its jobs run side by side, and
+                               `checks`, green only when every one of
+                               them succeeded, is the one required
+                               context they report (§5) — the step list
+                               is the workflow's own, and a pull request
+                               runs every step a push does; `checks`
+                               runs only on a pull request, and the
+                               `alert` job only on a push)
+                            ──any failed on a push──→ alert
 
 PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
                               (parallel, report-only; all three or none —
@@ -382,9 +384,52 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                                — see the alert-producer bullet)
 ```
 
--   **The prose gate's whole-tree pass is the longest step of `checks`
-    after the tests, and one file per invocation is a measured constraint
-    rather than caution.**
+-   **The gate runs as jobs side by side, and `checks` answers for them
+    all.** `static` is what needs no container, `prose` is the markdown,
+    and each `tests-<n>` is one part of the suite, by `pytest`'s
+    `--part` ([testing.md](testing.md) §1). `main` requires one context
+    of them, `checks`, a last job that `needs:` every one. It is
+    conditioned `always()`, because a job is skipped where one it needs
+    did not succeed, and a required context whose job is skipped counts
+    as passed. **It passes on `success` alone**: a job that no runner
+    took ends without a step run, and its result reads `abandoned`, which
+    is not among the results GitHub documents, so a list of the bad ones
+    would let it by. **A part is a job of its own and not an entry of a
+    matrix**, because a matrix has one result for all its jobs, and
+    GitHub does not document what it is where they disagree.
+    `tests/test_workflow_shape.py` holds the parts to the whole suite,
+    and `checks` to the result of every one of these jobs. On a push
+    nothing reads the context, and the job stands down: a newer push
+    cancels the jobs of the run on `main`, and a red verdict on them would
+    be a failure for the alert to read, where a superseded run stays
+    silent.
+-   **A newer push cancels a run of the gate job by job.** Each job but
+    `checks` is in a concurrency group of its own, `checks-<job>` with
+    the ref. A cancelled run still owes its `checks`, red and on the old
+    head, and that job waits for a runner like any other. In a group of
+    the whole workflow, no job of the new run would start until it had
+    one.
+-   **`checks` is not reported until every job it needs has ended.**
+    GitHub creates a job's check only then, so while the parts run, the
+    pull request reports no `checks` at all rather than a pending one.
+    The unattended merge (below) waits for it to be reported first.
+    `dispatch merge` asks for the merge once, is refused while `checks`
+    is missing, and then waits for it.
+-   **The suite is in three parts: a third is what brings the longest
+    under ten minutes on the slower class of runner, and a fourth would
+    end no sooner.** A part pays for its own runner before its first case,
+    about three minutes, nearly all of it the images (below), and takes
+    one of the twenty jobs the account runs at once, which every open
+    pull request and `main` share. With three, the longest part's cases
+    take about two thirds of the time the longest of two takes. With
+    four, the modules fall so that the longest part is as long as the
+    longest of three. The number is the count of the `tests-<n>` jobs,
+    and the cases' durations each part's log prints are what it is read
+    again from.
+-   **The prose gate's whole-tree pass is the longest job of the gate,
+    and only an event with no base commit, or a change to the prose
+    gate's machinery, runs it; one file per invocation is a measured
+    constraint rather than caution.**
     `ltex-cli-plus` checks the markdown files an event added or
     modified — a pull request's against the `main` it merges onto, a
     push's against the commit `main` moved from — one file per
@@ -439,7 +484,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the box runs, and skips where no copy of either is local rather than
     fetch one in the middle of a run. A runner starts with an empty image
     store, so without a pull every one of its cases skips. The `Podman`
-    step of `checks` pulls the images `settings.POSTGRES_IMAGE` and
+    step of each part pulls the images `settings.POSTGRES_IMAGE` and
     `settings.PGBOUNCER_IMAGE` pin -- each by its tag and the digest the box
     runs, so CI tests the images a box is running -- by those digests, and
     tags each with its pin's repository and tag, which is what lets the
@@ -450,8 +495,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     its own registry, GitHub's. Pulling by the digest means each registry
     serves the pinned image or nothing. The cost is
     small beside what it buys: the pull takes seconds, and the module
-    runs in about ten seconds under the suite's four workers, inside a
-    `Tests` step of 11 to 20 minutes ([testing.md](testing.md) §1).
+    a small share of the suite's time.
     Those cases are the only ones that hold the box's roles, its client
     authentication and its dump script to a real server. A pull that fails fails the step rather
     than leaving the module to skip, since a green run that skipped it
@@ -466,7 +510,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the census in `tests/pinned_image.py`, every image a case pulls, and
     `pulled`, through which every case pulls, refuses an image the
     census does not hold, so an image cannot reach the suite without
-    reaching the step. The step runs `pytest --pull-images`, an option
+    reaching the step. Each part pulls the whole of it, because the census
+    does not say which module runs which image. The step runs `pytest --pull-images`, an option
     `tests/conftest.py` registers, which pulls the census and exits
     before collecting anything: the census is part of the suite, which a
     console script under `src/` cannot import. It pulls one image at a
@@ -505,10 +550,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     systemd support, so it manages its control groups itself and logs
     its events to a file, where a workstation's podman hands both to
     systemd.
--   **The pin is `mise.ci.toml`'s, which only `checks` loads.** mise
+-   **The pin is `mise.ci.toml`'s, which only the suite's parts load.** mise
     loads that configuration beside `mise.toml` only where `MISE_ENV`
-    is `ci`. `checks` sets that on its job, so its install puts the
-    pinned podman in and its `mise x` puts it on the path ahead of the
+    is `ci`. `checks.yml` sets that on those jobs, so their install puts the
+    pinned podman in and their `mise x` puts it on the path ahead of the
     runner's. Nothing else sets it, so a workstation's `mise x` keeps
     that host's own podman. Its lock is
     `mise.ci.lock`, which `mise.toml`'s `locked` binds as it binds
@@ -566,8 +611,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     joined, the join's reading again on failure. The composite holds what every such job needs on the runner before the
     program runs, in one place: mise at its pin (the installer bullet
     below), `uv sync --locked`, and the plugin install of the next
-    bullet. `checks` and `sdk-regenerate` run no stack and set up on
-    their own. The install runs before the state backend is written into
+    bullet. The jobs of `checks.yml` and `sdk-regenerate.yml` run no
+    stack and set up on their own. The install runs before the state backend is written into
     the checkout, so the CLI finds no backend then. It needs none: it
     reads the backend only for Pulumi Cloud credentials to hand the
     plugins it installs, and for the registry to resolve a package
@@ -915,9 +960,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     up-to-date branch (§5), and the merge API refuses while either is
     outstanding — and nothing orders `prove` after `checks`, which are
     two workflows started by the same event, so the merge has no reason
-    to find them finished. The merge job therefore blocks on
-    `gh pr checks --required --watch` before it merges, and a required
-    check that goes red takes that job down with it. It also stands
+    to find them finished. The merge job therefore waits until every
+    context the protection names is reported, since `checks` is not
+    until its parts end, then blocks on `gh pr checks --required
+    --watch` before it merges, and a required check that goes red takes
+    that job down with it. A context that is never reported is waited for
+    until the job's own bound ends it, `cancelled`, with nothing merged.
+    It also stands
     down on a draft, which `pull_request` fires for and `gh pr merge`
     refuses — a red job where the point was a merge. **The merge is of
     the head the run was started for**: `classify` refuses a pull

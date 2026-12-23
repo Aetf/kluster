@@ -6,6 +6,9 @@ name: checks
 # too; the one job that does -- `alert`, on a red push to `main` -- never runs
 # for a pull request. A pull request and a push run the same steps
 # (framework/ci.md §3).
+#
+# The gate is several jobs side by side, and `checks` is the one that answers
+# for them all: the context branch protection requires.
 
 on:
   pull_request:
@@ -13,38 +16,37 @@ on:
   push:
     branches: [main]
 
-concurrency:
-  group: checks-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 # No job here reads or writes the Actions cache (threat-model.md §2.5).
 cache-mode: none
 
+# A push cancels what is left of the run before it job by job: each job of the
+# gate is in a group of its own, and `checks` is in none. A cancelled run still
+# owes its `checks`, which waits for a runner, and a group over the whole
+# workflow would hold every job of the new run until that one had ended.
 jobs:
-  checks:
+  # What needs no container: formatting, lint, types, layering and the
+  # appliance's pins.
+  static:
+    concurrency:
+      group: checks-static-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-26.04
-    # Every step carries a bound of its own, so a hung step fails by name and
-    # the alert below fires for it. This one is the sum of theirs, a `uses:`
-    # step twice for its `post` phase, plus five minutes for the runner's own
-    # phases -- a backstop for what no step bound reaches (framework/ci.md §3).
-    timeout-minutes: 205
-    # Every mise command in the job reads `mise.ci.toml` beside `mise.toml`,
-    # so the install puts the pinned podman in, and every `mise x` puts it on
-    # the path ahead of the runner image's (framework/ci.md §3).
-    env:
-      MISE_ENV: ci
+    # Every step of every job here carries a bound of its own, so a hung step
+    # fails by name and the alert below fires for it. A job's own bound is the
+    # sum of its steps', a `uses:` step twice for its `post` phase, plus five
+    # minutes for the runner's own phases -- a backstop for what no step bound
+    # reaches (framework/ci.md §3).
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-        with:
-          # The prose step diffs against the base commit, which a shallow
-          # clone does not have.
-          fetch-depth: 0
 
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
+      - &mise
+        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
         timeout-minutes: 5
         with:
           # Pinned like every tool `mise.toml` manages, and for the same
@@ -60,7 +62,8 @@ jobs:
       # build uv installs for `.python-version` -- and the OpenSSL that build
       # carries, which is what every TLS connection a job's Python makes runs
       # on (`kluster.scripts.interpreter`).
-      - name: Install dependencies
+      - &dependencies
+        name: Install dependencies
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -90,6 +93,84 @@ jobs:
       - name: Imports
         timeout-minutes: 5
         run: mise x uv -- uv run lint-imports
+
+      # Renovate can bump a pinned version but cannot recompute its digest;
+      # this is what stops a stale hash from reaching the appliance.
+      - name: Pinned artifacts
+        timeout-minutes: 5
+        run: mise x uv -- uv run state-backend pins
+
+  prose:
+    concurrency:
+      group: checks-prose-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    # The sum of its steps' bounds and the runner's phases, as `static`'s.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+        with:
+          # The prose step diffs against the base commit, which a shallow
+          # clone does not have.
+          fetch-depth: 0
+
+      - *mise
+      - *dependencies
+
+      # The prose gate AGENTS.md describes, run the way it says: the
+      # `prose` script (`kluster.scripts.prose`) decides which markdown the
+      # event changed, writes the checker's configuration from the two word
+      # lists under `.vscode/`, and hands the checker one file per
+      # invocation, under a per-file bound it tells from a finding --
+      # framework/ci.md §3 says why each, and the module how.
+      #
+      # The step's own bound sits above a whole-tree pass, the longest a
+      # healthy run of it gets, with room for files that stall and are
+      # killed at the per-file bound.
+      - name: Prose
+        timeout-minutes: 60
+        env:
+          # push: the commit `main` moved from. PR: the checkout is GitHub's
+          # merge of the head into `main`, so its first parent is the `main`
+          # the change is being merged onto. Not `pull_request.base.sha`,
+          # which is `main` as of the pull request's creation and never
+          # moves, so the range checked would grow by whatever `main` gained
+          # since.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          # The launcher takes `JAVA_HOME` before the Java the archive
+          # bundles, and the runner image sets it to a Java 17 that cannot
+          # load the checker's class files (compiled for 21). Empty, the
+          # launcher falls back to the bundled runtime and never consults
+          # the `java` on PATH.
+          JAVA_HOME: ''
+        run: mise x uv -- uv run prose "$BASE"
+
+  # The suite, in parts side by side: a job for each, which runs the modules
+  # whose path falls to its `PART` (`--part`, framework/testing.md §1).
+  # `tests/test_workflow_shape.py` holds the parts to the whole suite. Why it
+  # is this many is framework/ci.md §3.
+  #
+  # Each is a job of its own rather than an entry of a matrix, so that `checks`
+  # reads the result of each: a matrix has one result for all its jobs, which
+  # GitHub does not document for the ones that disagree.
+  tests-0:
+    concurrency:
+      group: checks-tests-0-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    # The sum of its steps' bounds and the runner's phases, as `static`'s.
+    timeout-minutes: 75
+    # Every mise command in the job reads `mise.ci.toml` beside `mise.toml`,
+    # so the install puts the pinned podman in, and every `mise x` puts it on
+    # the path ahead of the runner image's (framework/ci.md §3).
+    env:
+      MISE_ENV: ci
+      PART: 0/3
+    steps: &part
+      - *checkout
+      - *mise
+      - *dependencies
 
       # `tests/test_state_roles.py` runs the appliance's Postgres roles in the
       # images the box runs, Postgres and the PgBouncer in front of it, and
@@ -197,14 +278,6 @@ jobs:
           id=$(mise x -- podman pull --quiet "$repository@$digest")
           mise x -- podman tag "$id" "$repository:$tag"
 
-      # Renovate can bump a pinned version but cannot recompute its digest;
-      # this is what stops a stale hash from reaching the appliance. It takes
-      # seconds, so it runs ahead of the tests, and a stale pin fails the job
-      # before a full run rather than after one.
-      - name: Pinned artifacts
-        timeout-minutes: 5
-        run: mise x uv -- uv run state-backend pins
-
       # Every image a case runs, pulled ahead of the cases that run it: the
       # census in `tests/pinned_image.py`, which `pulled` holds every pull of
       # the suite to. A pull inside the suite competes with the workers'
@@ -230,54 +303,77 @@ jobs:
 
       # A hung case fails by name under the per-case bound `pyproject.toml`
       # configures; the outer `timeout` is the hang guard for what that
-      # cannot reach, about three times the run on the slower class of
-      # hosted runner, so that the ordinary run never meets it
+      # cannot reach, about three times the longest part on the slower class
+      # of hosted runner, so that the ordinary run never meets it
       # (framework/testing.md §1). The step's own bound sits above that outer
       # one, so the hang that one can catch is reported by it. The runner's
       # CPU model and the slowest cases and setups (`--durations`) are in the
-      # log, which is what the bound is next read from.
+      # log, which is what the bound is next read from. A part that runs no
+      # case is red: `pytest` exits 5.
       - name: Tests
-        timeout-minutes: 65
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           grep -m1 '^model name' /proc/cpuinfo || echo 'model name: not in /proc/cpuinfo'
-          timeout 3600 mise x -- uv run pytest -q --durations=30
+          timeout 1200 mise x -- uv run pytest -q --durations=30 --part "$PART"
 
-      # The prose gate AGENTS.md describes, run the way it says: the
-      # `prose` script (`kluster.scripts.prose`) decides which markdown the
-      # event changed, writes the checker's configuration from the two word
-      # lists under `.vscode/`, and hands the checker one file per
-      # invocation, under a per-file bound it tells from a finding --
-      # framework/ci.md §3 says why each, and the module how.
-      #
-      # A step inside this job rather than a job of its own: branch protection
-      # requires the context `checks` by name (`REQUIRED_CHECKS` in the
-      # `github` stack), so a separate job would report and never block.
-      #
-      # The step's own bound sits above a whole-tree pass, the longest a
-      # healthy run of it gets, with room for files that stall and are
-      # killed at the per-file bound.
-      - name: Prose
-        timeout-minutes: 60
+  tests-1:
+    concurrency:
+      group: checks-tests-1-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    env:
+      MISE_ENV: ci
+      PART: 1/3
+    steps: *part
+
+  tests-2:
+    concurrency:
+      group: checks-tests-2-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 75
+    env:
+      MISE_ENV: ci
+      PART: 2/3
+    steps: *part
+
+  # The one context of this workflow that branch protection requires
+  # (`REQUIRED_CHECKS` in the `github` stack): green only when every job above
+  # succeeded. A required context whose job is skipped counts as passed, and a
+  # job is skipped where one it needs did not succeed, so this one runs
+  # whatever the others came to. It passes on `success` and on nothing else: a
+  # job no runner took reads `abandoned`, which GitHub's own list of results
+  # leaves out, so a list of the bad ones would let it by.
+  #
+  # On a push nothing reads the context, and the job stands down: a push
+  # cancels the run of the one before it, whose cancelled jobs raise no
+  # alert, and a red verdict on them would (framework/ci.md §3).
+  checks:
+    needs: [static, prose, tests-0, tests-1, tests-2]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Every job succeeded
+        timeout-minutes: 5
         env:
-          # push: the commit `main` moved from. PR: the checkout is GitHub's
-          # merge of the head into `main`, so its first parent is the `main`
-          # the change is being merged onto. Not `pull_request.base.sha`,
-          # which is `main` as of the pull request's creation and never
-          # moves, so the range checked would grow by whatever `main` gained
-          # since.
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
-          # The launcher takes `JAVA_HOME` before the Java the archive
-          # bundles, and the runner image sets it to a Java 17 that cannot
-          # load the checker's class files (compiled for 21). Empty, the
-          # launcher falls back to the bundled runtime and never consults
-          # the `java` on PATH.
-          JAVA_HOME: ''
-        run: mise x uv -- uv run prose "$BASE"
+          RESULTS: |-
+            static ${{ needs.static.result }}
+            prose ${{ needs.prose.result }}
+            tests-0 ${{ needs.tests-0.result }}
+            tests-1 ${{ needs.tests-1.result }}
+            tests-2 ${{ needs.tests-2.result }}
+        run: |
+          echo "$RESULTS"
+          while read -r job result; do
+            [ "$result" = success ] || { echo "::error::$job ended '$result'"; exit 1; }
+          done <<<"$RESULTS"
 
   # The alert job (framework/ci.md §3); its playbook is §3.1 there.
   alert:
-    needs: [checks]
+    needs: [static, prose, tests-0, tests-1, tests-2, checks]
     if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
     uses: ./.github/workflows/alert.yml
     with:

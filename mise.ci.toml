@@ -1,6 +1,6 @@
-# The tools the `checks` job adds to `mise.toml`'s, and nothing else reads.
+# The tools the test jobs of `checks.yml` add to `mise.toml`'s, and nothing else reads.
 # mise loads this file beside `mise.toml` only where `MISE_ENV` is `ci`, which
-# the `checks` job sets and nothing else does, so a workstation's `mise x`
+# those jobs set and nothing else does, so a workstation's `mise x`
 # never puts these on its path. Its lock is `mise.ci.lock`, held as
 # `mise.lock` is: `mise.toml`'s `[tool_config] locked` binds it too, `mise
 # lock` with `MISE_ENV=ci` moves an entry, and `tests/test_mise_lock.py` holds
@@ -16,6 +16,6 @@
 # runtime it calls -- conmon, crun, runc, netavark, aardvark-dns, pasta,
 # fuse-overlayfs and catatonit -- at the releases its `Dockerfile` names, one
 # release per podman release, under podman's version. The archive's
-# configuration is not taken: `checks`' Podman step points the runner's own
+# configuration is not taken: their `Podman` step points the runner's own
 # `/etc/containers` at these binaries (framework/ci.md §3).
 "github:mgoltzsche/podman-static" = { version = "6.2.0", bin_path = "podman-linux-amd64/usr/local/bin" }

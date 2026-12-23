@@ -268,12 +268,24 @@ jobs:
       # (framework/ci.md §5), and the merge API refuses while either is
       # outstanding. Nothing orders `prove` after `checks` -- they are two
       # workflows started by the same event -- so the merge would otherwise
-      # race a precondition it has no reason to win. This is not a delay
-      # standing in for a condition: `--required` names exactly the contexts
-      # branch protection names, `--watch` returns when they reach a terminal
-      # state, and a failure exits non-zero so the merge below never runs.
+      # race a precondition it has no reason to win. GitHub reports a job only
+      # once the jobs it needs have ended, so `checks` is missing from the pull
+      # request until its parts are done, and `--watch` returns once the checks
+      # already reported are green. So the first loop waits until every context
+      # branch protection names is reported, and `--watch` then until each
+      # reaches a terminal state; a failure exits non-zero so the merge below
+      # never runs.
       - name: Wait for the required checks
-        run: gh pr checks "$PR" --required --watch --fail-fast --interval 15
+        run: |
+          set -euo pipefail
+          contexts=$(gh api "repos/$GH_REPO/branches/main" --jq '.protection.required_status_checks.contexts[]')
+          for context in $contexts; do
+            echo "waiting for $context to be reported (checks is once its parts end, usually about ten minutes)"
+            until gh pr checks "$PR" --required --json name --jq '.[].name' | grep -Fx "$context"; do
+              sleep 15
+            done
+          done
+          gh pr checks "$PR" --required --watch --fail-fast --interval 15
 
       # Rebase, never squash: squashing rewrites the committer to
       # noreply@github.com. Of the head this run classified and proved, and no

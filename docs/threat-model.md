@@ -157,7 +157,8 @@ Every release the installation runs and did not write:
     the SDKs in install;
 -   GitHub Actions;
 -   mise, the tools `mise.toml` pins, and those `mise.ci.toml` adds for
-    the `checks` job, the podman its cases run containers on among them;
+    the test jobs of `checks.yml`, the podman their cases run containers
+    on among them;
 -   the ZeroTier client the CI member installs;
 -   the Pulumi providers and the bridged SDKs;
 -   the Helm charts and the manifests the cluster installs;

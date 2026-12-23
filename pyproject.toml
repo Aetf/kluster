@@ -245,10 +245,12 @@ timeout_method = "signal"
 # isolated from its neighbors fails before a push rather than after it. Four
 # because the CI runner has four cores, and a fixed count rather than `auto`
 # because a workstation here runs several agents' gates at once: `auto` would
-# start a worker per core for each of them. `-rfEs` is pytest's own summary,
-# failures and errors, with every skipped case and its reason added, so a
-# skip is read rather than counted.
-addopts = "-n 4 -rfEs"
+# start a worker per core for each of them. An idle worker steals half of the
+# longest queue left: in xdist's default order a worker is handed a whole run
+# of neighboring cases, so a module of slow ones runs on one worker while the
+# others end. `-rfEs` is pytest's own summary, failures and errors, with every
+# skipped case and its reason added, so a skip is read rather than counted.
+addopts = "-n 4 --dist worksteal -rfEs"
 # An async fixture runs on its case's loop unless it names another, so one
 # scoped wider than a case states `loop_scope` beside its `scope`;
 # tests/test_suite_fixtures.py holds that over every module under `tests/`.
