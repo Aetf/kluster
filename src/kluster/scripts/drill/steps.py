@@ -21,7 +21,8 @@ ahead of anything that stops: the kit's password, a capacity reading where OCI
 refuses the drill its own, and the word (`WORD`) that licenses the rest. A run
 that goes on from later is given what it lacks ahead of its first part
 (`at_start`), so no part after either asks for anything unless something has
-failed.
+failed. What the kit's password opened, it does not lack: the process that
+opened it left it with a holder (`kept`).
 
 A step runs by name only once every step before it is recorded as a pass, and
 one of `UP_TO_THE_REBUILD` only until it or the loss is.
@@ -56,6 +57,7 @@ from kluster.scripts.credentials import derived, escrow, oci_recovery, pulumi_co
 from kluster.scripts.credentials import workstation as slots
 from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
 from kluster.scripts.drill import capacity, chain, jobs, readings, record, scope, stores
+from kluster.scripts.drill.kept import Generations, Holder, Identity, NotKept
 from kluster.scripts.drill.readings import NoReading, Reading
 from kluster.scripts.drill.record import Record, Verdict, now
 from kluster.scripts.drill.tools import Background, Completed, Mode, Session, stop_left
@@ -105,11 +107,11 @@ CONTROL_PLANE_LABEL = 'node-role.kubernetes.io/control-plane'
 FSYNC_BUCKET = '0.008'
 
 
-def _restore_sealing_key(vault: escrow.Vault) -> sealing.Restore:
-    """`credentials derived sealing-key restore`, over an escrow already open."""
-    return derived.sealing_key_restore(
-        lambda: vault,
-        registry=vault.registry,
+def _restore_sealing_key(keys: Generations) -> sealing.Restore:
+    """`credentials derived sealing-key restore`, over the generations already open."""
+    return derived.restore_opened_sealing_keys(
+        keys.numbered,
+        registry=escrow.Registry.open(),
         physical=oci_recovery.physical_stack(slots.bundle_dir()),
         certificate_file=derived.SEALING_CERTIFICATE_FILE,
     )
@@ -124,14 +126,16 @@ class Sitting:
     legacy: str | None = None
     #: The keys of the steps this run takes, unless one stops.
     ahead: tuple[str, ...] = ()
-    #: The escrow, opened with the kit at the start of a run that restores the
-    #: sealing key.
-    vault: Annotated[escrow.Vault | None, Secret] = field(default=None, repr=False, compare=False)
+    #: The sealing key's generations, had at the start of a run that restores
+    #: them: opened with the kit, or from the holder an earlier process left.
+    keys: Annotated[Generations | None, Secret] = field(default=None, repr=False, compare=False)
     #: The peak recorder, once a step has started it.
     recorder: Background | None = None
 
     kit: Callable[[], KdbxStore] = KdbxStore.from_env
-    restore: Callable[[escrow.Vault], sealing.Restore] = _restore_sealing_key
+    restore: Callable[[Generations], sealing.Restore] = _restore_sealing_key
+    #: What keeps `keys` for the run's later processes.
+    holder: Holder = field(default_factory=Holder)
     background: Callable[..., Background] = Background.start
 
     def end(self) -> None:
@@ -599,6 +603,7 @@ def _stand_down(ctx: Context) -> None:
         if not enabled:
             ctx.record.keep_fact(DISABLED, False)
         left += [f'`{shlex.join(done.argv)}` ({done.said})' for done in enabled]
+    _ = _let_go(ctx)
     if left:
         ctx.note(f'still frozen, since these did not take; put each right by hand: {"; ".join(left)}')
         return
@@ -737,6 +742,8 @@ CAPACITY = 'capacity'
 OWED = 'owed'
 #: The peak recorder's pid and start time, while the run that started it may still run it.
 RECORDER = 'recorder'
+#: The pid and start time of the process that holds the sealing key's generations for a run gone on from later.
+HOLDER = 'holder'
 
 #: The workflows that write the estate or move `main` with nobody reading:
 #: the deploy chain, and the merge of a Renovate pull request whose previews
@@ -959,8 +966,11 @@ def _domains(ctx: Context) -> frozenset[str] | None:
 
 
 def _open_kit(ctx: Context) -> bool:
-    """The escrow open in memory, its password proven by the kit; False where none was typed."""
-    ctx.note('opening the kit, whose recovery key step 8 needs for the sealing key')
+    """The sealing key's generations opened with the kit, and left with a holder; False where no password was typed.
+
+    The password and the recovery key go with this function's own names.
+    """
+    ctx.note('opening the kit, for the sealing key step 8 writes into the cluster')
     kit = ctx.sitting.kit()
     while True:
         try:
@@ -970,16 +980,65 @@ def _open_kit(ctx: Context) -> bool:
             ctx.note(str(exc))
         except EOFError:
             return False
-    ctx.sitting.vault = escrow.Vault.open(kit, escrow.Registry.open(ctx.checkout / escrow.DIRECTORY))
+    vault = escrow.Vault.open(kit, _registry(ctx))
+    ctx.sitting.keys = keys = Generations(derived.sealing_keys(vault))
+    _ = _let_go(ctx)
+    try:
+        ctx.record.keep_fact(HOLDER, list(ctx.sitting.holder.start(ctx.record.path.parent, keys.packed())))
+    except NotKept as exc:
+        ctx.note(f"a run gone on from later asks for the kit's password again: {exc}")
     return True
 
 
+def _registry(ctx: Context) -> escrow.Registry:
+    return escrow.Registry.open(ctx.checkout / escrow.DIRECTORY)
+
+
+def _holder(ctx: Context) -> Identity | None:
+    if not isinstance(left := ctx.record.fact(HOLDER), list):
+        return None
+    pid, started = cast('list[Any]', left)
+    return int(pid), str(started)
+
+
+def _had_kept(ctx: Context) -> bool:
+    """The generations from the holder an earlier process of this run left; False, saying why, where it left one and they are not had."""
+    if (identity := _holder(ctx)) is None:
+        return False
+    try:
+        keys = Generations.unpacked(ctx.sitting.holder.ask(ctx.record.path.parent, identity))
+        if (has := sorted(keys.keys)) != (escrowed := _registry(ctx).generations(escrow.SEALING_KEY)):
+            raise NotKept(f'it is generations {has}, and the escrow holds {escrowed} now')
+    except NotKept as exc:
+        ctx.note(f'the sealing key an earlier process of this run opened is not taken: {exc}')
+        return False
+    ctx.note(f'the sealing key is the one an earlier process of this run opened, held by pid {identity[0]}')
+    ctx.sitting.keys = keys
+    return True
+
+
+def _let_go(ctx: Context) -> Verdict:
+    """End the holder this run left, where it left one: nothing after it needs what the kit opened.
+
+    One that is not ended stops nothing, since it ends by itself (`kept.LASTS`).
+    """
+    if (identity := _holder(ctx)) is not None:
+        try:
+            ctx.sitting.holder.end(ctx.record.path.parent, identity)
+        except NotKept as exc:
+            ctx.note(str(exc))
+        else:
+            ctx.record.keep_fact(HOLDER, None)
+            ctx.note(f'the process that held the sealing key, pid {identity[0]}, is ended')
+    return PASS
+
+
 def _ready_for_the_keys(ctx: Context) -> bool:
-    """What step 8 needs of this machine, had ahead of the first step where this run comes to it: the kit open."""
+    """What step 8 needs of this machine, had ahead of the first step where this run comes to it: the sealing key."""
     if KEYS not in ctx.sitting.ahead:
         return True
     passed = ctx.record.passed_parts(KEYS)
-    return 'sealing' in passed or ctx.sitting.vault is not None or _open_kit(ctx)
+    return 'sealing' in passed or ctx.sitting.keys is not None or _had_kept(ctx) or _open_kit(ctx)
 
 
 def _word_refusal(ctx: Context) -> str | None:
@@ -1850,11 +1909,11 @@ def _node_label(ctx: Context) -> Verdict:
 
 
 def _restore_key(ctx: Context) -> Verdict:
-    if (vault := ctx.sitting.vault) is None:
-        ctx.note('the kit is not open in this run; `drill rebuild` opens it as it starts')
+    if (keys := ctx.sitting.keys) is None:
+        ctx.note('the sealing key is not open in this run; `drill rebuild` has it as it starts')
         return NO_READING
-    ctx.note(f'`{" ".join(RESTORE)}`, over the kit opened as the run started')
-    restored = ctx.sitting.restore(vault)
+    ctx.note(f'`{" ".join(RESTORE)}`, over the generations opened with the kit')
+    restored = ctx.sitting.restore(keys)
     ctx.note(f'generations written: {list(restored.write)}; keys retired: {list(restored.retire)}')
     return PASS
 
@@ -2832,6 +2891,7 @@ STEPS: tuple[Step, ...] = (
             Part('carry', _carry),
             Part('refresh', _refresh_cluster_stacks),
             Part('dispatch', _dispatch),
+            Part('let go', _let_go),
         ),
     ),
     Step(

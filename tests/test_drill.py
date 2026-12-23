@@ -24,12 +24,15 @@ import json
 import logging
 import os
 import re
+import shutil
+import signal
 import sys
+import time
 import tomllib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import process_sessions
 import pytest
@@ -42,13 +45,26 @@ from physical_installation import install
 from kluster import conventions
 from kluster.components.monitoring import stores as monitoring_stores
 from kluster.conventions import schedule
-from kluster.lib import workstation
+from kluster.lib import Refused, workstation
 from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
-from kluster.scripts.credentials import escrow, oci_recovery, sealing
+from kluster.scripts.credentials import age, escrow, oci_recovery, sealing
 from kluster.scripts.credentials.kdbx import KdbxStore
-from kluster.scripts.drill import capacity, chain, cli, jobs, readings, record, scope, steps, stores, tools
+from kluster.scripts.drill import (
+    capacity,
+    chain,
+    cli,
+    holder,
+    jobs,
+    kept,
+    readings,
+    record,
+    scope,
+    steps,
+    stores,
+    tools,
+)
 from kluster.scripts.drill.readings import NoReading
 from kluster.scripts.drill.record import Verdict
 from kluster.scripts.drill.tools import Completed, Mode
@@ -688,6 +704,33 @@ class Recorder:
         return None
 
 
+class Holders(kept.Holder):
+    """The holders the drill left, in the case's own memory: each one's value, until it is ended."""
+
+    def __init__(self) -> None:
+        self.holding: dict[kept.Identity, bytes] = {}
+        #: Whether ending one fails.
+        self.sticks = False
+
+    @override
+    def start(self, directory: Path, value: bytes, *, lasts: dt.timedelta = kept.LASTS) -> kept.Identity:
+        identity = (4242, str(len(self.holding)))
+        self.holding[identity] = value
+        return identity
+
+    @override
+    def ask(self, directory: Path, identity: kept.Identity) -> bytes:
+        if identity not in self.holding:
+            raise kept.NotKept('it is gone')
+        return self.holding[identity]
+
+    @override
+    def end(self, directory: Path, identity: kept.Identity) -> None:
+        if self.sticks:
+            raise kept.NotKept('it is not ended')
+        _ = self.holding.pop(identity, None)
+
+
 @dataclass
 class Drill:
     """One checkout's rebuild, run against the stand-ins."""
@@ -704,7 +747,10 @@ class Drill:
     #: once these run out, and how many commands had run at each prompt.
     typed: list[str] = field(default_factory=list[str])
     prompts: list[int] = field(default_factory=list[int])
-    restored: list[escrow.Vault] = field(default_factory=list[escrow.Vault])
+    #: The sealing key each restore was given, and a refusal the next one ends on.
+    restored: list[kept.Generations] = field(default_factory=list[kept.Generations])
+    refuses: Refused | None = None
+    holders: Holders = field(default_factory=Holders)
     recorders: list[Recorder] = field(default_factory=list[Recorder])
     #: How each recorder started from now on ends by itself, or None.
     dies: str | None = None
@@ -722,8 +768,11 @@ class Drill:
         self.prompts.append(len(self.stand.calls))
         return self.typed.pop(0) if self.typed else PASSWORD
 
-    def _restore(self, vault: escrow.Vault) -> sealing.Restore:
-        self.restored.append(vault)
+    def _restore(self, keys: kept.Generations) -> sealing.Restore:
+        if (refused := self.refuses) is not None:
+            self.refuses = None
+            raise refused
+        self.restored.append(keys)
         return sealing.Restore(write=(1,), retire=())
 
     def _background(self, argv: Sequence[str], **_: object) -> tools.Background:
@@ -764,6 +813,7 @@ class Drill:
                 # A kit nobody has opened, as each process finds it.
                 kit=lambda: KdbxStore(path=self.kit.path),
                 restore=self._restore,
+                holder=self.holders,
                 background=self._background,
             ),
         )
@@ -805,6 +855,14 @@ def drill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Drill:
     kit.put(escrow.RECOVERY_ENTRY, '', RECOVERY)
     drill = Drill(checkout=checkout, stand=stand, person=operator(), stores=held, state=state, cloud=cloud, kit=kit)
     monkeypatch.setattr('getpass.getpass', drill.password)
+    _escrows(drill, 1)
+
+    def decrypt(path: Path, identities: Sequence[str]) -> str:
+        assert path.is_file()
+        assert list(identities) == [RECOVERY]
+        return GENERATION_1.value
+
+    monkeypatch.setattr(age, 'decrypt', decrypt)
     return drill
 
 
@@ -818,6 +876,13 @@ with pytest.MonkeyPatch.context() as _patch:
     GENERATION_1, CARRIED_KEY, LEFT_KEY = (
         sealing.SealingKey.parse(sealing.draw_key(now=FIRST_START + dt.timedelta(days=days))) for days in (0, -30, 30)
     )
+
+
+def _escrows(drill: Drill, generation: int) -> None:
+    """The checkout's escrow holds generation `generation` of the sealing key."""
+    path = escrow.Registry.open(drill.checkout / escrow.DIRECTORY).path(escrow.SEALING_KEY, generation)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _ = path.write_text('a ciphertext')
 
 
 def _encoded(text: str) -> str:
@@ -1089,9 +1154,161 @@ def test_the_kits_password_reaches_the_restore_and_nothing_the_run_starts_or_wri
 
     assert drill.run('8') == cli.DONE
 
-    assert [vault.identity for vault in drill.restored] == [RECOVERY]
+    assert [dict(keys.keys) for keys in drill.restored] == [{1: GENERATION_1}]
     reached = [drill.transcripts(), *drill.said, *(repr(call) for call in drill.stand.calls)]
-    assert not any(secret in text for text in reached for secret in (PASSWORD, RECOVERY))
+    assert not any(secret in text for text in reached for secret in (PASSWORD, RECOVERY, GENERATION_1.key))
+
+
+def test_a_run_gone_on_from_later_has_the_sealing_key_an_earlier_process_opened_and_asks_for_no_password(
+    drill: Drill,
+) -> None:
+    _step_8_estate(drill)
+    drill.refuses = sealing.ToolRefused('kubectl refused')
+    assert drill.run('8') == cli.STOPPED
+    (held,) = drill.holders.holding.values()
+    assert not any(secret.encode() in held for secret in (PASSWORD, RECOVERY))
+
+    assert drill.run('8') == cli.DONE
+
+    assert len(drill.prompts) == 1
+    assert [dict(keys.keys) for keys in drill.restored] == [{1: GENERATION_1}]
+    assert not drill.holders.holding, 'what was held outlives the step that needs it'
+
+
+def _holder_gone(drill: Drill) -> None:
+    drill.holders.holding.clear()
+
+
+def _holds_no_key(drill: Drill) -> None:
+    drill.holders.holding.update(dict.fromkeys(drill.holders.holding, b'{"1": "no key"}'))
+
+
+def _escrow_moved_on(drill: Drill) -> None:
+    _escrows(drill, 2)
+
+
+@pytest.mark.parametrize('spoiled', [_holder_gone, _holds_no_key, _escrow_moved_on])
+def test_a_sealing_key_that_is_not_had_from_an_earlier_process_costs_a_prompt_and_no_run(
+    drill: Drill, spoiled: Callable[[Drill], None]
+) -> None:
+    _step_8_estate(drill)
+    drill.refuses = sealing.ToolRefused('kubectl refused')
+    assert drill.run('8') == cli.STOPPED
+    spoiled(drill)
+
+    assert drill.run('8') == cli.DONE
+
+    assert len(drill.prompts) == 2
+
+
+def test_a_run_stood_down_leaves_nothing_held(drill: Drill) -> None:
+    drill.person.answers[f'Type `{steps.GO}`'] = ['no']
+
+    assert drill.run() == cli.STOPPED
+
+    assert len(drill.prompts) == 1
+    assert not drill.holders.holding
+
+
+def test_a_holder_that_cannot_be_ended_keeps_no_step_from_its_pass(drill: Drill) -> None:
+    _step_8_estate(drill)
+    drill.holders.sticks = True
+
+    assert drill.run('8') == cli.DONE
+
+
+VALUE = b'what the kit opened'
+
+
+@pytest.fixture
+def held(tmp_path: Path) -> Generator[tuple[Path, kept.Identity]]:
+    """A run's directory, deeper than a socket's address reaches, and the process that holds `VALUE` for it."""
+    directory = tmp_path / ('deep' * 30) / 'drill'
+    directory.mkdir(parents=True)
+    identity = kept.Holder().start(directory, VALUE, lasts=dt.timedelta(minutes=2))
+    try:
+        yield directory, identity
+    finally:
+        _ = tools.stop_left(*identity)
+
+
+def test_a_holder_gives_its_value_to_each_that_asks_until_it_is_ended(held: tuple[Path, kept.Identity]) -> None:
+    directory, identity = held
+
+    assert [kept.Holder().ask(directory, identity) for _ in range(2)] == [VALUE, VALUE]
+    # The operator's user alone connects, and the value is in no file beside the socket.
+    assert [each.name for each in directory.iterdir()] == [holder.SOCKET]
+    assert (directory / holder.SOCKET).stat().st_mode & 0o777 == 0o600
+
+    # No signal of the terminal it was started from reaches it.
+    assert os.getsid(identity[0]) != os.getsid(0)
+
+    kept.Holder().end(directory, identity)
+
+    assert _ended(identity)
+    with pytest.raises(kept.NotKept):
+        _ = kept.Holder().ask(directory, identity)
+
+
+def test_a_holder_another_run_left_is_not_asked(held: tuple[Path, kept.Identity]) -> None:
+    directory, (pid, started) = held
+
+    with pytest.raises(kept.NotKept):
+        _ = kept.Holder().ask(directory, (pid, f'{started}0'))
+
+
+def test_a_process_that_answers_in_a_living_holders_place_is_not_believed(held: tuple[Path, kept.Identity]) -> None:
+    directory, identity = held
+    other = kept.Holder().start(directory, b'a value of its own', lasts=dt.timedelta(minutes=2))
+    try:
+        with pytest.raises(kept.NotKept):
+            _ = kept.Holder().ask(directory, identity)
+    finally:
+        _ = tools.stop_left(*other)
+
+
+def test_a_holder_that_is_frozen_is_given_up_on(
+    held: tuple[Path, kept.Identity], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory, identity = held
+    monkeypatch.setattr(holder, 'EXCHANGE_SECONDS', 0.2)
+    os.kill(identity[0], signal.SIGSTOP)
+    try:
+        with pytest.raises(kept.NotKept):
+            _ = kept.Holder().ask(directory, identity)
+    finally:
+        os.kill(identity[0], signal.SIGCONT)
+
+
+def test_a_restore_is_refused_a_generation_the_run_did_not_open() -> None:
+    with pytest.raises(kept.NotKept):
+        _ = kept.Generations({2: GENERATION_1}).numbered([1, 2])
+
+
+def _ended(identity: kept.Identity) -> bool:
+    deadline = time.monotonic() + 6 * holder.LOOK_SECONDS
+    while time.monotonic() < deadline:
+        if tools.started_at(identity[0]) != identity[1]:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_holder_ends_with_the_record_of_its_run(held: tuple[Path, kept.Identity]) -> None:
+    directory, identity = held
+
+    shutil.rmtree(directory)
+
+    assert _ended(identity)
+
+
+def test_a_holder_ends_once_its_time_is_over(tmp_path: Path) -> None:
+    identity = kept.Holder().start(tmp_path, VALUE, lasts=dt.timedelta(seconds=2))
+    try:
+        assert _ended(identity)
+        assert not (tmp_path / holder.SOCKET).exists()
+    finally:
+        _ = tools.stop_left(*identity)
 
 
 def test_a_run_stood_down_is_licensed_by_no_earlier_word(drill: Drill) -> None:
@@ -2424,13 +2641,8 @@ def test_a_dispatched_run_is_the_one_listed_after_the_dispatch_and_not_before() 
         _ = chain.created([1], after)
 
 
-def test_no_chain_is_dispatched_over_a_cluster_that_was_not_given_the_sealing_key(
-    drill: Drill, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def refused(_: Drill, _vault: escrow.Vault) -> sealing.Restore:
-        raise sealing.ToolRefused('kubectl refused')
-
-    monkeypatch.setattr(Drill, '_restore', refused)
+def test_no_chain_is_dispatched_over_a_cluster_that_was_not_given_the_sealing_key(drill: Drill) -> None:
+    drill.refuses = sealing.ToolRefused('kubectl refused')
     _step_8_estate(drill)
 
     assert drill.run() == cli.STOPPED

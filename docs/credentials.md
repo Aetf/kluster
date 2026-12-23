@@ -25,10 +25,12 @@ facts about them.
     never land in it, not even temporarily during bring-up. A minted
     value goes from the API response into its slot inside one script
     run; if a stage fails, the fix is to re-run the stage, not to park
-    a secret somewhere. Escrow (§2.2) is not a staging area either: a
-    generated secret reaches its slot in the same run that commits its
-    ciphertext, and that ciphertext is a recovery copy nothing reads
-    at runtime.
+    a secret somewhere. The one exception is the holder of a `drill
+    rebuild` (rule 6), which has a recovered value until the stage that
+    delivers it has passed. Escrow (§2.2) is not a staging area either:
+    a generated secret reaches its slot in the same run that commits its
+    ciphertext, and that ciphertext is a recovery copy nothing reads at
+    runtime.
 3.  **One credential, one row — same change.** Introducing a
     credential and adding its register row is a single change (the
     alert/playbook rule's sibling).
@@ -96,9 +98,35 @@ facts about them.
     sealed-secrets controller's namespace, one per escrowed generation,
     which the controller reads at its start; a key the controller draws
     for itself, or one carried by hand, is not one, §3). A row names its
-    channel(s); a credential living anywhere else is misplaced. A
-    credential the platform issues and renews itself has no row, and
-    lives where the platform writes it (rule 3).
+    channel(s); a credential living anywhere else is misplaced, except
+    in the holder of a `drill rebuild`, defined next. A credential the
+    platform issues and renews itself has no row, and lives where the
+    platform writes it (rule 3).
+
+    **The one place outside a slot where a recovered value may wait is
+    the holder of a `drill rebuild`**: the memory of a process the drill
+    leaves behind, since more than one process goes on with its run. It
+    has the sealing key's generations and nothing the kit itself holds:
+    no seed, and not the recovery key. It writes them to no file, and
+    gives them to the operator's user and root alone. It ends with the
+    run, and a day after the kit was opened at the latest. The drill
+    opens the generations before the loss of the cluster and writes them
+    into the rebuilt cluster hours later ([operations.md](operations.md)
+    §3.5, "A run asks for the kit's password once"). A holder of another
+    value, or another command's, is a change to this rule.
+
+    **What that holder exposes is accepted.** The operator's user and
+    root can read the generations from it. Its memory can reach the
+    host's swap, as that of the process that opened the kit can, where
+    root reads it, and whoever holds the disk. While a cluster runs, the
+    operator's user and root read the same key out of it with the
+    kubeconfig (§4.4). Between the loss and step 8 no cluster holds the
+    key, and the holder is then the one place on that host where it is
+    read without the kit, for a day at most. The actor is a session on the host, or code one runs
+    ([threat-model.md](threat-model.md) §2.3, §3.3), and the finding
+    fails the second clause of threat-model.md §4: that actor is
+    cluster-admin on the cluster the same run restores the same key
+    into.
 
     A **workstation slot** is the local half of a credential: a file a
     workstation keeps, under the checkout's git-ignored `.credentials/`
@@ -922,7 +950,7 @@ held there until it is drawn again.
 | GitHub admin token | Made in the GitHub UI (no token API) | A fine-grained token on the account, confined to the repositories `conventions.forge` declares and to the repository permissions the calls made as it need (the set is below the table) | Pulumi config secret (`githubAdminToken`) | `github`, and every `credentials` command that pushes a GitHub secret as it: `derived sync`, `derived drill-age-identity generate`, and the mints that push their own carriers |
 | BGP session password | Drawn by the operator (no console makes it; `credentials derived bgp record` delivers it) | One BGP session, the gateway↔worker peering (cluster-infra.md §2): an MD5 password both ends are configured with | Pulumi config secret (`gatewayBgpPassword`) · device secret (the site's BGP configuration, held by the gateway's controller and carried in its autobackups) · SealedSecret (`k8s-base`, `sealedSecrets.bgp-password`, Cilium's `authSecretRef`) | `physical`, which writes it into the site's BGP configuration; Cilium BGPv2 on the worker |
 | Alertmanager webhook ID | Home Assistant (`credentials derived alert-webhook record`) | One notify endpoint, the automation that reads alertmanager's own body — the tier, the summary and the playbook off each alert — and pushes an `urgent` one (operations.md §4). Only the id is sealed: the SealedSecret renders the URL from `conventions.HOME_ASSISTANT`'s address, Home Assistant's port and webhook path, and the id, a direct post to Home Assistant's own address, never its name or a relay (operations.md §4), so a moved address is a change to the convention and no new seal | SealedSecret (`k8s-base`, `sealedSecrets.alert-webhook`, in the monitoring namespace) | alertmanager, through the VictoriaMetrics operator's `url_secret` |
-| Sealing key | The escrow, as `sealing/key`. Generation 1 is the cluster's own key, which its controller drew, taken in by `credentials derived sealing-key import`; a later generation is drawn by `generate --rotate`, of the kind the controller draws for itself | Opens every SealedSecret `credentials` seals, at whatever scope it was sealed, and every ported one once the decommission re-seals it (§2.2). Its certificate, the public half, is committed as `src/kluster/conventions/sealing-certificate.pem`: it expires ten years after its generation was drawn, and nothing is sealed to it after that | escrow as `sealing/key`, the certificate and the key as one value · controller key Secret (one per generation, in the controller's namespace, written by `credentials derived sealing-key restore`) | the sealed-secrets controller, which reads each generation at its start; and `credentials derived sealing-key check`, which opens with it every ciphertext a census row places on `main` |
+| Sealing key | The escrow, as `sealing/key`. Generation 1 is the cluster's own key, which its controller drew, taken in by `credentials derived sealing-key import`; a later generation is drawn by `generate --rotate`, of the kind the controller draws for itself | Opens every SealedSecret `credentials` seals, at whatever scope it was sealed, and every ported one once the decommission re-seals it (§2.2). Its certificate, the public half, is committed as `src/kluster/conventions/sealing-certificate.pem`: it expires ten years after its generation was drawn, and nothing is sealed to it after that | escrow as `sealing/key`, the certificate and the key as one value · controller key Secret (one per generation, in the controller's namespace, written by `credentials derived sealing-key restore`); during a `drill rebuild`, that run's holder as well, which is no slot (§1 rule 6) | the sealed-secrets controller, which reads each generation at its start; and `credentials derived sealing-key check`, which opens with it every ciphertext a census row places on `main` |
 | Legacy sealing key | The legacy cluster's sealed-secrets controller, which draws one every 30 days and keeps them all. Each whose certificate starts before generation 1 of `sealing/key` is carried by hand, at the hand-over to the first wave ([cluster/migration.md](cluster/migration.md) §1 item 5) and again at a rebuild of the cluster before the decommission, whose loss of etcd takes them, where the run names the legacy cluster ([operations.md](operations.md) §3.5 step 8), each time by a pipe between the two clusters' API servers that writes it to no file | Opens every ciphertext ported from the legacy cluster ([declarative/workloads.md](declarative/workloads.md) §5); a controller holding it can seal to it, so the certificate the controller serves is confirmed as the cluster's own after the carry | none (the controller's own namespace, beside the cluster's own key; deleted by the decommission's re-sealing) | the sealed-secrets controller |
 | Authelia storage encryption key | The escrow, as `authelia/storage-key`; drawn by `generate` for an Authelia with no database yet, and by `generate --rotate` as the first step of replacing it (§4.2) | Encrypts the second factors and the OIDC data in Authelia's database, so a backup of that database opens with it and nothing else | escrow as `authelia/storage-key` · SealedSecret (`apps`, `sealedSecrets.authelia-storage-key`, in the serving-system namespace, sealed from the escrow) | the Authelia server |
 | DKIM private key (exim) | The legacy cluster's `cert-dkim-exim` Secret, carried rather than minted (`credentials derived dkim-exim record`) | Signs mail as every mail zone's `k8s` selector, whose published public half is `conventions.DKIM_K8S` | SealedSecret (`apps`, `sealedSecrets.dkim-exim`, in the mail-system namespace) | exim |
@@ -2585,6 +2613,11 @@ A bring-up reads the cluster before that copy is made, for the
 readings that need no network plugin (physical/gateway-cutover.md §8.1), so
 there physical/gateway-cutover.md §8.1's setup writes the file out of
 `physical`'s output itself.
+
+**What `drill rebuild` opens with the kit is in no slot and no file.**
+The sealing key's generations wait for step 8 in the memory of the run's
+holder: §1 rule 6 says what a holder is and what this one exposes, and
+operations.md §3.5 how it starts and ends.
 
 **A working file is placed under its project and stack whenever its
 writer overwrites or removes what is already at or beside its path.**

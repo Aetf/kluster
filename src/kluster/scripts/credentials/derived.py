@@ -843,6 +843,11 @@ def _seal_escrowed(
     return generation
 
 
+def sealing_keys(vault: escrow.Vault) -> dict[int, sealing.SealingKey]:
+    """Every escrowed generation of the sealing key, opened with the kit; refused while nothing is escrowed."""
+    return _sealing_keys(vault, _nothing_escrowed(vault.registry))
+
+
 def _sealing_keys(vault: escrow.Vault, generations: Sequence[int]) -> dict[int, sealing.SealingKey]:
     """The escrowed generations of the sealing key named, each opened with the kit."""
     log.info('opening %d generation(s) of %s with the kit', len(generations), escrow.SEALING_KEY)
@@ -938,6 +943,26 @@ def sealing_key_restore(
     kubectl: sealing.Kubectl = sealing.run_kubectl,
     kubeseal: sealing.Kubeseal = sealing.run_kubeseal,
 ) -> sealing.Restore:
+    """`restore_opened_sealing_keys`, over the generations the kit opens, once every refusal that needs no kit has come."""
+    return restore_opened_sealing_keys(
+        lambda generations: _sealing_keys(open_vault(), generations),
+        registry=registry,
+        physical=physical,
+        certificate_file=certificate_file,
+        kubectl=kubectl,
+        kubeseal=kubeseal,
+    )
+
+
+def restore_opened_sealing_keys(
+    open_keys: Callable[[Sequence[int]], Mapping[int, sealing.SealingKey]],
+    *,
+    registry: escrow.Registry,
+    physical: pulumi_config.Stack,
+    certificate_file: Path,
+    kubectl: sealing.Kubectl = sealing.run_kubectl,
+    kubeseal: sealing.Kubeseal = sealing.run_kubeseal,
+) -> sealing.Restore:
     """Make the cluster `physical` brought up hold every escrowed generation and seal to the newest; returns what it did.
 
     Each generation is written where the cluster lacks it, every active key
@@ -951,7 +976,8 @@ def sealing_key_restore(
     that already holds the generations and serves the newest, a run changes
     nothing.
 
-    Every refusal that needs no kit comes first: nothing escrowed, no
+    `open_keys` gives the generations named, opened. Every refusal that
+    needs none of them comes first: nothing escrowed, no
     committed certificate, and no cluster. The committed certificate has to
     be the newest generation's, the one the controller is confirmed to
     serve.
@@ -959,7 +985,7 @@ def sealing_key_restore(
     held = _nothing_escrowed(registry)
     committed = sealing.committed_certificate(certificate_file)
     kubeconfig = sealing.cluster_kubeconfig(physical)
-    keys = _sealing_keys(open_vault(), held)
+    keys = open_keys(held)
     newest = held[-1]
     if not sealing.same_certificate(committed, keys[newest].certificate):
         raise escrow.EscrowError(

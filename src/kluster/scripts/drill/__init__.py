@@ -14,5 +14,7 @@ holds the two to one list of steps (style/README.md, "Comments and docs").
 -   `jobs`: the first run of each scheduled job on the rebuilt cluster.
 -   `chain`: the deploy chain on the forge, read through `gh`.
 -   `record`: the run's directory, its `run.json` and a transcript per step.
+-   `kept`: what the kit opened for step 8, and the process that holds it
+    for a run gone on from later, `holder`.
 -   `tools`: how a step starts a command, and the environment it gets.
 """

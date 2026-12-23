@@ -3022,8 +3022,10 @@ With the setup above:
         and owed at the end, and holds nothing up.
     -   **The kit's password**, for step 8's sealing key, unless
         `credentials kit password remember` keeps it. Opening the kit
-        proves it, and the recovery key it gives stays in the drill's
-        memory, in no argument, environment, file or transcript.
+        proves it, and the recovery key it gives opens the generations
+        of the sealing key at once. The drill then keeps those
+        generations, and neither the password nor the recovery key,
+        which nothing after it needs.
     -   **The capacity reading**, pasted from Cloud Shell, where OCI
         refuses the drill its own report (§3.4).
     -   **The word, `go`**, which licenses the rest: the applications
@@ -3051,9 +3053,28 @@ With the setup above:
     where its first pod is gone. `pulumi` writes with `--yes`, behind a
     preview the drill has read wherever the write reaches past state. A
     run gone on from later asks, ahead of its first command, for what of
-    the opening it lacks: the kit's password until step 8 has the key in
-    the cluster, and, until the applications have stopped, a word or a
-    reading that would no longer license the stop (step 3).
+    the opening it lacks: until the applications have stopped, a word or
+    a reading that would no longer license the stop (step 3); and, until
+    step 8 has the key in the cluster, the kit's password, only where
+    the holder below does not give the sealing key.
+
+    **A run asks for the kit's password once.** The process that opened
+    the kit leaves the generations of the sealing key with a process of
+    the drill's own, the **holder**, which has them in its memory and in
+    no argument, environment, file or transcript. A stop, a ^C, a
+    terminal that closes and the end of the drill's process leave it
+    running. A run gone on from later, from another login session as
+    well, asks it over `.claude/drill/holder.sock`, which the operator's
+    user and root alone can open. `run.json` names the holder by its
+    process id and its start time, so one that another run left is not
+    taken. The holder ends when step 8 has passed, when the run stands
+    down, a day after the kit was opened, and within seconds of its
+    socket's deletion, which deleting the record is; so a run that is
+    abandoned leaves it for a day at most. A reboot ends it as well, and
+    so does a logout on a host whose `logind` kills a user's processes
+    then, which ends a `tmux` too. Where it is gone, or holds other
+    generations than the escrow does now, the drill says so and asks for
+    the password.
 
     **The scope** is every resource the run changes, and nothing else:
     the cloud nodes with what hangs off them, the attachment, the day-1
@@ -3152,7 +3173,8 @@ With the setup above:
     each command that did not take, to be run by hand.
 
     **What was given back is taken again from step 0.** The last copies
-    are void once an application runs, and so is the word. Step 0 run
+    are void once an application runs, and so is the word; the holder
+    has ended, so step 0 asks for the kit's password too. Step 0 run
     again from its start gives the applications back first, since its
     previews expect no change.
 
@@ -3500,7 +3522,7 @@ With the setup above:
 
     **Step 8: the sealing keys, then `k8s-base` and `apps` from empty,
     by a dispatched chain.** `drill rebuild 8` does what `credentials
-    derived sealing-key restore` does, over the recovery key the opening
+    derived sealing-key restore` does, over the generations the opening
     took from the kit, carries the keys of a legacy cluster the run
     names, refreshes the states of `k8s-base` and `apps`, then enables
     the workflows step 0 disabled and dispatches `deploy.yml` on `main`.

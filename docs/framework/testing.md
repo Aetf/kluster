@@ -398,7 +398,13 @@ longer run a `finally`. Today's instances:
     `Products.remove` starts is another: it carries `--rm` and none of the
     name, the label and the `--timeout` a case's own container has (below),
     so the label census does not list it, and it ends with the `find` it
-    runs.
+    runs. The process `drill.kept.Holder` leaves behind is another: code
+    under test forks it into a session of its own, so that it outlives
+    the drill. A case that starts one ends it by its process id and
+    start time (`drill.tools.stop_left`) on every way out that runs a
+    `finally`, and one left by a test process killed outright ends by
+    itself, once the time the case gave it is over or its directory is
+    gone.
 -   **The test process killed outright.** SIGKILL, or the outer `timeout`'s
     SIGTERM (§1), which Python turns into no exception, runs no clean-up.
     And because each command leads a group of its own, the outer `timeout`'s
