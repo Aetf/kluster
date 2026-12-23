@@ -897,9 +897,9 @@
       // test holds every update of the appliance's pins to one window per
       // branch.
       //
-      // No release age: the images are ones the cluster only pulls, which
-      // the first rule exempts, and CI runs them only in a check holding no
-      // stack's secret (docs/threat-model.md §2.5). Matched by the settings
+      // No release age: the first rule exempts an image whichever file pins
+      // it. Which jobs of CI run these images, and what each job holds, is
+      // docs/threat-model.md §2.5. Matched by the settings
       // as well as by name: a pin of one of them in another file is not the
       // box's, and on this branch it would bring a window of its own. A test
       // holds such a pin off both of the appliance's branches.

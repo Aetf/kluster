@@ -170,10 +170,9 @@ poisoned package in a lock diff, so reading is not the control. The
 controls are a pin that cannot move under its name, a release old enough,
 and the merge boundary.
 
-**A pin that records its bytes.** A pin of this class carries a hash or
-a digest that the download is checked against, so a release asset
-uploaded again under the same version is refused rather than installed.
-Today:
+**A pin that records its bytes.** [operations.md](operations.md) §1 says
+what makes one. A release asset uploaded again under the version such a
+pin holds is refused rather than installed. Today:
 
 -   the Python interpreter, by the sha256 the pinned uv carries for each
     build it can install, which uv checks the download against; uv is a
@@ -184,12 +183,15 @@ Today:
 -   the tools `mise.toml` and `mise.ci.toml` pin, by the sha256 their
     locks, `mise.lock` and `mise.ci.lock`, record for each one's artifact,
     which `mise.toml`'s `locked` makes binding on both;
--   every container image the `versions:` block of `Pulumi.yaml` pins, by
-    digest, because an image pin is a whole reference that the parser
-    refuses without one: today the gateway's root filesystems,
-    local-path-provisioner's images and the images the applications'
-    components run, those built in `docker/` among them; and the bases of
-    the self-built images ([framework/ci.md](framework/ci.md) §4);
+-   every container image this repository writes a reference to, by the
+    digest in it. Today these are the images the `versions:` block of
+    `Pulumi.yaml` pins, whose parser refuses a reference without a digest:
+    the gateway's root filesystems, local-path-provisioner's images and
+    the images the applications' components run, those built in `docker/`
+    among them. They are also the images the test suite pulls beside
+    those (`tests/pinned_image.py`), and the images a self-built image's
+    recipe builds on or copies from ([framework/ci.md](framework/ci.md)
+    §4);
 -   a Helm chart its publisher serves from an OCI registry, by the digest
     of its manifest, which Helm pulls it by: `chart-cilium`,
     `chart-cert-manager`, `chart-cloudnative-pg`,
@@ -197,17 +199,17 @@ Today:
     `chart-node-feature-discovery`, `chart-reloader`,
     `chart-sealed-secrets`, `chart-intel-device-plugins-operator` and
     `chart-intel-device-plugins-gpu`;
--   a manifest the cluster installs from files rather than from a chart,
-    by the sha256 its pin in the `versions:` block records for each file,
-    which the fetch checks before anything reads the file
+-   the definitions `k8s-base` applies from files rather than from a
+    chart, by the sha256 their pins in the `versions:` block record for
+    each file, which the fetch checks before anything reads the file
     (`kluster.lib.source_files`). A file is fetched as a release's asset
     or, where its publisher ships it only in a source tree, at the commit
     the pin records. Today these are `manifest-gateway-api`, the Gateway
     API definitions, and `source-external-snapshotter`, the volume
     snapshot definitions;
--   the state backend's Postgres image, by the digest
-    `settings.POSTGRES_IMAGE` names beside its tag, which the box pulls and
-    runs and nothing on the box moves;
+-   every image the state backend's box runs, by the digest its row of
+    `settings.IMAGES` holds beside its tag, which the box pulls and nothing
+    on the box moves;
 -   the state backend's Fedora CoreOS artifact and its `age` binary, by
     the sha256 beside each pin in `kluster.lib.state_backend.settings`.
 
@@ -296,12 +298,19 @@ the Helm charts, which the cluster only pulls, wait for none, and that is
 an accepted residual: the cluster runs what it pulls with whatever the
 workload holds, so a poisoned image or chart release reaches it the day
 it is published, held by its pin and by whatever reading its bump gets.
-The state backend's Postgres image is one of these, though it holds every
-stack's state: CI runs it only in `checks`, which holds no stack's secret,
-and every move of its digest is a pull request a person reads and a
-replacement of the box the operator runs. A rebuild of its tag is offered
-by a pull request that opens on the first of the month, and a new major
-line waits on approval on the dependency dashboard.
+The state backend's images are among these, though the box holds every
+stack's state. CI runs them in the test suite alone, and no job that runs
+the suite holds a stack's secret. An image whose cases skip where no copy
+of it is local runs in `checks` alone, which pulls it ahead and reads no
+secret: today the Postgres image and the pooler's. An image the suite
+pulls for itself runs wherever the suite does, the regeneration
+workflow's job included, which holds the dispatch App's token (§3.2):
+today the image of `rclone`, whose binary the suite copies out and runs
+on the runner. Every move of a digest is a pull request a person reads
+and a replacement of the box the operator runs. A rebuild of a tag is
+offered by a pull request that opens on the first of the month, and a
+release that renovate offers by one that opens on any day. A new major
+waits on approval on the dependency dashboard.
 Which routes wait, and why a week, is the comment on `minimumReleaseAge`
 in `renovate.json5`.
 

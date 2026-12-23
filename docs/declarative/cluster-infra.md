@@ -1492,12 +1492,14 @@ All decided behavior from architecture.md §3, expressed as config:
     Talos' objects as its manifest writes them. The Talos source lines
     each statement rests on are cited in the component.
 -   **Hubble**: enabled with relay + UI off (its flow metrics — drops,
-    TCP, flows, ICMP — into VictoriaMetrics; the UI is a port-forward
-    away when needed — no standing dashboard, per the standing-rent
-    rule). **Hubble's TCP server is off**, its listen address empty and
-    its TLS off: its one client is Relay, which is off (rfc-007 §4.3).
-    So the chart renders no CA and no server certificate for it, and
-    the agent opens no listener on 4244, in plaintext or otherwise.
+    TCP, flows, ICMP — into VictoriaMetrics; no standing dashboard, per
+    the standing-rent rule). Relay and the UI are not installed, so
+    reaching the UI takes a change to the program that turns both on, with
+    what Relay needs beside it (below), and an apply of each stack the
+    change touches. **Hubble's TCP server is off**, its listen address
+    empty and its TLS off: its one client is Relay, which is off (rfc-007
+    §4.3). So the chart renders no CA and no server certificate for it,
+    and the agent opens no listener on 4244, in plaintext or otherwise.
     What stays is the agent's local socket, which `hubble observe` reads
     from inside the agent's pod, and the metrics server on 9965, which
     the listen address and its TLS do not reach. Turning Relay on brings

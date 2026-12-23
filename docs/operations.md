@@ -26,9 +26,9 @@ Kubernetes pin, runs in the deploy chain on `up-physical`'s approval
 a run of the `state-backend` stack, `operator-stack state-backend up --issue N`.
 The rows whose apply path is the CI chain apply through a merge, as far
 as a stack's program reads their pin: the Cilium and k8s-base charts,
-the Gateway API definitions and the images of the platform through
-`up-k8s-base`. **A pin no wired component reads waits for its
-application to land in `apps`** — an application's image, such as
+the definitions `k8s-base` applies from files and the images of the
+platform through `up-k8s-base`. **A pin no wired component reads waits
+for its application to land in `apps`** — an application's image, such as
 immich's server (cluster/migration.md §2). The UDM
 firmware row waits on nothing, being the vendor's, the row of
 renovate's `toolchain` and `mise release` groups on nothing either, its
@@ -61,10 +61,10 @@ upstream image it is built over, as `topolvm`'s is in the cluster-images
 row below. The Talos row
 and the state-backend age move with a tool CI runs, so they wait as
 well. The second class is the container images and the Helm charts. The
-Gateway API definitions reach the cluster the way a chart does, and wait
-all the same: the exemption is one rule keyed by data source alone, a test
-holds it to that shape, and the definitions' data source is also the CRD
-generator's, which waits.
+definitions `k8s-base` applies from files, the `versions:manifest-` and
+`versions:source-` pins, reach the cluster the way a chart does, and wait
+all the same: the exemption is one rule keyed by data source alone, a
+test holds it to that shape, and it names neither pin's source.
 uv resolves under the same age whatever it picks itself: renovate's
 lock file maintenance, and the libraries a bump pulls in. The criterion
 and its reason are `renovate.json5`'s top-level `minimumReleaseAge`.
@@ -77,28 +77,33 @@ ZeroTier `deb` index and the runner labels.
 **A pin that records its bytes holds them; one that names a version
 does not.** A release asset uploaded again under its version moves
 under a pin written as a version alone, so wherever the tool can record
-a hash and check a download against it, the pin carries one. Today that
-is `uv.lock`'s hashes, the Actions pinned by commit, the container
-images this repository names, written with their digest, the Helm charts
-served from an OCI
-registry, written with the digest of their manifest, which Helm pulls
-them by, the Gateway API definitions, written with their asset's
-sha256, which `kluster.lib.release_assets.fetch_manifest` checks the
-download against, and `mise.lock` and `mise.ci.lock`, which record the
-sha256 of each artifact of a tool `mise.toml` or `mise.ci.toml` pins.
-`mise.toml` declares its tools locked, which binds `mise.ci.toml`'s too,
-so an install refuses a pin the lock has no entry for, and a bump of any
-such pin, the Talos and age rows' included, is
+a hash and check a download against it, the pin carries one. **A pin
+records its bytes when a hash of what it fetches is fixed with it and
+holds the fetch to it.** A sha256 or a manifest's digest does where the
+fetch checks the download against it and refuses a mismatch. A git commit
+does where the forge serves the fetch by it: a publisher can move a tag
+and cannot move a commit. Nothing checks the bytes that arrive for a
+commit, which is why a source pin records a sha256 for each file beside
+its commit ([framework/pulumi.md](framework/pulumi.md) §3.2). The hash
+stands in the pin, in the lock beside it, or in a tool whose own pin
+records its bytes. A pin with no such hash names a version alone. Today's
+instances on each side, and the reason for each that names a version
+alone, are in [threat-model.md](threat-model.md) §2.5.
+
+**A bump of a pin that records its bytes is finished when each hash is
+the new version's.** Where renovate cannot compute the hash, the bump
+arrives with the old one, and is red wherever the bytes changed until a
+person records the new one on the branch: the policy column says so of
+each such pin. A tool
+`mise.toml` or `mise.ci.toml` pins has its hash in `mise.lock` or
+`mise.ci.lock`. `mise.toml` declares its tools locked, which binds
+`mise.ci.toml`'s too, so an install refuses a pin the lock has no entry
+for, and a bump of any such pin, the Talos and age rows' included, is
 finished when `mise lock` has moved its entry, under `MISE_ENV=ci` for
-`mise.ci.toml`'s: renovate runs it on
-the branch, with the mise CI checks the branch with, and a person runs
-it there when renovate's run fails or is skipped. A lock diff that changes a sum and not its version is a
-release uploaded again under its name, and is read as one. Every other
-pin names a version alone — today the Pulumi provider plugins, the
-bridge and the providers it fetches (`Pulumi.yaml` says why beside its
-`packages:` block), the Talos factory images and the Helm charts served
-from an HTTP repository, which offers nothing to check a download against
-(`Pulumi.yaml` says so beside them).
+`mise.ci.toml`'s: renovate runs it on the branch, with the mise CI checks
+the branch with, and a person runs it there when renovate's run fails or
+is skipped. A lock diff that changes a sum and not its version is a
+release uploaded again under its name, and is read as one.
 
 **A chart bump's review reads the chart's changelog for every key the
 program sets on it, unless the chart's schema refuses a key it does not
@@ -182,7 +187,7 @@ preview with `denydefaultprovider not registered`.
 | Talos version (machine-config pin + Image Factory schematic + `mise.toml`'s `talosctl`) | renovate (GitHub-releases datasource) | `physical` stack for the pin and the schematic; `talosctl upgrade` by hand, one node at a time in §2.1's order (declarative/physical.md §2) | Reviewed; one pull request moves `versions:talos` and the `talosctl` pin together, because `tests/test_talos_validate.py` holds the two equal; §2.1 runbook. A release that moves the nodes' kernel is followed, once a node runs it, by the reading declarative/physical.md §2 gives for the kubelet's throttle on a container's memory, which says whether that workaround goes; until it does, its `OOM_TRIGGER` is held against the first case of the new release's `DefaultOOMTriggerExpression` |
 | Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | same PR family (Talos-coupled) | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor rides the Talos pull request that moves the release's default; a move onto the next minor is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). `tests/test_kubernetes_pin.py` holds the pin to the release `talosctl images default` names for `kube-apiserver`, or to a release on the minor before it. Whichever pull request moves the pin moves with it, by hand, the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for the release, without which the suites that run them refuse the pin by name. Onto another minor, it also moves the `kubectl` pin in `mise.toml` with the `allowedVersions` bound on it in `renovate.json5`, because `tests/test_cluster_clients.py` holds that pin's minor equal to this one's, and it is finished by a run of `update_crds` on its branch, because `packages/crds` records the minor the CRD bundle was rendered for (framework/pulumi.md §4); and the passages of the scheduler's source that `tests/test_volsync_layers.py` names are read at it, after which the minor joins `KUBERNETES_READ`, in `components.apps.storage`, or the layer goes (cluster/storage.md §3.1). Onto 1.37, it also drops the `MemoryQoS` gate from `memory_throttle_documents`, in `components.talos`, and keeps the factor beside it (declarative/physical.md §2, "The kubelet slows a container before its memory limit"). The `etcd` entry of `CONTROL_PLANE_PINS`, in the same file, follows the Talos release instead: a Talos pull request whose release defaults to another `etcd` tag moves it, by hand, to the tag `talosctl images default` names and its digest, which `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` holds red until then |
 | Cilium chart | renovate — the custom manager for an OCI chart's `versions:chart-` pin in `Pulumi.yaml`, moving its version and digest together; alone in a `cilium` group, out of the `in-cluster` one, the way Talos travels alone | CI chain (merge = deploy) | Reviewed, **never automerged** — §2.2 runbook; ≥1.20.2 floor (ExternalAuth, which from that release fails closed on a backend it cannot use, [cilium/cilium#47929](https://github.com/cilium/cilium/pull/47929)), checked by `update_crds`, which the bump is finished by running on its branch: the chart's version is the ref Cilium's definitions are rendered from |
-| k8s-base charts (cert-manager, CNPG, VolSync, sealed-secrets, VictoriaMetrics, …) and the Gateway API definitions | renovate — custom managers on the `versions:chart-` pins (the Helm data source for an HTTP repository, the docker one for an OCI registry, which moves the digest with the version) and on the `versions:manifest-` pin (its release and sha256 together); one `in-cluster` group, Cilium excepted, with the cluster images the block pins | CI chain | Reviewed — chart bumps always produce a real diff; major behind dashboard approval. A bump of a chart or manifest pin `update_crds` reads is red until `update_crds` runs on its branch, because `packages/crds` records the pins it was generated from (framework/pulumi.md §4). `mise.toml`'s `kubeseal` moves in this group's pull request with the sealed-secrets chart: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into this one, because a test holds it equal to the chart's `appVersion` (framework/pulumi.md §4). The tool's half waits out the release age, which the chart's does not, and is finished by `mise lock`, as a bump in the `toolchain` group is |
+| k8s-base charts (cert-manager, CNPG, VolSync, sealed-secrets, VictoriaMetrics, …) and the definitions `k8s-base` applies from files rather than from a chart: a release's asset (`versions:manifest-`, the Gateway API's) or files of a source tree (`versions:source-`, the volume snapshots') | renovate — custom managers on the `versions:chart-` pins (the Helm data source for an HTTP repository, the docker one for an OCI registry, which moves the digest with the version), on the `versions:manifest-` pins (the release and the asset's sha256 together) and on the `versions:source-` pins (the tag and its commit together, the files' sha256s left as they were); one `in-cluster` group, Cilium excepted, with the cluster images the block pins | CI chain | Reviewed — chart bumps always produce a real diff; major behind dashboard approval. A bump of a chart or manifest pin `update_crds` reads is red until `update_crds` runs on its branch, because `packages/crds` records the pins it was generated from (framework/pulumi.md §4). A bump of a source pin whose files changed is red until a person records their new sha256s on the branch (framework/pulumi.md §3.2). `mise.toml`'s `kubeseal` moves in this group's pull request with the sealed-secrets chart: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into this one, because a test holds it equal to the chart's `appVersion` (framework/pulumi.md §4). The tool's half waits out the release age, which the chart's does not, and is finished by `mise lock`, as a bump in the `toolchain` group is |
 | **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | **Minor automerge** (patch stream folded into minor — the legacy `patch: enabled: false` precedent — except where a pin's release line moves by patches alone, as local-path-provisioner's does, each of its releases being a `v0.0.N` patch: a package rule in `renovate.json5` names each such dependency and re-enables its patches); **major behind dashboard approval + review**; CNPG operand major additionally gated on the self-built image line (workloads.md §4). The safety valve is the deploy-failure alert, not a per-bump eyeball — this deliberately reverses legacy's "applications get eyeballed" stance. A self-built image (ci.md §4) is published under a fingerprinted tag, `<TAG>-<12 hex digits>`, and a published tag never changes, so a consumer takes a new build by moving to its new tag; renovate offers that move only under a versioning that matches the fingerprint without capturing it, such as `regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-[0-9a-f]{12}$` for emailproxy. Two consumers pin these images today: kluster-code, by plain tag, and this repository's `Pulumi.yaml`, by fingerprinted tag and digest, under a versioning `renovate.json5` gives each image. Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; a `pgvecto.rs` or `vchord` release (both in `vchord-cnpg.conf`) waits on dashboard approval, because each is an extension upgrade of immich's existing database; `oci-sdk`'s `oci` release arrives once a month, in the window of the digest refreshes, since the SDK releases about weekly; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk` and `postgres-client`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a pull request of its own, which builds an image and deploys nothing, and which names what else to re-read at the new release: the two patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; the version of the external provisioner the release pins, which the build holds and which decides what the code the second patch answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; whether the `lvmd` embedded in the driver's pod still starts on a node with no volume group (cluster/storage.md §3.4), without which a node that has no pool pages; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); the chart that image runs under, `versions:chart-topolvm`, travels with `versions:image-topolvm` in a `topolvm` group, and since renovate offers the chart before the image of its release is built, `tests/test_update_crds.py` holds the two to one release, so the group's pull request is red until both have moved; every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month |
 | blog image / built branch | blog repo CI | git-sync | Automatic — content, not code |
 | nspawn rootfs (caddy, AdGuard, ZeroTier) | renovate here — docker datasource, reading whole references off the `versions:image-gateway-…` pins | `physical` stack: the device pulls the pinned manifest itself and unpacks it beside the tree it is running, then the boot chain's machine script restarts what changed | Reviewed; the run-number tag reads as a major bump, so every one waits on dashboard approval |
