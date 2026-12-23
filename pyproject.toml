@@ -25,7 +25,7 @@ dependencies = [
     # a `crds:` resource of the kubernetes provider's CRD extension -- the
     # explicit provider it is handed (pulumi/pulumi#24702, in 3.266.0).
     "pulumi>=3.266.0,<4",
-    # Exact, unlike every other range here: `sdks/crds` is generated against
+    # Exact, where its neighbors are ranges: `sdks/crds` is generated against
     # one provider version and registers each of its resources at that version,
     # so the program has to install the same one -- two versions would be two
     # kubernetes plugins and two default providers. A range, even one held to
@@ -141,6 +141,31 @@ dev = [
     # renovate's `JSON5.parse` reads it.
     "json5>=0.17.3,<0.18",
 ]
+# The build environments' pins, `[tool.uv] build-constraint-dependencies`
+# below, written a second time to put the packages in `uv.lock`, where they do
+# two things. `uv sync` and `uv run` check each file a build environment
+# installs against the hashes the lock records for its version; a package the
+# lock does not list is checked against nothing, and `uv build` and `uv pip
+# install` read no hash from the lock. And renovate relocks when it moves a
+# pin: the lock records the constraints, so one that moves alone leaves it
+# stale, and renovate runs `uv lock` on a branch only where its pep621 manager
+# has an upgrade there. That manager reads a dependency group and not the
+# constraints, so each bump reaches the branch from both managers, with the
+# lock. An exact pin here is also the version the lock resolves, for the
+# program and its tools too where they use the package, so both managers read
+# one current version and type the bump alike. A test holds the two lists equal
+# (`tests/test_build_constraints.py`). The group is outside `default-groups`
+# and nothing installs it.
+build = [
+    "editables==0.6",
+    "hatchling==1.33.0",
+    "packaging==26.3",
+    "pathspec==1.1.1",
+    "pluggy==1.7.0",
+    "setuptools==84.2.0",
+    "tomlkit==0.15.1",
+    "trove-classifiers==2026.9.21.13",
+]
 ##
 ## Project management section
 ##
@@ -156,17 +181,17 @@ default-groups = ["dev"]
 exclude-newer = "7 days"
 # Every package a build environment installs -- the root's backend, the
 # workspace SDKs', each backend's own dependencies and what a backend asks for
-# on top to build an editable install -- at one version each. None of them is
-# in `uv.lock`, whose hashes hold the runtime set; without these the age above
-# is all that holds them, and a release would reach every job a week after
-# its upload with no pull request to read. Constraints rather than an edit to
-# a `[build-system]`, because the SDKs' is `pulumi install`'s to write. A
-# renovate custom manager moves each line (`renovate.json5`), and
-# `tests/test_build_constraints.py` holds every `[build-system]` requirement
-# the sync builds to one of them. `uv.lock` records the list, so a moved line
-# needs `uv lock` beside it; renovate relocks only for a manager of its own
-# with an upgrade on the branch, so a pull request that moves constraints and
-# nothing the pep621 manager reads is relocked by hand on its branch.
+# on top to build an editable install -- at one version each. uv resolves a
+# build environment from the index as it builds; without these the age above
+# is all that holds the versions, and a release would reach every job a week
+# after its upload with no pull request to read and no hash. Constraints
+# rather than an edit to a `[build-system]`, because the SDKs' is `pulumi
+# install`'s to write. A renovate custom manager moves each line
+# (`renovate.json5`), beside its twin in the `build` group above, and
+# `tests/test_build_constraints.py` holds every requirement of a
+# `[build-system]` the sync builds to have one. That the two agree on a
+# version, as the root's own pin of hatchling below has to, is the build's to
+# refuse.
 build-constraint-dependencies = [
     "editables==0.6",
     "hatchling==1.33.0",

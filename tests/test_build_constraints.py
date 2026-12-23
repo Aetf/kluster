@@ -1,12 +1,12 @@
 """Every package a build environment installs is held to one version, and renovate moves each.
 
 `uv sync` builds the root project and every workspace member as an editable
-install, each in a build environment uv resolves at that moment, and none of
-those packages is among the ones `uv.lock` hashes. `pyproject.toml`'s
-`[tool.uv] build-constraint-dependencies` pins them. This holds every
-requirement of every `[build-system]` the sync builds to a constraint, each
-constraint to one exact version, and each to the shape the renovate manager
-that moves it reads.
+install, each in a build environment uv resolves at that moment.
+`pyproject.toml`'s `[tool.uv] build-constraint-dependencies` pins those
+packages. This holds every requirement of every `[build-system]` the sync
+builds to have a constraint, each constraint to one exact version, each to the
+shape the renovate manager that moves it reads, and the list to its twin, the
+`build` dependency group, whose comment says what the twin is for.
 
 What it cannot see from here is a package a build environment gains past its
 `[build-system]`: a backend's own dependencies, and what a backend asks for on
@@ -52,12 +52,20 @@ def built(root: Path) -> dict[Path, list[Requirement]]:
     }
 
 
+def by_name(declared: list[str]) -> dict[NormalizedName, Requirement]:
+    """The requirements of a list `pyproject.toml` declares, by the name each is of."""
+    return {canonicalize_name(parsed.name): parsed for parsed in map(Requirement, declared)}
+
+
 def constraints(root: Path) -> dict[NormalizedName, Requirement]:
     """The build constraints `pyproject.toml` declares, by the name they constrain."""
-    declared = tomllib.loads((root / 'pyproject.toml').read_text())['tool']['uv'].get(
-        'build-constraint-dependencies', []
-    )
-    return {canonicalize_name(parsed.name): parsed for parsed in map(Requirement, declared)}
+    pyproject = tomllib.loads((root / 'pyproject.toml').read_text())
+    return by_name(pyproject['tool']['uv'].get('build-constraint-dependencies', []))
+
+
+def twins(root: Path) -> dict[NormalizedName, Requirement]:
+    """What the `build` dependency group pins, by name."""
+    return by_name(tomllib.loads((root / 'pyproject.toml').read_text())['dependency-groups']['build'])
 
 
 def unconstrained(root: Path) -> list[tuple[str, str]]:
@@ -101,6 +109,11 @@ def test_every_constraint_is_one_exact_version() -> None:
         (specifier,) = constraint.specifier
         assert (specifier.operator, '*' in specifier.version) == ('==', False), name
         assert (constraint.marker, constraint.extras) == (None, set()), name
+
+
+def test_every_constraint_has_its_twin_in_the_build_group() -> None:
+    """The two lists pin the same packages at the same versions, so the lock holds a hash for each constraint."""
+    assert twins(ROOT) == constraints(ROOT)
 
 
 def test_the_renovate_manager_reads_every_constraint() -> None:

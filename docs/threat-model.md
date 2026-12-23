@@ -177,7 +177,22 @@ pin holds is refused rather than installed. Today:
     build it can install, which uv checks the download against; uv is a
     tool `mise.toml` pins, so the table moves only with a uv bump, and a
     build waits out the release age below as the uv that carries it does;
--   the Python packages, by the hashes `uv.lock` records;
+-   the Python packages, by the hashes `uv.lock` records. A file a locked
+    release gains later enters the lock with the next relock that
+    upgrades any package, lock file maintenance among them, once the file
+    itself has waited out the release age below;
+-   the packages a build environment installs (the backends of the
+    project and the SDKs, their own dependencies, and what a backend asks
+    for to build an editable install), by the same lock's hashes:
+    `pyproject.toml`'s `[tool.uv] build-constraint-dependencies` holds
+    each to one version, a dependency group that nothing installs repeats
+    those pins into the lock, and `uv sync` and `uv run`, which build the
+    project and the SDKs everywhere here, check what a build environment
+    installs against the lock's hashes for that version. `uv build` and
+    `uv pip install` read no hash from the lock, and nothing here runs
+    them on this project. A package a backend comes to ask for beyond
+    those pins has neither pin nor hash until it is added to them, and
+    the release age below holds it;
 -   the Actions, by commit;
 -   the tools `mise.toml` and `mise.ci.toml` pin, by the sha256 their
     locks, `mise.lock` and `mise.ci.lock`, record for each one's artifact,
@@ -226,14 +241,6 @@ job installs its pinned tools from their locks each time.
 **A pin that names a version alone**, and so moves under such an upload.
 Each of these carries its reason, and these are accepted residuals:
 
--   the packages a build environment installs (the backends of the
-    project and the SDKs, their own dependencies, and what a backend asks
-    for to build an editable install), each held to one version by
-    `pyproject.toml`'s `[tool.uv] build-constraint-dependencies` and moved
-    by renovate in a pull request, under the release age. None is among
-    the packages `uv.lock` hashes. The index refuses a file uploaded again
-    under its name, but a release can gain a new file; versions without
-    hashes are the operator's ruling (Aetf/kluster-ops#619);
 -   a Helm chart served only from an HTTP repository, which offers
     nothing to check a download against: today `chart-volsync`,
     `chart-metrics-server` and `chart-topolvm` (`Pulumi.yaml` says why

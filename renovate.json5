@@ -240,9 +240,11 @@
       // The build environments' pins (`[tool.uv] build-constraint-dependencies`
       // in `pyproject.toml`, read by the custom manager below), in the python
       // group with the libraries: a backend changes no resource either, and
-      // the root's own `[build-system]` pin of hatchling, which the pep621
-      // manager reads, has to move in the same pull request as its
-      // constraint, or the build environment asks for two versions at once.
+      // that group is where the pep621 manager's edits land, one of which
+      // each constraint has to move beside. That is its twin in the `build`
+      // dependency group, whose comment in `pyproject.toml` says what the
+      // twin is for. For hatchling it is the root's own `[build-system]` pin
+      // as well, or the build environment asks for two versions at once.
       matchDepTypes: [
         'build-constraint',
       ],
@@ -1775,11 +1777,9 @@
       // does not read: it reads `index`, `sources` and `dev-dependencies` from
       // that table and nothing else. The first pattern finds the list and the
       // second each entry in it, so a requirement elsewhere in the file is not
-      // read twice. A test holds every entry to the second pattern. `uv.lock`
-      // records the list, and renovate runs `uv lock` only for the pep621
-      // manager's upgrades: a branch whose upgrades are all constraints
-      // arrives with the lock stale, failing `uv sync --locked`, until
-      // someone runs `uv lock` on it.
+      // read twice. A test holds every entry to the second pattern. The pep621
+      // manager moves each entry's twin in the `build` dependency group, and
+      // relocks `uv.lock` with it.
       customType: 'regex',
       managerFilePatterns: [
         '/^pyproject\\.toml$/',
