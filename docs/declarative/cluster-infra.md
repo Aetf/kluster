@@ -1429,17 +1429,28 @@ All decided behavior from architecture.md §3, expressed as config:
     name, whose path `/canary` the session form of the gate guards with
     the filter every session-gated row carries (`gate_filter`), asking
     the portal across namespaces through the grant as a gated route
-    does, and which an access rule admits the administrators alone to. The CronJob `auth-canary` requests that
-    path every five minutes with no credential, at the balancer's IPv4
-    under the portal's name, so it is answered on the caller's own node
-    and the same before the portal's cut as after. A run passes on a
-    refusal alone, a 401 or a 302 to the portal: the target's own answer
-    is the gate failing open, and an error status is the gate failing
-    closed without the portal. The scheduled-job family's rules over the
-    CronJob are its alerts, the failed one firing on any run that was
-    not refused (operations.md §10.2). So a Cilium upgrade
-    regressing to fail-open alerts instead of silently exposing every
-    gated app, and Cilium bumps merge only with the canary green.
+    does, and which an access rule admits the administrators alone to.
+    The CronJob `auth-canary` requests that path every five minutes with
+    no credential, at the portal's public name. The portal is published
+    behind the proxy, so the request goes the way of a gated route's
+    visitor: out of the cluster to Cloudflare's edge, and back through
+    the balancer to a cloud node's Envoy, whose check crosses to the
+    portal at home. At an address the cluster holds, it would be
+    answered on the caller's own node (cluster/architecture.md §3.2),
+    whose Envoy answers no visitor from the internet, so Authelia's
+    component refuses a portal published past the proxy. The CronJob's
+    pod is held at the home site, where a lost uplink is silence; from a
+    cloud node it would be the `403` of a gate whose portal does not
+    answer. A run asks again for half a minute while nothing answers, so
+    a loss of a few seconds fails no run. It passes on a refusal alone,
+    a 401 or a 302 to the portal: the target's own answer is the gate
+    failing open, and an error status is the gate failing closed without
+    the portal, or a fault on the way to the gate. The scheduled-job
+    family's rules over the CronJob are its alerts, the failed one
+    firing on any run that was not refused (operations.md §10.2). So a
+    Cilium upgrade regressing to fail-open alerts instead of silently
+    exposing every gated app, and Cilium bumps merge only with the
+    canary green.
     The gate's check is held to rule 6's bounds on it
     ([cluster/migration.md](../cluster/migration.md) §0), its errors and
     its latency, and the workload family alerts on both (§1 item 6).

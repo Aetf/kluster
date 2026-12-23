@@ -45,6 +45,7 @@ import pytest_asyncio
 import yaml
 from apps_authelia import (
     CONFIG_DATA,
+    EXPOSURE,
     GATED,
     SECRETS_DATA,
     STORAGE_KEY_DATA,
@@ -52,6 +53,7 @@ from apps_authelia import (
     declare,
 )
 from committed_stack_files import StackFiles
+from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
@@ -81,7 +83,7 @@ from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, route
 from kluster.components.apps.storage import claim_name
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Proxied, Route
+from kluster.conventions.routes import PROXIED, REWRITE, Direct, Exposure, Gate, Proxied, Route
 from kluster.conventions.sso import Factor
 from kluster.lib.k8s import REMOTE_NODE_ENTITY, sealed_ciphertext
 
@@ -656,18 +658,38 @@ def test_the_canarys_route_serves_its_path_on_the_portals_name_from_the_target(p
     assert target['spec']['selector'].items() <= target_pod['metadata']['labels'].items()
 
 
-def test_the_canary_requests_its_route_at_the_balancers_ipv4_and_is_held_to_the_portal_it_is_sent_to(
-    portal: Recorder,
-) -> None:
+def test_the_canary_requests_its_route_and_is_held_to_the_portal_it_is_sent_to(portal: Recorder) -> None:
     """A refusal redirects to the portal the configuration names, so that is the one the canary accepts."""
     (container,) = canary_pod(portal)['spec']['containers']
     variables = {name: it['value'] for name, it in env(container).items()}
     (cookie,) = configuration(portal)['session']['cookies']
 
     assert [variables['CANARY_HOST']] == canary_route(portal)['spec']['hostnames']
-    assert variables['CANARY_ADDRESS'] == '203.0.113.10'
     assert variables['CANARY_PATH'] == CANARY_PATH
     assert variables['CANARY_PORTAL'] == cookie['authelia_url']
+
+
+def test_the_canary_is_handed_no_address_the_cluster_answers_itself(portal: Recorder) -> None:
+    """A request at a Gateway's address is answered on the canary's own node, by an Envoy no visitor of a gated route reaches."""
+    internet = FRONTS.internet
+    answered = {
+        *cast('Mapping[str, str]', internet.node_private_ips).values(),
+        *cast('Mapping[str, str]', internet.node_guas).values(),
+        internet.balancer_v4,
+        internet.balancer_v6,
+        *(str(vip) for vip in conventions.sso.issuer(EXPOSURE).addresses),
+    }
+    pod = json.dumps(canary_pod(portal))
+
+    assert [address for address in answered if str(address) in pod] == []
+
+
+def test_a_portal_published_past_the_proxy_is_refused() -> None:
+    """Its name is the balancer's address, which the canary's own node answers, so the canary would pass while the visitors' Envoys do not."""
+    direct = Exposure(routes=(Route('auth', internet=Direct('the case'), lan=REWRITE),))
+
+    with pytest.raises(ValueError, match='published past the proxy'):
+        _ = declare(exposure=direct)
 
 
 def test_the_canarys_schedule_and_deadlines_are_its_jobs(portal: Recorder) -> None:
@@ -1278,8 +1300,9 @@ def test_the_canary_passes_on_a_refusal(portal: Recorder, answer: str) -> None:
     status, out = canary_run(portal, answer)
 
     assert status == 0, out
-    assert f'--resolve {PORTAL_HOST}:443:203.0.113.10' in out
-    assert f'https://{PORTAL_HOST}{CANARY_PATH}' in out
+    (called,) = [line for line in out.splitlines() if line.startswith('called: ')]
+    assert called.endswith(f' https://{PORTAL_HOST}{CANARY_PATH}')
+    assert not re.search(r'--(resolve|connect-to)\b', called), 'the name is pinned to an address'
 
 
 @pytest.mark.parametrize(

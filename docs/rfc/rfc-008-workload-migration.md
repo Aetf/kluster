@@ -575,6 +575,13 @@
     path, and §10.1 has no slice 46 and no slice 47; the other slices
     keep their numbers. The lines of 2026-12-07 and 2026-12-10 above
     that name those two read the text of their dates.
+*   **Updated:** 2026-12-23. §5.2's canary requests its path at the
+    portal's public name rather than at the Gateway's address, which a
+    cluster member is answered at on its own node: from home that is the
+    worker's Envoy, while a visitor's request is answered at a cloud
+    node's. The address served the canary's reading the same before the
+    cut as after, which ended with the cut (declarative/cluster-infra.md
+    §2).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

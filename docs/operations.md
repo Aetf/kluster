@@ -6398,15 +6398,26 @@ beside it from its `ScheduledJob`,
 last run, scheduled after its last success, has not succeeded within the
 minute a run is cut off at. `AuthCanaryStale`: it has not succeeded for
 one and a half of its five-minute periods. A run requests the canary's
-path, `/canary`, on the portal's name with no credential, at the
-balancer's IPv4; the path is a static responder in the same namespace,
+path, `/canary`, at the portal's public name with no credential, from a
+pod at home; the path is a static responder in the same namespace,
 behind a route of its own whose filter is the session form of the gate,
 asking the portal in `serving-system` across namespaces through the
-portal's `ReferenceGrant`, as every gated route does. A run passes on a
-refusal alone, a `401` or a `302` to the portal. A failed run is an
-answer other than the portal's refusal, and every gated route rides the
-same filter, so the failed alert is the time from which no gated route
-is known to refuse a request that carries no session.
+portal's `ReferenceGrant`, as every gated route does. The request goes
+the way of a visitor's: out over the home uplink to Cloudflare, and
+through the balancer to the Envoy of one cloud node, which asks the
+portal at home. A run passes on a refusal alone, a `401` or a `302` to
+the portal. A failed run is any other answer, or none, and every gated
+route rides the same filter, so the failed alert is the time from which
+no gated route is known to refuse a request that carries no session.
+
+**A fault on one cloud node fails some runs and not others**, since the
+balancer picks a node for each connection: the alert comes and goes, and
+the runs that pass between were answered by another node.
+
+A request that nothing answers is made again for about half a minute
+within the run, and so is one answered `408`, `429`, `500`, `502`,
+`503`, `504`, `522` or `524`, so a run that fails on one of those saw it
+last. Every other answer is read at once.
 
 **Gist**:
 
@@ -6422,32 +6433,79 @@ is known to refuse a request that carries no session.
    lists the runs from the oldest, and
    `mise x -- kubectl -n auth-canary logs job/<run>` ends in an
    `auth-canary: FAILED` line saying what came back, or, for a run that
-   passed, in `auth-canary: ok`. The steps below go by those lines.
+   passed, in `auth-canary: ok`. The steps below go by those lines. A
+   run that `mise x -- kubectl -n auth-canary describe job <run>` shows
+   as `DeadlineExceeded` was cut off, and its pod deleted with it. The log
+   store keeps its lines (§8.7), and the steps below go by them. Where it
+   holds none, the pod never started, and
+   `mise x -- kubectl -n auth-canary get events` says why.
 3. **`FAILED — answered 200` or `answered 404`: the gate is open.** The
    request reached the target, which is the canary's path served
    without a sign-in, and every gated route is to be taken as serving
    unauthenticated too. Stop the gated applications first, by scaling
-   each one's Deployment to zero, and leave them stopped until a run
-   passes again. Then find why the filter let the request through:
+   each one's Deployment to zero, and leave them stopped until every
+   cloud node refuses again (step 8). Then find why the filter let the
+   request through:
    `mise x -- kubectl -n auth-canary get httproute auth-canary -o yaml`
    shows whether the route is accepted with the filter on it, and
    Cilium's version is held to the gate's floor
    (declarative/cluster-infra.md §2), below which a filter whose target
-   is not declared is dropped from the route rather than closing it.
-4. **`FAILED — answered 403` or a 5xx: the gate fails closed, and the
-   portal did not answer it.** Every gated route refuses everyone, the
-   signed-in included. A `500` is the gateway's own for a filter whose
-   target it cannot resolve: the `authelia` Service in `serving-system`
-   missing, or the `ReferenceGrant` named `gate` beside it not naming
-   the route's namespace, which
-   `mise x -- kubectl -n serving-system get referencegrant gate -o yaml`
-   shows. A `403` is the gateway not reaching the portal: read it with
+   is not declared is dropped from the route rather than closing it. A
+   node whose Envoy alone serves the route without its filter is the one
+   whose refusals do not grow in step 8's reading.
+4. **`FAILED — answered 403`: the gate fails closed, most often because
+   the portal did not answer it.** Every gated route the node serves then
+   refuses everyone, the signed-in included. Read the portal with
    `mise x -- kubectl -n serving-system get pods,endpoints`, then
    `mise x -- kubectl -n serving-system logs deploy/authelia`. A pod that
    does not start names a Secret it waits on, or its configuration's
    refusal in its log, which for a users file that is not there is
-   §10.3's.
-5. **`FAILED — answered 302 <address>`, to anywhere but the portal.**
+   §10.3's. Where the portal is healthy, read the errors by Envoy, over
+   the time of the failed runs (§13.4 step 2):
+   - **Errors on every cloud node's Envoy** are the nodes' path to the
+     portal, whose policy `gate-checks` is read first.
+   - **Errors on one Envoy** are its node's path, and the alert comes and
+     goes.
+   - **No error counted, and the portal's log says
+     `Access to '<url>' is forbidden`** of the canary's address, is the
+     portal's own refusal: its access rules no longer match the path.
+   - **Neither** is Cloudflare's own `403`, which stopped the request at
+     its edge.
+
+   One such run at the end of a loss of the home uplink, with the next
+   run passing, is that loss: the way out was back before the cloud nodes
+   reached home again.
+5. **`FAILED — answered` a `5xx`.** The status alone does not say who
+   gave a `500`, `502`, `503` or `504`: the gateway does, and so does
+   Cloudflare. For a `500` or a `503`, the body of the same request made
+   by hand tells them apart, asked past the home's resolvers, which
+   answer the portal's name with the LAN VIP:
+   `curl --noproxy '*' -sS -w '\n%{http_code}\n' --doh-url https://1.1.1.1/dns-query https://auth.<primary zone>/canary`.
+   - **A `503` that reads `no healthy upstream` or `upstream connect
+     error`, and any `502` or `504`: the gate is open, and its target does
+     not answer.** The gate answers a request it refuses itself, so only
+     one it let through finds the target unreachable. Go to step 3, and
+     stop the gated applications first; step 8 ends it. A `502` or `504`
+     can be Cloudflare's own, but the page names Cloudflare whoever gave
+     the status, so it is taken as this one. So is any answer in doubt. A
+     request by hand that is refused settles nothing, since another node
+     may have answered it.
+   - **A `500` from the gateway** is a filter whose target it cannot
+     resolve, and every gated route refuses everyone with it: the
+     `authelia` Service in `serving-system` missing, or the
+     `ReferenceGrant` named `gate` beside it not naming the route's
+     namespace, which
+     `mise x -- kubectl -n serving-system get referencegrant gate -o yaml`
+     shows.
+   - **Cloudflare's own** `500` or `503` holds `cloudflare` in its body.
+     The request did not reach the gate, and every proxied name can fail
+     with it.
+   - **A `52x`** is Cloudflare's own too: it did not reach the cluster,
+     so every proxied name fails with it, and the fault is ahead of the
+     gate, at the balancer or the cloud nodes. Of them, a `525` and a
+     `526` are the TLS between the two, whose certificate at the Gateway
+     is the wildcard of the portal's zone.
+6. **`FAILED — answered 302 <address>`, to anywhere but the portal.**
    Either something other than the portal answered, or the portal sends
    a browser to a name other than the one the canary requests: compare
    `session.cookies[].authelia_url` in the `ConfigMap` that the `config`
@@ -6455,15 +6513,21 @@ is known to refuse a request that carries no session.
    `mise x -- kubectl -n serving-system get deploy authelia -o jsonpath='{.spec.template.spec.volumes[?(@.name=="config")].configMap.name}'`
    prints and `mise x -- kubectl -n serving-system get configmap <name> -o yaml`
    shows, with the CronJob's `CANARY_PORTAL`.
-6. **`FAILED — no answer from <address>`.** curl's own error is the
-   line above it. A refused or timed-out connection is the Gateway's
-   address on the run's node:
-   `mise x -- kubectl -n gateways get gateway internet-gw` shows whether
-   it is programmed with the balancer's addresses. A certificate error
-   is the wildcard certificate of the portal's zone.
-7. **Done when** a run's log ends in `auth-canary: ok`, and both alerts
-   resolve at the next evaluation after the CronJob records a success,
-   which
+7. **`FAILED — no answer from <url>`.** curl's own errors, one for each
+   try, are the lines above it. A connection that timed out or found no
+   route is the home's way out, whose record of those minutes is the
+   gateway's ([physical/gateway.md](physical/gateway.md) §3, "The
+   uplink's own record of a window"). Where that record shows no loss for
+   those minutes, it is Cloudflare's edge, and every proxied name fails
+   with it. A name that did not resolve is the way out too, or the name's
+   public record, which `drill <name> @1.1.1.1` reads: it answers with
+   Cloudflare's addresses, the row being proxied.
+8. **Done when** every cloud node's Envoy refuses, which one run that
+   passed does not say:
+   `sum by (instance) (increase(envoy_http_ext_authz_denied{job="cilium-envoy"}[1h]))`
+   in Grafana's Explore grows on each of them within an hour's runs; the
+   last run's log ends in `auth-canary: ok`; and both alerts resolve at
+   the next evaluation after the CronJob records a success, which
    `mise x -- kubectl -n auth-canary get cronjob auth-canary -o jsonpath='{.status.lastSuccessfulTime}'`
    reads. Gated applications stopped at step 3 start again then.
 
@@ -7907,6 +7971,13 @@ replaces its one server, reads as a spell shorter than the hold and
 does not fire; a second such spell within 2 hours is the soak end's to
 judge (§8.6). The alert resolves 5 minutes after the last error.
 
+An Envoy asks the portal only when somebody asks it for a gated route.
+In an hour when nobody does, what reads the gate is the authentication
+canary (§10.2), whose request a cloud node's Envoy answers every five
+minutes. `AuthCanaryFailed` fires at its first failed run, whichever node
+the fault is on. The errors of its checks count here as well, so a fault
+on every cloud node also raises this alert.
+
 **Gist**:
 
 1. **Read the portal.**
@@ -7918,12 +7989,19 @@ judge (§8.6). The alert resolves 5 minutes after the last error.
    is the same fault, §10.2 step 4.
 2. **Read the errors by Envoy**:
    `sum by (instance) (increase(envoy_http_ext_authz_error{job="cilium-envoy"}[5m]))`
-   in Grafana's Explore. Errors on every Envoy are the portal; errors on
-   one alone are its node's path to the portal, and the dashboard's
-   `Network` row, whose panel of every node's host reachable from each
-   node reads the Cilium agent's probes, says whether that node reaches
-   the others.
-3. **Confirm**: the count stops growing, and the alert resolves.
+   in Grafana's Explore. The cloud nodes' Envoys are the ones that answer
+   the gated routes. Errors on every one of them are the portal, or,
+   where step 1 found it healthy, the nodes' path to it: read first the
+   policy that admits their checks,
+   `mise x -- kubectl -n serving-system get ciliumnetworkpolicy gate-checks -o yaml`,
+   which admits the entity `remote-node` on the portal's port. Errors on
+   one alone are its node's path to the portal. For either path, the
+   dashboard's `Network` row, whose panel of every node's host reachable
+   from each node reads the Cilium agent's probes, says whether a node
+   reaches the others.
+3. **Confirm**: every cloud node's Envoy refuses again (§10.2 step 8).
+   The alert resolving does not say so: while nobody asks for a gated
+   route it resolves by itself, 5 minutes after the last failed check.
 
 ### 13.5 The gate's check is slow
 

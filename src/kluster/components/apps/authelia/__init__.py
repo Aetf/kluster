@@ -115,27 +115,31 @@ does. Its target is a static responder behind that route on the portal's
 name, whose path `CANARY_PATH` the session form of the gate guards
 (`kluster.components.apps.exposure.gate_filter`), and an access rule admits the
 administrators alone to it. The CronJob `auth-canary` requests that path with
-no credential at the balancer's IPv4, which Cilium answers on the caller's
-own node, under the portal's name, so it answers the same before the portal's
-cut as after; a run passes on a refusal alone, a 401 or a redirect to the
-portal (`templates/auth-canary.sh`). The scheduled-job family's rules over
-`AUTH_CANARY` are its alerts, declared beside it: a run that was not refused
-fails, and a canary that stops running goes stale.
+no credential at the portal's public name, as a visitor of a gated route
+does: the name's answer is the proxy's edge, so the request leaves the
+cluster and comes back through the balancer to a cloud node's Envoy, whose
+check crosses to the portal at home. So a portal published past the proxy is
+refused: its name's answer is the balancer's own addresses, which Cilium
+answers on the caller's own node (cluster/architecture.md §3.2), and at home
+that node's Envoy answers no visitor of a gated route. A run passes on a
+refusal alone, a 401 or a redirect to the portal, and a request that nothing
+answers is made again within the run (`templates/auth-canary.sh`). The
+scheduled-job family's rules over `AUTH_CANARY` are its alerts, declared
+beside it: a run that was not refused fails, and a canary that stops running
+goes stale.
 
 **The portal keeps working while the uplink is down**, which it declares
 (`kluster.components.apps.UPLINK_DOWN`): a client at home signs in through an
 outage of the home uplink, so every pod here runs at the home site, the
 canary's included, at the held priority and through its node's
-unreachability. The canary reads the gate on whatever node it runs on, since
-every node's Envoy carries the same `internet-gw` configuration. The path of
-the check is not the same on every node: held at the home site with the
-server, the canary's check comes from another node, the path `check_allow`
-opens, only where the home site has more than one node. Its route
-has a home side on `lan`, which the component refuses an exposure without
-(`conventions.sso.portal_row`): the `dns` stack rewrites the portal's name to
-the `lan` VIP for a browser at home, and an OpenID Connect client's pod dials
-the name at the same address (`conventions.sso.issuer`). Each pod
-carries CPU and memory limits. The server's states the claim's
+unreachability. The canary's place there also tells two faults apart: from
+home a lost uplink is silence, and from a cloud node it would be the 403 of a
+gate whose portal does not answer, which is what the canary reports. The
+portal's route has a home side on `lan`, which the component refuses an
+exposure without (`conventions.sso.portal_row`): the `dns` stack rewrites the
+portal's name to the `lan` VIP for a browser at home, and an OpenID Connect
+client's pod dials the name at the same address (`conventions.sso.issuer`).
+Each pod carries CPU and memory limits. The server's states the claim's
 constraints, which compose its hold in, so the claim binds at home and its
 movers run beside it (`claim`); it runs in the claim's blockio class.
 The server's, Redis's and the curl image's users are stated as numbers
@@ -660,6 +664,17 @@ def portal_url(exposure: Exposure) -> str:
     return conventions.sso.issuer(exposure).url
 
 
+def _canary_host(exposure: Exposure) -> str:
+    """The name the canary asks at, the portal's, which resolves to the proxy's edge; refused where the portal is published past the proxy."""
+    host = _portal_host(exposure)
+    if not isinstance(conventions.sso.portal_row(exposure).internet, Proxied):
+        raise ValueError(
+            f"the portal at {host!r} is published past the proxy, so its name is the balancer's own addresses, which "
+            "the canary's own node answers: the canary would read the gate at an Envoy no visitor of a gated route reaches"
+        )
+    return host
+
+
 def _canary_rule(exposure: Exposure) -> AccessRule:
     return AccessRule((_portal_host(exposure),), _CANARY_ADMISSION, resources=(f'^{CANARY_PATH}([/?].*)?$',))
 
@@ -939,15 +954,14 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
 
 
 def _canary_job(
-    image: ImagePin, *, portal: str, address: pulumi.Input[str], constraints: Constraints
+    image: ImagePin, *, host: str, portal: str, constraints: Constraints
 ) -> k8s.batch.v1.JobTemplateSpecArgs:
     container = k8s.core.v1.ContainerArgs(
         name='canary',
         image=str(image),
         command=['sh', f'{_CANARY_DIRECTORY}/{_CANARY_SCRIPT}'],
         env=[
-            k8s.core.v1.EnvVarArgs(name='CANARY_HOST', value=portal.removeprefix('https://')),
-            k8s.core.v1.EnvVarArgs(name='CANARY_ADDRESS', value=address),
+            k8s.core.v1.EnvVarArgs(name='CANARY_HOST', value=host),
             k8s.core.v1.EnvVarArgs(name='CANARY_PATH', value=CANARY_PATH),
             k8s.core.v1.EnvVarArgs(name='CANARY_PORTAL', value=portal),
         ],
@@ -955,8 +969,8 @@ def _canary_job(
             Memory(request=8, limit=32),
             Cpu(request=5, limit=100),
             Estimate(
-                'a run lasts seconds, spanning fewer than two of the 30-second scrapes, which a rate of its CPU '
-                'needs, and a scrape catches its memory at one moment of a run at most'
+                'a run that is answered lasts seconds, spanning fewer than two of the 30-second scrapes, which a '
+                'rate of its CPU needs, and a scrape catches its memory at one moment of it at most'
             ),
         ).requirements(),
         security_context=restricted_container(),
@@ -965,7 +979,8 @@ def _canary_job(
     return k8s.batch.v1.JobTemplateSpecArgs(
         spec=k8s.batch.v1.JobSpecArgs(
             active_deadline_seconds=int(AUTH_CANARY.deadline.total_seconds()),
-            # A run is one request: a retry is the next run.
+            # A run asks again itself where nothing answers it, and one that
+            # failed is a verdict: the next run is its retry.
             backoff_limit=0,
             template=k8s.core.v1.PodTemplateSpecArgs(
                 metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(_CANARY_LABELS)),
@@ -1004,9 +1019,8 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     ciphertext of the namespace's sealed writer key, which the claim's backups
     carry. `gated` is each namespace whose routes the gate guards, which the
     grant names beside the canary's. `fronts` is what the program read for
-    `expose`; the canary dials the balancer's IPv4 among the fronts. The
-    providers arrive in `opts`: the Kubernetes provider for the cluster's
-    objects and the Cloudflare one for its record.
+    `expose`. The providers arrive in `opts`: the Kubernetes provider for the
+    cluster's objects and the Cloudflare one for its record.
     """
 
     namespace: ApplicationNamespace
@@ -1048,6 +1062,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     ) -> None:
         configuration = portal_configuration(exposure)
         portal = portal_url(exposure)
+        canary_host = _canary_host(exposure)
         super().__init__(name, opts=opts)
 
         self.namespace = application_namespace(f'{name}-namespace', name=NAMESPACE, opts=self.child_opts())
@@ -1236,9 +1251,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                 starting_deadline_seconds=int(starting.total_seconds()) if starting is not None else None,
                 successful_jobs_history_limit=1,
                 failed_jobs_history_limit=3,
-                job_template=_canary_job(
-                    canary_image, portal=portal, address=fronts.internet.balancer_v4, constraints=self.constraints
-                ),
+                job_template=_canary_job(canary_image, host=canary_host, portal=portal, constraints=self.constraints),
             ),
             opts=self.child_opts(depends_on=[self.canary_run]),
         )
