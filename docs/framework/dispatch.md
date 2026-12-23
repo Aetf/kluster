@@ -741,6 +741,17 @@ retry starts afresh:
     says nothing of how the gate reads one; and the brief is rewritten
     before the agent is spawned whichever way a verdict reads. No appeal
     is recorded against a brief, which is rewritten instead.
+
+    A merge or an abandonment can take `in-flight` off the issue between
+    a claim's check and its record, and a merge can close it. So a claim
+    puts the label on after its record even where its check found it
+    there, and then reads the issue once more: a label taken off goes on
+    again, and an issue closed is reopened, with a comment that names the
+    dispatch and a warning in the claim's log. The claim does not refuse
+    there, because its record and label stand by then, and would leave
+    the dispatch live on a closed issue. A review's claim leaves the
+    issue as it finds it: where the label came off, what it was to review
+    has ended.
 -   **`dispatch abandon <issue>`** ends a claim: an `end` record naming
     every dispatch live on the issue, then `in-flight` off. With
     `--dispatch <name>`, a workspace or a branch, it ends only the live
@@ -759,12 +770,19 @@ retry starts afresh:
 -   **`dispatch audit`** lists the ledger's anomalies and changes
     nothing. Each kind is a member of `audit.Anomaly`, among them an
     open issue lacking a label family or a milestone (an `alert`
-    aside), a claim label with no record, a claimed build with no open
+    aside), a claim label with no record, the closed issues that carry a
+    claim label, a claimed build with no open
     pull request naming its issue, a `jj` workspace no live dispatch
     names, and a dispatch's directory (§1.2) no live dispatch names,
     with the command that removes it. While some claimed issue's
     records do not read, or its claim label stands with no live
-    dispatch, what is live is unknown, and it names no directory.
+    dispatch, what is live is unknown, and it names no directory. The
+    closed issues that carry a claim label are one finding, and their
+    records are not read: the workspace and the directory of a dispatch
+    live on one are listed as those no live dispatch names, as the
+    finding itself says, so it is settled before either is removed. An
+    issue a dispatch is still at work on is reopened, and the claim of any
+    other is ended with `dispatch abandon`.
 -   **`dispatch gates <pr>`** checks a pull request's content against
     its dispatch, then asks the model gates its paths trigger (§3), and
     exits non-zero on any finding of the first kind, on any finding of a
@@ -830,7 +848,8 @@ retry starts afresh:
     fetches, compares the
     forge and the fetched branch again, rebases the branch onto the
     forge's `main` and pushes it, waits for the required checks and then
-    for the stack previews, and
+    for the stack previews, reads again, before each time it asks for the
+    merge, what is live on the issues the merge closes, and
     merges with the pushed head as the one the forge must still hold.
     `jj git push` refuses a branch the forge moved since the fetch, so
     the push replaces only the head the comparison read, and the
@@ -844,7 +863,13 @@ retry starts afresh:
     the checks and asks for the merge again; any other state stops it,
     named. A rebase that conflicts, a required
     check that fails, and a wait that runs out stop it too, with
-    nothing merged. A wait is bounded, so running out is a stop-loss
+    nothing merged. So does a dispatch claimed since the first reading
+    that the merge would have been refused for, or a record posted since
+    that does not read: the stop names the issue and its dispatches as
+    the refusal does, and the same command goes on once they have ended
+    or the merge no longer closes their issue. What is claimed after that
+    last reading, as the pull request merges, is the close-out's, below.
+    A wait is bounded, so running out is a stop-loss
     and never a verdict on the checks, and a read the forge fails
     inside a wait is read again. A stop after the push leaves the
     dispatcher's rebase as the forge's head, which the same command
@@ -897,11 +922,12 @@ retry starts afresh:
     are, and so is the issue itself, open, while any of them is live.
     The issue's records are read again once the pull request has merged,
     and once more right before the claim label comes off, so a dispatch
-    claimed while the merge waited is ended where it is the pull
-    request's and left as it is where it is not. An issue the forge
-    closed as it merged, by the description's keyword, stays closed under
-    a dispatch left live. Where a record posted since the merge was
-    checked does not read, the close-out stops with the label on, and the
+    claimed since the merge was checked is ended where it is the pull
+    request's and left as it is where it is not. On the last of these
+    readings it reopens each issue such a dispatch is live on, or whose
+    records do not read, that the description's keyword or the close-out
+    itself has closed, with a comment saying why. Where a record posted
+    since then does not read, the close-out stops with the label on, and the
     same command finishes it once the record reads.
     Each step of the close-out is skipped where it is done already, and
     run on a pull request that is already merged it finds the dispatch its

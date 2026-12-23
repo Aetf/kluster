@@ -168,6 +168,10 @@ class Forge(Protocol):
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None: ...
 
+    def reopen(self, number: int, comment: str) -> None:
+        """Reopen a closed issue, with a comment."""
+        ...
+
     def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
         """File an issue; its URL."""
         ...
@@ -371,3 +375,6 @@ class Gh:
 
     def close(self, number: int, comment: str) -> None:
         _ = self._run(['issue', 'close', str(number), '--repo', LEDGER, '--reason', 'completed', '--comment', comment])
+
+    def reopen(self, number: int, comment: str) -> None:
+        _ = self._run(['issue', 'reopen', str(number), '--repo', LEDGER, '--comment', comment])

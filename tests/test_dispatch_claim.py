@@ -12,6 +12,9 @@ trigger names no brief, as a trigger of every path does not, asks nothing
 about one. The command line hands the claim the brief's file, so
 `dispatch claim` asks the gates as the step does.
 
+A claim whose issue lost its label, or closed, between its check and its last
+step, to a merge or an abandonment, still ends live on an open issue.
+
 A claim handed the dispatches' directories writes the project's release age
 at their root, or refuses with the forge untouched. The rest of the claim's
 preconditions are `test_dispatch_ledger.py`'s.
@@ -22,8 +25,8 @@ from __future__ import annotations
 import logging
 import shutil
 import tomllib
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -74,8 +77,8 @@ def _asking(*gates: Gate, model: Callable[[], Model] | None = None) -> Asking:
     return Asking(gates or (named('conclusion'),), _checkout, model or _replies().model)
 
 
-def _forge(*labels: str) -> MemoryForge:
-    forge = MemoryForge()
+def _forge(*labels: str, kind: type[MemoryForge] = MemoryForge) -> MemoryForge:
+    forge = kind()
     forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
     forge.add(ISSUE, PARALLEL, *(labels or ('area/cluster', 'kind/task')))
     return forge
@@ -203,6 +206,45 @@ def test_a_blocking_gate_whose_canon_does_not_read_logs_that_it_asked_nothing_an
     assert verdict.brief_evidence is not None
     assert 'conclusion on the brief, blocking: asked nothing: its canonical section does not read' in caplog.text
     assert ledger.CLAIMED in forge.issues_[ISSUE].labels
+
+
+@pytest.mark.parametrize('closed', [False, True], ids=['its-issue-open', 'its-issue-closed'])
+def test_a_claim_is_live_on_an_open_issue_though_the_last_dispatch_there_ended_since_its_check(closed: bool) -> None:
+    """The check found the label, and it came off before the record landed: abandoned, or merged and closed."""
+    forge = _forge()
+    earlier = brief.read(TEXT.replace('b-917-demo', 'b-917-earlier').encode())
+    _ = claim.claim(forge, claim.Dispatch(earlier, SESSION), ISSUE, serialized.read())
+
+    def answers() -> Model:
+        _ = claim.abandon(forge, ISSUE, SESSION, None)
+        forge.issues_[ISSUE].open = not closed
+        return _replies().model()
+
+    _ = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking(model=answers))
+
+    # `claims` lists the open issues alone.
+    assert [d.name.workspace for d in ledger.claims(forge).live[ISSUE]] == ['b-917-demo']
+
+
+@dataclass
+class _TakesOff(MemoryForge):
+    """A forge on which another command's removal of the label lands right after the claim first puts it on."""
+
+    taken: bool = False
+
+    def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
+        super().relabel(number, add=add, remove=remove)
+        if not self.taken:
+            self.taken = True
+            self.issues_[number].labels.discard(ledger.CLAIMED)
+
+
+def test_a_claim_whose_label_came_off_as_it_went_on_labels_its_issue_again() -> None:
+    forge = _forge(kind=_TakesOff)
+
+    _ = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking())
+
+    assert [d.name.workspace for d in ledger.claims(forge).live[ISSUE]] == ['b-917-demo']
 
 
 def test_the_command_line_hands_the_claim_the_brief_and_the_gates_ask_about_it(

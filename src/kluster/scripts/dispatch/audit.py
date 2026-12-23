@@ -30,6 +30,10 @@ class Anomaly(enum.StrEnum):
     UNLABELED = 'unlabeled'
     #: An issue carrying a claim label and no live dispatch, whose holder nothing names.
     CLAIM_WITHOUT_RECORD = 'claim-without-record'
+    #: Closed issues that carry a claim label. A dispatch live on one is missed
+    #: by `ledger.claims`, and so by a claim's overlap check and the `gh pr
+    #: create` hook, and by this audit's own reading of what is live.
+    CLOSED_CLAIM = 'closed-claim'
     #: An issue whose record comments do not read.
     RECORD_UNREADABLE = 'record-unreadable'
     #: A claimed build with no open pull request that closes or refers to its
@@ -51,7 +55,7 @@ class Anomaly(enum.StrEnum):
 class Finding:
     anomaly: Anomaly
     #: The issue, pull request, workspace or dispatch directory: `#N`, `pull request #N`, `workspace <name>`,
-    #: `directory <path>`.
+    #: `directory <path>`; every issue of a `CLOSED_CLAIM`, which is one finding.
     about: str
     detail: str
 
@@ -65,7 +69,11 @@ def audit(forge: Forge, workspaces: Sequence[str], built: products.Products) -> 
     A directory under `built`'s root is named where no live dispatch names
     its workspace, and none is while some claimed issue's records do not
     read or its claim label stands with no live dispatch, since what is
-    live is then unknown.
+    live is then unknown. The closed issues that carry a claim label are one
+    finding and their records are not read, since a label left on when its
+    issue closed stays there for good and each reading is a call to the forge.
+    So the workspace and the directory of a dispatch live on one are named as
+    those no live dispatch names.
     """
     findings: list[Finding] = []
     log.info('reading the open issues')
@@ -93,7 +101,20 @@ def audit(forge: Forge, workspaces: Sequence[str], built: products.Products) -> 
     log.info('reading the records of every claimed issue')
     named: set[str] = set()
     unknown = False
-    for number in sorted(issue.number for issue in forge.issues(label=ledger.CLAIMED)):
+    claimed = forge.issues(label=ledger.CLAIMED, closed=True)
+    closed = sorted(issue.number for issue in claimed if not issue.open)
+    if closed:
+        findings.append(
+            Finding(
+                Anomaly.CLOSED_CLAIM,
+                ', '.join(f'#{number}' for number in closed),
+                f'closed and carrying `{ledger.CLAIMED}`: `gh issue reopen` one a dispatch is still at work on, '
+                'and `dispatch abandon` the claim of any other. Their records are not read, so a workspace or a '
+                'directory listed here as named by no live dispatch may belong to a dispatch live on one of them: '
+                'read those issues before removing it',
+            )
+        )
+    for number in sorted(issue.number for issue in claimed if issue.open):
         try:
             live = record.dispatches(number, forge.comments(number))
         except record.RecordUnreadable as exc:

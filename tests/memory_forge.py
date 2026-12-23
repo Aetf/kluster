@@ -64,6 +64,10 @@ class MemoryForge:
         labels.difference_update(remove)
         labels.update(add)
 
+    def reopen(self, number: int, comment: str) -> None:
+        self.issues_[number].open = True
+        self.comment(number, comment)
+
     def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
         number = max(self.issues_, default=0) + 1
         self.add(number, milestone, *labels, title=title)
