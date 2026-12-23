@@ -45,7 +45,7 @@ backup is a row of the scheduled-job family
 raises `MetricsBackupStale`, and one whose last run failed
 `MetricsBackupFailed` (`rules`).
 
-**A log store keeps for a month every line a container writes** (`logs`):
+**A log store keeps for a month the lines containers write** (`logs`):
 a VictoriaLogs, a `VLSingle` the component declares, on a claim of `local`
 in the same blockio class, which drops its oldest day at a bound derived from
 its claim's size, and is backed up nowhere: one whose claim is made again
@@ -53,9 +53,10 @@ starts empty. On every node an agent of a `VLAgent` the component declares
 reads the kubelet's file of each run of each container there and sends its
 lines to the store, keeping its position and a buffer bounded at a GiB in a
 directory on the node's disk, in the same blockio class. A line an agent or
-the store lost raises `LogsDropped` (`rules`). A policy of its own admits to
-its port the scraper, the namespace's log agents and every other node, and
-refuses every other pod. Another node is how an API server there arrives
+the store counts as dropped raises `LogsDropped` (`rules`), and one lost any
+other way raises nothing (`logs`). A policy of its own admits to its port the
+scraper, the namespace's log agents and every other node, and refuses every
+other pod. Another node is how an API server there arrives
 with the request of a reader at the workstation, so every process in that
 node's host network namespace reaches the port: Cilium tells such a request
 by its node alone, and nothing narrower exists without a change to Cilium's

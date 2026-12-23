@@ -5707,9 +5707,9 @@ its reader of the kubelet's files, `app/vlagent/tail/`.
     `kubernetes.pod_name:="<pod>"` to a query reads one pod.
 
 **What the store does not hold** is every line no agent read, that an
-agent or the store dropped, or that the store's retention let go, and it
-is read from the kubelet, while the kubelet still holds it. Its
-instances:
+agent or the store dropped or lost, or that the store's retention let
+go, and it is read from the kubelet, while the kubelet still holds it.
+Its instances:
 
 -   **The lines `LogsDropped` counts lost** (§15.1). Each firing is in
     the metrics store's `ALERTS` series, which vmalert writes at every
@@ -5742,25 +5742,65 @@ instances:
     uncovered, the store and its agents lost no line they count.
     The firing's alert issue in the ops repository is where it is
     answered (§15.1).
--   **A run no agent read.** An agent learns of a run from the API
-    server, so on a node cut off from the API servers a run that started
-    and ended inside the loss is not in the store, and no counter moves
-    for it ([declarative/cluster-infra.md](declarative/cluster-infra.md)
-    §1 item 6). A container of a pod that started inside the span has
-    had one run more than its `Restart Count`, which `describe pod`
-    gives, so a count of runs the second query lists that is smaller
-    names a run to read from the kubelet. A run that logged nothing is
-    listed by no query either, which the kubelet's read of it tells
-    apart.
+-   **A run no agent read**, whole or its last lines. An agent learns of
+    a run from the API server, which names the latest run of each
+    container of a pod that exists. So a run is not in the store where it
+    started, and another followed it or its pod went, all while its node
+    was cut off from the API servers or its agent was not running. A run
+    the agent was reading when it stopped lacks what it wrote from then
+    on, where another followed it or its pod went before the agent was
+    back. A container of a pod that started inside the span has had one
+    run more than its `Restart Count`, which `describe pod` gives, so a
+    count of runs the second query lists that is smaller names a run to
+    read from the kubelet. A run that logged nothing is listed by no
+    query either, which the kubelet's read of it tells apart.
 -   **An ephemeral container**, which the agents do not read.
--   **What a node's agent skipped while it was not running**: a file
-    the kubelet rotated away, or truncated, before the agent read it.
-    The agent logs a warning that opens `skipping log file` and moves
-    no counter, so `LogsDropped` does not report it, and the agent's
-    log, read as §15.1 reads it, names the file; on a run the kubelet
-    still holds, the counts below find it too.
+-   **A file an agent skipped.** An agent goes from the file it was
+    reading to the run's live file, and passes over any file rotated
+    between the two. After a stop it finds the file it was reading
+    under the name the first rotation gave it. The second rotation
+    compresses that file, and the agent then leaves the rest of it
+    unread, with a warning that opens `skipping log file`. A run the
+    agent holds no position in, such as one that started while the agent
+    was not running, is read from its live file on, and its rotated files
+    are passed over with no warning.
+-   **What was only in memory when an agent or the store was killed**,
+    at its memory limit or with its node. An agent saves its position in
+    a file while the lines before it can still be in its memory, on
+    their way to the store or to its buffer on disk. While the store is
+    away, each of its senders holds one block until the store answers,
+    so what a kill loses then is the first lines the agent read after
+    the store went, however long ago that was. The store writes what it
+    has taken to disk every 5 seconds. A graceful stop loses neither.
+-   **A line ignored for its fields**: the agent ignores one that passes
+    2 mebibytes once its pod's fields are added to it, and the store the
+    lines of a container that bring more than 2,000 field names into one
+    block. Each logs a warning that opens `ignoring`.
 -   **The stretch before the store's reach**, where its oldest line is
     later than the span's start.
+
+`LogsDropped` reports the first of these alone: no counter moves for any
+other. The agents and the store log what they skip and ignore, and each
+of their starts, and the store holds those lines as it holds any
+container's. The query has no upper end, since an agent that stopped
+inside the span can start, and log what it skipped, after `<end>`:
+
+    vl '_time:>=<first land> kubernetes.pod_namespace:="monitoring" kubernetes.container_name:in("vlagent", "vlsingle") ("starting vlagent" OR "starting VictoriaLogs" OR "skipping log file" OR "before being fully read" OR "ignoring") | sort by (_time) | fields _time, kubernetes.pod_node_name, _msg'
+
+-   A `skipping log file` names the container's file, and the lines it
+    lost are read from the rotated files on the node, below, while the
+    kubelet keeps them.
+-   `before being fully read` counts the files the agent held a position
+    in whose run is no longer its container's latest, or whose pod is
+    gone, and names one. A run that ended before the stop and was read
+    whole counts too, while the kubelet keeps its file, so it says where
+    to look and not that a line is missing.
+-   A `starting vlagent` is the end of a time its node had no agent, and
+    a `starting VictoriaLogs` of one with no store. The runs that wrote
+    around it, and those that wrote as the store went where it was away
+    at the time (§15.1 dates that), are the ones the counts below are
+    taken of first, since a file passed over with no warning, and what
+    was in memory, show there alone.
 
 From the kubelet, with the same setup:
 
@@ -5840,9 +5880,10 @@ those lines to the last, both ends included:
     short at that end is taken again. And the store can hold a line
     twice: the agent saves its position in each file once a minute and
     at a graceful stop, so an agent that ended any other way read again
-    from the position it last saved, up to a minute back. Where the
-    store counts more, the last query counts the run with each line
-    read twice taken once: it packs every field of a line, its `_time`
+    from the position it last saved, about a minute back; and an agent
+    sends a block again whose answer it never received. Where the store
+    counts more, the last query counts the run with each line held twice
+    taken once: it packs every field of a line, its `_time`
     among them, into one value and counts the distinct values, so a line
     that differs from another in any field stays a line of its own. Two
     JSON lines alike in every member, within one tick of their own

@@ -319,27 +319,35 @@ classes its objects fall into (§1.2):
     which the operator runs as a DaemonSet. It is pinned beside the
     store (`versions:image-logs-agent`), and Renovate moves the two
     together. It reads the kubelet's file of each run of each container
-    on its node, the `initContainers` among them, and sends every line at
-    the time the runtime stamped on it, or at a JSON line's own time field
-    where one parses. Its ingestion handlers are off
-    (`-insert.disable`), so its port takes no line any pod pushes. Its position and its buffer of what the store has not
-    taken are in a directory on the node's disk, so both outlive its
-    pod, and the buffer holds at most 1 GiB, past which the agent drops
-    its oldest lines. It writes to the node's system disk, so it runs in
+    on its node, the `initContainers` among them, and sends every line that
+    holds text at the time the runtime stamped on it, or at a JSON line's
+    own time field where one parses. Its ingestion handlers are off
+    (`-insert.disable`), so its port takes no line any pod pushes. Its
+    position and its buffer of what the store has not taken are in a
+    directory on the node's disk, so both outlive its pod, and the buffer
+    holds at most 1 GiB, past which the agent drops its oldest lines. It
+    writes to the node's system disk, so it runs in
     `etcd-disk-writer` (nodes.md §1.2 rule 5), at `system-node-critical`.
     It reaches the store as its own pod, which the store's policy
     admits. While the store is away, through an uplink loss or a
     restart, the agents on the far side keep what they read and deliver
     it when the store answers, so a loss shorter than the buffer leaves
-    no gap in what the agents read. An agent learns of a container's run
-    from the API server, so on a node the loss cuts off from the API
-    servers it reads no run that starts inside the loss until the path
-    returns, and then the current run alone: a run that started and
-    ended inside the loss is read on the node, while the kubelet keeps it
-    (operations.md §8.7). A line an agent drops, or the
-    store does not keep, raises `LogsDropped`, `routine`
-    (operations.md §15.1), and the store's scrape and the agents' keep
-    the series it reads alone. Its memory, a 48 Mi request on each
+    no gap in what the agents read. **`LogsDropped`, `routine`, counts
+    the lines an agent or the store held and then dropped under a rule
+    that counts them** (operations.md §15.1 names each), and the store's
+    scrape and the agents' keep the series it reads alone. **No counter
+    moves for a line no agent read, for one lost with the memory of an
+    agent or a store that was killed, or for one ignored with a warning
+    alone**, so `LogsDropped` at zero does not show a span whole:
+    operations.md §8.7 holds the cases, and how each is found and read
+    from the kubelet. **A file an agent skipped raises no alert.** It
+    takes a stop in which a container fills a whole file, and what there
+    is to repair is the stop, which `ScrapeTargetDown` or
+    `WorkloadShort` reports once it has lasted minutes. A container that
+    fills a file faster than that can be skipped in a shorter stop with
+    nothing raised. What is left either way is a span to trust less,
+    whose reader asks the store for the agents' own warnings
+    (operations.md §8.7). An agent's memory, a 48 Mi request on each
     node, is a row of the same table, an estimate until a soak reads it.
     **OCI's volume and VNIC series are pulled in every hour**, since
     only OCI says when a volume refused I/O to hold its performance

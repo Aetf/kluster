@@ -62,7 +62,7 @@ cilium component leaves both at their defaults, off
 
 **Its scrape** is the one the operator declares for a `VLSingle`, at the
 store's Service, under a stated job (`LOG_STORE_JOB`), and it keeps the
-store's counters of the lines it was sent and did not keep alone
+store's counters of the lines it was sent and dropped alone
 (`STORE_DROPPED`), the series `LogsDropped` reads (`rules`).
 
 **It is backed up nowhere.** What it holds is a diagnostic's keep. A lost
@@ -83,9 +83,9 @@ object takes every line the store holds.
 **The agents** are one `VLAgent` with its Kubernetes collector, which the
 operator runs as a DaemonSet (`agent_spec`): on each node a `vlagent` reads
 the file the kubelet writes of each run of each container of each pod the
-node runs, init containers' among them, and sends every line to the store,
-at the time the runtime stamped on it, or at a JSON line's own time field
-where one parses. It learns of each run from the API server, and its
+node runs, init containers' among them, and sends every line that holds text
+to the store, at the time the runtime stamped on it, or at a JSON line's own
+time field where one parses. It learns of each run from the API server, and its
 release is a pin of its own beside the store's.
 
 -   **Its position and its buffer are on the node's disk**, in the host
@@ -93,12 +93,14 @@ release is a pin of its own beside the store's.
     (`vlagent.go` L35-36 and L369-382 of
     `internal/controller/operator/factory/vlagent/` at operator v0.74.0),
     so both outlive the agent's pod. The position is a file of what each
-    container's file has been read to, so a restarted agent goes on from
-    there; the buffer holds what the store has not taken, bounded at
-    `BUFFER_GIB` (`remoteWrite.maxDiskUsagePerURL`), past which the agent
-    drops its oldest lines (`docs/victorialogs/vlagent.md` L67-74 at
-    VictoriaLogs v1.55.0). Nothing deletes the directory but the loss of its
-    node's disk.
+    container's file has been read to, saved once a minute and at a graceful
+    stop (`app/vlagent/tail/checkpoints_db.go` L142-161 at VictoriaLogs
+    v1.55.0), so a restarted agent goes on from there, and one that was
+    killed sends the lines since its last save again; the buffer holds what
+    the store has not taken, bounded at `BUFFER_GIB`
+    (`remoteWrite.maxDiskUsagePerURL`), past which the agent drops its oldest
+    lines (`docs/victorialogs/vlagent.md` L67-74 at VictoriaLogs v1.55.0).
+    Nothing deletes the directory but the loss of its node's disk.
 -   **What it reads**: the operator mounts the host's `/var/log` and
     `/var/lib` read-only beside that directory (`vlagent.go` L337-365
     there), and the image's Dockerfile names no user, so the agent runs as
@@ -131,20 +133,33 @@ release is a pin of its own beside the store's.
 -   **Its scrape** is the pod scrape the operator declares for a `VLAgent`,
     under a stated job (`LOG_AGENT_JOB`), each series labeled with the node
     its agent runs on, keeping the agent's counters of the lines it read and
-    did not deliver alone (`AGENT_DROPPED`), the series `LogsDropped` reads.
+    dropped alone (`AGENT_DROPPED`), the series `LogsDropped` reads.
 
 **While the store is away**, through an uplink loss or a restart of the
 store, the agents on the far side keep what they read in their buffers and
 deliver it when the store answers again, each line at its time, which the
 store takes out of order. So a loss shorter than the buffer's bound leaves
 no gap in what the agents read; a longer one drops the oldest lines, which
-`LogsDropped` reports. **An agent learns of a container's run from the API
-server** (`collector.go` L83-92 and L201-237 there), so on a node the loss
-cuts off from the API servers it reads no run that starts inside the loss
-until the path returns, and then the current run alone: a run that started
-and ended inside the loss is read on the node, while the kubelet keeps it
-(operations.md §8.7). No counter moves for it, so `LogsDropped` reading zero
-does not show such a span whole.
+`LogsDropped` reports.
+
+**The counters cover a line an agent or the store held and then dropped**
+under a rule that counts it, each named beside its constant (`AGENT_DROPPED`,
+`STORE_DROPPED`). They do not move for the rest, so `LogsDropped` reading
+zero does not show a span whole. operations.md §8.7 holds the cases; their
+classes, with their source at VictoriaLogs v1.55.0:
+
+-   a line no agent read: of a run the API server no longer names when the
+    agent looks (`app/vlagent/kubernetescollector/collector.go` L83-92 and
+    L201-237), or of a file rotated past the agent while it was stopped
+    (`app/vlagent/tail/tailer.go` L95-164 and L288);
+-   a line lost with the memory of a process that was killed: an agent's
+    between its read and its buffer or the store's answer
+    (`app/vlagent/remotewrite/client.go` L234-277), and the store's up to its
+    next write to disk (`-inmemoryDataFlushInterval`,
+    `app/vlstorage/main.go` L49-52);
+-   a line ignored with a warning alone, for its fields
+    (`lib/logstorage/log_rows.go` L428-451 and `lib/logstorage/block.go`
+    L254-265).
 """
 
 from __future__ import annotations
@@ -254,7 +269,7 @@ _PORT_NAME = 'http'
 #: day its containers write, and written only while the store is away.
 BUFFER_GIB = 1
 
-#: The counters of lines lost on their way into the store, each a series
+#: The counters of lines an agent or the store held and dropped, each a series
 #: `LogsDropped` reads (`rules`). VictoriaLogs registers each at its start, so
 #: each exists from then and reads zero until it counts.
 #:

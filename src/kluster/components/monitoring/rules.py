@@ -148,13 +148,14 @@ stopped, so either is reported a grace after the renewal fell due, inside
 what is left of the leaf's life at that time. It is `routine`, and its
 playbook is operations.md §14.1.
 
-**A line lost on its way into the log store raises `LogsDropped`**
+**A line an agent or the log store counts as dropped raises `LogsDropped`**
 (`LOGS_DROPPED`): an agent that dropped lines from its buffer at its bound,
 dropped a block the store refused, or skipped a line it could not read, and
 the store that did not keep a row it was sent (`components.monitoring.logs`).
 It is `routine`, the counterpart of `MetricsDropped`, and its playbook is
 operations.md §15.1. Its series reading zero over a span is one of the
-conditions under which the store holds the span whole.
+conditions under which the store holds the span whole, and the others are
+what no counter moves for (`components.monitoring.logs`).
 
 **The homelab host is watched by the host family** (`HOST_RULES`), read off the
 node exporter it runs (`components.monitoring.homelab_host`): its root
@@ -1014,7 +1015,7 @@ def _lost(metric: str, jobs: Sequence[str], cause: str | None = None) -> str:
     return f'label_replace({lost}, "{_CAUSE_LABEL}", "{cause}", "", "")'
 
 
-#: A line lost on its way into the log store, wherever it was lost: one alert
+#: A line an agent or the log store counted as dropped: one alert
 #: per job, node and cause, its identity, so an agent's restart, which puts
 #: its counts under a new `pod` and `instance`, is the same alert. The store's
 #: series carry no `node`, being its Service's. The causes are the rows a
