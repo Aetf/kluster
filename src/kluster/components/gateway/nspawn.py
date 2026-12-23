@@ -486,7 +486,7 @@ def watchdog_unit() -> str:
 
 
 def watchdog_worker() -> str:
-    """The watchdog itself, vendored beside its unit."""
+    """The watchdog itself, which its unit runs."""
     return templates.load(persistence.TEMPLATE_PACKAGE, f'templates/{WATCHDOG_WORKER}')
 
 

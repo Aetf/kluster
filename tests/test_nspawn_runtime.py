@@ -18,6 +18,10 @@ no declaration describes it. Each script leads a POSIX session of its own
 (`process_sessions`), so a converger that waits on such a pipe fails at its
 bound and leaves nothing waiting behind it.
 
+The bridge watchdog is run as well, over a stand-in `ip` whose links a case
+sets: what it decides is which machine a port belongs to, and that is read
+from what it attaches.
+
 The other renderers are plain functions over plain data, so those cases read
 their output directly; the component is declared once against mocks, which is
 where a wiring mistake would surface.
@@ -31,10 +35,11 @@ import os
 import re
 import shlex
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import final
+from typing import IO, final
 
 import process_sessions
 import psutil
@@ -1696,3 +1701,355 @@ def test_networkd_is_restarted_onto_its_configuration_before_the_first_machine_s
     assert _effective(started_on.reads, conf) == dict.fromkeys(nspawn.FOREIGN_MANAGEMENT, 'no')
     # The host-side port systemd-nspawn creates for a machine on a bridge.
     assert _unmanaged(started_on.reads, network, f'vb-{MACHINE}')
+
+
+##
+## The bridge watchdog, and the machine a port belongs to
+##
+
+
+#: The line that ends the stand-in `ip monitor link`.
+MONITOR_ENDS = 'the monitor ends'
+
+#: `ip` over a directory holding one file per link, `<index> <peer> <master>`
+#: with `-` for a field the link lacks, printing what iproute2 prints in the
+#: forms a watchdog asks for. `ip monitor link` prints the events raised on the
+#: named pipe `events`, which the case holds open, so an event raised before the
+#: monitor started waits there for it, and ends at the line `MONITOR_ENDS`. A
+#: `set` says what it attached once it is done, which the real one does not:
+#: that line is how a case hears of it.
+FAKE_IP = """\
+#!/bin/sh
+cd {root} || exit 1
+one() {{
+    [ -e "links/$1" ] || {{ echo "Device \\"$1\\" does not exist." >&2; return 1; }}
+    read -r index peer master <"links/$1"
+    [ "$peer" = - ] && peer= || peer=@$peer
+    [ "$master" = - ] && master= || master="master $master "
+    printf '%s: %s%s: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue %sstate UP' "$index" "$1" "$peer" "$master"
+    printf ' mode DEFAULT group default qlen 1000%s    link/ether 02:00:00:00:00:%s brd ff:ff:ff:ff:ff:ff\\n' "$sep" "$index"
+}}
+sep='
+'
+while :; do
+    case $1 in
+    -o) sep='\\'; shift ;;
+    -d) shift ;;
+    *) break ;;
+    esac
+done
+case "$*" in
+'link show') for link in links/*; do one "${{link#links/}}"; done ;;
+'link show '*) one "$3" ;;
+'link set dev '*' master '*)
+    read -r index peer _ <"links/$4"
+    echo "$index $peer $6" >staged && mv staged "links/$4"
+    one "$4" >events
+    echo "attached $4 to $6" ;;
+'monitor link') exec sed -u '/^{end}$/Q' events ;;
+*) echo "stand-in ip: not modeled: $*" >&2; exit 1 ;;
+esac
+"""
+
+#: `machinectl` over a file per registered machine holding its leader, which
+#: writes the machine it is asked for to the named pipe `asked`. A named
+#: pipe in a file's place is a question that is never answered, here and in
+#: `FAKE_NSENTER`.
+FAKE_MACHINECTL = """\
+#!/bin/sh
+[ "$1 $2" = 'show --property=Leader' ] && [ "$3" = --value ] || {{ echo "stand-in machinectl: not modeled: $*" >&2; exit 1; }}
+echo "$4" >"{root}/asked"
+[ -e "{root}/leaders/$4" ] || {{ echo "Could not get path to machine: No machine '$4' known" >&2; exit 1; }}
+exec cat "{root}/leaders/$4"
+"""
+
+#: `nsenter` into a leader's network namespace, which is asked for its `host0` alone.
+FAKE_NSENTER = """\
+#!/bin/sh
+[ "$1 $3 $4 $5" = '--target --net -- ip' ] && [ "$6 $7 $8 $9" = '-o link show host0' ] ||
+    {{ echo "stand-in nsenter: not modeled: $*" >&2; exit 1; }}
+exec cat "{root}/host0/$2"
+"""
+
+#: `timeout` with the time already passed: a question that is never answered is
+#: cut off at once, with the status the real one gives, and any other is run.
+FAKE_TIMEOUT = """\
+#!/bin/sh
+shift
+case $1 in
+machinectl) asked=leaders/$5 ;;
+nsenter) asked=host0/$3 ;;
+*) echo "stand-in timeout: not modeled: $*" >&2; exit 1 ;;
+esac
+[ ! -p "{root}/$asked" ] || exit 124
+exec "$@"
+"""
+
+#: The watchdog's wait before it looks again, by its key, and what a case that
+#: needs the next look sets it to: no time to speak of, and not the zero that
+#: `read` takes as a question of its own.
+_RETRY_SECONDS = re.compile(r'^(?P<key>RETRY_SECONDS=).*$', re.MULTILINE)
+RETRY = '0.01'
+
+
+def looking_often(worker: str) -> str:
+    """The watchdog's script with `RETRY_SECONDS` at `RETRY`, and every other byte as shipped.
+
+    A script that does not set it exactly once fails the case by the key's
+    name: the case would wait a time it did not choose.
+    """
+    changed, found = _RETRY_SECONDS.subn(rf'\g<key>{RETRY}', worker)
+    assert found == 1, f'the watchdog sets `RETRY_SECONDS` {found} times, where one is replaced'
+    return changed
+
+
+#: How the stand-in `ip` begins the line that says what it attached.
+ATTACHED = 'attached '
+
+
+def _attachment(line: str) -> bool:
+    return line.startswith(ATTACHED)
+
+
+@final
+@dataclass(frozen=True)
+class _Watchdog:
+    """The watchdog running, by what it says.
+
+    Every read waits for the next line rather than for a time, and the case's
+    bound is the hang guard. Each line is printed as it is read, so a case that
+    failed shows how far the watchdog got.
+    """
+
+    journal: IO[str]
+
+    def until(self, reached: Callable[[str], bool]) -> list[str]:
+        """The lines it says from here to the first that `reached` holds for, that one included."""
+        said: list[str] = []
+        while not said or not reached(said[-1]):
+            line = self.journal.readline()
+            assert line, 'the watchdog ended'
+            print(line, end='')
+            said.append(line.rstrip('\n'))
+        return said
+
+    def attaches(self) -> str:
+        """The next attachment it makes, as `<port> to <bridge>`."""
+        return self.until(_attachment)[-1].removeprefix(ATTACHED)
+
+    def rest(self) -> str:
+        """What it says from here until it ends by itself."""
+        return self.journal.read()
+
+
+@final
+@dataclass(frozen=True)
+class _Bridges:
+    """A device whose links and machines a case sets, and the watchdog's script to run on it.
+
+    A stand-in `ip` rather than a real network namespace: the script needs bash
+    and iproute2 side by side, and no image the suite pulls holds both.
+    """
+
+    root: Path
+
+    def link(self, name: str, index: int, *, peer: str = '-') -> None:
+        """Put a link with no master on the device, raising no event: one that was there before the watchdog."""
+        staged = self.root / 'case'
+        _ = staged.write_text(f'{index} {peer} -\n', encoding='utf-8')
+        _ = staged.rename(self.root / 'links' / name)
+
+    def port(self, name: str, index: int) -> None:
+        """Put the host end of a machine's pair on the device, attached to nothing."""
+        self.link(name, index, peer='if2')
+
+    def detach(self, name: str, index: int) -> None:
+        """Take the port's master away, and raise the kernel's event for it."""
+        self.port(name, index)
+        shown = process_sessions.run(
+            [str(self.root / 'tools' / 'ip'), 'link', 'show', name], timeout=CONVERGER_TIMEOUT, text=True, check=True
+        )
+        _ = (self.root / 'events').write_text(shown.stdout, encoding='utf-8')
+
+    def settings(self, machine: str, bridge: str) -> None:
+        directory = Path(_relocated(nspawn.LIVE_NSPAWN_DIR, self.root))
+        directory.mkdir(parents=True, exist_ok=True)
+        _ = (directory / f'{machine}{nspawn.NSPAWN_SUFFIX}').write_text(
+            f'[Exec]\nBoot=on\n\n[Network]\nBridge={bridge}\n', encoding='utf-8'
+        )
+
+    def register(self, machine: str, *, port: int) -> None:
+        """Make `machine` one machined knows, whose own end of its pair names the link index `port`.
+
+        nspawn does this after it created the port, and no link changes with it.
+        """
+        leader = 4000 + port
+        _ = (self.root / 'host0' / str(leader)).write_text(
+            f'2: host0@if{port}: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP mode DEFAULT group '
+            'default qlen 1000\\    link/ether 02:00:00:00:02:00 brd ff:ff:ff:ff:ff:ff link-netnsid 0\n',
+            encoding='utf-8',
+        )
+        _ = (self.root / 'leaders' / machine).write_text(f'{leader}\n', encoding='utf-8')
+
+    def end_monitor(self) -> None:
+        """End `ip monitor` once it has printed every event raised so far."""
+        _ = (self.root / 'events').write_text(f'{MONITOR_ENDS}\n', encoding='utf-8')
+
+    def asked(self, times: int) -> None:
+        """Return once `machinectl` has been asked `times` times since the case began, or since the last such wait."""
+        with (self.root / 'asked').open('rb', buffering=0) as asked:
+            for _ in range(times):
+                _ = asked.readline()
+
+    def hang(self, answer: str) -> None:
+        """Leave the question whose answer is the file `answer` unanswered for good."""
+        (self.root / answer).unlink()
+        os.mkfifo(self.root / answer)
+
+    @contextmanager
+    def watched(self, *, often: bool = False) -> Generator[_Watchdog]:
+        """The watchdog running over the device, as its unit starts it, or `often`: at a wait no case waits out."""
+        worker = nspawn.watchdog_worker()
+        script = self.root / nspawn.WATCHDOG_WORKER
+        _ = script.write_text(_relocated(looking_often(worker) if often else worker, self.root), encoding='utf-8')
+        with process_sessions.started(
+            ['/bin/bash', str(script)],
+            env={'PATH': f'{self.root / "tools"}:/usr/bin:/bin'},
+            stdout=process_sessions.PIPE,
+            stderr=process_sessions.STDOUT,
+            text=True,
+        ) as command:
+            assert command.stdout is not None
+            yield _Watchdog(command.stdout)
+
+
+@pytest.fixture
+def bridges(tmp_path: Path) -> Iterator[_Bridges]:
+    """A device with the two bridges a case's machines name, and no machine on it yet."""
+    device = _Bridges(tmp_path)
+    for directory in ('links', 'leaders', 'host0', 'tools'):
+        (tmp_path / directory).mkdir()
+    tools = {'ip': FAKE_IP, 'machinectl': FAKE_MACHINECTL, 'nsenter': FAKE_NSENTER, 'timeout': FAKE_TIMEOUT}
+    for tool, body in tools.items():
+        path = tmp_path / 'tools' / tool
+        _ = path.write_text(body.format(root=tmp_path, end=MONITOR_ENDS), encoding='utf-8')
+        path.chmod(0o755)
+    device.link('br5', 2)
+    device.link('br9', 3)
+    # Each open for the whole case, both ways, so that no writer waits for a
+    # reader and no reader meets the end of what is written.
+    held: list[int] = []
+    try:
+        for pipe in ('events', 'asked'):
+            os.mkfifo(tmp_path / pipe)
+            held.append(os.open(tmp_path / pipe, os.O_RDWR))
+        yield device
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+
+
+#: The longest name of a machine whose `vb-` name is an interface name whole.
+WHOLE_MACHINE = 'resolver-abe'
+
+#: Two machines whose `vb-` names are one character longer than an interface
+#: name may be, and what nspawn makes of them: the front the two share, and four
+#: characters of a hash (systemd.net-naming-scheme(7), `v245`).
+LONG_MACHINE = 'resolver-lima'
+SHORTENED_PORT = 'vb-resolver7_Qx'
+OTHER_LONG_MACHINE = 'resolver-alfa'
+OTHER_SHORTENED_PORT = 'vb-resolverKd2-'
+
+
+def test_a_port_is_held_to_the_bridge_its_machine_names_whatever_the_port_is_called(bridges: _Bridges) -> None:
+    """A shortened name does not give its machine back, so the bridge is read from the machine that holds the other end.
+
+    Both when the watchdog finds the port detached at its start and when the
+    port loses its master under it, and once each time: the event its own
+    attachment raises finds nothing to do.
+    """
+    bridges.settings(MACHINE, 'br5')
+    bridges.settings(LONG_MACHINE, 'br9')
+    bridges.port(f'vb-{MACHINE}', 10)
+    bridges.port(SHORTENED_PORT, 11)
+    bridges.register(MACHINE, port=10)
+    bridges.register(LONG_MACHINE, port=11)
+
+    with bridges.watched() as watchdog:
+        assert watchdog.attaches() == f'vb-{MACHINE} to br5'
+        assert watchdog.attaches() == f'{SHORTENED_PORT} to br9'
+
+        bridges.detach(SHORTENED_PORT, 11)
+        assert watchdog.attaches() == f'{SHORTENED_PORT} to br9'
+        bridges.detach(f'vb-{MACHINE}', 10)
+        assert watchdog.attaches() == f'vb-{MACHINE} to br5'
+
+
+def test_a_port_whose_name_is_whole_is_attached_though_machined_knows_no_machine(bridges: _Bridges) -> None:
+    """The name is the machine's own, so there is nothing to ask, and nothing that does not answer keeps the port off."""
+    bridges.settings(WHOLE_MACHINE, 'br9')
+    bridges.port(f'vb-{WHOLE_MACHINE}', 10)
+
+    with bridges.watched() as watchdog:
+        assert watchdog.attaches() == f'vb-{WHOLE_MACHINE} to br9'
+
+        bridges.detach(f'vb-{WHOLE_MACHINE}', 10)
+        assert watchdog.attaches() == f'vb-{WHOLE_MACHINE} to br9'
+
+
+def test_a_port_whose_machine_is_not_registered_yet_waits_for_it_and_is_given_no_bridge(bridges: _Bridges) -> None:
+    """nspawn creates the port before machined knows the machine, and no link event follows the registration.
+
+    So the port is left as it is while no machine is found for it, and the
+    watchdog looks again by itself until there is one. It says so once and not
+    at every look, since a port no settings file accounts for is looked at for
+    as long as it exists.
+    """
+    bridges.settings(LONG_MACHINE, 'br9')
+    bridges.port(SHORTENED_PORT, 11)
+
+    with bridges.watched(often=True) as watchdog:
+        waiting = watchdog.until(lambda line: SHORTENED_PORT in line)[-1]
+        # Each look asks for the one machine once, so at the third question the
+        # second look has said all it says.
+        bridges.asked(3)
+
+        bridges.register(LONG_MACHINE, port=11)
+        # Up to the first attachment there is, so none was made before the machine was known.
+        said = watchdog.until(_attachment)
+        assert said[-1] == f'{ATTACHED}{SHORTENED_PORT} to br9'
+        assert waiting not in said
+
+
+@pytest.mark.parametrize('unanswered', [f'leaders/{OTHER_LONG_MACHINE}', 'host0/4010'], ids=['machinectl', 'nsenter'])
+def test_a_machine_that_does_not_answer_holds_no_other_machines_port_back(bridges: _Bridges, unanswered: str) -> None:
+    """The loop waits on each question it asks, so each is bounded, and a machine that is not heard is one not found."""
+    bridges.settings(OTHER_LONG_MACHINE, 'br5')
+    bridges.settings(LONG_MACHINE, 'br9')
+    bridges.port(OTHER_SHORTENED_PORT, 10)
+    bridges.port(SHORTENED_PORT, 11)
+    bridges.register(OTHER_LONG_MACHINE, port=10)
+    bridges.register(LONG_MACHINE, port=11)
+    bridges.hang(unanswered)
+
+    # The settings files are read in name order, so the silent machine is asked first.
+    assert OTHER_LONG_MACHINE < LONG_MACHINE
+    with bridges.watched() as watchdog:
+        assert watchdog.attaches() == f'{SHORTENED_PORT} to br9'
+
+
+def test_the_watchdog_ends_when_its_monitor_does(bridges: _Bridges) -> None:
+    """With no monitor there is no event to wake on, and its unit restarts only what has ended.
+
+    A watchdog that took the monitor's end for its own timer would look again
+    without pause instead, with the unit active and nothing to show for it.
+    """
+    bridges.settings(LONG_MACHINE, 'br9')
+    bridges.port(SHORTENED_PORT, 11)
+    bridges.register(LONG_MACHINE, port=11)
+
+    with bridges.watched() as watchdog:
+        assert watchdog.attaches() == f'{SHORTENED_PORT} to br9'
+
+        bridges.end_monitor()
+        assert watchdog.rest() == ''

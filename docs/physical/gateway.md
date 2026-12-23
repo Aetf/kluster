@@ -238,9 +238,16 @@ declarative/physical.md §4.
     container's `vb-*` interface can come back detached after a
     restart, and that is a state systemd has no view of — the machine
     is active, the bridge's device unit is active, and the container is
-    talking to nothing. So the watchdog re-attaches it. A bridge that
-    disappears entirely is a different failure, and one nothing here
-    answers.
+    talking to nothing. So the watchdog re-attaches it, to the bridge
+    the machine's settings file names. It finds a port's machine by the
+    port's name where nspawn left that whole, which it does for a
+    machine's name of up to 12 characters, and otherwise as
+    `gateway-health` does (§1.6), from the machine's own end of the
+    pair. A port no machine is found for keeps the master it has, or
+    none, since a guessed bridge could be another machine's, and is
+    looked at again every few seconds until its machine is found. A
+    bridge that disappears entirely is a different failure, and one
+    nothing here answers.
 
     **The images are Alpine with s6-overlay, not systemd**, which
     decides what a settings file may say. It boots what the image ships
@@ -3566,17 +3573,40 @@ unless the entry says otherwise.
     naming its leader, which the finding reports as `machinectl` naming
     no leader. A finding that does repeat is a port the watchdog did not
     restore, since it restores a master a port lost while the bridge
-    stands (§1). `journalctl -u
+    stands and the port's machine is found (§1). `journalctl -u
     nspawn-bridge-watchdog` says whether it saw the port: each restore
-    it made is a `FIX: Re-attaching` line naming the port. A watchdog
-    that is not active is also "A delivered unit disabled or failed"
-    below. `ip -br link show master <bridge>` lists the ports the
-    bridge holds, and `ip link set dev <port> master <bridge>`, the
-    command the watchdog runs, attaches the port the finding names. A
-    bridge that is itself gone, where `ip link show <bridge>` fails, is
-    the failure §1 says nothing here answers: the watchdog skips it, and
-    the port is attached once the controller has brought the bridge
-    back.
+    it made is a `FIX: Re-attaching` line naming the port, and a
+    `WAIT: No machine found for` line names the ports it saw and left as
+    they were. One such line at a machine's start or stop is ordinary.
+    With the port still off its bridge, it has one of two causes, and the
+    watchdog attaches the port within seconds of the repair of either:
+
+    -   **The machine's settings file is missing from
+        `/etc/systemd/nspawn`, or names no bridge.** Run
+        `/data/on_boot.d/30-nspawn-units.sh`, which copies the declared
+        one back.
+    -   **`machinectl`, or the machine's `host0`, gave no answer**, for a
+        machine whose name is longer than 12 characters, the only kind
+        the watchdog asks. The finding quotes what either said.
+        `systemctl status systemd-machined.service` says why, and
+        `systemctl restart systemd-machined.service` stops no machine.
+        Where it was `host0`, restart the machine:
+        `systemctl restart systemd-nspawn@<name>.service`.
+
+    A finding that quotes no port, since `machinectl` named no leader or
+    `host0` no port, does not say whether the port is on its bridge.
+    `ip -o link show | grep ' vb-'` lists every port with its master,
+    and `grep ^Bridge= /etc/systemd/nspawn/*.nspawn` lists every
+    machine's bridge. A port is `vb-` and its machine's name, or for a name longer than 12
+    characters, its first 8 characters and 4 of a hash.
+
+    A watchdog that is not active is also "A delivered unit disabled or
+    failed" below. `ip -br link show master <bridge>` lists the ports
+    the bridge holds, and `ip link set dev <port> master <bridge>`, the
+    command the watchdog runs, attaches a port by hand. A bridge that is
+    itself gone, where `ip link show <bridge>` fails, is the failure §1
+    says nothing here answers: the watchdog skips it, and the port is
+    attached once the controller has brought the bridge back.
 -   **The boot chain's last run failed** — trigger: `udm-boot.service`
     is not active. Every script of the chain runs whatever an earlier
     one exits with (§1.2), so `journalctl -b -u udm-boot.service` names
@@ -3860,7 +3890,8 @@ unless the entry says otherwise.
         the 8-hour scale. How far back a table reaches is read off its
         oldest row, and an outage older than that is an event alone.
     -   **Each outage as an event.** The table `logs.downtime` holds one
-        row per outage of a WAN port: `timestamp` is its start, in
+        row per outage of a WAN port that the controller counted, which
+        can leave out one of some seconds: `timestamp` is its start, in
         milliseconds since the epoch, and `downtime_in_seconds` its
         length. The query selects outages by their start, so one already
         under way at `<start>` is listed only by a window that starts
@@ -3887,10 +3918,12 @@ unless the entry says otherwise.
         the uplink failed, and the failures in it that cross the uplink
         share that cause. No downtime and a steady latency, in buckets
         whose uptime fills them, mean the controller counted no outage.
-        That does not settle a loss in which the port kept its carrier:
-        whether the controller counts one is not established. So the
-        failures are separate faults only once the reading below names
-        no such loss either.
+        That does not rule out a loss of some seconds, with the port's
+        carrier lost or kept, since the controller does not count every
+        one: for such a loss the kernel's log and the port's
+        `tx_timeout` counters are the record. So the failures are
+        separate faults only once the reading below names no loss of
+        either kind.
     -   **A loss of the uplink with no carrier loss**, such as a transmit
         timeout: a transmit queue of the port stops, and the driver
         resets the port once the queue has stood for six seconds.
@@ -4027,7 +4060,7 @@ unless the entry says otherwise.
         file: `ls -l --time-style=full-iso /var/log/kern.log*` lists
         its files, and tells two cases apart. The time between the run
         before and the log's start is read from the uplink's own record
-        in either.
+        in either, which can leave out a loss of some seconds.
         -   **A log begun anew**, with no rotated file beside it, as a
             firmware update leaves it (§1.2, `/var` is wiped), clears by
             itself once the log is older than the most time between
@@ -4047,9 +4080,11 @@ unless the entry says otherwise.
             finding stands, and says that the time before the log's start
             is unread.
 
-    How long each loss kept the uplink down is the device's own record,
-    "The uplink's own record of a window" above, which also has the
-    reading for a loss of the uplink in which the port kept its carrier.
+    How long a loss kept the uplink down is in the device's own record,
+    "The uplink's own record of a window" above, where the controller
+    counted the loss: one of some seconds can have no row there. That
+    entry also has the reading for a loss of the uplink in which the
+    port kept its carrier.
     The finding clears on the first run whose window holds no loss.
 -   **The homelab member reads `RELAY`** — trigger: `ci-physical`'s
     join or at-failure reading lists `Aetf-Arch-Homelab=RELAY`. The
