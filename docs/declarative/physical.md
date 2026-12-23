@@ -267,6 +267,11 @@ credential (`ci_zerotier_identity_physical`,
     from the state (operations.md §3.1, physical/gateway-cutover.md §5).
     `tests/test_node_loss_engine.py` runs that refresh, and the `up`
     after it, as operations.md §3.1 writes them, against the pinned CLI.
+    **The balancer carries it for the same reason**: its replacement
+    takes everything behind it down, and moves the cluster endpoint while
+    the balancer holds an ephemeral address (§2, "What fails closed"), so
+    the engine refuses one, and the balancer leaves the state only
+    through a refresh that reads it gone.
 -   **Guardrails**: compartment quotas pinning creatable shapes to the
     envelope the design is budgeted against, plus a budget with alert
     rules (nodes.md §3.2).

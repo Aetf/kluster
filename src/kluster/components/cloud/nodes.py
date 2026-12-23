@@ -199,7 +199,14 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
             # transparent-routing mode and stays off.
             is_preserve_source_destination=False,
             nlb_ip_version='_AND_'.join(FAMILIES),
-            opts=self.child_opts(),
+            opts=self.child_opts(
+                # Replacing the balancer moves the cluster endpoint while it
+                # holds an ephemeral address, and takes everything behind it
+                # down for as long as its children take to be created again.
+                # So the engine refuses it, and the balancer leaves the state
+                # only through a refresh that reads it gone.
+                protect=True,
+            ),
         )
 
         #: What the balancer forwards, in the order it is declared; the
