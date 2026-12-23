@@ -4366,9 +4366,11 @@ contract the issues and the Home Assistant side are built against:
         automation's webhook again, run `credentials derived
         alert-webhook record`, and merge the stack file it writes, whose
         `up` of `k8s-base` hands the receiver the new id.
-    3.  **Home Assistant unreachable** is Home Assistant down, or its
-        address moved: the address is the one `conventions.HOME_ASSISTANT`
-        holds, and a moved one is a change to it.
+    3.  **Home Assistant unreachable** is Home Assistant down, its
+        address moved, or the gateway's intrusion prevention blocking the
+        worker from it, which ends by itself within 300 s and is §13.8.
+        The address is the one `conventions.HOME_ASSISTANT` holds, and a
+        moved one is a change to it.
     4.  **A 500 or a 502 from the issue receiver.** A 502 is the receiver
         out of the reach of the commenter in front of it: its container
         not running, which `get pods` below shows as the pod's restarts,
@@ -4584,7 +4586,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
-| The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
+| The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | §4 here, with the alert contract; the channel's design is architecture.md §4.3 |
@@ -7552,8 +7554,9 @@ claim never raises it, since its figures are its node's disk's.
 ## 13. The workloads' playbooks
 
 What to do when a container or a workload the cluster runs does not
-stay up, the gate does not reach the portal or answers slowly, or a
-route at the front door answers errors or slowly. The workload family is
+stay up, the gate does not reach the portal or answers slowly, a route
+at the front door answers errors or slowly, or a device's name times out
+(§13.8, which no alert names). The workload family is
 the SLO alerts over the workloads' readings of
 `kluster.lib.monitoring.readings`, which `components.monitoring.rules`
 records and alerts on in its `workloads` group
@@ -7837,7 +7840,8 @@ the last error.
 3. **Read the backend**:
    `mise x -- kubectl -n <namespace> get pods,endpoints`, then its
    logs. `WorkloadShort` or `ContainerRestartLoop` beside this alert is
-   the same fault, §13.3 or §13.1.
+   the same fault, §13.3 or §13.1. A backend that is a device's relay,
+   healthy while the device answers at home, is §13.8.
 4. **Confirm**: the count stops growing, and the alert resolves.
 
 ### 13.7 A route is slow
@@ -7867,6 +7871,61 @@ window back inside the bound.
 3. **Repair or resize the backend in its component**, and land it with
    a previewed apply of its stack.
 4. **Confirm**: the reading stays under 1 s, and the alert resolves.
+
+### 13.8 A device's name times out while the device answers at home
+
+**Trigger**: a name whose row of `conventions.routes.EXPOSURES` names a
+device, such as `haos`, times out at home and from outside, while the
+device answers at its own address at home. It may come back by itself
+within five minutes, and go again. No alert is named for this entry, but
+`AlertNotificationsFailing` fires for a block of Home Assistant that one
+of alertmanager's posts meets, and its step 3 leads here (§4).
+
+The gateway's intrusion prevention has blocked the worker from the
+device, on the device's port. What it inspects, and what it leaves out,
+is [physical/gateway.md](physical/gateway.md) §4.4. The block holds for
+every connection of the pair, so while Home Assistant's name is out,
+alertmanager's pushes through it fail too.
+
+**Gist**:
+
+1. **Read the relay**: `mise x -- kubectl -n <namespace> get pods`,
+   where `<namespace>` is the row's key. A relay that is not ready is
+   §13.3's.
+2. **Read the blocks in force**: `ssh gw ipset list ips`. An entry that
+   holds the worker's address, `192.168.70.10`, and the device's is the
+   block, and its `timeout` is the seconds it has left. The command
+   prints the set's header even with no entry under it, so one that
+   prints nothing is no reading. A list without the pair, read while the
+   name is timing out, says that intrusion prevention is not what cuts
+   it: look elsewhere on the path from the relay to the device. Where
+   the name answers again, the block has ended, and step 3's log is the
+   reading, not the list. An entry for another pair cuts that pair
+   alone, such as one client at home from one port of a VIP.
+3. **Read what matched**: `ssh gw tail -n 100 /var/log/ulog/threat.log`.
+   A line opens with its local time and carries the signature's number
+   and name, its category, and `src_ip`, `src_port`, `dest_ip` and
+   `dest_port`. The line sought is the one for the two addresses at the
+   time of the outage. The match is on the device's answer, so the device
+   is the source and the worker the destination. Where the outage is
+   older than the lines printed, raise the count.
+4. **Clear it, or wait.** A block ends by itself 300 s after the match.
+   `ssh gw ipset del ips <entry>`, with the entry as the list prints it
+   up to `timeout`, ends it at once. Neither is the repair: the next
+   match blocks the pair again.
+5. **Where the same signature returns, read the exclusions the detector
+   holds**: `ssh gw cat /run/ips/config/threshold.config`. The worker's
+   address is suppressed there as source and as destination.
+   -   **The worker's address is missing**: the console lost its row.
+       Enter it again, as physical/gateway.md §4.4 lists it.
+   -   **The pair blocked is another one**: physical/gateway.md §4.4
+       says when a path needs an exclusion. A needed row is added in
+       the console and in that section's table together.
+   -   **The match is no ordinary answer of the device's**: it is a
+       finding about the device, and is settled before anything is
+       excluded.
+6. **Confirm**: the request that matched, sent again, leaves no entry in
+   the list, and the name answers.
 
 ## 14. The certificates' playbooks
 

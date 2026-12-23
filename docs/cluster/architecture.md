@@ -445,12 +445,13 @@ one home view.
     traffic to the pool falls through to the **LAN→WAN policy chain**
     (currently also ACCEPT).
     Consequences: (a) no allow rules are needed today; (b) the pool
-    inherits WAN-zone side effects — if IPS/content filtering/geoip
-    ever applies to LAN→WAN, it silently applies to cluster VIP
-    traffic (**bootstrap verification: confirm no NAT/IPS interference
-    on the LAN→pool path**); (c) any future tightening of zone policy
-    must name `192.168.71.0/24` via an address group, since no network
-    object will ever exist for it. One tightening ships with the
+    inherits WAN-zone side effects: content filtering or geoip applied
+    to LAN→WAN would silently apply to cluster VIP traffic (**bootstrap
+    verification: confirm no NAT interference on the LAN→pool path**),
+    and the gateway's intrusion prevention already inspects what a
+    client at home sends to a VIP (physical/gateway.md §4.4); (c) any
+    future tightening of zone policy must name `192.168.71.0/24` via an
+    address group, since no network object will ever exist for it. One tightening ships with the
     cluster rather than waiting (decided 2026-08-23, amended
     2026-08-24): **IoT-VLAN → pool default drop with one enumerated
     allow for the VLAN — the `media-gw` VIP, port 443** (smart TVs/streamers

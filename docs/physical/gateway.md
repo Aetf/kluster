@@ -3358,6 +3358,8 @@ down, or the gateway, fail the job at the join.
     one, as it has to for the `physical` re-run before it; and a
     resolver's state directory has to be writable by its machine, or
     the instance exits before its wizard starts (`kluster-ops#515`).
+    Last, read intrusion prevention's settings in the console against
+    §4.4, which no stack writes back.
 -   **A resolver's login rotated, or its account lost** — trigger: a
     new `adguardPassword`, or a resolver refusing the stack's login. No
     endpoint changes an account, so each resolver is reset in turn, and
@@ -3866,8 +3868,10 @@ Each item names when it was read.
     architecture.md §3.4), so it sits in no zone ipset: pool-bound
     traffic falls through to the **LAN→WAN chain** (ACCEPT, read
     2026-08-23) and inherits any WAN-side machinery. Bootstrap
-    verification: no NAT/IPS/content-filter interference on the
-    LAN→pool path. Any rule naming the pool must use address groups —
+    verification: no NAT or content-filter interference on the LAN→pool
+    path. Intrusion prevention does not go by that chain: it inspects
+    what a device of the server LAN or the IoT VLAN sends to a pool
+    address (§4.4). Any rule naming the pool must use address groups —
     forever.
 -   **The overlay's traffic meets the zone firewall by the interface it
     enters on.** No zone holds the overlay's interface (`zt*`), and the
@@ -3995,7 +3999,8 @@ Each item names when it was read.
 ### 4.2 Declared-objects census
 
 The complete set — every controller-side object and rule the design
-calls for, all declared in the `physical` stack, via the bridged
+calls for but intrusion prevention's settings, which are the console's
+(§4.4), all declared in the `physical` stack, via the bridged
 filipowm/unifi provider and, for each pair's order and for the site's
 BGP configuration, a dynamic resource of this repository's own (auth
 discipline: dedicated local admin + API key, throttled retries —
@@ -4654,3 +4659,79 @@ cluster-zone leg is census rule 4's drop, the pool leg is census rule
 -   **Untouched by design**: the LAN→IoT direction stays open (home
     automation reaches its devices, and so do the AirPlay sessions);
     phase 2 constrains only what IoT may initiate.
+
+### 4.4 What intrusion prevention inspects, and what it leaves out
+
+The controller's intrusion prevention inspects two networks: the server
+LAN, which the controller names `Default`, and the IoT VLAN. Traffic
+that matches one of its signatures has the gateway drop the pair of
+addresses, on the port it matched on, for 300 s. Some signatures read
+the answers of plain HTTP, and an ordinary one can match: Home
+Assistant's `403` to a request for a camera's stream with an expired
+token, which its app sends when it comes back to the front, is signature
+2101201, `GPL WEB_SERVER 403 Forbidden`.
+
+The console's Detection Exclusions leave out what is ordinary here:
+
+| Left out | Direction | What it is for |
+| --- | --- | --- |
+| The server LAN, `Default` | towards it | Traffic to a device of this network raises no block, whichever network it comes from |
+| The IoT VLAN | towards it | The same, for this network |
+| The container VLAN, `Container` | both | The home resolvers are on it, and every device at home asks them in the clear. Until the legacy census empties, the reverse proxy also forwards its vhosts to the homelab host in the clear (§1.5). The query and the host's answer both come from an inspected network |
+| The worker, `192.168.70.10` | both | The cluster's connections to devices at home leave masqueraded to this address ([declarative/workloads.md](../declarative/workloads.md) §4), so one block of it cuts a device's name off for everyone |
+
+The rows hold for IPv4. The detector suppresses no IPv6 address, so IPv6
+to and from the two networks is inspected in both directions.
+
+**What that leaves inspected** over IPv4 is what a device of the two
+networks sends to an address the table does not hold: the internet, the
+`lan` pool, the overlay. What is sent to such a device, from the
+internet included, raises nothing.
+
+**A path between the cluster and a device at home needs an exclusion
+when it meets every one of these conditions:**
+
+-   the device is on one of the two inspected networks;
+-   the path crosses the gateway;
+-   what the device sends on it, its request or its answer, is in the
+    clear, so that a signature can read it. Plain HTTP is today's case.
+
+The worker's row covers every such path whose other end is the worker's
+IPv4 address. One whose other end is another address, a second node's or
+a `lan` pool address the device opens a connection to, needs a row of
+its own before it opens. Over IPv6 a path needs one whatever its other
+end, in both directions.
+
+Today's paths, by that condition:
+
+-   **Home Assistant** meets it: the IoT VLAN, plain HTTP, reached by
+    its relay and by alertmanager's posts to its webhook.
+-   **The UPS card** does not: it is on the server LAN, and its relay
+    dials it over TLS.
+-   **thread-dashboard** does not: its relay dials the homelab host's
+    leg on the cluster VLAN, which it reaches over `kvmbr1` without
+    crossing the gateway ([homelab-host.md](homelab-host.md) §2).
+-   **The Gateways' plain-HTTP listener** meets it, since a browser at
+    home that asks a VIP over `http://` sends its request in the clear,
+    and is left inspected because a match costs little: it keeps that
+    one client from port 80 of that VIP, which answers it only
+    redirects, and leaves port 443 alone.
+
+**The exclusions are held in the console**, under
+`CyberSecure → Threat Management → Detection Exclusions`, and the table
+above is their record. The pinned provider, `filipowm/unifi` 1.1.0,
+cannot declare them. Its `unifi.SettingIps` writes exclusions as the
+`suppression` field of the controller's `ips` setting, and Network 11.1
+keeps them in a setting of its own, `ips_suppression`, which the
+provider neither reads nor writes. Each write also carries the rest of
+`ips`, and sends ad blocking, DNS filtering and the honeypot switched
+off unless the declaration or its state lists them.
+
+No preview and no reading of `gateway-health` compares the console with
+this section. So a change to an exclusion is made in the console and in
+the table in one sitting, and a gateway that was reset, replaced or
+restored from an autobackup has the inspected networks and each row read
+against this section, and what is missing entered again.
+
+What a block looks like from the cluster's side, and how it is read and
+cleared, is [operations.md](../operations.md) §13.8.
