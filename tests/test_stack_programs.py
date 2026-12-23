@@ -6,9 +6,10 @@ the kubeconfig read so that anything but a kubeconfig stops the run -- what
 each reads across a StackReference, with every sealed value configured, as the
 stack files hold them, read so that anything but the machine fact it names
 stops the run, that what `apps` reads reaches
-the applications it wires, that the discovery server it wires admits the
-syncthing instance it wires, and that each committed stack file turns a missed
-provider into an error. What `k8s-base` installs is `test_cilium.py`'s and
+the applications it wires, that no route either declares serves a gated name
+without its gate, that the discovery server it wires admits the syncthing
+instance it wires, and that each committed stack file turns a missed provider
+into an error. What `k8s-base` installs is `test_cilium.py`'s and
 `test_standing_set.py`'s; what an application's component declares is
 `test_apps.py`'s.
 
@@ -19,7 +20,7 @@ the run here rather than in `pulumi preview`.
 
 import json
 import xml.etree.ElementTree as ET
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -46,8 +47,19 @@ from referenced_stack import reading_back
 from kluster import conventions, stacks
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps import syncthing as syncthing_app
+from kluster.components.apps.exposure import PORTAL
 from kluster.components.monitoring import grafana
-from kluster.conventions.routes import PROXIED, REWRITE, Apex, Held, Passthrough, PortRedirect, Route
+from kluster.conventions.routes import (
+    PROXIED,
+    REWRITE,
+    Apex,
+    Gate,
+    Held,
+    Passthrough,
+    PortRedirect,
+    Proxied,
+    Route,
+)
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 
@@ -62,6 +74,7 @@ CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 GRANT = 'crds:gateway.networking.k8s.io/v1:ReferenceGrant'
+GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
 
 #: The prefix every provider resource's type carries; what follows it is the
 #: package the provider serves.
@@ -631,6 +644,129 @@ def test_every_gated_route_apps_declares_may_name_the_portal_across_namespaces(a
     invalid, and serves nothing (`kluster.components.apps.exposure.PORTAL`).
     """
     assert _ungranted_gates(applied[conventions.STACK_NAMES.apps]) == []
+
+
+def _gated_names() -> list[tuple[str, Gate]]:
+    """Each name a row of the census publishes behind a gate, held or not, with the form of its gate."""
+    return [
+        (f'{row.host}.{zone}', row.internet.gate)
+        for exposure in conventions.routes.EXPOSURES.values()
+        for row in map(conventions.routes.unwrapped, exposure.routes)
+        if isinstance(row, Route) and isinstance(row.internet, Proxied) and row.internet.gate is not None
+        for zone in row.zones
+    ]
+
+
+def _takes(hostnames: Sequence[str], name: str) -> bool:
+    """Whether a route or a listener with these hostnames takes a request for `name`: with none it takes any, and `*.<zone>` takes every name under the zone."""
+    return not hostnames or any(
+        name == hostname or (hostname.startswith('*.') and name.endswith(hostname[1:])) for hostname in hostnames
+    )
+
+
+#: The kinds of route an HTTP or HTTPS listener takes where it names no kinds,
+#: as no listener of `internet-gw` does.
+ROUTE_KINDS = frozenset({'HTTPRoute', 'GRPCRoute'})
+
+
+def _routes(run: Run) -> list[dict[str, Any]]:
+    """Every route of `ROUTE_KINDS` a run declares, by the object's own group and kind, whichever class declared it."""
+    return [
+        it.inputs
+        for it in run.declared
+        if it.inputs.get('kind') in ROUTE_KINDS
+        and str(it.inputs.get('apiVersion')).partition('/')[0] == 'gateway.networking.k8s.io'
+    ]
+
+
+def _is_node_check(rule: dict[str, Any], listener: dict[str, Any], namespace: str) -> bool:
+    """Whether a rule of a route in `namespace` serves the node check alone at a listener.
+
+    That is `conventions.NODE_CHECK_PATH` on the plain HTTP port, which that
+    declaration makes public for any host, forwarded to the Gateways' own
+    namespace, which holds the check's responder and no application
+    (`kluster.components.cilium.node_check`).
+    """
+    exact = {'path': {'type': 'Exact', 'value': conventions.NODE_CHECK_PATH}}
+    return (
+        listener['port'] == conventions.GATEWAY_PORTS.http
+        and rule.get('matches') == [exact]
+        and all(ref.get('namespace', namespace) == conventions.GATEWAY_NAMESPACE for ref in rule['backendRefs'])
+    )
+
+
+def _forwarding(applied: dict[str, Run], name: str) -> list[tuple[str, dict[str, Any]]]:
+    """Each rule of either program that forwards a request for `name` at `internet-gw` to a backend, after the route it is in.
+
+    A route is read at each listener its parent reference picks: every one of
+    the Gateway's where it names no section and no port. Whether the listener
+    admits the route's namespace is not read, since a label on the namespace
+    changes that with no edit to the route.
+    """
+    gateway = (conventions.GATEWAY_NAMESPACE, conventions.GATEWAY_INTERNET)
+    (listeners,) = [
+        it.inputs['spec']['listeners']
+        for run in applied.values()
+        for it in run.of_type(GATEWAY)
+        if (it.inputs['metadata']['namespace'], it.inputs['metadata']['name']) == gateway
+    ]
+    found: list[tuple[str, dict[str, Any]]] = []
+    for program, run in applied.items():
+        for route in _routes(run):
+            namespace, spec = route['metadata']['namespace'], route['spec']
+            if not _takes(spec.get('hostnames', ()), name):
+                continue
+            attached = [
+                listener
+                for ref in spec['parentRefs']
+                if (ref.get('namespace', namespace), ref['name']) == gateway
+                for listener in listeners
+                if ref.get('sectionName', listener['name']) == listener['name']
+                and ref.get('port', listener['port']) == listener['port']
+                and _takes([listener['hostname']] if 'hostname' in listener else (), name)
+            ]
+            if not attached:
+                continue
+            found += [
+                (f'{program}: {route["kind"]} {namespace}/{route["metadata"]["name"]}', rule)
+                for rule in spec['rules']
+                if rule.get('backendRefs')
+                and not all(_is_node_check(rule, listener, namespace) for listener in attached)
+            ]
+    return found
+
+
+def _carries(rule: dict[str, Any], gate: Gate) -> bool:
+    """Whether a rule asks the portal first, at the endpoint of this form of the gate."""
+    portal = {'name': PORTAL.service, 'namespace': PORTAL.namespace, 'port': PORTAL.port}
+    return any(
+        it['type'] == 'ExternalAuth'
+        and it['externalAuth']['backendRef'] == portal
+        and it['externalAuth']['http']['path'] == PORTAL.paths[gate]
+        for it in rule.get('filters', ())
+    )
+
+
+@pytest.mark.parametrize(('name', 'gate'), _gated_names(), ids=[name for name, _ in _gated_names()])
+def test_every_route_that_forwards_a_gated_name_where_its_gate_stands_carries_the_gate(
+    applied: dict[str, Run], name: str, gate: Gate
+) -> None:
+    """A gated name is served at `internet-gw`, and by no rule that leaves out the gate its row states.
+
+    A gate is a filter on a rule, not on a name, so any other route that
+    takes the name is a way around it. One that names the hostname takes
+    every request its match ranks ahead of the gated rule's, which matches
+    every path and nothing else: by a closer path, or by a method, a header
+    or a query parameter beside it, and on a full tie by being the older
+    route. One under a wildcard, or with no hostname, ranks below the gated
+    route and takes the name once that route is gone. A `GRPCRoute` has no
+    such filter, so none may take a gated name. The home Gateways have no
+    gate (`kluster.components.apps.exposure.route`) and are not read.
+    """
+    forwarding = _forwarding(applied, name)
+
+    assert forwarding, f'no route of either program serves {name} at internet-gw'
+    assert [f'{route} serves {name} without its gate' for route, rule in forwarding if not _carries(rule, gate)] == []
 
 
 def admits(peer: dict[str, Any], namespace: str, labels: dict[str, str], *, policy_namespace: str) -> bool:
