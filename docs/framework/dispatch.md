@@ -201,11 +201,11 @@ a linked worktree is trusted when the same path in the main checkout
 is, so the commands that do not trust by themselves — `mise which`,
 `mise env` — answer in the workspace as they do in the primary, and the
 `mise trust` in the form above reports
-`No untrusted config files found.` That step is for the workspace that
-is no worktree (below). Trusting grants nothing the primary checkout
-does not already have: for the `-r main` form above, `jj workspace add`
-puts there the same `mise.toml` the primary already trusts. A workspace
-started on some other revision is trusting that revision's
+`No untrusted config or environment files found.` That step is for the
+workspace that is no worktree (below). Trusting grants nothing the
+primary checkout does not already have: for the `-r main` form above,
+`jj workspace add` puts there the same `mise.toml` the primary already
+trusts. A workspace started on some other revision is trusting that revision's
 `mise.toml`, which is a judgment about the branch rather than a
 formality, and both trusts make it without asking: `mise x` trusts
 whatever config it runs under, and a worktree's trust follows the path

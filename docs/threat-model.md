@@ -293,8 +293,13 @@ it builds awaits the operator's ruling (Aetf/kluster-ops#593).
 **A release old enough** that a compromise of it, aimed at everyone who
 installs it, has usually been caught upstream. Every route CI executes
 waits a week after a release is published, or, where its source reports
-no release time, for a person on the dependency dashboard; uv holds what it resolves
-to the same week. The container images and
+no release time, for a person on the dependency dashboard; uv holds what
+it resolves to the same week, and so does the mise the workflows pin for
+the `conda` builds it solves, judged by the time in each build's own
+record in the channel's index, which whoever built the package wrote and
+not the channel. A build whose publisher dated it back, or left it
+undated, passes that wait, which is accepted as a compromise planted to
+outlast it is. The container images and
 the Helm charts, which the cluster only pulls, wait for none, and that is
 an accepted residual: the cluster runs what it pulls with whatever the
 workload holds, so a poisoned image or chart release reaches it the day

@@ -7,6 +7,30 @@
 # instead.
 redactions = ["PULUMI_CONFIG_PASSPHRASE", "PULUMI_BACKEND_URL"]
 
+# The release age, for what mise solves itself. A conda pin names a version,
+# and its entry in `mise.lock` is a solve: one build of that version and one
+# of every package it unpacks, each a file the channel serves under its own
+# name, uploaded on its own day. mise solves an entry the lock does not hold
+# whole -- a pin that moved, an entry taken out by hand, or one in a form the
+# mise running does not write -- from the builds at least this old, and leaves
+# every other entry as it is. A build's age is read from its record in the
+# channel's index, and that time is the one the build wrote. Where no build
+# of the pinned version is old enough mise takes one all the same, with the
+# newer builds of the packages it cannot be solved without, and what has aged
+# that version is renovate, by the first of its files the channel lists.
+# Every pin below is an exact version, so the setting holds that solve and
+# nothing else: an install takes what the lock names, whatever its age. It
+# reaches the solve of the mise the workflows pin, where mise 2026.10.5
+# solves without it (docs/operations.md §1, the tools row). Where renovate
+# runs `mise lock` in mise's safe mode (`renovate.json5`'s `toolchain` rule
+# says when), that mode reads a project's `[settings]` for this value alone,
+# and only where it lengthens mise's own wait of a day; without it, mise
+# reads the value as written. The value is `renovate.json5`'s
+# `minimumReleaseAge`, in its spelling, and a test holds the two equal and
+# this the one key of any mise configuration here that sets an age.
+[settings]
+minimum_release_age = "7 days"
+
 # A version names a release, not its bytes: a publisher can upload a release
 # asset again under the version it already had, and an install by version takes
 # whatever is there. `mise.lock` records, for each tool below, the release's
@@ -20,11 +44,14 @@ redactions = ["PULUMI_CONFIG_PASSPHRASE", "PULUMI_BACKEND_URL"]
 # test holds every pin to an entry carrying a sum.
 #
 # The lock holds `linux-x64`, the platform of every runner and of the
-# workstations; `mise lock` refreshes the platforms a lock already holds, so renovate keeps that set. A checkout on another platform
-# adds its own with `mise lock --platform`. `mise lock` also rewrites the sum
-# of an entry whose version has not moved to what the release serves now, so a
-# lock diff that changes a sum and not its version is a release re-uploaded
-# under its name, and is read as one.
+# workstations; `mise lock` refreshes the platforms a lock already holds, so
+# renovate keeps that set. A checkout on another platform adds its own with
+# `mise lock --platform`. `mise lock` leaves an entry the lock holds whole at
+# its pin's version as it is, its sum included, so a release uploaded again
+# under its name shows at the install, which refuses the sum, and no refresh
+# takes it into the lock. A conda entry is the one kind that moves under an
+# unchanged version, by a solve: `[settings]` above says when one is solved
+# and what holds it.
 [tool_config]
 locked = true
 

@@ -1949,6 +1949,16 @@ def _sets_a_release_age(key: str) -> bool:
     return key.startswith('minimumReleaseAge')
 
 
+def _sets_a_mise_release_age(key: str) -> bool:
+    """Whether `key` of a mise configuration sets an age, or takes one off, in any spelling mise reads.
+
+    The setting and a pin's option share a name, which a pin's key can also
+    carry in brackets, `minimum_release_age_excludes` and the environment's
+    variable hold it, and `install_before` is its earlier name.
+    """
+    return any(name in key.lower() for name in ('minimum_release_age', 'install_before'))
+
+
 #: The data sources of the routes whose artifact the cluster only pulls:
 #: container images, by tag and by digest, and Helm charts. Every other route
 #: is one CI executes with credentials in reach, or travels in one pull
@@ -1976,11 +1986,16 @@ def test_every_route_ci_executes_waits_out_one_release_age_and_no_image_does() -
     CI-executed route with nothing to show for it: renovate reads its
     configuration from the default branch, so the first sign would be a
     release a day old running in a job that holds the stack secrets. Lock
-    file maintenance is not renovate's to age, since uv resolves it, so uv's
-    own `exclude-newer` is held to the same duration.
+    file maintenance is not renovate's to age, since uv and mise resolve it,
+    so uv's own `exclude-newer`, and mise's own `minimum_release_age` for the
+    conda entries it solves, are held to the same duration. mise reads an
+    age from more places than its setting, and a pin's own option wins over
+    it, so that setting is the one key of any mise configuration that sets
+    one.
     """
     config = renovate_config()
     uv = cast('dict[str, dict[str, object]]', tomllib.loads((ROOT / 'pyproject.toml').read_text())['tool'])['uv']
+    mise = cast('dict[str, object]', tomllib.loads((ROOT / 'mise.toml').read_text()).get('settings', {}))
 
     age = config.get('minimumReleaseAge')
     assert age is not None, 'renovate.json5 sets no top-level release age; every route CI executes waits out one'
@@ -2021,6 +2036,17 @@ def test_every_route_ci_executes_waits_out_one_release_age_and_no_image_does() -
     assert uv.get('exclude-newer') == age, (
         "pyproject.toml's [tool.uv] exclude-newer is not renovate's minimumReleaseAge"
     )
+    assert mise.get('minimum_release_age') == age, (
+        "mise.toml's [settings] minimum_release_age is not renovate's minimumReleaseAge"
+    )
+    aging = [
+        f'{path.name}: {key}'
+        for path in sorted(ROOT.glob('mise*.toml'))
+        if '.local.' not in path.name
+        for key, _ in _every_setting(tomllib.loads(path.read_text()))
+        if _sets_a_mise_release_age(key)
+    ]
+    assert aging == ['mise.toml: minimum_release_age'], f'a second key sets the age of what mise solves: {aging}'
 
 
 #: How a step points a `pulumi` command at one stack: the flag in both of its

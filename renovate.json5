@@ -65,9 +65,17 @@
   // a date -- and a test holds the two durations equal. Over `mise.lock` it
   // runs `mise lock --bump`, with the mise `constraints.mise` below names (the
   // `toolchain` rule says how), which moves no pin written as an exact version --
-  // every pin `mise.toml` holds is one -- so it has nothing to age. What it can
-  // move is the sum of a release uploaded again under its version, and
-  // `mise.lock` is off noop-automerge's allow-list, so that waits for a reader.
+  // every pin `mise.toml` holds is one -- and no entry the lock holds whole.
+  // What is left to move is a conda pin's entry that mise solves again: the
+  // build of the pinned version and the builds of the packages it unpacks,
+  // each a new file under a new name, none of which renovate sees. mise
+  // holds that solve to the same week itself -- `minimum_release_age` in
+  // `mise.toml`'s `[settings]`, whose comment says when an entry is solved
+  // and what its age is read from -- as it holds the solve a conda pin's own
+  // bump runs, and the same test holds that duration equal as well.
+  // Where that mise runs in its safe mode (the `toolchain` rule says when),
+  // it takes that one setting from a project, and only where it lengthens
+  // mise's own wait.
   minimumReleaseAge: '7 days',
   lockFileMaintenance: {
     enabled: true,
