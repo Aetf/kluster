@@ -27,7 +27,7 @@ class GetBucketFilesResult:
     """
     A collection of values returned by getBucketFiles.
     """
-    def __init__(__self__, bucket_id=None, file_versions=None, folder_name=None, id=None, recursive=None, show_versions=None):
+    def __init__(__self__, bucket_id=None, file_versions=None, folder_name=None, id=None, max_results=None, recursive=None, show_versions=None):
         if bucket_id and not isinstance(bucket_id, str):
             raise TypeError("Expected argument 'bucket_id' to be a str")
         pulumi.set(__self__, "bucket_id", bucket_id)
@@ -40,6 +40,9 @@ class GetBucketFilesResult:
         if id and not isinstance(id, str):
             raise TypeError("Expected argument 'id' to be a str")
         pulumi.set(__self__, "id", id)
+        if max_results and not isinstance(max_results, float):
+            raise TypeError("Expected argument 'max_results' to be a float")
+        pulumi.set(__self__, "max_results", max_results)
         if recursive and not isinstance(recursive, bool):
             raise TypeError("Expected argument 'recursive' to be a bool")
         pulumi.set(__self__, "recursive", recursive)
@@ -68,6 +71,11 @@ class GetBucketFilesResult:
         return pulumi.get(self, "id")
 
     @_builtins.property
+    @pulumi.getter(name="maxResults")
+    def max_results(self) -> Optional[_builtins.float]:
+        return pulumi.get(self, "max_results")
+
+    @_builtins.property
     @pulumi.getter
     def recursive(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "recursive")
@@ -88,6 +96,7 @@ class AwaitableGetBucketFilesResult(GetBucketFilesResult):
             file_versions=self.file_versions,
             folder_name=self.folder_name,
             id=self.id,
+            max_results=self.max_results,
             recursive=self.recursive,
             show_versions=self.show_versions)
 
@@ -95,6 +104,7 @@ class AwaitableGetBucketFilesResult(GetBucketFilesResult):
 def get_bucket_files(bucket_id: Optional[_builtins.str] = None,
                      folder_name: Optional[_builtins.str] = None,
                      id: Optional[_builtins.str] = None,
+                     max_results: Optional[_builtins.float] = None,
                      recursive: Optional[_builtins.bool] = None,
                      show_versions: Optional[_builtins.bool] = None,
                      opts: Optional[pulumi.InvokeOptions] = None) -> AwaitableGetBucketFilesResult:
@@ -105,6 +115,7 @@ def get_bucket_files(bucket_id: Optional[_builtins.str] = None,
     __args__['bucketId'] = bucket_id
     __args__['folderName'] = folder_name
     __args__['id'] = id
+    __args__['maxResults'] = max_results
     __args__['recursive'] = recursive
     __args__['showVersions'] = show_versions
     opts = pulumi.InvokeOptions.merge(_utilities.get_invoke_opts_defaults(), opts)
@@ -115,11 +126,13 @@ def get_bucket_files(bucket_id: Optional[_builtins.str] = None,
         file_versions=pulumi.get(__ret__, 'file_versions'),
         folder_name=pulumi.get(__ret__, 'folder_name'),
         id=pulumi.get(__ret__, 'id'),
+        max_results=pulumi.get(__ret__, 'max_results'),
         recursive=pulumi.get(__ret__, 'recursive'),
         show_versions=pulumi.get(__ret__, 'show_versions'))
 def get_bucket_files_output(bucket_id: pulumi.Input[Optional[_builtins.str]] = None,
                             folder_name: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
                             id: pulumi.Input[Optional[Optional[_builtins.str]]] = None,
+                            max_results: pulumi.Input[Optional[Optional[_builtins.float]]] = None,
                             recursive: pulumi.Input[Optional[Optional[_builtins.bool]]] = None,
                             show_versions: pulumi.Input[Optional[Optional[_builtins.bool]]] = None,
                             opts: Optional[Union[pulumi.InvokeOptions, pulumi.InvokeOutputOptions]] = None) -> pulumi.Output[GetBucketFilesResult]:
@@ -130,6 +143,7 @@ def get_bucket_files_output(bucket_id: pulumi.Input[Optional[_builtins.str]] = N
     __args__['bucketId'] = bucket_id
     __args__['folderName'] = folder_name
     __args__['id'] = id
+    __args__['maxResults'] = max_results
     __args__['recursive'] = recursive
     __args__['showVersions'] = show_versions
     opts = pulumi.InvokeOutputOptions.merge(_utilities.get_invoke_opts_defaults(), opts)
@@ -139,5 +153,6 @@ def get_bucket_files_output(bucket_id: pulumi.Input[Optional[_builtins.str]] = N
         file_versions=pulumi.get(__response__, 'file_versions'),
         folder_name=pulumi.get(__response__, 'folder_name'),
         id=pulumi.get(__response__, 'id'),
+        max_results=pulumi.get(__response__, 'max_results'),
         recursive=pulumi.get(__response__, 'recursive'),
         show_versions=pulumi.get(__response__, 'show_versions')))

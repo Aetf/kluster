@@ -33,7 +33,7 @@ class BucketFileVersionArgs:
 
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] file_name: The name of the B2 file. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.str] source: Path to the local file. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.str] source: Path to the local file. During planning, content changes require replacement when a usable stored checksum and a readable regular source are available. Otherwise content comparison is skipped. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] content_type: Content type. If not set, it will be set based on the file extension. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] file_info: The custom information that is uploaded with the file. B2 converts keys to lower case, so they are stored and returned in lower case. B2 also adds 'sse_c_key_id' to files uploaded in SSE-C mode, and 'large_file_sha1' to large files. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input['BucketFileVersionServerSideEncryptionArgs'] server_side_encryption: Server-side encryption settings. **Modifying this attribute will force creation of a new resource.**
@@ -78,7 +78,7 @@ class BucketFileVersionArgs:
     @pulumi.getter
     def source(self) -> pulumi.Input[_builtins.str]:
         """
-        Path to the local file. **Modifying this attribute will force creation of a new resource.**
+        Path to the local file. During planning, content changes require replacement when a usable stored checksum and a readable regular source are available. Otherwise content comparison is skipped. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "source")
 
@@ -154,15 +154,15 @@ class _BucketFileVersionState:
         :param pulumi.Input[_builtins.str] action: One of 'start', 'upload', 'hide', 'folder', or other values added in the future.
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] content_md5: MD5 sum of the content.
-        :param pulumi.Input[_builtins.str] content_sha1: SHA1 hash of the content.
+        :param pulumi.Input[_builtins.str] content_sha1: SHA1 hash of the content. For large files this is <span pulumi-lang-nodejs="`none`" pulumi-lang-dotnet="`None`" pulumi-lang-go="`none`" pulumi-lang-python="`none`" pulumi-lang-yaml="`none`" pulumi-lang-java="`none`" pulumi-lang-hcl="`none`">`none`</span>; a full-file SHA1 may be in `file_info.large_file_sha1`.
         :param pulumi.Input[_builtins.str] content_type: Content type. If not set, it will be set based on the file extension. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] file_id: The unique identifier for this version of this file.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] file_info: The custom information that is uploaded with the file. B2 converts keys to lower case, so they are stored and returned in lower case. B2 also adds 'sse_c_key_id' to files uploaded in SSE-C mode, and 'large_file_sha1' to large files. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] file_name: The name of the B2 file. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input['BucketFileVersionServerSideEncryptionArgs'] server_side_encryption: Server-side encryption settings. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.float] size: The file size.
-        :param pulumi.Input[_builtins.str] source: Path to the local file. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.float] upload_timestamp: This is a UTC time when this file was uploaded.
+        :param pulumi.Input[_builtins.float] size: The file size in bytes.
+        :param pulumi.Input[_builtins.str] source: Path to the local file. During planning, content changes require replacement when a usable stored checksum and a readable regular source are available. Otherwise content comparison is skipped. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.float] upload_timestamp: Upload time in milliseconds since January 1, 1970 UTC.
         """
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -240,7 +240,7 @@ class _BucketFileVersionState:
     @pulumi.getter(name="contentSha1")
     def content_sha1(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        SHA1 hash of the content.
+        SHA1 hash of the content. For large files this is <span pulumi-lang-nodejs="`none`" pulumi-lang-dotnet="`None`" pulumi-lang-go="`none`" pulumi-lang-python="`none`" pulumi-lang-yaml="`none`" pulumi-lang-java="`none`" pulumi-lang-hcl="`none`">`none`</span>; a full-file SHA1 may be in `file_info.large_file_sha1`.
         """
         return pulumi.get(self, "content_sha1")
 
@@ -312,7 +312,7 @@ class _BucketFileVersionState:
     @pulumi.getter
     def size(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        The file size.
+        The file size in bytes.
         """
         return pulumi.get(self, "size")
 
@@ -324,7 +324,7 @@ class _BucketFileVersionState:
     @pulumi.getter
     def source(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        Path to the local file. **Modifying this attribute will force creation of a new resource.**
+        Path to the local file. During planning, content changes require replacement when a usable stored checksum and a readable regular source are available. Otherwise content comparison is skipped. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "source")
 
@@ -336,7 +336,7 @@ class _BucketFileVersionState:
     @pulumi.getter(name="uploadTimestamp")
     def upload_timestamp(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        This is a UTC time when this file was uploaded.
+        Upload time in milliseconds since January 1, 1970 UTC.
         """
         return pulumi.get(self, "upload_timestamp")
 
@@ -369,7 +369,7 @@ class BucketFileVersion(pulumi.CustomResource):
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] file_info: The custom information that is uploaded with the file. B2 converts keys to lower case, so they are stored and returned in lower case. B2 also adds 'sse_c_key_id' to files uploaded in SSE-C mode, and 'large_file_sha1' to large files. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] file_name: The name of the B2 file. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[Union['BucketFileVersionServerSideEncryptionArgs', 'BucketFileVersionServerSideEncryptionArgsDict', 'outputs.BucketFileVersionServerSideEncryption']] server_side_encryption: Server-side encryption settings. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.str] source: Path to the local file. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.str] source: Path to the local file. During planning, content changes require replacement when a usable stored checksum and a readable regular source are available. Otherwise content comparison is skipped. **Modifying this attribute will force creation of a new resource.**
         """
         ...
     @overload
@@ -464,15 +464,15 @@ class BucketFileVersion(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] action: One of 'start', 'upload', 'hide', 'folder', or other values added in the future.
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] content_md5: MD5 sum of the content.
-        :param pulumi.Input[_builtins.str] content_sha1: SHA1 hash of the content.
+        :param pulumi.Input[_builtins.str] content_sha1: SHA1 hash of the content. For large files this is <span pulumi-lang-nodejs="`none`" pulumi-lang-dotnet="`None`" pulumi-lang-go="`none`" pulumi-lang-python="`none`" pulumi-lang-yaml="`none`" pulumi-lang-java="`none`" pulumi-lang-hcl="`none`">`none`</span>; a full-file SHA1 may be in `file_info.large_file_sha1`.
         :param pulumi.Input[_builtins.str] content_type: Content type. If not set, it will be set based on the file extension. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] file_id: The unique identifier for this version of this file.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] file_info: The custom information that is uploaded with the file. B2 converts keys to lower case, so they are stored and returned in lower case. B2 also adds 'sse_c_key_id' to files uploaded in SSE-C mode, and 'large_file_sha1' to large files. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] file_name: The name of the B2 file. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[Union['BucketFileVersionServerSideEncryptionArgs', 'BucketFileVersionServerSideEncryptionArgsDict', 'outputs.BucketFileVersionServerSideEncryption']] server_side_encryption: Server-side encryption settings. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.float] size: The file size.
-        :param pulumi.Input[_builtins.str] source: Path to the local file. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.float] upload_timestamp: This is a UTC time when this file was uploaded.
+        :param pulumi.Input[_builtins.float] size: The file size in bytes.
+        :param pulumi.Input[_builtins.str] source: Path to the local file. During planning, content changes require replacement when a usable stored checksum and a readable regular source are available. Otherwise content comparison is skipped. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.float] upload_timestamp: Upload time in milliseconds since January 1, 1970 UTC.
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
 
@@ -558,7 +558,7 @@ class BucketFileVersion(pulumi.CustomResource):
     @pulumi.getter(name="contentSha1")
     def content_sha1(self) -> pulumi.Output[_builtins.str]:
         """
-        SHA1 hash of the content.
+        SHA1 hash of the content. For large files this is <span pulumi-lang-nodejs="`none`" pulumi-lang-dotnet="`None`" pulumi-lang-go="`none`" pulumi-lang-python="`none`" pulumi-lang-yaml="`none`" pulumi-lang-java="`none`" pulumi-lang-hcl="`none`">`none`</span>; a full-file SHA1 may be in `file_info.large_file_sha1`.
         """
         return pulumi.get(self, "content_sha1")
 
@@ -606,7 +606,7 @@ class BucketFileVersion(pulumi.CustomResource):
     @pulumi.getter
     def size(self) -> pulumi.Output[_builtins.float]:
         """
-        The file size.
+        The file size in bytes.
         """
         return pulumi.get(self, "size")
 
@@ -614,7 +614,7 @@ class BucketFileVersion(pulumi.CustomResource):
     @pulumi.getter
     def source(self) -> pulumi.Output[_builtins.str]:
         """
-        Path to the local file. **Modifying this attribute will force creation of a new resource.**
+        Path to the local file. During planning, content changes require replacement when a usable stored checksum and a readable regular source are available. Otherwise content comparison is skipped. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "source")
 
@@ -622,7 +622,7 @@ class BucketFileVersion(pulumi.CustomResource):
     @pulumi.getter(name="uploadTimestamp")
     def upload_timestamp(self) -> pulumi.Output[_builtins.float]:
         """
-        This is a UTC time when this file was uploaded.
+        Upload time in milliseconds since January 1, 1970 UTC.
         """
         return pulumi.get(self, "upload_timestamp")
 
