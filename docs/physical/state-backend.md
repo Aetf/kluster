@@ -1471,9 +1471,9 @@ is the moment nobody can afford to find out later:
     the server certificate rides in Ignition, so delivering it replaces
     the instance and its data directory with it — the same shape as
     §7.2, for the same reason. On compromise of the CA itself:
-    `credentials derived state-backend-ca generate` for a new generation,
-    the same reissue and replacement against it, redistribute the `ci`
-    and `operator` bundles, seal a fresh `upkeep` bundle with
+    `credentials derived state-backend-ca generate --rotate` for a new
+    generation, the same reissue and replacement against it, redistribute
+    the `ci` and `operator` bundles, seal a fresh `upkeep` bundle with
     `credentials derived state-backend-upkeep seal` and commit it →
     `verify-full` check.
 -   **§7.2 Postgres major upgrade.** Trigger: renovate major pin PR.

@@ -1,7 +1,8 @@
-"""The escrow: every secret no provider mints, with its ciphertext in git.
+"""The escrow: every register row whose slot names it (credentials.md §3), with its ciphertext in git.
 
-Some secrets are not minted by any provider — the Pulumi stack passphrase, a
-CA key, a backup identity, a GitHub App's private key. The kit holds **one
+Those are the secrets a `credentials` command draws, or takes in as they
+stand, and the keys made in a provider's console: the Pulumi stack passphrase,
+a CA key, a backup identity, a GitHub App's private key. The kit holds **one
 recovery keypair** for them (credentials.md §2.2): the public recipient is committed in
 `escrow/RECIPIENTS` and the private half exists only in the offline kit. Every
 such secret goes to its consumer exactly as before, and leaves behind an age
@@ -1102,9 +1103,10 @@ def record(vault: Vault, label: str, secret: str) -> Path:
     """
     row = _row(label)
     if not isinstance(row.origin, Console):
+        following = '' if row.single else f', `{fill_command(label)} --rotate` the next'
         raise EscrowError(
-            f'{label} is drawn here rather than made in a console; `{fill_command(label)}` mints a new '
-            f'generation of it, and `credentials derived {row_name(label)} import` takes on one that exists',
+            f'{label} is drawn here rather than made in a console; `{fill_command(label)}` draws its '
+            f'first generation{following}, and `credentials derived {row_name(label)} import` takes on one that exists',
         )
     # Before anything is decrypted: a value that cannot be this row's secret is
     # refused where its source is still known, rather than after a walk that

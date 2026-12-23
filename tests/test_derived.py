@@ -24,6 +24,7 @@ a mint for somebody else's user is served by the legacy shim.
 
 from __future__ import annotations
 
+import io
 import ipaddress
 import re
 import shlex
@@ -58,6 +59,7 @@ from kluster.lib.state_backend import settings as appliance_settings
 from kluster.scripts.credentials import (
     age,
     b2,
+    cli,
     cloudflare,
     derived,
     entries,
@@ -1885,6 +1887,155 @@ def test_a_recipients_file_that_refuses_stops_generate_before_anything_is_drawn(
         _ = derived.backup_age_recipient(vault_in_hand, label, recipients_file=recipients_file)
 
     assert vault_in_hand.registry.generations(label) == []
+
+
+# -- `generate` over the escrow: a next generation only where it is asked for ----
+
+
+#: Every row drawn here that rotates by growing a generation: not a backup
+#: identity, whose `generate` recovers the one that stands (above).
+GROWN = [
+    label.name
+    for label in escrow.register().values()
+    if isinstance(label.origin, escrow.Generated) and not label.single
+]
+#: Those whose `generate` also writes a workstation slot.
+SLOTTED = [label for label in GROWN if escrow.slot(label) is not None]
+
+
+@dataclass(frozen=True)
+class EscrowCheckout:
+    """A checkout, its escrow and a kit, for the escrowed rows' commands run through the command line."""
+
+    registry: escrow.Registry
+    kit: KdbxStore
+    monkeypatch: pytest.MonkeyPatch
+
+    def standing(self, label: str) -> None:
+        """One generation of `label`: a file, which is all that `generate` reads of one."""
+        path = self.registry.path(label, escrow.FIRST)
+        path.parent.mkdir(parents=True)
+        _ = path.write_text('a ciphertext')
+
+    def run(self, label: str, *command: str, opens_kit: bool) -> int:
+        """The command's exit status; a run that opens the kit where `opens_kit` does not say so fails the case."""
+
+        def from_env(_path: Path | None = None) -> KdbxStore:
+            assert opens_kit, 'the run opened the kit'
+            return self.kit
+
+        self.monkeypatch.setattr(KdbxStore, 'from_env', from_env)
+        argv = ['--kdbx', str(self.kit.path), '--escrow', str(self.registry.root)]
+        return cli.main([*argv, 'derived', escrow.row_name(label), *command])
+
+
+@pytest.fixture
+def escrow_checkout(tmp_path: Path, credential_files: Path, monkeypatch: pytest.MonkeyPatch) -> EscrowCheckout:
+    """The checkout is `tmp_path`: its slots, its escrow, the certificate it commits, and no sealed value."""
+    assert credential_files.is_relative_to(tmp_path)
+    _ = (tmp_path / 'Pulumi.yaml').write_text('name: kluster\n')
+    monkeypatch.setattr(pulumi_config, 'project_dir', lambda: tmp_path)
+    monkeypatch.setattr(lib_workstation, 'repo_root', lambda: tmp_path)
+    monkeypatch.setattr(derived, 'SEALING_CERTIFICATE_FILE', tmp_path / 'sealing-certificate.pem')
+    kit = MemoryKit()
+    registry = escrow.Registry.open(tmp_path / 'escrow')
+    _ = escrow.init(kit, registry)
+    return EscrowCheckout(registry=registry, kit=kit, monkeypatch=monkeypatch)
+
+
+def _slot_file(label: str) -> Path:
+    slot = escrow.slot(label)
+    assert slot is not None
+    return slot.path()
+
+
+@needs_age
+@pytest.mark.parametrize('label', GROWN)
+def test_generate_over_a_standing_generation_draws_nothing(escrow_checkout: EscrowCheckout, label: str) -> None:
+    """A second generation would be the newest, which every reader of the row takes, while the first is in service."""
+    escrow_checkout.standing(label)
+    before = {path for path in escrow_checkout.registry.root.parent.rglob('*') if path.is_file()}
+
+    status = escrow_checkout.run(label, 'generate', opens_kit=False)
+
+    # The storage key's `seal` goes on from a generation that stands, so an
+    # install that stopped there is no refusal.
+    assert status == (0 if label == escrow.AUTHELIA_STORAGE_KEY else 1)
+    assert escrow_checkout.registry.generations(label) == [escrow.FIRST]
+    assert {path for path in escrow_checkout.registry.root.parent.rglob('*') if path.is_file()} == before
+
+
+@needs_age
+@pytest.mark.parametrize('label', GROWN)
+@pytest.mark.parametrize('rotates', [False, True], ids=['first', 'rotate'])
+def test_generate_files_the_first_generation_and_the_next_where_it_is_asked_to(
+    escrow_checkout: EscrowCheckout, label: str, *, rotates: bool
+) -> None:
+    """A bring-up from nothing, and a rotation; a slot, where the row has one, holds what was filed."""
+    if rotates:
+        escrow_checkout.standing(label)
+    filed = 2 if rotates else escrow.FIRST
+
+    assert escrow_checkout.run(label, 'generate', *(['--rotate'] if rotates else []), opens_kit=True) == 0
+
+    assert escrow_checkout.registry.generations(label) == list(range(escrow.FIRST, filed + 1))
+    if label in SLOTTED:
+        opened = escrow.Vault.open(escrow_checkout.kit, escrow_checkout.registry)
+        assert _slot_file(label).read_text().strip() == opened.recover(label, filed)
+
+
+@needs_age
+@pytest.mark.parametrize('label', GROWN)
+def test_generate_asked_to_rotate_a_row_with_nothing_escrowed_draws_none(
+    escrow_checkout: EscrowCheckout, label: str
+) -> None:
+    assert escrow_checkout.run(label, 'generate', '--rotate', opens_kit=False) == 1
+
+    assert escrow_checkout.registry.generations(label) == []
+
+
+@needs_age
+@pytest.mark.parametrize('label', SLOTTED)
+def test_generate_stopped_before_the_slot_is_finished_by_the_command_its_refusal_names(
+    escrow_checkout: EscrowCheckout, caplog: pytest.LogCaptureFixture, label: str
+) -> None:
+    drawn = escrow.generate(escrow.Vault.open(escrow_checkout.kit, escrow_checkout.registry), label)
+    row = escrow.row_name(label)
+
+    assert escrow_checkout.run(label, 'generate', opens_kit=False) == 1
+
+    assert named_leaves(caplog.text) == [('derived', row, 'recover'), ('derived', row, 'generate')]
+    assert not _slot_file(label).exists()
+    assert escrow_checkout.run(label, 'recover', opens_kit=True) == 0
+    assert _slot_file(label).read_text().strip() == drawn
+
+
+@needs_age
+def test_sealing_key_generate_stopped_before_its_certificate_is_finished_by_the_pipe_its_refusal_names(
+    escrow_checkout: EscrowCheckout,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    label = escrow.SEALING_KEY
+    drawn = escrow.generate(escrow.Vault.open(escrow_checkout.kit, escrow_checkout.registry), label)
+    row = escrow.row_name(label)
+
+    assert escrow_checkout.run(label, 'generate', opens_kit=False) == 1
+
+    assert named_leaves(caplog.text) == [
+        ('derived', row, 'recover'),
+        ('derived', row, 'import'),
+        ('derived', row, 'generate'),
+    ]
+    _ = capsys.readouterr()
+    assert escrow_checkout.run(label, 'recover', opens_kit=True) == 0
+    monkeypatch.setattr('sys.stdin', io.StringIO(capsys.readouterr().out))
+    assert escrow_checkout.run(label, 'import', opens_kit=True) == 0
+    assert escrow_checkout.registry.generations(label) == [escrow.FIRST]
+    assert sealing.same_certificate(
+        derived.SEALING_CERTIFICATE_FILE.read_text(), sealing.SealingKey.parse(drawn).certificate
+    )
 
 
 # -- every mint pointed at a seed: it opens the entry it is handed -------------

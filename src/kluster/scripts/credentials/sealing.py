@@ -276,8 +276,8 @@ class Sealer:
         if (end := certificate.not_valid_after_utc) <= dt.datetime.now(dt.UTC):
             raise SlotRefused(
                 f'{self.certificate}, the certificate a value is sealed to, expired at {end.isoformat()}: '
-                '`credentials derived sealing-key generate` draws the next sealing key and writes its certificate '
-                'there, and `credentials derived sealing-key restore` then gives a running cluster the key'
+                '`credentials derived sealing-key generate --rotate` draws the next sealing key and writes its '
+                'certificate there, and `credentials derived sealing-key restore` then gives a running cluster the key'
             )
 
     def stack(self, value: conventions.sealed.SealedValue) -> pulumi_config.Stack:

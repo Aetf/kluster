@@ -649,6 +649,43 @@ def b2_reader_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
     return _seal_bucket_keys(conventions.sealed.READER_KEYS_BY_SCOPE, row=B2_READER_ROW, sealer=sealer, only=only)
 
 
+def refuse_unasked_generation(
+    registry: escrow.Registry, label: str, *, rotate: bool, finish: str | None = None
+) -> None:
+    """Refuse a `generate` of `label` that would file a second generation unasked, or rotate from none.
+
+    The rule of every row drawn here that rotates by growing a generation
+    (credentials.md §4.2): the newest generation is the one every reader of
+    the row takes, so a `generate` over one that stands is a rotation, and is
+    taken for one only where `rotate` says so. It is read off the registry,
+    so the caller asks before the kit is opened.
+
+    A label that holds one value for its lifetime (`escrow.Label.single`)
+    never gets here: its `generate` recovers the value that stands
+    (`backup_age_recipient`).
+
+    `finish` is the command that finishes a run stopped after its
+    generation was filed, for a row whose `generate` writes more than the
+    ciphertext; the refusal names it.
+    """
+    held = registry.generations(label)
+    row = f'credentials derived {escrow.row_name(label)}'
+    if rotate and not held:
+        raise escrow.EscrowError(
+            f'--rotate, but the escrow holds no generation of {label} to rotate from; the first is drawn without it'
+        )
+    if held and not rotate:
+        finished = (
+            '' if finish is None else f' A run that stopped after filing generation {held[-1]} is finished by {finish}.'
+        )
+        raise escrow.EscrowError(
+            f'the escrow already holds {label}, at generation {held[-1]}, so nothing was drawn: a next generation '
+            'would become the newest, which every command that reads the row takes, while what is in service stays on '
+            f'the one before it.{finished} `{row} generate --rotate` files the next one, the first step of replacing '
+            'it on purpose (credentials.md §4.2)'
+        )
+
+
 def authelia_storage_key_generate(
     open_vault: Callable[[], escrow.Vault], *, registry: escrow.Registry, directory: Path, rotate: bool
 ) -> int:
@@ -675,10 +712,7 @@ def authelia_storage_key_generate(
     label, value = escrow.AUTHELIA_STORAGE_KEY, conventions.sealed.AUTHELIA_STORAGE_KEY
     held = registry.generations(label)
     if rotate:
-        if not held:
-            raise escrow.EscrowError(
-                f'--rotate, but the escrow holds no generation of {label} to rotate from; the first is drawn without it'
-            )
+        refuse_unasked_generation(registry, label, rotate=rotate)
         _ = escrow.generate(
             open_vault(),
             label,
@@ -884,7 +918,9 @@ def sealing_key_generate(vault: escrow.Vault, *, certificate_file: Path) -> int:
 
     The key is drawn and escrowed in one act (`escrow.generate`), so no run
     holds a key the escrow lacks, and its certificate starts now, later than
-    every generation before it. A cluster takes it on with `restore`.
+    every generation before it. A cluster takes it on with `restore`. Whether
+    a next generation was asked for is the caller's to hold
+    (`refuse_unasked_generation`).
     """
     key = sealing.SealingKey.parse(escrow.generate(vault, escrow.SEALING_KEY))
     generation = vault.registry.latest(escrow.SEALING_KEY)

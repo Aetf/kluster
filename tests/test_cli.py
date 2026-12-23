@@ -629,12 +629,15 @@ def test_the_alerts_key_is_recorded_from_its_file_and_sealed_in_the_same_run(
 
 
 @pytest.mark.parametrize('verb', ['recover', 'generate'])
-def test_the_passphrase_is_written_to_its_slot_rather_than_redirected(verb: str, dispatch: Dispatch) -> None:
+def test_the_passphrase_is_written_to_its_slot_rather_than_redirected(
+    verb: str, dispatch: Dispatch, tmp_path: Path
+) -> None:
     # The command owns the file, so it is 0600 from the moment it exists
     # instead of whatever the shell's umask happened to be. `recover` puts it
     # there rather than printing it; `generate` -> escrow -> push puts it there
-    # in the same run, so a rotation is one command rather than two.
-    assert cli.main(['derived', 'pulumi-passphrase', verb]) == 0
+    # in the same run, so a rotation is one command rather than two. The
+    # registry is an empty one, since `generate` draws unasked into no other.
+    assert cli.main(['--escrow', str(tmp_path / 'escrow'), 'derived', 'pulumi-passphrase', verb]) == 0
 
     (_, args, _), *rest = [call for call in dispatch.calls if call[0] == 'workstation.write']
     assert not rest
@@ -643,11 +646,15 @@ def test_the_passphrase_is_written_to_its_slot_rather_than_redirected(verb: str,
 
 
 @pytest.mark.parametrize('verb', ['generate', 'recover'])
-def test_the_operator_passphrase_is_kept_in_the_secret_store_rather_than_a_file(verb: str, dispatch: Dispatch) -> None:
+def test_the_operator_passphrase_is_kept_in_the_secret_store_rather_than_a_file(
+    verb: str, dispatch: Dispatch, tmp_path: Path
+) -> None:
     # The acquisition chain reads the store first, so a machine that has one
     # keeps the value there and nowhere else; the file is the fallback for a
-    # machine that has none, which the store installed here is not.
-    assert cli.main(['derived', escrow.row_name(escrow.OPERATOR_PASSPHRASE), verb]) == 0
+    # machine that has none, which the store installed here is not. The
+    # registry is an empty one, for `generate` to draw into.
+    row = escrow.row_name(escrow.OPERATOR_PASSPHRASE)
+    assert cli.main(['--escrow', str(tmp_path / 'escrow'), 'derived', row, verb]) == 0
 
     assert dispatch.store.items == {
         (acquisition.KEYRING_SERVICE, stack_environment.OPERATOR_PASSPHRASE_ACCOUNT): 'a-secret'
@@ -655,7 +662,9 @@ def test_the_operator_passphrase_is_kept_in_the_secret_store_rather_than_a_file(
     assert 'workstation.write' not in dispatch.reached
 
 
-def test_generating_a_label_with_no_slot_writes_no_file(dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_generating_a_label_with_no_slot_writes_no_file(
+    dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     # The slot taken away here rather than a row found without one in the
     # register, so the case does not rest on which rows have one today: the
     # stack passphrase's row has one, and writes it on `generate` otherwise.
@@ -664,7 +673,7 @@ def test_generating_a_label_with_no_slot_writes_no_file(dispatch: Dispatch, monk
 
     monkeypatch.setattr(cli.escrow, 'slot', slot)
 
-    assert cli.main(['derived', 'pulumi-passphrase', 'generate']) == 0
+    assert cli.main(['--escrow', str(tmp_path / 'escrow'), 'derived', 'pulumi-passphrase', 'generate']) == 0
 
     assert 'workstation.write' not in dispatch.reached
 

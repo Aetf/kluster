@@ -757,7 +757,8 @@ def build_parser() -> argparse.ArgumentParser:
             "credential, signing as the seed, and writes it into the consumer's slot in the same run -- "
             'so re-running one is how it is rotated. `generate` and `recover` belong to a row nothing '
             'external can mint: it is random, made here, and escrowed -- encrypted to the '
-            "recovery key's public half and committed as a ciphertext under escrow/ -- and each such row "
+            "recovery key's public half and committed as a ciphertext under escrow/, its successor drawn by "
+            '`generate --rotate`, or, for a backup identity, under a new label -- and each such row '
             "also takes `import`, but for Authelia's storage key, whose database opens only with the key it "
             'was encrypted under. `record` belongs to '
             'a row this system does not produce -- made by a person in a console, where no API of that '
@@ -1850,8 +1851,8 @@ def build_parser() -> argparse.ArgumentParser:
         )
         _add_bundle_dir(drawing)
 
-    # The escrowed rows: the secrets no provider mints, whose ciphertexts are
-    # committed and open with the one recovery key the kit holds. Which verbs a
+    # The escrowed rows: the register's rows whose slot names the escrow, whose
+    # ciphertexts are committed and open with the one recovery key the kit holds. Which verbs a
     # row has follows from its origin -- a row drawn here is generated or taken
     # on as it stands, and a row made in a console is recorded -- so a tree
     # built from the register cannot offer a draw for a value nothing here can
@@ -1866,7 +1867,18 @@ def build_parser() -> argparse.ArgumentParser:
     # so that opening an escrow never writes to a checkout. Every writer takes
     # the kit's recovery key along with the registry, because what it writes
     # has to open with it (credentials.md §2.2).
+    #
+    # A generation that stands is refused before the kit is opened, unless
+    # `--rotate` asks for its successor (`derived.refuse_unasked_generation`).
+    # `recover` finishes a run that stopped between the ciphertext and the slot.
     def generate_escrowed(args: argparse.Namespace, context: _Context) -> None:
+        slot = escrow.slot(args.label)
+        derived.refuse_unasked_generation(
+            context.registry,
+            args.label,
+            rotate=args.rotate,
+            finish=None if slot is None else f'`credentials derived {escrow.row_name(args.label)} recover`',
+        )
         _write_slot(args.label, escrow.generate(context.vault, args.label))
 
     # A backup generation holds one identity for its lifetime, and its public
@@ -1925,8 +1937,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     # The sealing key's row: each verb that files a generation writes its
     # certificate into the committed file, and two verbs serve the key itself,
-    # one making the cluster hold it and one proving what it opens.
-    def generate_sealing_key(_args: argparse.Namespace, context: _Context) -> None:
+    # one making the cluster hold it and one proving what it opens. `import` of
+    # the newest generation finishes a `generate` that stopped before the
+    # certificate was written.
+    def generate_sealing_key(args: argparse.Namespace, context: _Context) -> None:
+        row = f'credentials derived {derived.SEALING_KEY_ROW}'
+        derived.refuse_unasked_generation(
+            context.registry,
+            args.label,
+            rotate=args.rotate,
+            finish=f'piping what `{row} recover` prints into `{row} import`',
+        )
         target = derived.committed_target(derived.SEALING_CERTIFICATE_FILE)
         _ = derived.sealing_key_generate(context.vault, certificate_file=target)
 
@@ -2005,7 +2026,9 @@ def build_parser() -> argparse.ArgumentParser:
                 help=(
                     'draw the key of an Authelia with no database yet and escrow it'
                     if label.name == escrow.AUTHELIA_STORAGE_KEY
-                    else "draw this row's next generation and escrow it"
+                    else "draw this row's one generation, or recover it, and write its public half"
+                    if label.single
+                    else "draw this row's first generation, or its next with --rotate, and escrow it"
                 ),
                 description=(
                     "Draw Authelia's storage key where the installation has none, and write its ciphertext under "
@@ -2019,26 +2042,39 @@ def build_parser() -> argparse.ArgumentParser:
                     if label.name == escrow.AUTHELIA_STORAGE_KEY
                     else 'Draw a fresh random secret, check it against the shape this row is supposed to hold, and '
                     'write its ciphertext before handing it to anything -- so no run can leave a generated '
-                    'secret the escrow does not carry. It becomes the next generation; the previous one is '
-                    'still what production holds until whatever consumes this row is re-run against the new '
-                    'one, which is what makes rotating a credential a decision rather than a side effect. '
-                    'The new ciphertext is a file to commit.'
+                    'secret the escrow does not carry. The new ciphertext is a file to commit.'
+                    + (
+                        ' A label holds one identity for its lifetime, so where the escrow already holds it, it is '
+                        'recovered and nothing is drawn. Either way its public half is written into the committed '
+                        'recipients file.'
+                        if label.single
+                        else ' Where the escrow already holds a generation it is refused before the kit is opened, '
+                        'since the newest generation is the one every command that reads the row takes. With --rotate '
+                        'it files the next one, and the previous one is still what production holds until whatever '
+                        'consumes this row is re-run against the new one, which is what makes rotating a credential a '
+                        'decision rather than a side effect.'
+                    )
                     + (
                         ' The sealing key is drawn as the controller draws its own, an RSA key of 4096 bits under a '
                         'self-signed certificate valid for ten years from now, and its certificate is written into '
                         'the committed certificate file, the public half of the newest generation, a file to commit '
                         "with the ciphertext; restore is what puts it in the cluster. A disclosed key's successor is drawn "
-                        'this way.'
+                        'with --rotate.'
                         if label.name == escrow.SEALING_KEY
                         else ''
                     )
                 ),
             )
-            if label.name == escrow.AUTHELIA_STORAGE_KEY:
+            # Not a backup label, which holds one value for its lifetime.
+            if not label.single:
                 _ = drawing.add_argument(
                     '--rotate',
                     action='store_true',
-                    help='file the next generation, for a database that is then re-keyed to it',
+                    help=(
+                        'file the next generation, for a database that is then re-keyed to it'
+                        if label.name == escrow.AUTHELIA_STORAGE_KEY
+                        else 'file the next generation, which what consumes the row then has to take on'
+                    ),
                 )
             # Authelia's storage key takes no `import`: `generate` draws every
             # generation of it (docs/credentials.md §2.2).
