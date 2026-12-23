@@ -261,9 +261,7 @@ def test_a_snapshot_encrypted_as_declared_opens_with_the_identity_whose_recipien
 
 
 def test_an_absent_recipient_file_is_refused_naming_the_command_that_writes_it(tmp_path: Path) -> None:
-    with pytest.raises(
-        committed.Refused, match=f'`credentials derived {derived.ETCD_DRILL_AGE_IDENTITY_ROW} generate`'
-    ):
+    with pytest.raises(ValueError, match=f'`credentials derived {derived.ETCD_DRILL_AGE_IDENTITY_ROW} generate`'):
         _ = etcd_backup.drill_recipient(tmp_path / 'absent.txt')
 
 
@@ -271,15 +269,15 @@ def test_an_absent_recipient_file_is_refused_naming_the_command_that_writes_it(t
 def test_a_recipient_file_its_writer_does_not_write_is_refused_without_quoting_it(tmp_path: Path, form: str) -> None:
     """One native recipient is what the generator writes; anything else is refused, and the line never reaches the message."""
     first, second = age.generate(), age.generate()
-    line = {
-        'two recipients': f'{first.public}\n{second.public}',
-        'the identity': first.secret,
-        'a plugin recipient': 'age1yubikey1qwertyuiopasdfghjklzxcvbnm',
+    refusal, line = {
+        'two recipients': (ValueError, f'{first.public}\n{second.public}'),
+        'the identity': (committed.Refused, first.secret),
+        'a plugin recipient': (committed.Refused, 'age1yubikey1qwertyuiopasdfghjklzxcvbnm'),
     }[form]
     path = tmp_path / 'recipient.txt'
     _ = path.write_text(f'# the restore-verify, public half\n{line}\n')
 
-    with pytest.raises(committed.Refused) as refused:
+    with pytest.raises(refusal) as refused:
         _ = etcd_backup.drill_recipient(path)
 
     for written in line.splitlines():

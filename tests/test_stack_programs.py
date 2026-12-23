@@ -498,22 +498,24 @@ def test_each_stack_file_disables_the_defaults_of_every_package_its_program_uses
 
 
 @pytest.mark.parametrize(
-    ('output', 'value'),
+    ('output', 'value', 'refusal'),
     [
-        (conventions.PHYSICAL_OUTPUTS.node_private_ips, UNKNOWN),
-        (conventions.PHYSICAL_OUTPUTS.worker_gua, None),
+        (conventions.PHYSICAL_OUTPUTS.node_private_ips, UNKNOWN, UnusableAddressOutput),
+        (conventions.PHYSICAL_OUTPUTS.worker_gua, None, ValueError),
     ],
     ids=['node-ips-unknown', 'worker-gua-absent'],
 )
 @pytest.mark.asyncio
-async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(output: str, value: object) -> None:
+async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(
+    output: str, value: object, refusal: type[Exception]
+) -> None:
     """`apps` reads the fronts' addresses so that anything but an address stops the run, naming the output.
 
     The run stops whether or not a component it wires declares a raw port:
     a Service declared from what a targeted apply of `physical` left behind
     would carry `"None"` as its address.
     """
-    with reading_back({output: value}), pytest.raises(UnusableAddressOutput) as refused:
+    with reading_back({output: value}), pytest.raises(refusal) as refused:
         _ = await declare(conventions.STACK_NAMES.apps, preview=value is UNKNOWN)
 
     assert repr(output) in str(refused.value)

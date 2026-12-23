@@ -49,7 +49,7 @@ from ruamel.yaml.error import YAMLError
 from kluster import conventions
 from kluster.conventions.sealed import SealedValue, SealingScope
 from kluster.lib import install_order
-from kluster.lib.config import ShapeRefused, text
+from kluster.lib.config import text
 from kluster.lib.secret import Secret
 from kluster.lib.versions import ChartPin
 
@@ -1230,9 +1230,12 @@ def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> 
     what reads it (credentials.md §1 rule 6), so a reader merged ahead of its
     ciphertext stops at its own preview rather than declaring a consumer of a
     Secret that is not there. Anything else that is not a non-empty string
-    per key is a write gone wrong, and is refused as a `ShapeRefused` naming
-    its path and its type, never its content (`kluster.lib.config`):
-    ciphertext does not belong in a run log either.
+    per key is a write gone wrong, and is refused naming its path and its
+    type, never its content: ciphertext does not belong in a run log either.
+    What is no mapping is refused here, as a `ValueError` since only a
+    declaration calls this (style/python.md, "The receiver of a refusal
+    decides its type"), and a key's ciphertext by `kluster.lib.config.text`,
+    which a script calls too, as its `ShapeRefused`.
     """
     if configured is None:
         raise _absent(value)
@@ -1262,8 +1265,8 @@ def _absent(value: SealedValue | PortedSecret) -> ValueError:
     )
 
 
-def _not_a_mapping(what: str, found: object, expected: str) -> ShapeRefused:
-    return ShapeRefused(f'{what} must hold {expected}, and is {type(found).__name__}')
+def _not_a_mapping(what: str, found: object, expected: str) -> ValueError:
+    return ValueError(f'{what} must hold {expected}, and is {type(found).__name__}')
 
 
 def sealed_value(

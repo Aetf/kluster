@@ -38,10 +38,10 @@ type Family = Literal[4, 6]
 
 
 class UnusableAddressOutput(Refused):
-    """A stack output read for an address, or a mapping of them, holds something that is not one.
+    """A stack output read for a mapping of names to addresses holds something that is not one.
 
-    Its message names the output, the family read from it, the entry at fault
-    in a mapping, and what it held, and never quotes the value.
+    Its message names the output, the family read from it, the entry at
+    fault, and what it held, and never quotes the value.
     """
 
 
@@ -56,18 +56,23 @@ def addresses_by_name(reference: pulumi.StackReference, output: str, family: Fam
 
 
 def usable_address(output: str, family: Family, value: object) -> str:
-    """`value` if it is an IPv`family` address, else a refusal saying what it is -- never the value itself."""
+    """`value` if it is an IPv`family` address, else a `ValueError` saying what it is -- never the value itself.
+
+    A `ValueError` and not `usable_addresses`' `UnusableAddressOutput`, since
+    only a declaration calls this (style/python.md, "The receiver of a refusal
+    decides its type").
+    """
     said = _not_an_address(family, value)
     if said is None:
         return cast('str', value)
-    raise UnusableAddressOutput(
+    raise ValueError(
         f'the {output!r} output is {said}; an IPv{family} address is read from it, and nothing is declared with '
         'what it holds'
     )
 
 
 def usable_addresses(output: str, family: Family, value: object) -> dict[str, str]:
-    """`value` if it maps names to IPv`family` addresses, else a refusal saying what it is -- never a value in it."""
+    """`value` if it maps names to IPv`family` addresses, else an `UnusableAddressOutput` saying what it is -- never a value in it."""
     said = _not_addresses(family, value)
     if said is None:
         return dict(cast('Mapping[str, str]', value))

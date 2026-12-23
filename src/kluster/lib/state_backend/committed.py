@@ -178,15 +178,19 @@ def backup_recipients(path: Path | None = None, *, check: Check = form_only) -> 
 
 
 def drill_recipient(path: Path | None = None, *, check: Check = form_only) -> str:
-    """The drill identity's recipient: the one line `path` holds, `DRILL_RECIPIENT` by default."""
+    """The drill identity's recipient: the one line `path` holds, `DRILL_RECIPIENT` by default.
+
+    A file holding any other number of lines is refused as a `ValueError`,
+    since only a declaration calls this, by way of `age_recipients`
+    (style/python.md, "The receiver of a refusal decides its type"). An
+    absent file and a line of another form are refused by code a script calls
+    too, as `Refused`.
+    """
     path = DRILL_RECIPIENT if path is None else path
     _require(path, DRILL_RECIPIENT_ROW)
-    try:
-        found = lib_config.lines(path, 'the drill age recipient')
-    except ValueError as exc:
-        raise Refused(str(exc)) from None
+    found = lib_config.lines(path, 'the drill age recipient')
     if len(found) != 1:
-        raise Refused(
+        raise ValueError(
             f'{path} holds {len(found)} recipients, and the drill key has one slot: '
             f'`credentials derived {DRILL_RECIPIENT_ROW} generate --rotate` is what replaces it'
         )
@@ -206,18 +210,21 @@ def age_recipients(
     taken where the file names it, since the escrow holds no predecessor
     until a rotation has happened. A line for a generation outside the
     window is refused, because the box would encrypt to a key the escrow's
-    restore does not try.
+    restore does not try. Both are refused as a `ValueError`, since only a
+    declaration calls this (style/python.md, "The receiver of a refusal
+    decides its type"); what `backup_recipients` refuses, which a script calls
+    too, stays `Refused`.
     """
     backup = BACKUP_RECIPIENTS if backup is None else backup
     on_file = backup_recipients(backup, check=check)
     window = backup_window()
     current = window[0]
     if current not in on_file:
-        raise Refused(
+        raise ValueError(
             f'{backup} names no recipient for {current}, the generation the box encrypts to: '
             f'`credentials derived {backup_row(current)} generate` writes it'
         )
     outside = sorted(set(on_file) - set(window))
     if outside:
-        raise Refused(f'{backup} names {", ".join(outside)}, outside the window the box encrypts to')
+        raise ValueError(f'{backup} names {", ".join(outside)}, outside the window the box encrypts to')
     return (*(on_file[label] for label in window if label in on_file), drill_recipient(drill, check=check))

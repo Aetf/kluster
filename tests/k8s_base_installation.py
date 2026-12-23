@@ -318,7 +318,10 @@ class Run:
     """One run of the program: what it registered, the pins it fetched, and the refusal that stopped it, if one did."""
 
     def __init__(
-        self, monitor: Recorder, fetched: list[ManifestPin], refused: UnusableAddressOutput | None = None
+        self,
+        monitor: Recorder,
+        fetched: list[ManifestPin],
+        refused: UnusableAddressOutput | ValueError | None = None,
     ) -> None:
         self.monitor = monitor
         self.fetched = fetched
@@ -419,18 +422,19 @@ async def declare(physical: Physical, *, preview: bool = False, sealed: dict[str
         try:
             async with declaring():
                 await k8s_base.main()
-        except UnusableAddressOutput as error:
+        except (UnusableAddressOutput, ValueError) as error:
             refused = error
     return Run(monitor, fetched, refused)
 
 
 async def applied(*, sealed: dict[str, object] = SEALED) -> Run:
-    """The whole program against a `physical` that has published every output, which no refusal stops.
+    """The whole program against a `physical` that has published every output; a refusal that stops it is raised.
 
     A suite's `applied` fixture is this, once per module. The fixture itself
     stays in the suite: one imported by name would be shadowed by every case
     that takes it as an argument, which the linter reports as a redefinition.
     """
     run = await declare(Autonaming(), sealed=sealed)
-    assert run.refused is None, f'the program refused a physical that published every output: {run.refused}'
+    if run.refused is not None:
+        raise run.refused
     return run

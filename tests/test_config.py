@@ -45,20 +45,20 @@ def test_strings_keeps_a_list_of_strings() -> None:
 
 
 def test_strings_names_the_value_that_is_not_a_list() -> None:
-    with pytest.raises(config.ShapeRefused, match='the alert recipients must be a list, not str'):
+    with pytest.raises(ValueError, match='the alert recipients must be a list, not str'):
         _ = config.strings('alice', 'the alert recipients')
 
 
 def test_strings_names_the_entry_that_is_empty_by_its_position() -> None:
     with pytest.raises(
-        TypeError, match='the alert recipients must be a list of non-empty strings, and entry 2 is empty'
+        ValueError, match='the alert recipients must be a list of non-empty strings, and entry 2 is empty'
     ):
         _ = config.strings(['alice', ''], 'the alert recipients')
 
 
 def test_strings_names_the_entry_of_the_wrong_type_by_its_position() -> None:
     with pytest.raises(
-        config.ShapeRefused, match='the alert recipients must be a list of non-empty strings, and entry 2 is int'
+        ValueError, match='the alert recipients must be a list of non-empty strings, and entry 2 is int'
     ):
         _ = config.strings(['alice', 7], 'the alert recipients')
 
@@ -79,7 +79,7 @@ def test_strings_names_the_entry_of_the_wrong_type_by_its_position() -> None:
 def test_strings_never_prints_a_value(value: object) -> None:
     # The list may be private -- the budget alerts' recipients are -- and
     # whoever reads the configuration logs what this raises.
-    with pytest.raises(config.ShapeRefused) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = config.strings(value, 'the alert recipients')
     assert 'A-PRIVATE-ADDRESS' not in str(refused.value)
 

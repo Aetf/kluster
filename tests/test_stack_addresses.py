@@ -3,10 +3,11 @@
 What a StackReference reads back in place of an output's value
 (`kluster.lib.stack_outputs`), and the ordinary mistakes besides, a string
 that is not an address and an address of the other family, for each shape of
-output the module reads. A refusal is `UnusableAddressOutput`, whose message
-names the output, the family read from it and the entry at fault, and never
-quotes what it found: the string values below carry a marker the message must
-not contain.
+output the module reads. A mapping is refused as `UnusableAddressOutput` and
+an address, whose read only a declaration makes, as a `ValueError`. The
+message names the output, the family read from it and the entry at fault, and
+never quotes what it found: the string values below carry a marker the message
+must not contain.
 
 The last cases read through a StackReference under mocks, a preview and an
 update, so the check is shown to run where a plain `apply` would skip it.
@@ -26,6 +27,9 @@ from kluster.lib.stack_addresses import (
     usable_address,
     usable_addresses,
 )
+
+#: What each shape of output is refused as, by whether it is the mapping.
+REFUSAL: dict[bool, type[Exception]] = {False: ValueError, True: UnusableAddressOutput}
 
 #: In the refusals' place of the value, which the message must never quote.
 MARKER = 'marker'
@@ -58,7 +62,7 @@ NOT_A_MAPPING: dict[str, tuple[object, str | None]] = {
 
 @pytest.mark.parametrize('found', NOT_AN_ADDRESS)
 def test_anything_but_an_address_is_refused_naming_the_output_and_what_it_is(found: str) -> None:
-    with pytest.raises(UnusableAddressOutput) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = usable_address('the_output', 4, NOT_AN_ADDRESS[found])
 
     # The message names the output and never quotes a value.
@@ -68,7 +72,7 @@ def test_anything_but_an_address_is_refused_naming_the_output_and_what_it_is(fou
 
 @pytest.mark.parametrize(('family', 'other'), [(4, '2001:db8::1'), (6, '192.0.2.1')])
 def test_an_address_of_the_other_family_is_refused(family: Family, other: str) -> None:
-    with pytest.raises(UnusableAddressOutput) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = usable_address('the_output', family, other)
 
     assert other not in str(refused.value)
@@ -96,7 +100,7 @@ def test_anything_but_a_mapping_of_addresses_is_refused_naming_the_output_and_wh
 @pytest.mark.parametrize('family', [4, 6])
 @pytest.mark.parametrize('mapping', [False, True], ids=['address', 'mapping'])
 def test_a_refusal_names_the_family_it_was_read_for(mapping: bool, family: Family) -> None:
-    with pytest.raises(UnusableAddressOutput) as refused:
+    with pytest.raises(REFUSAL[mapping]) as refused:
         _ = usable_addresses('the_output', family, None) if mapping else usable_address('the_output', family, None)
 
     assert f'IPv{family}' in str(refused.value)
@@ -110,7 +114,7 @@ def test_a_mapping_of_addresses_of_its_family_is_handed_on_as_it_is() -> None:
 
 def refusal(value: object, *, mapping: bool) -> str:
     """What the module's check says of `value` read as the output `the_output`, with no StackReference between."""
-    with pytest.raises(UnusableAddressOutput) as refused:
+    with pytest.raises(REFUSAL[mapping]) as refused:
         _ = usable_addresses('the_output', 4, value) if mapping else usable_address('the_output', 4, value)
     return str(refused.value)
 
@@ -130,7 +134,7 @@ async def read(value: object, *, preview: bool, mapping: bool) -> object:
 @pytest.mark.asyncio
 async def test_a_preview_refuses_an_unknown_rather_than_skipping_the_check(mapping: bool) -> None:
     """A plain `apply` would not run on an unknown in a preview, and the preview would go on over nothing."""
-    with pytest.raises(UnusableAddressOutput) as refused:
+    with pytest.raises(REFUSAL[mapping]) as refused:
         _ = await read(UNKNOWN, preview=True, mapping=mapping)
 
     assert str(refused.value) == refusal(UNKNOWN, mapping=mapping)
@@ -139,7 +143,7 @@ async def test_a_preview_refuses_an_unknown_rather_than_skipping_the_check(mappi
 @pytest.mark.parametrize('mapping', [False, True], ids=['address', 'mapping'])
 @pytest.mark.asyncio
 async def test_an_update_refuses_an_absent_output(mapping: bool) -> None:
-    with pytest.raises(UnusableAddressOutput) as refused:
+    with pytest.raises(REFUSAL[mapping]) as refused:
         _ = await read(None, preview=False, mapping=mapping)
 
     assert str(refused.value) == refusal(None, mapping=mapping)

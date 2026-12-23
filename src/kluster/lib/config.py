@@ -28,11 +28,9 @@ __all__ = ('ShapeRefused', 'lines', 'strings', 'text')
 class ShapeRefused(Refused, TypeError):
     """A configuration value refused for its shape, by name and never by value.
 
-    A `TypeError` as well, as every refusal of a shape here is, so that a
-    reader that turns a `TypeError` of a value's shape into a refusal of its
-    own receives it. Its sentence names the value as the caller gave it, what
-    the value was instead, and, for a list, the 1-based position of the entry
-    at fault.
+    A `TypeError` as well, so that a reader that turns a `TypeError` of a
+    value's shape into a refusal of its own receives it. Its sentence names the value as the caller gave it, and
+    what the value was instead.
     """
 
 
@@ -59,24 +57,28 @@ def text(value: object, what: str) -> str:
 
 
 def strings(value: object, what: str) -> tuple[str, ...]:
-    """`value` as a list of non-empty strings, or a `ShapeRefused` saying what shape it is.
+    """`value` as a list of non-empty strings, or a `ValueError` saying what shape it is.
 
     **The refusal names the shape and never the value**, for `text`'s reason:
     what this raises is logged, and a list that arrives this way may be
     private — the budget alerts' recipients are personal mailboxes. What the
     operator has to correct is the line they wrote, so the refusal says which
     entry is wrong by its position and what it is instead: a type, or empty.
+
+    A `ValueError` and not `text`'s `ShapeRefused`, since only a declaration
+    calls this (style/python.md, "The receiver of a refusal decides its
+    type").
     """
     if not isinstance(value, list):
-        raise ShapeRefused(f'{what} must be a list, not {type(value).__name__}')
+        raise ValueError(f'{what} must be a list, not {type(value).__name__}')
     entries = cast('list[object]', value)
     for position, entry in enumerate(entries, start=1):
         if not isinstance(entry, str):
-            raise ShapeRefused(
+            raise ValueError(
                 f'{what} must be a list of non-empty strings, and entry {position} is {type(entry).__name__}'
             )
         if not entry:
-            raise ShapeRefused(f'{what} must be a list of non-empty strings, and entry {position} is empty')
+            raise ValueError(f'{what} must be a list of non-empty strings, and entry {position} is empty')
     return tuple(cast('list[str]', entries))
 
 

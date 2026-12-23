@@ -602,7 +602,7 @@ def test_the_current_generation_absent_from_the_recipients_file_is_refused(tmp_p
     _ = backup.write_text(f'{current.rsplit("/", 1)[0]}/{settings.AGE_GENERATION + 1} {CURRENT}\n')
     _ = drill.write_text(f'{DRILL}\n')
 
-    with pytest.raises(committed.Refused) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = committed.age_recipients(backup=backup, drill=drill)
 
     assert _commands_named(refused.value) == _generating([escrow.row_name(current)])

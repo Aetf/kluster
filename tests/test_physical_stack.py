@@ -81,7 +81,6 @@ from kluster.components.overlay import Overlay, flow_rules
 from kluster.components.talos import TalosCluster
 from kluster.components.talos import image as talos_image
 from kluster.components.talos.image import TalosArtifact
-from kluster.lib import config as lib_config
 from kluster.providers.talos_factory import FactoryImage
 from kluster.stacks import physical
 
@@ -844,7 +843,7 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
     member `dns` reads that nothing here writes under. The anchors are declared
     against a reference carrying this program's exports, resolved, and nothing
     else. An output the reference does not carry is one the anchors refuse,
-    naming it (`UnusableAddressOutput`), so a dropped export fails the run here;
+    naming it (`ValueError`), so a dropped export fails the run here;
     and each anchor is checked to carry the address of its own family, or a
     dual-stack anchor could be two records of one family.
     """
@@ -1686,7 +1685,7 @@ async def test_a_recipient_list_that_is_not_a_list_of_addresses_is_refused() -> 
         dict(STACK_CONFIG) | {'kluster:budgetAlertRecipients': json.dumps('one@example.invalid')}
     )
 
-    with pytest.raises(lib_config.ShapeRefused) as refused:
+    with pytest.raises(ValueError) as refused:
         async with declaring():
             await physical.main()
     assert str(refused.value).startswith(f'{physical.BUDGET_ALERT_RECIPIENTS} ')

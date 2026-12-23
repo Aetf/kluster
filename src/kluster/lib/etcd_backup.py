@@ -11,11 +11,10 @@ here (style/pulumi.md, "Layering").
 **The grammar is the state backend's drill recipient's**
 (`kluster.lib.state_backend.committed`): one native X25519 recipient, `#`
 comments and blank lines aside, held to the form `age-keygen` draws whatever
-check the caller hands it, and refused with `committed.Refused`, naming the
-line by where it is and never quoting it, since the likeliest wrong line is
-the private half pasted where the public one goes. The file is not the state
-backend's, so it is not read there, but one form and one refusal cover every
-committed recipient.
+check the caller hands it, and refused naming the line by where it is and
+never quoting it, since the likeliest wrong line is the private half pasted
+where the public one goes. The file is not the state backend's, so it is not
+read there, but one form covers every committed recipient.
 
 **Absent is a refusal.** A snapshot encrypted without the recipient is one
 the restore-verify cannot open, so the reader names the command that writes
@@ -40,18 +39,22 @@ DRILL_RECIPIENT_ROW = f'{conventions.sealed.ETCD_DRILL_IDENTITY.name}-age-identi
 
 
 def drill_recipient(path: Path | None = None, *, check: committed.Check = committed.form_only) -> str:
-    """The restore-verify's recipient: the one line `path` holds, `conventions.backup.ETCD_DRILL_RECIPIENT` by default."""
+    """The restore-verify's recipient: the one line `path` holds, `conventions.backup.ETCD_DRILL_RECIPIENT` by default.
+
+    A file that is absent or holds any other number of lines is refused as a
+    `ValueError`, since only a declaration calls this (style/python.md, "The
+    receiver of a refusal decides its type"). A line of another form is
+    refused by `committed.native`, which scripts reach too, as its
+    `committed.Refused`.
+    """
     path = conventions.ETCD_DRILL_RECIPIENT if path is None else path
     if not path.is_file():
-        raise committed.Refused(
+        raise ValueError(
             f'no {path}: `credentials derived {DRILL_RECIPIENT_ROW} generate` writes it, and it is committed'
         )
-    try:
-        found = lib_config.lines(path, "the etcd restore-verify's age recipient")
-    except ValueError as exc:
-        raise committed.Refused(str(exc)) from None
+    found = lib_config.lines(path, "the etcd restore-verify's age recipient")
     if len(found) != 1:
-        raise committed.Refused(
+        raise ValueError(
             f'{path} holds {len(found)} recipients, and the restore-verify has one identity: '
             f'`credentials derived {DRILL_RECIPIENT_ROW} generate` is what replaces it'
         )

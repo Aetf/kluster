@@ -149,8 +149,7 @@ def _anchor_addresses(physical: pulumi.StackReference) -> base.AnchorAddresses:
     edit. A record's content is whatever this hands on, so the read is where a
     value that is not an address has to stop: each goes through
     `kluster.lib.stack_addresses`, which refuses anything but an address of
-    the record's family by name, in a preview as in an update
-    (`UnusableAddressOutput`).
+    the record's family by name, in a preview as in an update.
     """
     outputs = conventions.PHYSICAL_OUTPUTS
     return base.AnchorAddresses(

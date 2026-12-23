@@ -34,7 +34,7 @@ from referenced_stack import reading_back
 
 from kluster import conventions
 from kluster.components.dns.base import overlay_label
-from kluster.lib.stack_addresses import Family, UnusableAddressOutput, usable_address
+from kluster.lib.stack_addresses import Family, usable_address
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
@@ -77,7 +77,7 @@ UNUSABLE: dict[str, tuple[object, bool]] = {
 
 def refusal(output: str, value: object) -> str:
     """What the address read says of `value` read as `output`, for the family its anchor needs."""
-    with pytest.raises(UnusableAddressOutput) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = usable_address(output, ANCHOR_OUTPUTS[output][0], value)
     return str(refused.value)
 
@@ -98,12 +98,12 @@ class Physical(Recorder):
 class Run:
     """One run of the program: what it registered, and the refusals that stopped it, if any did."""
 
-    def __init__(self, monitor: Physical, refused: UnusableAddressOutput | None) -> None:
+    def __init__(self, monitor: Physical, refused: ValueError | None) -> None:
         self.monitor = monitor
         #: The refusal that surfaced first, which is the one the program raises.
         self.refused = refused
         #: Every other refusal the run met, each failing a record's registration.
-        self.also_refused: list[UnusableAddressOutput] = []
+        self.also_refused: list[ValueError] = []
 
     def records(self) -> dict[str, dict[str, Any]]:
         return self.monitor.by_name(RECORD)
@@ -124,7 +124,7 @@ async def declare(published: dict[str, Any], *, preview: bool) -> Run:
     try:
         async with declaring():
             await dns.main()
-    except UnusableAddressOutput as error:
+    except ValueError as error:
         refused = error
     return Run(monitor, refused)
 
@@ -164,7 +164,7 @@ async def unapplied(request: pytest.FixtureRequest) -> Run:
     """
     preview: bool = request.param
     run = await declare({}, preview=preview)
-    run.also_refused = await the_run_failed_with_each(UnusableAddressOutput)
+    run.also_refused = await the_run_failed_with_each(ValueError)
     return run
 
 
