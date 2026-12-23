@@ -146,32 +146,44 @@ _CACHE_SIZE = 1
 
 _TEMPLATE = 'templates/emailproxy.config.j2'
 
-#: The proxy's resources, on Wave B's soak on this cluster: a day on the
-#: worker alone under the 128Mi and 200m limits, with no kill and no restart.
-#: Its memory stands where it was read, its working set peaking at a fifth of
-#: the limit. The memory request is its anonymous memory, the mean of
-#: `container_memory_rss` over the same day in this cluster's metrics store,
-#: 22.27 MiB, to the MiB above; the CPU request is the 10m floor of
-#: cluster/nodes.md §4.4, above its 99th percentile of 1.8m. Its CPU ran into
-#: the 200m limit, and the CPU limit's reason says why it stands where it
-#: does. No probe watches its start, so its limits answer to its running
-#: reading alone; its start's peak, which the reading's note gives, is half
-#: its memory limit.
+#: The proxy's resources. Its memory stands on Wave B's soak on this cluster,
+#: a day on the worker under the 128Mi limit with no kill and no restart, its
+#: working set peaking at a fifth of the limit. The memory request is its
+#: anonymous memory, the mean of `container_memory_rss` over the same day in
+#: this cluster's metrics store, 22.27 MiB, to the MiB above; the CPU request
+#: is the 10m floor of cluster/nodes.md §4.4, above its 99th percentile of
+#: 1.8m that day. No probe watches its start, so its limits answer to its
+#: running reading alone; its start's peak, which the reading's note gives, is
+#: half its memory limit.
+#:
+#: Its CPU limit stands on how many cores the proxy can use at once, read in
+#: the pinned image, which runs emailproxy 2026.7.3 and cryptography 50.0.2 on
+#: CPython 3.15.0, built with the interpreter's lock. The proxy is one process,
+#: and starts no other as the image runs it, with `--no-gui` and
+#: `--local-server-auth`. It serves each connection on one thread
+#: (`emailproxy.py` L2456), which also signs that connection in. A login
+#: derives the token cache's keys from the client's password, 1,200,000 and
+#: 100,000 rounds of PBKDF2 (L648-649 and L677-680), and cryptography runs them
+#: with the lock released (`src/rust/src/backend/kdf.rs` L57), as CPython does
+#: TLS (`Modules/_ssl.c` L1098, L2831 and L2988). So one login uses one core
+#: and no more, and logins that overlap use a core each.
 _RESOURCES = Resources(
     Memory(request=23, limit=128),
     Cpu(
         request=10,
-        limit=500,
+        limit=1000,
         reason=(
-            'its reading was taken under a 200m limit, which throttled 36.08 % of its periods. Over the 126 hours to '
-            '2026-12-18 08:00Z it ran in 16,482 periods and was throttled in 6,010 of them, and it spent 280.35 '
-            'CPU-seconds in them, 17.0 ms a period on average against the 20 ms that limit allows; its five-minute '
-            'rate, which peaked at 0.0032 cores, shows how seldom it runs, not how hard. Its CPU comes in bursts of '
-            "work of a given size, the TLS of a client's connection and of its own to Gmail and the login each "
-            'carries, so a higher limit shortens a burst rather than adding to it. No reading says which limit '
-            'leaves fewer than 5 % of its periods throttled. 500m allows 50 ms a period of a core of the worker, '
-            'nearly three times what a period averaged under that limit: an estimate until a reading under it '
-            'throttles fewer than 5 % of its periods'
+            'its reading was taken under a 200m limit, which throttled 36.08 % of its periods, and a 500m limit still '
+            'throttled 7.66 %, 140 of the 1,827 it ran in from 2026-12-19 05:32Z to 2026-12-20 05:41Z. The kernel '
+            'counts a 100 ms period as throttled where the container has spent its quota for it, 50 ms at 500m, and '
+            'has work left. 1000m is a quota of 100 ms, all that one thread can run in a period, and a '
+            "connection's work is one thread's, its login included, so no login needs more than this limit by itself. "
+            'Logins that overlap can, while they overlap, since the key derivation that is most of a login runs on a '
+            'core for each. For the CPU time spent under 500m, that is under 5 % of the periods even if every login '
+            'overlapped another: work that spends a 100 ms quota spends at least two of 50 ms, so the 140 throttled '
+            'periods of 1,827 become at most 70 of 1,757, 3.98 %. A limit above one core would shorten overlapping '
+            "logins alone, and on a control plane it would take the core that 1000m leaves to etcd. The limit's own "
+            'reading is still to be taken'
         ),
     ),
     Measured(
@@ -193,7 +205,9 @@ _RESOURCES = Resources(
             'and 36.46 % of its periods were throttled. Its start on the worker at 2026-12-19 03:36Z, three minutes '
             'after the worker booted, so the page cache held none of its binary, peaked at 63.23 MiB of '
             '`container_memory_max_usage_bytes` over its first ten minutes, and the kernel throttled 10 of its 30 '
-            'periods'
+            'periods. Under a 500m limit, from 2026-12-19 05:32Z to 2026-12-20 05:41Z, two of its pods on the worker ran '
+            'in 1,827 periods and were throttled in 140, 7.66 %, and in 7.48 % without the first ten minutes of each. '
+            'They spent 13.79 CPU-seconds in all, so no five minutes there averaged more than 0.046 cores'
         ),
     ),
 )
