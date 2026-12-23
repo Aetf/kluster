@@ -183,8 +183,10 @@ config:
   # to it by hand.
 
   # Wave A1. exim's pods are held to amd64 (`on_architecture`), so its image
-  # may publish amd64 alone.
+  # and the exporter's of its queue, which runs beside it, may publish amd64
+  # alone.
   versions:image-exim: docker.io/devture/exim-relay:4.94.2-r0-2@sha256:4bafb3a859befd9e4c6c0dfd810588129112e8c97f350030857edd91be3ce38d
+  versions:image-exim-exporter: docker.io/gvengel/exim_exporter:v1.6.2@sha256:24bc1d36806f9514f837ca95e1f39b4e91ea163f35c6052df93cb3b43b222715
   versions:image-authelia: ghcr.io/authelia/authelia:4.39.4@sha256:64b356c30fd817817a4baafb4dbc0f9f8702e46b49e1edb92ff42e19e487b517
   # authelia's sessions, in a Redis of its own.
   versions:image-authelia-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47

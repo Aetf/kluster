@@ -200,6 +200,7 @@ async def main() -> None:
         Exim(
             EXIM,
             image=versions.image['exim'],
+            exporter=versions.image['exim-exporter'],
             smtp=sealed_ciphertext(exim.SMTP, sealed),
             dkim=sealed_ciphertext(conventions.sealed.DKIM_EXIM, sealed),
             opts=opts,

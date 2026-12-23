@@ -209,6 +209,7 @@ VERSIONS_CONFIG = {
     'versions:image-node-check': f'registry.example.invalid/nginx-unprivileged:9.37.0@sha256:{"c" * 32}{"3" * 32}',
     'versions:image-issue-receiver': f'registry.example.invalid/alertmanager-to-github:v9.38.0@sha256:{"e" * 32}{"4" * 32}',
     'versions:image-exim': f'registry.example.invalid/exim-relay:9.22.0@sha256:{"b" * 64}',
+    'versions:image-exim-exporter': f'registry.example.invalid/exim_exporter:v9.52.0@sha256:{"a" * 32}{"9" * 32}',
     'versions:image-authelia': f'registry.example.invalid/authelia:v9.23.0@sha256:{"c" * 64}',
     'versions:image-authelia-redis': f'registry.example.invalid/redis:9.24.0@sha256:{"d" * 64}',
     'versions:image-auth-canary': f'registry.example.invalid/curl:9.25.0@sha256:{"e" * 64}',

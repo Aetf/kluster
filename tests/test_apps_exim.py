@@ -40,14 +40,14 @@ from typing import Any, cast
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_exim import DKIM, DKIM_DATA, IMAGE, SMTP_CIPHERTEXT, SMTP_DATA
+from apps_exim import DKIM, DKIM_DATA, EXPORTER, IMAGE, SMTP_CIPHERTEXT, SMTP_DATA
 from committed_stack_files import StackFiles
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
-from kluster.components.apps.exim import CONFIGURATION, HOST, NAMESPACE, SMTP, Exim
+from kluster.components.apps.exim import CONFIGURATION, HOST, NAME, NAMESPACE, SMTP, Exim
 from kluster.components.dns import base as dns_base
 from kluster.components.dns.record import zone_records
 from kluster.lib.k8s import sealed_ciphertext
@@ -91,7 +91,7 @@ async def relay() -> Recorder:
     """The relay, declared with the test's pin and ciphertexts."""
     monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
-        _ = Exim('exim', image=IMAGE, smtp=SMTP_CIPHERTEXT, dkim=DKIM)
+        _ = Exim('exim', image=IMAGE, exporter=EXPORTER, smtp=SMTP_CIPHERTEXT, dkim=DKIM)
     return monitor
 
 
@@ -110,7 +110,8 @@ def pod_of(monitor: Recorder) -> dict[str, Any]:
 
 
 def container_of(monitor: Recorder) -> dict[str, Any]:
-    (container,) = pod_of(monitor)['spec']['containers']
+    """exim's own container of the pod."""
+    (container,) = [it for it in pod_of(monitor)['spec']['containers'] if it['name'] == NAME]
     return container
 
 

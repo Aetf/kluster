@@ -67,7 +67,7 @@ from client_kubeconfig import certificate_user, kubeconfig
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
-from kluster.components.apps import authelia, hath
+from kluster.components.apps import authelia, exim, hath
 from kluster.components.apps.database import drill_job
 from kluster.components.monitoring import EVALUATION_INTERVAL, backup_sizes, homelab_host, issues
 from kluster.components.monitoring.operator_objects import type_token
@@ -4213,6 +4213,43 @@ def _hath(group: Group) -> Iterator[Case]:
     )
 
 
+#: The labels the series of exim's exporter carry, as its scrape writes them.
+EXIM_TARGET = {JOB_LABEL: exim.METRICS.job, 'instance': '10.0.0.1:9636'}
+
+
+def _exim(group: Group) -> Iterator[Case]:
+    """The relay's queue, holding a message through two retries, and emptied once within them.
+
+    A scrape fails in the middle of the first, which writes a staleness
+    marker, and the queue holds the message on.
+    """
+    stuck = group.rule('MailQueueStuck')
+    alert = stuck['alert']
+    zero, held = dt.timedelta(0), _minutes(5)
+    through = 2 * exim.RETRY_INTERVAL
+    failed = held + exim.RETRY_INTERVAL
+    until = held + 2 * through
+
+    def queue(points: Mapping[dt.timedelta, Point]) -> list[Series]:
+        return [series('exim_queue', EXIM_TARGET, {zero: 0, held: 2, **points}, until)]
+
+    yield Case(
+        f'{alert}: the queue never empties, and a scrape fails',
+        queue({failed: STALE, failed + SCRAPE_INTERVAL: 2}),
+        [
+            Check(held + through - MARGIN, alert),
+            Check(held + through + 2 * MARGIN, alert, [Alert(stuck, count=2)]),
+            Check(until, alert, [Alert(stuck, count=2)]),
+        ],
+    )
+    emptied = held + through - 2 * SCRAPE_INTERVAL
+    yield Case(
+        f'{alert}: the queue empties once within two retry intervals',
+        queue({emptied: 0, emptied + SCRAPE_INTERVAL: 2}),
+        [Check(held + through + 2 * MARGIN, alert), Check(emptied + through - MARGIN, alert)],
+    )
+
+
 #: The scheduled-job family's group, by the name the program declares it under.
 SCHEDULED_JOBS_GROUP = 'scheduled-jobs'
 
@@ -4263,6 +4300,7 @@ FAMILIES: Mapping[str, Family] = {
     'apiserver': Family(api_server),
     authelia.METRICS.job: scraped_family(_portal),
     hath.METRICS.job: scraped_family(_hath),
+    exim.METRICS.job: scraped_family(_exim),
 }
 
 

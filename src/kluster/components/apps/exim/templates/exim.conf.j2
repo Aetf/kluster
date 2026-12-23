@@ -102,9 +102,9 @@ remote_smtp:
 
 begin retry
 
-# Every 15 minutes for 2 hours, then at intervals growing by half from an hour
+# Every {{ retry }} for 2 hours, then at intervals growing by half from an hour
 # up to 16 hours, then every 6 hours until 4 days have passed.
-*                      *           F,2h,15m; G,16h,1h,1.5; F,4d,6h
+*                      *           F,2h,{{ retry }}; G,16h,1h,1.5; F,4d,6h
 
 
 begin rewrite

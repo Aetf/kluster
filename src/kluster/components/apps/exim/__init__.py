@@ -27,15 +27,38 @@ legacy relay's, which the DKIM key's row names too.
 
 The configuration is `templates/exim.conf.j2`, rendered with the pod ranges,
 the primary zone, the smarthost and the DKIM selector and key path. Its pod is
-held to amd64 nodes (`CONSTRAINTS`), since the pinned image is built for amd64
+held to amd64 nodes (`CONSTRAINTS`), since the pinned images are built for amd64
 alone (rfc-008 §5.2), and holds no data: a queued message lives in the spool, an `emptyDir`, until
 it is delivered. The image's user is a name, `exim`, so the pod states its
 number (rfc-008 §10.2); exim starts its daemon for an administrative user
 alone, and that one is.
+
+**The queue's length says whether mail is leaving**, and `exim_exporter`
+beside exim serves it, as `exim_queue`: the message header files under the
+spool's `input` directory, counted at each scrape. A message that is
+delivered leaves the queue as it arrives, and one the smarthost defers, one
+that cannot be signed and one that is frozen stay in it. `METRICS` scrapes
+that series alone, and its alert, `MailQueueStuck`, fires once the queue has
+held a message for two retry intervals on end, which operations.md §10.5
+answers.
+
+**The exporter is given the spool, read-only, and nothing else of exim's.**
+It runs as exim's user, which is who may read the queue, and exim's
+environment holds the relay's app password. So the pod's containers share no
+process namespace, in which one user's process reads the environment of
+another of the same user, and none of the exporter's process readings, its
+`exim_up` among them, says anything here. It counts a directory it cannot
+read as an empty queue, so its path is written from the spool's own mount
+path (`_INPUT`), and a queue held by hand is what shows the reading live
+(operations.md §10.5). It shares exim's pod because the spool is that pod's
+`emptyDir`. A pod is ready only while each of its containers is, so an
+exporter that stops takes the relay's one endpoint away until the kubelet
+has started it again.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 
 import pulumi
@@ -43,12 +66,16 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
+from kluster.components.apps.metrics import Metrics, scraped
+from kluster.components.monitoring.rules import AlertRule
+from kluster.conventions.alert import Citation, Tier
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Constraints,
     Cpu,
+    Estimate,
     Measured,
     Memory,
     NodeClass,
@@ -62,6 +89,7 @@ from kluster.lib.k8s import (
     restricted_pod,
     sealed_value,
 )
+from kluster.lib.monitoring.jobs import bridged
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -73,9 +101,11 @@ __all__ = (
     'EXIM_USER',
     'HOST',
     'LABELS',
+    'METRICS',
     'NAME',
     'NAMESPACE',
     'PORT',
+    'RETRY_INTERVAL',
     'SERVICE',
     'SMTP',
     'Exim',
@@ -133,6 +163,49 @@ _DKIM_DIRECTORY = '/etc/exim/dkim'
 #: The queue, which exim writes; the root filesystem is read-only.
 _SPOOL = '/var/spool/exim'
 
+#: The directory of the spool exim keeps each queued message's files in.
+_INPUT = f'{_SPOOL}/input'
+
+#: How often exim tries a deferred message again through its first two hours,
+#: which the configuration's retry rule states. An attempt is made by a queue
+#: run, which the image's command starts every 15 minutes.
+RETRY_INTERVAL = dt.timedelta(minutes=15)
+
+#: The exporter's port, its own default, apart from the one exim listens on.
+_METRICS_PORT = 9636
+
+#: Where the exporter looks for exim's log files: a directory of its own that
+#: stays empty, since exim logs to the container's output.
+_EXPORTER_LOGS = '/var/log/exim'
+
+#: How long the queue holds a message before the alert fires: long enough for
+#: a delivery that failed and a retry of it.
+_STUCK = 2 * RETRY_INTERVAL
+
+#: The queue's length, the scrape of it and the alert that reads it. The
+#: length is read across a gap `ScrapeTargetDown` leaves unreported
+#: (`bridged`), so a scrape that failed does not start the hold over. The two
+#: intervals are a hold and not a window the length is read over, since a
+#: window over a pod's first scrape holds one sample, which one message on its
+#: way through would fill.
+METRICS = Metrics(
+    job=NAME,
+    pods=LABELS,
+    port=_METRICS_PORT,
+    alerts=(
+        AlertRule(
+            alert='MailQueueStuck',
+            expr=f'max({bridged(f'exim_queue{{job="{NAME}"}}')}) > 0',
+            tier=Tier.ROUTINE,
+            subject='the mail relay',
+            state='its queue has held a message through two retry intervals',
+            reading='messages in the queue: {{ $value | humanize }}',
+            playbook=Citation('docs/operations.md', '10.5'),
+            pending=_STUCK,
+        ),
+    ),
+)
+
 #: The file the configuration lands under in its ConfigMap.
 _CONFIG_FILE = 'exim.conf'
 
@@ -156,6 +229,7 @@ def relay_configuration() -> str:
         dkim_key=f'{_DKIM_DIRECTORY}/{_DKIM_FILE}',
         account=_SMTP_VARIABLES['smtp_user'],
         password=_SMTP_VARIABLES['smtp_pass'],
+        retry=conventions.duration(RETRY_INTERVAL),
     )
 
 
@@ -213,15 +287,44 @@ def _container(image: ImagePin, smtp_secret: pulumi.Input[str]) -> k8s.core.v1.C
     )
 
 
-#: What the relay's pod states: amd64 nodes alone, since its pinned image is
-#: built for amd64 and the scheduler does not read an image's platforms.
-CONSTRAINTS: Constraints = on_architecture('amd64', 'runs an image built for amd64 alone (rfc-008 §5.2)')
+def _exporter(image: ImagePin) -> k8s.core.v1.ContainerArgs:
+    return k8s.core.v1.ContainerArgs(
+        name='exporter',
+        image=str(image),
+        args=[
+            f'--exim.input-path={_INPUT}',
+            f'--exim.log-path={_EXPORTER_LOGS}',
+            f'--web.listen-address=:{METRICS.port}',
+            f'--web.telemetry-path={METRICS.path}',
+        ],
+        ports=[METRICS.container_port()],
+        resources=Resources(
+            Memory(request=24, limit=64),
+            Cpu(request=1, limit=100),
+            Estimate(
+                'the exporter has run on neither cluster. The pinned image, run over a spool the pinned exim wrote, '
+                'peaked at about 24 MB, half of it the page cache of its binary, and a scrape took about a '
+                'millisecond of CPU'
+            ),
+        ).requirements(),
+        security_context=restricted_container(),
+        volume_mounts=[
+            k8s.core.v1.VolumeMountArgs(name='spool', mount_path=_SPOOL, read_only=True),
+            k8s.core.v1.VolumeMountArgs(name='exporter-logs', mount_path=_EXPORTER_LOGS),
+        ],
+    )
+
+
+#: What the relay's pod states: amd64 nodes alone, since its pinned images,
+#: exim's and the exporter's, are built for amd64 alone and the scheduler does
+#: not read an image's platforms.
+CONSTRAINTS: Constraints = on_architecture('amd64', 'runs images built for amd64 alone (rfc-008 §5.2)')
 
 
 class Exim(Component, pulumi_type='kluster:apps:Exim'):
-    """The relay's namespace, its two Secrets, its configuration, its Deployment and Service, and who may send.
+    """The relay's namespace, its two Secrets, its configuration, its Deployment and Service, who may send, and its queue's scrape.
 
-    `image` is the pin it runs; `smtp` and `dkim` are the ciphertexts
+    `image` is the pin it runs; `exporter` the pin its queue's exporter runs; `smtp` and `dkim` are the ciphertexts
     `kluster.lib.k8s.sealed_ciphertext` reads for the ported credential,
     `SMTP`, and for the DKIM key, `conventions.sealed.DKIM_EXIM`. Who may
     send is the pods carrying `conventions.MAIL_SENDER_LABEL`, which each
@@ -242,6 +345,7 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
         name: str,
         *,
         image: ImagePin,
+        exporter: ImagePin,
         smtp: Ciphertext,
         dkim: Ciphertext,
         opts: pulumi.ResourceOptions | None = None,
@@ -279,9 +383,12 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
                         # It speaks SMTP alone, and never Kubernetes.
                         automount_service_account_token=False,
                         **self.constraints.pod_fields(),
+                        # The exporter would read the app password in exim's
+                        # environment through a shared one.
+                        share_process_namespace=False,
                         # The DKIM key's file is the group's to read alone.
                         security_context=restricted_pod(EXIM_USER, group=EXIM_GROUP, fs_group=EXIM_GROUP),
-                        containers=[_container(image, self.smtp.metadata.name)],
+                        containers=[_container(image, self.smtp.metadata.name), _exporter(exporter)],
                         volumes=[
                             k8s.core.v1.VolumeArgs(
                                 name='config',
@@ -294,6 +401,9 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
                                 ),
                             ),
                             k8s.core.v1.VolumeArgs(name='spool', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()),
+                            k8s.core.v1.VolumeArgs(
+                                name='exporter-logs', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()
+                            ),
                         ],
                     ),
                 ),
@@ -310,6 +420,7 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
             opts=self.child_opts(),
         )
         self.senders = _senders(name, namespace=namespace, opts=self.child_opts())
+        scraped(f'{name}-metrics', METRICS, namespace=namespace, opts=self.child_opts())
 
         self.register_outputs({})
 

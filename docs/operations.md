@@ -5459,6 +5459,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
 | §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
 | §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
+| §10.5 here | `MailQueueStuck` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | §12.1 here, an entry each | `BackupEmpty`; `BackupFilesUnread` |
 | §12.2 here | `ClaimPending` |
@@ -5503,6 +5504,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The authentication canary (a run the gate did not refuse, or a canary gone stale) | §10.2 here |
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
+| The mail relay's own alert (a queue that holds a message through two retries) | §10.5 here |
 | The GPU canary (a run that was not handed the GPU, or could not do its work on it, or a canary gone stale), and whether an application's work ran on the GPU | §11 here |
 | The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
@@ -7801,6 +7803,64 @@ names both Deployments (§13.3), and the pods' events end in
 -   what step 1's listing holds on a volume Talos has just formatted, and
     that a filesystem which does not mount reads `ready` with
     `0 mounted`.
+
+### 10.5 The mail relay's queue
+
+**Trigger**: the alert exim's component declares over the length of the
+relay's queue (`kluster.components.apps.exim.METRICS`), in the namespace
+`mail-system`, beside `ScrapeTargetDown` on the job `exim` (§6.4). The
+exporter beside exim counts the messages in the relay's spool at each
+scrape. A relay whose pod restarts, or is short of its replica, is the
+workloads' (§13).
+
+**A restart of the relay's pod drops its queue**, which is in the pod's own
+`emptyDir`, and the senders are not told. So a stuck queue is repaired
+and drained, never cleared by a restart, and whatever makes a new pod,
+the repair of a Secret among it, is done with the queue read first: what
+it lists is what its senders have to send again.
+
+-   **`MailQueueStuck`**, `routine`: the queue has held a message for half
+    an hour on end, which is two of the intervals exim retries at. Mail is
+    not leaving the relay, or one message of it is not.
+    1.  List the queue, each message with its age, its size, its id and its
+        sender, and `*** frozen ***` where exim has stopped trying it:
+        `mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -bp`.
+    2.  Read why, by id:
+        `mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -Mvl <id>`
+        prints the message's own log, and
+        `mise x -- kubectl -n mail-system logs deploy/exim -c exim --since=1h`
+        the relay's.
+        -   **An authentication Gmail refused** is the relay's Gmail
+            account or its app password, the ported Secret `exim`
+            (`kluster.components.apps.exim.SMTP`).
+        -   **A signature that could not be made** is the DKIM key, the
+            Secret `dkim-exim`: the relay defers what it cannot sign.
+        -   **A connection that timed out, or a name that did not resolve**,
+            is the way out: the worker's uplink, or the cluster's DNS.
+        -   **A frozen message** is most often a bounce to a sender that
+            cannot be reached. Once its log is read, it is removed:
+            `mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -Mrm <id>`.
+    3.  Once the cause is repaired, exim delivers the queue at its next
+        retry, and at once with
+        `mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -qff`,
+        which tries the frozen messages too.
+    4.  Confirm: `max(exim_queue{job="exim"})` reads 0 in Grafana's
+        Explore, and the alert resolves.
+
+**Whether the exporter reads the queue is read by hand**, after a change
+of either image and at the first apply that carries the exporter: it
+counts a directory it cannot read as an empty queue, so its 0 alone is no
+reading. The commands put one message to the operator's own address in the
+queue, without trying to deliver it, and freeze it, so that the queue runs
+leave it there:
+
+    mise x -- kubectl -n mail-system exec -i deploy/exim -c exim -- exim -odq <address> <<<$'Subject: a held message\n\nheld'
+    mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -bp
+    mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -Mf <id>
+
+`max(exim_queue{job="exim"})` reads 1 from the next scrape, and
+`MailQueueStuck` fires after half an hour. `exim -Mrm <id>`, as in step 2,
+ends it: the reading is 0 again, and the alert resolves.
 
 ## 11. The GPU's playbooks
 

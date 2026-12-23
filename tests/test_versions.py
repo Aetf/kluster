@@ -580,6 +580,7 @@ SCHEMES = {
         ('v1.149.0', 'v1.150.0'), ('v1.150.0-scratch', 'v1.150.0-enterprise', 'v1.150.0-rc0')
     ),
     'docker.io/devture/exim-relay': Scheme(('4.97.1-r0-1', '4.98-r0-0'), ('4.96-r1-0-arm64v8',)),
+    'docker.io/gvengel/exim_exporter': Scheme(('v1.5.0', 'v1.6.0')),
     'ghcr.io/authelia/authelia': Scheme(('4.38.19', '4.39.0')),
     'docker.io/curlimages/curl': Scheme(('8.22.0', '8.23.0')),
     'docker.io/rclone/rclone': Scheme(('1.75.2', '1.76.0'), ('1.76', '1.70.3-sb.0', 'beta', 'fix-8379-http2-speed')),
