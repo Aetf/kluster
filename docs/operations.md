@@ -34,7 +34,8 @@ the definitions `k8s-base` applies from files and the images of the
 platform through `up-k8s-base`. **A pin no wired component reads waits
 for its application to land in `apps`** — an application's image, such as
 immich's server (cluster/migration.md §2). The UDM
-firmware row waits on nothing, being the vendor's, the row of
+firmware row waits on nothing, a person at the console being its apply
+path, the row of
 renovate's `toolchain` and `mise release` groups on nothing either, its
 merge being its apply path, and the gateway's dash row on nothing: its
 pin is an edit to `mise.toml`, and the declared base that moves with it
@@ -215,8 +216,8 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 | State-backend pins: the Fedora CoreOS release the image is imported from, with its artifact's digest (`settings.FCOS_RELEASE`, `settings.FCOS_ARTIFACT_SHA256`); the Postgres image, its major line's tag with the digest the box runs (`settings.POSTGRES_IMAGE`, rendered into the Butane file); the pooler's image, a release's tag with the digest the box runs (`settings.PGBOUNCER_IMAGE`); the image the box uploads its dumps with, a release tag of `rclone` with the digest the box pulls (`settings.RCLONE_IMAGE`); the age release (`settings.AGE_VERSION`) | Zincati (periodic window) for the running OS; renovate for the five settings, one custom manager each on `state_backend/settings.py` — the release and its digest captured together, read off the stream's own metadata through a custom data source; each image's tag and digest captured together | Zincati: auto. Nothing on the box moves any of the images. A Fedora CoreOS release bump: `operator-stack state-backend up --issue N`, which imports a new image and replaces nothing. A move of an image's digest or tag, or an age bump: `operator-stack state-backend up --force --issue N`, which dumps the box, replaces it and restores into the new one (state-backend.md §7.2) | Reviewed. The releases are grouped apart from everything else, in the `state-backend appliance` group, because each changes the box, and all but the Fedora CoreOS release replace it; no window holds them. The images' digest moves under an unchanged tag — the tag rebuilt for a new base, or Postgres's for a minor release — are a group of their own, `state-backend image refreshes`, whose pull request opens on the first of the month only: renovate opens a grouped branch on the schedule of the update it sorts first, so a window holds only for a group in which every update carries it. A month that brings a release of an image or of age and a rebuild opens two pull requests, each of them a replacement of the box. An age bump is one pull request moving `settings.AGE_VERSION` and the `age` pin in `mise.toml` together: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into the `state-backend appliance` one, because `tests/test_age.py` holds the two pins equal. The pull request is finished by hand: `AGE_SHA256` beside `settings.AGE_VERSION` is a digest renovate cannot recompute, and the `checks` workflow's `state-backend pins` refuses it stale. state-backend.md §1–2, and §7 for the age pin |
 | Pulumi SDK + providers, Python deps, Actions versions, `jdx/mise-action` excepted (the row of the `toolchain` and `mise release` groups) | renovate | **noop-automerge workflow** — merges a bump that changes nothing but paths on its allow-list (`uv.lock`, the `packages:` block with the `sdks/` it regenerates) once the preview is proven empty (the zero-diff rule, ci.md) | Automerged when on the list and diff-free; a bump that edits any other path — `pyproject.toml`, an action pin in a workflow — or that produces a real diff is human review; major behind dashboard approval. A `pulumi-kubernetes` release that embeds another Helm SDK than the last moves `mise.toml`'s `helm` and its `mise.lock` entry, by hand, in its own pull request: `update_crds` renders the chart set with that Helm, `tests/test_update_crds.py` holds the pin equal to the release the provider's plugin embeds, and renovate offers the pin nothing (the tools row). physical/gateway.md §4.2 rule 8 holds the server LAN's UPnP opt-in in the console until the bridged `filipowm/unifi` provider's network update keeps the fields it does not model; a bump to a release that does is the trigger to declare it and remove that layer |
 | Every tool `mise.toml` pins under `[tools]`, and every tool `mise.ci.toml` pins for the test jobs of `checks.yml` (the podman their cases run containers on), with uv's second pin (`renovate.json5`'s `constraints.uv`) and mise itself (the `jdx/mise-action` pins, with the `version:` input passed to it, in `checks.yml`, `sdk-regenerate.yml` and the `stack-tools` action, and `renovate.json5`'s `constraints.mise`), but a pin a rule after the `toolchain` rule takes into another group, today `talosctl` (the Talos row), `age` (the state-backend row), `kubeseal` (the k8s-base charts row) and the `vmutils` archive, `github:VictoriaMetrics/VictoriaMetrics` (below); `helm`, which renovate offers nothing because the Kubernetes provider's pull request moves it (the Pulumi SDK and providers row); and `http:dash`, which renovate does not read (the gateway's dash row) | renovate — its `toolchain` group: the mise manager's dependencies and the `renovate-config` manager's `uv`, read from the releases the `mise.toml` pin is read from. mise under its three names, `jdx/mise-action`, `jdx/mise` and the `renovate-config` manager's `mise`, is a group of its own, `mise release`. Rules after the `toolchain` rule take pins out of the group, today `talosctl`, `age`, `kubeseal` and the `vmutils` archive, and with them a major release of the local `postgres` client, which goes into the state-backend appliance group because a test holds its major equal to the appliance image's. `kubeseal` goes into the `in-cluster` group, the k8s-base charts row's, because a test holds it equal to the sealed-secrets chart's `appVersion`. The `vmutils` archive, which puts `vmctl` and `vmalert-tool` on the path, goes into the `victoriametrics` group with the VictoriaMetrics stack chart and the images the monitoring component runs at its release, because a test holds it equal to that chart's `appVersion`. A rule after the `toolchain` rule also takes `helm` out, offering it nothing: the pin is the Helm SDK the Kubernetes provider's plugin embeds, and moves by hand in that provider's pull request (the Pulumi SDK and providers row) | the merge: every CI job that runs a `mise` command installs mise at the workflows' pin and the tools from `mise.toml` and `mise.lock`, and the test jobs of `checks.yml` those from `mise.ci.toml` and `mise.ci.lock` beside them; a workstation takes the tools at its next `mise install` | Reviewed — every file either group edits, `mise.toml` and the workflows among them, is off noop-automerge's allow-list, so a person merges it; each group travels alone because a pulumi, uv or mise bump changes how every other check runs; major behind dashboard approval. A bump of a `mise.toml` pin is finished by the `mise lock` that moves its entry in `mise.lock`, and of a `mise.ci.toml` pin by the one under `MISE_ENV=ci` that moves its entry in `mise.ci.lock` (the paragraph on recorded bytes above): renovate runs it on the branch with the mise `constraints.mise` names, which a test holds equal to the workflows' pin. Renovate reads that constraint from `main`, so it is the mise a branch's install runs on every branch but the one moving mise, and that is why `mise release` travels apart from the `toolchain` group: it moves no `mise.toml` pin, so it writes no lock, and its pins of mise need none, since they have no entry there and name a version alone (threat-model.md §2.5). Every `mise.lock` change renovate writes is therefore written by the mise that installs it. The `mise release` pull request is where a new mise first reads entries earlier ones wrote, `main`'s lock under its `checks`, and a refusal there is answered by `mise lock` with the new mise onto that branch. A run that fails marks `renovate/artifacts` red and leaves the entry unmoved. Without the host's allow-list, a run whose `mise version` probe fails is skipped: the pull request arrives without the entry and without that mark, and `checks` refuses it at the install. Either way a person runs `mise lock <tool>` onto the branch. The `gawk` pin stays on the appliance's line, within which renovate offers nothing: the appliance's Fedora CoreOS major moves it, by the re-check its comment in `mise.toml` describes, which renovate's pull request for that major asks for in its body. The `kubectl` and `cmctl` pins stay on lines the same way, each under an `allowedVersions` bound in `renovate.json5`: `kubectl` on the cluster's Kubernetes minor, which the pull request that moves `versions:kubernetes` onto another minor moves (the Kubernetes version row), and `cmctl` on the line built against the cert-manager chart's minor, which a person moves beside a chart bump onto another minor |
-| The gateway's dash (`mise.toml`'s `http:dash`, the shell the suite runs the device's `#!/bin/sh` templates under) | `gateway-health`'s reading of the device's base, in place of a pull request: no dash release makes the pin stale; a UniFi firmware that changes the gateway's base, its `dash` package or its `/bin/sh` does, and the vendor applies firmware on its own schedule (the UDM firmware row). The reading compares the device's Debian release, the version of its `dash` package, Debian revision included, and what its `/bin/sh` resolves to with the base `Gateway` declares, and the daily run of `check-gateway` mails a mismatch (physical/gateway.md §1.6), naming the playbook "The device's base moved" in physical/gateway.md §3, which is the trigger to move the pin. The pin's version is the package's version, which `tests/test_dash_pin.py` holds equal to the declared base's | a person, from that playbook: for another `dash` package, a revision within the release or another release's, the pin moved to that package, its version, snapshot URL and sha256 with it, then `mise lock`; for a `/bin/sh` other than dash, the suite's shell for the device's `#!/bin/sh` templates replaced (`tests/device_shell.py`), with the pin that installs it; then `Gateway`'s declared base moved to what the device reads, which a `physical` push delivers and which clears the finding | Reviewed, with no preview to read: no stack reads the pin, so what the reviewer reads is the suite's run of the device templates' cases under the new pin. The pin follows the device's `dash` package rather than dash's newest release (`mise.toml` says why beside it) |
-| UDM firmware | **vendor-controlled** (auto-update schedule; outage history on record) | — | Not ours to pin; the device's services self-heal via on_boot.d, overlay recovery runbook gateway.md §3. A firmware that changes the device's base or its `/bin/sh` is the gateway's dash row's trigger. A Network application release that gives the controller's objects new ids is §2.8's trigger |
+| The gateway's dash (`mise.toml`'s `http:dash`, the shell the suite runs the device's `#!/bin/sh` templates under) | `gateway-health`'s reading of the device's base, in place of a pull request: no dash release makes the pin stale; a UniFi firmware that changes the gateway's base, its `dash` package or its `/bin/sh` does, and a person installs one by hand (the UDM firmware row). The reading compares the device's Debian release, the version of its `dash` package, Debian revision included, and what its `/bin/sh` resolves to with the base `Gateway` declares, and the daily run of `check-gateway` mails a mismatch (physical/gateway.md §1.6), naming the playbook "The device's base moved" in physical/gateway.md §3, which is the trigger to move the pin. The pin's version is the package's version, which `tests/test_dash_pin.py` holds equal to the declared base's | a person, from that playbook: for another `dash` package, a revision within the release or another release's, the pin moved to that package, its version, snapshot URL and sha256 with it, then `mise lock`; for a `/bin/sh` other than dash, the suite's shell for the device's `#!/bin/sh` templates replaced (`tests/device_shell.py`), with the pin that installs it; then `Gateway`'s declared base moved to what the device reads, which a `physical` push delivers and which clears the finding | Reviewed, with no preview to read: no stack reads the pin, so what the reviewer reads is the suite's run of the device templates' cases under the new pin. The pin follows the device's `dash` package rather than dash's newest release (`mise.toml` says why beside it) |
+| UDM firmware | nobody: the console offers a release on its Updates page, and nothing here reports the offer | a person, from the console, by §2.10's runbook; the console's auto-update of UniFi OS is kept off, and its Updates page shows the switch | Not ours to pin, and never unattended: an update takes the home network down while the device boots, so a person picks the window. The device's services self-heal via on_boot.d, overlay recovery runbook gateway.md §3. A release of the Network application goes by the same runbook. A firmware that changes the device's base or its `/bin/sh` is the gateway's dash row's trigger. A Network application release that gives the controller's objects new ids is §2.8's trigger |
 
 ## 2. Upgrade runbooks (census)
 
@@ -814,6 +815,532 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     **Done on 2026-12-18** (`kluster-ops#1280`): 187 substitutions over
     29 resources; the refreshed preview planned the two reservations'
     `networkId` and nothing else.
+
+-   **§2.10 The gateway's firmware or its Network application, by
+    hand.** Trigger: the console offers the gateway a release of UniFi
+    OS or of the Network application, on Settings → Control Plane →
+    Updates, and the operator takes it. UniFi OS installs no release on
+    its own (§1), so an offer of one waits until this runbook runs, and
+    nothing here reports the offer: opening that page is how it is seen.
+
+    Gist: one product a run, in a window with a person at the device.
+    The device is read before, one product moves through the console,
+    and the device is read again. Both readings are files, and a
+    command compares them. A firmware update reboots the gateway: the
+    home network is down for the boot, and the LAN's two resolvers,
+    which are machines on the device, come back only after the
+    firmware's package restore, up to 40 minutes into that boot
+    ([physical/gateway.md](physical/gateway.md) §1.2). A Network
+    application update restarts the controller, whose first start
+    applies its configuration to the gateway. An apply is the event
+    that costs the firmware its policy rules where `systemd-networkd`
+    manages a machine's port (gateway.md §1.2), so every run ends with
+    an apply made on purpose, under a monitor. The window raises alerts
+    of its own, since the home node is cut off from the control planes
+    for the boot; each resolves once the uplink is back, and one still
+    firing when the run closes is read by its own playbook. **A release
+    that moves the first number of UniFi OS's version is read as able to
+    change anything this program places on the device**: step 12's
+    readings of the base are taken whatever `gateway-health` prints.
+
+    **Not tried on this device**: a downgrade of either product; the
+    restore of a backup; the vendor's Recovery Mode; an update by
+    `ubnt-systool fwupdate` over SSH, which the vendor does not support
+    ("may prevent your UniFi Console from functioning",
+    [its page on advanced updating](https://help.ui.com/hc/en-us/articles/204910064))
+    and this runbook does not use; the hold below, on any boot; and a
+    restart of `unifi.service` as step 9's apply. Any other form not yet
+    tried says so in its step.
+
+    **The ways back.** None takes a release back, since no downgrade has
+    been tried: each leaves the gateway on the release just installed.
+    Their commands run in the shell the setup block below prepares,
+    before step 1.
+
+    -   **The gateway answers at no address on any network.** Its
+        policy rules are gone (gateway.md §3, "The firmware's policy
+        rules exposed to removal"), and no session reaches it. Its
+        power is the way back: the firmware builds its rules at boot
+        and keeps them until the Network application's first apply. This,
+        started as the device is powered on, holds the application
+        before that apply, from the first session the device admits:
+
+            until gw 'systemctl mask --runtime unifi.service && systemctl stop unifi.service'; do sleep 2; done; gw 'systemctl is-active unifi.service'
+
+        It prints `inactive`, or `failed` where the application ended on
+        an error as it was stopped; `active` is an application not held.
+        Held, the gateway forwards on the configuration it booted with,
+        and the controller answers nothing. The playbook's readings come
+        next. The hold ends at the next boot, or with this once they are
+        clean:
+
+            gw 'systemctl unmask --runtime unifi.service && systemctl start unifi.service'
+
+        Where they find the cause in a file the firmware ships, which is
+        not this program's to remove, the gateway stays held, and what
+        follows is the operator's to decide.
+    -   **The boot chain did not run, or a machine is down**: the
+        entries of gateway.md §3, "Firmware update wiped the services",
+        "The boot chain's last run failed" and "A declared machine not
+        running".
+    -   **The controller's objects took new ids**: §2.8, and until it
+        has run, no refresh of `physical` that writes.
+    -   **The device comes back with no configuration**: gateway.md §3,
+        "UDM replaced", from the backup step 5 downloads, in place of
+        the autobackup copies that entry names, which are older. Not
+        tried on this device.
+    -   **The device does not come back**: the vendor's
+        [Recovery Mode](https://help.ui.com/hc/en-us/articles/360043360253),
+        which installs a firmware file from the device's own page and
+        may take its configuration with it, and then the entry above.
+        Where that fails too, the device is replaced, by the same entry.
+        Not tried on this device.
+
+    Every command runs from the root of the checkout that holds
+    `.credentials/`, on the forge's `main`
+    ([framework/pulumi.md](framework/pulumi.md) §3.4), on a host of the
+    server LAN. `<address>` is the gateway's address there. The session
+    dials it, and neither a name nor the overlay's address: the LAN's
+    resolvers and the overlay's member are machines, which the boot
+    chain starts last. The ways back also need names while both
+    resolvers are down, so no link of the host names either one, as
+    [physical/gateway-cutover.md](physical/gateway-cutover.md) §3 reads
+    it with `resolvectl dns`. The session takes the host key the program
+    pins, whatever the operator's own `known_hosts` holds. The run's
+    files go under `.claude/gateway-upgrade`, which goes when the run
+    closes. The controller's database is read as in §2.8, in a session
+    that cannot write. `capture` takes the name of the reading it makes,
+    `before`, `boot` or `after`:
+
+        U=.claude/gateway-upgrade && mkdir -p "$U"
+        ADDR=<address>
+        HOST_KEY=$(mise x uv -- uv run python -c 'from kluster.conventions import gateway; print(gateway.HOST_KEY)') && echo "$ADDR $HOST_KEY" | tee "$U/known_hosts"
+        LAN_ID=$(mise x uv -- uv run python -c 'from kluster.conventions import gateway; print(gateway.UNIFI_NETWORK_SERVER_LAN_ID)') && echo "$LAN_ID"
+        pin=(-o UserKnownHostsFile="$U/known_hosts" -o StrictHostKeyChecking=yes)
+        gw() { ssh "${pin[@]}" -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 "root@$ADDR" "$@"; }
+        gwsql() { gw 'runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qXAt "port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on"'; }
+        unifi() { mise x uv -- uv run ci-stack physical config get unifiApiKey | sed 's/^/X-API-KEY: /' | curl --noproxy '*' -fsSk -H @- "$@"; }
+        capture() {
+            mkdir "$U/$1" || return
+            while read -r name command; do
+                gw "$command" < /dev/null > "$U/$1/$name" || echo "$1/$name: exit $?"
+            done <<'EOF'
+        os cat /usr/lib/version
+        network cat /usr/lib/unifi/webapps/ROOT/app-unifi/.version
+        base cat /etc/debian_version; systemctl --version | head -n 1; dpkg-query -W dash; readlink -f /bin/sh
+        rules4 ip -4 rule show
+        rules6 ip -6 rule show
+        routes4 ip -4 route show table all
+        routes6 ip -6 route show table all | sed -E 's/ expires -?[0-9]+sec//'
+        links networkctl list --no-legend | awk '{print $2, $5}' | sort
+        networkd systemd-analyze cat-config systemd/networkd.conf
+        machines machinectl list --no-legend | awk '{print $1, $2, $3}' | sort
+        failed systemctl list-units --plain --no-legend --state=failed
+        health /data/custom/bin/gateway-health --state
+        dhcp ss -Hlun 'sport = :67' | awk '{print $4}' | sort
+        filter4 iptables -S
+        nat4 iptables -t nat -S
+        filter6 ip6tables -S
+        EOF
+            gwsql > "$U/$1/census" <<EOF || echo "$1/census: exit $?"
+        select 'network', count(*) from config.network_conf where name = 'kluster'
+        union all select 'zone', count(*) from config.firewall_zone where name = 'kluster'
+        union all select 'groups', count(*) from config.firewall_group where name like 'kluster-%'
+        union all select 'policies', count(*) from config.firewall_policy where name like 'kluster %'
+        union all select 'server lan', count(*) from config.network_conf where id = '$LAN_ID'
+        union all select 'id map', count(*) from config.id_mapping;
+        EOF
+            tail -n +1 "$U/$1"/*
+        }
+
+    `capture` prints every reading whole as it takes it, each under its
+    file's name, and one `exit` line for each reading whose command
+    exited other than 0. Two readings pass empty, `failed` on a device
+    with no failed unit and `health` on one with no finding, and
+    `health` exits other than 0 with its findings. Any other reading
+    that is empty, and any other `exit` line, is a read that failed,
+    and is taken again, after `rm -r` of its directory, before anything
+    is compared with it. `census` is a count each of the cluster's
+    network, zone, address groups and policies by name, of the server
+    LAN by the id `conventions.gateway` records for it, and of the rows
+    of the controller's map of old ids. The readings `links`, `dhcp` and
+    `failed` are not yet read on this device in these forms.
+
+    1.  **The ways in and the hold's unit**, each read before the window
+        opens:
+
+            gw true; echo "exit $?"
+            ssh "${pin[@]}" -o PubkeyAuthentication=no -o PreferredAuthentications=keyboard-interactive,password "root@$ADDR" true; echo "exit $?"
+            gw 'systemctl status --no-pager --full --lines=0 unifi.service'
+
+        The first two print `exit 0`. The first is the operator's own
+        key, which the boot chain puts back only where it is the one
+        this program declares (gateway.md §1.4). The second asks for
+        `root`'s password, which the console sets, and it is the only
+        shell on a boot that carried neither `/etc` nor `/root` across;
+        whether this device admits a password, and whether the console
+        sets it again on such a boot, are not yet read. The third reads
+        `Loaded: loaded`, from a unit file, and `Active: active`, and
+        lists the Network application's process, one of
+        `/usr/lib/unifi`: the hold names this unit, and against a name
+        the device does not know it prints `inactive` and holds nothing.
+        Any other reading stops the run, and so does a window with no
+        one at the device's power.
+    2.  **Nothing else moves `physical`, and `main` stands still.** The
+        window keeps clear of the weekly drift check, Mondays from 06:17
+        UTC, which dials the gateway. Then two workflows are held: the
+        one that merges with no person, and the deploy chain, whose
+        `up-dns` writes the resolvers on the gateway with no approval:
+
+            for w in noop-automerge deploy; do
+                mise x -- gh workflow disable "$w.yml" --repo Aetf/kluster
+                mise x -- gh api "repos/Aetf/kluster/actions/workflows/$w.yml" --jq .state
+                mise x -- gh run list --all --workflow "$w.yml" --repo Aetf/kluster --limit 100 --json status --jq 'map(select(.status != "completed")) | length'
+            done
+            git ls-remote origin refs/heads/main | tee "$U/main"
+
+        Each workflow prints `disabled_manually` and then `0`. A count
+        above 0 is a run older than the hold, which finishes before the
+        block is run again. The last line is `main`'s commit. Nothing
+        merges either until the run closes, a dispatcher's own
+        `dispatch merge` included, which nothing enforces: `ci-stack`
+        refuses this checkout once `main` has moved. **Whatever ends the
+        run, giving it up part way included, step 13's commands release
+        the hold**, from any host that reaches the forge, since a chain
+        left disabled applies no merge and nothing reports it. Last, the
+        state holds no pending operation:
+
+            state=$(mise x uv -- uv run ci-stack physical stack export) && mise x -- jq '.deployment.pending_operations // [] | length' <<<"$state"
+
+        It prints `0`, and a read that prints no count is no reading.
+        Any other count stops the run (ci.md §3.3).
+    3.  **The device before**: `capture before`. `os` and `network` are
+        the releases the console's Updates page names as installed. A
+        finding in `health`, or a unit in `failed`, is cleared by its
+        own playbook before the window, or is named on the run's issue
+        as part of the baseline, so that step 10 does not count it
+        against the release. `rules4` and `rules6` each hold a rule
+        that looks up `main`; a set that holds none stops the run at
+        its playbook.
+    4.  **The program before**: a plain preview and a refreshed one,
+        kept. Neither writes; the refresh is a preview's, as in §2.8.
+
+            mise x uv -- uv run ci-stack physical preview --diff > "$U/preview.before" 2>&1; echo "exit $?"
+            mise x uv -- uv run ci-stack physical preview --refresh --run-program --diff > "$U/refreshed.before" 2>&1; echo "exit $?"
+            tail -n 15 "$U/preview.before" "$U/refreshed.before"
+
+        Each prints `exit 0`. What they plan is the baseline: nothing,
+        or the steps of a merge the chain has not applied. A planned
+        create, delete or replace of a UniFi resource stops the run. It
+        is §2.8's signal or drift (ci.md §3.2), and it is answered
+        before a release is laid over it.
+    5.  **A backup, off the device.** In the console, Settings →
+        Control Plane → Backups downloads a system backup, which is
+        kept outside every checkout, since it holds the site's secrets.
+        Then, on the homelab host:
+
+            systemctl --user start gateway-backup.service; echo "exit $?"
+            ssh gw 'ls -t /data/unifi/data/backup/autobackup/' | head -n 3; ls -t ~/.config/gw-backups/unifi/ | head -n 3
+
+        It prints `exit 0`, and the two listings name the same newest
+        backup (gateway.md §1.6). A download or a copy that is missing
+        stops the run: "UDM replaced" starts from the download, and has
+        only the copy where that is lost.
+    6.  **The monitor**, a transient unit on the device that writes
+        every change of a policy rule to its journal until it is
+        stopped or the device boots. A Network application run arms it
+        here, and a firmware run in step 8, after its boot.
+
+            armed=$(gw 'date "+%F %T"') && echo "$armed"
+            gw 'systemd-run --quiet --unit=kluster-upgrade-rules ip monitor rule && systemctl is-active kluster-upgrade-rules.service'
+
+        It prints the device's time and `active`. Anything else stops
+        the run, and in this step nothing has changed yet.
+    7.  **The update.** The way back from a gateway that answers at no
+        address is its power, and then the hold, both above; that is
+        the failure this step can end in, for either product. The
+        console's Settings → Control Plane → Updates installs the
+        offered release of the one product. The version it names is
+        the one this run was opened for; another one stops the run
+        here, with nothing changed, until that release's notes are
+        read.
+
+        -   **UniFi OS.** The running boot's id is read before the
+            console is told to install:
+
+                boot=$(gw 'cat /proc/sys/kernel/random/boot_id') && echo "$boot"
+
+            The device installs and reboots, and this prints nothing
+            until its shell answers on another boot, and then the
+            release:
+
+                until now=$(gw 'cat /proc/sys/kernel/random/boot_id' 2> /dev/null) && [ "$now" != "$boot" ]; do sleep 10; done; gw 'cat /usr/lib/version'
+
+            The release is the offered one. The old release on a new
+            boot is an update that did not take: the Updates page
+            says why, and the run stops with the device as it was. The
+            same page is read where the device has not gone down after
+            30 minutes. Where the wait goes on after the device answers
+            a ping again, its shell refuses the session, and `gw true`
+            says why:
+
+            -   `Permission denied`: the boot did not carry `/root`, and
+                step 1's password login, without its `true`, is the way
+                in, at whose prompt the readings below run until the
+                chain puts the key back.
+            -   `REMOTE HOST IDENTIFICATION HAS CHANGED`: the boot did
+                not carry `/etc`; it is expected of no other. The new
+                key takes the pin's place for this run:
+
+                    ssh-keyscan -t ed25519 "$ADDR" | tee "$U/known_hosts"
+
+                It prints one `ssh-ed25519` line. Nothing but the server
+                LAN vouches for that key, so it is read on a host of
+                that LAN and nowhere else. The program and the state
+                still hold the old pin, so no `physical` run reaches the
+                device before step 12, which says how the new one gets
+                there.
+
+            Then, at once, the readings that the first apply of the
+            controller has to find clean:
+
+                gw 'systemctl is-active unifi.service udm-boot.service; ls /etc/systemd/system/udm-boot.service; ip -4 rule show; ip -6 rule show; networkctl list --no-legend; cfg=$(systemd-analyze cat-config systemd/networkd.conf) && printf "%s\n" "$cfg" | grep -i "^ManageForeign"'
+
+            Each family holds a rule that looks up `main`, every link
+            reads `unmanaged`, and the three options
+            `ManageForeignRoutingPolicyRules`, `ManageForeignRoutes`
+            and `ManageForeignNextHops` read `no`. A boot that did
+            not carry `/etc` prints none of the three and lists no
+            machine's port, a `vb-` link, and that is safe as it
+            stands: `05-networkd.sh` puts both files back before the
+            first port exists (gateway.md §1.2). A link that reads
+            anything but `unmanaged`, or a machine's port listed
+            while an option does not read `no`, with `unifi.service`
+            not yet `active`, is held as above, and the playbook "The
+            firmware's policy rules exposed to removal" is run under
+            the hold. The firmware's package restore runs ahead of the
+            applications on this boot and may configure the
+            application's package under the mask;
+            `journalctl -b -u ubnt-dpkg-restore.service` after the
+            release of the hold says what it made of that.
+            `udm-boot.service` with no file in `/etc/systemd/system`
+            is a boot that did not carry `/etc`, and the chain is put
+            back by hand on the device, in whichever of step 1's
+            sessions opens it. This is not tried on this device either:
+
+                cp /data/custom/units/udm-boot.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable udm-boot.service && systemctl start --no-block udm-boot.service
+
+        -   **The Network application.** The console installs the
+            release and restarts the controller. This prints nothing
+            until the controller runs on another release than step
+            3's, and then that release:
+
+                until now=$(gw 'cat /usr/lib/unifi/webapps/ROOT/app-unifi/.version && systemctl is-active --quiet unifi.service' 2> /dev/null) && [ "$now" != "$(cat "$U/before/network")" ]; do sleep 10; done; echo "$now"
+
+            The release is the offered one. After 30 minutes the Updates
+            page is read: the old release, with `unifi.service` active,
+            is an update that did not take, and the run stops with the
+            device as it was; one still installing is waited for. The
+            gateway forwards throughout, so a LAN that stops answering
+            while this waits is the failure above, and the wait is
+            abandoned for the device's power.
+    8.  **The chain is back**, on a firmware run.
+        `gw 'systemctl is-active udm-boot.service'` prints
+        `activating` for as long as the chain waits on the firmware's
+        package restore, up to 40 minutes, and then `active`. `failed`
+        is "The boot chain's last run failed". The chain's own lines
+        say what it did with the package set:
+
+            log=$(gw 'journalctl -b -u udm-boot.service --no-pager -o cat') && grep 'packages:' <<<"$log"
+
+        On a boot that wiped the set they read `packages: none of … is
+        installed on a firmware release the saved base is not from …
+        recording it as the base` and then `packages: downloading what
+        the firmware base … lacks`
+        ([physical/gateway-cutover.md](physical/gateway-cutover.md)
+        §5). No `packages:` line at all is a chain that did not reach
+        `10-packages.sh`, read in the unit's whole journal. Then
+        `capture boot`, and step 6's commands arm the monitor.
+    9.  **An apply, on purpose, under the monitor.** The way back is
+        step 7's. The controller first has to answer on this release,
+        with the stack's own key, and this waits for it:
+
+            until mac=$(unifi "https://$ADDR/proxy/network/api/s/default/stat/device" | mise x -- jq -er '.data[] | select(.type == "udm") | .mac'); do echo 'not yet'; sleep 30; done; echo "$mac"
+
+        It prints the gateway's MAC address. Each try that failed prints
+        `not yet`, under an error where the controller did not answer. A
+        `not yet` with no error above it is an answer with no gateway in
+        it, and stops the run, as does
+        `gw 'systemctl is-active unifi.service'` reading `failed`. A
+        release that migrates the controller's store takes longer, by no
+        bound recorded here, and nothing restarts `unifi.service` while
+        this waits, since that would stop the migration. Then the
+        gateway is asked to provision, as itself:
+
+            gw 'systemctl is-active kluster-upgrade-rules.service'
+            t=$(gw 'date -u "+%F %T UTC"') && echo "$t"
+            unifi -H 'Content-Type: application/json' -d "{\"cmd\": \"force-provision\", \"mac\": \"$mac\"}" "https://$ADDR/proxy/network/api/s/default/cmd/devmgr" | mise x -- jq -c .meta
+
+        The unit reads `active`, and the answer is `{"rc":"ok"}`. Two
+        minutes later, the witness that the apply ran, and then what the
+        monitor wrote, counted and whole, with the monitor's own state:
+
+            log=$(gw "journalctl -u nspawn-bridge-watchdog.service --since '$t' --no-pager -o cat") && grep -c 'FIX: Re-attaching' <<<"$log"
+            moved=$(gw "journalctl _SYSTEMD_UNIT=kluster-upgrade-rules.service --since '$armed' --no-pager -o cat") && grep -c . <<<"$moved"; echo "$moved"
+            gw 'systemctl is-active kluster-upgrade-rules.service'
+
+        The first count is 1 or more: an apply takes the machines' ports
+        off their bridge and the watchdog puts them back (gateway.md §3,
+        "A machine's port off its bridge"). The second is `0`, and the
+        monitor still reads `active`, since one that died writes nothing
+        either. A read that prints no count is no reading. Each line is
+        a policy rule that changed: a `Deleted` one stops the run at the
+        playbook "The firmware's policy rules exposed to removal", and
+        any other is read against `rules4` and `rules6` in step 10. The
+        provisioning command is not tried on this device with the
+        stack's key. Where its answer is any other, or the first count
+        stays 0, the apply is the controller's restart instead: `t` is
+        read again, then `gw 'systemctl restart unifi.service'`, and the
+        same readings are taken two minutes after the wait above has
+        ended a second time. On a Network application run the monitor's
+        journal covers the update's own restart too.
+    10. **The device after.** The monitor is stopped, the device is
+        read again, and the two readings are compared:
+
+            gw 'systemctl stop kluster-upgrade-rules.service'
+            capture after
+            diff -r "$U/before" "$U/after"; echo "exit $?"
+
+        `exit 2` is a comparison that did not run. Each file that
+        differs is read as follows, and a difference no line here
+        allows stops the run at the playbook it names.
+
+        -   `os`, `network`: the product that moved reads the offered
+            release, and the other reads as before. A firmware that
+            carried a Network release with it moved both, and the run
+            is then both products'.
+        -   `rules4`, `rules6`: no difference on a Network application
+            run. A firmware may build another set than the one before
+            it, so a firmware run compares the set of its own boot:
+
+                diff "$U/boot/rules4" "$U/after/rules4"; echo "exit $?"
+                diff "$U/boot/rules6" "$U/after/rules6"; echo "exit $?"
+
+            Each prints `exit 0` alone, and each set holds a rule that
+            looks up `main`.
+        -   `links`, `networkd`: every link reads `unmanaged`, and the
+            three `ManageForeign` options read `no`. Anything else is
+            "The firmware's policy rules exposed to removal", and
+            `networkd` is not restarted to repair it while a link is
+            managed. A link that came or went with the release, or
+            another line of the configuration, is named on the run's
+            issue.
+        -   `machines`, `failed`, `health`: nothing beyond step 3's
+            baseline. Each finding of `health` names its playbook; on
+            a firmware that moved the device's base it is "The
+            device's base moved", which is step 12's. After a firmware
+            run, a loss of the WAN port's carrier at the boot and a
+            kernel's log that starts there are the update's own, and
+            leave the reading by themselves ("The WAN port lost
+            carrier").
+        -   `base`: a difference is the same playbook.
+        -   `routes4`, `routes6`: the routes of the cluster's prefixes
+            are there as before; one missing is "The routing daemon
+            not holding the declared peer". Any other line is read
+            against the release's notes and named on the run's issue.
+        -   `dhcp`: no difference. A listener that is gone is a network
+            with no DHCP server.
+        -   `filter4`, `nat4`, `filter6`: a rule in a `MINIUPNPD` chain
+            comes and goes with the lease of the device that asked for
+            it (gateway.md §4.1). Beside those, a release may reorder or
+            rename its chains. A chain gateway.md §4 names that is gone
+            stops the run, and §4's readings are taken again.
+        -   `census`: no difference. A grown `id map`, a `server lan`
+            of 0, or a query the server refused is §2.8.
+    11. **What the home network gets.** Both resolvers answer, the
+        routing session holds its peer, and the proxy serves each
+        certificate it holds, read from the LAN at the address and
+        under the name `gateway-health --certificates` prints:
+
+            gw 'dig @10.0.5.3 cloudflare.com +short; dig @10.0.5.4 cloudflare.com +short'
+            gw "vtysh -c 'show bgp neighbors 192.168.70.10 json'" | mise x -- jq -r '.[].bgpState'
+            names=$(gw '/data/custom/bin/gateway-health --certificates') && while read -r address name; do
+                curl --noproxy '*' -sS --resolve "$name:443:$address" "https://$name/" -o /dev/null -w "$name %{http_code}\n"
+            done <<<"$names"
+            gw "journalctl --since '$t' --no-pager -g DHCPACK | tail -n 3"
+
+        Each `dig` prints an address, the peer reads `Established`, and
+        each name prints a status from 200 to 499. After a boot, that
+        peer is held by the suite the controller started at that boot.
+        The last command prints a lease handed out since step 9's apply.
+        Whether the firmware's DHCP server writes to the journal is not
+        yet read on this device, and where the command prints no lease,
+        a client of the server LAN is made to renew, and its lease is
+        read on that client. A reading that fails is its playbook in
+        gateway.md §3.
+    12. **What the program gets.** `main` is where step 2 read it, and
+        the two previews of step 4, again:
+
+            git ls-remote origin refs/heads/main | diff "$U/main" -; echo "exit $?"
+            mise x uv -- uv run ci-stack physical preview --diff > "$U/preview.after" 2>&1; echo "exit $?"
+            mise x uv -- uv run ci-stack physical preview --refresh --run-program --diff > "$U/refreshed.after" 2>&1; echo "exit $?"
+            tail -n 15 "$U/preview.before" "$U/preview.after" "$U/refreshed.before" "$U/refreshed.after"
+
+        Each prints `exit 0`, the first alone, and each preview plans
+        what its baseline planned. A `main` that moved is another
+        program than the baseline's, which stops the comparison: each
+        step the previews plan is then read by itself, as
+        [framework/ci.md](framework/ci.md) §3.2 reads a drift. A failure
+        at `get_network`, or a create of a UniFi resource the state
+        already holds, is §2.8. A device file planned for a create or an
+        update is a file that the update took, and that the boot chain
+        does not put back: it is named on the run's issue as a gap of
+        gateway.md §1.2, and the next `up-physical` writes it.
+
+        After a changed host key, a pull request first moves
+        `conventions.gateway.HOST_KEY` to the new one, and this step
+        waits for its merge and for the deploy that writes it, with the
+        hold released as in step 13: every device resource in the state
+        carries the pin its refresh dials with. The homelab host's own
+        entry for the gateway fails after a changed key too, and with it
+        `check-gateway` and `gateway-backup.service` (gateway.md §1.6),
+        until it holds the new key; no document here says where it is
+        kept.
+
+        After a run that moved the Network application, the order's
+        tripwire runs
+        ([declarative/physical.md](declarative/physical.md) §6), and the
+        uplink's record still answers (gateway.md §3, "The uplink's own
+        record of a window"):
+
+            echo "set timezone = 'UTC'; select count(*) from stats.stat_buckets_of_5_minutes where schema_name = 'wanBySite' and timestamp >= '$t';" | gwsql
+
+        It is run 15 minutes after step 9's apply, which `t` stamps, so
+        that a bucket the new release wrote has closed, and prints a
+        count above 0. A query the server refuses is a store whose shape
+        moved, and that entry's queries follow it. After a firmware run
+        that moved the first number of the release, or whose `base`
+        differs, "The device's base moved" is run whole, and the
+        readings of gateway.md §1.3 and §4 that are dated to a firmware
+        are taken again and restated with theirs.
+    13. **Close.** The console's Updates page is read once more, since a
+        release may move its settings: the auto-update of UniFi OS is
+        off, as §1 has it, and the Network application's switch goes
+        into the run's record as it reads. Then the hold of step 2 is
+        released:
+
+            for w in noop-automerge deploy; do
+                mise x -- gh workflow enable "$w.yml" --repo Aetf/kluster
+                mise x -- gh api "repos/Aetf/kluster/actions/workflows/$w.yml" --jq .state
+            done
+            rm -rf "$U"
+
+        Each workflow prints `active`. Where a merge landed meanwhile,
+        `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`
+        applies it. The run's record goes under this entry. The next
+        daily mail of `check-gateway` and the next drift run on
+        `physical` are the run's last two readings, and each is clean
+        but for what step 10 names as a firmware update's own.
 
 ## 3. Node replacement and resize runbooks (census)
 

@@ -3456,17 +3456,18 @@ down, or the gateway, fail the job at the join.
     the tunnel has no network, and its own remedy is its setting's
     switch.
 -   **Firmware update wiped the services** — trigger: post-update, the
-    machines' links are gone from `/var/lib/machines`. The boot chain
-    re-establishes them autonomously (§1.1); verify the overlay comes
-    back (it carries the management path). Where the update did not
-    carry `/etc` across — their settings gone from
-    `/etc/systemd/nspawn` too — the chain did not start either: copy
-    `udm-boot.service` back into place first (§1.2), and it restores
-    the rest. Fallback if host-networking nspawn misbehaves
-    post-update: the unifios-utilities apt pattern (architecture.md
-    §5.3). An update that moved the base the program is written for is
-    a finding of `gateway-health`'s next reading, "The device's base
-    moved" below.
+    machines' links are gone from `/var/lib/machines`. The update is a
+    step of [operations.md](../operations.md) §2.10, whose run goes on
+    once this entry has answered it. The boot chain re-establishes them
+    autonomously (§1.1); verify the overlay comes back (it carries the
+    management path). Where the update did not carry `/etc` across —
+    their settings gone from `/etc/systemd/nspawn` too — the chain did
+    not start either: copy `udm-boot.service` back into place first
+    (§1.2), and it restores the rest. Fallback if host-networking
+    nspawn misbehaves post-update: the unifios-utilities apt pattern
+    (architecture.md §5.3). An update that moved the base the program is
+    written for is a finding of `gateway-health`'s next reading, "The
+    device's base moved" below.
 -   **UDM replaced** — trigger: hardware failure/RMA. Restore from the
     UniFi autobackup (the copies under `~/.config/gw-backups/unifi/` on
     the homelab host, which `gateway-backup-pull` keeps, §1.6), re-run the

@@ -116,10 +116,10 @@ without its state.
     state rather than a fault.
 
     **That the suite comes back after a reboot is read only after
-    one**, which the push cannot show and which nothing here schedules
-    — the device takes one on its own whenever an unattended firmware
-    pass lands. So §5's routing block is run a second time once the
-    soak has taken a reboot: the daemon holding the peer then is the
+    one**, which the push cannot show and which nothing here schedules:
+    the device reboots for a firmware update, which a person installs
+    by [operations.md](../operations.md) §2.10. That runbook's step 11
+    reads the peer after the boot: the daemon holding it then is the
     controller starting the suite at boot.
 
 ## 3. Before the window opens

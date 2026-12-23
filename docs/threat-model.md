@@ -263,16 +263,18 @@ Each of these carries its reason, and these are accepted residuals:
     its publisher signs again under the same version passes
     (Aetf/kluster-ops#504).
 
-**A release no pin holds**, which arrives on its publisher's schedule,
-with no age and no merge. These are accepted residuals
-(Aetf/kluster-ops#504):
+**A release no pin holds**, which arrives with no age and no merge, on
+its publisher's schedule unless its line says otherwise. These are
+accepted residuals (Aetf/kluster-ops#504):
 
 -   the state backend's Fedora CoreOS updates, which Zincati applies to
     the running box: each is signed by Fedora and applied atomically, with
     a rollback, and a box with Zincati off falls behind until it is
     rebuilt;
--   the UDM's firmware, which the gateway takes on its vendor's schedule
-    with its auto-update left on;
+-   the UDM's firmware, which a person installs from the console
+    ([operations.md](operations.md) §2.10), its auto-update kept off: the
+    day is the operator's to choose, and what vouches for the release is
+    the vendor alone;
 -   the Debian packages the gateway installs on the UDM by name
     (`systemd-container`, `libnss-mymachines`, `skopeo`, `umoci`,
     `rsync`), from the apt sources and keys the firmware configures, on
