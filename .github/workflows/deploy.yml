@@ -29,6 +29,9 @@ concurrency:
 permissions:
   contents: read
 
+# No job here reads or writes the Actions cache (threat-model.md §2.5).
+cache-mode: none
+
 # How many resource operations `pulumi up` runs at once in the stacks whose
 # objects start pods on the control planes, `k8s-base` and `apps`: each of
 # their `Up` steps passes it as `--parallel`. It bounds how many workloads start

@@ -20,6 +20,9 @@ concurrency:
 permissions:
   contents: read
 
+# No job here reads or writes the Actions cache (threat-model.md §2.5).
+cache-mode: none
+
 jobs:
   checks:
     runs-on: ubuntu-26.04
@@ -49,6 +52,9 @@ jobs:
           # the one renovate bumps.
           version: 2026.12.10
           experimental: true
+          # Off, so the action does not ask for what the workflow's
+          # `cache-mode: none` refuses (threat-model.md §2.5).
+          cache: false
 
       # The log names the interpreter every step after this one runs -- the
       # build uv installs for `.python-version` -- and the OpenSSL that build

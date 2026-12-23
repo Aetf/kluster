@@ -27,6 +27,9 @@ concurrency:
 permissions:
   contents: read
 
+# No job here reads or writes the Actions cache (threat-model.md §2.5).
+cache-mode: none
+
 jobs:
   drift:
     runs-on: ubuntu-26.04

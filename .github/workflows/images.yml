@@ -51,6 +51,9 @@ permissions:
   contents: read
   packages: write
 
+# No job here reads or writes the Actions cache (threat-model.md §2.5).
+cache-mode: none
+
 jobs:
   # A job name is a check-run name, and branch protection requires the
   # context `changes` by name — preview.yml's job, which reports on every
