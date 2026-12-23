@@ -582,6 +582,20 @@
     node's. The address served the canary's reading the same before the
     cut as after, which ended with the cut (declarative/cluster-infra.md
     §2).
+*   **Updated:** 2026-12-23. Wave D as the operator ruled on its design.
+    §5.7 and §10.3's rows of slices 42 to 45 state it. `bt`'s legacy
+    record, which nothing answers, goes ahead of the VPS's cancellation,
+    so `bt` lands published, and the cut is the `bt` and `seedwatch` rows
+    of `LEGACY_VHOSTS` alone; the profile and seedwatch's records are
+    streamed into their claims, and the component's owned settings turn
+    port mapping off, so the profile is not edited by hand; seedwatch
+    reaches qbittorrent's API with the server's API key rather than by an
+    address range, and lands deleting nothing until its first report is
+    compared with the legacy one; and the pull request of the land sets
+    `qbittorrentOnWorker`. §3.2 follows: seedwatch's `dry_run` goes off
+    in a merge of its own, between its land and its cut, and a row whose
+    legacy record is gone before its land lands published. In §4.2,
+    seedwatch's row gives what it keeps on disk.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -775,8 +789,8 @@ ahead of the cluster:
 ### 3.2 Land, verify, cut
 
 An application then moves in two merges and one verification between
-them, save hath (§5.4), authelia (§5.2) and matrix (§5.3), which move
-in three:
+them, save hath (§5.4), authelia (§5.2), matrix (§5.3) and seedwatch
+(§5.7), which move in three:
 
 1.  **Land.** The legacy application is stopped (§3.5), save authelia,
     which serves until its cut (§5.2), and its data moved (§5, by
@@ -824,6 +838,10 @@ name, because it publishes no record to collide. Its row lands
 published, and the cut deletes the legacy name's vhost row or block.
 Where the resolvers' rule list already rewrites the name (§11.3), the
 land deletes that rule, so the row's own rewrite is the only one.
+
+**Nor does a row on `internet` whose legacy record is deleted before its
+land**, which is `bt`'s case (§5.7): no record is left to collide with,
+so the row lands published, as §3.3's relation requires.
 
 ### 3.3 The legacy-held route
 
@@ -2040,7 +2058,7 @@ today:
 | shoko | 3.3 GiB of configuration | `claim`, `STANDARD`; `nas_claim('Media', read_only)` |
 | golinks, emailproxy, spoolman | 21 KB, 5 KB, 4.5 MB | `claim`, `STANDARD`, each |
 | qbittorrent | a 175 MB profile; payloads on the NAS | `claim`, `STANDARD`; `nas_claim('')`, the whole export, because hard links into `Media` need one mount, and a `Downloads` mount and a `Media` mount would fail them across the mount boundary |
-| seedwatch | 97 MB in memory; audit history | `claim`, `STANDARD`; `nas_claim('Downloads', read_only)` |
+| seedwatch | 1.5 MB of audit and pass history | `claim`, `STANDARD`; `nas_claim('Downloads', read_only)` |
 | hath | 49 GiB of cache in 327,604 files, 13 KB of state, on the NAS | one `claim` of its row's class, `off`, the state beside the cache, since nothing in it is worth a restore |
 | the doors | static files | `nas_claim`, read-only |
 
@@ -2920,20 +2938,74 @@ decommission's (§5.8).
 
 ### 5.7 Wave D
 
-*   **qbittorrent** with **seedwatch**, in one namespace on the worker
-    (workloads.md §4): `bt`, its peer port on the worker's own address
-    (§4.1), and the forward declared by `physical`
-    (`qbittorrentOnWorker`, migration.md, Wave D). seedwatch's image is
-    built in `docker/`, and its access to qbittorrent's API is by the
-    namespace's own address range rather than by running on the same
-    host. Home Assistant's integration is pointed at `bt` in the window.
-    **Data**: the profile through the NAS with UPnP turned off.
-    **Verified** by peers connecting on both families, and seedwatch's
-    links counted as before. **Cut**: `bt`, and the `bt` and `seedwatch`
-    vhost rows, the last of `LEGACY_VHOSTS`, so that the census empties
-    with this wave (migration.md §2). The host units are stopped at the head
-    and removed from aconfmgr and yadm after the soak (row R13).
-    **Rollback** restarts the host units on the profile the stop kept.
+**The head** starts once Wave C's soak has passed its gate and Wave C is
+retired (migration.md §0 rules 3 and 6). While the legacy client runs, it
+reads what the move is verified against: the client's torrent set,
+seedwatch's report, and the entities of Home Assistant's integration. It
+ends with **the stop** of seedwatch and then qbittorrent, both units of
+the homelab host, which aconfmgr and yadm then hold stopped, so that
+neither a boot nor an `aconfmgr apply` starts a legacy client again.
+
+**Two clients never serve the same torrents.** Torrents reach the new
+server only through the fill, and the fill reads a profile whose client
+has stopped. Every way back reverts the land before a host unit starts,
+after the cut's revert where the wave has been cut. Until that revert has
+applied, both Deployments are held at no replicas and nothing merges here
+but the reverts, since the program still declares one replica, and an
+apply that writes the Deployment starts the new server again.
+
+**The land is one pull request, behind the stop, with the forward in
+it.** `Pulumi.physical.yaml` gains `qbittorrentOnWorker` beside the
+wiring, so `physical` declares the peer port's forward at its gate, ahead
+of `apps` in the deploy chain, and only once the legacy client can no
+longer ask the gateway for a mapping of that port.
+
+**`bt` lands published.** Its legacy record names the VPS, where nothing
+answers it, so deleting the record takes nothing from anyone. It is
+deleted ahead of the VPS's cancellation, which would otherwise leave the
+name on an address the installation no longer holds. The row is then not
+held (§3.3), and the wave cuts no public name.
+
+**The profile and seedwatch's records are filled as §5.5 has it**, each
+streamed from its directory on the homelab host.
+
+*   **qbittorrent**, with seedwatch in its namespace (workloads.md §4):
+    `bt`, and its peer port, which the site's forward and pinhole land on
+    the worker's own address (§4.1). **Data**: the whole profile; the
+    payloads stay in place on the NAS. Every path the profile names is
+    the same path in the pod, and the component merges the settings it
+    owns into the profile at every start, port mapping off among them, so
+    nothing in it is edited by hand. **Verified** by the new server's
+    torrent set against the one read before the stop, by its interface
+    from home and through the portal, and by peers connecting on both
+    families. Home Assistant's integration is pointed at `bt` in the
+    window. **Cut**: the `bt` vhost row.
+*   **seedwatch**, whose image is built in `docker/`. It reaches
+    qbittorrent's API with the server's API key, sealed for both pods,
+    and the server exempts no address from its sign-in. **It lands
+    deleting nothing**: its policy declares `dry_run` until the operator
+    has compared its first report here with the one read before the stop,
+    and a merge of that one value then sets it live. The comparison is
+    what shows that hard links are counted through the NFS export as they
+    were on the host: a file wrongly read as having one link is one that
+    seedwatch would mark for deletion. **Data**: its audit and pass
+    history. **Verified** by that comparison. **Cut**: its vhost row; its
+    name is new, and on `lan` alone.
+
+**The cut** is one pull request, once both are verified and seedwatch is
+live, so that the soak watches seedwatch's first full cycle. The `bt` and
+`seedwatch` rows are the last of `LEGACY_VHOSTS`, so the census empties
+with this wave (migration.md §2). What renders the retiring LAN zone goes
+at the soak's end, and so does the reach into that zone of the gateway's
+ACME token: until then a revert of the cut serves a block whose
+certificate the token can still renew.
+
+**Rollback** reverts the land, by §3.6's steps for one, which takes the
+forward with it, and then restarts the host units on the profile the stop
+kept, which stays until the soak ends, with the units (row R13). It
+loses what the new server did since: a torrent added here is unknown to
+the legacy client, which counts on from its totals at the stop, and the
+files of a torrent seedwatch reaped here stay deleted.
 
 ### 5.8 What the decommission inherits
 
@@ -3896,12 +3968,14 @@ none. Wave B's head, land and cut are each several slices, 36c and 36k
 beside the head's 36, 37a and 37b, and 38a, 38b and 38c, and a
 reference to slice 36, 37 or 38 names them together. So are Wave C's,
 39g, 39h, 39i and 39k beside the head's 39, 40a and 40b, and 41a, 41b and
-41c, and its retirement's kluster-code change is 45k. The kluster-code change of
+41c, and its retirement's kluster-code change is 45k. So are Wave D's,
+42h, 42k, 42p and 42v beside the head's 42, 43a and 43c, and 44b, and
+its retirement is 45h and 45m. The kluster-code change of
 authelia's forward-auth checks is
 written at the head, slice 27, and merged at the cut, slice 29, since
 it waits for the cut's run. A removal waits for its
 wave's soak (§3.5), so a head carries only the retirements whose soak
-has ended, and slice 45 carries the rest.
+has ended, and slices 45, 45h, 45k and 45m carry the rest.
 
 | Slice | Window | What | Owned paths |
 | --- | --- | --- | --- |
@@ -3934,10 +4008,17 @@ has ended, and slice 45 carries the rest.
 | 41b | C | **Cut** of the retiring LAN zone's row, behind `physical`'s gate: `LEGACY_VHOSTS` loses `tube`, and keeps `bt` and `seedwatch`; each client that held a retiring name re-entered at `tube` | `src/kluster/conventions/gateway.py`, `docs/physical/gateway.md`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `tests/test_conventions.py`, `tests/test_dns_rewrites.py`, `tests/test_dns_stack.py`, `tests/test_device_services.py`, `tests/gateway_services.py`, `tests/test_gateway.py`, `tests/test_gateway_health.py` |
 | 41c | C, inside the soak | immich's recovery from the legacy store deleted and its database's origin made its own archive, once that holds a completed base backup and its restore drill has passed once by hand | `src/kluster/components/apps/immich/`, `tests/test_apps_immich.py`, `tests/apps_immich.py`, `src/kluster/stacks/apps.py` |
 | 45k | C, at the soak's end | Wave C's legacy pieces removed: immich with its database, jellyfin and shoko; the legacy monitoring, its Prometheus's claim kept cold (§5.5); the mail relay; the GPU plugin; `haos`'s Service and Endpoints; and the database operator, which has no database left. The VPS is cancelled only after it (§5.8) | kluster-code |
-| 42 | D | The head: Home Assistant's configured addresses read; the host units stopped | aconfmgr; yadm |
-| 43 | D | **Land**: qbittorrent and seedwatch, and `qbittorrentOnWorker`, whose apply waits at `physical`'s gate | as slice 28, and `Pulumi.physical.yaml` |
-| 44 | D | **Cut**: `bt`, and the `bt` and `seedwatch` vhost rows, the last of `LEGACY_VHOSTS` | as slice 38 |
-| 45 | D | After the soaks: legacy hath removed, the host units removed from aconfmgr and yadm, and this document's status flipped to **Implemented**, naming where its content lives | `docs/rfc/rfc-008-workload-migration.md`, `docs/rfc/README.md`; aconfmgr; yadm; kluster-code |
+| 42p | D, ahead of the head | The server's pin at the release the homelab host runs (§5), read again at the head; and every container of qbittorrent and seedwatch sized on readings of the host's units (migration.md §0 rule 7), taken while they run, since the stop ends them | `Pulumi.yaml`, `src/kluster/components/apps/qbittorrent/`, `tests/test_apps_qbittorrent.py`, `tests/apps_qbittorrent.py`, `docs/rfc/rfc-008-workload-migration.md` |
+| 42v | D, ahead of the VPS's cancellation | `bt`'s legacy record deleted (§5.7) | `src/kluster/components/dns/legacy.py`, `tests/test_dns_records.py`, `tests/test_dns_stack.py`, `docs/declarative/dns.md`, `docs/sources-of-truth.md` |
+| 42k | D, ahead of the land | The server's API key, which both pods read, drawn and sealed by `credentials derived qbittorrent-api-key generate`; its stack file merged as a pull request of its own | `Pulumi.apps.yaml` |
+| 42 | D | The head, and the wave's steps that no pull request carries: the host's release, the gateway's port forwards and leases, the legacy torrent set, seedwatch's report and Home Assistant's entities read; the stop, seedwatch and then qbittorrent, read as a clean exit; the leases read again, and one left on the peer port deleted | none |
+| 42h | D | The host units held stopped, committed once the stop is read: aconfmgr no longer enables qbittorrent's unit, and nothing starts seedwatch's quadlet at a boot; the package, the units and the profile stay, as the way back | aconfmgr; yadm |
+| 43a | D | **Land**: qbittorrent, `bt` published behind the portal's gate and its admission with it, and seedwatch, its policy on `dry_run`; and `qbittorrentOnWorker`, whose apply waits at `physical`'s gate; then the fills, the verification, and Home Assistant's integration pointed at `bt` (§5.7) | `src/kluster/stacks/apps.py`, `src/kluster/conventions/routes.py`, `src/kluster/components/apps/authelia/__init__.py`, `Pulumi.physical.yaml`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `docs/declarative/workloads.md`, `tests/test_apps.py`, `tests/test_apps_authelia.py`, `tests/apps_program.py`, `tests/k8s_base_installation.py`, `tests/test_stack_programs.py`, `tests/test_conventions.py`, `tests/test_route_readings.py`, `tests/test_physical_stack.py` |
+| 43c | D | seedwatch live: `dry_run` off in its policy, once the operator has recorded that its report here agrees with the legacy one (§5.7) | `src/kluster/stacks/apps.py` |
+| 44b | D | **Cut** of the retiring LAN zone's last rows, behind `physical`'s gate: `LEGACY_VHOSTS` loses `bt` and `seedwatch`, and is empty; the gateway's ACME token is declared for the primary zone alone; each client that held a retiring name re-entered at `bt` or `seedwatch` | `src/kluster/conventions/gateway.py`, `src/kluster/scripts/credentials/derived.py`, `docs/physical/gateway.md`, `docs/declarative/dns.md`, `docs/credentials.md`, `docs/sources-of-truth.md`, `tests/test_derived.py`, `tests/test_conventions.py`, `tests/test_dns_rewrites.py`, `tests/test_dns_stack.py`, `tests/test_device_services.py`, `tests/gateway_services.py`, `tests/test_gateway.py`, `tests/test_gateway_health.py` |
+| 45h | D, at the soak's end | The host units removed: qbittorrent's package, unit and profile, and seedwatch's quadlet, policy, image, volume and build | aconfmgr; yadm; homelab-ops |
+| 45 | after hath's soak | Legacy hath removed | kluster-code |
+| 45m | D, at the soak's end | What renders the retiring LAN zone deleted: the census and its types, the proxy's block with its certificate, and the resolvers' rules for its rows; and, once slice 45 has deployed, this document's status flipped to **Implemented**, naming where its content lives. The gateway's ACME token is then minted again, for the primary zone alone, and its stack file merged as a pull request of its own, behind `physical`'s gate | `src/kluster/conventions/gateway.py`, `src/kluster/conventions/homelab.py`, `src/kluster/conventions/dns.py`, `src/kluster/conventions/sso.py`, `src/kluster/components/gateway/`, `src/kluster/components/dns/rewrites.py`, `src/kluster/stacks/dns.py`, `src/kluster/stacks/physical.py`, `tests/gateway_services.py`, `tests/test_conventions.py`, `tests/test_derived.py`, `tests/test_device_services.py`, `tests/test_dns_rewrites.py`, `tests/test_dns_stack.py`, `tests/test_gateway.py`, `tests/test_gateway_health.py`, `docs/physical/gateway.md`, `docs/declarative/dns.md`, `docs/declarative/workloads.md`, `docs/sources-of-truth.md`, `docs/rfc/rfc-008-workload-migration.md`, `docs/rfc/README.md`; `Pulumi.physical.yaml` |
 
 A land's and a cut's owned paths also take the resolvers' declared rule
 list, where it names a moved name (sources-of-truth.md, row R2).

@@ -29,11 +29,12 @@ owns sequencing, data movement, and teardown.
         move is not stopped, and its legacy side answers until its cut
         moves the name: Wave B's `haos`, the doors and Grafana.
     -   **Land.** A pull request wires the component into the `apps`
-        program and adds its route rows held by the legacy estate
-        (rfc-008 §3.3). The application runs on the new cluster and its
-        route attaches to the Gateways, while no public record and no
-        rewrite names it, so the name still resolves where the legacy
-        estate publishes it.
+        program and adds its route rows, a row on `internet` held by the
+        legacy estate (rfc-008 §3.3), save one whose legacy record is
+        already gone, which lands published (rfc-008 §3.2). The
+        application runs on the new cluster and its route attaches to the
+        Gateways, while no public record and no rewrite names a held row,
+        so its name still resolves where the legacy estate publishes it.
     -   **Verify.** The name is requested at the cluster's front door,
         `curl --noproxy '*' --resolve <name>:443:<address>`, at the balancer's address
         for a row on `internet` and at the VIP of each home Gateway the
@@ -41,12 +42,14 @@ owns sequencing, data movement, and teardown.
         client's request will after the cut.
     -   **Cut.** A second pull request deletes every legacy declaration
         of the name — its block in `legacy.py`, the web origin's address
-        for an apex, a rewrite rule on the resolvers' declared list, a
-        row of `LEGACY_VHOSTS` — and takes the row out of the held
-        state, so `apps` publishes the record and `dns` the rewrite.
-        Verification needs something deployed, and a merge is what
-        deploys, so the land and the cut are two merges; hath, authelia
-        and matrix take a third, below.
+        for an apex, a rewrite rule on the resolvers' declared list —
+        and takes the row out of the held state, so `apps` publishes the
+        record and `dns` the rewrite. A row of `LEGACY_VHOSTS` goes in a
+        change of its own, behind `physical`'s gate
+        (physical/gateway.md §1.5). Verification needs something
+        deployed, and a merge is what deploys, so the land and the cut
+        are separate merges; hath, authelia, matrix and seedwatch take a
+        third (§2).
     -   **A window's applications land together and cut together.** One
         that does not verify is left out of the cut, and its land is
         reverted on its own. A home-only application publishes no record
@@ -64,7 +67,7 @@ owns sequencing, data movement, and teardown.
         §5 for the hide); after the cut, revert the cut
         in one merge, re-run the chain once its
         first run has failed in `up-dns` (rule 2), then revert the stop.
-        hath's way back is its own (§2).
+        hath's way back is its own, and so is Wave D's (§2).
         The portal has no way back: the step after a wave's soak spends
         it (§2), and Wave A1's retirement, which followed its soak,
         removed the legacy portal a revert would land on (rule 3). Data written to
@@ -684,36 +687,71 @@ spends its way back (rfc-008 §5.9).
     transcode of jellyfin's that encoded on the GPU and ended cleanly. A
     transcode made in software, or a graph prepared for the CPU, is
     explained or fixed as a line of §0 rule 6's logs is.
--   **Wave D — host-native onboarding**: qbittorrent-nox
-    (`/var/lib/qBittorrent` profile copy; verify seedwatch category
-    paths and hardlink counts survive; outbound-v6 via masquerade
-    first, inbound pinhole later) + seedwatch together. **The v4 peer
-    port moves with it.** Until this wave the legacy qbittorrent binds
-    the port on the homelab host, nothing holds it at the WAN address,
-    and `physical` declares no forward for it (physical/gateway.md §4.2
-    rule 6). A device on the server LAN maps a port by asking (rule 8),
-    so the move opens with a reading: read the console for what holds
-    the port (the port-forward list, and the UPnP lease table); stop the legacy
-    qbittorrent and delete a hand-kept forward if one exists; confirm
-    the lease table does not list the peer port. A stopped client's
-    NAT-PMP mapping lapses within its
-    lifetime, and its UPnP lease can last seven days. A lease left on
-    the port stands beside the declared forward, since the gateway's
-    port-mapping daemon does not see the controller's forwards, so one
-    that outlives its client is deleted from the host it maps to
-    (`upnpc -d <port> <protocol>`), secure mode letting a host delete
-    its own mapping. Turn UPnP off in the copied profile, since the
-    declared forward is the mechanism from here on; the cluster network
-    is not opted in to the gateway's UPnP (physical/gateway.md §4.2
-    rule 8), so a profile left on would map nothing there. Then
-    `physical config set qbittorrentOnWorker true`, through the
-    `physical()` shell function physical/gateway-cutover.md defines,
-    which runs `pulumi` under that stack's own passphrase
-    (credentials.md §4.4), and apply `physical`, whose plan creates the
-    forward to the worker. The cut takes the `bt` and `seedwatch` rows,
-    the last of `LEGACY_VHOSTS`, so that census empties with this wave.
-    The host units are stopped at the head and removed from aconfmgr
-    and yadm after the soak.
+-   **Wave D — host-native onboarding**: qbittorrent-nox and seedwatch,
+    units of the homelab host, move together, once Wave C has passed its
+    gate and is retired (§0 rules 3 and 6). The peer port moves with
+    them: until this wave the legacy qbittorrent binds it on the homelab
+    host, nothing holds it at the WAN address, and `physical` declares no
+    forward for it (physical/gateway.md §4.2 rule 6). The wave runs in
+    this order, whose pull requests rfc-008 §10.3 lists:
+    1.  **Ahead of the head**, the server's pin moves to the release the
+        host runs, both components are sized on readings of the host's
+        units, which the stop ends, and the API key both pods read is
+        drawn and sealed (credentials.md §4). `bt`'s legacy record, which
+        nothing on the VPS answers, is deleted before the VPS is
+        cancelled, so `bt` lands published, and the cut has no public
+        name to move.
+    2.  **The head's readings**, while the legacy client runs: its
+        release against the pin, its torrent set, seedwatch's report, the
+        entities of Home Assistant's `qBittorrent` entry, and what holds
+        the peer port at the gateway, which a device on the server LAN
+        can map by asking (physical/gateway.md §4.2 rule 8): the
+        console's port-forward list, and the UPnP lease table.
+    3.  **The stop** takes seedwatch and then qbittorrent, whose exit is
+        waited out and read as clean before anything is copied. The units
+        are disabled, and aconfmgr and yadm hold them so; they and the
+        profile stay until the soak ends, as the way back. A hand-kept
+        forward, if the head found one, is then deleted, and the lease
+        table read again. A
+        stopped client's NAT-PMP mapping lapses within its lifetime, and
+        its UPnP lease can last seven days. A lease left on the port
+        would stand beside the declared forward, since the gateway's
+        port-mapping daemon does not see the controller's forwards, so
+        one that outlives its client is deleted from the host it maps to
+        (`upnpc -d <port> <protocol>`), secure mode letting a host delete
+        its own mapping.
+    4.  **The land** is one merge, which wires both applications and sets
+        `kluster-py:qbittorrentOnWorker` in `Pulumi.physical.yaml`, so
+        `physical` creates the forward to the worker at its gate, ahead
+        of `apps`. seedwatch lands on `dry_run`. The profile, whole, and
+        seedwatch's records are then streamed into the new claims, as §3
+        streams a claim's files. Nothing in the profile is edited by
+        hand: its paths are the pod's, and the component turns port
+        mapping off at every start, the declared forward being the
+        mechanism from here on.
+    5.  **Verified before the cut**: the new server's torrent set against
+        the head's; the interface from home, and from outside through the
+        portal; and peers over v4 through the forward and over v6 through
+        the pinhole, which every apply declares (physical/gateway.md §4.2
+        rule 5). Peers that take hours to arrive are read in the soak.
+        Home Assistant's entry is deleted and added again at `bt`, since
+        the integration has no step that changes an entry's address, and
+        its entities are read back under the IDs the head read. **The
+        operator compares seedwatch's first report with the head's**, the
+        categories and the link counts included, and a merge then turns
+        `dry_run` off.
+    6.  **The cut** is one merge: the `bt` and `seedwatch` rows, the last
+        of `LEGACY_VHOSTS`, behind `physical`'s gate, so that census
+        empties with this wave.
+
+    From the land on, the way back reverts the land before a host unit
+    starts, after the cut's revert where the wave has been cut, so that
+    two clients never serve the same torrents. Until that revert has
+    applied, both Deployments are held at no replicas and nothing merges
+    here but the reverts (rfc-008 §5.7). At the soak's end, the host units
+    and the legacy profile are removed, with what renders the retiring
+    LAN zone, and the gateway's ACME token is minted again for the
+    primary zone alone.
 -   **Wave F — decommission** (§4).
 
 Explicitly **not** migrating: AdGuard alice/bob (stay on the UDM, now
