@@ -1178,12 +1178,13 @@ deploy the application and give it the name.
     row has no held state, so it lands with its cut (§5).
 -   **The cut** deletes every legacy declaration of the name — its
     block in `legacy.py`, the web origin's address for an apex, a rule
-    on the resolvers' declared list, a row of the gateway proxy's
-    `LEGACY_VHOSTS` — and takes the row out of `Held`, so `apps`
-    publishes the record and `dns` the rewrite. The record changes
-    hands in one run of the deploy chain: `dns` deletes before `apps`
-    creates (§1). A window's applications cut together, in one pull
-    request.
+    on the resolvers' declared list — and takes the row out of `Held`,
+    so `apps` publishes the record and `dns` the rewrite. The record
+    changes hands in one run of the deploy chain: `dns` deletes before
+    `apps` creates (§1). A window's applications cut together, in one
+    pull request. A row of the gateway proxy's `LEGACY_VHOSTS` goes after
+    it, in a change of its own behind `physical`'s gate
+    (physical/gateway.md §1.5).
 
 **`legacy.py` holds the VPS's own anchor, and no application's name.** An
 application that has not moved has no block there to delete and no row to

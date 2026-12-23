@@ -221,9 +221,9 @@ class Client:
     zone: str = ZONE_PRIMARY
     """One zone: an application that signs in through the portal is served in
     one zone, since a second public name for it is a sign-in the portal
-    refuses (declarative/dns.md §2). The one other name a client is
-    registered under is the legacy LAN name the gateway's proxy still serves
-    it at, which `redirect_uris` derives."""
+    refuses (declarative/dns.md §2). A client is registered under a second
+    name only while a row of `conventions.gateway.LEGACY_VHOSTS` carries its
+    host's label, which `redirect_uris` derives."""
     pkce: bool = False
     """Whether the portal requires a PKCE challenge, by S256, which the
     application then sends."""

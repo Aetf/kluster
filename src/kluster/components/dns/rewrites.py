@@ -306,8 +306,8 @@ def legacy_vhost_rewrites(
     answers bare gets two more: the label alone, for a client that asks for
     it, and the label under `home.arpa`, for one that appends the device
     plane's search domain first. Either way the client sends the bare label as
-    its `Host`, which the proxy's redirect answers. A rule leaves with its row,
-    in the change that migrates the row's application (dns.md §4 item 3).
+    its `Host`, which the proxy's redirect answers. A rule leaves with its row
+    (physical/gateway.md §1.5).
     """
     emitted: list[Rewrite] = []
     for row in legacy:

@@ -364,14 +364,8 @@ class LegacyVhost:
 
 
 #: What the proxy still answers for under the retiring zone. Wave D's cut
-#: deletes each row whose comment names no earlier wave (migration.md §2).
+#: deletes every row (migration.md §2).
 LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
-    # Jellyfin, on the homelab host; Wave C's cut deletes the row.
-    LegacyVhost(
-        label='tube',
-        upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8096),
-        bare_name=True,
-    ),
     # qBittorrent's interface, host-native and onboarded with seedwatch.
     LegacyVhost(
         label='bt',

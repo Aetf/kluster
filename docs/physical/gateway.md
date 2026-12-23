@@ -1271,13 +1271,12 @@ reviewer (credentials.md §3).
 
 The reverse proxy's configuration carries a second site block, for the
 retiring `lan.ucw.phd` zone, holding a name for each row of the legacy
-census beyond the names of §1 — today the media server, the torrent
-client and its reconciler. The applications behind them are still on
-the homelab host, and migrate in Waves C and D
-(cluster/migration.md §2). Without the block, every one of them goes on
-resolving — the resolvers answer each of these names from a rule of
-their own — and stops being served at the next apply rather than on the
-day its application moves.
+census beyond the names of §1 — today the torrent client and its
+reconciler. The applications behind them are still on the homelab host,
+and migrate in Wave D (cluster/migration.md §2). Without the block,
+every one of them goes on resolving — the resolvers answer each of
+these names from a rule of their own — and stops being served at the
+next apply rather than on the day its application moves.
 
 **The census is `conventions.gateway.LEGACY_VHOSTS`**, one row per
 name, carrying where the proxy sends it. **A row is deleted at its
