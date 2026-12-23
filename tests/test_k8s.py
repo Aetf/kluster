@@ -448,11 +448,13 @@ def test_a_manifest_whose_digest_differs_is_refused(monkeypatch: pytest.MonkeyPa
     assert MANIFEST.sha256 in str(refused.value)
 
 
-def test_picking_a_rendered_resource_refuses_to_guess() -> None:
+@pytest.mark.asyncio
+async def test_picking_a_rendered_resource_refuses_to_guess() -> None:
     """Reaching into a chart is a search, so an ambiguous or empty result is an
     error: a silently chosen resource would be wired somewhere by address."""
     from kluster.lib.k8s import pick_resource
 
+    _ = await run_with(Recorder(), stack='k8s-base')
     service = k8s.core.v1.Service.get('one', 'kube-system/sealed-secrets')
     metrics = k8s.core.v1.Service.get('two', 'kube-system/sealed-secrets-metrics')
     named = [

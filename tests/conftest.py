@@ -28,6 +28,12 @@ Next is a watch on a process-global the suites share without meaning to:
 name a fixture wider than a case that does, so that the residue fails what made
 it rather than whichever case happens to run after it.
 
+The thread's current event loop is another such global. `pytest_runtest_setup`
+unsets it before each case's set-up, and `pytest_fixture_setup` keeps the set-up
+of a fixture wider than a case from changing it, so a plain case never finds the
+loop of another case or one its module shares, and one that makes a Pulumi
+output with no loop of its own is refused in every order.
+
 Then a watch on the mocked runs a case declares on: the `pytest_runtest_setup`
 hook marks where the case begins on each, and the `pytest_runtest_call` hook
 fails a case whose run met a failure since then -- in an RPC, a registration
@@ -404,19 +410,38 @@ class _Life:
 _LIVES: dict[pytest.FixtureDef[Any], _Life] = {}
 
 
+def _current_loop() -> asyncio.AbstractEventLoop | None:
+    """This thread's current event loop, or `None` where it has none."""
+    try:
+        return asyncio.get_event_loop()
+    except RuntimeError:
+        return None
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_fixture_setup(fixturedef: pytest.FixtureDef[Any]) -> Generator[None, object, object]:
-    """Take the pickler around the set-up of a fixture wider than a case, and again as its teardown begins.
+    """Watch the pickler over the life of a fixture wider than a case, and keep the current loop over its set-up.
 
+    The pickler is taken around the set-up, and again as the teardown begins.
     Such a fixture is set up before the first case that asks for it, so a
     serialization it runs then is outside every case's own watch. The
     finalizer added here runs before the fixture's own teardown, which pytest
     registered during the set-up, since finalizers run last-added first.
+
+    The thread's current event loop is put back after the set-up, which is
+    where a loop several cases share is made: pytest-asyncio's runner of one
+    is such a fixture, and leaves its loop current. Left so, a plain case
+    beside the shared loop would find it current only where it is the first
+    to need it. The runner holds the loop, and runs on it whatever is current.
     """
     if fixturedef.scope == 'function':
         return (yield)
     found = _pickler()
-    result = yield
+    current = _current_loop()
+    try:
+        result = yield
+    finally:
+        asyncio.set_event_loop(current)
     life = _Life(found=found, left=_pickler())
     _LIVES[fixturedef] = life
 
@@ -452,7 +477,19 @@ def pytest_fixture_post_finalizer(fixturedef: pytest.FixtureDef[Any]) -> None:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup() -> None:
-    """Mark where the case begins on every mocked run, before any of its fixtures is set up."""
+    """Mark where the case begins on every mocked run, and leave it no current event loop, before any fixture is set up.
+
+    A Pulumi output is a future on the loop running where it is made, and
+    outside every running loop on the thread's current one. A plain case runs
+    in no loop, and the current one it would get is whatever the process has
+    come to: one an earlier case left, one asyncio makes at the first ask, or
+    none once an async case has ended. Unset here, the loop a case can find
+    current is one its own set-up made, which an async fixture on a loop of
+    the case's own does in every order alike. A case with none that makes an
+    output fails with asyncio's `There is no current event loop`
+    (framework/testing.md §2).
+    """
+    asyncio.set_event_loop(None)
     mock_monitor.begin_case()
 
 

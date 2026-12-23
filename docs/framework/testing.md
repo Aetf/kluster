@@ -624,6 +624,21 @@ when a case first asks for it, with a `ScopeMismatch` on
 missing argument. `tests/test_suite_fixtures.py` holds the rule over every
 module under `tests/`, a fixture no case uses included.
 
+**A case that makes a Pulumi output is async, on a run of its own from
+`run_with`.** An output is a future on the event loop running where it is
+made, and outside every running loop on the thread's current one, which a
+plain case would take from the cases before it in its worker. So
+`tests/conftest.py` unsets the current loop before each case's set-up, and
+puts it back after the set-up of each fixture wider than a case, where a
+shared loop is made current. A plain case with no async fixture on a loop of
+its own is then refused an output in every order, with `There is no current
+event loop`, where a loop handed to it would let it pass with outputs nothing
+computes. A plain fixture makes outputs on its case's own loop when it asks
+for an async fixture there, as `network` in `tests/test_cloud_network.py`
+does. For a case on a shared loop, a fixture that makes outputs is a
+`pytest_asyncio.fixture` with that `loop_scope`, sync or async.
+`tests/test_current_loop.py` holds this in a child run.
+
 ### 2.1 Example Test
 
 Create a file named `test_*.py` (e.g., `test_network.py`) in the `tests`
