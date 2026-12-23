@@ -11,7 +11,7 @@ ends it, its verdict the step's. `run.json` records each part that passed, so
 `drill rebuild <step>` runs the step from its first part again.
 
 **Every step first checks that the working copy holds the forge's `main`**
-(`manual_run.require_main`), since a rebuild spans an hour and merges move
+(`manual_run.require_main`), since a rebuild spans hours and merges move
 `main` during it; a working copy that does not is refused before any command
 of the step runs. The termination checks it again as it starts, since the last
 copies stand between it and its step's start.
@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import ipaddress
 import json
 import re
 import shlex
@@ -52,14 +53,14 @@ from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import derived, escrow, oci_recovery, pulumi_config, sealing
 from kluster.scripts.credentials import workstation as slots
 from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
-from kluster.scripts.drill import capacity, chain, readings, record, scope, stores
+from kluster.scripts.drill import capacity, chain, jobs, readings, record, scope, stores
 from kluster.scripts.drill.readings import NoReading, Reading
 from kluster.scripts.drill.record import Record, Verdict, now
 from kluster.scripts.drill.tools import Background, Completed, Mode, Session, stop_left
 from kluster.scripts.make_again import cli as make_again
 from kluster.scripts.make_again.declared import Declared
 from kluster.scripts.make_again.live import Live
-from kluster.scripts.make_again.objects import DATABASE, KINDS, SOURCE, Ref
+from kluster.scripts.make_again.objects import DATABASE, KINDS, SOURCE, Ref, at, items
 from kluster.scripts.perf import cluster
 
 PASS, FAIL, NO_READING = Verdict.PASS, Verdict.FAIL, Verdict.NO_READING
@@ -83,21 +84,15 @@ STATE_KEPT = record.DIRECTORY / 'physical-before.json'
 
 HISTORY_BACKUP = schedule.METRICS_BACKUPS[conventions.HISTORY_STORE]
 
+#: How a command that only reads is started on the site gateway.
+ON_THE_GATEWAY = ('ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'gw')
+
 #: How `gateway-health` is run, in the form physical/gateway.md §1.6 gives:
 #: `--state`, which holds the device to its declaration and leaves out what it
 #: recorded over the last day. Nothing the drill changes reaches the device, so
 #: an event the device recorded, a carrier loss on its WAN port among them, is
 #: none of the drill's.
-GATEWAY_HEALTH = (
-    'ssh',
-    '-o',
-    'BatchMode=yes',
-    '-o',
-    'ConnectTimeout=10',
-    'gw',
-    '/data/custom/bin/gateway-health',
-    '--state',
-)
+GATEWAY_HEALTH = (*ON_THE_GATEWAY, '/data/custom/bin/gateway-health', '--state')
 
 #: The label Talos gives every control plane.
 CONTROL_PLANE_LABEL = 'node-role.kubernetes.io/control-plane'
@@ -470,9 +465,14 @@ def _gateway_still_clean(ctx: Context) -> Verdict:
     """The same reading once the instances are gone, where one that cannot run is owed and holds nothing up."""
     if (read := _gateway(ctx)) is not NO_READING:
         return read
-    owed = '`gateway-health --state`, which did not run from here, after step 3 and at the end'
-    ctx.record.keep_fact(OWED, sorted({*cast('list[str]', ctx.record.fact(OWED) or []), owed}))
+    _owe(ctx, '`gateway-health --state`, which did not run from here, after step 3 and at the end')
     return PASS
+
+
+def _owe(ctx: Context, what: str, *, still: bool = True) -> None:
+    """Have the close name `what` as the operator's to read, or name it no longer where it is not `still` owed."""
+    others = set(cast('list[str]', ctx.record.fact(OWED) or [])) - {what}
+    ctx.record.keep_fact(OWED, sorted(others | ({what} if still else set())))
 
 
 def _serves_committed(ctx: Context) -> Verdict:
@@ -2458,8 +2458,192 @@ def _enabled(ctx: Context) -> Verdict:
     return _verdict(all(states.get(name) == 'active' for name in FROZEN_WORKFLOWS))
 
 
+#: How long the primary zone's certificate is waited for. The chain that asked
+#: for it has ended by then, and cert-manager waits an hour after a try that
+#: failed, so a longer wait would only delay the word of it.
+CERTIFICATE_BOUND = '15m'
+
+
+def _certificate(ctx: Context) -> Verdict:
+    """A certificate for the primary zone is issued and ready, whichever authority issued it."""
+    listing = ctx.kubectl(
+        '-n', conventions.GATEWAY_NAMESPACE, 'get', 'certificates.cert-manager.io', '-o', 'json', quiet=True
+    )
+    if (held := _items(ctx, listing, "the Gateways' certificates")) is None:
+        return NO_READING
+    names = [_name(it) for it in held if conventions.ZONE_PRIMARY in items(it, 'spec', 'dnsNames')]
+    if not names:
+        ctx.note(f'no certificate in {conventions.GATEWAY_NAMESPACE} is for {conventions.ZONE_PRIMARY}')
+        return FAIL
+    ctx.note(f'waiting for {", ".join(names)} to be Ready, {CERTIFICATE_BOUND} at most: it is already, most often')
+    waited = ctx.kubectl(
+        *('-n', conventions.GATEWAY_NAMESPACE, 'wait', *(f'certificates.cert-manager.io/{name}' for name in names)),
+        *('--for=condition=Ready', f'--timeout={CERTIFICATE_BOUND}'),
+        mode=Mode.SHOWN,
+    )
+    if waited.ok:
+        return PASS
+    # What `kubectl wait` ends on once its bound is over, and on nothing else.
+    if 'timed out waiting for the condition' not in waited.out:
+        ctx.note(readings.failed(waited, 'the wait for the certificate').why)
+        return NO_READING
+    ctx.note('`mise x -- kubectl describe challenge -A`, from the root of the checkout, says why none is issued')
+    return FAIL
+
+
+def _addresses(ctx: Context) -> Verdict:
+    """The Service of each Gateway holds the addresses the Gateway asks for, and no other."""
+    read = {
+        kind: _items(ctx, ctx.kubectl('-n', conventions.GATEWAY_NAMESPACE, 'get', kind, '-o', 'json', quiet=True), what)
+        for kind, what in (('gateways.gateway.networking.k8s.io', 'the Gateways'), ('services', 'their Services'))
+    }
+    gateways, services = read.values()
+    if gateways is None or services is None:
+        return NO_READING
+    ok = bool(gateways)
+    if not ok:
+        ctx.note(f'no Gateway is in {conventions.GATEWAY_NAMESPACE}')
+    for gateway in gateways:
+        asked = _parsed(items(gateway, 'spec', 'addresses'), 'value', of=_name(gateway))
+        # Cilium makes the Service, and names the Gateway as its owner.
+        own = [
+            service
+            for service in services
+            if any(
+                (at(it, 'kind'), at(it, 'name')) == ('Gateway', _name(gateway))
+                for it in items(service, 'metadata', 'ownerReferences')
+            )
+        ]
+        held = [
+            _parsed(items(service, 'status', 'loadBalancer', 'ingress'), 'ip', of=_name(service)) for service in own
+        ]
+        ctx.note(f'{_name(gateway)} asks for {_listed_addresses(asked)}')
+        for each in held or [frozenset()]:
+            ctx.note(f'{_name(gateway)} holds {_listed_addresses(each)}')
+        ok = ok and bool(asked) and held == [asked]
+    return _verdict(ok)
+
+
+type _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _parsed(rows: Sequence[object], field_: str, *, of: str) -> frozenset[_Address]:
+    """The address under `field_` of each of `rows` that has one; refused, naming the object `of`, where one is none."""
+    try:
+        return frozenset(ipaddress.ip_address(value) for row in rows if isinstance(value := at(row, field_), str))
+    except ValueError as exc:
+        raise Refused(f'the addresses of {of} are not read: {exc}') from exc
+
+
+def _listed_addresses(addresses: frozenset[_Address]) -> str:
+    return ', '.join(sorted(map(str, addresses))) or 'none'
+
+
+#: What the operator reads where the gateway's kernel table is not read from here.
+ROUTES_OWED = (
+    "the site gateway's routes to the `lan` pool's VIPs, which were not read from here (physical/gateway-cutover.md §5)"
+)
+
+
+def _routes(ctx: Context) -> Verdict:
+    """The gateway routes each fixed VIP of the `lan` pool to the worker, which answers there; owed where it is not read from here."""
+    found = _kernel_table(ctx)
+    _owe(ctx, ROUTES_OWED, still=found is None)
+    if found is None:
+        return PASS
+    hops, mac = found
+    pool = conventions.LAN_POOL
+    wanted = {
+        str(address): str(worker)
+        for vip in (pool.default_vip, pool.media_vip)
+        for address, worker in (
+            (vip.v4, conventions.HOMELAB_NODE_IPV4),
+            (vip.v6, conventions.HOMELAB_NODE_LINK_LOCAL),
+        )
+    }
+    routed = {vip: hop.via if (hop := hops.get(vip)) is not None else 'nothing' for vip in wanted}
+    ctx.note('; '.join(f'{vip} via {routed[vip]}, {worker} expected' for vip, worker in wanted.items()))
+    ctx.note(f'{conventions.HOMELAB_NODE_LINK_LOCAL} at {mac}, {conventions.HOMELAB_NODE_MAC} expected')
+    return _verdict(routed == wanted and mac == conventions.HOMELAB_NODE_MAC)
+
+
+def _kernel_table(ctx: Context) -> tuple[dict[str, readings.NextHop], str | None] | None:
+    """The gateway's BGP routes, and the MAC its neighbor table holds for the worker's link-local; None, said, where one is not read.
+
+    A route through a link-local stands with nothing answering there, so the
+    worker is reached once ahead of the neighbor table's reading.
+    """
+
+    def on_the_gateway(*command: str) -> str | None:
+        done = ctx.run([*ON_THE_GATEWAY, *command])
+        if not done.ok:
+            ctx.note(readings.failed(done, f'`{" ".join(command)}` on the gateway').why)
+        return done.out if done.ok else None
+
+    link_local = str(conventions.HOMELAB_NODE_LINK_LOCAL)
+    v4 = on_the_gateway('ip', 'route', 'show', 'proto', 'bgp')
+    v6 = on_the_gateway('ip', '-6', 'route', 'show', 'proto', 'bgp') if v4 is not None else None
+    if v4 is None or v6 is None:
+        return None
+    hops = readings.next_hops(v4) | readings.next_hops(v6)
+    route = hops.get(str(conventions.LAN_POOL.default_vip.v6))
+    if route is None:
+        return hops, None
+    # Its exit says whether the worker answered, which the table says as well.
+    _ = ctx.run([*ON_THE_GATEWAY, 'ping', '-6', '-c1', '-w5', f'{link_local}%{route.dev}'])
+    neighbors = on_the_gateway('ip', '-6', 'neigh', 'show', link_local)
+    return None if neighbors is None else (hops, readings.neighbor(neighbors, route.dev))
+
+
+def _first_runs(ctx: Context) -> Verdict:
+    """A complete run of each scheduled job but those that are owed, and the object the etcd snapshot's names."""
+    cluster = ctx.cluster()
+    waited = [job for job in schedule.SCHEDULED_JOBS if jobs.soon(job)]
+    complete = jobs.wait(
+        cluster,
+        waited,
+        max(map(jobs.scheduled_within, waited)),
+        usual='each has one already, most often',
+        say=ctx.note,
+        pause=ctx.pause,
+    )
+    if isinstance(complete, Verdict):
+        return complete
+    snapshot = complete[schedule.ETCD_SNAPSHOT]
+    if (uploaded := jobs.UPLOADED.search(cluster.said(snapshot))) is None:
+        ctx.note(f'the log of {snapshot} names no object it uploaded')
+        return FAIL
+    ctx.note(f'{snapshot.name} uploaded {uploaded["object"]}')
+
+    # Behind the snapshot, which is then the one the restore-verify reads.
+    held = cluster.read()
+    for job in jobs.STARTED:
+        if jobs.completed(held, job) is None:
+            cluster.run_now(job, f'{job.cronjob}-{_tag(ctx, "first")}')
+    started = jobs.wait(
+        cluster,
+        jobs.STARTED,
+        max(it.deadline for it in jobs.STARTED),
+        usual='a run takes about a minute',
+        say=ctx.note,
+        pause=ctx.pause,
+    )
+    if isinstance(started, Verdict):
+        return started
+
+    held = cluster.read()
+    for job in schedule.SCHEDULED_JOBS:
+        if not jobs.soon(job) and job not in jobs.STARTED:
+            _owe(
+                ctx,
+                f'a complete run of {job.cronjob} in {job.namespace}, which the drill does not start ({job.playbook})',
+                still=jobs.completed(held, job) is None,
+            )
+    return PASS
+
+
 def _pressure_through(ctx: Context) -> Verdict:
-    """No node reports `DiskPressure` at the end of the run, as at the gate."""
+    """No node reports `DiskPressure` once the history's first backup is complete, as at the gate."""
     if (nodes := _items(ctx, ctx.kubectl('get', 'nodes', '-o', 'json'), 'the nodes')) is None:
         return NO_READING
     return _verdict(_no_disk_pressure(ctx, nodes))
@@ -2486,8 +2670,7 @@ def summary(ctx: Context) -> str:
 def _close(ctx: Context) -> Verdict:
     ctx.note(summary(ctx))
     owed = [
-        "the history's backup job succeeding on its next run (operations.md §6.2), with pass condition 5",
-        'no node reporting DiskPressure before then, with pass condition 3, which the drill read at the gate and now',
+        'an `urgent` alert reaching the phone, which the operator alone sees (credentials.md §4.1 stage 11)',
         *cast('list[str]', ctx.record.fact(OWED) or []),
     ]
     ctx.note(f'Still owed: {"; ".join(owed)}.')
@@ -2612,11 +2795,19 @@ PASS_READINGS = Step(
     'the pass readings',
     (
         Part('gateway-health', _gateway_still_clean),
+        # Ahead of the previews: until these hold, the applications that came
+        # back are not all reached.
+        Part('certificate', _certificate),
+        Part('addresses', _addresses),
+        Part('routes', _routes),
         Part('physical', _physical_unchanged),
         Part('dns', _dns_unchanged),
         Part('scope', _scoped),
-        Part('disk pressure', _pressure_through),
         Part('deploy.yml', _enabled),
+        # An hour and more, so behind every reading that takes minutes, and
+        # ahead of the one that is to hold until the history is backed up.
+        Part('first runs', _first_runs),
+        Part('disk pressure', _pressure_through),
         Part('close', _close),
     ),
 )

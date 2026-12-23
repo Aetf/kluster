@@ -47,7 +47,7 @@ from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import escrow, oci_recovery, sealing
 from kluster.scripts.credentials.kdbx import KdbxStore
-from kluster.scripts.drill import capacity, chain, cli, readings, record, scope, steps, stores, tools
+from kluster.scripts.drill import capacity, chain, cli, jobs, readings, record, scope, steps, stores, tools
 from kluster.scripts.drill.readings import NoReading
 from kluster.scripts.drill.record import Verdict
 from kluster.scripts.drill.tools import Completed, Mode
@@ -549,18 +549,17 @@ class Stores:
 
     def _create_job(self, argv: tuple[str, ...]) -> Completed:
         name, cronjob = argv[-2], argv[-1].removeprefix('--from=cronjob/')
-        (store,) = [it for it, job in schedule.METRICS_BACKUPS.items() if job.cronjob == cronjob]
-        running = [ref.name for ref, it in self.objects.items() if ref.kind == JOB and self.runs(it, cronjob)]
-        assert not running, f'{name} runs beside {running}, which copies the same store'
-        self._asked(store, name)
-        self.job(name, cronjob)
+        for store in [it for it, job in schedule.METRICS_BACKUPS.items() if job.cronjob == cronjob]:
+            running = [ref.name for ref, it in self.objects.items() if ref.kind == JOB and self.runs(it, cronjob)]
+            assert not running, f'{name} runs beside {running}, which copies the same store'
+            self._asked(store, name)
+        self.job(name, cronjob, argv[argv.index('-n') + 1])
         return done()
 
-    def job(self, name: str, cronjob: str) -> None:
-        self.put(Ref(METRICS_NAMESPACE, JOB, name), status={'active': 1})
-        self.objects[Ref(METRICS_NAMESPACE, JOB, name)]['metadata']['ownerReferences'] = [
-            {'kind': 'CronJob', 'name': cronjob}
-        ]
+    def job(self, name: str, cronjob: str, namespace: str = METRICS_NAMESPACE) -> None:
+        ref = Ref(namespace, JOB, name)
+        self.put(ref, status={'active': 1})
+        self.objects[ref]['metadata']['ownerReferences'] = [{'kind': 'CronJob', 'name': cronjob}]
 
     @staticmethod
     def runs(job: dict[str, Any], cronjob: str) -> bool:
@@ -1821,11 +1820,8 @@ def test_a_gateway_that_cannot_be_read_after_the_loss_is_owed_and_holds_nothing_
     drill.stand.answer('ssh', reply=done(exit=255, err='connection timed out'))
 
     assert drill.run('3') == cli.DONE
-    drill.passed('4', '5', '6', '7', '8', '9')
-    _ = drill.run()
 
     assert not any('gateway-health' in question for question in drill.person.asked)
-    assert '-- physical' in drill.said, 'the pass readings stopped at the gateway'
     assert drill.record().fact(steps.OWED)
 
 
@@ -3040,7 +3036,7 @@ def test_a_store_that_came_back_whole_after_all_is_no_longer_recorded_as_short(d
 
 
 def _estate_to_the_close(drill: Drill) -> None:
-    """Step 9 and the pass readings ahead, over the baselines step 0 takes of the estate."""
+    """Step 9 and the pass readings ahead, over the baselines step 0 takes of the estate, and a rebuilt cluster that serves."""
     assert drill.run('0') == cli.DONE
     taken = drill.record().data['baselines']
     _step_9_estate(drill)
@@ -3053,6 +3049,7 @@ def _estate_to_the_close(drill: Drill) -> None:
             json.dumps([{'path': f'.github/workflows/{it}', 'state': 'active'} for it in steps.FROZEN_WORKFLOWS])
         ),
     )
+    _serves(drill)
     drill.person.asked.clear()
 
 
@@ -3093,6 +3090,289 @@ def test_a_recovery_that_gave_up_is_named_where_the_chain_failed(drill: Drill) -
     (named,) = [line for line in drill.said if 'gave up' in line]
     assert 'delete job db-1-full-recovery' in named
     assert 'the store refused the key' in named
+
+
+# --------------------------------------------------------------------------
+# The pass readings.
+# --------------------------------------------------------------------------
+
+POOL = conventions.LAN_POOL
+BRIDGE = 'br7'
+LINK_LOCAL = str(conventions.HOMELAB_NODE_LINK_LOCAL)
+#: What each Gateway asks for, and its Service then holds.
+ASKED: dict[str, list[str]] = {
+    conventions.GATEWAY_INTERNET: ['10.20.0.11', '2001:db8::a', '203.0.113.10', '2001:db8::10'],
+    conventions.GATEWAY_LAN: [str(POOL.default_vip.v4), str(POOL.default_vip.v6)],
+}
+UPLOAD = 'Uploading kluster-2026-11-21T08:05:00Z.snap.age to bucket b with key '
+WAITED = [job for job in schedule.SCHEDULED_JOBS if jobs.soon(job)]
+
+
+def _gateway_services(drill: Drill, held: dict[str, list[str]]) -> None:
+    """The Services Cilium made for the Gateways, holding the addresses of `held`, beside one that is no Gateway's."""
+    services = [
+        {
+            'metadata': {'name': f'cilium-gateway-{name}', 'ownerReferences': [{'kind': 'Gateway', 'name': name}]},
+            'status': {'loadBalancer': {'ingress': [{'ip': address} for address in addresses]}},
+        }
+        for name, addresses in held.items()
+    ]
+    other: dict[str, Any] = {'metadata': {'name': 'node-check'}, 'status': {'loadBalancer': {}}}
+    drill.stand.answer('kubectl', 'get', 'services', reply=done(json.dumps({'items': [*services, other]})))
+
+
+def _bgp_routes(drill: Drill, *, v4: Sequence[str], v6: Sequence[str], link_local: str = LINK_LOCAL) -> None:
+    """The gateway's kernel table, with a route to each of `v4` and `v6`, in the lines `ip` prints."""
+    routes4 = [f'{vip} nhid 41 via {conventions.HOMELAB_NODE_IPV4} dev {BRIDGE} metric 20' for vip in v4]
+    routes6 = [f'{vip} nhid 43 via {link_local} dev {BRIDGE} metric 20 pref medium' for vip in v6]
+    drill.stand.answer('ssh', 'ip', 'route', reply=done('\n'.join(routes4) + '\n'))
+    drill.stand.answer('ssh', 'ip', '-6', 'route', reply=done('\n'.join(routes6) + '\n'))
+
+
+VIPS4, VIPS6 = zip(*((str(vip.v4), str(vip.v6)) for vip in (POOL.default_vip, POOL.media_vip)), strict=True)
+
+
+def _neighbors(*rows: str) -> Reply:
+    return done(''.join(f'{LINK_LOCAL} {row}\n' for row in rows))
+
+
+def _certificates(drill: Drill, *names: str) -> None:
+    held = [{'metadata': {'name': name}, 'spec': {'dnsNames': [name, f'*.{name}']}} for name in names]
+    drill.stand.answer('kubectl', 'get', 'certificates.cert-manager.io', reply=done(json.dumps({'items': held})))
+
+
+def _uploaded(drill: Drill, key: str) -> None:
+    drill.stand.answer('kubectl', 'logs', f'jobs.batch/{schedule.ETCD_SNAPSHOT.cronjob}-1', reply=done(UPLOAD + key))
+
+
+def _gateways(drill: Drill, asked: dict[str, list[str]]) -> None:
+    held = [
+        {
+            'metadata': {'name': name},
+            'spec': {'addresses': [{'type': 'IPAddress', 'value': address} for address in addresses]},
+        }
+        for name, addresses in asked.items()
+    ]
+    drill.stand.answer('kubectl', 'get', 'gateways.gateway.networking.k8s.io', reply=done(json.dumps({'items': held})))
+
+
+def _serves(drill: Drill) -> None:
+    """The rebuilt cluster as one that serves, by each reading of it, and the gateway that routes to it."""
+    # It holds no run of before the loss.
+    for ref in [ref for ref in drill.stores.objects if ref.kind == JOB]:
+        del drill.stores.objects[ref]
+    for job in WAITED:
+        drill.stores.job(f'{job.cronjob}-1', job.cronjob, job.namespace)
+    _uploaded(drill, 'etcd/kluster-2026-11-21T08:05:00Z.snap.age')
+    _certificates(drill, conventions.ZONE_PRIMARY)
+    _gateways(drill, ASKED)
+    # In the order Cilium assigned them, which is its own.
+    _gateway_services(drill, {name: addresses[::-1] for name, addresses in ASKED.items()})
+    _bgp_routes(drill, v4=VIPS4, v6=VIPS6)
+    drill.stand.answer(
+        'ssh', 'ip', '-6', 'neigh', reply=_neighbors(f'dev {BRIDGE} lladdr {conventions.HOMELAB_NODE_MAC} REACHABLE')
+    )
+
+
+def _pass_estate(drill: Drill) -> None:
+    """The pass readings alone ahead, with step 9 passed."""
+    _estate_to_the_close(drill)
+    drill.passed(steps.STEP_9)
+    drill.stand.calls.clear()
+
+
+def test_a_cluster_that_serves_passes_with_the_rest_named_as_the_operators(drill: Drill) -> None:
+    _pass_estate(drill)
+
+    assert drill.run('pass') == cli.DONE
+
+    (owed,) = _owed(drill)
+    assert schedule.STATE_UPKEEP.cronjob in owed
+    assert any(owed in line for line in drill.said)
+
+
+def _owed(drill: Drill) -> list[str]:
+    return cast('list[str]', drill.record().fact(steps.OWED))
+
+
+def _certificate_wait(said: str) -> Callable[[Drill], None]:
+    """The wait for the certificate failing with what `kubectl` says, its standard error in its output."""
+    return lambda drill: drill.stand.answer('kubectl', 'wait', reply=done(said, exit=1))
+
+
+def _not_read(kind: str) -> Callable[[Drill], None]:
+    return lambda drill: drill.stand.answer('kubectl', 'get', kind, reply=_no_answer)
+
+
+#: Each way a rebuilt cluster does not serve, by the part that reads it.
+NOT_SERVED: dict[str, tuple[Callable[[Drill], None], str, Verdict]] = {
+    'a certificate that is not issued': (
+        _certificate_wait('error: timed out waiting for the condition on certificates/a'),
+        'certificate',
+        Verdict.FAIL,
+    ),
+    'a wait for the certificate that was not had': (
+        _certificate_wait('Unable to connect to the server: connect: connection timed out'),
+        'certificate',
+        Verdict.NO_READING,
+    ),
+    'no certificate for the primary zone': (
+        lambda drill: _certificates(drill, conventions.ZONE_SHORT),
+        'certificate',
+        Verdict.FAIL,
+    ),
+    'certificates that are not read': (
+        _not_read('certificates.cert-manager.io'),
+        'certificate',
+        Verdict.NO_READING,
+    ),
+    'Gateways that are not read': (
+        _not_read('gateways.gateway.networking.k8s.io'),
+        'addresses',
+        Verdict.NO_READING,
+    ),
+    'Services that are not read': (_not_read('services'), 'addresses', Verdict.NO_READING),
+    'a Gateway that asks for a name': (
+        lambda drill: _gateways(drill, {conventions.GATEWAY_LAN: ['lan.invalid']}),
+        'addresses',
+        Verdict.NO_READING,
+    ),
+    'a Gateway short of an address': (
+        lambda drill: _gateway_services(drill, ASKED | {conventions.GATEWAY_LAN: [str(POOL.default_vip.v4)]}),
+        'addresses',
+        Verdict.FAIL,
+    ),
+    'a Gateway with an address of another': (
+        lambda drill: _gateway_services(
+            drill,
+            ASKED | {conventions.GATEWAY_LAN: [*ASKED[conventions.GATEWAY_LAN], str(POOL.media_vip.v4)]},
+        ),
+        'addresses',
+        Verdict.FAIL,
+    ),
+    'a Gateway with no Service': (
+        lambda drill: _gateway_services(drill, {conventions.GATEWAY_INTERNET: ASKED[conventions.GATEWAY_INTERNET]}),
+        'addresses',
+        Verdict.FAIL,
+    ),
+    'no Gateway': (lambda drill: _gateways(drill, {}), 'addresses', Verdict.FAIL),
+    'a VIP the gateway has no IPv4 route to': (
+        lambda drill: _bgp_routes(drill, v4=VIPS4[:1], v6=VIPS6),
+        'routes',
+        Verdict.FAIL,
+    ),
+    'no IPv6 route at all': (lambda drill: _bgp_routes(drill, v4=VIPS4, v6=()), 'routes', Verdict.FAIL),
+    'an IPv6 route through another next hop': (
+        lambda drill: _bgp_routes(drill, v4=VIPS4, v6=VIPS6, link_local='::ffff:192.168.70.10'),
+        'routes',
+        Verdict.FAIL,
+    ),
+    'a next hop nothing answers at': (
+        lambda drill: drill.stand.answer('ssh', 'ip', '-6', 'neigh', reply=_neighbors(f'dev {BRIDGE} FAILED')),
+        'routes',
+        Verdict.FAIL,
+    ),
+    'a next hop that answers on another link alone': (
+        lambda drill: drill.stand.answer(
+            'ssh', 'ip', '-6', 'neigh', reply=_neighbors(f'dev br0 lladdr {conventions.HOMELAB_NODE_MAC} STALE')
+        ),
+        'routes',
+        Verdict.FAIL,
+    ),
+    'a scheduled job whose runs fail': (
+        lambda drill: drill.stores.fails.add(schedule.OCI_METRICS_PULL.cronjob),
+        'first runs',
+        Verdict.FAIL,
+    ),
+    'a snapshot whose log names no object': (lambda drill: _uploaded(drill, ''), 'first runs', Verdict.FAIL),
+    'a snapshot that does not restore': (
+        lambda drill: drill.stores.fails.add(schedule.ETCD_RESTORE_VERIFY.cronjob),
+        'first runs',
+        Verdict.FAIL,
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(NOT_SERVED))
+def test_a_cluster_that_does_not_serve_stops_the_pass_readings_at_the_part_that_reads_it(
+    drill: Drill, case: str
+) -> None:
+    _pass_estate(drill)
+    change, part, verdict = NOT_SERVED[case]
+    change(drill)
+
+    assert drill.run('pass') == cli.STOPPED
+
+    parts = [each.name for each in steps.PASS_READINGS.parts]
+    assert drill.record().passed_parts('pass') == tuple(parts[: parts.index(part)])
+    assert drill.record().verdict('pass') is verdict
+
+
+@pytest.mark.parametrize(
+    'unread',
+    [('ssh',), ('ssh', 'ip', '-6', 'route'), ('ssh', 'ip', '-6', 'neigh')],
+    ids=['anything', 'the IPv6 routes', 'the neighbor table'],
+)
+def test_a_gateway_that_is_not_read_from_here_is_owed_until_it_is(drill: Drill, unread: tuple[str, ...]) -> None:
+    _pass_estate(drill)
+    within_reach = drill.stand.rules.copy()
+    drill.stand.answer(*unread, reply=done(exit=255, err='connection timed out'))
+
+    assert drill.run('pass') == cli.DONE
+    assert steps.ROUTES_OWED in _owed(drill)
+
+    drill.stand.rules = within_reach
+    assert drill.run('pass') == cli.DONE
+    assert steps.ROUTES_OWED not in _owed(drill)
+
+
+def test_a_run_that_comes_as_late_as_its_row_allows_is_waited_for(drill: Drill) -> None:
+    """Its time has just passed at the first reading, and the next run starts and ends as late as it may."""
+
+    def latest(job: schedule.ScheduledJob) -> dt.timedelta:
+        return job.period + (job.starting_deadline or dt.timedelta(0)) + job.deadline
+
+    _pass_estate(drill)
+    job = max(WAITED, key=latest)
+    # The stand-in is complete to the second reading after these.
+    late = drill.stores.objects[Ref(job.namespace, JOB, f'{job.cronjob}-1')]
+    late['status']['readings left'] = latest(job) // jobs.PAUSE - 2
+
+    assert drill.run('pass') == cli.DONE
+
+
+def test_a_job_whose_schedule_has_not_fired_is_waited_for_and_then_no_reading(drill: Drill) -> None:
+    """The wait has an end: a CronJob that never runs leaves the run stopped, and not waiting."""
+    _pass_estate(drill)
+    del drill.stores.objects[Ref(schedule.ETCD_SNAPSHOT.namespace, JOB, f'{schedule.ETCD_SNAPSHOT.cronjob}-1')]
+
+    assert drill.run('pass') == cli.STOPPED
+
+    assert drill.record().verdict('pass') is Verdict.NO_READING
+
+
+def test_a_run_that_failed_is_passed_over_once_the_next_one_completes(drill: Drill) -> None:
+    _pass_estate(drill)
+    pull = schedule.OCI_METRICS_PULL
+    drill.stores.put(Ref(pull.namespace, JOB, f'{pull.cronjob}-0'), status={'conditions': FAILED})
+    drill.stores.objects[Ref(pull.namespace, JOB, f'{pull.cronjob}-0')]['metadata']['ownerReferences'] = [
+        {'kind': 'CronJob', 'name': pull.cronjob}
+    ]
+
+    assert drill.run('pass') == cli.DONE
+
+    assert any(f'{pull.cronjob}-0 failed' in line for line in drill.said)
+
+
+def test_the_pass_readings_start_the_restore_verify_alone_and_once(drill: Drill) -> None:
+    """The writers of the backup bucket and of the state table run on their schedules."""
+    _pass_estate(drill)
+
+    assert drill.run('pass') == cli.DONE
+    assert drill.run('pass') == cli.DONE
+
+    (started,) = drill.stand.ran('kubectl', 'create', 'job')
+    assert started.argv[-1] == f'--from=cronjob/{schedule.ETCD_RESTORE_VERIFY.cronjob}'
 
 
 # --------------------------------------------------------------------------
@@ -3342,6 +3622,7 @@ WHOLE_STEPS: dict[str, Callable[[Drill], None]] = {
     '3': _instances,
     '8': _step_8_estate,
     '9': _step_9_estate,
+    'pass': _pass_estate,
 }
 
 

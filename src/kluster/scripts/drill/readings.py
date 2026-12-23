@@ -297,6 +297,39 @@ def outputs(read: Mapping[str, Completed]) -> Reading[dict[str, str]]:
 
 
 # --------------------------------------------------------------------------
+# The gateway's kernel table, as `ip` prints it there.
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NextHop:
+    """Where a route sends what it takes: an address, and the interface it is reached on."""
+
+    via: str
+    dev: str
+
+
+def _after(line: str, name: str) -> str | None:
+    """The word after `name` in a line of `ip`'s, or None where it holds none."""
+    words = line.split()
+    return words[words.index(name) + 1] if name in words[:-1] else None
+
+
+def next_hops(printed: str) -> dict[str, NextHop]:
+    """`ip route show`: the next hop of each destination that has one, a host route's destination being its address."""
+    return {
+        line.split()[0]: NextHop(via, dev)
+        for line in printed.splitlines()
+        if (via := _after(line, 'via')) is not None and (dev := _after(line, 'dev')) is not None
+    }
+
+
+def neighbor(printed: str, dev: str) -> str | None:
+    """`ip neigh show` of one address: the MAC it resolves to on `dev`, or None where it resolves to none."""
+    return next((_after(line, 'lladdr') for line in printed.splitlines() if _after(line, 'dev') == dev), None)
+
+
+# --------------------------------------------------------------------------
 # The baselines, as `run.json` keeps them.
 # --------------------------------------------------------------------------
 

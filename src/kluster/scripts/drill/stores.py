@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from typing import Protocol, override
 
 from kluster import conventions
-from kluster.conventions.schedule import METRICS_BACKUPS
+from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import Refused
 from kluster.lib.monitoring.vmsingle import store_workload
 from kluster.scripts.backup_bucket import hide, rclone
@@ -104,12 +104,11 @@ class Kubectl(live.Kubectl):
         """Have `source` copy its claim once, under `tag`; it keeps to no schedule until the tag is taken off."""
         _ = self._run(*patch(source, trigger(tag)), what=f'triggering {source}')
 
-    def run_backup(self, store: str, name: str) -> None:
-        """Make the Job `name` of the metrics store `store`'s backup CronJob."""
-        backup = METRICS_BACKUPS[store]
+    def run_now(self, job: ScheduledJob, name: str) -> None:
+        """Make the Job `name` of the CronJob of `job`, beside what its schedule makes."""
         _ = self._run(
-            'create', 'job', '-n', backup.namespace, name, f'--from=cronjob/{backup.cronjob}',
-            what=f'the backup of the {store} store',
+            'create', 'job', '-n', job.namespace, name, f'--from=cronjob/{job.cronjob}',
+            what=f'a run of {job.cronjob}',
         )  # fmt: skip
 
     def said(self, ref: Ref, *container: str) -> str:
@@ -386,7 +385,7 @@ class MetricsCopy:
             ]
             if running:
                 return Awaited(f'{running[0]} to end')
-            self.cluster.run_backup(self.metrics, self.job)
+            self.cluster.run_now(backup, self.job)
             self._asked = True
             return Awaited('its backup')
         job = Ref(backup.namespace, JOB, self.job)

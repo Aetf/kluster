@@ -2742,9 +2742,10 @@ replacement: §3.6, and §3.7 where no member is left.
         item 7, "The clock").
 
     **A run left at a short store has not passed, and leaves nothing
-    frozen.** The cluster serves: the chain has converged,
+    frozen.** The applications are back: the chain has converged,
     `make-again` has ended with nothing left, and step 9's gate has
-    held. `deploy.yml` and `noop-automerge.yml` are enabled since step
+    held. Whether the cluster serves them is among the pass readings.
+    `deploy.yml` and `noop-automerge.yml` are enabled since step
     8, and the rebuilt cluster's backups run on the schedules the
     program declares, the history's refusing for as long as the store
     holds fewer rows than were recorded. The drill takes none of the
@@ -2761,7 +2762,55 @@ replacement: §3.6, and §3.7 where no member is left.
     `metrics` stopped it, the recording is imported: `peaks` in that
     directory is its only copy.
 
-    Then come the pass readings, which the drill takes after step 9.
+    Then come the pass readings, which the drill takes once step 9 has
+    passed, each store whole or accepted. Every application is back by
+    then, so none of these readings holds one up.
+
+    **Those of a cluster that serves come ahead of the previews.** They
+    are the gate of credentials.md §4.1 stage 11, and until they hold
+    the applications that came back are not all reached:
+
+    -   **The certificate**: one for the primary zone, in the namespace
+        of the Gateways, is `Ready`. The drill waits a quarter of an
+        hour for it at most, and takes one from any authority. One that
+        is not issued by then stops the run, and the DNS-01 token's
+        reading below says where to look.
+    -   **The addresses**: the Service of each Gateway holds the
+        addresses the Gateway asks for in its own spec, and no other.
+    -   **The routes**: the gateway's kernel table routes the default and
+        the media VIP of the `lan` pool to the worker, in each family,
+        the IPv6 ones through its link-local, which the gateway's
+        neighbor table resolves to the worker's MAC
+        (physical/gateway-cutover.md §5). The drill reads them over
+        `ssh`, as it reads `gateway-health`. Where that does not run
+        from this host, the reading is owed at the end and stops
+        nothing.
+
+    That both metrics stores run is read already, at step 9.
+
+    **The first run of each scheduled job is read last of what takes
+    long**, for each job of `conventions.schedule.SCHEDULED_JOBS`. A run
+    that is `Complete` is one of the rebuilt cluster's own, since no run
+    of the old one is left:
+
+    -   **A job that fires hourly is waited for**, all of them at once,
+        for as long as a run may take to come and end: its period, the
+        lateness its schedule allows and its deadline. The drill starts
+        none of these, since the metrics stores' backups and the etcd
+        snapshot write to the backup bucket. The log of the etcd
+        snapshot's run names the object it uploaded under `etcd/`.
+    -   **The etcd restore-verify, which is daily, is started by the
+        drill** once the snapshot is there, for it to restore, unless
+        its schedule has run it already. It reads the bucket and writes
+        nothing outside the cluster.
+    -   **Any other job is owed.** Today that is the state table's daily
+        upkeep, whose run deletes rows of the state backend, so its own
+        schedule starts it.
+
+    A run that failed is named with its job's playbook and does not end
+    the wait, since the next one may complete. A job with no complete
+    run when the time is over stops the drill there, and `drill rebuild`
+    waits again.
 
     **It passes when each of these holds:**
 
@@ -2793,18 +2842,26 @@ replacement: §3.6, and §3.7 where no member is left.
             leaves out.
     5.  **The metrics history came back**: `metrics` reads the earliest
         sample its baseline holds, and no fewer rows, and the history's
-        backup job succeeds on its next run (§6.2). `metrics` counts the
-        rows only over a read that succeeded, so a failed read gives no
-        reading at all rather than a count of zero, at step 0 as here.
+        backup job completes a run (§6.2), which the drill reads among
+        the first runs above. `metrics` counts the rows only over a read
+        that succeeded, so a failed read gives no reading at all rather
+        than a count of zero, at step 0 as here.
     6.  `deploy.yml` and `noop-automerge.yml` are enabled again.
     7.  **Every store came back from its last copy**, as step 9 reads
         it, or came back short and was accepted there by name; and
         `make-again` ended with nothing left to do.
+    8.  **The cluster serves**: the certificate, the addresses, the
+        routes and the first runs hold as above, and an `urgent` alert
+        reaches the phone.
 
-    The drill reads `DiskPressure` at step 9's gate and once more among
-    the pass readings, and it ends by saying what is still owed: the
-    history's backup job on its next run, the nodes until then, and any
-    `gateway-health` that did not run.
+    The drill reads `DiskPressure` at step 9's gate and once more after
+    the first runs, the history's backup among them. It closes with the
+    summary, what each accepted store lacks and what each refused plan
+    would have changed among it, and then names what is still owed,
+    which is the operator's to read: the alert on the phone, which
+    nothing it reads can see; the first run of each job it left to its
+    schedule; and `gateway-health` and the gateway's routes, where it
+    could not read them.
 
     **What a failure leaves running.** Through step 2, the old cluster,
     whole, with its applications: steps 1 and 2 changed state alone. In
@@ -2844,7 +2901,7 @@ replacement: §3.6, and §3.7 where no member is left.
     is read, not minted again: a token that does not work fails at the
     challenge, before anything reaches the certificate authority, and
     cert-manager goes on retrying by itself; `mise x -- kubectl describe
-    challenge`, from the root of the checkout, says why. Any other
+    challenge -A`, from the root of the checkout, says why. Any other
     failure is fixed forward in a pull request. A cluster that lost its
     etcd again needs step 8 from its start.
 

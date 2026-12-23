@@ -1991,7 +1991,9 @@ passphrase's two and the model gates' key's `recover`.
     reaches the phone; both metrics stores are `Running`; and the first
     run of each job `conventions.schedule.SCHEDULED_JOBS` names is
     `Complete` (operations.md §4), the etcd snapshot's log naming the
-    object it uploaded under `etcd/` (cluster/storage.md §5).
+    object it uploaded under `etcd/` (cluster/storage.md §5). After a
+    rebuild, `drill rebuild` takes these readings, and names at its end
+    those that are the operator's (operations.md §3.5).
 12. `credentials derived b2-writer seal` — the backup buckets' writer
     keys, at the hand-over to the first wave (cluster/migration.md §1
     item 5). `physical`'s apply has minted one key per family of each namespace

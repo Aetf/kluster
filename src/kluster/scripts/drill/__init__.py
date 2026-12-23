@@ -11,6 +11,7 @@ holds the two to one list of steps (style/README.md, "Comments and docs").
 -   `scope`: which resources a rebuild changes, from the component types.
 -   `capacity`: §3.4's capacity reading, as `credentials derived
     oci-physical capacity` prints it or the operator pastes it.
+-   `jobs`: the first run of each scheduled job on the rebuilt cluster.
 -   `chain`: the deploy chain on the forge, read through `gh`.
 -   `record`: the run's directory, its `run.json` and a transcript per step.
 -   `tools`: how a step starts a command, and the environment it gets.
