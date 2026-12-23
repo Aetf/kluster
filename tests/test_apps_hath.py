@@ -11,12 +11,16 @@ user, group, environment and command, with every capability dropped, a
 read-only root filesystem and no network, and each directory the pod mounts a
 scratch filesystem. The exporter's cases run its pinned image the same way,
 with its declared configuration and a log directory of the case's own at the
-path the pod mounts the claim's, read-only; they read what it serves from a
-container of the client's image that shares its network namespace, and wait
-on what it reports, never on time. They run as `pinned_image` has it: skipped
-where podman is not on `PATH`, failed on CI's runner, which has podman, the
-image pulled by its digest, and every container carrying `--rm`, a
-`--timeout` and the module's label (framework/testing.md §1).
+path the pod mounts the claim's, read-only. A case whose file appears after
+the exporter's start has it look for the file more often than declared
+(`REFRESH`); the one whose file is there from the start runs the
+configuration as declared, every byte. One container of the client's image,
+which shares the exporter's network namespace, reads what it serves for as
+long as the case asks, and a case waits on what it reports, never on time.
+They run as `pinned_image` has it: skipped where podman is not on `PATH`,
+failed on CI's runner, which has podman, the image pulled by its digest, and
+every container carrying `--rm`, a `--timeout` and the module's label
+(framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: the lines the
 client logs as it reads its login, as its start is refused and as it counts
@@ -34,9 +38,10 @@ import shlex
 import subprocess
 import uuid
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import process_sessions
 import pytest
@@ -479,49 +484,101 @@ WARNED = '2026-12-12T03:01:10Z [WARN] '
 EARLIER = f'{OPENED}{WARNED}Retrying.. (2 tries left)\n'
 
 
-@pytest.mark.parametrize(
-    ('log_err', 'passes'),
-    [
-        pytest.param(None, True, id='no-file'),
-        pytest.param('', True, id='an-empty-file'),
-        pytest.param(f'{EARLIER}{WARNED}Startup Failure: NO_RESPONSE\n', True, id='another-code'),
-        pytest.param(
-            f'{EARLIER}{WARNED}{{203.0.113.7}} GET /x [WARN] Startup Failure: FAIL_CONNECT_TEST\n',
-            True,
-            id='the-signature-after-another-prefix',
-        ),
-        pytest.param(f'{EARLIER}{WARNED}Startup Failure: FAIL_CONNECT_TEST\n', False, id='the-signature'),
-    ],
-)
-@pytest.mark.timeout(PULL_TIMEOUT + 2 * COMMAND_TIMEOUT)
-def test_the_liveness_probe_run_as_the_pod_runs_it_fails_on_a_start_that_failed_the_connect_test_alone(
-    declared: Recorder, log_err: str | None, passes: bool
-) -> None:
-    """The declared probe's command, run in the pinned image against a `log_err` of the case's own, by its BusyBox.
+#: Each `log_err` the liveness probe is run against, by its case, and whether
+#: the probe passes on it; `None` is a run with no such file.
+LOG_ERRS: dict[str, tuple[str | None, bool]] = {
+    'no-file': (None, True),
+    'an-empty-file': ('', True),
+    'another-code': (f'{EARLIER}{WARNED}Startup Failure: NO_RESPONSE\n', True),
+    'the-signature-after-another-prefix': (
+        f'{EARLIER}{WARNED}{{203.0.113.7}} GET /x [WARN] Startup Failure: FAIL_CONNECT_TEST\n',
+        True,
+    ),
+    'the-signature': (f'{EARLIER}{WARNED}Startup Failure: FAIL_CONNECT_TEST\n', False),
+}
 
-    A failed probe is a non-zero status; `!` of `grep`'s match exits 1, which
-    neither a refused write of the case's file (3) nor an error of podman's own
-    (125 to 127) is.
+
+@dataclass(frozen=True)
+class Probes:
+    """The one run of the liveness probe over `LOG_ERRS`: the status the probe exited with by its case, and what the run printed."""
+
+    statuses: Mapping[str, int]
+    output: str
+
+
+@pytest.fixture(scope='module')
+def probes(declared: Recorder) -> Probes:
+    """The declared probe's command, run in the pinned image against each of `LOG_ERRS` in turn, by its BusyBox.
+
+    Each file takes the place of the one before it, and the status of the
+    probe's run against it is printed as soon as it has exited. A write the
+    container refuses ends the run there, so the cases from that one on have no
+    status.
     """
     require_podman(WHY)
     command: list[str] = client(declared)['livenessProbe']['exec']['command']
-    script = 'exec "$@"' if log_err is None else f'printf %s "$LOG_ERR" >{shlex.quote(LOG_ERR)} || exit 3; exec "$@"'
+    path = shlex.quote(LOG_ERR)
+    steps: list[str] = []
+    env: dict[str, str] = {}
+    for at, (case, (log_err, _)) in enumerate(LOG_ERRS.items()):
+        steps.append(f'rm -f {path} || exit')
+        if log_err is not None:
+            env[f'LOG_ERR_{at}'] = log_err
+            steps.append(f'printf %s "$LOG_ERR_{at}" >{path} || exit')
+        # `exec` runs the command as the kubelet does, never as a builtin of
+        # this shell. What the probe prints goes beside the statuses, not
+        # among them.
+        steps.append(f'(exec "$@") >&2; echo {case} $?')
 
-    ran = run_as_the_pod(declared, pulled(pinned('hath')), script, *command, LOG_ERR=log_err or '')
+    ran = run_as_the_pod(declared, pulled(pinned('hath')), '\n'.join(steps), *command, **env)
 
-    assert ran.returncode == (0 if passes else 1), ran.stdout + ran.stderr
+    answered = [line.split() for line in ran.stdout.splitlines()]
+    return Probes(statuses={case: int(status) for case, status in answered}, output=ran.stdout + ran.stderr)
+
+
+@pytest.mark.parametrize('case', LOG_ERRS)
+@pytest.mark.timeout(PULL_TIMEOUT + 2 * COMMAND_TIMEOUT)
+def test_the_liveness_probe_run_as_the_pod_runs_it_fails_on_a_start_that_failed_the_connect_test_alone(
+    probes: Probes, case: str
+) -> None:
+    """The declared probe's status against the case's `log_err`, read from the one run of all of them.
+
+    A failed probe is a non-zero status; `!` of `grep`'s match exits 1, which
+    a shell that cannot run the command (126, 127) does not.
+    """
+    _, passes = LOG_ERRS[case]
+
+    assert case in probes.statuses, f'the run ended before the probe answered for {case}: {probes.output}'
+    assert probes.statuses[case] == (0 if passes else 1), probes.output
 
 
 # -- the exporter, as the pod runs it --------------------------------------------
 
 #: The bound on a case that runs the exporter: the pulls of its image and the
-#: client's, the exporter's start, the reads of what it serves, each a
-#: container of its own, and its look for a new file, every ten seconds. A
-#: stop-loss, which nothing asserts on.
+#: client's, a check before each, the start and the removal of the exporter and
+#: of its reader, and the readings between them, for which two commands' bounds
+#: are left. A stop-loss, which nothing asserts on.
 EXPORTER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 8 * COMMAND_TIMEOUT
 
-#: The user the reads of the exporter run as, which owns nothing.
+#: How often, in seconds, the exporter looks for the file in a case whose file
+#: appears after its start, which would wait out the declared
+#: `refresh_interval`. No case holds the interval's length: that the exporter
+#: starts on the declared value is held by the counts case, which runs it.
+REFRESH = 1
+
+#: The declared interval, by its key in the exporter's configuration.
+_REFRESH_INTERVAL = re.compile(r'^(?P<key> *refresh_interval:) .*$', re.MULTILINE)
+
+#: The user the reader of the exporter runs as, which owns nothing.
 READER = '65534:65534'
+
+#: The first word of the line that ends a reading, ahead of `wget`'s status.
+READ = 'read'
+
+#: The reader: for each line it is handed, the page at its first argument, or
+#: what `wget` said where it got none, and then the line that ends the reading.
+#: It stops at the end of its input, so it asks nothing once the case is gone.
+READ_ON_REQUEST = f'while read -r _; do wget -q -O - "$1" 2>&1; printf "\\n{READ} %s\\n" "$?"; done'
 
 #: A counter's series, by its name and its labels.
 type Key = tuple[str, frozenset[tuple[str, str]]]
@@ -628,60 +685,50 @@ def text(lines: Sequence[str]) -> str:
 
 
 class Exporter:
-    """The exporter running from its pinned image as the pod runs it, over `log`, a directory of the case's own."""
+    """The exporter running from its pinned image as the pod runs it, over `log`, a directory of the case's own.
 
-    def __init__(self, name: str, log: Path, port: int, reader: str) -> None:
+    `reader` is the one container beside it that reads what it serves.
+    """
+
+    def __init__(self, name: str, log: Path, reader: process_sessions.Command) -> None:
         self.name = name
         self.log = log
-        self.port = port
         self.reader = reader
+        self.last = ''
 
     def read(self) -> Readings | None:
-        """What it serves at its metrics port, read from a container in its network namespace; `None` where it does not answer yet."""
-        name = f'kluster-test-hath-read-{uuid.uuid4().hex[:12]}'
-        with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-            ran = process_sessions.run(
-                [
-                    'podman',
-                    'run',
-                    '--rm',
-                    f'--timeout={CONTAINER_TIMEOUT}',
-                    f'--label={LABEL}',
-                    process_sessions.LOG_TO_FILE,
-                    f'--name={name}',
-                    f'--network=container:{self.name}',
-                    # The address it reads is the namespace's own loopback.
-                    '--http-proxy=false',
-                    '--read-only',
-                    '--cap-drop=all',
-                    '--security-opt=no-new-privileges',
-                    f'--user={READER}',
-                    '--entrypoint=/bin/sh',
-                    self.reader,
-                    '-c',
-                    'exec wget -q -O - "$1"',
-                    'sh',
-                    f'http://127.0.0.1:{self.port}/metrics',
-                ],
-                timeout=COMMAND_TIMEOUT,
-                text=True,
-            )
-        return parsed(ran.stdout) if ran.returncode == 0 else None
+        """What it serves at its metrics port, read now; `None` where it does not answer yet.
+
+        A reading that differs from the one before it is printed, so a case
+        its bound ends shows what the exporter last served. A reader that has
+        ended fails the case.
+        """
+        assert self.reader.stdin is not None
+        assert self.reader.stdout is not None
+        # A reader that has ended is named by the end of its output, below.
+        with suppress(BrokenPipeError):
+            self.reader.stdin.write('\n')
+            self.reader.stdin.flush()
+        said = ''
+        for line in self.reader.stdout:
+            said += line
+            word, _, status = line.strip().partition(' ')
+            if word != READ:
+                continue
+            if said != self.last:
+                print(f'{self.name} serves:\n{said}')
+                self.last = said
+            return parsed(said.removesuffix(line)) if status == '0' else None
+        pytest.fail(f'the reader beside {self.name} ended, its last reading cut off at {said!r}')
 
     def until(self, reached: Callable[[Readings], bool]) -> Readings:
         """What it serves, read again until `reached` holds of it.
 
-        Each read is a container's run, which paces the reads; the case's bound
-        is the hang guard, and nothing here waits on time. Each reading that
-        differs from the one before it is printed, so a case its bound ends
-        shows what the exporter last served.
+        A reading is asked for once the one before it is read, and nothing here
+        waits on time; the case's bound is the hang guard.
         """
-        last: Readings | None = None
         while True:
             found = self.read()
-            if found != last:
-                print(f'{self.name} serves {found}')
-                last = found
             if found is not None and reached(found):
                 return found
 
@@ -690,18 +737,45 @@ class Exporter:
         return self.until(lambda found: all(found.get(series, 0) >= count for series, count in expected.items()))
 
 
+def looking_often(configuration: Mapping[str, str]) -> dict[str, str]:
+    """The declared configuration's files with `refresh_interval` at `REFRESH`, and every other byte as declared.
+
+    A configuration that does not set the interval exactly once fails the case
+    by the key's name: the case would run at an interval it did not choose.
+    """
+    changed = {name: _REFRESH_INTERVAL.subn(rf'\g<key> {REFRESH}', content) for name, content in configuration.items()}
+    found = sum(count for _, count in changed.values())
+    assert found == 1, f'the declared configuration sets `refresh_interval` {found} times, where one is replaced'
+    return {name: content for name, (content, _) in changed.items()}
+
+
 @contextmanager
-def exporting(declared: Recorder, scratch: Path, before: Mapping[str, str]) -> Generator[Exporter]:
+def printed_at_its_end(path: Path) -> Generator[IO[str]]:
+    """`path`, opened for a command to write to, and printed once the block has ended, where a case that failed shows it."""
+    try:
+        with path.open('w') as opened:
+            yield opened
+    finally:
+        print(f'{path.name} holds {path.read_text()!r}')
+
+
+@contextmanager
+def exporting(
+    declared: Recorder, scratch: Path, before: Mapping[str, str], *, often: bool = False
+) -> Generator[Exporter]:
     """The exporter started as the pod runs it, with `before`'s files in its log directory, once it answers.
 
     The pod's user and group, its read-only root, every capability dropped
     and no network; the declared configuration at the path the pod mounts it,
     and `scratch`'s log directory at the path the pod mounts the claim's, each
-    as read-only as the pod mounts it.
+    as read-only as the pod mounts it. With `often` the configuration has the
+    exporter look for the file every `REFRESH` seconds. Its reader starts
+    beside it, in its network namespace, and ends with it; what podman itself
+    says of the reader is kept apart from the readings, and printed at the end.
     """
     require_podman(WHY)
     image = pulled(pinned('hath-exporter'))
-    reader = pulled(pinned('hath'))
+    client_image = pulled(pinned('hath'))
     container = exporter(declared)
     spec = pod_of(declared, hath_app.EXPORTER)['spec']
     context = spec['securityContext']
@@ -712,7 +786,8 @@ def exporting(declared: Recorder, scratch: Path, before: Mapping[str, str]) -> G
         directory.mkdir()
         # The pod's user is none of the case's, and reads both as anyone.
         directory.chmod(0o755)
-    for name, content in config['data'].items():
+    files: Mapping[str, str] = looking_often(config['data']) if often else config['data']
+    for name, content in files.items():
         (configuration / name).write_text(content)
     for name, content in before.items():
         (log / name).write_text(content)
@@ -723,7 +798,13 @@ def exporting(declared: Recorder, scratch: Path, before: Mapping[str, str]) -> G
     ]
     (port,) = [int(it['containerPort']) for it in container['ports']]
     name = f'kluster-test-hath-exporter-{uuid.uuid4().hex[:12]}'
-    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+    reader = f'{name}-reader'
+    # The reader goes first, since podman removes no container whose network
+    # namespace another one shares.
+    with (
+        printed_at_its_end(scratch / 'reader-stderr') as errors,
+        process_sessions.removing(reader, name, timeout=COMMAND_TIMEOUT),
+    ):
         _ = process_sessions.run(
             [
                 'podman',
@@ -746,11 +827,40 @@ def exporting(declared: Recorder, scratch: Path, before: Mapping[str, str]) -> G
             timeout=COMMAND_TIMEOUT,
             check=True,
         )
-        running = Exporter(name, log, port, reader)
-        # It answers once its reader has looked for the file, which it does
-        # before it serves: a file written from here on is one it meets later.
-        _ = running.until(lambda _: True)
-        yield running
+        with process_sessions.started(
+            [
+                'podman',
+                'run',
+                '--interactive',
+                '--rm',
+                f'--timeout={CONTAINER_TIMEOUT}',
+                f'--label={LABEL}',
+                process_sessions.LOG_TO_FILE,
+                f'--name={reader}',
+                f'--network=container:{name}',
+                # The address it reads is the namespace's own loopback.
+                '--http-proxy=false',
+                '--read-only',
+                '--cap-drop=all',
+                '--security-opt=no-new-privileges',
+                f'--user={READER}',
+                '--entrypoint=/bin/sh',
+                client_image,
+                '-c',
+                READ_ON_REQUEST,
+                'sh',
+                f'http://127.0.0.1:{port}/metrics',
+            ],
+            stdin=process_sessions.PIPE,
+            stdout=process_sessions.PIPE,
+            stderr=errors,
+            text=True,
+        ) as reading:
+            running = Exporter(name, log, reading)
+            # It answers once it has looked for the file, which it does before
+            # it serves: a file written from here on is one it meets later.
+            _ = running.until(lambda _: True)
+            yield running
 
 
 @pytest.mark.timeout(EXPORTER_CASE_TIMEOUT)
@@ -763,6 +873,8 @@ def test_the_exporter_counts_each_line_written_after_its_start_once_in_its_serie
     current `log_out`, which a restart of the exporter would otherwise count
     again, and the last run's `log_out.old`, each holding a line of each series.
     The series it serves are the ones the alerts select, which the scrape keeps.
+    The configuration is the declared one, every byte: the file is there from
+    the exporter's start, so no interval is waited out.
     """
     lines = [*UNCOUNTED, *(line for line, _ in COUNTED), *CLOSING]
     expected = counts(lines)
@@ -798,7 +910,7 @@ def test_a_request_that_carries_another_lines_text_counts_as_a_request_and_as_no
     lines = [*INJECTED, *CLOSING]
     expected = counts(CLOSING) | {key(REQUESTS, kind='file', code='404'): len(CARRIED)}
 
-    with exporting(declared, tmp_path, {}) as running:
+    with exporting(declared, tmp_path, {}, often=True) as running:
         (running.log / 'log_out').write_text(text(lines))
 
         assert running.reports(expected) == expected
@@ -808,10 +920,20 @@ def test_a_request_that_carries_another_lines_text_counts_as_a_request_and_as_no
 def test_a_log_out_the_client_moves_aside_and_opens_anew_is_read_from_its_first_line_and_the_old_one_not_again(
     declared: Recorder, tmp_path: Path
 ) -> None:
-    """The client's rotation: it deletes `log_out.old`, renames `log_out` to it, and opens `log_out` anew."""
+    """The client's rotation: it deletes `log_out.old`, renames `log_out` to it, and opens `log_out` anew.
+
+    The first `log_out.old` is written after the exporter's start, so it is a
+    file the exporter has not met: an exporter whose path matched that name too
+    would read it from its first line and count its line beside the first
+    file's. That is the consequence of reading the old name that the case sees.
+    The other one, the renamed file read a second time, comes only once such an
+    exporter has stopped following the file under its new name, some seconds
+    after the rename, and the case has ended by then.
+    """
     first, second = [STARTED, *CLOSING], [STILL_ALIVE, FILE, *CLOSING]
 
-    with exporting(declared, tmp_path, {'log_out.old': text([STILL_ALIVE])}) as running:
+    with exporting(declared, tmp_path, {}, often=True) as running:
+        (running.log / 'log_out.old').write_text(text([STILL_ALIVE]))
         (running.log / 'log_out').write_text(text(first))
         _ = running.reports(counts(first))
         (running.log / 'log_out.old').unlink()
