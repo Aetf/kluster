@@ -294,12 +294,14 @@ on it); GitHub refuses it beside `cancel-in-progress: true`.
 The entrants of each group are few — `zt-physical`'s are the physical
 plan and apply and the drift check, `zt-dns`'s are `up-dns`, the drift
 check and the join proof — so the ceiling is out of reach. A merge-chain
-job therefore ends `cancelled` only by a hand, by its own bound outside
-every step (§3), or with a pending run that a newer push replaces
-(below). `test_workflow_shape` holds every joining job to its
-identity's one group, no two identities to one group, and every entry of
-such a group, a workflow-level one included, to `queue: max`, reading
-group names without regard to case, as GitHub does.
+job's result is therefore `cancelled` only by a hand, by its own bound
+outside every step (§3), or with a pending run that a newer push replaces
+(below). One that no runner took is shown as `cancelled` too, but its
+result is `abandoned`, which the alert reads (§3).
+`test_workflow_shape` holds every joining job to its identity's one
+group, no two identities to one group, and every entry of such a group, a
+workflow-level one included, to `queue: max`, reading group names without
+regard to case, as GitHub does.
 
 What the lock still costs is waiting. Per stack, a deploy job waits
 behind a drift check that holds the identity, and an `up-dns` also
@@ -329,7 +331,7 @@ push                          (AGENTS.md's gate as CI runs it, without
                                runs every step a push does; `checks`
                                runs only on a pull request, and the
                                `alert` job only on a push)
-                            ──any failed on a push──→ alert
+                            ──any failed or abandoned, on a push──→ alert
 
 PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
                               (parallel, report-only; all three or none —
@@ -363,7 +365,7 @@ merge   deploy.yml:         plan-physical ──writes nothing──→ (both up
                             up-physical's Kubernetes report ──→ kubernetes-report
                               (both write the `kubernetes` issue through
                                alert.yml — see the Kubernetes bullet)
-                            any of them failed ──→ alert
+                            any of them failed or abandoned ──→ alert
 
 weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                               (workflow_dispatch only, fired Mondays by
@@ -371,7 +373,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                                trigger App — see the drift bullet;
                                physical's entry also reads Kubernetes
                                against its pin)
-                            any entry failed ──→ alert
+                            any entry failed or abandoned ──→ alert
 
         alert.yml:          write
                               (called, never triggered: it is the `alert`
@@ -1064,14 +1066,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 -   **In a job an alert reads, every step has a bound of its own, and
     the job's bound holds them all.** A job that exceeds its own
     `timeout-minutes` ends **`cancelled`, not `failed`** — the state a
-    job superseded in its group ends in, which must stay silent: a
-    pending `deploy` run (§2) or a `checks` run on `main` that a newer
-    push replaces — while a step that exceeds its own ends `failed`, names itself in
-    the annotation (`The action '<step>' has timed out after N
-    minutes.`), and fails its job, which is what the alert conditions
-    read. So every step of such a job carries a `timeout-minutes` set
-    by the rule above — an order of magnitude above the step's healthy
-    duration, read off green runs, a floor of minutes for a step of
+    job superseded in its group ends in, which must stay silent (the
+    alert-producer bullet below says which are) — while a step that
+    exceeds its own ends `failed`, names itself in the annotation (`The
+    action '<step>' has timed out after N minutes.`), and fails its job,
+    and `failure` is a result the alert conditions read. So every step
+    of such a job carries a `timeout-minutes` set by the rule above — an
+    order of magnitude above the step's healthy duration, read off green runs, a floor of minutes for a step of
     seconds — and the job's own bound is at least the sum of its steps'
     bounds, a `uses:` step counted twice because an action's `post`
     phase runs under the same bound, plus five minutes for the runner's
@@ -1240,7 +1241,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     alerts as every workflow's failure on `main` does, through the
     `alert` job (the next bullet): each apply of the chain is a job of
     its own, and `alert` needs every one of them, so one job fires when
-    any of them failed.
+    any of them failed or found no runner.
 -   **Every workflow that runs on `main` ends in the alert job, and
     the job is one reusable workflow, `alert.yml`.** The rule is a
     definition rather than a list: a workflow with any trigger other
@@ -1250,7 +1251,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     failure — ends in a job named `alert` that
     `needs:` every other job of the workflow, is conditioned
     `always() && github.event_name != 'pull_request' &&
-    contains(needs.*.result, 'failure')`, and `uses:` the producer.
+    (contains(needs.*.result, 'failure') || contains(needs.*.result,
+    'abandoned'))`, and `uses:` the producer.
     The pull-request guard is load-bearing: a fork's run holds no
     secret to mint with, and a pull request's failure is already on the
     pull request. Today that is `checks.yml` on its `push` runs,
@@ -1258,16 +1260,41 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     `deploy.yml`; a test in `checks` holds every workflow the
     definition reaches to it, with none excused, so a workflow added
     later that runs on `main` is red until it alerts.
-    **No alert condition reads `cancelled`.** A `cancelled` job on
-    `main` is then one of three things, none of which alerts: superseded
-    in its group — a pending `deploy` run (§2) or a `checks` run on
-    `main` that a newer push replaces — cancelled by
-    an actor, who already knows, or stopped by its job's own bound outside every step (the
-    residual the step-bound bullet above accepts). A hang inside a step
-    is a failure instead, and alerts. **No job an alert reads sets
-    `continue-on-error`.** On a step, the runner applies it after a
-    timeout has set the step's result, so it would turn a hung step
-    back into a pass. A composite action passes on the same terms when
+    **A job that no runner took ends with the result `abandoned`.** Such
+    a job ran no step, so without an alert a merge whose `plan-physical`
+    found no runner stays unapplied, and a stack's weekly drift check
+    stays undone, with nobody told. GitHub's documentation does not list
+    the result, nor what else it is given to. A job whose runner was
+    lost partway may read it too, since the runner's source has the word
+    for a job whose runner lost its claim on it (`JobDispatcher.cs` at
+    runner v2.338.2), and then the same alert covers it (§3.4). What the
+    condition rests on is what public runs print of it: run 37364645157
+    of `theforeman/foremanctl` for a lone job, and run 51190111598 of
+    `markuplint/markuplint` for an entry of a matrix, whose one result
+    where its entries disagree is not documented either (above). What a
+    job that calls a workflow reads, `kubernetes-issue` and
+    `kubernetes-report` here, is not known: if it is another word, the
+    `kubernetes` issue is missing its entry, with no alert, until the
+    chain's next run. If GitHub renames `abandoned`, such a job raises
+    no alert and nothing here fails. The new word would show in `checks`
+    on a pull request, which passes on `success` alone and prints each
+    result it read.
+    **No alert condition reads `cancelled`.** A job on `main` with that
+    result is one of three things, none of which alerts: superseded in
+    its group, whether it ran or still waited for a runner — a pending
+    `deploy`, `drift` or `images` run, or a `checks` run on `main`, that
+    a newer run replaces — cancelled by an actor, who already knows, or
+    stopped by its job's own bound outside every step (the residual the
+    step-bound bullet above accepts). A hang inside a step is a failure
+    instead, and alerts. **Residual: the alert job needs a runner too.**
+    When no runner takes it either, no issue is written, and only the
+    run's own page shows what happened: that a merge is not applied,
+    that `main` is red, that an image is not published, or that the
+    week's drift check did not run. The next merge applies `main` whole,
+    and the next drift run is a week away.
+    **No job an alert reads sets `continue-on-error`.** On a step, the
+    runner applies it after a timeout has set the step's result, so it
+    would turn a hung step back into a pass. A composite action passes on the same terms when
     an inner step sets it, so the step-bound test refuses one on such a
     job, on any of its steps, and on any step of a local composite
     action one of them uses, nested ones included. **The run that
@@ -1297,6 +1324,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     change the gate now refuses, or a step that failed on something
     outside the repository (a tool download, the registry); re-run it for
     the second, and open a pull request that fixes the tree for the first.
+    A job that no runner took, shown as `cancelled` with no step run, says
+    nothing of the change, and its run is re-run whole.
     An `images` failure leaves a tag missing or half stitched until the
     next run on `main`: every one selects every image and builds and
     publishes whichever tag is missing (§4), but a push triggers it only
@@ -1362,10 +1391,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     found — a diff — or in an error before the comparison (the ZeroTier
     join, the state backend, a provider credential; the credential
     partition below says how a blank secret shows), which is re-run once
-    its cause is gone and is not drift. A diff means
-    something changed behind Pulumi's back, the device files and the
-    OCI console being the realistic sources. Review it by hand, then
-    either change the code to what reality should be and merge it,
+    its cause is gone and is not drift. An entry that no runner took is
+    shown as `cancelled` and has no log: that stack was not checked, and
+    `mise x -- gh workflow run drift.yml --repo Aetf/kluster` checks
+    every stack again. A diff means something changed behind Pulumi's
+    back, the device files and the OCI console being the realistic
+    sources. Review it by hand, then either change the code to what reality should be and merge it,
     which deploys it, or put reality back as the code says with
     `mise x uv -- uv run ci-stack <stack> up --refresh` from the root of
     the checkout that holds `.credentials/`, with `--run-program` as
@@ -1408,13 +1439,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     from the checkout,
     `mise x -- gh workflow run drift-trigger.yml --repo Aetf/kluster-ops`, and
     the drift run it dispatches is that week's.
--   **§3.3 An apply that timed out or was cancelled.** A timed-out
-    apply is its `Up` step exceeding its own bound: the annotation, on
-    the run summary above the job's steps, reads `The action 'Up' has
-    timed out after N minutes.`, the step and the job are failed, and
-    the `alert` job fires (the step-bound bullet above). A deploy an
-    actor cancels mid-apply ends `cancelled` and raises no alert, and
-    needs the same procedure. GitHub stops a timed-out step the way it
+-   **§3.3 An apply that timed out, was cancelled or crashed.** A
+    timed-out apply is its `Up` step exceeding its own bound: the
+    annotation, on the run summary above the job's steps, reads `The
+    action 'Up' has timed out after N minutes.`, the step and the job are
+    failed, and the `alert` job fires (the step-bound bullet above). A
+    deploy an actor cancels mid-apply ends `cancelled` and raises no
+    alert, and needs the same procedure. GitHub stops a timed-out step the way it
     cancels a job, and what it signals is the step's shell alone: SIGINT,
     then SIGTERM, then a kill, seconds apart (`ProcessInvoker.cs` at
     runner v2.338.2). `pulumi`, which that shell started through
@@ -1501,6 +1532,15 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
         every record. A refresh settles every kind of pending operation
         except a create; for each create, look the resource up in its
         provider.
+        -   **The file also holds the create's URN under `resources`**:
+            a later `up` made the resource again, which can follow a
+            crash (below), or the create was half of a replacement. Clear
+            the create as in the next case, and adopt nothing, since an
+            import refuses a URN the state holds. Then delete in the
+            provider the one whose ID no entry of that URN carries, which
+            is the one the stopped apply made. There can be two entries:
+            the one with `delete: true` is an old resource, and the next
+            `up` deletes it. The cases below are for every other create.
         -   **The create never happened**: `mise x uv -- uv run
             ci-stack <stack> refresh --clear-pending-creates` drops it,
             with `--run-program` as well for `physical`, for the reason
@@ -1554,14 +1594,40 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
         once another merge has deployed, so it would apply the older
         code over stacks a newer run already brought forward.
 
+    **An apply whose `pulumi` crashed needs steps 0, 1, 3 and 4.**
+    [pulumi.md](pulumi.md) §3.5 says how to tell the crash that is
+    known, and what it leaves. A crashed `pulumi` exited by itself, so
+    `stack-up` has deleted its lock (below), and step 2 has nothing to
+    remove. So from the start it is as after step 2 of a killed apply:
+    no lock refuses an `up`, step 0's hold is all that stops one, and
+    giving up partway means adopting or deleting first, as above. Step 1
+    then does not wait for a run already made, whose `up` would go ahead
+    over the pending operations. `mise x -- gh run view <databaseId>
+    --repo Aetf/kluster --json jobs --jq '.jobs[] | select(.status ==
+    "in_progress") | .name'` names the jobs a run has going. A run with
+    an `up-…` job among them is let end, since a cancel would stop that
+    `up` partway, and where it applied this stack, step 3's first case is
+    what it left. Any other run that is not over applies nothing at that
+    moment, and is cancelled, whether it waits for a runner, for its
+    group or for an approval, with `mise x -- gh run cancel <databaseId>
+    --force --repo Aetf/kluster`. Without `--force`, a job whose `if`
+    names `always()` still runs after a cancel, as `up-k8s-base` would
+    behind a cancelled `up-dns`.
+
+    Step 2 is run as well where the lock may still be there: the `Up`
+    step's annotation says that it may be left, or the `up` was run at a
+    workstation, through `ci-stack`, which deletes no lock. Neither is
+    sure to hold one, so a run already made is cancelled there too.
+
     **A lock left by a `pulumi up` that exited by itself is the deploy's
     to clear, not this procedure's.** `pulumi` deletes its lock on the
     way out, and reports a delete that failed — the backend not
     answering at the end of the run — as the diagnostic `there was a
     problem deleting the lock at <key>`, leaving its exit status as the
-    update made it, a success included. So every `Up` step in
-    `deploy.yml` is one line, `stack-up` with the stack and the
-    arguments its `pulumi up` takes (`src/kluster/scripts/stack_up.py`),
+    update made it, a success included. A `pulumi` that crashed exits by
+    itself too, and may not have tried the delete. So every `Up` step in
+    `deploy.yml` is one line, `stack-up` with the stack and the arguments
+    its `pulumi up` takes (`src/kluster/scripts/stack_up.py`),
     which runs `pulumi up` and deletes the run's lock once `pulumi` has
     exited by itself, failed or not. The proof that a lock is the run's
     own is what `pulumi` writes into it, the PID, the hostname and the
@@ -1603,7 +1669,25 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     run: the failed job names the stack, and its failed step what
     stopped it.
     -   **A step that timed out**, an `Up` among them, is §3.3, which
-        also covers a lock a step left.
+        also covers an `Up` whose `pulumi` crashed and a lock a step left.
+    -   **A job that no runner took** is shown as `cancelled`, with no
+        step run. It applied nothing, and the dispatch below is all it
+        needs.
+    -   **An `up` job whose `Up` step started and never ended**, its
+        runner lost partway, was cut off in the middle of its apply. It
+        leaves the stack's lock, and the operations that were in flight
+        pending in the state, as a killed apply does. What follows is
+        §3.3 whole, from step 0, and not the dispatch below alone. Wait
+        until an hour after the job ended before its step 2. A runner
+        that only the forge has lost goes on applying after the forge
+        shows the run as over: it keeps the job until five minutes after
+        its claim on it lapsed (`JobDispatcher.cs` at runner v2.338.2),
+        and kills `pulumi` when it ends the job. Those five minutes, the
+        bounds of the steps whose `post` phase still runs and the
+        runner's own phases come to 45 minutes at most. `pulumi cancel`
+        would take the lock from under that apply, which would then write
+        its own state over what step 3 wrote. The wait is safe, since the
+        lock refuses every `up`.
     -   **`plan-physical` failed, or `up-physical-state` refused** a
         resource step: the bullets on the plan job's verdict above say
         what each answer means.

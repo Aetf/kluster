@@ -41,14 +41,16 @@ credentials in its environment, which open the whole state.
 
 **Once `pulumi` has exited by itself, failed or not, the lock it still
 holds on the stack is deleted** (`kluster.scripts.state_backend.locks`). The
-lock is there when the backend did not answer `pulumi`'s own delete, and
-what proves it is that process's is what `pulumi` wrote into it: the
-command reads the time before it starts `pulumi` and the pid of the process
-it starts, which is `pulumi`'s own: the `pulumi` on `PATH` is the pinned CLI
-itself, which the step's `mise x` puts there. The release deletes no lock
-but one naming that pid and this machine, taken no earlier than that time. A release that could not finish fails
-the command with an annotation naming the stack, because the next `up`
-refuses on the lock it may have left (framework/ci.md §3.3).
+lock is there when the backend did not answer `pulumi`'s own delete, or when
+`pulumi` crashed, which ends it by itself and may leave the delete untried
+(framework/pulumi.md §3.5). What proves the lock is that process's is what
+`pulumi` wrote into it: the command reads the time before it starts `pulumi`
+and the pid of the process it starts, which is `pulumi`'s own: the `pulumi`
+on `PATH` is the pinned CLI itself, which the step's `mise x` puts there. The
+release deletes no lock but one naming that pid and this machine, taken no
+earlier than that time. A release that could not finish fails the command
+with an annotation naming the stack, because the next `up` refuses on the
+lock it may have left (framework/ci.md §3.3).
 
 **A `pulumi` that a signal ended keeps its lock.** `pulumi` traps SIGINT and
 SIGTERM during an update, cancels and exits by itself, so the signal that

@@ -906,8 +906,9 @@ def test_no_job_that_runs_pulumi_for_a_pull_request_joins() -> None:
     assert running & joining == set()
 
 
-#: Every result a job a condition reads can end in.
-JOB_RESULTS: tuple[str, ...] = ('success', 'failure', 'cancelled', 'skipped')
+#: Every result a job a condition reads can end in; a job no runner took ends
+#: `abandoned` (framework/ci.md §3).
+JOB_RESULTS: tuple[str, ...] = ('success', 'failure', 'cancelled', 'skipped', 'abandoned')
 
 DEPLOY = GITHUB / 'workflows' / 'deploy.yml'
 
@@ -1011,7 +1012,7 @@ def test_dns_runs_only_once_physical_was_applied_by_whichever_up_its_plan_named(
     The plan's verdict runs at most one of `up-physical` and
     `up-physical-state` and skips the other, so `up-dns` runs on each being
     skipped or succeeding; a failed, timed-out, refused or cancelled `up` of
-    either stops it (framework/ci.md §3). Its condition is evaluated over
+    either stops it, and so does one no runner took (framework/ci.md §3). Its condition is evaluated over
     every combination of results up its chain.
     """
     assert _runs_exactly_on('up-dns', _physical_gate_passed) == []

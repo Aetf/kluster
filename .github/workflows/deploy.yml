@@ -224,8 +224,8 @@ jobs:
         # commit, and `--skip-preview` keeps it to one run of the program.
         # It releases the lock its `pulumi` left, as `stack-up` does. A
         # refresh records no pending operation, so one killed at this bound
-        # leaves only the stack's lock, which framework/ci.md §3.3's steps 1
-        # and 2 remove.
+        # leaves only the stack's lock, and framework/ci.md §3.3 without its
+        # step 3 is what follows.
         timeout-minutes: 15
         env:
           # `physical`'s own passphrase, as in `plan-physical`.
@@ -507,11 +507,14 @@ jobs:
     # Nothing stands between a merge and a live apply, so a broken chain is
     # otherwise entirely silent: you would believe main was deployed when it
     # is not. The chain's alert is the `alert` job every workflow that runs
-    # on `main` ends in (framework/ci.md §3): it needs every other job, so a
-    # failure in any of them raises one `routine` alert, keyed by this
-    # workflow, whose playbook is framework/ci.md §3.4.
+    # on `main` ends in (framework/ci.md §3): it needs every other job, so one
+    # that failed, or whose result reads `abandoned`, as that of a job no runner
+    # took does, raises one `routine` alert, keyed by this workflow, whose
+    # playbook is framework/ci.md §3.4.
     needs: [plan-physical, up-physical, up-physical-state, up-dns, up-k8s-base, up-apps, kubernetes-issue, kubernetes-report]
-    if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
+    if: >-
+      always() && github.event_name != 'pull_request'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))
     uses: ./.github/workflows/alert.yml
     with:
       tier: routine

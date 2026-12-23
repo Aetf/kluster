@@ -2208,10 +2208,14 @@ NOT_ON_MAIN = frozenset({'pull_request', 'workflow_call'})
 
 #: The one condition every `alert` job is written with (framework/ci.md §3):
 #: after every needed job, whatever its result; never for a pull request; and
-#: only when one of them failed. Compared whole, whitespace folded, because a
-#: condition that merely contains these words can mean their opposite --
-#: `!contains(...)`, or `always() || ...`.
-ALERT_CONDITION = "always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')"
+#: only when one of them failed, or read `abandoned`, which GitHub gives a job
+#: no runner took though its documentation does not list it. Compared whole,
+#: whitespace folded, because a condition that merely contains these words can
+#: mean their opposite -- `!contains(...)`, or `always() || ...`.
+ALERT_CONDITION = (
+    "always() && github.event_name != 'pull_request' "
+    "&& (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))"
+)
 
 #: What a job's own bound holds beyond its steps' bounds: the runner's *Set up
 #: job* and *Complete job*, which run under no step's bound (framework/ci.md
@@ -2291,6 +2295,12 @@ def test_every_workflow_that_runs_on_main_ends_in_the_alert_job() -> None:
     one condition every caller writes, which stands it down for a pull request
     because a fork's run holds no secret to mint with and a pull request's
     failure is already on it.
+
+    The condition raises on a job that failed and on one no runner took, and
+    on neither a skipped job nor a cancelled one, which is how a superseded
+    job ends. What is held here is that each workflow carries it as written.
+    That GitHub gives a job no runner took the result `abandoned`, and that
+    the condition then holds, only a live run shows.
     """
     running_on_main = _workflows_running_on_main()
 

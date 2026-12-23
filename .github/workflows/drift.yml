@@ -155,7 +155,9 @@ jobs:
   # so the condition is the one condition every caller writes.
   alert:
     needs: [drift]
-    if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
+    if: >-
+      always() && github.event_name != 'pull_request'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))
     uses: ./.github/workflows/alert.yml
     with:
       tier: routine

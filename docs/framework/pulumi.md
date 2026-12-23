@@ -1155,13 +1155,13 @@ for, and each side holds the lock of its own state only.
 -   **An `up`**: the state is the last one written whole, and the
     operations in flight are pending in it. In CI, `stack-up` has deleted
     the lock, so nothing stops the next `up`, a run the `deploy` group
-    queued behind this one included, and it only warns of them. Settle
-    them by step 3 of ci.md §3.3, then dispatch by its step 4. Its steps 1
-    and 2 come first where the lock is still there: the `Up` step's
-    annotation says it may be, or the `up` was run by hand, through
-    `ci-stack` (§3.4) or the operator driver (§3.3), neither of which
-    deletes a lock `pulumi` left. For an operator stack, those steps run
-    through the driver, and its next `up` stands in for the dispatch.
+    queued behind this one included, and it only warns of them. ci.md
+    §3.3, in its paragraph on an apply whose `pulumi` crashed, says which
+    of its steps follow, for an `up` of the chain and for one run through
+    `ci-stack` (§3.4). An operator stack has no chain to hold or to
+    dispatch, and its driver (§3.3) deletes no lock `pulumi` left. So once
+    no other run of that stack is live, its recovery is those steps 2 and
+    3 through the driver, and then its next `up`.
 
 **Which releases have it.** A preview, 3.274.0 to 3.277.0: from 3.278.0
 on, a preview serializes no snapshot. An `up`, every release, 3.283.0

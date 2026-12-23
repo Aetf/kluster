@@ -374,7 +374,9 @@ jobs:
   # The alert job (framework/ci.md §3); its playbook is §3.1 there.
   alert:
     needs: [static, prose, tests-0, tests-1, tests-2, checks]
-    if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
+    if: >-
+      always() && github.event_name != 'pull_request'
+      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'abandoned'))
     uses: ./.github/workflows/alert.yml
     with:
       tier: routine
