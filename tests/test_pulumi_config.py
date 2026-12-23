@@ -572,7 +572,6 @@ def test_a_whole_map_sync_against_a_backend_that_does_not_answer_starts_one_run(
         open_vault=_unopened,
         open_environment=lambda: UNANSWERING_ENVIRONMENT,
         runner=bounded,
-        ask=_never_asked,
     )
 
     with caplog.at_level(logging.INFO), pytest.raises(pulumi_config.SlotRefused) as refused:
@@ -637,10 +636,6 @@ def test_a_sync_whose_forge_opens_after_its_backend_was_stopped_at_the_bound_sta
 
 def _unopened() -> escrow.Vault:
     raise AssertionError('the sync opened the kit, which none of the rows it walked needs')
-
-
-def _never_asked(prompt: str) -> str:
-    raise AssertionError(f'the sync asked for a value, which none of the rows it walked takes: {prompt}')
 
 
 @pytest.mark.parametrize(

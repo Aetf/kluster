@@ -1523,7 +1523,7 @@ def _unprinted(device: devices.Device | devices.SealedRecord, caplog: pytest.Log
 
 
 def _sync_context(machine: NoBundle, kit: KdbxStore, registry: escrow.Registry) -> slot_map.Context:
-    """What `derived sync` may reach for, opened by the command's own `cli._sync_context`, and asking nothing.
+    """What `derived sync` may reach for, opened by the command's own `cli._sync_context`.
 
     The forge among it: its admin token is read out of the `github` stack the
     context opens, so a walk refused there is refused as the command's is.
@@ -1533,9 +1533,7 @@ def _sync_context(machine: NoBundle, kit: KdbxStore, registry: escrow.Registry) 
     )
     # The fixture's kit, unlocked already, where the command opens the one it is pointed at.
     command.kit = kit
-    context = cli._sync_context(command)  # pyright: ignore[reportPrivateUsage]
-    context.ask = _refuse
-    return context
+    return cli._sync_context(command)  # pyright: ignore[reportPrivateUsage]
 
 
 def test_derived_sync_with_no_kit_named_is_refused_before_its_walk_starts(monkeypatch: pytest.MonkeyPatch) -> None:

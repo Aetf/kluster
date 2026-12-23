@@ -827,11 +827,10 @@ def build_parser() -> argparse.ArgumentParser:
             'Fill the GitHub secrets of the rows whose value can be obtained here again and copied in: an '
             'escrowed secret, recovered with the kit; the `ci` client bundle, issued afresh under the '
             'escrowed CA on every run, so the one CI held is replaced and keeps working until it expires; a '
-            'value generated inside a stack and read back out of its state; a constant this repository '
-            'records, for a workflow input that can only be a secret; and a value that is typed in because '
-            'this slot is the only place it is stored. A row read out of a stack whose secrets another stack '
-            "cannot open is copied into that other stack's committed configuration as well -- the kubeconfig, "
-            "from physical's state into k8s-base's and apps's -- and a stack already holding the value is left "
+            'value generated inside a stack and read back out of its state; and a constant this repository '
+            'records, for a workflow input that can only be a secret. A row read out of a stack whose secrets '
+            "another stack cannot open is copied into that other stack's committed configuration as well -- the "
+            "kubeconfig, from physical's state into k8s-base's and apps's -- and a stack already holding the value is left "
             'alone, so the file to commit changes only when the value did. The same copy writes the '
             f"workstation's kubeconfig, at {lib_workstation.KUBECONFIG_NAME}, mode 0600, and leaves a file "
             'already holding the value alone. Resolve, push, verify, per row, so a '

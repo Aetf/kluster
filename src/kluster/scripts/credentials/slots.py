@@ -17,10 +17,11 @@ reads, only prints, are one dataclass, `Recorded`, under the term §3 names each
 by.
 
 **Every value comes from one of five places**, which is the row's source class.
-Four of them hold a value that can be obtained again, and `derived sync` copies
-those into their slots -- the GitHub secrets, and the Pulumi config secrets of
-every such row whose value nobody types in; the remaining one is born into its
-slot and is no business of that command:
+The derived, the state-read and the decided values can be obtained again from
+here, and `derived sync` copies those into their slots -- the GitHub secrets,
+the Pulumi config secrets, and the kubeconfig's workstation slot. A minted value
+is born into its slot, and a manual one is delivered when a person hands it
+over, so filling the slots of either is no business of that command:
 
 -   **derived** -- obtainable again from the kit alone, with no provider
     involved. Most such rows are an escrow label (§2.2): the value is
@@ -58,7 +59,8 @@ slot and is no business of that command:
     makes -- some are carried from the legacy cluster, piped from the Secret
     that holds them there (the mail relay's DKIM key, and Grafana's client
     identifier and secret), and some are installed by another tracker's
-    automation entirely (the UDM and libvirt SSH identities, §3).
+    automation entirely (the UDM and libvirt SSH identities, §3). Such a row
+    records what takes the value from the person, and where it lands.
 -   **decided** -- not a credential at all, but a constant this repository
     holds in `conventions` that a continuous-integration job needs beside one.
     There is one: the overlay network's id, which a workflow can only pass as a
@@ -97,14 +99,13 @@ the name is in the listing and its timestamp moved (`github_secrets.py`).
 
 from __future__ import annotations
 
-import getpass
 import logging
 import stat
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, get_args
+from typing import Annotated, ClassVar, Literal, NoReturn, get_args
 from urllib.parse import urlsplit
 
 from pulumi.runtime import rpc
@@ -441,8 +442,6 @@ class Context:
     #: How that `pulumi` is invoked. A seam, so a state read is testable
     #: without a backend, exactly as the config slot's is.
     runner: Runner = pulumi_config.run_pulumi
-    #: How a manual row asks. `getpass`, so a typed value never echoes.
-    ask: Callable[[str], str] = getpass.getpass
     _forge: Annotated[Forge | None, Secret] = field(default=None, init=False, repr=False, compare=False)
     _vault: Annotated[escrow.Vault | None, Secret] = field(default=None, init=False, repr=False, compare=False)
     _environment: Annotated[pulumi_config.BackendEnvironment | None, Secret] = field(
@@ -750,7 +749,7 @@ class Decided(SingleValue):
     """A constant this repository holds, copied into a slot that can only take a secret.
 
     Not a credential and not a secret, which is why it is its own class rather
-    than a `Manual` an operator would be asked to re-type: the value is in
+    than a `Manual`, whose value a person hands over: this one is in
     `conventions`, a checkout is the whole of what it takes to obtain it, and
     nothing about it rotates. It exists for the one such value CI needs beside
     a credential -- the overlay network's id, which a workflow input can only
@@ -773,37 +772,29 @@ class Decided(SingleValue):
 
 @dataclass(frozen=True)
 class Manual(SingleValue):
-    """A value from outside this system; nothing here mints or derives it.
+    """A value from outside this system, which a person hands over; nothing here mints or derives it.
 
-    Asked for when the slot is empty, and asked for again only when the operator
-    names the row: a full run must not stop to re-type a value that is already
-    in place, and a rotation must not be silently skipped.
+    Its slots are filled when it is handed over, so a push has nothing to copy,
+    and this map's job for such a row is to record what takes the value.
     """
 
     kind: ClassVar[str] = 'manual'
 
     describes: str
-    #: Where the operator gets it, printed at the moment they are asked.
-    console: str
-    #: What takes it from them and delivers it, where anything does. Empty for
-    #: a row whose only delivery is this map's own sink.
+    #: The command that takes the value and delivers it. Empty for a row none
+    #: does, whose delivery is a paste into the stack's configuration.
     command: str = ''
-    #: How that command takes it: typed in, or piped in from where it is held
-    #: (`devices.SealedRecord.taken`).
+    #: How it is handed over: typed in or piped in to that command
+    #: (`devices.SealedRecord.taken`), or pasted where there is none.
     taken: str = 'typed in'
 
     def describe(self) -> str:
         by = f', delivered by `{self.command}`' if self.command else ''
         return f'{self.taken}: {self.describes}{by}'
 
-    def value(self, context: Context) -> str:
-        log.warning('%s is neither minted nor derived; it comes from here:', self.describes)
-        for line in self.console.splitlines():
-            log.warning('  %s', line)
-        secret = context.ask(f'{self.describes}: ').strip()
-        if not secret:
-            raise SlotRefused(f'{self.describes} is required')
-        return secret
+    def value(self, context: Context) -> NoReturn:
+        _ = context
+        raise SlotRefused(f'a person hands this value over, so it cannot be pushed from here; {self.describe()}')
 
 
 # --------------------------------------------------------------------------
@@ -860,12 +851,12 @@ class Row:
     def config_sinks(self) -> tuple[PulumiConfig, ...]:
         """The Pulumi config secrets among the targets that `sync` fills, which is not all of them.
 
-        A typed-in row's config secrets are filled by the command that takes
-        the value -- `credentials derived <row> record` (`devices.py`), or the
-        paste the row's console steps describe -- and a minted row's by its
-        mint, which `sync` passes over whole. Every other source is one this
-        module obtains on its own, so its config slots are a copy `sync` makes
-        like any GitHub one.
+        A manual row's config secrets are filled by the command that takes the
+        value -- `credentials derived <row> record` (`devices.py`) -- or by a
+        paste where no command does, and a minted row's by its mint, which
+        `sync` passes over whole. Every other source is one this module obtains
+        on its own, so its config slots are a copy `sync` makes like any GitHub
+        one.
         """
         if isinstance(self.source, Manual | Minted):
             return ()
@@ -958,7 +949,7 @@ def _device(member: str, *, onward: tuple[Channel, ...] = ()) -> Row:
     sealed = () if device.sealed is None else (SealedSecret(device.sealed),)
     return Row(
         register=device.register,
-        source=Manual(device.title, device.console, command=f'credentials derived {device.member} record'),
+        source=Manual(device.title, command=f'credentials derived {device.member} record'),
         targets=(*(PulumiConfig(device.stack, field.key) for field in device.fields), *onward, *sealed),
     )
 
@@ -970,7 +961,6 @@ def _sealed_record(member: str) -> Row:
         register=record.register,
         source=Manual(
             record.title,
-            record.console,
             command=f'credentials derived {record.member} {record.verb}',
             taken=record.taken,
         ),
@@ -1382,13 +1372,10 @@ ROWS: dict[str, Row] = {
     ),
     'gateway-libvirt-identities': Row(
         register='UDM SSH key, libvirt SSH identity',
-        source=Manual(
-            'the gateway and libvirt SSH identities',
-            "Neither is minted here: the gateway's `AuthorizedKeys` component keeps the\n"
-            '  gateway key installed on the device (physical/gateway.md §1.4), and aconfmgr\n'
-            "  provisions the homelab host's service user with its key (physical/\n"
-            '  homelab-host.md §4). The act on this side is the paste into the stack.',
-        ),
+        # No command takes these: automation installs each key on its own side,
+        # and the delivery here is a paste into the stack's configuration
+        # (credentials.md §4.1).
+        source=Manual('the gateway and libvirt SSH identities', taken="pasted into the stack's configuration"),
         targets=(
             PulumiConfig(PHYSICAL_STACK, 'gatewayPrivateKey'),
             PulumiConfig(PHYSICAL_STACK, 'libvirtPrivateKey'),
@@ -1570,21 +1557,21 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
 
     Resolve, push, verify -- per row, every run -- so a first fill and a refill
     after a channel is lost are the same command. The slots are the GitHub
-    secrets, the Pulumi config secrets of a row whose value nobody types in
-    (`Row.config_sinks`), and the workstation slot outside `.credentials/`,
-    the kubeconfig's (`Row.workstation_sinks`), written after its row's
-    config secrets and left alone where it holds the value. A row with none of
+    secrets, the Pulumi config secrets `Row.config_sinks` names, and the
+    workstation slot outside `.credentials/`, the kubeconfig's
+    (`Row.workstation_sinks`), written after its row's config secrets and
+    left alone where it holds the value. A row with none of
     them is skipped with its reason; asking for one by name is an error
     instead, because a request for a specific row that quietly does nothing is
     worse than a refusal.
 
     **What this is for is a copy, not a delivery.** The source classes are set
     out in the module docstring; what decides whether a row belongs to this
-    walk is whether its value can be obtained again. Four of them can, so all
-    four are re-filled here. The *issued* row obtains a fresh certificate under
-    the same authority instead, which has the same effect: each run hands CI
-    one it did not have before, and the one it replaces keeps working until it
-    expires.
+    walk is whether its value can be obtained again. A derived, a state-read
+    and a decided value can, so those rows are re-filled here. The *issued*
+    row obtains a fresh certificate under the same authority instead, which
+    has the same effect: each run hands CI one it did not have before, and the
+    one it replaces keeps working until it expires.
 
     **A minted row is born into its slot and is out of scope.** Such a
     credential is disclosed once, to the call that creates it, so its own
@@ -1594,14 +1581,18 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
     naming one is refused, so the operator hears which command owns it instead
     of watching a run do nothing.
 
+    **A manual row has nothing here to copy.** Its slots are filled when a
+    person hands the value over (`Manual`), and none of them is one this walk
+    fills, so a whole-map run skips it, and naming one is refused with what
+    takes its value.
+
     **A row that cannot produce its value does not stop the walk.** Most of the
-    map is waiting on something -- a stack that has not run, a value nobody has
-    typed in -- and a whole-map run is how an operator finds out what is left,
-    so each such row is reported and the next one is attempted. The refusals are
-    raised together at the end, after everything that could be delivered has
-    been, which is what makes the run's exit status mean "the map is filled".
-    A run naming one row raises immediately instead: there, the refusal *is* the
-    answer.
+    map is waiting on something, such as a stack that has not run, and a
+    whole-map run is how an operator finds out what is left, so each such row
+    is reported and the next one is attempted. The refusals are raised together
+    at the end, after everything that could be delivered has been, which is
+    what makes the run's exit status mean "the map is filled". A run naming one
+    row raises immediately instead: there, the refusal *is* the answer.
 
     **A backend that does not answer within the runner's bound is waited
     out once.** The first run against it stopped at the bound refuses its
@@ -1628,6 +1619,8 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
                     'and obtaining the value again would mint a different credential'
                 )
             continue
+        if only is not None and isinstance(row.source, Manual):
+            row.source.value(context)
         if not row.sinks and not row.config_sinks and not row.workstation_sinks:
             reason = _waiting_on(row)
             if only is not None:
@@ -1635,20 +1628,13 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
             log.info('%s: no GitHub secret slot; still waiting on - %s', name, reason)
             continue
 
-        # One listing per collection, read before the value is obtained: it is
-        # what decides whether a manual row has to ask, and what the freshness
-        # check afterwards is compared against. A row with no GitHub slot reads
-        # none, so the forge is never opened for it.
+        # One listing per collection, read before the push: it is what the
+        # freshness check afterwards is compared against. A row with no GitHub
+        # slot reads none, so the forge is never opened for it.
         before: dict[Slot, str | None] = {}
         if row.sinks:
             log.info('%s: reading what the forge already holds', name)
             before = {slot: context.forge.listing(slot).get(slot.name) for slot in row.sinks}
-        # Naming a row is what turns a typed-in one from "leave what is there"
-        # into "replace it": a full run must not stop to re-type a value that is
-        # already in place, and a rotation must not be silently skipped.
-        if isinstance(row.source, Manual) and only is None and all(before.values()):
-            log.info('%s: already in every slot; `--only %s` replaces it', name, name)
-            continue
 
         log.info('%s: %s', name, row.source.describe())
         try:

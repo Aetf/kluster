@@ -918,20 +918,14 @@ def opened() -> escrow.Vault:
     return Vault(registry=escrow.Registry(root=Path('nowhere')), identity='not-an-identity')
 
 
-def typing_in(value: str) -> Callable[[str], str]:
-    """An operator who answers every prompt with the same thing."""
-    return lambda _prompt: value
-
-
 def context(
     gh: RecordedGh,
     *,
     open_vault: Callable[[], escrow.Vault] = unopened,
     runner: pulumi_cli.Runner | None = None,
-    ask: Callable[[str], str] | None = None,
     backend_url: str | None = None,
 ) -> slots.Context:
-    """A push that reaches nothing real: no kit, no backend, no forge, no terminal."""
+    """A push that reaches nothing real: no kit, no backend, no forge."""
     # `physical`'s passphrase is there because the state reads are of that
     # stack, which is opened under its own and refused without it; the stack
     # passphrase, for the stacks a copy writes into.
@@ -943,7 +937,6 @@ def context(
         open_vault=open_vault,
         open_environment=lambda: resolved,
         runner=runner if runner is not None else RecordedPulumi(),
-        ask=ask if ask is not None else typing_in('typed-in'),
     )
 
 
@@ -1185,54 +1178,6 @@ def test_a_re_push_inside_one_second_is_a_warning_and_not_a_failure(caplog: pyte
     assert 'the listing still reads' in caplog.text
 
 
-#: A row whose value an operator types and whose slot is its only storage.
-TYPED_IN_SLOT = slots.Slot(repository=OPS_REPOSITORY, name='A_TYPED_IN_VALUE')
-TYPED_IN = {
-    'typed-in': slots.Row(
-        register='a value typed in at the prompt',
-        source=slots.Manual('a value typed in at the prompt', 'where the operator reads it'),
-        targets=(TYPED_IN_SLOT,),
-    )
-}
-
-
-def test_a_typed_in_row_is_asked_for_once_and_left_alone_afterwards(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.INFO)
-    gh = RecordedGh()
-
-    _ = slots.sync(context(gh), rows=TYPED_IN, only='typed-in')
-    pushed = slots.sync(context(gh), rows=TYPED_IN)
-
-    # A bring-up run walks the whole map; stopping to re-type a value that is
-    # already in place would make that run interactive for no reason.
-    assert gh.values == {(OPS_REPOSITORY, None, TYPED_IN_SLOT.name): 'typed-in'}
-    assert pushed == []
-    assert 'already in every slot' in caplog.text
-    # The listing read before and the verification after both scope the same
-    # way as the write: `--repo` naming the ops repository, and no `--env`.
-    for invocation in gh.invocations:
-        assert invocation[invocation.index('--repo') + 1] == OPS_REPOSITORY, invocation
-        assert '--env' not in invocation, invocation
-
-
-def test_naming_a_typed_in_row_replaces_what_is_there() -> None:
-    gh = RecordedGh(collections={(OPS_REPOSITORY, None): {TYPED_IN_SLOT.name: '2026-01-01T00:00:00Z'}})
-
-    pushed = slots.sync(context(gh, ask=typing_in('a-new-value')), rows=TYPED_IN, only='typed-in')
-
-    # Rotating it is a new value typed at this command, so naming the row has
-    # to mean "replace" rather than "leave it".
-    assert pushed
-    assert gh.values == {(OPS_REPOSITORY, None, TYPED_IN_SLOT.name): 'a-new-value'}
-
-
-def test_a_typed_in_row_that_is_left_empty_is_refused() -> None:
-    gh = RecordedGh()
-
-    with pytest.raises(SlotRefused, match='is required'):
-        _ = slots.sync(context(gh, ask=typing_in('  ')), rows=TYPED_IN, only='typed-in')
-
-
 def test_a_state_read_pushes_the_output_the_map_names() -> None:
     gh = RecordedGh()
     pulumi = RecordedPulumi(stacks=['physical'], outputs={CI_DNS_IDENTITY: 'an-identity'})
@@ -1452,18 +1397,21 @@ def test_the_kubeconfig_copy_prints_nothing_of_the_value(caplog: pytest.LogCaptu
     assert f'commit Pulumi.{APPS_STACK}.yaml' in caplog.text
 
 
-def test_a_typed_in_row_s_config_slots_are_left_to_its_own_command() -> None:
-    """A device row's config secrets are filled by its `record`, so `sync` neither asks for it nor writes them."""
-    gh = RecordedGh()
+def test_a_manual_row_s_config_slots_are_left_to_its_own_command() -> None:
+    """A device row's config secrets are filled by its `record`, so a walk skips the row and starts no `pulumi`."""
     pulumi = RecordedPulumi(stacks=[PHYSICAL_STACK])
 
-    def never(_prompt: str) -> str:
-        raise AssertionError('sync asked for a value its own record command takes')
+    pushed = slots.sync(context(RecordedGh(), runner=pulumi), rows={'unifi': slots.ROWS['unifi']})
 
-    with pytest.raises(SlotRefused, match='no GitHub secret slot'):
-        _ = slots.sync(context(gh, runner=pulumi, ask=never), only='unifi')
-
+    assert pushed == []
     assert pulumi.invocations == []
+
+
+def test_naming_a_manual_row_is_refused_by_pointing_at_the_command_that_takes_its_value() -> None:
+    with pytest.raises(SlotRefused) as refusal:
+        _ = slots.sync(context(RecordedGh()), only='unifi')
+
+    assert named_leaves(str(refusal.value)) == [('derived', 'unifi', 'record')]
 
 
 def test_the_network_id_is_pushed_from_the_constant_that_decides_it() -> None:
@@ -1482,13 +1430,13 @@ def test_the_network_id_is_pushed_from_the_constant_that_decides_it() -> None:
     }
 
 
-def test_a_minted_row_refuses_by_naming_the_command_that_delivers_it() -> None:
-    # A minted credential is disclosed once, to the call that made it, so this
-    # map can only say where it goes and who puts it there. The command named
-    # is held to the tree rather than to the row's own spelling of it, which a
-    # misspelled row would repeat.
-    name = 'oci-physical'
-
+@pytest.mark.parametrize('name', ['oci-physical', 'unifi'], ids=['minted', 'manual'])
+def test_a_minted_or_manual_row_refuses_by_naming_the_command_that_delivers_it(name: str) -> None:
+    # A minted credential is disclosed once, to the call that made it, and a
+    # manual one is handed over by a person, so this map can only say where
+    # each goes and who puts it there. The command named is held to the tree
+    # rather than to the row's own spelling of it, which a misspelled row
+    # would repeat.
     with pytest.raises(SlotRefused) as refusal:
         _ = slots.ROWS[name].resolve(context(RecordedGh()))
 
@@ -1619,7 +1567,6 @@ def dropping(gh: RecordedGh, pulumi: Dropping) -> slots.Context:
         open_vault=unopened,
         open_environment=lambda: environment,
         runner=pulumi,
-        ask=typing_in('typed-in'),
     )
 
 
