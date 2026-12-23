@@ -1532,7 +1532,8 @@ is the moment nobody can afford to find out later:
 
 ### 7.3.1 Restore rehearsal
 
-**Status: every step has run by hand, across three runs.** The
+**Status: every step has run by hand, across three runs, except step
+5's refusal readings, which no run has taken (`kluster-ops#937`).** The
 rehearsal of 2026-09-18 (`kluster-ops#281`) ran steps 2 to 9 against a
 scratch box, on a dump an operator took with `state-backend dump` from
 a workstation, because the bucket held no object to take
@@ -1549,9 +1550,9 @@ backend served `dns`, `github` and `physical`. Step 1 ran as written on
 the download, listed the prefix and downloaded its newest object,
 `pulumi-state/20261121T023112Z.dump.age`, which the box serving the
 state had uploaded that night. The escrowed backup identity in the kit
-opened it whole, and `pg_restore --list` read its entries. What no run
-has exercised is the drill key's `--identity-file` restore, the form
-the §7.3 workflow is to run (`kluster-ops#57`).
+opened it whole, and `pg_restore --list` read its entries. Beside
+those readings, no run has exercised the drill key's `--identity-file`
+restore, the form the §7.3 workflow is to run (`kluster-ops#57`).
 
 The rest of §7 is outline because a command carries the detail; this
 one is written out because it proves `state-backend restore` against a
@@ -1647,6 +1648,71 @@ failure is cheap:
     is not optional here** — omitted, the bundle lands in the
     workstation slot and its `backend-url` becomes the address
     `mise.toml` hands every later `pulumi` run.
+
+    **Then, while the box is empty, take the two refusal readings**: the
+    box's own dump refuses to upload an archive that holds no stack
+    (§5), before anything has opened the backend and again once
+    something has, which leaves a table and still no stack. Step 6 opens
+    the backend and fills it, so both come before it. The first, in step
+    4's login on the scratch box:
+
+    ```sh
+    sudo systemctl start state-dump.service
+    sudo journalctl -u state-dump.service --no-pager
+    ```
+
+    Then open the backend, from the root of the checkout on the
+    workstation, with step 8's form of the command and for its reason:
+
+    ```sh
+    PGSSLROOTCERT=<scratch>/bundle/ca.crt \
+    PGSSLCERT=<scratch>/bundle/client.crt \
+    PGSSLKEY=<scratch>/bundle/client.key \
+    PULUMI_BACKEND_URL="$(cat <scratch>/bundle/backend-url)&binary_parameters=yes" \
+        "$(mise which pulumi)" stack ls --all
+    ```
+
+    It prints its heading, `NAME  LAST UPDATE  RESOURCE COUNT`, and no
+    stack. One that prints an error in place of the heading opened
+    nothing, and the second reading waits for one that prints it: taken
+    after a failed open, it reads the first reading's box again and
+    prints the same line. One that lists a stack asked another backend,
+    and the bundle's URL is what to read. The second reading is the first
+    one's commands again, and its run is the journal's last, each run
+    opening on systemd's `Starting` line.
+
+    **Both times the start fails, and the journal's last `state-dump:`
+    line is the reading**: `state-dump: the archive holds no stack
+    checkpoint (no key under pulumi_state/.pulumi/stacks/ in
+    pulumi_state), so nothing was uploaded`, and the rest of that line
+    says how a box comes to hold none. The failed start alone is no
+    reading, since on this box a dump fails whatever it holds. The other
+    answers:
+
+    -   `state-dump: the archive holds <n> stack checkpoint(s)` in the
+        run's lines, which then end in `state-dump: rclone failed`: **the
+        refusal is broken**, and the appliance runs the same script.
+        Stop, and record it. B2 refuses step 2's placeholder key, so no
+        object lands and there is none to delete. A run that ends in
+        `state-dump: uploaded <name>` was given a live key: that object
+        is now the newest, the one a recovery takes, and deleting it is
+        the operator's.
+    -   Any other failure, such as `pg_dump failed`, or a dependency job
+        that failed: the run never reached the question. The journal of
+        the unit behind it, `pgstate.service`, `age-install.service` or
+        `rclone-pull.service`, says why, and the reading is taken again.
+
+    A failed run leaves the login notice of §5 on the scratch box, and
+    the box takes it along when step 10 terminates it. No alert follows:
+    the checks of §6 read the appliance's address and the bucket, and
+    neither reading changes either. Record both lines, and what the
+    `stack ls` between them printed, with the commit the box was rendered
+    from, on the rehearsal's issue.
+
+    A replacement of the appliance has no moment for the pair. Its run
+    dumps, replaces and restores in its own hooks, and one that exits 3
+    on an empty backend has already asked it `pulumi stack ls` (§1), so a
+    recovery goes straight to its restore.
 6.  **Restore**: `state-backend restore <object> --bundle
     <scratch>/bundle`, with no `--identity-file`, so the escrowed
     generation in the kit is what opens the object — the first thing the
