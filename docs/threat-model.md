@@ -634,7 +634,9 @@ Renovate's App holds the same and is trusted (§2.4); the configuration on
 
 **Two routes merge with nobody present, and both stay**: the
 dispatcher's `dispatch merge`, which waits for the required checks itself
-and merges only the head it pushed (framework/dispatch.md §2.1), and the
+and moves `main` only to the head it pushed, where a pull request below the
+top of a train lands on the top's checks and has none of its own
+(framework/dispatch.md §2.1), and the
 unattended route, which merges a Renovate bump behind its allow-list and
 its zero-diff proof with nobody reading it (framework/ci.md §3).
 

@@ -122,11 +122,12 @@ class PullRequest:
     #: The full SHA of the tip of the branch it merges into, as the forge last saw it.
     base: str
     comments: tuple[Comment, ...]
-    #: Whether the forge can merge it, as `gh pr view` reports `mergeStateStatus`:
-    #: `BEHIND`, `BLOCKED`, `CLEAN`, `DIRTY`, `UNKNOWN` while it is worked out, and others.
-    merge_state: str = 'UNKNOWN'
     #: How many files it changes against its base.
     changed_files: int = 0
+    #: Whether it is a draft, which the forge itself merges for nobody.
+    draft: bool = False
+    #: The branch it asks to merge into.
+    into: str = MAIN
 
     @property
     def url(self) -> str:
@@ -137,12 +138,30 @@ class PullRequest:
 class Landing:
     """Where a merged pull request landed on the branch it merged into."""
 
-    #: The full SHA of the head it merged at.
-    head: str
-    #: The full SHA of the commit it landed on.
+    #: The full SHA of the commit it landed on. As the forge gives it, it is the commit below everything that landed
+    #: in the same update of the branch, other pull requests' among it (`merge.starts_after`).
     base: str
-    #: The full SHA of the last commit it put there, which the forge writes anew under an id of its own.
+    #: The full SHA of the last commit it put there: its own head where the branch was fast-forwarded over it, and one
+    #: the forge wrote anew where the forge rebased it.
     tip: str
+
+
+@dataclass(frozen=True)
+class Update:
+    """The branch `MAIN` moving from one commit to another, by their full SHAs."""
+
+    before: str
+    after: str
+
+
+@dataclass(frozen=True)
+class Run:
+    """A run of a workflow on a pull request that has not ended."""
+
+    id: int
+    name: str
+    #: The full SHA of the head it runs at.
+    head: str
 
 
 class Bucket(enum.StrEnum):
@@ -163,6 +182,8 @@ class Check:
     bucket: Bucket
     #: The page of the run that reports it, where the forge names one.
     link: str = ''
+    #: The name of the workflow that run is of.
+    workflow: str = ''
 
 
 @dataclass(frozen=True)
@@ -194,7 +215,7 @@ class Wait:
     gives the merge ahead at one head, and how long it goes on unread.
     """
 
-    #: For the forge to report the pushed head, or a merge state, which takes seconds.
+    #: For the forge to report the pushed heads, `main`'s tip or a merge, which takes seconds.
     head: float = 5 * 60
     #: For the required checks, which take ten to twenty minutes.
     checks: float = 60 * 60
@@ -277,9 +298,10 @@ class Gh:
         The refusal quotes the last line of standard error, or of standard
         output where that is empty, and no secret can reach either: what these
         commands print is the ledger's issues, comments and milestones, the
-        code repository's pull requests, labels and branch protection, and the
-        URL of an issue filed or edited, a comment written or a pull request
-        merged, all of which the caller reads anyway;
+        code repository's pull requests, labels, workflow runs, branch
+        protection and the commits `main` moved between, and the URL of an
+        issue filed or edited or a comment written, all of which the caller
+        reads anyway;
         `gh` prints its own credential only from its `auth` commands, which
         nothing here runs.
         """
@@ -384,7 +406,7 @@ class Gh:
         return frozenset(str(f['filename']) for page in pages for f in page)
 
     def pull_request(self, number: int) -> PullRequest:
-        fields = 'number,title,body,state,headRefName,headRefOid,baseRefOid,comments,mergeStateStatus,changedFiles'
+        fields = 'number,title,body,state,headRefName,headRefOid,baseRefOid,comments,changedFiles,isDraft,baseRefName'
         raw = cast(dict[str, Any], self._json(['pr', 'view', str(number), '--repo', CODE, '--json', fields]))
         return PullRequest(
             number=int(raw['number']),
@@ -398,8 +420,9 @@ class Gh:
                 Comment(body=str(c['body']), mine=c['viewerDidAuthor'] is True)
                 for c in cast(list[dict[str, Any]], raw['comments'])
             ),
-            merge_state=str(raw['mergeStateStatus']),
             changed_files=int(raw['changedFiles']),
+            draft=raw['isDraft'] is True,
+            into=str(raw['baseRefName']),
         )
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
@@ -420,7 +443,7 @@ class Gh:
         raw = cast(dict[str, Any], self._json(['api', f'repos/{CODE}/pulls/{number}']))
         if raw['merged_at'] is None:
             return None
-        return Landing(head=str(raw['head']['sha']), base=str(raw['base']['sha']), tip=str(raw['merge_commit_sha']))
+        return Landing(base=str(raw['base']['sha']), tip=str(raw['merge_commit_sha']))
 
     def required_checks(self, number: int) -> list[Check]:
         return self._checks(number, '--required')
@@ -430,7 +453,7 @@ class Gh:
 
     def _checks(self, number: int, *narrowed: str) -> list[Check]:
         """The checks `gh pr checks` reports at the pull request's head, `narrowed` by its flags."""
-        args = ['pr', 'checks', str(number), '--repo', CODE, *narrowed, '--json', 'name,bucket,link']
+        args = ['pr', 'checks', str(number), '--repo', CODE, *narrowed, '--json', 'name,bucket,link,workflow']
         try:
             done = sp.run(['gh', *args], capture_output=True, text=True, timeout=TIMEOUT, check=False)
         except (OSError, sp.TimeoutExpired) as exc:
@@ -445,7 +468,15 @@ class Gh:
                 return []
             raise ForgeError(f'`gh {" ".join(args)}` failed: {done.stderr.strip() or done.returncode}') from None
         try:
-            return [Check(name=str(c['name']), bucket=Bucket(c['bucket']), link=str(c.get('link') or '')) for c in raw]
+            return [
+                Check(
+                    name=str(c['name']),
+                    bucket=Bucket(c['bucket']),
+                    link=str(c.get('link') or ''),
+                    workflow=str(c.get('workflow') or ''),
+                )
+                for c in raw
+            ]
         except (KeyError, ValueError) as exc:
             raise ForgeError(f'`gh {" ".join(args)}` answered in a shape this module does not read: {exc}') from exc
 
@@ -493,8 +524,49 @@ class Gh:
     def unlabel_pull(self, number: int, label: str) -> None:
         _ = self._run(['api', '-X', 'DELETE', f'repos/{CODE}/issues/{number}/labels/{quote(label, safe="")}'])
 
-    def merge(self, number: int, head: str) -> None:
-        _ = self._run(['pr', 'merge', str(number), '--repo', CODE, '--rebase', '--match-head-commit', head])
+    def _main(self) -> tuple[str, str]:
+        """The node id of `MAIN`'s ref, and the full SHA of its tip."""
+        owner, name = CODE.split('/')
+        query = (
+            'query($owner:String!,$name:String!,$ref:String!)'
+            '{repository(owner:$owner,name:$name){ref(qualifiedName:$ref){id target{oid}}}}'
+        )
+        variables = ['-f', f'owner={owner}', '-f', f'name={name}', '-f', f'ref=refs/heads/{MAIN}']
+        ref = self._json(['api', 'graphql', '-f', f'query={query}', *variables])['data']['repository']['ref']
+        return str(ref['id']), str(ref['target']['oid'])
+
+    def main(self) -> str:
+        return self._main()[1]
+
+    def fast_forward(self, commit: str) -> None:
+        ref, _ = self._main()
+        mutation = (
+            'mutation($ref:ID!,$commit:GitObjectID!)'
+            '{updateRef(input:{refId:$ref,oid:$commit,force:false}){ref{target{oid}}}}'
+        )
+        _ = self._run(['api', 'graphql', '-f', f'query={mutation}', '-f', f'ref={ref}', '-f', f'commit={commit}'])
+
+    def updates(self) -> list[Update]:
+        raw = cast(
+            list[dict[str, Any]],
+            self._json(['api', f'repos/{CODE}/activity?ref=refs/heads/{MAIN}&per_page=100']),
+        )
+        return [Update(before=str(update['before']), after=str(update['after'])) for update in raw]
+
+    def headed(self, commit: str) -> int | None:
+        raw = cast(list[dict[str, Any]], self._json(['api', f'repos/{CODE}/commits/{commit}/pulls?per_page=100']))
+        return next((int(pull['number']) for pull in raw if pull['head']['sha'] == commit), None)
+
+    def running(self, heads: Collection[str]) -> list[Run]:
+        raw = self._json(['api', f'repos/{CODE}/actions/runs?event=pull_request&per_page=100'])
+        return [
+            Run(id=int(run['id']), name=str(run['name']), head=str(run['head_sha']))
+            for run in cast(list[dict[str, Any]], raw['workflow_runs'])
+            if run['status'] != 'completed' and run['head_sha'] in heads
+        ]
+
+    def cancel(self, run: int) -> None:
+        _ = self._run(['api', '-X', 'POST', f'repos/{CODE}/actions/runs/{run}/cancel'])
 
     def close(self, number: int, comment: str) -> None:
         _ = self._run(['issue', 'close', str(number), '--repo', LEDGER, '--reason', 'completed', '--comment', comment])

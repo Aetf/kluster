@@ -84,7 +84,7 @@ PAUSE = Wait().queue
 
 def _came(forge: Forge, clock: Clock) -> float:
     """When the turn of `MINE` came."""
-    with turn.taken(forge, MINE, clock.wait()):
+    with turn.taken(forge, [MINE], clock.wait()):
         return clock.now
 
 
@@ -95,7 +95,7 @@ def test_the_later_label_waits_until_the_pull_request_ahead_of_it_merges(first: 
     forge.label_pull(first, turn.LABEL)
     clock = Clock({1500: lambda: forge.merges(first)})
 
-    with turn.taken(forge, first, Clock().wait()):
+    with turn.taken(forge, [first], Clock().wait()):
         assert _came(forge, clock) == 1500
 
     assert first in forge.carry()
@@ -177,7 +177,7 @@ def test_a_queue_that_cannot_be_read_ends_the_wait_for_the_turn() -> None:
 def test_a_termination_signal_takes_the_label_off() -> None:
     forge = Forge()
 
-    with pytest.raises(SystemExit), turn.taken(forge, MINE, Clock().wait()):
+    with pytest.raises(SystemExit), turn.taken(forge, [MINE], Clock().wait()):
         assert forge.carry() == {MINE}
         os.kill(os.getpid(), signal.SIGTERM)
 
@@ -204,7 +204,7 @@ def test_a_holder_passed_while_it_ran_stops_as_it_would_have() -> None:
     class Stopped(Exception):
         pass
 
-    with pytest.raises(Stopped), turn.taken(forge, MINE, Clock().wait()):
+    with pytest.raises(Stopped), turn.taken(forge, [MINE], Clock().wait()):
         forge.unlabel_pull(MINE, turn.LABEL)
         raise Stopped
 
@@ -219,3 +219,32 @@ def test_a_merge_does_not_put_back_a_label_the_repository_lost() -> None:
 
     assert _came(forge, Clock({300: loses})) == pytest.approx(300, abs=PAUSE)
     assert turn.LABEL not in forge.defined
+
+
+def test_a_merge_of_several_has_the_turn_until_each_of_them_merged_or_was_left_out() -> None:
+    forge = Forge()
+
+    with turn.taken(forge, [NEWER, MINE], Clock().wait()) as held:
+        held.leave(NEWER)
+        assert forge.carry() == {MINE}
+        waiting = Clock({300: lambda: forge.merges(MINE)})
+        with turn.taken(forge, [OLDER], waiting.wait()):
+            assert waiting.now == pytest.approx(300, abs=PAUSE)
+
+
+def test_a_merge_of_several_that_stops_takes_every_label_off() -> None:
+    forge = Forge()
+
+    with pytest.raises(ForgeError), turn.taken(forge, [NEWER, MINE], Clock().wait()):
+        raise ForgeError('the push failed')
+
+    assert not forge.carry()
+
+
+def test_a_merge_of_several_whose_first_label_came_off_in_the_wait_keeps_the_place_of_the_next() -> None:
+    forge = Forge(reported={OLDER: PENDING})
+    forge.label_pull(OLDER, turn.LABEL)
+    clock = Clock({300: lambda: forge.unlabel_pull(NEWER, turn.LABEL), 600: lambda: forge.merges(OLDER)})
+
+    with turn.taken(forge, [NEWER, MINE], clock.wait()):
+        assert clock.now == pytest.approx(600, abs=PAUSE)

@@ -270,7 +270,10 @@ in the component. It is the same shape, and the same name, as the
     Merges are **rebase only**: a squash rewrites authorship to the
     merging identity, which for an unattended merge is
     `noreply@github.com`, and a merge commit contradicts the linear
-    history the branch protection asks for. Both carry
+    history the branch protection asks for. `dispatch merge` makes no
+    merge of the forge's: it lands by a fast-forward of `main`
+    ([dispatch.md](dispatch.md) §2.1), which the protection admits only
+    to a commit whose `checks` and `changes` are green (below). Both carry
     `archive_on_destroy` and Pulumi's `protect`, so no run of this
     stack can delete the repository that contains it.
 -   **Environments**: `dns`, `k8s-base` and `apps` (ungated, and
@@ -343,7 +346,13 @@ in the component. It is the same shape, and the same name, as the
     `enforce_admins` is on, including for the account owner: a gate
     the only person who can open it walks around is a
     suggestion, and this one is why a merge to `main` implies a green
-    `checks` and `changes` on an up-to-date branch. The turn a
+    `checks` and `changes` on an up-to-date branch. So does a fast-forward
+    of `main`, by which `dispatch merge` lands: moved with no force, `main`
+    goes only to a commit that holds its tip, and the protection refuses
+    one whose required checks have not passed. Where one move lands
+    several pull requests, that commit is the top one's, and those below
+    it land under its checks ([dispatch.md](dispatch.md) §2 rule 9). The
+    turn a
     `dispatch merge` takes ([dispatch.md](dispatch.md) §2 rule 9) is no
     part of that: it orders the merges and refuses none. A merge implies
     **no** preview, and not for a code change either: the `preview` matrix is

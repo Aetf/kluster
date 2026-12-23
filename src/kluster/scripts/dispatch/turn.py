@@ -1,18 +1,20 @@
 """The turn a merge takes at `main`, so that one merge at a time rebases, runs CI and lands (dispatch.md §2 rule 9).
 
-The turn is `LABEL` on the pull request being merged, and the queue is the
+The turn is `LABEL` on each pull request being merged, and the queue is the
 open pull requests that carry it, in the order of the forge's label events.
-The first holds the turn, and `taken` returns to its caller once that is its
-own. Until then it reads the queue again every `Wait.queue`, and nothing of its
-branch is touched.
+The first holds the turn, and `taken` returns to its caller once that is one
+of its own. Until then it reads the queue again every `Wait.queue`, and nothing
+of its branches is touched.
 
 A pull request that merged is open no longer, so its turn ends with no step
-of the command's; `taken` takes the label off where the command stops any
-other way, a termination signal included. A holder that died leaves its label
+of the command's; `taken` takes the labels off where the command stops any
+other way, a termination signal included. A holder that died leaves its labels
 on, and a waiting merge passes it: it takes the label off the pull request at
 the front once that one has stood there with one head for `GRACE` with no
 check pending, or for `Wait.round` whatever its checks. Those clocks are the
-waiting merge's own.
+waiting merge's own. So a merge of several labels first the one whose checks it
+waits for, and takes the label off one it leaves out (`Turn.leave`), which
+brings the next to the front.
 
 **The turn guarantees nothing.** It saves runs of CI, and `main`'s protection
 is what refuses a merge that `main` moved under. A label a reading missed, or
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 import logging
 import signal
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from types import FrameType
@@ -78,39 +80,24 @@ class TurnForge(Protocol):
         ...
 
 
-@contextmanager
-def taken(forge: TurnForge, number: int, wait: Wait) -> Generator[bool]:
-    """Hold the turn for pull request `number` while the body merges it, once the merges ahead of it are through.
+@dataclass
+class Turn:
+    """The turn a merge took, or none, where the repository has no label for one."""
 
-    It yields whether it took a turn: False, at once and with nothing
-    written, where the repository has no such label. The body ends with the
-    pull request merged, or raises, which takes the label off. So does a stop
-    in the wait, which gives up the pull request's place in the queue.
-    """
-    if not forge.defines_label(LABEL):
-        log.info('the repository has no label `%s`, so this merge takes no turn', LABEL)
-        yield False
-        return
-    came = False
-    before = signal.signal(signal.SIGTERM, _terminated)
-    try:
-        log.info('putting `%s` on #%d', LABEL, number)
-        forge.label_pull(number, LABEL)
-        _wait_for_turn(forge, number, wait)
-        came = True
-        yield True
-    except BaseException:
-        if came:
-            log.info('taking `%s` off #%d', LABEL, number)
-        else:
-            log.warning(
-                '#%d stops before its turn came, which gives up its place: taking `%s` off it, and a merge run again '
-                "waits at the queue's end",
-                number,
-                LABEL,
-            )
+    forge: TurnForge
+    #: The pull requests that carry the label for it.
+    carried: list[int]
+    #: Whether it took one.
+    took: bool
+
+    def leave(self, number: int) -> None:
+        """Take the label off pull request `number`, where this turn put it on."""
+        if number not in self.carried:
+            return
+        self.carried.remove(number)
+        log.info('taking `%s` off #%d', LABEL, number)
         try:
-            forge.unlabel_pull(number, LABEL)
+            self.forge.unlabel_pull(number, LABEL)
         except ForgeError as exc:
             log.warning(
                 '`%s` is not on #%d, or did not come off it, and then the merge behind it passes it: %s',
@@ -118,6 +105,38 @@ def taken(forge: TurnForge, number: int, wait: Wait) -> Generator[bool]:
                 number,
                 exc,
             )
+
+
+@contextmanager
+def taken(forge: TurnForge, numbers: Sequence[int], wait: Wait) -> Generator[Turn]:
+    """Hold one turn for the pull requests `numbers` while the body merges them, once those ahead of it are through.
+
+    `numbers` opens with the one whose checks the body waits for, and the next
+    is the one it waits for where it leaves that one out. Where the repository
+    has no such label it takes no turn, at once and with nothing written. The
+    body ends with each pull request merged or left (`Turn.leave`), or raises,
+    which takes the labels off. So does a stop in the wait, which gives up
+    their place in the queue. A termination signal raises in either case.
+    """
+    took = forge.defines_label(LABEL)
+    turn = Turn(forge, list(numbers) if took else [], took)
+    came = False
+    before = signal.signal(signal.SIGTERM, _terminated)
+    try:
+        if took:
+            for number in numbers:
+                log.info('putting `%s` on #%d', LABEL, number)
+                forge.label_pull(number, LABEL)
+            _wait_for_turn(forge, numbers, wait)
+        else:
+            log.info('the repository has no label `%s`, so this merge takes no turn', LABEL)
+        came = True
+        yield turn
+    except BaseException:
+        if not came:
+            log.warning("this merge stops before its turn came: run again, it waits at the queue's end")
+        for number in list(turn.carried):
+            turn.leave(number)
         raise
     finally:
         _ = signal.signal(signal.SIGTERM, before)
@@ -142,16 +161,17 @@ class _Front:
     quiet: float
 
 
-def _wait_for_turn(forge: TurnForge, number: int, wait: Wait) -> None:
-    """Return once `number` is at the front of the queue, passing each holder at the front that died.
+def _wait_for_turn(forge: TurnForge, numbers: Sequence[int], wait: Wait) -> None:
+    """Return once one of `numbers` is at the front of the queue, passing each holder at the front that died.
 
     A call the forge fails is logged and the queue read again, and once every
-    reading has failed for `Wait.round` the failure is raised. A label that
-    came off `number`, as another merge passing it takes it off, goes on
-    again, at the queue's end. Where the pull request was merged or closed
-    meanwhile, or the repository has lost the label, there is no turn to wait
-    for, and it returns.
+    reading has failed for `Wait.round` the failure is raised. Where the label
+    came off every one of them, as another merge passing them takes it off, it
+    goes on again, at the queue's end. Where none of them is open any longer,
+    or the repository has lost the label, there is no turn to wait for, and it
+    returns.
     """
+    mine = ', '.join(f'#{number}' for number in numbers)
     events: dict[Carrier, LabelEvent] = {}
     front: _Front | None = None
     answered = wait.clock()
@@ -160,31 +180,33 @@ def _wait_for_turn(forge: TurnForge, number: int, wait: Wait) -> None:
             events = _events(forge, events)
             queue = sorted(events, key=lambda carrier: events[carrier])
             now = wait.clock()
-            ahead = next((place for place, carrier in enumerate(queue) if carrier.number == number), None)
+            ahead = next((place for place, carrier in enumerate(queue) if carrier.number in numbers), None)
             if ahead == 0:
-                log.info('#%d has the turn', number)
+                log.info('the turn is that of %s', mine)
                 return
             if ahead is None:
-                if forge.pull_request(number).state != 'OPEN':
-                    log.info('#%d is open no longer, so it waits for no turn', number)
+                standing = [number for number in numbers if forge.pull_request(number).state == 'OPEN']
+                if not standing:
+                    log.info('%s: open no longer, so this merge waits for no turn', mine)
                     return
                 if not forge.defines_label(LABEL):
-                    log.warning('the repository no longer has the label `%s`, so #%d waits for no turn', LABEL, number)
+                    log.warning('the repository no longer has the label `%s`, so %s waits for no turn', LABEL, mine)
                     return
                 log.warning(
-                    '`%s` is not on #%d in this reading, or its event is not listed yet; putting it on, at the '
+                    '`%s` is on none of %s in this reading, or its event is not listed yet; putting it on, at the '
                     "queue's end where it came off",
                     LABEL,
-                    number,
+                    mine,
                 )
-                forge.label_pull(number, LABEL)
+                for number in standing:
+                    forge.label_pull(number, LABEL)
             else:
                 first = queue[0]
                 if front is None or (front.number, front.head) != (first.number, first.head):
                     front = _Front(first.number, first.head, since=now, quiet=now)
                     log.info(
-                        '#%d waits for its turn behind %s, leaving its branch alone (usually 20 to 30 minutes for each)',
-                        number,
+                        '%s waits for its turn behind %s, with nothing pushed (usually 20 to 30 minutes for each merge)',
+                        mine,
                         ', '.join(f'#{carrier.number}' for carrier in queue[:ahead]),
                     )
                 if any(check.bucket is Bucket.PENDING for check in forge.checks(front.number)):
@@ -202,7 +224,7 @@ def _wait_for_turn(forge: TurnForge, number: int, wait: Wait) -> None:
         except ForgeError as exc:
             if wait.clock() - answered >= wait.round:
                 raise
-            log.warning("a call in the wait for #%d's turn failed, reading the queue again: %s", number, exc)
+            log.warning('a call in the wait for the turn of %s failed, reading the queue again: %s', mine, exc)
         wait.sleep(wait.queue)
 
 

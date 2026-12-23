@@ -9,6 +9,7 @@
     dispatch gates harvest <pr>...
     dispatch gates appeal <pr> <report>
     dispatch merge <pr> <head> [--remains <what remains>] [--operator-word <quote> --past <check>...]
+                   [--then <pr> <head> ...]...
 
 Run from the dispatcher's checkout under `mise x uv -- uv run`, which puts the
 pinned `gh` and `jj` on `PATH`. `claim`, `abandon` and `merge` name
@@ -31,7 +32,7 @@ import anthropic
 
 from kluster.lib import workstation
 
-from . import audit, brief, claim, filing, hooks, merge, prcheck, products, record, serialized
+from . import audit, brief, claim, filing, hooks, merge, prcheck, products, record, serialized, train
 from .forge import ForgeError, Gh
 from .gates import appeal, calibrate, calibration, cases, comment, gate, harvest, model, run
 from .gates.forge import GateGh
@@ -50,6 +51,9 @@ SESSION = 'CLAUDE_CODE_SESSION_ID'
 GATE_STEPS = ('calibrate', 'harvest', 'appeal')
 #: The name the check of a pull request is parsed under, which `<pr>` alone stands for.
 RUN = 'run'
+
+#: What joins one pull request of a train to the next on the command line of `dispatch merge`, the bottom one first.
+THEN = '--then'
 
 _WORD_HELP = "the operator's words, quoted whole, licensing what would otherwise refuse; recorded beside the claim"
 
@@ -139,10 +143,15 @@ def build_parser() -> argparse.ArgumentParser:
     _ = appealing.add_argument('report', type=Path, help="a file holding the builder's report")
     merging = commands.add_parser(
         'merge',
-        help='merge a pull request and end its dispatch',
+        help='merge a pull request, or several as one train, and end each dispatch',
         description=(
             'Merge a pull request at the head its builder reported, once the merges ahead of it in the queue at main '
-            'are through, and end its dispatch (dispatch.md §2.1).'
+            f'are through, and end its dispatch (dispatch.md §2.1). Several, at most {train.TRAIN}, land together, each '
+            f'given as one alone is and joined by {THEN}, the bottom one first.'
+        ),
+        usage=(
+            'dispatch merge <pr> <head> [--remains REMAINS] [--operator-word OPERATOR_WORD --past CHECK ...] '
+            f'[{THEN} <pr> <head> ...] ...'
         ),
     )
     _ = merging.add_argument('pr', type=int)
@@ -153,8 +162,9 @@ def build_parser() -> argparse.ArgumentParser:
     _ = merging.add_argument(
         '--operator-word',
         help=(
-            "the operator's words, quoted whole, licensing a merge past the stack previews --past names; "
-            'recorded on the end record beside each of them that did not pass'
+            "the operator's words, quoted whole, licensing this pull request's merge past the stack previews --past "
+            "names; recorded on its end record beside each of them that did not pass. A train's red preview goes past "
+            'only where the word of every pull request in it names it'
         ),
     )
     _ = merging.add_argument(
@@ -219,6 +229,20 @@ def _gate_step(args: argparse.Namespace) -> int:
     return DONE
 
 
+def asked(args: argparse.Namespace) -> list[merge.Asked]:
+    """The pull requests `dispatch merge` is given, the bottom one first."""
+    return [
+        merge.Asked.of(
+            given.pr,
+            given.head,
+            remains=given.remains,
+            operator_word=given.operator_word,
+            past=list[str](given.past),
+        )
+        for given in (args, *args.then)
+    ]
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.command == 'gates':
         return _gate_step(args)
@@ -254,18 +278,7 @@ def _run(args: argparse.Namespace) -> int:
             log.info('#%d is no longer claimed', args.issue)
         return DONE
     if args.command == 'merge':
-        merged = merge.merge(
-            forge,
-            merge.Jj(workstation.repo_root()),
-            args.pr,
-            args.head,
-            session,
-            remains=args.remains,
-            operator_word=args.operator_word,
-            past=list[str](args.past),
-            built=products.Products(),
-        )
-        log.info('%s is merged, and its dispatch ended', merged.url)
+        train.land(forge, merge.Jj(workstation.repo_root()), asked(args), session, built=products.Products())
         return DONE
     content = Path(args.brief).read_bytes()
     dispatch = claim.Dispatch(
@@ -283,6 +296,22 @@ def _run(args: argparse.Namespace) -> int:
     return DONE
 
 
+def parse(argv: list[str]) -> argparse.Namespace:
+    """`argv` parsed; for `dispatch merge`, `then` holds what each `--then` gives, parsed as the first is."""
+    parser = build_parser()
+    if argv[:1] != ['merge']:
+        return parser.parse_args(arguments(argv))
+    parts: list[list[str]] = [[]]
+    for word in argv[1:]:
+        if word == THEN:
+            parts.append([])
+        else:
+            parts[-1].append(word)
+    first, *then = [parser.parse_args(['merge', *part]) for part in parts]
+    first.then = then
+    return first
+
+
 def arguments(argv: list[str]) -> list[str]:
     """`argv` with `dispatch gates <pr>` spelled as the step it is parsed under."""
     if len(argv) >= 2 and argv[0] == 'gates' and argv[1] not in GATE_STEPS and not argv[1].startswith('-'):
@@ -292,7 +321,7 @@ def arguments(argv: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s', stream=sys.stderr)
-    args = build_parser().parse_args(arguments(sys.argv[1:] if argv is None else argv))
+    args = parse(sys.argv[1:] if argv is None else argv)
     try:
         return _run(args)
     except (claim.Refused, appeal.AppealRefused) as exc:
@@ -306,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
         cases.CasesUnreadable,
         claim.WordRefused,
         merge.PastRefused,
+        train.NoTrain,
         comment.EvidenceTooLong,
         comment.EvidenceUnreadable,
         gate.GateUnreadable,
