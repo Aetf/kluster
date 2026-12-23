@@ -2510,8 +2510,8 @@ replacement: §3.6, and §3.7 where no member is left.
     `Ready` and none reporting `DiskPressure`, no `kube-proxy`
     DaemonSet, and the homelab host's available memory, read from its
     `/proc/meminfo`, over `ssh` where the drill runs elsewhere, since
-    the worker grows into its 32 GiB as the scheduler places the
-    platform's pods. That figure is for the record: one that is not read
+    the worker can hold all of its 32 GiB there: as its pods come to use
+    it, and from its start once its domain carries the A380. That figure is for the record: one that is not read
     is named, and stops nothing. Both stores leave `Init`, and `metrics`
     reads the baseline's earliest sample and at least the baseline's
     rows.

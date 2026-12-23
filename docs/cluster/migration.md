@@ -596,8 +596,8 @@ spends its way back (rfc-008 §5.9).
     nothing merges here before the land's revert; after the cut, whose
     revert would copy the stale NAS cache over the live one, the way
     back also takes hath out of `apps` (rfc-008 §5.4). The VPS holds no
-    ingress after Wave C's cut, and is cancelled when hath's soak ends
-    (§4).
+    ingress after Wave C's cut, and is cancelled once that wave's
+    retirement has removed its legacy applications (§4).
 -   **Wave B — homelab VM, light**, and no window. **Its head waited**
     for `deploy.yml` to end in the `alert` job, so that a failed
     deploy's alert does not ride `haos`. The applications: golinks, emailproxy and spoolman, the three
@@ -631,36 +631,47 @@ spends its way back (rfc-008 §5.9).
     which the legacy monitoring's alertmanager posts to Home Assistant;
     and with it go the legacy forward-auth checks' target and the
     portal's endpoints for it (§0 rule 1).
--   **Wave C — homelab heavy, opened by the GPU window**: Wave B's
+-   **Wave C — homelab heavy, around the GPU window**: Wave B's
     legacy applications and the legacy JuiceFS stack, whose last
-    consumer was spoolman, are removed with their claims kept at the end
-    of Wave B's soak, pieces of that wave's retirement (§0 rule 3). The
-    head stops legacy immich, jellyfin, shoko, the legacy monitoring and
-    the legacy mail relay, whose last senders those are. Its first step, before the
-    change that stops the legacy monitoring merges, imports the legacy
-    series of what moves to the control planes into the history store
-    (§2.1). The wave then opens with
-    one drained window that runs the A380's vfio-pci cutover (drain →
-    bind → hostdev → reboot, physical/homelab-host.md §3), which
-    replaces the worker's domain and none of its disks. The cutover takes
-    the legacy cluster's GPU: since kluster-code#253 the legacy device
-    plugin is limited to the A380, which every legacy GPU consumer
-    holds. At the head, a kluster-code
-    change moves that plugin to the UHD 770 iGPU (`8086:4680`), which
-    stays with the host. The legacy GPU consumers are already down when
-    the window binds the A380. They stay down from the head until each
-    move verifies, and a legacy app runs again only through §0 rule 1's
-    rollback, which starts it on the iGPU at any point in the wave
-    (kluster-ops#672).
-    Then the moves, with the new immich and jellyfin taking the A380
-    from their first start: immich (CNPG by recovery from the legacy
-    store, §3 — a path this cluster has not drilled; NAS media PVs
-    re-point in place; ML/thumbnail caches re-derive), jellyfin+shoko
-    (NAS re-point + config copied through the NAS; **verify the TVs'
-    path — IoT → media-VIP allow — before its DNS re-points**,
-    physical/gateway.md §4.2). Jellyfin's discovery stays, through the
-    heard relay on the host (nodes.md §4.1). The VPS's last legacy
-    ingress name is cut here.
+    consumer was spoolman, are removed with their claims at the end of
+    Wave B's soak, pieces of that wave's retirement (§0 rule 3). The
+    wave runs in this order:
+    1.  **The legacy GPU consumers leave the A380.** A kluster-code
+        change moves the legacy device plugin from the A380, the one card
+        it serves, to the UHD 770 iGPU (`8086:4680`), which stays with
+        the host, and legacy immich and jellyfin are restarted onto
+        it. They serve there, at a lower rate, until the stop, and a
+        rollback of §0 rule 1 starts them there at any point of the
+        wave, without touching the worker.
+    2.  **The GPU window**, one drained apply, takes the A380 to the worker
+        (drain → bind → hostdev → boot, physical/homelab-host.md §3). It
+        replaces the worker's domain and none of its disks, and the
+        legacy applications serve through it.
+    3.  **The import** copies the legacy series of what moves to the
+        control planes into the history store (§2.1).
+    4.  **The stop** takes legacy immich, jellyfin, shoko, the legacy
+        monitoring and the legacy mail relay, whose last senders those
+        are. The legacy monitoring is also what alerts on the homelab
+        host, so this cluster's own alerts on that host come first.
+        immich's legacy database keeps running, for a last base backup
+        once its server has stopped and as what a rollback starts the
+        server on.
+    5.  **The land** is two merges: immich, by recovery from the legacy
+        store (§3), with its NAS volumes re-pointed in place and its
+        model cache re-derived; then jellyfin and shoko, on the same NAS
+        data, their configuration streamed into the new claims (§3).
+        immich and jellyfin take the A380 from their first start.
+        **Verify the TVs' path — IoT → media-VIP allow — before `tube`
+        re-points**, physical/gateway.md §4.2. Jellyfin's discovery
+        stays, through the heard relay on the host (nodes.md §4.1).
+    6.  **The cut** is two merges: the public names `photos` and `tube`,
+        the VPS's last legacy ingress names, and then the `tube` row of
+        `LEGACY_VHOSTS`, behind `physical`'s gate.
+
+    The soak holds a restart of the host, on a day the operator picks
+    and recorded as a planned stop (§0 rule 6): the GPU window binds the
+    card on a running host, and only a boot shows that the host binds it
+    ahead of its own driver.
 -   **Wave D — host-native onboarding**: qbittorrent-nox
     (`/var/lib/qBittorrent` profile copy; verify seedwatch category
     paths and hardlink counts survive; outbound-v6 via masquerade
@@ -720,9 +731,9 @@ git history.
 The control planes' readings compare every period with every other
 (§0 rule 6), and for what moves onto them the period before the move
 is on the legacy Prometheus alone. That store stops at Wave C's head
-with the rest of the legacy monitoring, so the head's first step, run
-once before the kluster-code change that stops it merges, copies those
-series into the history store
+with the rest of the legacy monitoring, so a step of the head, run
+once after the GPU window and before the kluster-code change that stops
+it merges, copies those series into the history store
 ([declarative/cluster-infra.md](../declarative/cluster-infra.md) §1
 item 6) with `vmctl`, which `mise.toml` pins.
 
@@ -874,12 +885,12 @@ The history's earliest sample, which the rebuild's baseline reads
 
 | Kind | Technique |
 | --- | --- |
-| CNPG databases | recovery from the legacy object store, not dump/restore reinvention. The legacy databases archive to Google Cloud Storage, one bucket per database, and the new cluster bootstraps from it through the barman plugin once, at the land, with the legacy credential ported; it then archives to the databases' bucket under the database's name, where a land retried after a revert archives again once its rollback has hidden the first land's archive. The drill that stands behind this path is the legacy cluster's: its quarterly `immich-restore-drill` CronJob recovers a scratch cluster (`immich-db-restore`) from the same barman backup, on the legacy operator and against the legacy bucket. That is evidence the backup restores, not that a restore has run on this cluster — none has (operations.md §4) |
+| CNPG databases | recovery from the legacy object store, not dump/restore reinvention. The legacy databases archive to Google Cloud Storage, one bucket per database, and the new cluster bootstraps from it through the barman plugin once, at the land, with the legacy credential ported; it then archives to the databases' bucket under the database's name, where a land retried after a revert archives again once its rollback has hidden the first land's archive. splitpro's database came to this cluster by this path at Wave A2's land, and immich's is rehearsed at Wave C's head: the recovery its land applies fills a scratch cluster, which archives nowhere and is deleted once its rows and extensions read as the legacy database's. From its land on, a database's own drill recovers it from the databases' bucket every month (operations.md §4) |
 | Legacy local-path PVCs | the files reach a pod that mounts the target claim in one of two ways. They are streamed with `tar` through the new cluster's API server (`kubectl exec -i … tar -x`), since a Talos node runs no SSH server, read in the legacy claim's directory on the homelab host or by a one-off pod of the legacy cluster on the claim's node that mounts the claim read-only. Or they are staged on the NAS export on the host and copied inside the application's own pod, which mounts the export beside the claim (syncthing's index, Wave A2). For a stream, the pod on the target claim is a receiver of the component's own where the server would start a store of its own on an empty claim (matrix, Wave A2), and otherwise a one-off pod of the application's user, with the new Deployment at zero for the fill and nothing merging until it is back at one (Wave B's three stores, rfc-008 §5.5). Each copy is read as equal by the digest of its files' digests on both sides (VolSync takes over *after* landing) |
 | NAS-backed data | **no movement** — PVs re-point at the same datasets; the NAS backup regime is untouched |
 | Legacy shared-JuiceFS data | **the cloud syncthing replica goes**, uncopied: the NAS instance holds the full set and serves roaming devices through the balancer. **Two copies are made**, the WebDAV server's own files (Wave A2) and spoolman's database with its backups (Wave B), each read by a one-off pod of the legacy cluster held to the VPS, which mounts the claim read-only, and streamed with `tar` into a pod on the target claim. The reader runs on the VPS because the volume's metadata store is there: from the homelab host every metadata call crosses to it, and the copy crawls |
 | hath cache | copied warm ahead of its land, then the final delta + client state at the land (preserved, not backed — workloads.md §2) |
-| Monitoring TSDB | not migrated whole: the legacy monitoring runs until Wave C's head, whose first step imports the series of what moves to the control planes into the history store with `vmctl` (§2.1), and its claim is then kept cold until its retention would have aged out |
+| Monitoring TSDB | not migrated whole: the legacy monitoring runs until the stop at Wave C's head, ahead of which the series of what moves to the control planes are imported into the history store with `vmctl` (§2.1), and its claim is then kept cold until its retention would have aged out |
 
 **Retained-PV census** (storage.md §3.3): while touching each legacy
 app, its retained-PV directories are identified and either mapped to
@@ -894,7 +905,9 @@ waves leave it:
 
 1.  Legacy VPS: no application is served from it after Wave C's cut,
     and hath has left its egress since its own move; it is cancelled
-    when hath's soak ends (the $30/mo baseline ends). The records that
+    once Wave C's retirement has removed the legacy applications (§0
+    rule 3), since immich's legacy database, that wave's way back, runs
+    on it (the $30/mo baseline ends). The records that
     still name it then are the parked zones' web origin and its anchor;
     with them gone, nothing in `dns` points at the VPS, and the legacy-held
     wrapper of route rows (rfc-008 §3.3) and its relation test are

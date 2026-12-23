@@ -661,9 +661,10 @@ classes its objects fall into (§1.2):
     cluster's check-in going missing, a push.
     Monitoring is behind the sealing controller, whose chart defines the
     SealedSecrets its sealed values arrive in.
-7.  **NFD + Intel GPU device plugin** — inert until the GPU cutover
-    flips vfio on the homelab worker (physical/homelab-host.md §3), present from
-    day 0, so the cutover needs no k8s-base change. The GPU plugin is
+7.  **NFD + Intel GPU device plugin** — present from day 0, so
+    passing the A380 to the worker (physical/homelab-host.md §3) needs
+    no k8s-base change, and inert while the worker's domain does not
+    carry the card. The GPU plugin is
     behind NFD, whose objects it declares, and behind cert-manager,
     whose objects its operator declares. **Both per-node agents run at
     `system-node-critical`**, the node exporter's class

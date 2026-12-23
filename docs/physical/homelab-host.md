@@ -312,22 +312,17 @@ cutover touches no OS image. There are two of them:
 
 The cutover itself — drain → host binds vfio-pci → domain gains
 the PCI hostdev → reboot → device plugin sees the GPU — is the
-drained migration window that opens migration.md Wave C. It takes the
-A380 from the legacy cluster, whose device plugin kluster-code#253
-limited to it, so
-a kluster-code change at the wave's head, before the window, has the
-legacy plugin advertise the iGPU instead. The head also stops every
-legacy GPU consumer (immich's transcoding and machine learning,
-jellyfin), which the wave moves, and they stay down until each app's
-move verifies, so from the head a legacy app runs only when the
-rollback of migration.md §0 rule 1 starts it again. On the iGPU it runs
-at the lower throughput their batch work outgrew, which is what the
-A380 is there for, and the change waits for the head of the wave
-because until then the legacy batch work keeps the A380. With the
-legacy plugin on the iGPU, and its by-path mounts kept clear of the
-stale link above, that rollback starts each app with a GPU at any point
-in the wave, and from the cutover the new immich and jellyfin take the
-A380 from their first start. No probe on a scratch VM comes
+drained window of migration.md Wave C. Ahead of it, at the wave's head,
+a kluster-code change has the legacy cluster's device plugin advertise
+the iGPU in place of the A380, and every legacy GPU consumer (immich's
+transcoding and machine learning, jellyfin) is restarted onto it. They
+serve there until the stop, which follows the window, at the lower
+throughput their batch work outgrew, which is what the A380 is there
+for; the change waits for the head of the wave because until then that
+batch work keeps the A380. With the legacy plugin on the iGPU, and its
+by-path mounts kept clear of the stale link above, the rollback of
+migration.md §0 rule 1 starts each app with a GPU at any point in the
+wave. The new immich and jellyfin take the A380 from their first start. No probe on a scratch VM comes
 first: GPU passthrough is known to work on this host, so the cutover is
 the first time the A380 goes through VFIO for the cluster.
 
