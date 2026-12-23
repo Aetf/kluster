@@ -1639,6 +1639,10 @@ are:
 -   `tests/test_process_sessions.py`'s
     `test_the_pulumi_clis_plugins_stay_in_its_session_and_go_with_it`, the
     premise `tests/process_sessions.py` rests on (§1.2);
+-   `tests/test_stack_up.py`'s
+    `test_the_pinned_pulumi_writes_the_events_the_timing_reads`, which
+    runs `stack-up` against a scratch stack, at its `COMMAND_TIMEOUT` and
+    `CASE_TIMEOUT`;
 -   `tests/test_state_roles.py`, whose stacks are made and listed with the
     CLI: each command it starts, and each `pulumi` and client-tool run of
     the code under test, at its `COMMAND_TIMEOUT`, and each case at its

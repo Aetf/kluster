@@ -1,6 +1,6 @@
 """The Pulumi engine's own vocabulary: the tokens it writes into its state, its exports and its events.
 
-Beside them is the one variable both runs that take `--event-log` need. A flag
+Beside them is the one variable every run that takes `--event-log` needs. A flag
 or a variable that configures a run stays with the code that builds that run.
 
 Each value is the engine's, spelled as the pinned release spells it, and none
@@ -26,6 +26,16 @@ SECRET_SIGNATURE = '1b47061264138c4ac30d75fd1eb44270'
 
 #: The type of the resource every stack has, whose outputs are the stack's.
 STACK_TYPE = 'pulumi:pulumi:Stack'
+
+#: The events that open a resource's step and that close it, as its end or as
+#: its failure. An event carries its kind as the key of its body
+#: (`apitype.EngineEvent`, sdk/go/common/apitype).
+STEP_STARTED = 'resourcePreEvent'
+STEP_ENDED = ('resOutputsEvent', 'resOpFailedEvent')
+
+#: The operation of a step that leaves its resource as it is (`OpSame`,
+#: pkg/resource/deploy).
+SAME = 'same'
 
 #: The variable the CLI registers its debug commands and flags under, among
 #: them `--event-log` (`env.DebugCommands`, sdk/go/common/env). The CLI reads
