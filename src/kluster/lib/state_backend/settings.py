@@ -78,7 +78,6 @@ IMAGE_BUCKET = f'{NAME}-images'
 POSTGRES_REPOSITORY = 'docker.io/library/postgres'
 POSTGRES_TAG = '17'
 POSTGRES_DIGEST = 'sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1'
-POSTGRES_IMAGE = f'{POSTGRES_REPOSITORY}:{POSTGRES_TAG}@{POSTGRES_DIGEST}'
 
 #: The uid the official image runs Postgres as; the data directory, and the
 #: directory its socket is shared through, are owned by it.
@@ -96,7 +95,6 @@ POSTGRES_UID = 999
 PGBOUNCER_REPOSITORY = 'ghcr.io/cloudnative-pg/pgbouncer'
 PGBOUNCER_TAG = '1.26.1'
 PGBOUNCER_DIGEST = 'sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d'
-PGBOUNCER_IMAGE = f'{PGBOUNCER_REPOSITORY}:{PGBOUNCER_TAG}@{PGBOUNCER_DIGEST}'
 
 #: The box's S3 client, rclone, pinned the way the Postgres image is: the
 #: release's tag, and the digest it named when the pin last moved, which is
@@ -110,7 +108,27 @@ PGBOUNCER_IMAGE = f'{PGBOUNCER_REPOSITORY}:{PGBOUNCER_TAG}@{PGBOUNCER_DIGEST}'
 RCLONE_REPOSITORY = 'docker.io/rclone/rclone'
 RCLONE_TAG = '1.76.0'
 RCLONE_DIGEST = 'sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466'
-RCLONE_IMAGE = f'{RCLONE_REPOSITORY}:{RCLONE_TAG}@{RCLONE_DIGEST}'
+
+#: Every image the box runs, by name: its repository, tag and digest. The
+#: reference the box is rendered with is composed from the row
+#: (`_reference`), so an image the box runs is one a check of these rows
+#: reaches.
+IMAGES = {
+    'postgres': (POSTGRES_REPOSITORY, POSTGRES_TAG, POSTGRES_DIGEST),
+    'pgbouncer': (PGBOUNCER_REPOSITORY, PGBOUNCER_TAG, PGBOUNCER_DIGEST),
+    'rclone': (RCLONE_REPOSITORY, RCLONE_TAG, RCLONE_DIGEST),
+}
+
+
+def _reference(image: str) -> str:
+    """The whole reference `IMAGES` pins `image` by."""
+    repository, tag, digest = IMAGES[image]
+    return f'{repository}:{tag}@{digest}'
+
+
+POSTGRES_IMAGE = _reference('postgres')
+PGBOUNCER_IMAGE = _reference('pgbouncer')
+RCLONE_IMAGE = _reference('rclone')
 
 #: The uid and gid the pooler's image runs PgBouncer as. The server key is
 #: owned by the uid, and the gid is what reaches the directory Postgres's
