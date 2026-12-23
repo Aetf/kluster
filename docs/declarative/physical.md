@@ -313,7 +313,10 @@ machine_secrets
     **etcd's metrics listener**, plain HTTP on port
     `ETCD_METRICS_PORT` (2381) at every address of the node, both
     families, which serves the fsync histogram §6 reads; on the control
-    planes, **etcd's heartbeat and election timeout** (an item below);
+    planes, **etcd's heartbeat and election timeout** (an item below),
+    and **etcd's own compaction** of its history past 10 minutes
+    (`ETCD_COMPACTION_RETENTION`), without which a full store cannot be
+    emptied (cluster/nodes.md §1.2);
     the **kubelet's throttle on a container's memory**, below its limit
     (an item below); the kubelet's
     `systemReserved`, without which eviction does not work (the legacy

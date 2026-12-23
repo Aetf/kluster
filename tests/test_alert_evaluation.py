@@ -3190,6 +3190,10 @@ EDGES = (
 )
 
 
+#: A mebibyte, the unit the sizes of the cases of etcd's database are written in.
+MIB = 2**20
+
+
 def _legacy(inputs: Sequence[Series]) -> list[Series]:
     """The same series, as the history holds the legacy cluster's."""
     return [Series(one.metric, {**one.labels, **LEGACY}, one.values) for one in inputs]
@@ -3232,6 +3236,23 @@ def _histogram(
     return out
 
 
+def _database(
+    node: str,
+    index: int,
+    sizes: Mapping[dt.timedelta, Point],
+    quota: Mapping[dt.timedelta, Point],
+    until: dt.timedelta,
+) -> list[Series]:
+    """An etcd member's database file and its quota, at each of `sizes` and `quota` from its time on, 10 MiB of the file in use."""
+    labels = {JOB_LABEL: ETCD_JOB, 'node': node, 'instance': f'10.0.1.{index}:2381'}
+    start = dt.timedelta(0)
+    return [
+        series('etcd_mvcc_db_total_size_in_bytes', labels, sizes, until),
+        series('etcd_mvcc_db_total_size_in_use_in_bytes', labels, {start: 10 * MIB}, until),
+        series('etcd_server_quota_backend_bytes', labels, quota, until),
+    ]
+
+
 def _member(node: str, index: int, slow: dt.timedelta | None, until: dt.timedelta) -> list[Series]:
     """An etcd member, healthy, and from `slow` on, where given, slow and without a leader.
 
@@ -3242,6 +3263,7 @@ def _member(node: str, index: int, slow: dt.timedelta | None, until: dt.timedelt
     commit 32 to 64 ms, every apply 128 to 256 ms, 200 ms on average, every
     round trip 64 to 128 ms; one heartbeat and one proposal fail a step, the
     leader changes once at `slow`, and the member has no leader from then on.
+    Its database file stands at 30 MiB throughout.
     """
     labels = {JOB_LABEL: ETCD_JOB, 'node': node, 'instance': f'10.0.1.{index}:2381'}
     start = dt.timedelta(0)
@@ -3282,11 +3304,12 @@ def _member(node: str, index: int, slow: dt.timedelta | None, until: dt.timedelt
         counter('etcd_server_heartbeat_send_failures_total', labels, slopes(0, 1), until),
         counter('etcd_server_proposals_failed_total', labels, slopes(0, 1), until),
         series('etcd_server_has_leader', labels, has_leader, until),
+        *_database(node, index, {start: 30 * MIB}, {start: 2048 * MIB}, until),
     ]
 
 
 def etcd(group: Group) -> Iterator[Case]:
-    """Three members healthy; one turning slow beside two healthy; two turning slow; and the legacy cluster's series alone.
+    """Three members healthy; one turning slow beside two healthy; two turning slow; the legacy cluster's series alone; and a database that fills.
 
     A member's stall over a second raises `EtcdDiskStall` on it; one member
     without a leader raises the routine `EtcdNoLeader` on it, and two of the
@@ -3305,6 +3328,8 @@ def etcd(group: Group) -> Iterator[Case]:
         'etcd_leader_changes': 0,
         'etcd_heartbeat_send_failures': 0,
         'etcd_proposals_failed': 0,
+        'etcd_store_file': 30 * MIB,
+        'etcd_store_in_use': 10 * MIB,
     }
     nodes = conventions.CLOUD_NODES
 
@@ -3389,6 +3414,64 @@ def etcd(group: Group) -> Iterator[Case]:
         samples=_empty(group, late),
     )
     yield from _etcd_gap(group)
+    yield from _etcd_store(group)
+
+
+def _etcd_store(group: Group) -> Iterator[Case]:
+    """One member's file grown past half of what the hourly snapshot has room for; and one past half of the quota it reports.
+
+    The first raises the `routine` alert alone, by the file of the one member
+    and not by what is in use in it. In the second every file is the same
+    size, and one member's quota, half of the others', makes its file more
+    than half of it, which raises the `urgent` alert beside the `routine` one,
+    through two scrapes that read no quota.
+    """
+    start, grown, until = dt.timedelta(0), _minutes(10), _minutes(20)
+    filling = 'EtcdStoreFilling'
+    outgrowing = group.rule(filling, tier=Tier.ROUTINE.value)
+    full = group.rule(filling, tier=Tier.URGENT.value)
+    first, *others = conventions.CLOUD_NODES
+    default: dict[dt.timedelta, Point] = {start: 2048 * MIB}
+    # No sample at the check and the scrape before it.
+    halved: dict[dt.timedelta, Point] = {
+        start: 1024 * MIB,
+        grown - SCRAPE_INTERVAL: STALE,
+        grown + SCRAPE_INTERVAL: 1024 * MIB,
+    }
+
+    def member(
+        index: int, name: str, sizes: Mapping[dt.timedelta, Point], quota: Mapping[dt.timedelta, Point]
+    ) -> list[Series]:
+        return _database(name, 11 + index, sizes, quota, until)
+
+    yield Case(
+        "one member's file grows past half of what the hourly snapshot has room for",
+        [
+            *member(0, first, {start: 100 * MIB, grown: 1000 * MIB}, default),
+            *(one for index, name in enumerate(others, 1) for one in member(index, name, {start: 30 * MIB}, default)),
+        ],
+        [
+            Check(grown - MARGIN, filling),
+            Check(grown + 2 * MARGIN, filling, [Alert(outgrowing, reading='the largest file 1000MiB')]),
+        ],
+    )
+    yield Case(
+        "a member's file is past half of its own quota",
+        [
+            *member(0, first, {start: 600 * MIB}, halved),
+            *(one for index, name in enumerate(others, 1) for one in member(index, name, {start: 600 * MIB}, default)),
+        ],
+        [
+            Check(
+                grown,
+                filling,
+                [
+                    Alert(outgrowing, reading='the largest file 600MiB'),
+                    Alert(full, reading="a member's file 58.59% of its quota"),
+                ],
+            ),
+        ],
+    )
 
 
 def _etcd_gap(group: Group) -> Iterator[Case]:

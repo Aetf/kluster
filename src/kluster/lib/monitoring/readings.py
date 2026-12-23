@@ -557,6 +557,11 @@ def _quorum(window: dt.timedelta) -> str:
     return _at_every_scrape(QUORUM_HELD, window)
 
 
+def _largest(gauge: str, window: dt.timedelta) -> str:
+    """The largest value of one of etcd's gauges over the window, per member."""
+    return f'max by (node) (max_over_time({series(gauge, job=ETCD_JOB)}[{conventions.duration(window)}]))'
+
+
 def _etcd() -> tuple[Reading, ...]:
     member = ('node',)
     leader_window = dt.timedelta(minutes=15)
@@ -681,6 +686,29 @@ def _etcd() -> tuple[Reading, ...]:
             title='Peer round trip, p99',
             resource=Resource.ETCD,
             per=('node', 'To'),
+        ),
+        Reading(
+            name='etcd_store_file',
+            window=_FIVE,
+            compute=lambda window: _largest('etcd_mvcc_db_total_size_in_bytes', window),
+            unit='bytes',
+            title='Store, the database file',
+            resource=Resource.ETCD,
+            per=member,
+            note=(
+                'The file etcd counts against its quota, the free pages inside it included; a defragmentation alone'
+                ' makes it smaller.'
+            ),
+        ),
+        Reading(
+            name='etcd_store_in_use',
+            window=_FIVE,
+            compute=lambda window: _largest('etcd_mvcc_db_total_size_in_use_in_bytes', window),
+            unit='bytes',
+            title='Store, in use',
+            resource=Resource.ETCD,
+            per=member,
+            note='The file less its free pages, which a compaction frees and later writes use again.',
         ),
     )
 

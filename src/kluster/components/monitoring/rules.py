@@ -51,12 +51,15 @@ records** (`READING_GROUPS`): a group per `readings.Resource`, holding a
 alert compares a reading's recorded series with the reading's budget
 (`readings.Budget.breach`), so its threshold is the budget the canon states,
 and the alert's tier and playbook are its own (operations.md §8 and §13). A
-diagnostic, a reading with no budget, opens no issue and pushes nothing, but
-for `EtcdDiskStall`, a WAL fsync over a second, the disk path's marker: it is
-read on the dashboard when an objective's alert sends someone there
-(cluster/nodes.md §1). Beside it, `EtcdNoLeader` reads etcd's own series of
-whether each member has a leader, urgent where too few have one to make a
-quorum.
+diagnostic, a reading with no budget, is read on the dashboard when an
+objective's alert sends someone there (cluster/nodes.md §1), and opens no
+issue and pushes nothing, but for two. `EtcdDiskStall` is a WAL fsync over a
+second, the disk path's marker. `EtcdStoreFilling` is the largest member's
+database file, `routine` past half of what the hourly snapshot has room for
+and `urgent` past half of its quota, at which every write the cluster makes
+stops (nodes.md §1.2). Beside them, `EtcdNoLeader` reads etcd's own
+series of whether each member has a leader, urgent where too few have one to
+make a quorum.
 
 **Every backed claim's last copy is watched for being empty, beside its
 freshness** (`BACKUP_SIZE_GROUP`), over the files the backup-sizes reader
@@ -195,6 +198,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from kluster import conventions
+from kluster.components.backup import etcd
 from kluster.components.monitoring import backup_size_reader, homelab_host, issues, logs, stores
 from kluster.conventions import schedule
 from kluster.conventions.alert import Citation, Tier
@@ -638,6 +642,25 @@ _LEADERS_READING = (
     '{{ end }}'
 )
 
+#: Each member's store: its database file, which etcd counts against its
+#: quota whole. It shrinks by a defragmentation alone, so an alert over it
+#: fires with no hold.
+_STORE_FILE = f'{_reading("etcd_store_file", _FIVE).record}{{{readings.CONTROL_PLANE}}}'
+
+#: The size in bytes at which `EtcdStoreFilling` is `routine`: half of the
+#: largest database the hourly snapshot takes, so it moves with that job's
+#: working directory.
+_STORE_OUTGROWING = etcd.LARGEST_DATABASE_MIB * 2**20 // 2
+
+#: The share of its quota at which `EtcdStoreFilling` is `urgent`, and the
+#: quota it is a share of, as each member reports its own.
+_STORE_QUOTA_SHARE = 0.5
+_STORE_QUOTA = (
+    'max by (node) (max_over_time('
+    f'{readings.series("etcd_server_quota_backend_bytes", readings.CONTROL_PLANE, job=ETCD_JOB)}'
+    f'[{conventions.duration(_FIVE)}]))'
+)
+
 #: A container, by its namespace, pod and name.
 _CONTAINER_SUBJECT = '{{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }}'
 
@@ -749,6 +772,26 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 reading=None,
                 playbook=Citation(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
+            ),
+            # The largest member's file, one alert for the cluster: one member
+            # past its quota stops every member's writes (nodes.md §1.2).
+            AlertRule(
+                alert='EtcdStoreFilling',
+                expr=f'max({_STORE_FILE}) > {_STORE_OUTGROWING}',
+                tier=Tier.ROUTINE,
+                subject='etcd',
+                state='its store is outgrowing its snapshots',
+                reading='the largest file {{ $value | humanize1024 }}B',
+                playbook=Citation(_SLO_PLAYBOOKS, '8.8'),
+            ),
+            AlertRule(
+                alert='EtcdStoreFilling',
+                expr=f'max({_STORE_FILE} / on (node) {_STORE_QUOTA}) > {_STORE_QUOTA_SHARE}',
+                tier=Tier.URGENT,
+                subject='etcd',
+                state='its store is past half of its quota',
+                reading="a member's file {{ $value | humanizePercentage }} of its quota",
+                playbook=Citation(_SLO_PLAYBOOKS, '8.8'),
             ),
         ),
         Resource.WORKLOADS: (

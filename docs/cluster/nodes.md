@@ -297,6 +297,36 @@ operations a second on both disks of a scratch Talos node, a container
 took 9 writes a second on a thin volume and 10 on `local-path`
 (Aetf/kluster-ops#1203, 2026-12-13).
 
+**etcd's store has a quota, 2 GiB, and at the quota every write the
+cluster makes stops**, which is the control plane's objective breached
+(§1) until a person cures it (operations.md §8.8). The quota is etcd's
+default, which neither Talos nor this program changes. etcd counts its
+whole database file against it, the free pages inside the file included.
+
+-   **What fills it is objects, and their revisions since the last
+    compaction.** The API server compacts every 5 minutes and leaves the
+    last 5 to 10 minutes of writes. One write is `1.5Mi` at most, so no
+    single object matters. A controller that writes one object over and
+    over does: 3.6 MB a second fills the quota inside one such window, and
+    the boot volume takes more.
+-   **The file is a high-water mark.** A compaction frees pages for the
+    writes that follow, and only a defragmentation makes the file smaller.
+-   **Rule: etcd compacts its own history past 10 minutes**
+    (`auto-compaction-retention`, `components.talos`). At the quota etcd
+    refuses the API server's compaction, which opens with a write, and
+    `talosctl` has none. Without this rule a full store stays full until
+    its quota is raised: a defragmentation returns next to nothing, and the
+    refusal is back after each disarm of etcd's alarm. While writes pass,
+    the API server has compacted ahead of it.
+-   **`EtcdStoreFilling` reads the file** (operations.md §8.8): `routine`
+    at half of what the hourly snapshot has room for, which stops long
+    before the quota does, and `urgent` at half of the quota.
+-   **No defragmentation runs on a schedule, and the quota stays at its
+    default.** A store in a steady state uses its freed pages again, so a
+    scheduled one gains it nothing, blocks a member each time, and needs a
+    pod with Talos' `os:operator` role. A larger quota only gives a writer
+    in a loop more room.
+
 **The budget:**
 
 1.  **etcd's latency is a diagnostic.** WAL fsync p99 under 10 ms and

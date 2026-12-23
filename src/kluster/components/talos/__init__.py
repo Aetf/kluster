@@ -155,6 +155,13 @@ ETCD_HEARTBEAT_INTERVAL_MS = 100
 #: heartbeat and election timeout".
 ETCD_ELECTION_TIMEOUT_MS = 5000
 
+#: How much of its history etcd keeps before its leader compacts it by itself
+#: (`--auto-compaction-retention`), twice the interval of the API server's
+#: own compaction, which has done the work before it. It is the one compaction
+#: that runs under etcd's `NOSPACE` alarm, and without it a full store cannot
+#: be emptied (cluster/nodes.md §1.2, operations.md §8.8).
+ETCD_COMPACTION_RETENTION = dt.timedelta(minutes=10)
+
 #: The write rate, in MB/s, a control plane's boot volume takes beside etcd
 #: with etcd's syncs intact (cluster/nodes.md §1.2).
 BOOT_VOLUME_SAFE_WRITE_MBPS = 12.0
@@ -432,8 +439,8 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
     cluster/nodes.md §1.1), the terminated-pod threshold
     (`TERMINATED_POD_GC_THRESHOLD`), no CNI and no kube-proxy from the first
     boot, the Talos grant to `conventions.ETCD_SNAPSHOT_GRANT` alone, and
-    etcd's encryption key, its metrics listener, and its heartbeat and
-    election timeout.
+    etcd's encryption key, its metrics listener, its heartbeat and election
+    timeout, and the retention past which it compacts its own history.
 
     `cert_sans` go into the API server's certificate and apid's: an address
     the cloud maps onto the node from outside, the management address among
@@ -484,12 +491,13 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
             },
             'etcd': {
                 'advertisedSubnets': [str(conventions.VCN_CIDR)],
-                # etcd's metrics listener (`etcd_metrics_url`), and its
-                # heartbeat and election timeout.
+                # etcd's metrics listener (`etcd_metrics_url`), its heartbeat
+                # and election timeout, and its own compaction.
                 'extraArgs': {
                     'listen-metrics-urls': etcd_metrics_url(),
                     'heartbeat-interval': str(ETCD_HEARTBEAT_INTERVAL_MS),
                     'election-timeout': str(ETCD_ELECTION_TIMEOUT_MS),
+                    'auto-compaction-retention': conventions.duration(ETCD_COMPACTION_RETENTION),
                 },
             },
         },

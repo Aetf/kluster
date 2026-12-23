@@ -193,6 +193,8 @@ def etcd_exposition(node: cluster.Node, seconds: float) -> str:
         'etcd_server_proposals_failed_total 0',
         'etcd_server_slow_apply_total 0',
         'etcd_server_has_leader 1',
+        'etcd_mvcc_db_total_size_in_bytes 3e+07',
+        'etcd_mvcc_db_total_size_in_use_in_bytes 1e+07',
         f'etcd_server_is_leader {int(node == NODES[0])}',
         f'etcd_server_id{{server_id="{_member_id(node)}"}} 1',
         *(f'etcd_network_active_peers{{Local="{_member_id(node)}",Remote="{_member_id(peer)}"}} 1' for peer in others),

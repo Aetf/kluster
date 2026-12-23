@@ -2556,12 +2556,17 @@ With the setup above:
         `CORRUPT` one whose `MEMBER` is the ID that `etcd members` lists
         for `<node>`, which `etcd status` repeats under `ERRORS` on both
         rows, in decimal. A `NOSPACE` alarm is the store's size and no
-        member's fault: this sitting does not cure it, since the new
-        member takes the store over whole, and does not go on. Anything
-        else is a second member at fault, and quorum is read before any
-        reset (§3.6). Where `<node>` itself leads, its leadership is
-        forfeited first and the reading taken again. The ID listed for
-        `<node>`, or that none is, is kept for the closing readings.
+        member's fault, and this sitting does not cure it, since the new
+        member takes the store over whole. By itself it stops the
+        sitting, and §8.8 is its cure. Beside a `CORRUPT` alarm that
+        passes, the sitting goes on, because under `CORRUPT` etcd refuses
+        the deletes and the compaction that §8.8 waits for. Item 5's
+        disarm then lifts both, §8.8 follows from its step 1, and the
+        closing readings are taken after it. Anything else is a second
+        member at fault, and quorum is read before any reset (§3.6).
+        Where `<node>` itself leads, its leadership is forfeited first
+        and the reading taken again. The ID listed for `<node>`, or that
+        none is, is kept for the closing readings.
     2.  *Reading 2 is of the fault.*
         `tal -n "$(ip_of <node>)" version --short` answers.
         `tal -n "$(ip_of <node>)" get volumestatus EPHEMERAL` names a
@@ -2667,7 +2672,10 @@ With the setup above:
         reading 2 says, answering the machine API and taking the reset;
     -   a graceful reset that fails where the node's member is not
         healthy, and the reboot Talos ends it with;
-    -   an alarm that names the failed member disarmed after the join.
+    -   an alarm that names the failed member disarmed after the join;
+    -   the sitting with a `NOSPACE` alarm beside that one, which is back
+        soon after the disarm and refuses the writes of the node's new
+        kubelet, its certificate request among them, until §8.8 has run.
 
     Each sitting is recorded on its issue as a run, with the readings
     before and after.
@@ -6204,8 +6212,9 @@ tell it from another alert of its name (architecture.md §4.3): the
 scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `<Job>Failed`, name its namespace and its CronJob (§4). `EtcdNoLeader`
 is raised at two tiers, told apart by its `tier`, and its `routine` one
-names the member's `node`. A `heartbeat` names a section that says
-what it means.
+names the member's `node`. `EtcdStoreFilling` is raised at two tiers as
+well, and names no member at either. A `heartbeat` names a section that
+says what it means.
 
 **Where a new playbook goes.** The alert's subject decides the document
 (architecture.md §4.3). For an alert about the cluster, where a runbook
@@ -6242,6 +6251,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §7.2 here | `EtcdRestoreVerifyStale`, `EtcdRestoreVerifyFailed` |
 | §8.1 here | `EtcdDiskStall` |
 | §8.2 here | `EtcdNoLeader` |
+| §8.8 here | `EtcdStoreFilling` |
 | §9.1 here | `DatabaseRestoreDrillStale`, `DatabaseRestoreDrillFailed` |
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `GateOpen`, `AuthCanaryStale`, `AuthCanaryFailed` |
@@ -6303,7 +6313,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | CI alerts (a red `checks` or `images` run; a drift run that failed, or its trigger; a failed deploy chain) | framework/ci.md §3.1, §3.2 and §3.4 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all; a query the recent store refuses) | §6 here |
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |
-| The control planes (etcd slow or stalled, its leader changed or gone, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
+| The control planes (etcd slow or stalled, its leader changed or gone, its store filling or full, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
 
 An alert of either delivered tier that cannot point at a row of the
 table of entries, whichever document holds its playbook, does not
@@ -7010,10 +7020,12 @@ nothing from the ones that failed.
    device`, or `failed to encrypt etcd snapshot: … no space left on
    device`: the snapshot and its ciphertext outgrew the in-memory
    directory, whose size is `components.backup.etcd.WORK_SIZE`, half
-   the memory nodes.md §1.1 keeps available on a node. The database's size
-   is what grew, and every run fails the same way until the bound
-   changes, which is a change to that budget, or the directory moves
-   onto a disk other than etcd's.
+   the memory nodes.md §1.1 keeps available on a node. The database's
+   size is what grew, and every run fails the same way until it shrinks:
+   §8.8 finds what fills it and makes its file smaller. Only where the
+   part of it in use has outgrown the directory does the bound change,
+   which is a change to that budget, or the directory move onto a disk
+   other than etcd's.
 10. **Confirm**: the next scheduled run logs
    `Uploading <file> to bucket aetf-kluster-backup with key etcd/<file>`,
    its Job reads `Complete`, and both alerts resolve at the next
@@ -7153,8 +7165,10 @@ restore.
    left on device`, above any of these: the snapshot outgrew the
    in-memory directory, `components.backup.etcd.VERIFY_WORK_SIZE`, which
    holds the decrypted snapshot and the restored member at once. The
-   database's size is what grew, and each container's memory,
-   `FETCH_MEMORY` and `VERIFY_MEMORY`, moves with the bound. A run cut
+   database's size is what grew, and §8.8 finds what fills it and makes
+   its file smaller. Only where the part of it in use has outgrown the
+   directory does the bound change, and each container's memory,
+   `FETCH_MEMORY` and `VERIFY_MEMORY`, moves with it. A run cut
    off at its deadline, `DeadlineExceeded` in
    `mise x -- kubectl -n etcd-backup describe job <run>`, is a step
    that hung, and the log's last line names the step it was in.
@@ -7172,8 +7186,8 @@ readings, quorum and an API server answering, are held to a budget at a
 wave's gate (§8.6). Every other reading of the control planes is a
 diagnostic: each explains a breach and none is held to a budget, so a
 reading that moved is read beside its baseline rather than repaired on
-its own. Two alerts stand over them, `EtcdDiskStall` (§8.1) and
-`EtcdNoLeader` (§8.2). The readings,
+its own. Three alerts stand over them, `EtcdDiskStall` (§8.1),
+`EtcdNoLeader` (§8.2) and `EtcdStoreFilling` (§8.8). The readings,
 the rules that record them and the alerts over them are
 `kluster.lib.monitoring.readings` and `kluster.components.monitoring.rules`
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
@@ -7980,6 +7994,185 @@ reach is read. A stretch no read can reach any longer, one the store
 does not hold whose pod is deleted or replaced or whose lines the
 kubelet rotated out, or a peer's log emptied, goes to the operator with
 what the wave's issue records of it, as a breach does.
+
+### 8.8 etcd's store is filling, or full
+
+**Trigger: `EtcdStoreFilling`**, on the largest of the members' database
+files. etcd counts that file against its quota whole, the free pages
+inside it included, and the file never shrinks by itself (nodes.md §1.2).
+
+-   **`routine`**: a file over `128Mi`, half of the largest one the hourly
+    snapshot has room for. Nothing has stopped yet. The restore-verify
+    stops first, at about 220 MB (§7.2 step 12), and the snapshots at
+    `256Mi` (§7.1 step 9).
+-   **`urgent`**: a file over half of the quota. The snapshots have
+    stopped, and a writer in a loop can fill the rest in minutes.
+
+**At the quota the first member to reach it raises etcd's `NOSPACE`
+alarm**, and every member then refuses each write until the alarm is
+disarmed: `kubectl` prints `etcdserver: mvcc: database space exceeded`.
+The alert reads the same before the alarm and under it, and step 1 tells
+the two apart. Under it reads are answered and what runs keeps running,
+but the API's objects stay as they were last written. A node that goes
+down still reads `Ready`, none of its pods is placed again, and a
+controller that holds a lease loses it and restarts until the disarm. The
+store grows no further.
+
+**Gist**:
+
+1.  **Read the members.**
+
+        mise x -- talosctl -n <cp1>,<cp2>,<cp3> etcd status
+
+    prints a row for each: `DB SIZE` is the file the quota counts, and
+    `IN USE` the part of it that is not free. The sizes are decimal, so
+    `128Mi` reads 134 MB and `256Mi` 268 MB. The dashboard's etcd row draws
+    both over time. `ERRORS` names each alarm that stands, on every row
+    alike: `alarm:NOSPACE` for this one, with the ID, in decimal, of a
+    member that reached the quota, which is no fault of that member's.
+
+    An `alarm:CORRUPT` names a member whose data differs from its peers',
+    which is §3.1's "A fault in what EPHEMERAL holds". That sitting comes
+    first, with `alarm:NOSPACE` beside it or without: under `CORRUPT` etcd
+    refuses every delete and compaction as well, so step 2 would wait for
+    nothing, and step 5 would lift the alarm with the member still at
+    fault. Where both stood, come back to this step after that
+    sitting's disarm.
+
+    `IN USE` close to `DB SIZE` says that what fills the store is still
+    there, and a defragmentation would return next to nothing: step 2
+    first. `IN USE` far under it says that a compaction has freed the room.
+    Without the alarm that is a burst that has passed: go to step 3. Under
+    the alarm the writer is only held back, and it fills the store again
+    after the disarm: name it first, by the query of step 2, and then go to
+    step 3.
+2.  **Find what fills it, and wait for the compaction.**
+
+        m=$(mise x -- kubectl get --raw /metrics) && grep '^apiserver_resource_size_estimate_bytes' <<<"$m" | sort -g -k 2 | tail -n 5
+
+    prints the kinds whose objects take the most room, by the API server's
+    own estimate.
+
+    -   *They come near `IN USE`*: objects pile up.
+        `mise x -- kubectl get <kind> -A --sort-by=.metadata.creationTimestamp`
+        says which and since when, and the surplus is deleted. The alarm
+        refuses a delete that begins with a write: that of any pod, of a
+        namespace, of a custom resource definition, and of an object that
+        holds a finalizer. Every other delete passes. What it refuses is
+        deleted after the disarm, as step 5 says. Where nothing is
+        surplus, step 6 follows.
+    -   *They come to far less*: the rest is revisions of objects written
+        over and over.
+
+    **The writer** is named by a query in Grafana's Explore, which counts
+    the bytes sent to be written, those the alarm refuses too:
+    `topk(5, sum by (group, resource) (rate(apiserver_request_body_size_bytes_sum{job="apiserver", verb=~"create|update|patch"}[15m])))`
+    names the kind. Where no kind stands out, small patches rewrite a large
+    object, and `etcd_requests_total{job="apiserver", operation=~"create|update"}`
+    in the same query counts the writes instead. `leases` stand high there
+    in any cluster, and are not what is looked for. Then
+    `mise x -- kubectl get <kind> <name> -n <namespace> -o yaml --show-managed-fields`
+    on one of its objects names the writer. It is stopped, a Deployment by
+    `mise x -- kubectl -n <namespace> scale deployment/<name> --replicas=0`,
+    and corrected in its declaration. The alarm refuses that command as it
+    refuses the writer, so under the alarm the command follows step 5.
+
+    **The room comes free at the next compaction**, when `IN USE` falls
+    and `DB SIZE` stays. Without the alarm that is the API server's,
+    within 10 minutes. The alarm refuses that one, and etcd's own frees
+    the room within about 20 minutes of the last write. etcd counts the
+    freed pages only at a commit after the compaction, and under the alarm
+    commits are few, a delete or an Event that expires, so `IN USE` can go
+    on reading the old figure. Once the wait is over,
+
+        mise x -- kubectl delete events -A --all
+
+    drops what the API server drops after an hour in any case, and shows
+    the fall. Where it prints `No resources found`, that hour is over, and
+    `IN USE` may never move: go on to step 3, and the first member's
+    defragmentation shows the fall in its `DB SIZE`. A `DB SIZE` that stays
+    means that the objects fill it, where their kinds came near `IN USE`
+    above, and step 5 says how they go. Where they did not, no compaction
+    has run, and the leader's flag is read again.
+
+    The leader alone runs etcd's own compaction, and only with
+    `--auto-compaction-retention` on its command line, which §2.7 step 4
+    prints. A leader without the flag hands over to a member that has it:
+
+    -   `mise x -- talosctl -n <leader> etcd forfeit-leadership` gives the
+        lead to the first other member that
+        `mise x -- talosctl -n <leader> etcd members` lists.
+    -   Where that member has no flag either, it is rebooted first, by
+        `mise x -- talosctl -n <cp> reboot`. The `--drain` of §2.7 is left
+        out, since its cordon is a write. The node's pods stay down until
+        after the disarm: the Cilium agent writes the node's new boot id
+        as it starts, and exits where that write is refused. etcd and the
+        API server come back without it. Grafana may be among those pods,
+        so the writer is named before the reboot. The lead moves once
+        `etcd status` lists the member again and names one leader on
+        every row.
+
+    A member that takes the lead compacts within about a minute, once its
+    etcd has run for 10 minutes.
+3.  **Take a copy.** Past `256Mi` the bucket holds no newer snapshot:
+
+        (umask 077; mise x -- talosctl -n <cp1> etcd snapshot ~/.talos/kluster-etcd-before-defrag.snapshot)
+
+    It holds the cluster's Secrets, so it is deleted once step 7 has
+    passed.
+4.  **Defragment one member at a time, the leader last**, each behind an
+    `etcd status` that shows one leader and `false` under `LEARNER` on
+    every row, and no error but the alarm:
+
+        mise x -- talosctl -n <cp> etcd defrag
+
+    It prints nothing, and returns once the member's file is rebuilt. Until
+    then the member answers no client, so the requests its own API server
+    takes wait. It stays a voter, and the other two go on committing. That
+    lasts about a second at 30 MB in use, and 20 to 45 seconds at 1 GiB, at
+    the boot volume's rates (nodes.md §1.2), and the copy it writes can
+    raise `EtcdDiskStall` for the node. The next member follows once
+    `mise x -- talosctl -n <cp> service etcd` reads `HEALTH OK` and
+    `etcd status` shows this one's `DB SIZE` close to its `IN USE`. The
+    leader hands over before its turn, by the `forfeit-leadership` of
+    step 2, until `etcd status` names another on every row.
+5.  **Disarm**, only where step 1 read the alarm, and once every member's
+    `DB SIZE` is far under the quota, or as far as the objects of step 2
+    leave it:
+
+        mise x -- talosctl -n <cp1> etcd alarm disarm
+
+    One command clears it for the cluster. Ahead of the compaction and the
+    defragmentation it cures nothing: the alarm is back at the next write
+    that does not fit. The writer that step 2 named is stopped now, before
+    anything else.
+
+    Where objects fill the store, the disarm opens only the room between
+    `DB SIZE` and the quota, and that room goes to the deletes step 2 put
+    off. Each of them writes its object once more before it goes, so they
+    run in batches whose objects are smaller together than the room, ten
+    minutes apart, which lets the API server compact between them. Where
+    the alarm comes back all the same, the cure starts at step 1 again,
+    with more room than before. Once the last of them is gone, the wait of
+    step 2 and then step 4 make the file smaller.
+6.  **Where the objects all have to stay**, the backup's directories are
+    made larger (§7.1 step 9), and the `routine` threshold follows them.
+    A store past half of its quota has the quota raised too, once writes
+    pass again, to 4 GiB at most: `quota-backend-bytes` in `cluster.etcd`
+    (`components.talos.control_plane_patch`), which each member takes at
+    its node's reboot, by §2.7. EPHEMERAL, 16 GiB, then still holds the
+    file and the copy a defragmentation writes. Under the alarm the room
+    the disarm needs is made first by deleting the Events, by the command
+    of step 2, then waiting as step 2 does, and by steps 3 to 5.
+7.  **Confirm**: step 1 prints no error, and each member's `DB SIZE` under
+    134 MB, or under the threshold step 6 moved; and
+    `mise x -- kubectl -n kube-system get lease kube-controller-manager -o jsonpath='{.spec.renewTime}{"\n"}'`,
+    run twice some seconds apart, prints two times, so writes pass. After
+    an alarm, `DB SIZE` is read again ten minutes later and has not grown:
+    a writer missed in step 2 fills the store again. The alert resolves
+    about 5 minutes after the last member's defragmentation, alarm or none,
+    so it confirms nothing about the alarm. Snapshots that had stopped are
+    confirmed by §7.1 step 10 and §7.2 step 13.
 
 ## 9. The databases' playbooks
 

@@ -115,6 +115,7 @@ __all__ = (
     'FETCH_CONTAINER',
     'FETCH_MEMORY',
     'FETCH_PROCESS_MEMORY_MIB',
+    'LARGEST_DATABASE_MIB',
     'MEMORY',
     'PROCESS_MEMORY_MIB',
     'SERVICE_ACCOUNT',
@@ -171,13 +172,17 @@ _TALOS_HOME = '/.talos'
 #: The size of the working directory, a tmpfs the kubelet mounts at this size.
 #: It is half the 1 GiB nodes.md §1.1 keeps available on every node, so a run
 #: at its bound leaves a node that sits at that floor half of it, for the
-#: seconds the run lasts. The directory holds two copies of the database, the
-#: snapshot and its ciphertext, so it fits a database of up to half of it,
-#: many times the one etcd holds today. A database grown past that fails every
+#: seconds the run lasts. A database past `LARGEST_DATABASE_MIB` fails every
 #: run with `no space left on device`, which the failed alert reports
 #: (operations.md §7.1).
 _WORK_SIZE_MIB = 512
 WORK_SIZE = f'{_WORK_SIZE_MIB}Mi'
+
+#: The largest database a run takes, in MiB, many times the one etcd holds
+#: today: the working directory holds two copies of it, the snapshot and its
+#: ciphertext. `EtcdStoreFilling` is `routine` from half of it
+#: (`components.monitoring.rules`).
+LARGEST_DATABASE_MIB = _WORK_SIZE_MIB // 2
 
 #: The window the readings the figures below quote were taken over, and the
 #: earlier one the run's and the restore-verify's lengths were read over.

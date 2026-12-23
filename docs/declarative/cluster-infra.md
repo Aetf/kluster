@@ -526,15 +526,18 @@ classes its objects fall into (§1.2):
     same query as of an earlier time the dashboard's variable sets,
     which draws nothing of a time older than the history keeps. A
     budget is drawn as a line at its limit, and a diagnostic with none.
-    A diagnostic opens no issue and pushes nothing, but for
+    A diagnostic opens no issue and pushes nothing, but for two:
     `EtcdDiskStall`, `routine`, for a WAL fsync over a second, the
-    marker of the disk path. Beside it, `EtcdNoLeader` reads etcd's own
+    marker of the disk path; and `EtcdStoreFilling`, for the largest
+    member's database file, `routine` past half of what the hourly
+    snapshot has room for and `urgent` past half of etcd's quota
+    (cluster/nodes.md §1.2). Beside them, `EtcdNoLeader` reads etcd's own
     series of whether each member has a leader: `urgent` where too few
     of etcd's members have a
     leader to make a quorum, by the quorum reading's own expression at
     an instant, which is the control plane's objective
     breached, and `routine` for one member without one
-    ([operations.md](../operations.md) §8.1, §8.2). A
+    ([operations.md](../operations.md) §8.1, §8.2, §8.8). A
     reading whose inputs the history does not keep is drawn from its
     record: the API server's request latency, whose histogram is the
     largest family the store holds; each node's paths to every other,
