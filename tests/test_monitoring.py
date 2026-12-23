@@ -55,7 +55,7 @@ from k8s_quantity import quantity
 from mock_monitor import Recorder, declaring, run_under_backstop
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.s3.models import s3_backends
-from node_selection import NODES, schedulable
+from node_selection import schedulable
 from renovate_text import effective, renovate_config
 
 from kluster import conventions
@@ -125,6 +125,7 @@ VM_RULE = type_token('VMRule')
 VM_ALERTMANAGER_CONFIG = type_token('VMAlertmanagerConfig')
 VM_POD_SCRAPE = type_token('VMPodScrape')
 VM_NODE_SCRAPE = type_token('VMNodeScrape')
+VM_STATIC_SCRAPE = type_token('VMStaticScrape')
 VM_SINGLE = type_token('VMSingle')
 VL_SINGLE = type_token('VLSingle')
 VL_AGENT = type_token('VLAgent')
@@ -138,7 +139,16 @@ SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
 #: Every kind of the operator's the component declares.
-OPERATOR_KINDS = (VM_RULE, VM_ALERTMANAGER_CONFIG, VM_POD_SCRAPE, VM_NODE_SCRAPE, VM_SINGLE, VL_SINGLE, VL_AGENT)
+OPERATOR_KINDS = (
+    VM_RULE,
+    VM_ALERTMANAGER_CONFIG,
+    VM_POD_SCRAPE,
+    VM_NODE_SCRAPE,
+    VM_STATIC_SCRAPE,
+    VM_SINGLE,
+    VL_SINGLE,
+    VL_AGENT,
+)
 
 #: The logical names of the component's two charts.
 STACK = 'monitoring'
@@ -343,35 +353,23 @@ def _talos_nodes() -> dict[str, dict[str, str]]:
     }
 
 
-def test_alertmanager_admits_no_cloud_node_and_stays_through_an_outage_of_the_uplink(applied: Run) -> None:
-    """It posts to Home Assistant at its home address, which no cloud node has a route to (rfc-008 §4.1).
+@pytest.mark.parametrize('pod', ['alertmanager', 'vmagent'])
+def test_a_pod_that_reaches_a_home_address_admits_no_cloud_node_and_stays_through_an_outage_of_the_uplink(
+    applied: Run, pod: str
+) -> None:
+    """No cloud node has a route to Home Assistant's address, which alertmanager posts to, or to the homelab host's leg, which vmagent scrapes.
 
-    So the home site holds it, at the held priority. Held at home, it
+    So the home site holds each, at the held priority. Held at home, it
     tolerates its node's unreachable taint with no time limit, so an outage
     of the uplink does not evict it.
     """
-    spec = _values(applied)['alertmanager']['spec']
+    spec = _values(applied)[pod]['spec']
 
     assert schedulable(spec) == {conventions.HOMELAB_NODE}
     assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
     (toleration,) = [it for it in spec['tolerations'] if it['key'] == 'node.kubernetes.io/unreachable']
     assert (toleration['operator'], toleration['effect']) == ('Exists', 'NoExecute')
     assert 'tolerationSeconds' not in toleration
-
-
-def test_vmagent_is_a_free_pod_the_scheduler_may_place_on_any_node(applied: Run) -> None:
-    """Every target it scrapes answers it from any node, a control plane's own etcd listener among them.
-
-    A control plane's firewall admits the pod ranges to that listener
-    (`components.talos.CONTROL_PLANE_OPENINGS`), so no node fact holds vmagent
-    anywhere: it states no constraint, and so neither the held priority nor a
-    toleration a held pod takes.
-    """
-    spec = _values(applied)['vmagent']['spec']
-
-    assert schedulable(spec) == set(NODES)
-    assert 'priorityClassName' not in spec
-    assert 'tolerations' not in spec
 
 
 def test_each_store_writes_in_the_class_that_caps_what_it_writes_to_the_disk_etcd_shares(applied: Run) -> None:
@@ -1030,7 +1028,11 @@ def test_the_api_servers_dropped_histograms_lose_their_buckets_and_keep_their_co
 def test_every_scrape_runs_at_vmagents_one_interval(applied: Run) -> None:
     """A rate over a window then reads the same number of samples from every source."""
     interval = _values(applied)['vmagent']['spec'].get('scrapeInterval', CHART_SCRAPE_INTERVAL)
-    declared = [it.inputs['spec'] for typ in (VM_NODE_SCRAPE, VM_POD_SCRAPE) for it in applied.monitor.of_type(typ)]
+    declared = [
+        it.inputs['spec']
+        for typ in (VM_NODE_SCRAPE, VM_POD_SCRAPE, VM_STATIC_SCRAPE)
+        for it in applied.monitor.of_type(typ)
+    ]
     # The scrapes the operator declares for the log store and its agents,
     # from the spec each is given there.
     declared += [
@@ -1042,7 +1044,11 @@ def test_every_scrape_runs_at_vmagents_one_interval(applied: Run) -> None:
         **{
             f'declared {i} endpoint': endpoint.get('interval')
             for i, spec in enumerate(declared)
-            for endpoint in [*spec.get('podMetricsEndpoints', []), *spec.get('endpoints', [])]
+            for endpoint in [
+                *spec.get('podMetricsEndpoints', []),
+                *spec.get('endpoints', []),
+                *spec.get('targetEndpoints', []),
+            ]
         },
     }
 
@@ -1353,6 +1359,33 @@ def test_each_series_the_pool_alerts_read_is_kept_by_the_drivers_scrape_under_it
         assert scraped is not None
         assert scraped[1] is not None, f'{metric} is dropped'
         assert (scraped[1]['job'], scraped[1]['node']) == (TOPOLVM_NODE_JOB, 'worker'), metric
+
+
+def test_each_series_the_host_alerts_read_is_kept_by_the_hosts_scrape(applied: Run) -> None:
+    """The scrape of the homelab host keeps what the alerts read of it, in each state they read, under the job they select.
+
+    An alert would be silent for good over a series the scrape dropped, while
+    the target answers.
+    """
+    (scrape,) = applied.monitor.of_type(VM_STATIC_SCRAPE)
+    job = scrape.inputs['spec']['jobName']
+    (endpoint,) = scrape.inputs['spec']['targetEndpoints']
+    read = [
+        {matcher.name: matcher.value for matcher in selector.matchers.matchers}
+        | {'__name__': cast('str', selector.name)}
+        for rule in _declared_rules(applied)
+        # The target's own alert reads `up`, which vmagent writes past the
+        # endpoint's relabeling.
+        if rule['alert'] != TARGET_DOWN
+        for selector in _vector_selectors(rule['expr'])
+        if (JOB_LABEL, job) in _equalities(selector) and selector.name != 'up'
+    ]
+
+    assert read
+    for selected in read:
+        for state in selected.get('state', '').split('|'):
+            sample = {**selected, 'state': state}
+            assert _relabel(sample, endpoint['metricRelabelConfigs']) is not None, f'{sample} is dropped'
 
 
 def test_the_rules_are_declared_behind_the_chart_that_defines_them(applied: Run) -> None:

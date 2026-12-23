@@ -46,7 +46,14 @@ GROUP = 'operator.victoriametrics.com'
 
 #: The kinds declared through here.
 type OperatorKind = Literal[
-    'VLAgent', 'VLSingle', 'VMAlertmanagerConfig', 'VMNodeScrape', 'VMPodScrape', 'VMRule', 'VMSingle'
+    'VLAgent',
+    'VLSingle',
+    'VMAlertmanagerConfig',
+    'VMNodeScrape',
+    'VMPodScrape',
+    'VMRule',
+    'VMSingle',
+    'VMStaticScrape',
 ]
 
 
@@ -59,7 +66,7 @@ def api_version(kind: OperatorKind) -> str:
     match kind:
         case 'VLAgent' | 'VLSingle':
             return f'{GROUP}/v1'
-        case 'VMAlertmanagerConfig' | 'VMNodeScrape' | 'VMPodScrape' | 'VMRule' | 'VMSingle':
+        case 'VMAlertmanagerConfig' | 'VMNodeScrape' | 'VMPodScrape' | 'VMRule' | 'VMSingle' | 'VMStaticScrape':
             return f'{GROUP}/v1beta1'
 
 

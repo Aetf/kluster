@@ -462,7 +462,25 @@ contents, so nothing is discovered mid-bootstrap:
     file through the daemon's control API. The line's comment names
     `conventions.overlay.HOMELAB_PORT` and gateway.md §4.2 rule 8 as the
     other half, and a change to the port lands here first and in that
-    constant second.
+    constant second;
+-   the **node exporter** the cluster reads this host through (§7): the
+    distribution's `prometheus-node-exporter`, listening on the host's
+    leg on the cluster VLAN alone, 192.168.70.2, at
+    `conventions.HOMELAB_HOST_EXPORTER_PORT`, through a socket unit
+    with `FreeBind=`, so it has its listener even when the leg comes up
+    after it. It runs the collectors the rules read and no other:
+    `btrfs`, `zfs`, `pressure`, `systemd`, `nvme` and `textfile`. The
+    listener asks for no credential, since what it serves is no secret and
+    an application's pods are kept off private addresses anyway
+    (cluster/architecture.md §4.1);
+-   the **kernel-log counter**: `kernel-log-counter.timer` runs a script
+    every minute that counts two kinds of line in the current boot's
+    kernel log, an NVMe command that timed out, by controller, and an OOM
+    kill of the whole host. A kill at the memory limit of one service or
+    container belongs to that workload and is not counted. The script writes the counts to
+    `/run/kernel-log-counter/kernel-log.prom`, renamed into place, which
+    the exporter's `textfile` collector serves. Each count covers one boot,
+    so a reboot starts it again at 0.
 
 The A380's vfio-pci host binding is deliberately *not* here — it lands
 in the Wave C cutover (§3, migration.md).
@@ -618,3 +636,176 @@ private key is never written to disk. It goes from configuration into
 the SSH library as bytes inside the provider's own process, so there is
 no path to put in a resource input and nothing machine-specific to
 diff. Where a mechanism allows it, that is the better shape.
+
+## 7. What reads the host: the exporter's scrape and its playbooks
+
+The cluster watches this host. vmagent scrapes the node exporter of §4 at
+the host's leg, and the rules over it (`HOST_RULES` in
+`kluster.components.monitoring.rules`) go out on the one alert channel
+(cluster/architecture.md §4.3). Nothing on the host posts an alert about
+the host. The scrape keeps the series the rules read and no other
+(`kluster.components.monitoring.homelab_host`), and vmagent is held at the
+home site for it, since no cloud node has a route to the leg.
+
+**The rules fire before the worker stops.** The worker is a guest of this
+host and the node of the home site, which alertmanager and vmagent are held
+at, so a failure that stops the worker also stops the readings. What reports it then is the
+cluster's check-in, and operations.md §3 step 5 names the causes on this
+host. A host that is down altogether is reported by nothing at home, the
+residual operations.md §4 states of the host's own check-in. One is left in
+the first case too: a root filesystem that fills faster than its push lands, which pauses
+the worker, and Home Assistant with it where its own image grows.
+
+**A host that is up and does not answer** is `ScrapeTargetDown` for the job
+`homelab-host` (operations.md §6.4): every rule here is then silent. The
+socket and the service behind it are read on the host with `systemctl
+status prometheus-node-exporter.socket prometheus-node-exporter.service`,
+and the leg with `ip address show kvmbr1`.
+
+The commands below run on the host.
+
+### 7.1 The root filesystem is running out of unallocated space
+
+**`HostRootDiskFilling`**, `routine`: the root btrfs has kept less than a
+tenth of its device unallocated for half an hour.
+
+**`HostRootDiskRunningOut`**, `urgent`: it is under that tenth, and at the
+rate of the last hour nothing is left within four, and that has held for ten
+minutes. At zero no new chunk can be made, and a write fails with `ENOSPC`
+once the chunks of its kind are full. QEMU then pauses the worker at its
+next write to its system disk, and alertmanager stops with it.
+
+The urgent alert reads a rate, so it cannot tell a fill that goes on from a
+fast burst that has just ended. A burst that ends under the tenth, or one
+that starts there, can push after the writing has stopped, and the alert
+then outlasts it by up to an hour.
+
+What counts is *unallocated* space, not free space. btrfs hands its device
+out in chunks, each for data or for metadata, and the free space inside a
+data chunk serves no metadata, so `df` can show room on a filesystem that is
+out of it.
+
+1. **Read it**: `sudo btrfs filesystem usage /`. `Device unallocated` is
+   the figure the alerts read. `Data` with its `Used` well under its `Size`
+   is space a balance gives back, step 4.
+2. **Is it still falling?** Read `Device unallocated` twice, a few minutes
+   apart. If it stands still, the burst is over, and what is left is step 4,
+   with no hurry. If it falls, `sudo iotop -oa` lists the processes that
+   write, with what each has written since it started: stop the one that
+   fills the disk.
+3. **Free space.** What grows here is the package cache, build output and
+   container images.
+4. **Give the chunks back**, since a deletion alone leaves them allocated:
+   `sudo btrfs balance start -dusage=10 /`, and then with a higher figure
+   until the unallocated space is well over the tenth. A balance needs
+   unallocated space to work in, so it starts at the emptiest chunks, and
+   one with no `-dusage` filter rewrites every chunk and fails with
+   `ENOSPC` on a full filesystem.
+5. **A worker it paused** is resumed once there is space:
+   `virsh -c qemu:///system domstate --reason kluster-worker` reads
+   `paused (I/O error)`, and `virsh -c qemu:///system resume
+   kluster-worker` retries the write.
+
+### 7.2 A disk of the host stalls
+
+**`HostDiskStalled`**, `routine`: in the last hour the kernel gave up
+waiting for a command it had sent to an NVMe drive. The summary names the
+drive by model and serial, and the reading says how many commands. What
+waits on the drive waits as long as the command did: the Samsung 980 holds
+the root filesystem and the worker's system disk, and the PM983 the pool
+`fast` (§1).
+
+1. **The kernel's lines**: `journalctl -k -b --grep 'nvme.*timeout'`. Each
+   names the controller, and `grep . /sys/class/nvme/nvme*/serial` the
+   drive that has its number in this boot. For an hour after a reboot the summary can name the wrong
+   drive, since the numbers can move: `journalctl -k -b -1 --grep
+   'nvme.*timeout'` reads the boot before.
+2. **The drive's health**: `sudo smartctl -a /dev/<controller>`, for its
+   media errors, its percentage used, its temperature and its firmware,
+   which is held against the maker's current release.
+3. **Replace the drive if stalls recur** on current firmware. One stall
+   with a clean SMART log is watched. smartd mails what it finds by itself.
+
+### 7.3 A ZFS pool is degraded, or missing
+
+**`HostPoolDegraded`**, `routine`: the pool serves, with a disk of it
+missing or failed.
+
+**`HostPoolUnavailable`**, `urgent`, one alert for each
+pool of `conventions.HOMELAB_HOST_POOLS`: for five minutes the host has
+answered with that pool neither online nor degraded, because it is not
+imported or has stopped serving. With `nas` gone, every workload that mounts
+the NAS is failing (§5). With `fast` gone, so is the worker's pool disk (§1),
+and after a boot the worker does not start at all.
+
+1. **Read it**: `zpool status <pool>`. `no such pool` is step 3.
+2. **Degraded.** Disks that arrived late at a cold boot, listed as
+   `UNAVAIL` and now present in `lsblk`, are taken back with
+   `sudo zpool reopen <pool>`, which resilvers what they missed. A disk
+   that is `FAULTED` or gone is replaced: `sudo zpool replace <pool>
+   <old> <new>`.
+3. **Not imported.** `sudo zpool import` lists what can be imported and
+   which disks it misses. Disks that are all missing are the enclosure or its
+   cable, before the pool. With the disks there, `sudo zpool import <pool>`
+   brings it back. For `nas`, `findmnt /mnt/nas` then reads `zfs`. For
+   `fast` missing since the boot, what libvirt starts by itself has already
+   been tried and failed, so start the storage pool on it and then the
+   worker, in this order:
+   `virsh -c qemu:///system pool-start kluster-fast`, then
+   `virsh -c qemu:///system start kluster-worker`.
+4. **`SUSPENDED`** is a pool that lost more disks than it can miss while in
+   use. Its disks come back first, and `sudo zpool clear <pool>` then
+   resumes it.
+5. **The pool reads `ONLINE`** and the alert stands: the exporter's `zfs`
+   collector is failing, which `journalctl -u prometheus-node-exporter`
+   says.
+
+### 7.4 The host is out of memory
+
+**`HostMemoryPressure`**, `routine`: for fifteen minutes, every task on the
+host that was not idle stood waiting for memory more than a tenth of the
+time.
+
+**`HostOutOfMemory`**, `routine`: in the last hour the kernel found no
+memory at all and killed a process to go on. A kill at the memory limit of
+one service or container raises neither: that limit is its workload's own.
+
+1. **What was killed**: `journalctl -k -b --grep 'Out of memory'`.
+2. **What uses it**: `ps -eo pid,rss,args --sort=-rss | head`, and
+   `systemd-cgtop -m` by unit. The ARC gives way under pressure
+   (cluster/nodes.md §4.1), so it is not what to stop. Stop or limit what
+   is over what it should take.
+3. **The guests**: `virsh -c qemu:///system list --all`. Both the worker
+   and Home Assistant are single processes with large resident sets, which
+   the kernel picks early. One that is `shut off` is started again with
+   `virsh -c qemu:///system start <domain>`.
+
+### 7.5 A unit of the host failed
+
+**`HostUnitFailed`**, `routine`, one alert per unit: a unit of the system
+manager has read `failed` for ten minutes. The operator's own user units are
+not read here. Mounts, devices, scopes and slices are not either, since the
+exporter leaves them out.
+
+`systemctl status <unit>` and `journalctl -u <unit> -b` give the cause.
+After the fix, `sudo systemctl restart <unit>` clears it. A unit whose run is
+no longer wanted, such as a one-off that failed, is cleared with
+`sudo systemctl reset-failed <unit>`.
+
+### 7.6 The kernel-log counter stopped
+
+**`HostKernelCountsStale`**, `routine`: for ten minutes the host has
+answered with no counts written within one and a half of the counter's
+one-minute periods: the counter wrote nothing since the boot, it stopped, or
+the exporter cannot read what it wrote. The counts then stand still, so
+`HostDiskStalled` and `HostOutOfMemory` are silent, and the kernel log is
+read directly until it is back (§7.2, §7.4).
+
+1. **The timer and its last run**: `systemctl status
+   kernel-log-counter.timer kernel-log-counter.service`. A timer that is not
+   active is started. A run that failed says why in
+   `journalctl -u kernel-log-counter.service`, and past ten minutes it raises
+   `HostUnitFailed` too (§7.5).
+2. **The file**: `ls -l /run/kernel-log-counter/kernel-log.prom`. If it was
+   written within the last two minutes, the counter works and the exporter
+   cannot read the file: `journalctl -u prometheus-node-exporter` says why.
