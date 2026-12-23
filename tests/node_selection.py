@@ -7,12 +7,11 @@ labelled the way they are, rather than against a pinned affinity
 control plane node, and the architecture the kubelet labels every node with.
 
 `schedulable` reads a pod spec as the scheduler reads its node constraints,
-against the cluster's nodes or, through `schedulable_among`, others: its
-`nodeSelector`, and its required node affinity, at least one term of which
-must have every requirement hold, a term with no requirement matching no
-node. `matches` reads a label selector, a `matchLabels` and its
-`matchExpressions`, as Kubernetes does wherever one selects nodes or
-objects, and `selected` is the nodes one selects.
+against the cluster's nodes: its `nodeSelector`, and its required node
+affinity, at least one term of which must have every requirement hold, a
+term with no requirement matching no node. `matches` reads a label selector,
+a `matchLabels` and its `matchExpressions`, as Kubernetes does wherever one
+selects nodes or objects, and `selected` is the nodes one selects.
 """
 
 from __future__ import annotations
@@ -94,12 +93,7 @@ def selected[N](selector: Mapping[str, Any] | None, nodes: Mapping[N, Mapping[st
 
 
 def schedulable(spec: Mapping[str, Any]) -> set[str]:
-    """The cluster's nodes a pod of `spec` may be scheduled to: `schedulable_among` the cluster's `NODES`."""
-    return schedulable_among(spec, NODES)
-
-
-def schedulable_among[N](spec: Mapping[str, Any], nodes: Mapping[N, Mapping[str, str]]) -> set[N]:
-    """The nodes of `nodes` a pod of `spec` may be scheduled to by its node selector and its required node affinity."""
+    """The cluster's nodes a pod of `spec` may be scheduled to by its node selector and its required node affinity."""
     node_selector = cast('dict[str, str]', spec.get('nodeSelector') or {})
     affinity = cast('dict[str, Any]', spec.get('affinity') or {})
     required = affinity.get('nodeAffinity', {}).get('requiredDuringSchedulingIgnoredDuringExecution')
@@ -114,4 +108,4 @@ def schedulable_among[N](spec: Mapping[str, Any], nodes: Mapping[N, Mapping[str,
             for term in cast('list[dict[str, Any]]', required['nodeSelectorTerms'])
         )
 
-    return {node for node, labels in nodes.items() if admits(labels)}
+    return {node for node, labels in NODES.items() if admits(labels)}

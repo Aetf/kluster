@@ -22,7 +22,7 @@ resort, object storage used directly where an app supports it.
 > (`conventions.NODE_VOLUMES`, §6), both by the `physical` stack. The
 > storage classes — `local`, `local-clone`, `local-path` and one class
 > per node volume — VolSync and CNPG are the `k8s-base` stack's, and the
-> claims, their backups and their moves are the `apps` stack's
+> claims, their backups and their restores are the `apps` stack's
 > (`kluster.components.apps.storage`), as are the databases, their
 > archives and their drills (`kluster.components.apps.database`).
 > Whether each backup and drill runs is read as operations.md §4 says.
@@ -35,16 +35,16 @@ resort, object storage used directly where an app supports it.
 2.  **Mobility is a first-class requirement, durability is not** (for the
     block layer). The legacy cluster's pain was *moving* local-path data
     between nodes (claimRef surgery, tar-over-SSH, permission bits). The
-    mobility mechanism is **a copy by VolSync** (§3): moves are
-    rare, planned events, so they may cost a copy with the workload
-    stopped — what they must not cost is archaeology. Longhorn (a standing 2–4 GiB service for the
-    same affordance) is deferred until move frequency proves it out
-    (§3.2).
+    mobility mechanism is **a claim that restores itself from its
+    backup** (§3): a change of node is a rare, planned event, so it may
+    cost a restore with the workload stopped — what it must not cost is
+    archaeology. Longhorn (a standing 2–4 GiB service for the same
+    affordance) is deferred until move frequency proves it out (§3.2).
 3.  **No storage stretches the WAN synchronously.** The homelab↔cloud RTT
     (~tens of ms) goes into every write of any cross-site replica. Replicas
-    stay within a site; cross-site movement is asynchronous (a copy,
-    a backup and its restore, or an explicit, temporary rebuild during a
-    planned migration window).
+    stay within a site; cross-site movement is asynchronous (a backup
+    and its restore, or an explicit, temporary rebuild during a planned
+    migration window).
 4.  **JuiceFS earned demotion empirically.** The legacy instability has
     two identified root causes, and both are architectural, not tuning:
     (a) the metadata server is a single Redis on one node — every client
@@ -219,7 +219,7 @@ form:
 
 ## 3. Block-layer mobility: VolSync now, Longhorn later
 
-### 3.1 VolSync: how a claim is backed up, restored and moved
+### 3.1 VolSync: how a claim is backed up and restored
 
 Every working-state volume (rule 2: on a node, no app-level
 replication) is a `claim` under a retention class, which gets a VolSync
@@ -232,10 +232,9 @@ mechanism serves as:
 -   **DR**: a restore from the repository, onto a rebuilt node.
 -   **Mobility**: a claim made again on another node restores itself
     there from its newest copy, and what was written since is lost,
-    unless a copy is taken first with the workload stopped. A claim whose
-    data no repository holds is copied from claim to claim by the
-    `rsync-tls` mover (below), which loses nothing. Both work identically
-    same-site and cross-site, with no claimRef surgery.
+    unless a copy is taken first with the workload stopped. It works
+    identically same-site and cross-site, with no claimRef surgery. A
+    claim under `off` made again starts empty.
 
 **New rule: a backed claim is of `local`, and restores itself each time
 it is made.**
@@ -369,209 +368,42 @@ not serve the kind, so `k8s-base` installs `external-snapshotter`'s
 the same release behind them. The one snapshot an application's namespace
 ever holds is a restore's image, since a source copies a clone.
 
-**A move carries a claim whose data no restore brings back**: one under
-`off`, beside which alone `claim` takes `moving_to`. A backed claim is made
-again instead.
-
-**A move is asked for, and it backs nothing up.** VolSync 0.16.0 has no
-idle mover to leave standing: every source syncs on its first reconcile,
-whatever its trigger, so a restic source declared on a claim is a backup
-at declaration, and restic has no retention of zero, so a move through the
-bucket would leave a snapshot behind it. The `rsync-tls` mover needs no
-bucket, repository or credential: a source and a destination copy claim to
-claim over a Service in the namespace, on port 8000. So a claim's name
-carries a generation, and `claim` takes `moving_to`, the node labels the
-new generation is made on. A backed claim's source carries the generation
-too, while its repository, its password and its Secret are keyed by its
-base name, which is the same under every generation. A move is three
-merges:
-
-1.  **Copy.** The generation is raised with `moving_to` set, and the
-    workload's replicas are set to zero. The claim of the generation
-    before stays, the new claim is added, and an `rsync-tls` source and
-    destination of one name, both `copyMethod: Direct` and started by
-    hand (`trigger.manual`), copy the one into the other. A copy of a claim in use is torn, and the
-    apply that sets the replicas to zero orders the request to stop, not
-    the end of the pods, which can still be writing their shutdown
-    inside their grace period. So the source waits for the pods rather
-    than for that apply: its mover carries a required pod anti-affinity
-    against the pods of the workload's selector, whose match labels are
-    `claim`'s `stopped`, on `kubernetes.io/hostname`. The scheduler counts
-    a pod on a node against the term until the pod reaches a terminal
-    phase or its object is deleted, a terminating pod included, and the
-    old claim is on one node's disk, which is the only node the mover can
-    run on, so the mover stays `Pending` until the workload's last pod
-    there is gone. VolSync places a `Direct` mover beside the claim's
-    running consumer, and a terminating pod is still one, so the term is
-    what holds the mover apart from it. The term holds the other way
-    too: while the mover runs, a pod of the workload scaled up by
-    mistake is not placed on that node. A workload never scaled down,
-    or whose grace period outlasts the copy's timeout, leaves the mover
-    pending until that timeout, and the run is red. `claim` refuses a
-    copy whose `stopped` is absent or empty, since an empty selector
-    selects every pod of the namespace. The destination's mover is the
-    new claim's first consumer, since the claim waits for one, so it binds the claim
-    in the workload's stead and the node it lands on is the workload's
-    after the finish. It is held to the binder requirements of the
-    constraints the claim is handed (below), and to `moving_to` beside
-    them, which narrows the nodes the workload admits to the target: a disk label, or one node by name. A `moving_to` that
-    gives one of those labels another value, another site or a value
-    of the device's label its nodes do not carry, admits no node, and
-    `claim` refuses it rather than render a destination
-    that is never scheduled. The new claim's hold, whatever its class,
-    is a moving volume's (`kluster.lib.k8s.Keeper.MOVING_VOLUME`), which
-    records what the destination was given, so a constraint composed onto
-    the `Claim`'s constraints after `claim` that the destination was not
-    given is refused, as below. The apply waits
-    for the source's `lastManualSync` through `pulumi.com/waitFor`, with
-    a timeout sized to the claim, and a red run means no second merge,
-    because reclaim `Delete` has no undo on an `off` claim (§3.3).
-    What the copy's call changes is the new claim alone: the old claim
-    keeps the class and the size it was made with, whatever the call
-    states, since a changed class would replace it, and a replace of a
-    named claim deletes it first. The new claim is made at the size the
-    call states, which `local` enforces and `local-path` does not.
-2.  **Protection off**, where the old claim is protected (§3.3).
-3.  **Finish.** The same generation without `moving_to` removes the old
-    claim and the movers, and the workload is scaled up on the target.
+**A claim's name carries a generation.** Raising it in the declaration
+makes a claim of a new name in place of the one before, for a change a
+bound claim does not take, such as a smaller size. A backed claim's source
+carries the generation too, while its repository, its password and its
+Secret are keyed by its base name, which is the same under every
+generation. So a backed claim of a new generation starts from the newest
+copy the one before wrote, and one under `off` starts empty. The one
+before is deleted with its data.
 
 Every mover states its pod security context, without which `restricted`
 refuses it, as the user the workload runs as, so that it can read the
 data, and its resources (declarative/workloads.md §1).
 
-**A seed fills a claim from data the cluster does not own.** `claim`
-takes `seeded_from`, a `Seeding` of a `nas_claim`, a tag and whether the
-apply waits, as a second origin of an `rsync-tls` copy beside the move.
-The two share the rendering of the pair and nothing else: a seed raises
-no generation, names no node labels, waits out no workload's pods, and
-leaves the claim's hold, and the constraints the `Claim` records, what the
-same call renders without it. Its source reads the NAS claim and its
-destination writes the claim, under one name,
-`<name>-seed-g<generation>`, both started by the tag
-(`trigger.manual`); a waited pass carries the source's
-`pulumi.com/waitFor` on `lastManualSync` under that tag, and a pass not
-waited for carries none, so its apply ends once the objects exist and
-VolSync starts the pass on its first reconcile. Neither mover states an
-affinity: the NAS volume's node affinity places the source, and the
-claim's class places the destination, which the class's allowed topology
-holds to the volume's node. Data the cluster owns is moved with
-`moving_to` instead.
-
-**New rule:** a seed fills only a node volume's claim that is not moving,
-and `claim` refuses every other before anything is registered. Like the
-move, it is taken beside `off` alone. On a node's shared disk the
-destination, the claim's first consumer, would bind the claim wherever it
-landed, in the workload's stead, which is a move's case under another
-name; a node volume's class places the claim through its allowed topology,
-so being first decides nothing there. Beside `moving_to` it is a second
-copy into the claim at the same time. An empty tag is refused too: with no
-schedule it is VolSync's trigger-less sync, which starts again as soon as
-each one ends (`statemachine/machine.go`, `shouldSync`, VolSync 0.16.0).
-
-**New rule:** a waited tag is set only while the pass before it is idle,
-and every tag is new to the pair, which has never recorded it. VolSync
-records, when a pass ends, the tag the spec holds at that moment, not
-the one the pass started under (`transitionToCleaningUp`, the same
-file), so a tag changed while a pass runs reports that pass under the
-new tag, and the wait goes
-green on a copy that began before the writer stopped. A tag already
-recorded asks for no pass at all, and the wait on it passes on the data
-already there, so a pass asked for again, after a rollback in which the
-source was written, takes a new tag. Idle reads as `lastManualSync`
-holding the previous tag and no `lastSyncStartTime`, on both objects.
-
-**A move's destination runs where the workload may.** A claim on a node's
-shared disk binds on the node its first consumer is scheduled to, and
-that is the destination's mover, which VolSync 0.16.0 gives no node
-selection of its own. So `claim` takes the workload's `constraints`
-(`kluster.lib.k8s.Constraints`, declarative/workloads.md §1), and the
-destination carries what they require. The `Claim` it returns records them,
-with the claim's own hold composed in, and the workload's pod states them
-from there, so the two are one value.
-
-**New rule:** the constraints are every node constraint the workload is
-under. A pod that a volume already holds to its site, as a `nas_claim`
-does, hands its claims the home site too (`NasClaim.constraints`), since
-otherwise a move's destination may bind the claim on a node the volume
-never reaches. During a copy, the constraints are the workload's on the
-claim being copied; the copy names the target in the finish.
+**A claim of `local` binds where its workload's pod is placed.** `claim`
+takes the workload's `constraints` (`kluster.lib.k8s.Constraints`,
+declarative/workloads.md §1), and the `Claim` it returns records them with
+the claim's own hold composed in. `Claim.pod` writes a backed claim's pod
+from them whole. A pod written by hand states them beside whatever else
+holds it, such as a GPU.
 
 **New rule:** a workload mounts at most one backed claim. `Claim.pod`
 writes the volume and the label of one claim, and refuses a second by
 name. The same pod may mount a node volume's claim or one nothing backs
 up as well, since a backed claim binds where its pod is placed.
 
-**New rule:** a claim is moved only while it is the one claim on a node
-its pod mounts, and two claims of one pod are not moved together. That
-holds whatever class the claim is moved into, a node volume's included. A
-copy's destination binds the new claim on the target, placed apart from
-the pod's other claims: a second claim stays bound where it is, and a
-second claim moved in the same copy is bound by a destination of its
-own, which may land on another node the target admits. After the finish
-the pod, which needs both, could then run on neither. A second claim
-made fresh in the same merge would bind wherever the pod lands, but a
-hold does not say whether its claim is bound yet, so `claim` refuses a
-claim moved beside any second claim on a node — unbacked, backed, a node
-volume's, or moved too — whichever of the two is made first, and the
-composition of their constraints is refused the same way
-(`MovingVolumeBesideVolume`). A NAS claim keeps its pod to the home
-site rather than to one node, so it stays beside a claim being moved.
-The finish removes `moving_to`, and with it the rule.
+Every backed claim carries the allow for its movers' traffic, a source's
+and a restore's, which reaches the claim's namespace, the cluster's DNS and
+the bucket's endpoint, and nothing else. The allow is a narrowing: its
+first egress rule turns default-deny on for the movers' egress, and without
+it a mover is held only by its namespace's own policies. **Unproven live**:
+a restore from a copy that `restore_as_of` names.
 
-**New rule:** a workload that requests the GPU hands each of its claims on
-a node's shared disk the GPU's hold (`kluster.components.apps.GPU_HOLD`).
-The destination of a move binds the claim in the workload's stead and
-requests no GPU, so the scheduler could place it on a node without one,
-and the claim bound there would leave the workload, which needs the claim
-and the GPU, no node to run on. The hold names the label and value the GPU
-plugin's node rule sets on a node with the GPU
-(`kluster.components.gpu.GPU_NODE`), which the plugin selects its nodes
-by, and the destination carries it in its affinity beside the workload's
-requirements (`kluster.lib.k8s.Constraints.binder_requirements`), so it
-binds the claim only on a node the GPU plugin serves. Such a node offers
-`GPU_RESOURCE` while its GPU is bound to `i915`, the one driver the
-worker's image carries; the rule labels a GPU bound to `xe` as well, which
-the plugin offers as another resource. The workload's pod states no such
-requirement, since the scheduler reads its request.
-
-The hold of a claim being moved records what its destination was given,
-and a constraint composed onto that claim's constraints that the
-destination was not given is refused (`kluster.lib.k8s.Constraints`): a
-site, an architecture or a device the claim was not handed. So no
-constraint can reach the pod and miss the destination. Any other claim is
-bound by its pod, so its hold refuses nothing composed after it; the
-render holds every claim on a shared disk to the rule all the same:
-whatever is held to the binder requirements of the constraints a claim
-records admits only nodes its pod, with the GPU it requests, can run on
-(`tests/test_apps_placement.py`). No node carries the label until the
-worker's GPU is bound to the device plugin (declarative/cluster-infra.md
-§1, item 7), and until then the destination of such a claim stays pending,
-as the workload does.
-
-Every claim with a mover, a restic source's, a restore's, a move's pair or
-a seed's, carries the allow for its movers' traffic, which reaches the
-claim's namespace, the cluster's DNS and, for a restic mover, the bucket's
-endpoint, and nothing else. The allow is a narrowing: its first egress
-rule turns default-deny on for the movers' egress, and without it a mover
-is held only by its namespace's own policies, under which a seed's movers
-on an `off` claim would reach the public internet. **Unproven live**: a
-restore from a copy that `restore_as_of` names; a seed's destination
-placed by the class's topology alone on a claim that is not yet bound, and
-its source reading a read-only NFS volume under `all_squash` with `rsync
--A`; the destination of a move placing a claim that is not yet bound, its
-affinity holding that claim to its workload's constraints and to the nodes
-the GPU plugin's rule labels beside `moving_to`, its Service resolving by
-its DNS name in the source's `address`, the copy's timeout per GiB, the
-resource figures of an `rsync-tls` mover, and the copy's source held
-pending by a terminating pod of the workload, read during the first copy's
-apply as the source mover's `FailedScheduling` events for pod
-anti-affinity while the pod is `Terminating`, and its `PodScheduled` time
-after the pod is gone.
-
-The cost is planned downtime proportional to volume size per move —
-acceptable because moves are rare, deliberate events (the legacy cluster
-saw about one per year). For a claim that restores itself it is the
-time of its restore.
+The cost of a claim's change of node is planned downtime for the time of
+its restore, which grows with the volume's size — acceptable because such
+changes are rare, deliberate events (the legacy cluster saw about one per
+year).
 
 ### 3.2 Longhorn: deferred (2026-08-22), with adoption criteria
 
@@ -587,10 +419,9 @@ true. Each is a question with an answer on record, not a matter of
 taste; none of them is "Longhorn would be nicer":
 
 -   **Move rate**: volume moves run above **~1 per quarter** on volumes
-    whose VolSync copy window is user-visible downtime. The count is
-    of moves actually performed; the legacy baseline is about one per
-    year (§3.1), so this is a factor-of-four change in behavior, not a
-    bad quarter.
+    whose restore is user-visible downtime. The count is of moves
+    actually performed; the legacy baseline is about one per year (§3.1),
+    so this is a factor-of-four change in behavior, not a bad quarter.
 -   **In-cluster RWX**: an app needs RWX that the NAS cannot serve, by
     the same test the JuiceFS gate applies (§6, clauses 1–2) and
     answered the same way — in writing, per app, before the component
@@ -616,29 +447,25 @@ items in Pulumi, not a runbook); default `numberOfReplicas: 1` +
 
 Three related lessons, folded into policy:
 
--   **Reclaim policy: `Delete` by default, with VolSync as the undo.**
-    The legacy cluster used `Retain` widely, which left orphaned PV
-    directories of uncertain provenance that nobody dares delete —
-    exactly the archaeology this design forbids. In the new cluster a
-    deleted working-state PVC cleans its directory; the backup (and its
-    retention class) is the safety net. **A claim under `off` has no
-    undo**: its deletion takes the data, which is what `off` means and
-    why a move's copy is confirmed before its finish removes the old
-    claim (§3.1). A static PersistentVolume reclaims `Retain` instead,
-    since it is over data its objects do not own, a path of the NAS's
-    export or a directory of a node volume (§6), so deleting either
-    object never touches the data. That is what lets a change to the
-    volume's source or node affinity, or to its claim's spec, all fixed
-    once they exist, make a new pair: both are named with a digest of
-    those fields, so the new volume and claim are created, the workload
-    rolls onto the new claim, and the old claim and volume are deleted
-    after it. A moved claim takes a new name the same way, by its
-    generation (§3.1). What `Retain` leaves is accounted for by hand: a
-    volume whose claim was deleted by hand stays `Released`, and is
-    deleted before the claim is made again, since the controller binds
-    it to no other claim. The class over a node volume,
-    `cloud-block-<row>`, reclaims `Retain` as well, over the directory
-    the provisioner made for a claim of it (§6).
+-   **Reclaim policy: `Delete` by default, with VolSync as the undo.** The
+    legacy cluster used `Retain` widely, which left orphaned PV directories of
+    uncertain provenance that nobody dares delete — exactly the archaeology
+    this design forbids. In the new cluster a deleted working-state PVC cleans
+    its directory; the backup (and its retention class) is the safety net. **A
+    claim under `off` has no undo**: its deletion takes the data, which is what
+    `off` means. A static PersistentVolume reclaims `Retain` instead, since it
+    is over data its objects do not own, a path of the NAS's export or a
+    directory of a node volume (§6), so deleting either object never touches
+    the data. That is what lets a change to the volume's source or node
+    affinity, or to its claim's spec, all fixed once they exist, make a new
+    pair: both are named with a digest of those fields, so the new volume and
+    claim are created, the workload rolls onto the new claim, and the old claim
+    and volume are deleted after it. What `Retain` leaves is accounted for by
+    hand: a volume whose claim was deleted by hand stays `Released`, and is
+    deleted before the claim is made again, since the controller binds it to no
+    other claim. The class over a node volume, `cloud-block-<row>`, reclaims
+    `Retain` as well, over the directory the provisioner made for a claim of it
+    (§6).
 -   **Deliberate preservation happens at the IaC layer, not the reclaim
     layer: `protect=True`.** Data-bearing and identity-bearing
     resources are Pulumi-protected so destroys/replaces fail loudly:
@@ -1510,10 +1337,9 @@ reason to write the criterion, not a license to skip it.
 -   **Longhorn from day one** (the 2026-08-21 plan): rejected 2026-08-22
     in the economy pass — 2–4 GiB standing RAM + CPU reservations to keep
     a mobility affordance idling for events that historically happen
-    about once a year. VolSync's copy from claim to claim covers the
-    requirement at
-    ~zero idle cost; Longhorn keeps documented adoption criteria (§3.2)
-    instead of a default seat.
+    about once a year. A backed claim that restores itself where its pod
+    is placed (§3.1) covers the requirement at ~zero idle cost; Longhorn
+    keeps documented adoption criteria (§3.2) instead of a default seat.
 -   **OpenEBS Mayastor / local ZFS replication**: less turnkey than Longhorn
     for the one feature we're buying (S3 backup + detach/attach mobility);
     Mayastor's RAM/hugepages appetite is hostile to small nodes.

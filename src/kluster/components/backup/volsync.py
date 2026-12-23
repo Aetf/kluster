@@ -1,17 +1,17 @@
-"""VolSync: the operator that backs up a claim with restic into the backup bucket, and copies one claim into another.
+"""VolSync: the operator that backs up a claim with restic into the backup bucket, and restores it from there.
 
 The operator alone, with no secret: a `claim` under a retention class declares
-its own `ReplicationSource`, and the restic repository's password and the
-namespace's writer key arrive with it, while a move's copy is an `rsync-tls`
-pair that needs neither (`kluster.components.apps.storage`, rfc-007 §8).
+its own `ReplicationSource` and `ReplicationDestination`, and the restic
+repository's password and the namespace's writer key arrive with them
+(`kluster.components.apps.storage`, rfc-007 §8).
 Installed after cert-manager, with the database operator, and behind the
 volume snapshot definitions its controller watches
 (`kluster.components.backup.snapshots`; declarative/cluster-infra.md §1,
 item 5).
 
 Its namespace is `restricted`: the chart's security contexts meet it, and the
-movers that touch a volume run in the namespace of the PVC they back up, not
-here (cluster-infra.md §0).
+movers that touch a volume run in the namespace of the PVC they back up or
+restore, not here (cluster-infra.md §0).
 
 **Its restic movers run the mover pin**, `versions:image-volsync-mover`,
 rather than the chart's default of its own release by tag. So a mover is an

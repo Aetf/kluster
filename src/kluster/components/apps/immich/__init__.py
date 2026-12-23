@@ -13,24 +13,22 @@ the ported ciphertexts are sealed to it (declarative/workloads.md §5):
 -   **its database**, the application base's shape
     (`kluster.components.apps.database`), on the `vchord` operand.
 
-**The server runs at the home site, and the machine-learning service beside
-the GPU.** The library is on the NAS, which the home site alone reaches, so
-the server states the NAS claim's constraints (`NasClaim.constraints`). Both
-the server and the machine-learning service use the GPU, through the
-namespace's one request of it (`kluster.components.gpu.gpu_request`), the
-server for ffmpeg's QSV transcodes and the service for OpenVINO, which keeps
-each to the node offering it (`kluster.components.apps.GPU_HOLD`); the
-service's cache claim keeps it there too, and is handed the GPU's hold, so
-that the destination of a move of the claim, which binds it in the service's
-stead, binds it on a node offering the GPU (cluster/storage.md §3.1). The
-component declares nothing else that holds it to a site
-(`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places its Redis and the
-watchdog on any node, and the database on any of its architecture. The
+**The server runs at the home site, and the machine-learning service beside the
+GPU.** The library is on the NAS, which the home site alone reaches, so the
+server states the NAS claim's constraints (`NasClaim.constraints`). Both the
+server and the machine-learning service use the GPU, through the namespace's
+one request of it (`kluster.components.gpu.gpu_request`), the server for
+ffmpeg's QSV transcodes and the service for OpenVINO, which keeps each to the
+node offering it (`kluster.components.apps.GPU_HOLD`), where the service's
+cache claim binds with it. The component declares nothing else that holds it to
+a site (`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places its Redis and
+the watchdog on any node, and the database on any of its architecture. The
 server's rollout is `Recreate`, since it migrates the database as it starts,
-which a predecessor still serving would run against (`_STOP_FIRST`). The service's and Redis's rollouts start the
-successor beside its predecessor, the Deployment's default: the GPU is shared
-among the containers that request it (`kluster.components.gpu.gpu_values`),
-so the service's successor starts while its predecessor still holds it.
+which a predecessor still serving would run against (`_STOP_FIRST`). The
+service's and Redis's rollouts start the successor beside its predecessor, the
+Deployment's default: the GPU is shared among the containers that request it
+(`kluster.components.gpu.gpu_values`), so the service's successor starts while
+its predecessor still holds it.
 
 **What it keeps, and where** (rfc-008 §4.2):
 
@@ -673,7 +671,7 @@ def _server(
 
 
 def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.core.v1.PodSpecArgs:
-    """The machine-learning service's pod: its models on their claim, placed as the claim records, the GPU."""
+    """The machine-learning service's pod: its models on their claim, whose node keeps it as the GPU does."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/ping', port='http')
     container = k8s.core.v1.ContainerArgs(
         name='machine-learning',
@@ -698,7 +696,7 @@ def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.cor
     return k8s.core.v1.PodSpecArgs(
         automount_service_account_token=False,
         enable_service_links=False,
-        **cache.constraints.pod_fields(),
+        **(cache.constraints & GPU_HOLD).pod_fields(),
         **gpu.pod_fields(),
         security_context=restricted_pod(USER, fs_group=USER),
         containers=[container],
@@ -890,7 +888,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             off('the models, which the service downloads again'),
             namespace=NAMESPACE,
             uid=USER,
-            constraints=self.constraints & GPU_HOLD,
+            constraints=self.constraints,
             opts=behind,
         )
         self.database = database(

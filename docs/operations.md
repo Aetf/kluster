@@ -1825,17 +1825,15 @@ replacement: §3.6, and §3.7 where no member is left.
         store restores itself from its last hourly backup. The log store's
         is made again by the same operator, and the store starts empty.
 
-        So each such claim is replicated, backed up, or moved by its
-        owner's procedure before the sitting goes on, or given up by it,
-        as the log store's is (§15.2). A backed claim's copies are its
-        backup, and it comes back after the recovery by §3.8; what it took
-        since its last copy, up to its class's period (cluster/storage.md
-        §5), is given up. A claim under `off` is carried off the node by
-        cluster/storage.md §3.1's move, or is given up. A node
-        volume loses nothing, since the block volume outlives the
-        instance. A claim of the class `cloud-block-<row>` is listed all
-        the same, and a static volume over the node volume is not, since
-        it names the node by the row's label.
+        So each such claim is replicated or backed up before the sitting goes
+        on, or given up by its owner, as the log store's is (§15.2). A backed
+        claim's copies are its backup, and it comes back after the recovery by
+        §3.8; what it took since its last copy, up to its class's period
+        (cluster/storage.md §5), is given up. A claim under `off` is given up,
+        and starts empty. A node volume loses nothing, since the block volume
+        outlives the instance. A claim of the class `cloud-block-<row>` is
+        listed all the same, and a static volume over the node volume is not,
+        since it names the node by the row's label.
 
         A database's instance claim, `<name>-1`, goes with the node, and
         the database is made again ahead of the drain, below. It starts

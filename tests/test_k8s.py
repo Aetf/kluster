@@ -62,9 +62,7 @@ from kluster.lib.k8s import (
     Keeper,
     Measured,
     Memory,
-    MovingVolumeBesideVolume,
     NodeClass,
-    NodeRequirement,
     PortedSecret,
     Resources,
     Start,
@@ -1564,14 +1562,6 @@ async def _declared_pod(constraints: Constraints) -> dict[str, Any]:
 
 HOME = at_home('posts to an address at home')
 
-#: The label of the nodes that offer a device of the test's own.
-DEVICE_NODES = NodeRequirement('example.com/device', 'present')
-
-
-def hold(keeper: Keeper, declaration: str) -> Constraints:
-    """A hold by `keeper`, a device's naming the nodes that offer it."""
-    return kept(keeper, declaration, offered_on=DEVICE_NODES if keeper is Keeper.DEVICE else None)
-
 
 @pytest.mark.asyncio
 async def test_an_unconstrained_pod_carries_no_affinity_toleration_or_priority() -> None:
@@ -1591,7 +1581,7 @@ async def test_an_unconstrained_pod_carries_no_affinity_toleration_or_priority()
         HOME,
         on_architecture('amd64', 'an image built for amd64 alone'),
         HOME & on_architecture('amd64', 'an image built for amd64 alone'),
-        kept(Keeper.DEVICE, 'requests a device a node offers', offered_on=DEVICE_NODES),
+        kept(Keeper.DEVICE, 'requests a device a node offers'),
     ],
     ids=['free', 'home', 'amd64', 'both', 'kept'],
 )
@@ -1663,7 +1653,7 @@ def test_a_pod_kept_to_one_node_by_what_it_mounts_or_requests_is_held_with_no_af
     keeper: Keeper,
 ) -> None:
     """The scheduler reads the volume's node affinity or the device request from the pod; the priority keeps free pods from crowding it out."""
-    spec = hold(keeper, 'keeps it to one node').pod_fields_json()
+    spec = kept(keeper, 'keeps it to one node').pod_fields_json()
 
     assert spec == {'priorityClassName': conventions.HELD_PRIORITY_CLASS}
     assert schedulable(spec) == set(NODES)
@@ -1676,95 +1666,6 @@ def test_holds_compose_with_a_site_and_each_one_is_kept_once() -> None:
     assert schedulable(both.pod_fields_json()) == set(NODES) - CLOUD
     assert both.kept == volume.kept
     assert both.pod_fields_json()['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-
-
-#: A constraint of each kind a binder is held to, each saying what implies it.
-BINDER_KINDS = {
-    'device': hold(Keeper.DEVICE, 'the constraint'),
-    'site': at_home('the constraint'),
-    'architecture': on_architecture('amd64', 'the constraint'),
-}
-
-
-@pytest.mark.parametrize('constraint', list(BINDER_KINDS.values()), ids=list(BINDER_KINDS))
-def test_a_moving_volume_whose_destination_is_held_to_a_constraint_is_not_refused_beside_it(
-    constraint: Constraints,
-) -> None:
-    """The destination binds the volume only where the constraint admits, so the pod finds it there."""
-    volume = kept(Keeper.MOVING_VOLUME, 'a claim', binder_held_to=constraint.binder_requirements)
-
-    assert {it.keeper for it in (volume & constraint).kept} >= {Keeper.MOVING_VOLUME}
-    assert {it.keeper for it in (constraint & volume).kept} >= {Keeper.MOVING_VOLUME}
-
-
-@pytest.mark.parametrize('constraint', list(BINDER_KINDS.values()), ids=list(BINDER_KINDS))
-@pytest.mark.parametrize(
-    'binder_held_to', [(), (NodeRequirement('example.com/other', 'elsewhere'),)], ids=['nothing', 'elsewhere']
-)
-@pytest.mark.parametrize('order', ['volume first', 'constraint first'])
-def test_a_moving_volume_beside_a_constraint_its_destination_was_not_given_is_refused_naming_both(
-    constraint: Constraints, binder_held_to: tuple[NodeRequirement, ...], order: str
-) -> None:
-    """The destination may bind the volume on a node the constraint refuses, and the pod, which needs both, would run nowhere."""
-    volume = kept(Keeper.MOVING_VOLUME, 'the data', binder_held_to=binder_held_to)
-
-    with pytest.raises(ValueError) as refused:
-        _ = volume & constraint if order == 'volume first' else constraint & volume
-
-    assert 'the data' in str(refused.value)
-    assert 'the constraint' in str(refused.value)
-
-
-@pytest.mark.parametrize('second', [it for it in Keeper if it is not Keeper.DEVICE], ids=str)
-@pytest.mark.parametrize('order', ['moved first', 'second first'])
-def test_a_moving_volume_beside_a_second_volume_is_refused_naming_both(second: Keeper, order: str) -> None:
-    """The destination binds the moving volume on its target, apart from where the second is bound or from its own destination."""
-    moved = kept(Keeper.MOVING_VOLUME, 'the moved claim')
-    other = kept(second, 'the second claim')
-
-    with pytest.raises(MovingVolumeBesideVolume) as refused:
-        _ = moved & other if order == 'moved first' else other & moved
-
-    assert 'the moved claim' in str(refused.value)
-    assert 'the second claim' in str(refused.value)
-
-
-def test_a_moving_volume_is_not_refused_beside_a_device_its_destination_is_held_to() -> None:
-    """A device is no volume: the destination is held to the nodes that offer it, and the pod runs where it binds."""
-    device = hold(Keeper.DEVICE, 'a device')
-    moved = kept(Keeper.MOVING_VOLUME, 'the moved claim', binder_held_to=(HOME & device).binder_requirements)
-
-    assert {it.keeper for it in (HOME & device & moved).kept} == {Keeper.DEVICE, Keeper.MOVING_VOLUME}
-
-
-def test_a_binder_is_held_to_the_pods_requirements_and_the_nodes_of_each_device_it_requests() -> None:
-    """The binder requests no device, so it states the label of the nodes that offer each one beside the pod's own requirements.
-
-    The pod itself states none of the device's: the scheduler reads its
-    request.
-    """
-    constraints = HOME & hold(Keeper.DEVICE, 'a device')
-
-    assert set(constraints.binder_requirements) == {*constraints.requirements, DEVICE_NODES}
-    assert DEVICE_NODES not in constraints.requirements
-    assert UNCONSTRAINED.binder_requirements == ()
-
-
-@pytest.mark.parametrize(
-    ('keeper', 'offered_on', 'binder_held_to'),
-    [
-        (Keeper.DEVICE, None, ()),
-        (Keeper.VOLUME, DEVICE_NODES, ()),
-        (Keeper.VOLUME, None, (DEVICE_NODES,)),
-        (Keeper.DEVICE, DEVICE_NODES, (DEVICE_NODES,)),
-    ],
-    ids=['a device naming no nodes', 'nodes for a volume', 'a binder of a volume', 'a binder of a device'],
-)
-def test_a_hold_names_the_nodes_of_a_device_alone_and_a_binder_only_where_its_keeper_has_one(
-    keeper: Keeper, offered_on: NodeRequirement | None, binder_held_to: tuple[NodeRequirement, ...]
-) -> None:
-    with pytest.raises(ValueError, match=r'a device|has no binder'):
-        _ = kept(keeper, 'a hold', offered_on=offered_on, binder_held_to=binder_held_to)
 
 
 def test_a_hold_says_what_keeps_the_pod() -> None:

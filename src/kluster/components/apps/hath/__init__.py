@@ -87,7 +87,7 @@ namespace's `restricted` level, with a CPU limit and a read-only root
 filesystem (cluster/architecture.md, workload-origin risk). The image is
 `frosty5689/hath`, pinned as `versions:image-hath`. Its image config names no
 user, so the pod states one, `USER`, which owns what the client writes in its
-claim and which any mover of the claim runs as.
+claim.
 
 **The readings are the client's own account of its session, counted off its
 log file** by `EXPORTER`, fluent-bit's log-to-metrics filter behind its

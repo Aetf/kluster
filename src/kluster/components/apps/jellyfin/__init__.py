@@ -16,8 +16,8 @@ so its pod carries the issuer's alias
 **It runs at the home site**: the library and the server's previews are on the
 NAS, which the home site alone reaches (`NasClaim.constraints`). The GPU it
 transcodes on keeps it to the node offering it
-(`kluster.components.apps.GPU_HOLD`). Its data claim is handed both, and
-binds where the pod is placed. Its rollout is
+(`kluster.components.apps.GPU_HOLD`). The pod states both from its data claim,
+which is handed them and binds where the pod is placed. Its rollout is
 `Recreate`: the server's database is SQLite, one process's.
 
 **What it keeps, and where** (rfc-008 §4.2):

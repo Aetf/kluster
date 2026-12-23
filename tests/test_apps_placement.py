@@ -27,10 +27,6 @@ what its claim records for its pod, fails here whichever component it is:
 -   a pod that mounts a NAS claim admits exactly the nodes its volume does;
 -   the mover of a restore runs on the node of a pod the run declares that
     mounts the claim being restored;
--   a pod held to the binder requirements of what a claim on a node's shared
-    disk records admits only nodes the claim's pod can run on, the GPU it
-    requests included, so a move's destination, which binds the claim in the
-    pod's stead, binds it where the pod runs;
 -   a pod that mounts a claim on a node's shared disk writes in the blockio
     class `conventions.ETCD_DISK_WRITER`, and a mover in none;
 -   a pod a volume or a device keeps to one node runs at the held priority;
@@ -70,14 +66,14 @@ import pytest
 import pytest_asyncio
 from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable, schedulable_among, selected
+from node_selection import CLOUD, NODES, schedulable, selected
 from sso_portal import ISSUER
 
 from kluster import conventions
 from kluster.components import apps
 from kluster.components.apps import UPLINK_DOWN, storage
 from kluster.components.apps.authelia import Authelia
-from kluster.components.gpu import GPU_NODE, GPU_RESOURCE
+from kluster.components.gpu import GPU_RESOURCE
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.sso import Client
 from kluster.lib.k8s import Constraints
@@ -112,17 +108,6 @@ DRILL_MANIFEST = 'cluster.json'
 
 #: The classes of a claim on the disk its node's other writers share.
 SHARED_DISK = (conventions.SC_LOCAL, conventions.SC_LOCAL_PATH)
-
-#: Each of the cluster's nodes twice, by its name and whether it offers the
-#: GPU: without the label the GPU plugin serves its nodes by
-#: (`kluster.components.gpu.GPU_NODE`) and with it. Which node carries the GPU
-#: is a fact of the hardware, so a pod's constraints are read on both, beside
-#: every node they otherwise admit.
-WITH_AND_WITHOUT_GPU: dict[tuple[str, bool], dict[str, str]] = {
-    (node, gpu): {**labels, **({GPU_NODE.key: GPU_NODE.value} if gpu else {})}
-    for node, labels in NODES.items()
-    for gpu in (False, True)
-}
 
 
 @dataclass(frozen=True)
@@ -192,7 +177,7 @@ def applications() -> list[Application]:
 
 @dataclass(frozen=True)
 class Declared:
-    """One component the run declared: what its declarations derive, its namespaces, the clients its routes serve, and its claims."""
+    """One component the run declared: what its declarations derive, its namespaces, and the clients its routes serve."""
 
     name: str
     """Its URN."""
@@ -204,8 +189,6 @@ class Declared:
     """Whether it is handed a client of the portal."""
     serves: frozenset[str]
     """The census's clients whose name a route in its namespaces serves."""
-    claims: tuple[storage.Claim, ...] = ()
-    """Every claim the component keeps, as an attribute, with the constraints it records."""
 
 
 def handed_a_client(kind: type) -> bool:
@@ -255,12 +238,11 @@ def _served(monitor: Recorder, namespaces: frozenset[str]) -> frozenset[str]:
 
 
 async def _declared(monitor: Recorder, component: Component) -> Declared:
-    """What the run reads of one component it declared: its constraints and claims off the component, the rest off its registrations."""
+    """What the run reads of one component it declared: its constraints off the component, the rest off its registrations."""
     kind = type(component)
     urn = await component.urn.future()
     assert urn is not None
     namespaces = _namespaces_below(monitor, urn)
-    claims = tuple(it for it in cast('dict[str, object]', vars(component)).values() if isinstance(it, storage.Claim))
     return Declared(
         urn,
         kind,
@@ -268,7 +250,6 @@ async def _declared(monitor: Recorder, component: Component) -> Declared:
         namespaces,
         handed_a_client(kind),
         _served(monitor, namespaces),
-        claims,
     )
 
 
@@ -485,12 +466,8 @@ def node_volume_claims(monitor: Recorder) -> set[tuple[str, str]]:
 
 
 def backed_claims(monitor: Recorder) -> set[tuple[str, str]]:
-    """Every claim a restic source backs, by its namespace and name."""
-    return {
-        (it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC'])
-        for it in monitor.of_type(SOURCE)
-        if 'restic' in it.inputs['spec']
-    }
+    """Every claim a source backs, by its namespace and name."""
+    return {(it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC']) for it in monitor.of_type(SOURCE)}
 
 
 def kept_by_a_volume_or_a_device(pod: Pod, monitor: Recorder) -> bool:
@@ -507,18 +484,6 @@ def requests_a_device(pod: Pod) -> bool:
     """Whether a container of the pod requests the GPU, which the nodes the GPU plugin serves offer."""
     containers = cast('list[dict[str, Any]]', pod.spec.get('containers', []))
     return any(GPU_RESOURCE in container.get('resources', {}).get('requests', {}) for container in containers)
-
-
-def admitting(spec: Mapping[str, Any], *, gpu: bool) -> set[tuple[str, bool]]:
-    """The nodes of `WITH_AND_WITHOUT_GPU` a pod of `spec` may run on: its node constraints, and the GPU where it requests it.
-
-    The scheduler reads a request for the GPU off the pod and places it only
-    on a node whose device plugin offers it. The plugin serves the nodes its
-    chart labels, and a labeled node offers `GPU_RESOURCE` while its GPU is
-    bound to `i915`, which is the one driver the worker's image carries, so
-    the label is read as the offer.
-    """
-    return {node for node in schedulable_among(spec, WITH_AND_WITHOUT_GPU) if node[1] or not gpu}
 
 
 def test_the_run_declares_every_kind_of_pod_these_relations_read(program: Program) -> None:
@@ -585,17 +550,13 @@ def test_a_pod_that_mounts_a_nas_claim_admits_exactly_the_nodes_its_volume_does(
                 assert schedulable(pod.spec) == selected(term, NODES), (pod.namespace, pod.name)
 
 
-def test_every_nas_claim_is_mounted_by_a_pod_or_read_by_a_source_of_its_namespace(program: Program) -> None:
-    """A NAS claim's name carries a digest of what its volume and it cannot change, so whatever reads it names it as it was given.
+def test_every_nas_claim_is_mounted_by_a_pod_of_its_namespace(program: Program) -> None:
+    """A NAS claim's name carries a digest of what its volume and it cannot change, so a pod that mounts it names it as it was given.
 
     A pod that named it any other way, by its base name say, would mount a
-    claim that is not there, and the claim would serve nothing. A seed's
-    source is the one reader of a NAS claim that is no pod of the census: it
-    reads the claim by name, as `sourcePVC`.
+    claim that is not there, and the claim would serve nothing.
     """
-    mounted = {(pod.namespace, it) for pod in pods(program.monitor) for it in pod.claims} | {
-        (it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC']) for it in program.monitor.of_type(SOURCE)
-    }
+    mounted = {(pod.namespace, it) for pod in pods(program.monitor) for it in pod.claims}
     claims = set(nas_volumes(program.monitor))
 
     assert claims
@@ -609,7 +570,7 @@ def test_each_restores_mover_runs_on_the_node_of_a_pod_that_mounts_the_claim_it_
     destination whose affinity selects no pod that mounts its claim never
     runs its mover, and the claim waits for good.
     """
-    destinations = [it.inputs for it in program.monitor.of_type(DESTINATION) if 'restic' in it.inputs['spec']]
+    destinations = [it.inputs for it in program.monitor.of_type(DESTINATION)]
 
     assert destinations
     for destination in destinations:
@@ -625,49 +586,6 @@ def test_each_restores_mover_runs_on_the_node_of_a_pod_that_mounts_the_claim_it_
         assert beside, (namespace, claim)
         for pod in beside:
             assert claim in pod.claims, (namespace, claim, pod.name)
-
-
-def binder_spec(constraints: Constraints) -> dict[str, Any]:
-    """A pod held to the requirements of a binder of a claim recorded with `constraints`, as one required term."""
-    requirements = constraints.binder_requirements
-    if not requirements:
-        return {}
-    term = {'matchExpressions': [{'key': it.key, 'operator': 'In', 'values': [it.value]} for it in requirements]}
-    return {
-        'affinity': {'nodeAffinity': {'requiredDuringSchedulingIgnoredDuringExecution': {'nodeSelectorTerms': [term]}}}
-    }
-
-
-def test_a_binder_held_to_what_a_claim_on_a_shared_disk_was_handed_binds_it_only_where_its_pod_can_run(
-    program: Program,
-) -> None:
-    """A move's destination binds the claim in its pod's stead, held to the constraints the claim records.
-
-    It requests no GPU, so a constraint the pod composes onto the claim's
-    after `claim`, a device's hold most of all, never reaches it. Read on
-    every node with the GPU and without it: a pod held to the claim's binder
-    requirements admits some node, and only nodes the pod that mounts the
-    claim, with the GPU it requests, can run on. Every claim on a node's
-    shared disk the run declares is read, whether or not anything binds it in
-    its pod's stead, and so each is one a component keeps as an attribute,
-    which is where the claim's constraints are read from.
-    """
-    shared = shared_disk_claims(program.monitor)
-    mounted = {(pod.namespace, it): pod for pod in pods(program.monitor) for it in pod.claims}
-    read = [
-        (component.name, namespace, claim, mounted[namespace, claim.name])
-        for component in program.components
-        for claim in component.claims
-        for namespace in component.namespaces
-        if (namespace, claim.name) in shared
-    ]
-
-    assert {(namespace, claim.name) for _, namespace, claim, _ in read} == shared
-    assert any(requests_a_device(pod) for _, _, _, pod in read)
-    for name, _, claim, pod in read:
-        binder = admitting(binder_spec(claim.constraints), gpu=False)
-        assert binder, (name, claim.name)
-        assert binder <= admitting(pod.spec, gpu=requests_a_device(pod)), (name, claim.name, sorted(binder))
 
 
 def test_a_pod_that_mounts_a_claim_on_a_shared_disk_writes_in_the_class_and_its_mover_in_none(program: Program) -> None:

@@ -1,4 +1,4 @@
-"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes, a move, a seed, and the static pairs of `nas_claim` and `node_volume_claim`.
+"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes, and the static pairs of `nas_claim` and `node_volume_claim`.
 
 Every claim here is the test's own, each in a namespace of its own, so what is
 held is how a claim's arguments decide what is emitted. The retention class is
@@ -9,25 +9,21 @@ handed to the claims under a class and to none under `off`.
 
 Each namespace's workload is a pod of the test's own, under constraints of the
 test's own that hold it to some of the cluster's nodes, or to none, and that
-state what its claim records for it, so that where a move's mover may run is read
-against where the workload may, both as the scheduler reads them against the
-nodes as they are labelled (`node_selection`). Its labels are its selector's,
-which a copy is handed as the workload it stops, and one more, as a pod a
-template made carries.
+state what its claim records for it. It is read as the scheduler reads it
+against the nodes as they are labelled (`node_selection`).
 
 A run that reads what is keyed by a claim's uid is `restoring`'s, whose monitor
 answers it as the API server would.
 
-Literals written here are the upstream projects' contracts: VolSync's fields
-and the key its manual trigger is reported under, restic's environment, the
-Pulumi Kubernetes provider's await annotations, and Cilium's policy fields.
+Literals written here are the upstream projects' contracts: VolSync's fields,
+restic's environment, and Cilium's policy fields.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -40,7 +36,7 @@ import pytest
 import pytest_asyncio
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, matches, schedulable, schedulable_among, selected
+from node_selection import CLOUD, NODES, schedulable, selected
 from pulumi import runtime
 
 from kluster import conventions
@@ -49,7 +45,6 @@ from kluster.components.apps.storage import (
     AsOf,
     NasClaim,
     NodeVolumeClaim,
-    Seeding,
     backed,
     claim,
     nas_claim,
@@ -60,11 +55,7 @@ from kluster.lib.k8s import (
     UNCONSTRAINED,
     Ciphertext,
     Constraints,
-    Keeper,
-    MovingVolumeBesideVolume,
-    NodeRequirement,
     at_home,
-    kept,
     node_selector,
     on_architecture,
 )
@@ -86,11 +77,8 @@ WEEKDAY = conventions.RetentionClass(
     name='weekday', schedule='17 5 * * 2', period=dt.timedelta(weeks=1), daily=9, monthly=2
 )
 
-#: The label the copy moves a claim to.
-TARGET = {'example.com/disk': 'fast'}
-
-#: The match labels of every workload's pod selector, of the test's own.
-SELECTOR = {'example.com/workload': 'app'}
+#: The labels of every workload's pod, of the test's own.
+LABELS = {'example.com/workload': 'app'}
 
 UID = 1234
 
@@ -104,18 +92,11 @@ HOME = at_home('mounts something only the home site reaches')
 #: The constraints of a workload held to the cloud's nodes by their architecture.
 ARM64 = on_architecture('arm64', 'runs an image built for arm64 alone')
 
-#: A device of the test's own, which the nodes that offer it carry a label of
-#: the test's own for.
-DEVICE_LABEL = NodeRequirement('example.com/device', 'present')
-DEVICE = kept(Keeper.DEVICE, 'requests a device of the test', offered_on=DEVICE_LABEL)
-
 #: The constraints each namespace's workload states, before its claims' holds.
 CONSTRAINTS: dict[str, Constraints] = {
     'notes': ARM64,
     'models': HOME,
-    'copying': HOME,
-    'cache': HOME,
-    'transcode': HOME & DEVICE,
+    'scratch': HOME,
     'anywhere': UNCONSTRAINED,
 }
 
@@ -175,45 +156,16 @@ async def declared() -> Recorder:
             constraints=CONSTRAINTS['models'],
             storage_class=NODE_VOLUME_CLASS,
         )
-        # The copy of a protected claim.
-        copying = claim(
-            'copying',
+        # A protected claim on a node's shared disk that nothing backs up.
+        scratch = claim(
+            'scratch',
             'data',
             3,
             off('re-derived on start'),
-            namespace='copying',
+            namespace='scratch',
             uid=UID,
-            constraints=CONSTRAINTS['copying'],
-            generation=1,
-            moving_to=TARGET,
-            stopped=SELECTOR,
+            constraints=CONSTRAINTS['scratch'],
             protect=True,
-        )
-        # The copy of a claim whose data came through a copy already.
-        cache = claim(
-            'cache',
-            'cache',
-            50,
-            off('its network is its redundancy'),
-            namespace='cache',
-            uid=UID,
-            constraints=CONSTRAINTS['cache'],
-            generation=2,
-            moving_to=TARGET,
-            stopped=SELECTOR,
-        )
-        # The copy of a claim of a workload that requests the device.
-        transcode = claim(
-            'transcode',
-            'scratch',
-            5,
-            off('re-derived on start'),
-            namespace='transcode',
-            uid=UID,
-            constraints=CONSTRAINTS['transcode'],
-            generation=1,
-            moving_to=TARGET,
-            stopped=SELECTOR,
         )
         # A backed claim whose workload states no constraint.
         anywhere = claim(
@@ -229,9 +181,7 @@ async def declared() -> Recorder:
         mounted = {
             'notes': (notes,),
             'models': (models,),
-            'copying': (copying,),
-            'cache': (cache,),
-            'transcode': (transcode,),
+            'scratch': (scratch,),
             'anywhere': (anywhere,),
         }
         for namespace, claims in mounted.items():
@@ -245,7 +195,7 @@ async def declared() -> Recorder:
                 metadata=k8s.meta.v1.ObjectMetaArgs(
                     name='workload',
                     namespace=namespace,
-                    labels={**SELECTOR, 'pod-template-hash': '5d9c7f'},
+                    labels=LABELS,
                     annotations=annotations,
                 ),
                 spec=k8s.core.v1.PodSpecArgs(
@@ -277,11 +227,8 @@ def movers(monitor: Recorder, namespace: str | None = None) -> Iterator[tuple[st
     """Every mover the run declared, in one namespace or in all, by its resource's name, with its mover's spec."""
     for typ in (SOURCE, DESTINATION):
         for it in monitor.of_type(typ):
-            if namespace is not None and it.inputs['metadata']['namespace'] != namespace:
-                continue
-            for kind in ('restic', 'rsyncTLS'):
-                if kind in it.inputs['spec']:
-                    yield it.name, it.inputs['spec'][kind]
+            if namespace is None or it.inputs['metadata']['namespace'] == namespace:
+                yield it.name, it.inputs['spec']['restic']
 
 
 def egress(monitor: Recorder, namespace: str) -> list[dict[str, Any]]:
@@ -377,10 +324,9 @@ def test_a_backed_claims_password_is_protected_and_template_safe(declared: Recor
     assert declared.inputs_of('notes-restic-password', PASSWORD)['special'] is False
 
 
-def test_a_protected_claim_is_registered_protected_and_so_is_the_claim_it_copies(declared: Recorder) -> None:
-    assert declared.options_of('copying-g1', CLAIM).protect is True
-    assert declared.options_of('copying-g0', CLAIM).protect is True
-    assert not declared.options_of('cache-g2', CLAIM).protect
+def test_a_protected_claim_is_registered_protected(declared: Recorder) -> None:
+    assert declared.options_of('scratch-g0', CLAIM).protect is True
+    assert not declared.options_of('models-g0', CLAIM).protect
 
 
 # -- the writer key -----------------------------------------------------------
@@ -433,36 +379,12 @@ def test_a_claim_takes_no_writer_key_beside_its_retention() -> None:
         )
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('moving_to', [None, TARGET], ids=['in place', 'under a move'])
-async def test_an_off_claim_takes_no_writer_key_and_seals_nothing(moving_to: dict[str, str] | None) -> None:
-    """No password, no repository and no SealedSecret, in place or under a move, whose copy is made all the same."""
-    monitor = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        made = claim(
-            'keyless',
-            'cache',
-            1,
-            off('a cache'),
-            namespace='keyless',
-            uid=UID,
-            constraints=HOME,
-            generation=0 if moving_to is None else 1,
-            moving_to=moving_to,
-            stopped=None if moving_to is None else SELECTOR,
-        )
-
-    assert (made.password, made.repository) == (None, None)
-    assert monitor.of_type(SEALED_SECRET) == []
-    assert (made.move is None) == (moving_to is None)
-
-
 def pods(monitor: Recorder) -> dict[str, dict[str, Any]]:
     """Each namespace's workload, by its namespace."""
     return {it.inputs['metadata']['namespace']: it.inputs for it in monitor.of_type('kubernetes:core/v1:Pod')}
 
 
-@pytest.mark.parametrize('namespace', ['notes', 'models', 'copying', 'cache', 'transcode', 'anywhere'])
+@pytest.mark.parametrize('namespace', ['notes', 'models', 'scratch', 'anywhere'])
 def test_a_claims_pod_is_held_where_its_claim_keeps_it_with_no_affinity_of_its_own(
     declared: Recorder, namespace: str
 ) -> None:
@@ -477,7 +399,7 @@ def test_a_claims_pod_is_held_where_its_claim_keeps_it_with_no_affinity_of_its_o
     assert schedulable(spec) == schedulable(CONSTRAINTS[namespace].pod_fields_json())
 
 
-@pytest.mark.parametrize('namespace', ['notes', 'copying', 'cache', 'transcode', 'anywhere'])
+@pytest.mark.parametrize('namespace', ['notes', 'scratch', 'anywhere'])
 def test_the_pod_of_a_claim_on_a_shared_disk_writes_in_the_class_that_caps_it_and_its_movers_in_none(
     declared: Recorder, namespace: str
 ) -> None:
@@ -492,21 +414,6 @@ def test_the_pod_of_a_claim_on_a_shared_disk_writes_in_the_class_that_caps_it_an
 def test_a_node_volumes_pod_writes_in_no_class(declared: Recorder) -> None:
     """A node volume is a disk of its own, apart from the one etcd shares."""
     assert conventions.BLOCKIO_POD_ANNOTATION not in pods(declared)['models']['metadata'].get('annotations', {})
-
-
-async def _unbacked(constraints: Constraints) -> storage.Claim:
-    """A claim under `off` handed `constraints`."""
-    _ = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        return claim('device', 'data', 1, off('scratch'), namespace='device', uid=UID, constraints=constraints)
-
-
-@pytest.mark.asyncio
-async def test_a_claim_nothing_backs_up_takes_a_device_after_it_was_made() -> None:
-    """Nothing binds it but its pod, so it is on a node that offers the device."""
-    made = await _unbacked(HOME)
-
-    assert DEVICE.kept[0] in (made.constraints & DEVICE).kept
 
 
 # -- a claim that restores itself ---------------------------------------------
@@ -702,36 +609,6 @@ def test_a_backed_claim_of_a_name_past_what_its_restores_pods_may_carry_is_refus
         )
 
 
-@pytest.mark.asyncio
-async def test_a_claim_that_restores_itself_is_admitted_beside_an_unbacked_one_and_beside_a_node_volumes() -> None:
-    """No mover is its first consumer, so it binds where its pod is placed, as any claim of the pod's does."""
-    _ = await run_with(Recorder(), stack='apps')
-    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
-    async with declaring():
-        constraints = claim(
-            'one',
-            'one',
-            1,
-            backed(WEEKDAY, writer_key('several')),
-            namespace='several',
-            uid=UID,
-            constraints=UNCONSTRAINED,
-        ).constraints
-        for name, storage_class in (('cache', conventions.SC_LOCAL), ('disk', NODE_VOLUME_CLASS)):
-            constraints = claim(
-                name,
-                name,
-                1,
-                off('a cache'),
-                namespace='several',
-                uid=UID,
-                constraints=constraints,
-                storage_class=storage_class,
-            ).constraints
-
-    assert [it.keeper for it in constraints.kept] == [Keeper.VOLUME, Keeper.VOLUME, Keeper.NODE_VOLUME]
-
-
 # -- the pod ------------------------------------------------------------------
 
 
@@ -741,409 +618,21 @@ async def test_a_pod_whose_volumes_hold_its_claim_other_than_once_or_beside_anot
     listed: str,
 ) -> None:
     """The call writes one claim's volume, where the `Claim` stands among the pod's volumes."""
-    made = await _unbacked(UNCONSTRAINED)
-    other = await _unbacked(UNCONSTRAINED)
+    _ = await run_with(Recorder(), stack='apps')
+    async with declaring():
+        made, other = (
+            claim(name, 'data', 1, off('scratch'), namespace=name, uid=UID, constraints=UNCONSTRAINED)
+            for name in ('one', 'other')
+        )
     volumes = {'nowhere': [], 'twice': [made, made], 'beside another claim': [made, other]}[listed]
 
     with pytest.raises(ValueError, match="'data-g0'"):
         _ = made.pod(
             volume='data',
-            labels=SELECTOR,
+            labels=LABELS,
             containers=[k8s.core.v1.ContainerArgs(name='app', image='example.com/app')],
             volumes=volumes,
         )
-
-
-# -- a move -------------------------------------------------------------------
-
-
-def test_a_copy_adds_the_target_claim_and_an_rsync_tls_pair_started_by_hand(declared: Recorder) -> None:
-    """The claim before stays, the new one is added, and the pair copies the one into the other, held to the target."""
-    assert names(declared, CLAIM, 'copying') == ['data-g0', 'data-g1']
-    (source,) = in_namespace(declared, SOURCE, 'copying')
-    (destination,) = in_namespace(declared, DESTINATION, 'copying')
-
-    assert source['spec']['sourcePVC'] == 'data-g0'
-    assert destination['spec']['rsyncTLS']['destinationPVC'] == 'data-g1'
-    trigger = source['spec']['trigger']
-    assert set(trigger) == {'manual'}
-    assert destination['spec']['trigger'] == trigger
-    # The apply waits until VolSync reports the manual sync done.
-    assert source['metadata']['annotations']['pulumi.com/waitFor'] == (
-        f'jsonpath={{.status.lastManualSync}}={trigger["manual"]}'
-    )
-    assert int(source['metadata']['annotations']['pulumi.com/timeoutSeconds']) > 0
-    assert source['metadata']['name'] == destination['metadata']['name']
-    assert source['spec']['rsyncTLS']['address'].startswith(f'volsync-rsync-tls-dst-{destination["metadata"]["name"]}.')
-
-
-#: Each of the cluster's nodes four times, by its name, whether it carries the
-#: label a move targets, and whether it offers the device: which nodes carry
-#: either is not the cluster's to say, so a mover is read on every reading.
-WITH_AND_WITHOUT_TARGET_AND_DEVICE: dict[tuple[str, bool, bool], dict[str, str]] = {
-    (node, targeted, offers): {
-        **labels,
-        **(TARGET if targeted else {}),
-        **({DEVICE_LABEL.key: DEVICE_LABEL.value} if offers else {}),
-    }
-    for node, labels in NODES.items()
-    for targeted in (False, True)
-    for offers in (False, True)
-}
-
-
-def test_a_copys_destination_binds_the_new_claim_only_where_its_workload_can_run_and_on_the_target(
-    declared: Recorder,
-) -> None:
-    """The destination's mover is the new claim's first consumer, so the node it lands on is the workload's after the finish.
-
-    It requests no device, so the nodes its workload admits are read with the
-    device the workload requests, on every node with the target label and
-    without it, with the device and without it. The destination admits some
-    node, every node it admits is one the workload can run on, and each
-    carries the target.
-    """
-    workloads = pods(declared)
-    destinations = [it for it in declared.of_type(DESTINATION) if 'rsyncTLS' in it.inputs['spec']]
-
-    assert {it.inputs['metadata']['namespace'] for it in destinations} == {'copying', 'cache', 'transcode'}
-    for it in destinations:
-        namespace = it.inputs['metadata']['namespace']
-        mover = {'affinity': it.inputs['spec']['rsyncTLS'].get('moverAffinity')}
-        requests_the_device = any(held.offered_on is not None for held in CONSTRAINTS[namespace].kept)
-        workload = {
-            node
-            for node in schedulable_among(workloads[namespace]['spec'], WITH_AND_WITHOUT_TARGET_AND_DEVICE)
-            if node[2] or not requests_the_device
-        }
-        admitted = schedulable_among(mover, WITH_AND_WITHOUT_TARGET_AND_DEVICE)
-
-        assert admitted, it.name
-        assert admitted <= workload, (it.name, sorted(admitted - workload))
-        assert all(targeted for _, targeted, _ in admitted), it.name
-
-
-@pytest.mark.parametrize(
-    ('constraints', 'moving_to'),
-    [
-        (HOME, {conventions.SITE_LABEL: str(conventions.Site.CLOUD)}),
-        (HOME & DEVICE, {**TARGET, DEVICE_LABEL.key: 'absent'}),
-    ],
-    ids=['another site', 'nodes without the device'],
-)
-def test_a_move_to_a_label_value_its_workloads_binder_requirements_refuse_is_refused(
-    constraints: Constraints, moving_to: dict[str, str]
-) -> None:
-    """The destination is held to both, and no node carries two values of one label: it would never be scheduled."""
-    with pytest.raises(ValueError):
-        _ = claim(
-            'astray',
-            'data',
-            1,
-            off('a cache'),
-            namespace='astray',
-            uid=UID,
-            constraints=constraints,
-            generation=1,
-            moving_to=moving_to,
-            stopped=SELECTOR,
-        )
-
-
-@pytest.mark.asyncio
-async def test_a_move_restating_a_required_label_admits_what_one_to_the_target_alone_does() -> None:
-    """Only a label fixed to another value is refused: one fixed to the value required narrows nothing further."""
-    admitted: list[set[tuple[str, bool, bool]]] = []
-    for moving_to in (TARGET, {**TARGET, conventions.SITE_LABEL: str(conventions.Site.HOME)}):
-        monitor = await run_with(Recorder(), stack='apps')
-        async with declaring():
-            _ = claim(
-                'restated',
-                'data',
-                1,
-                off('a cache'),
-                namespace='restated',
-                uid=UID,
-                constraints=HOME,
-                generation=1,
-                moving_to=moving_to,
-                stopped=SELECTOR,
-            )
-        (destination,) = monitor.of_type(DESTINATION)
-        mover = {'affinity': destination.inputs['spec']['rsyncTLS'].get('moverAffinity')}
-        admitted.append(schedulable_among(mover, WITH_AND_WITHOUT_TARGET_AND_DEVICE))
-
-    target_alone, restated = admitted
-    assert target_alone
-    assert restated == target_alone
-
-
-async def _moved(constraints: Constraints) -> storage.Claim:
-    """The copy of a move of a claim handed `constraints`."""
-    _ = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        return claim(
-            'moving',
-            'data',
-            1,
-            off('a cache, fetched again'),
-            namespace='moving',
-            uid=UID,
-            constraints=constraints,
-            generation=1,
-            moving_to=TARGET,
-            stopped=SELECTOR,
-        )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('order', ['claim first', 'device first'])
-async def test_a_device_composed_onto_a_moved_claims_constraints_after_it_was_made_is_refused(
-    order: str,
-) -> None:
-    """The copy's destination binds the new claim, and it was not held to the nodes that offer the device.
-
-    So it may bind the claim on a node without the device, which the
-    workload, back after the finish, needs beside the claim.
-    """
-    made = await _moved(HOME)
-
-    with pytest.raises(ValueError) as refused:
-        _ = made.constraints & DEVICE if order == 'claim first' else DEVICE & made.constraints
-
-    assert 'requests a device of the test' in str(refused.value)
-    assert "its claim 'data-g1'" in str(refused.value)
-
-
-#: Each kind of second claim on a node a pod could mount beside a claim being
-#: moved: its class, and whether it is moved in the same copy.
-SECOND_CLAIMS: dict[str, tuple[str, bool]] = {
-    'on a shared disk': (conventions.SC_LOCAL, False),
-    'node volume': (NODE_VOLUME_CLASS, False),
-    'moved with it': (conventions.SC_LOCAL, True),
-}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('second', list(SECOND_CLAIMS.values()), ids=list(SECOND_CLAIMS))
-@pytest.mark.parametrize('moved_first', [True, False], ids=['moved claim made first', 'second claim made first'])
-@pytest.mark.parametrize(
-    'moved_class', [conventions.SC_LOCAL, NODE_VOLUME_CLASS], ids=['into local', "into a node volume's class"]
-)
-async def test_a_claim_moved_beside_a_second_claim_on_a_node_of_its_pod_is_refused(
-    second: tuple[str, bool], moved_first: bool, moved_class: str
-) -> None:
-    """The destination binds the moved claim on the target, apart from the second claim.
-
-    The second stays bound where it is, or, moved too, is bound by a
-    destination of its own, placed apart from the first's: after the finish
-    the pod, which needs both, could find them on two nodes and run on
-    neither. That holds whatever class the claim is moved into, a node
-    volume's included, whose node the move names. The second claim is
-    handed the first's constraints, the form a pod's second claim takes.
-    """
-    storage_class, also_moved = second
-    _ = await run_with(Recorder(), stack='apps')
-    async with declaring():
-
-        def moved(constraints: Constraints) -> storage.Claim:
-            return claim(
-                'pair-moved',
-                'moved',
-                1,
-                off('a cache'),
-                namespace='pair',
-                uid=UID,
-                constraints=constraints,
-                generation=1,
-                moving_to=TARGET,
-                stopped=SELECTOR,
-                storage_class=moved_class,
-            )
-
-        def other(constraints: Constraints) -> storage.Claim:
-            return claim(
-                'pair-other',
-                'other',
-                1,
-                off('a cache'),
-                namespace='pair',
-                uid=UID,
-                constraints=constraints,
-                storage_class=storage_class,
-                generation=1 if also_moved else 0,
-                moving_to=TARGET if also_moved else None,
-                stopped=SELECTOR if also_moved else None,
-            )
-
-        first, then = (moved, other) if moved_first else (other, moved)
-        made = first(HOME)
-        with pytest.raises(MovingVolumeBesideVolume) as refused:
-            _ = then(made.constraints)
-
-    assert "its claim 'moved-g1'" in str(refused.value)
-    assert "its claim 'other-g" in str(refused.value)
-
-
-@pytest.mark.asyncio
-async def test_a_claim_moved_as_the_one_claim_on_a_node_of_its_pod_is_admitted_and_the_finish_lifts_the_rule() -> None:
-    """A NAS claim keeps its pod to a site rather than to one node, and after the finish the claim is moved no longer, so a second claim may join it.
-
-    The moved claim's pod mounts a NAS claim beside it; once the move is
-    finished, the claim of the new generation takes a second claim
-    beside it, which binds where the pod is placed.
-    """
-    _ = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        library = nas_claim('beside-library', 'library', 'Photos/Library', namespace='beside', read_only=False)
-        moved = claim(
-            'beside-moved',
-            'moved',
-            1,
-            off('a cache'),
-            namespace='beside',
-            uid=UID,
-            constraints=library.constraints,
-            generation=1,
-            moving_to=TARGET,
-            stopped=SELECTOR,
-        )
-        finished = claim(
-            'beside-finished',
-            'finished',
-            1,
-            off('a cache'),
-            namespace='beside',
-            uid=UID,
-            constraints=library.constraints,
-            generation=1,
-        )
-        second = claim(
-            'beside-second',
-            'second',
-            1,
-            off('a cache'),
-            namespace='beside',
-            uid=UID,
-            constraints=finished.constraints,
-        )
-
-    assert Keeper.MOVING_VOLUME in {it.keeper for it in (moved.constraints & library.constraints).kept}
-    assert {it.keeper for it in second.constraints.kept} == {Keeper.VOLUME}
-
-
-@pytest.mark.parametrize('stopped', [None, {}], ids=['absent', 'empty'])
-def test_a_copy_is_refused_without_the_labels_of_the_workloads_pods(stopped: Mapping[str, str] | None) -> None:
-    """The source waits out the pods those labels select: none to wait out is a torn copy, and an empty selector selects every pod of the namespace."""
-    with pytest.raises(ValueError, match='no labels'):
-        _ = claim(
-            'early',
-            'data',
-            1,
-            off('a cache'),
-            namespace='early',
-            uid=UID,
-            constraints=HOME,
-            generation=1,
-            moving_to=TARGET,
-            stopped=stopped,
-        )
-
-
-def test_a_copy_names_where_it_moves_to() -> None:
-    with pytest.raises(ValueError, match='node labels'):
-        _ = claim(
-            'nowhere',
-            'data',
-            1,
-            off('a cache'),
-            namespace='nowhere',
-            uid=UID,
-            constraints=HOME,
-            generation=1,
-            moving_to={},
-            stopped=SELECTOR,
-        )
-
-
-def test_a_copy_of_a_name_too_long_for_the_destinations_service_is_refused() -> None:
-    """VolSync hashes a Service name past 63 characters, and the source's address would then name no Service."""
-    with pytest.raises(ValueError, match='63'):
-        _ = claim(
-            'long',
-            'x' * 40,
-            1,
-            off('a cache'),
-            namespace='long',
-            uid=UID,
-            constraints=HOME,
-            generation=1,
-            moving_to=TARGET,
-            stopped=SELECTOR,
-        )
-
-
-def test_a_copy_raises_the_generation() -> None:
-    with pytest.raises(ValueError, match='generation'):
-        _ = claim(
-            'flat',
-            'data',
-            1,
-            off('a cache'),
-            namespace='flat',
-            uid=UID,
-            constraints=HOME,
-            moving_to=TARGET,
-        )
-
-
-def test_a_copy_leaves_the_claim_it_copies_as_it_was_made(declared: Recorder) -> None:
-    """The copy's call states the old claim's spec but never changes it, so a class or size changed in it cannot replace it.
-
-    A changed class is force-new on a claim, and a replace of an explicitly
-    named one deletes it first, which empties it.
-    """
-    copied = declared.options_of('copying-g0', CLAIM)
-    target = declared.options_of('copying-g1', CLAIM)
-
-    assert 'spec' in copied.ignoreChanges
-    assert 'spec' not in target.ignoreChanges
-
-
-def test_a_copy_goes_through_no_bucket(declared: Recorder) -> None:
-    """The pair is all that copies, and it uses no repository."""
-    (source,) = in_namespace(declared, SOURCE, 'cache')
-    (destination,) = in_namespace(declared, DESTINATION, 'cache')
-
-    for it in (source, destination):
-        assert it['spec'].keys() - {'sourcePVC'} == {'trigger', 'rsyncTLS'}
-
-
-def test_a_copys_source_is_kept_off_every_node_a_pod_of_the_stopped_workload_is_on(declared: Recorder) -> None:
-    """The old claim admits its own node alone, so the source's mover reads it only once the workload's pods are gone.
-
-    The source's required pod anti-affinity selects the workload's pod, which
-    carries its selector's labels and a template's beside them, and neither
-    mover of the pair, which carry the claim's mover label; every node
-    carries its topology key, so no node is left where the term holds
-    nothing apart; and it reaches no namespace but the claim's.
-    """
-    workloads = pods(declared)
-    copies = [it for it in declared.of_type(SOURCE) if 'rsyncTLS' in it.inputs['spec']]
-
-    assert {it.inputs['metadata']['namespace'] for it in copies} == {'copying', 'cache', 'transcode'}
-    for it in copies:
-        namespace = it.inputs['metadata']['namespace']
-        (destination,) = in_namespace(declared, DESTINATION, namespace)
-        anti = it.inputs['spec']['rsyncTLS']['moverAffinity']['podAntiAffinity']
-        (term,) = anti['requiredDuringSchedulingIgnoredDuringExecution']
-        pair = [it.inputs['spec']['rsyncTLS'], destination['spec']['rsyncTLS']]
-
-        assert matches(term['labelSelector'], workloads[namespace]['metadata']['labels']), it.name
-        assert not any(matches(term['labelSelector'], mover['moverPodLabels']) for mover in pair), it.name
-        assert all(term['topologyKey'] in labels for labels in NODES.values()), it.name
-        assert set(term.get('namespaces') or [namespace]) == {namespace}, it.name
-        assert 'namespaceSelector' not in term, it.name
 
 
 # -- every mover --------------------------------------------------------------
@@ -1152,7 +641,7 @@ def test_a_copys_source_is_kept_off_every_node_a_pod_of_the_stopped_workload_is_
 def test_every_mover_states_its_security_context_and_resources(declared: Recorder) -> None:
     """`restricted` refuses a mover without its context, and the context is the workload's user."""
     found = list(movers(declared))
-    # The backed claims' sources and restores, and every copy's pair.
+    # The backed claims' sources and restores.
     assert sorted(name for name, _ in found) == sorted(
         [
             'notes-restic-g0',
@@ -1161,12 +650,6 @@ def test_every_mover_states_its_security_context_and_resources(declared: Recorde
             'notes-restore-g0',
             'notes-index-restore-g0',
             'anywhere-restore-g0',
-            'copying-move-g1',
-            'copying-move-g1',
-            'cache-move-g2',
-            'cache-move-g2',
-            'transcode-move-g1',
-            'transcode-move-g1',
         ]
     )
     for name, spec in found:
@@ -1178,30 +661,22 @@ def test_every_mover_states_its_security_context_and_resources(declared: Recorde
         assert spec['moverResources']['requests']['memory'], name
 
 
-@pytest.mark.parametrize('run', ['declared', 'restored', 'seeded'])
-def test_every_mover_is_selected_by_a_movers_allow_in_its_namespace(run: str, request: pytest.FixtureRequest) -> None:
-    """Whatever renders a mover, a restic source, a restore, a move's pair or a seed's, the allow for its traffic selects it.
+def test_every_mover_is_selected_by_a_movers_allow_in_its_namespace(declared: Recorder) -> None:
+    """The allow for its traffic selects each mover, a source's and a restore's.
 
     The allow's first egress rule is what denies a mover the rest, so a mover
     it does not select reaches whatever the namespace's own policy leaves it.
     """
-    monitor = cast('Recorder', request.getfixturevalue(run))
-    rendered = [
-        (it.name, it.inputs['metadata']['namespace'], it.inputs['spec'][kind])
-        for typ in (SOURCE, DESTINATION)
-        for it in monitor.of_type(typ)
-        for kind in ('restic', 'rsyncTLS')
-        if kind in it.inputs['spec']
-    ]
-
-    assert rendered
-    for name, namespace, spec in rendered:
+    for namespace in ('notes', 'anywhere'):
         allows = [
             it['spec']['endpointSelector']['matchLabels']
-            for it in in_namespace(monitor, POLICY, namespace)
+            for it in in_namespace(declared, POLICY, namespace)
             if storage.MOVER_LABEL in it['spec']['endpointSelector'].get('matchLabels', {})
         ]
-        assert any(selected.items() <= spec['moverPodLabels'].items() for selected in allows), name
+        found = list(movers(declared, namespace))
+        assert found, namespace
+        for name, spec in found:
+            assert any(selected.items() <= spec['moverPodLabels'].items() for selected in allows), name
 
 
 def kind(rule: dict[str, Any]) -> str:
@@ -1226,195 +701,19 @@ def kind(rule: dict[str, Any]) -> str:
     return 'other'
 
 
-@pytest.mark.parametrize(
-    ('namespace', 'kinds'),
-    [
-        ('anywhere', ['bucket', 'dns', 'namespace']),
-        ('cache', ['dns', 'namespace']),
-    ],
-)
-def test_a_movers_traffic_stays_inside_its_namespace_and_reaches_the_clusters_dns(
-    declared: Recorder, namespace: str, kinds: list[str]
+def test_a_movers_traffic_stays_inside_its_namespace_but_for_the_clusters_dns_and_the_bucket(
+    declared: Recorder,
 ) -> None:
     """Every rule is one of the kinds a mover needs, and nothing else: its first egress rule denies the rest."""
-    assert sorted(kind(rule) for rule in egress(declared, namespace)) == kinds
+    assert sorted(kind(rule) for rule in egress(declared, 'anywhere')) == ['bucket', 'dns', 'namespace']
 
 
-def test_a_restic_mover_reaches_the_bucket_and_a_copy_alone_does_not(declared: Recorder) -> None:
-    """The bucket's host is the endpoint the repository names; a claim with no class reaches no bucket."""
+def test_a_mover_reaches_the_host_its_repository_names(declared: Recorder) -> None:
     (secret,) = in_namespace(declared, SEALED_SECRET, 'anywhere')
     repository: str = secret['spec']['template']['data']['RESTIC_REPOSITORY']
-    bucket = urlsplit(repository.removeprefix('s3:')).hostname
 
     (rule,) = [rule for rule in egress(declared, 'anywhere') if 'toFQDNs' in rule]
-    assert rule['toFQDNs'] == [{'matchName': bucket}]
-    assert rule['toPorts'] == [{'ports': [{'port': '443', 'protocol': 'TCP'}]}]
-    assert [rule for rule in egress(declared, 'cache') if 'toFQDNs' in rule] == []
-
-
-# -- a seed -------------------------------------------------------------------
-
-#: The tag of each seeded namespace's pass, and whether the apply waits for it.
-PASSES: dict[str, tuple[str, bool]] = {'warm': ('a-first-pass', False), 'final': ('a-later-pass', True)}
-
-
-def seeded_claim(
-    resource_name: str,
-    seeding: Seeding | None,
-    *,
-    namespace: str,
-    name: str = 'cache',
-    storage_class: str = NODE_VOLUME_CLASS,
-    generation: int = 0,
-    moving_to: dict[str, str] | None = None,
-    stopped: Mapping[str, str] | None = None,
-) -> storage.Claim:
-    """A node volume's claim under `off` of the test's own, seeded from `seeding`, or anything else a case changes."""
-    return claim(
-        resource_name,
-        name,
-        7,
-        off('its network is its redundancy'),
-        namespace=namespace,
-        uid=UID,
-        constraints=UNCONSTRAINED,
-        generation=generation,
-        moving_to=moving_to,
-        stopped=stopped,
-        seeded_from=seeding,
-        storage_class=storage_class,
-        protect=True,
-    )
-
-
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def seeded() -> Recorder:
-    """A node volume's claim seeded from a NAS claim of its namespace, in a namespace for each pass of `PASSES`."""
-    monitor = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        for namespace, (tag, waited) in PASSES.items():
-            legacy = nas_claim(f'{namespace}-legacy', 'legacy', 'Legacy/Cache', namespace=namespace, read_only=True)
-            _ = seeded_claim(namespace, Seeding(legacy, tag, waited=waited), namespace=namespace)
-    return monitor
-
-
-def pair_of(monitor: Recorder, namespace: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    (source,) = in_namespace(monitor, SOURCE, namespace)
-    (destination,) = in_namespace(monitor, DESTINATION, namespace)
-    return source, destination
-
-
-@pytest.mark.parametrize('namespace', list(PASSES))
-def test_a_seeds_pair_reads_the_nas_claim_and_writes_the_claim_under_the_passs_tag(
-    seeded: Recorder, namespace: str
-) -> None:
-    """The source reads the NAS claim by its name and reaches the destination's Service; the destination writes the claim.
-
-    Both carry the pass's tag, and neither is held to a node: the class of
-    the claim places the destination, and the NAS volume's node affinity the
-    source. Each mover runs as the workload does.
-    """
-    source, destination = pair_of(seeded, namespace)
-    (nas,) = [
-        it for it in in_namespace(seeded, CLAIM, namespace) if it['spec']['storageClassName'] == conventions.SC_NAS
-    ]
-    (filled,) = [
-        it for it in in_namespace(seeded, CLAIM, namespace) if it['spec']['storageClassName'] == NODE_VOLUME_CLASS
-    ]
-    tag, _ = PASSES[namespace]
-
-    assert source['spec']['sourcePVC'] == nas['metadata']['name']
-    assert destination['spec']['rsyncTLS']['destinationPVC'] == filled['metadata']['name']
-    assert source['spec']['trigger'] == destination['spec']['trigger'] == {'manual': tag}
-    assert source['metadata']['name'] == destination['metadata']['name']
-    assert source['spec']['rsyncTLS']['address'] == (
-        f'volsync-rsync-tls-dst-{destination["metadata"]["name"]}.{namespace}.svc'
-    )
-    for spec in (source['spec']['rsyncTLS'], destination['spec']['rsyncTLS']):
-        assert 'moverAffinity' not in spec
-        assert spec['moverSecurityContext']['runAsUser'] == UID
-
-
-@pytest.mark.parametrize('namespace', list(PASSES))
-def test_a_seeds_pair_is_made_after_and_removed_before_the_claims_it_reads_and_writes(
-    seeded: Recorder, namespace: str
-) -> None:
-    """Each of the pair depends on the NAS claim and on the claim it fills.
-
-    So the engine creates the pair after both claims, and deletes it before
-    either: the NAS claim never goes while a pair still names it.
-    """
-    for typ in (SOURCE, DESTINATION):
-        dependencies = seeded.depends_on(f'{namespace}-seed-g0', typ)
-        for claim_resource in (f'{namespace}-legacy-nas', f'{namespace}-g0'):
-            assert any(it.endswith(f'{CLAIM}::{claim_resource}') for it in dependencies), (typ, dependencies)
-
-
-def test_a_waited_pass_waits_on_its_own_tag_and_a_pass_not_waited_for_on_nothing(seeded: Recorder) -> None:
-    """The apply reads the pass done once VolSync reports the source's manual sync under the tag the pass was asked by."""
-    waited, _ = pair_of(seeded, 'final')
-    unwaited, _ = pair_of(seeded, 'warm')
-
-    assert waited['metadata']['annotations']['pulumi.com/waitFor'] == (
-        f'jsonpath={{.status.lastManualSync}}={waited["spec"]["trigger"]["manual"]}'
-    )
-    assert int(waited['metadata']['annotations']['pulumi.com/timeoutSeconds']) > 0
-    assert 'pulumi.com/waitFor' not in unwaited['metadata'].get('annotations', {})
-
-
-def test_a_seeds_movers_reach_the_namespace_and_the_clusters_dns_and_no_bucket(seeded: Recorder) -> None:
-    """An `off` claim has no restic mover, and the seed's pair is the one that needs the allow: nothing else denies it the internet."""
-    for namespace in PASSES:
-        assert sorted(kind(rule) for rule in egress(seeded, namespace)) == ['dns', 'namespace']
-
-
-@pytest.mark.asyncio
-async def test_seeding_leaves_the_claim_and_its_constraints_as_the_unseeded_call_renders_them() -> None:
-    """A seed adds its pair and nothing else: the claim's spec, its protection and the hold its pod states are the claim's own."""
-    rendered: list[tuple[dict[str, Any], bool, Constraints]] = []
-    for seeding in (False, True):
-        monitor = await run_with(Recorder(), stack='apps')
-        async with declaring():
-            legacy = nas_claim('alike-legacy', 'legacy', 'Legacy/Cache', namespace='alike', read_only=True)
-            made = seeded_claim('alike', Seeding(legacy, 'a-pass', waited=True) if seeding else None, namespace='alike')
-        (filled,) = [it for it in in_namespace(monitor, CLAIM, 'alike') if it['metadata']['name'] == made.name]
-        rendered.append((filled, monitor.options_of('alike-g0', CLAIM).protect, made.constraints))
-
-    without, with_seed = rendered
-    assert with_seed == without
-    assert {it.keeper for it in without[2].kept} == {Keeper.NODE_VOLUME}
-
-
-#: A NAS claim that a refused seed never reaches.
-UNREACHED = cast('NasClaim', object())
-
-
-@pytest.mark.parametrize(
-    ('changed', 'refusal'),
-    [
-        pytest.param({'storage_class': conventions.SC_LOCAL_PATH}, "a node volume's claim", id='local-path'),
-        pytest.param({'storage_class': conventions.SC_LOCAL}, "a node volume's claim", id='local'),
-        pytest.param(
-            {'generation': 1, 'moving_to': TARGET, 'stopped': SELECTOR},
-            'seeded and moved at once',
-            id='under-a-move',
-        ),
-        pytest.param({'tag': ''}, 'an empty one', id='an-empty-tag'),
-        pytest.param({'name': 'x' * 40}, '63', id='a-name-too-long-for-the-service'),
-    ],
-)
-def test_a_seed_is_refused_anywhere_but_a_node_volumes_claim_that_is_not_moving(
-    changed: dict[str, Any], refusal: str
-) -> None:
-    """On a node's shared disk its destination would bind the claim in the workload's stead; a move is a second copy into the claim.
-
-    An empty tag is VolSync's trigger-less sync, which runs again as soon as
-    it ends, and a Service past 63 characters is named by a hash the source
-    cannot name. Each is refused before the NAS claim is read.
-    """
-    tag = changed.pop('tag', 'a-pass')
-    with pytest.raises(ValueError, match=refusal):
-        _ = seeded_claim('refused', Seeding(UNREACHED, tag, waited=False), namespace='refused', **changed)
+    assert rule['toFQDNs'] == [{'matchName': urlsplit(repository.removeprefix('s3:')).hostname}]
 
 
 # -- the NAS ------------------------------------------------------------------

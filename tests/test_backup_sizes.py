@@ -80,9 +80,7 @@ def _source(
     annotations: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """A `ReplicationSource` as the API lists it, with the fields the reader reads."""
-    spec: dict[str, object] = (
-        {'restic': {'repository': repository}} if repository is not None else {'rsyncTLS': {'address': 'mover'}}
-    )
+    spec = {'restic': {'repository': repository} if repository is not None else {}}
     return {
         'apiVersion': 'volsync.backube/v1alpha1',
         'kind': 'ReplicationSource',
@@ -141,8 +139,8 @@ MAY_BE = _source(
     logs=SKIPPED,
     annotations={conventions.MAY_BE_EMPTY: 'nothing is in it yet'},
 )
-#: A source that copies over rsync, with no restic repository.
-UNREPOSITORIED = _source('golinks', 'data-g0-to-g1', repository=None, logs='')
+#: A source that names no restic repository.
+UNREPOSITORIED = _source('golinks', 'index-g0', repository=None, logs='')
 
 SOURCES = [SUMMARY, EMPTIED, DIRECTORIES, FAILED, UNSTATED, MAY_BE, UNREPOSITORIED]
 

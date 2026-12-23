@@ -201,49 +201,37 @@ claim, never at the claim's root.
 (`kluster.components.apps.storage`), and the class is a name:
 
 -   **`claim(resource_name, name, size, retention, *, namespace, uid,
-    constraints, generation=0, moving_to=None, stopped=None,
-    storage_class=local, protect=False)`** is the one call for a claim on
-    a node that outlives its pod, of `size` GiB. A cache that lives as
-    long as its pod and is too large for an `emptyDir` is a generic
-    ephemeral volume of `local` in the pod instead (storage.md §2).
+    constraints, generation=0, storage_class=local, protect=False)`** is the
+    one call for a claim on a node that outlives its pod, of `size` GiB. A
+    cache that lives as long as its pod and is too large for an `emptyDir` is a
+    generic ephemeral volume of `local` in the pod instead (storage.md §2).
     `storage_class` is named by one claim: hath's of its node volume's
-    `local-path` class (§4). It, `moving_to` and `stopped` are taken
-    beside `off` alone, since a claim under a class is of `local` and
-    restores itself. `retention` is
-    `backed(<class>, <key>, restore_as_of=None)`, a retention class (§3)
-    with the namespace's writer key, or `off('<reason>')`, which emits
-    the claim alone and takes no key, since `off` has no writer scope. The key is the ciphertext of the namespace's sealed writer
-    key as the program read it, which a stack that does not hold it
-    stops at (§3, `kluster.lib.k8s.sealed_ciphertext`). The class and
-    the key are one value, so a claim under a class with no key, and one
-    under `off` with a key, do not type-check. `uid` is the user the
-    workload runs as, which every mover of the claim runs as too, so
-    that it reads and writes the data as the workload does, and the
-    `fsGroup` the workload's pod and the movers state, so that the
-    claim's root is their one group's (storage.md §2). `constraints` are
-    the workload's (`kluster.lib.k8s.Constraints`), the home site a NAS
-    claim beside it forces included (`NasClaim.constraints`), and so is
-    the hold of a GPU the pod requests (`GPU_HOLD`); the returned
-    `Claim` records them with the claim's own hold composed in, which
-    keeps the pod to the claim's node at the held priority, and the pod
-    that mounts the claim states them from there, which `Claim.pod`
-    writes. A claim of `local` binds where its pod is placed, so it may
-    stand beside a node volume's claim or one under `off`; `Claim.pod`
-    writes one claim's volume and label, so a pod mounts one backed
-    claim. The generation, `moving_to` and `stopped`, the match labels
-    of the workload's pod selector, whose pods the copy's source waits
-    to be gone, are how a claim moves that does not restore itself
-    (storage.md §3.1). During a copy its destination binds the new
-    claim, so it carries the constraints' node affinity and the label of
-    the nodes that offer each device they hold the pod to
-    (`Constraints.binder_requirements`), and `claim` refuses any
-    constraint composed onto its own that the destination was not given,
-    a site, an architecture or a device. A claim is moved only while it
-    is the one claim on a node its pod mounts: `claim` refuses a claim
-    being moved, into any class, beside a second claim on a node, of any
-    kind, a second claim being moved included. `protect` protects the
-    claim, for precious data (storage.md §3.3). The caller's `opts`
-    carries the dependency on the namespace, which `namespace` names as
+    `local-path` class (§4). It is taken beside `off` alone, since a claim
+    under a class is of `local` and restores itself. `retention` is
+    `backed(<class>, <key>, restore_as_of=None)`, a retention class (§3) with
+    the namespace's writer key, or `off('<reason>')`, which emits the claim
+    alone and takes no key, since `off` has no writer scope. The key is the
+    ciphertext of the namespace's sealed writer key as the program read it,
+    which a stack that does not hold it stops at (§3,
+    `kluster.lib.k8s.sealed_ciphertext`). The class and the key are one value,
+    so a claim under a class with no key, and one under `off` with a key, do
+    not type-check. `uid` is the user the workload runs as, which every mover
+    of the claim runs as too, so that it reads and writes the data as the
+    workload does, and the `fsGroup` the workload's pod and the movers state,
+    so that the claim's root is their one group's (storage.md §2).
+    `constraints` are the workload's (`kluster.lib.k8s.Constraints`), the home
+    site a NAS claim beside it forces included (`NasClaim.constraints`). The
+    returned `Claim` records them with the claim's own hold composed in, which
+    keeps the pod to the claim's node at the held priority, and the pod that
+    mounts the claim states them from there. For a backed claim `Claim.pod`
+    writes that placement whole, so its `constraints` carry the hold of a GPU
+    the pod requests as well (`GPU_HOLD`). A claim of `local` binds where its
+    pod is placed, so it may stand beside a node volume's claim or one under
+    `off`; `Claim.pod` writes one claim's volume and label, so a pod mounts one
+    backed claim. The generation is part of the claim's name, and raising it
+    makes a new claim in place of the one before (storage.md §3.1). `protect`
+    protects the claim, for precious data (storage.md §3.3). The caller's
+    `opts` carries the dependency on the namespace, which `namespace` names as
     a plain string, since the repository's path is built from it.
 -   **`AsOf(time, previous=0)`**, as the `restore_as_of` of `backed`,
     names the copy a backed claim starts from: the newest taken at or
