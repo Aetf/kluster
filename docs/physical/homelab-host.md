@@ -331,7 +331,12 @@ hostdev has its whole memory locked when it starts (cluster/nodes.md
     starts, which in the deploy chain is before `up-physical` is
     approved (operations.md §3.2), because the run deletes the old domain
     before it starts the new one, and a card on another driver fails the
-    run with no worker.
+    run with no worker. `drill rebuild` reads it in its step 0, before
+    it stops anything, and again in its step 5, ahead of the `up` that
+    deletes the old domain, in a run after an actual loss as in any
+    other. It reads which device is at the address, and its driver. Ahead
+    of any other run that replaces the domain, such as those of
+    operations.md §3.2, it is read by hand, with the command above.
 -   **A restart of the host** needs the bind made before libvirt starts
     its `autostart` domains, which §4's change-set does in the host's
     early-boot image, ahead of `i915`. Where `i915` has the card
@@ -342,8 +347,15 @@ hostdev has its whole memory locked when it starts (cluster/nodes.md
     runs with `ON_SHUTDOWN=shutdown` (`roles/kvm-homelab.bash` in the
     host's configuration management).
 
-**Where the card is not on `vfio-pci`**, it is bound first, on the host,
-as a member of the `libvirt` group:
+**Where the device at the address is not the card**, or there is none,
+nothing is bound there, and `lspci -Dnn` is searched for the card's
+`8086:56a5`. Where it finds the card, a change of the cards renumbered the
+bus, and `HOMELAB_GPU`'s `address` moves to where the card is, merged
+ahead of any run. Where it finds none, the card is off the bus, failed or
+loose in its slot: the card is what is put right, and no address changes.
+
+**Where the card is not on `vfio-pci`**, on another driver or on none, it
+is bound first, on the host, as a member of the `libvirt` group:
 
     virsh -c qemu:///system nodedev-detach pci_0000_03_00_0
 

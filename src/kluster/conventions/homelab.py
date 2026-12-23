@@ -173,8 +173,9 @@ HOMELAB_POOL_DISK_SERIAL = 'kluster-pool'
 class PciAddress:
     """A place on a machine's PCI bus, its four parts as numbers.
 
-    `lspci -D` prints it as `<domain>:<bus>:<slot>.<function>`, every part in
-    hexadecimal. A part outside the range PCI gives it is refused.
+    Its text is what `lspci -D` prints, `<domain>:<bus>:<slot>.<function>`,
+    every part in hexadecimal. A part outside the range PCI gives it is
+    refused.
     """
 
     domain: int
@@ -185,7 +186,10 @@ class PciAddress:
     def __post_init__(self) -> None:
         for part, limit in (('domain', 0xFFFF), ('bus', 0xFF), ('slot', 0x1F), ('function', 0x7)):
             if not 0 <= getattr(self, part) <= limit:
-                raise ValueError(f'the {part} of {self} is outside 0 to {limit:#x}')
+                raise ValueError(f'the {part} of {self!r} is outside 0 to {limit:#x}')
+
+    def __str__(self) -> str:
+        return f'{self.domain:04x}:{self.bus:02x}:{self.slot:02x}.{self.function:x}'
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -204,6 +204,9 @@ SYSTEM_DISK_URN, POOL_DISK_URN = (
     f'urn:pulumi:physical::kluster::{scope.HOMELAB_HOST}$libvirt:index/volume:Volume::{name}'
     for name in (scope.WORKER_DISK, scope.WORKER_POOL_DISK)
 )
+#: The worker's domain by the UUID the state records, and by one that a definition made apart from it has.
+DOMAIN_UUID, ANOTHER_UUID = '0f0b6c1e-7a52-4c39-9d0e-3b7f1d5a2c64', 'c2a1f7d8-94be-4f07-8a36-61e0d9b4f513'
+DOMAIN_URN = f'urn:pulumi:physical::kluster::{scope.HOMELAB_HOST}$libvirt:index/domain:Domain::{scope.WORKER_DOMAIN}'
 #: How a state holds a secret value, and an export without `--show-secrets` prints it.
 CIPHERTEXT = 'v1:ciphertext'
 VOLUME_OCID = 'ocid1.volume.hath-cache'
@@ -410,6 +413,19 @@ def _discovered(uuid: str | None, partition_uuid: str | None, *, label: str = f'
     return '\n'.join(json.dumps({'node': '10.20.0.11', 'spec': each}, indent=2) for each in (other, spec))
 
 
+def _pci(at: str = '0000:03:00.0', *, device: str = '56a5', driver: str | None = 'vfio-pci') -> str:
+    """`lspci -Dnvmmk` on the homelab host, cut to three devices: one that has no driver, the A380 as the arguments have it, and the audio function on its board."""
+    held = '' if driver is None else f'Driver:\t{driver}\n'
+    return (
+        'Slot:\t0000:00:14.2\nClass:\t0500\nVendor:\t8086\nDevice:\t7aa7\nSVendor:\t1043\nSDevice:\t8694\n'
+        'Rev:\t11\nProgIf:\t00\nIOMMUGroup:\t7\n\n'
+        f'Slot:\t{at}\nClass:\t0300\nVendor:\t8086\nDevice:\t{device}\nSVendor:\t1849\nSDevice:\t6004\n'
+        f'Rev:\t05\nProgIf:\t00\n{held}Module:\ti915\nModule:\txe\nIOMMUGroup:\t23\n\n'
+        'Slot:\t0000:05:00.0\nClass:\t0403\nVendor:\t8086\nDevice:\t4f92\nSVendor:\t1849\nSDevice:\t6004\n'
+        'ProgIf:\t00\nDriver:\tsnd_hda_intel\nModule:\tsnd_hda_intel\nIOMMUGroup:\t24\n\n'
+    )
+
+
 def estate() -> Estate:
     """The estate as a rebuild meets it: every read answers whole, every write succeeds."""
     stand = Estate()
@@ -446,6 +462,7 @@ def estate() -> Estate:
         reply=done(f'{{"data":{{"result":[{{"value":[0,"{EARLIEST}"]}}]}}}}'),
     )
     stand.answer('ssh', reply=done())
+    stand.answer('lspci', reply=done(_pci()))
     stand.answer('credentials', reply=done())
     stand.answer('perf', reply=done())
     stand.answer('make-again', reply=done('every database is read as whole or kept'))
@@ -1779,6 +1796,32 @@ def test_a_store_that_would_not_start_from_its_last_copy_refuses_the_rebuild_in_
     assert any(named in line and 'declared to' in line for line in drill.said)
 
 
+#: Each way the worker's card is not one a start of its domain takes: what the
+#: host answers, the verdict, what the refusal names, and whether binding the card is the way on.
+CARD_NOT_READY: dict[str, tuple[Completed, Verdict, str, bool]] = {
+    'on another driver': (done(_pci(driver='i915')), Verdict.FAIL, 'i915', True),
+    'on no driver': (done(_pci(driver=None)), Verdict.FAIL, 'no driver', True),
+    'at another address': (done(_pci('0000:04:00.0')), Verdict.FAIL, 'at 0000:04:00.0', False),
+    'another device at its address': (done(_pci(device='4680')), Verdict.FAIL, '8086:4680', False),
+    'not read': (done(exit=255, err='connection timed out'), Verdict.NO_READING, 'connection timed out', False),
+    'a list that names no device': (done(), Verdict.NO_READING, 'names none', False),
+}
+
+
+@pytest.mark.parametrize('case', list(CARD_NOT_READY))
+def test_a_card_the_workers_domain_would_not_start_with_refuses_the_rebuild_in_step_0(drill: Drill, case: str) -> None:
+    answer, verdict, named, bind = CARD_NOT_READY[case]
+    drill.stand.answer('lspci', reply=answer)
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('0') is verdict
+    assert not any(f'Type `{steps.GO}`' in question for question in drill.person.asked)
+    (said,) = [line for line in drill.said if "worker's card" in line]
+    assert named in said
+    assert (steps.BIND_CARD in said) is bind
+
+
 def _undeclared(drill: Drill, ref: Ref, *, archiving: bool) -> None:
     drill.stores.put(ref, spec={'plugins': [{'isWALArchiver': True}]} if archiving else {})
 
@@ -2720,6 +2763,16 @@ def test_a_stop_of_the_opening_after_a_loss_enables_the_workflows_and_reaches_fo
     assert drill.stand.ran('kubectl') == []
 
 
+def test_a_card_on_another_driver_stops_a_run_after_a_loss_ahead_of_its_word(drill: Drill) -> None:
+    _lose(drill)
+    drill.stand.answer('lspci', reply=done(_pci(driver='i915')))
+
+    assert drill.run(loss=True) == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.FAIL
+    assert not any(f'Type `{steps.GO}`' in question for question in drill.person.asked)
+
+
 def test_a_word_not_given_after_a_loss_stands_the_run_down_and_holds_no_key(drill: Drill) -> None:
     _lose(drill)
     drill.person.answers[f'Type `{steps.GO}`'] = ['no']
@@ -3295,6 +3348,52 @@ def test_step_5_run_again_after_an_up_that_failed_replaces_only_what_is_left(
     assert set(replaced) == left
 
 
+@pytest.mark.parametrize(
+    ('replacing', 'defined', 'way_on'),
+    [
+        (True, ANOTHER_UUID, 'undefine'),
+        (True, None, None),
+        (False, DOMAIN_UUID, None),
+        (False, None, 'refresh'),
+        (False, ANOTHER_UUID, 'refresh'),
+    ],
+    ids=[
+        'left defined',
+        'deleted and not defined again',
+        'in state',
+        'in state and not on the host',
+        'in state and another of its name on the host',
+    ],
+)
+def test_an_up_that_fails_with_the_workers_domain_on_one_side_alone_gives_the_way_on(
+    drill: Drill, replacing: bool, defined: str | None, way_on: str | None
+) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    domain = _resource(DOMAIN_URN) | {'id': DOMAIN_UUID}
+    drill.state.resources = [each | {'protect': False} for each in [*drill.state.resources, domain]]
+    # As `virsh list --uuid --name` prints it: a UUID and a name a line, and an empty line behind them.
+    listed = {'5d3c4a52-0b63-4bb0-8d41-0a1f6d1c7e90': 'haos'} | ({defined: scope.WORKER_DOMAIN} if defined else {})
+
+    def failed(_: tuple[str, ...]) -> Completed:
+        # As the engine leaves the old domain once it is deleted and its replacement's create has failed.
+        if replacing:
+            drill.state.resources[-1] = domain | {'pendingReplacement': True}
+        return done('error creating libvirt domain: Requested operation is not valid', exit=1)
+
+    drill.stand.answer('pulumi', 'up', reply=failed)
+    drill.stand.answer('virsh', 'list', reply=done(''.join(f'{uuid} {name}\n' for uuid, name in listed.items()) + '\n'))
+
+    assert drill.run('5') == cli.STOPPED
+
+    commands = {
+        'undefine': f'undefine {scope.WORKER_DOMAIN}',
+        'refresh': f"refresh --run-program --target '{DOMAIN_URN}'",
+    }
+    assert [name for name, command in commands.items() if any(command in line for line in drill.said)] == (
+        [] if way_on is None else [way_on]
+    )
+
+
 def test_the_old_worker_leaves_the_discovery_service_ahead_of_the_up_that_replaces_it(drill: Drill) -> None:
     drill.passed('0', '1', '2', '3', '4')
     drill.state.resources = [each | {'protect': False} for each in drill.state.resources]
@@ -3305,6 +3404,17 @@ def test_the_old_worker_leaves_the_discovery_service_ahead_of_the_up_that_replac
     reset, up = drill.stand.ran('talosctl', 'reset'), drill.stand.ran('pulumi', 'up')
     assert (len(reset), len(up)) == (1, 1)
     assert drill.stand.calls.index(reset[0]) < drill.stand.calls.index(up[0])
+
+
+def test_a_card_lost_since_step_0_stops_step_5_with_the_old_worker_as_it_was(drill: Drill) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    drill.state.resources = [each | {'protect': False} for each in drill.state.resources]
+    drill.stand.answer('lspci', reply=done(_pci(driver='i915')))
+
+    assert drill.run('5') == cli.STOPPED
+
+    assert drill.stand.ran('talosctl', 'reset') == []
+    assert drill.stand.ran('pulumi', 'up') == []
 
 
 def test_a_worker_made_since_the_loss_is_not_reset(drill: Drill) -> None:
@@ -4809,7 +4919,12 @@ async def registered(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
     return list(engine_urns(recorded.registrations).values())
 
 
-TARGETS = {'day-1 chain': scope.DAY1, "worker's disks": scope.DISKS, "worker's image and disks": scope.WORKER}
+TARGETS = {
+    'day-1 chain': scope.DAY1,
+    "worker's disks": scope.DISKS,
+    "worker's image and disks": scope.WORKER,
+    "worker's domain": scope.DOMAIN,
+}
 
 
 @pytest.mark.parametrize('name', list(TARGETS))

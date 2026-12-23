@@ -510,6 +510,58 @@ def _gateway_still_clean(ctx: Context) -> Verdict:
     return PASS
 
 
+def _on_the_homelab_host(ctx: Context, *command: str, quiet: bool = False) -> Completed:
+    """`command`, which only reads, run on the homelab host: here where this machine holds the host's address, and over `ssh` elsewhere."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            # A socket binds to an address this machine holds, and to no other.
+            probe.bind((str(conventions.HOMELAB_HOST.v4), 0))
+        except OSError:
+            command = ('ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', conventions.HOMELAB_HOST_NAME, *command)
+    return ctx.run(command, quiet=quiet)
+
+
+#: The driver a start of the worker's domain takes its card from.
+CARD_DRIVER = 'vfio-pci'
+#: What binds the card to it, on the host (physical/homelab-host.md §3).
+BIND_CARD = (
+    f'sudo virsh -c qemu:///system nodedev-detach pci_{re.sub("[:.]", "_", str(conventions.HOMELAB_GPU.address))}'
+)
+
+
+def _card(ctx: Context) -> tuple[Verdict, str]:
+    """Whether a start of the worker's domain finds its card, and the line that says so or gives the way on (physical/homelab-host.md §3)."""
+    found = readings.pci_devices(_on_the_homelab_host(ctx, 'lspci', '-Dnvmmk', quiet=True))
+    if isinstance(found, NoReading):
+        return NO_READING, f"the driver of the worker's card on the homelab host is not read: {found.why}"
+    card, at = conventions.HOMELAB_GPU, str(conventions.HOMELAB_GPU.address)
+    device = found.get(at)
+    if device is None or device.identifier != card.identifier:
+        elsewhere = ', '.join(address for address, it in found.items() if it.identifier == card.identifier)
+        return FAIL, (
+            f'the homelab host has {"no device" if device is None else device.identifier} at {at}, where '
+            f"`conventions.HOMELAB_GPU` puts the worker's card, {card.identifier}, which is "
+            + (
+                f'at {elsewhere}: the convention moves to that address, merged ahead of any run'
+                if elsewhere
+                else 'nowhere on the bus: no address changes, and the card is what is put right'
+            )
+            + ' (physical/homelab-host.md §3)'
+        )
+    if device.driver != CARD_DRIVER:
+        return FAIL, (
+            f"the worker's card at {at} is on {device.driver or 'no driver'}, and the worker's domain starts only with "
+            f'it on {CARD_DRIVER}: bind it on the homelab host with `{BIND_CARD}` (physical/homelab-host.md §3)'
+        )
+    return PASS, f"the worker's card at {at} is on {CARD_DRIVER}"
+
+
+def _card_bound(ctx: Context) -> Verdict:
+    verdict, said = _card(ctx)
+    ctx.note(said)
+    return verdict
+
+
 def _owe(ctx: Context, what: str, *, still: bool = True) -> None:
     """Have the close name `what` as the operator's to read, or name it no longer where it is not `still` owed."""
     others = set(cast('list[str]', ctx.record.fact(OWED) or [])) - {what}
@@ -2062,10 +2114,56 @@ def _worker_comes(ctx: Context, up: Completed) -> bool:
 
 
 def _rebuild(ctx: Context) -> Verdict:
+    # Read in this part, so that a resume reads it again: a restart of the host since step 0 can have taken the card.
+    if (card := _card_bound(ctx)) is not PASS:
+        return card
     up = _up_replacing(ctx)
     if isinstance(up, Completed) and not up.ok and _worker_comes(ctx, up):
         up = _up_replacing(ctx)
+    if isinstance(up, Completed) and not up.ok:
+        _say_domain_apart(ctx)
     return up if isinstance(up, Verdict) else _verdict(up.ok)
+
+
+def _say_domain_apart(ctx: Context) -> None:
+    """The way on, said, where one of `physical`'s state and the host has the worker's domain and the other has not, under which every later `up` fails (operations.md §3.2)."""
+    export = ctx.export()
+    if not export.ok or (listed := scope.resources(export.out)) is None:
+        ctx.note(f"whether `physical`'s state holds the worker's domain is not read: {export.said}")
+        return
+    held = scope.held_domain(listed)
+    # A read-only connection, since polkit is asked for any other, and a session over `ssh` has no agent to answer it.
+    defined = _on_the_homelab_host(ctx, 'virsh', '-r', '-c', 'qemu:///system', 'list', '--all', '--uuid', '--name')
+    if not defined.ok:
+        ctx.note(readings.failed(defined, "the read of the homelab host's domains").why)
+        return
+    # The provider looks the domain of the state up by its UUID, and libvirt refuses to define another of the same name.
+    names = {uuid: name for uuid, _, name in (line.partition(' ') for line in defined.out.splitlines())}
+    on_host = scope.WORKER_DOMAIN in names.values()
+    if held is not None and held.get('id') not in names:
+        ctx.note(
+            f"`physical`'s state holds the domain {scope.WORKER_DOMAIN} by the UUID {held.get('id')}, and the homelab host "
+            'defines none of that UUID, so every `up` that replaces it fails at deleting it. Take it out of the state '
+            f'with `mise x uv -- uv run ci-stack physical refresh --run-program --target {shlex.quote(str(held["urn"]))}`. '
+            '`drill rebuild` then runs the step again, which makes the domain only where the host has kept its storage '
+            'pools (operations.md §3.5, step 5)'
+            + (
+                '. The host defines another domain of that name, which that run fails on, naming its removal'
+                if on_host
+                else ''
+            )
+        )
+    elif held is None and on_host:
+        verdict, card = _card(ctx)
+        why = ', and the error of the `up` says why the domain did not start' if verdict is PASS else ''
+        ctx.note(
+            f"the homelab host has the domain {scope.WORKER_DOMAIN} defined, and `physical`'s state does not hold it: "
+            'the provider defines a domain, starts it, and records it only then. While it is defined, every `up` fails at '
+            f'making another; {card}{why}. Once what kept the domain down is put right, remove the definition on the '
+            f'host, which keeps the volumes: `sudo virsh -c qemu:///system undefine {scope.WORKER_DOMAIN}`. Where the domain '
+            f'runs by then, as after a restart of the host, `sudo virsh -c qemu:///system destroy {scope.WORKER_DOMAIN}` '
+            'goes first. `drill rebuild` then runs the step again (operations.md §3.2)'
+        )
 
 
 def _up_replacing(ctx: Context) -> Completed | Verdict:
@@ -2841,19 +2939,8 @@ def _gate(ctx: Context) -> Verdict:
 
 
 def _host_memory(ctx: Context) -> str:
-    """`MemAvailable` on the homelab host: read here where this machine holds the host's address, and over `ssh` elsewhere."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        try:
-            # A socket binds to an address this machine holds, and to no other.
-            probe.bind((str(conventions.HOMELAB_HOST.v4), 0))
-            printed = Path('/proc/meminfo').read_text()
-        except OSError:
-            printed = ctx.run(
-                [
-                    *('ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'),
-                    *(conventions.HOMELAB_HOST_NAME, 'cat', '/proc/meminfo'),
-                ]
-            ).out
+    """`MemAvailable` on the homelab host."""
+    printed = _on_the_homelab_host(ctx, 'cat', '/proc/meminfo').out
     found = re.search(r'^MemAvailable:\s+(\d+) kB$', printed, re.M)
     return f'{int(found[1]) / (1 << 20):.1f} GiB' if found else 'not read from here'
 
@@ -3316,6 +3403,7 @@ STEPS: tuple[Step, ...] = (
             Part('sealing', _serves_committed, only=RunMode.DELIBERATE),
             Part('declared', _declared, only=RunMode.DELIBERATE),
             Part('gateway-health', _gateway_at_the_opening),
+            Part('card', _card_bound),
             Part('budget', _budget, only=RunMode.DELIBERATE),
             Part('go', _go, only=RunMode.DELIBERATE),
             Part('go', _go_after_a_loss, only=RunMode.LOSS),

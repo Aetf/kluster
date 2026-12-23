@@ -3146,6 +3146,13 @@ With the setup above:
     which the state keeps as pending replacement, and would fail after
     the gate's ten minutes.
 
+    **The new domain starts only with the A380 on `vfio-pci`**, and no
+    run here reads that: it is read by hand, on the host, ahead of any run
+    that makes the domain or replaces it (physical/homelab-host.md §3). A
+    run that failed at the domain's start is the one whose own `up` does
+    not continue: the definition it left on the host is removed first ("A
+    run that deleted the old domain and left no worker", below).
+
     **These runs pass the gate before the worker exists.** The gate
     waits on the worker's domain, and its check is not made in a preview
     while the domain is still to be created or replaced, nor in a
@@ -3874,7 +3881,10 @@ With the setup above:
     which step 5 reads the new worker with. One that lacks it writes it
     first: `(umask 077; mkdir -p ~/.talos; mise x uv -- uv run ci-stack
     physical stack output talosconfig --show-secrets >
-    ~/.talos/kluster)`. The opening asks for `clean`, the kit's password
+    ~/.talos/kluster)`. Away from the homelab host it also needs, as in
+    any run, an `ssh` to that host that asks for nothing, since the
+    reading of the worker's card has no other way there (steps 0 and 5).
+    The opening asks for `clean`, the kit's password
     and `go`, as below, and for no capacity reading, which licenses a
     termination alone. The word stands for the whole run. Later steps
     ask what they ask in any run, but for `accept`. Without the kit the
@@ -4028,9 +4038,10 @@ With the setup above:
     stores are declared to start from; reads `gateway-health --state`,
     which is clean where the device holds what is declared, whatever it
     recorded of its past, since nothing the drill changes reaches
-    it; reads what Let's Encrypt has issued of late; holds the opening;
-    and copies the claims and the metrics stores a first time. No
-    application stops in it, nor in steps 1 and 2.
+    it; reads that the homelab host has the A380 where the new worker
+    takes it; reads what Let's Encrypt has issued of late; holds the
+    opening; and copies the claims and the metrics stores a first time.
+    No application stops in it, nor in steps 1 and 2.
 
     **A run that Let's Encrypt's limit does not carry stops here.** For
     the exact set of names of each certificate that a bootstrap orders,
@@ -4064,10 +4075,10 @@ With the setup above:
     **After an actual loss, step 0 reads the loss first**, and that
     nothing holds the reserved IP or the node volume. Then it freezes
     the workflows, previews `dns` alone, takes the baselines that
-    outlive the cluster, reads `gateway-health --state` and holds the
-    opening. It copies nothing. The programs of `k8s-base` and `apps`
-    read the cluster, and a preview of `physical` would plan the loss
-    itself, which step 5 holds to the scope.
+    outlive the cluster, reads `gateway-health --state` and the A380 as
+    in any run, and holds the opening. It copies nothing. The programs of
+    `k8s-base` and `apps` read the cluster, and a preview of `physical`
+    would plan the loss itself, which step 5 holds to the scope.
 
     **The claims and the metrics stores are copied here a first time**,
     while the applications run, so that the last copies of step 3, which
@@ -4167,6 +4178,18 @@ With the setup above:
     `credentials` seals is sealed. `credentials derived sealing-key
     restore` puts it right (credentials.md §4), and the step goes on
     from the reading.
+
+    **A card the new worker would not start with stops step 0.** Step 5
+    deletes the old worker's domain before it starts the new one, which
+    starts only while the device at the address `conventions.HOMELAB_GPU`
+    names is on `vfio-pci` (physical/homelab-host.md §3). After an actual
+    loss it is the same `up`, and a worker that was lost as well does not
+    start either while the card is on another driver. So the drill
+    lists the host's PCI devices, over `ssh` where it runs elsewhere, and
+    stops where the card is on another driver or on none, where the
+    address has another device or none, and where the list is not read. It
+    says which it found, and that section has the way on where the card
+    is not as it should be. `drill rebuild` then goes on from the reading.
 
     **The peak recorder runs beside the steps** (§8.5), from step 1
     until step 9 imports what it recorded: a `perf record` into
@@ -4391,6 +4414,12 @@ With the setup above:
     plan inside the scope. The `up` ends on the Talos health gate, every
     node named.
 
+    **The card is read again ahead of all of it**, as step 0 read it,
+    since a restart of the host in between can have given it to another
+    driver, and this `up` deletes the old worker's domain before it
+    starts the new one. A card the new worker would not start with stops
+    the step with the old worker neither reset nor deleted.
+
     **The old worker leaves the cluster's discovery ahead of that
     `up`.** The discovery service is outside the cluster and knows it by
     its identity, which the rebuild keeps, so the new control planes
@@ -4431,6 +4460,34 @@ With the setup above:
         entry held the worker is not known.
 
     Any other failure of the `up` stops the step at once.
+
+    **An `up` that failed at the new domain's start leaves that domain
+    defined on the host**, and `physical`'s state without it, so every
+    later `up` fails at defining another. After an `up` that failed, the
+    drill reads both, the host's domains over a read-only connection to
+    its libvirt. Where it finds the domain left so, it says what has the
+    card and gives the way on: the card bound where it is not, and the
+    definition removed, which keeps the volumes, a domain that runs by
+    then being destroyed first (§3.2, "A run that deleted the old domain
+    and left no worker"). Where the card is bound already, the `up`'s own
+    error says why the domain did not start. `drill rebuild` then runs the
+    step again, in place of the plain `up` there, and makes the domain on
+    the disks the failed run made.
+
+    **A domain in the state that the host does not define fails the `up`
+    at its delete**, as it does every later one (§3.2). Step 0 previews no
+    `physical` after an actual loss, so a worker whose domain is gone from
+    its host is met here. The same two readings find it, by the UUID the
+    state records, which is what the provider looks the domain up by. The
+    drill names the refresh of §3.2 that takes that domain out of the
+    state. Nothing on the host is removed then, and `drill rebuild` runs
+    the step again. Where the host defines another domain of that name, as
+    a definition restored or made by hand is, that run fails at defining
+    the new one, and the drill then gives the removal above. The run makes
+    the domain only on a host that kept its storage pools, as this
+    procedure does. On one that has lost them too, the next `up` fails at
+    the volumes' create, `can't find storage pool …`, and the drill has no
+    way on.
 
     The new disk is created at the capacity `HOMELAB_DISK_GIB` declares
     (physical/homelab-host.md §1), so the worker needs no reboot to grow

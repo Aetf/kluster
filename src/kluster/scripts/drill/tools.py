@@ -55,10 +55,12 @@ from kluster.scripts import manual_run
 from kluster.scripts.drill import record
 
 #: The commands a step starts from the host's `PATH`, with no pin of
-#: `mise.toml` behind them: `ssh`, which reaches the gateway with the
-#: operator's own keys and configuration, and `curl`. Every other command a
-#: step starts is a pin or a console script of the project.
-HOST_TOOLS = frozenset({'curl', 'ssh'})
+#: `mise.toml` behind them: `ssh`, which reaches the gateway and the homelab
+#: host with the operator's own keys and configuration; `curl`; and what reads
+#: the homelab host where the drill runs on it, its files (`cat`), its PCI
+#: devices (`lspci`) and its libvirt (`virsh`). Every other command a step
+#: starts is a pin or a console script of the project.
+HOST_TOOLS = frozenset({'cat', 'curl', 'lspci', 'ssh', 'virsh'})
 
 #: The bound of a `CAPTURED` command: a stop-loss, since every such read
 #: answers within seconds. A `pulumi` export reads the backend, which is the

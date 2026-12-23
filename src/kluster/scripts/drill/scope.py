@@ -39,6 +39,8 @@ FACTORY_IMAGE = 'FactoryImage'
 WORKER_IMAGE = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-nocloud'
 WORKER_DISK = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-disk'
 WORKER_POOL_DISK = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-pool-disk'
+#: The worker's domain, by its logical name and its name in libvirt, which are one.
+WORKER_DOMAIN = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}'
 #: The volume a new system disk boots its configuration from, replaced with it.
 WORKER_SEED = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-seed'
 
@@ -112,6 +114,9 @@ STAYED = re.compile(rf'::{_type(CLOUD_NODES)}\$oci:(Core/publicIp:PublicIp|Netwo
 #: Step 5: the worker's image and disks, replaced.
 WORKER = Targets(re.compile(rf'::{re.escape(WORKER_IMAGE)}$|{DISKS.pattern.pattern}'), 1 + DISKS.count)
 
+#: Step 5: the worker's domain, which the replacement of its disks replaces.
+DOMAIN = Targets(re.compile(rf'\$libvirt:index/domain:Domain::{re.escape(WORKER_DOMAIN)}$'), 1)
+
 
 def urns(show_urns: str) -> list[str]:
     """Every URN `pulumi stack --show-urns` printed."""
@@ -133,6 +138,17 @@ def resources(export: str) -> list[dict[str, Any]] | None:
 def standing(listed: Sequence[dict[str, Any]]) -> list[str]:
     """Every URN the state holds a resource for, the original of a replacement that waits for its delete left out."""
     return [str(resource.get('urn')) for resource in listed if not resource.get('delete')]
+
+
+def held_domain(listed: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    """The worker's domain, where the state holds one that was made and not deleted. Its `id` is its UUID in libvirt.
+
+    A replacement that deleted the old domain and did not get the new one made
+    leaves the old one in state, marked `pendingReplacement`.
+    """
+    left = [each for each in listed if not each.get('pendingReplacement')]
+    urns = DOMAIN.of(standing(left))
+    return next((each for each in left if each.get('urn') in urns), None)
 
 
 def made_before(listed: Sequence[dict[str, Any]], urns: Collection[str], moment: dt.datetime) -> list[str]:

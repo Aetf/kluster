@@ -358,6 +358,30 @@ def outputs(read: Mapping[str, Completed]) -> Reading[dict[str, str]]:
 
 
 @dataclass(frozen=True)
+class ListedPciDevice:
+    """A device as `lspci` lists it: its `<vendor>:<device>`, and the driver that has it, or None."""
+
+    identifier: str
+    driver: str | None
+
+
+def pci_devices(done: Completed) -> Reading[dict[str, ListedPciDevice]]:
+    """Every device `lspci -Dnvmmk` lists, by its address: a block of `<tag>:<tab><value>` lines each, `Driver` left out where there is none.
+
+    A list that names no device is no reading, since no machine's bus is empty.
+    """
+    if not done.ok:
+        return failed(done, 'the list of PCI devices')
+    blocks = [dict(re.findall(r'^(\w+):\t(.*)$', block, re.M)) for block in done.out.split('\n\n')]
+    found = {
+        it['Slot']: ListedPciDevice(f'{it["Vendor"]}:{it["Device"]}', it.get('Driver'))
+        for it in blocks
+        if {'Slot', 'Vendor', 'Device'} <= it.keys()
+    }
+    return found or NoReading('the list of PCI devices names none')
+
+
+@dataclass(frozen=True)
 class NextHop:
     """Where a route sends what it takes: an address, and the interface it is reached on."""
 
