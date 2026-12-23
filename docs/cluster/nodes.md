@@ -129,7 +129,8 @@ The classes below are how a control plane's consumption is read.
 
 **The peaks a control plane meets**: a bring-up or a rebuild, in which
 every image is pulled and every object created at once; a Talos or
-Kubernetes upgrade, one node at a time; a wave's land, with its images
+Kubernetes upgrade, one node at a time; a Cilium upgrade, whose agent and
+Envoy each roll one node at a time (§1.2); a wave's land, with its images
 and a claim streamed through the API server (rfc-008 §5); hath's
 50 GiB warm copy; and VolSync's movers at 03:00.
 
@@ -320,7 +321,8 @@ took 9 writes a second on a thin volume and 10 on `local-path`
     set a peak's size: how many images the kubelet pulls at once, how
     many objects an apply creates at once, and the writes of the
     containers in the `blockio` class. The shaping below bounds the
-    first two, and rule 5 the third.
+    first two, and rule 5 the third. The rule on Cilium's rolls, below,
+    bounds how many control planes one roll puts in a peak together.
 4.  **hath's cache I/O is on its own volume**, outside this budget.
 5.  **Rule: an application's writes to a claim of `local` or
     `local-path` run in containerd's `blockio` class
@@ -382,6 +384,20 @@ rebuild brought up):
     it moved 47–57 MB per busy second, about twice the 24 MB/s OCI
     documents for the volume. The volume does deliver that: one writer
     held 51.7 MB/s on it for two minutes (below).
+-   **The rebuild of 2026-12-20**, with one pull at a time on each node
+    and four operations at a time in the apply (below), from the history
+    store at a sample every 5 s: the first apply created Cilium's
+    workloads, and all three control planes pulled their images in the
+    same seconds. In the minute from 23:50Z the boot volumes of `cp1`,
+    `cp2` and `cp3` took 1.33, 1.57 and 1.33 GB, at up to 58 MB/s.
+    A write took 7.1 s on `cp2` and 6.4 s on `cp3`, each the mean of the
+    same 5 s, and 5.8 s on `cp1` in the 5 s that ended eleven seconds
+    later; outside the pulls it took 1 ms. Two WAL syncs on `cp1`, two on
+    `cp2` and three on `cp3` took over 1 s, the longest between 4 and 8 s
+    on `cp1` and over 8 s on the other two. The API went on taking writes
+    for 4 s into the stall of `cp2`. Once the disk of `cp3` stalled with
+    it, the API took none for about 13 s, by the log of the apply, and
+    etcd changed its leader (Aetf/kluster-ops#1384).
 
 **The cause is the disk path**, established by a controlled
 reproduction on one control plane that was not the leader
@@ -469,7 +485,37 @@ they stay as read, as a diagnostic's reading does.
     that one having taken 12 minutes under the `Up` step's two-hour
     bound. A reading of what one workload's start writes is what would
     size it.
--   **One pull's own rate is beyond what either bound reaches**, and
+-   **Rule: Cilium's agent and its Envoy each roll one node at a time**
+    (`maxUnavailable: 1` on the DaemonSet of each, `components.cilium`),
+    where the chart's default is two. The pull bound holds within a node,
+    and pulls on two control planes in the same seconds can stall both
+    disks, as the rebuild above reads. One follower that stalls leaves
+    two members that sync, and etcd goes on writing; two members leave
+    one, and no write lands until a second returns. With three control
+    planes and one worker, two nodes at a time puts the agent's image,
+    241 MB compressed and 714 MB unpacked at v1.20.4, on two control
+    planes together in at least half of all upgrades, by estimate, and
+    in every one where the worker pulls as fast as they do. What the rule
+    costs is a roll that takes twice as long, and that a node which is
+    down stops the roll (operations.md §2.2).
+-   **What that rule does not reach.**
+    -   **The leader's own disk.** Every roll visits it, and its stall
+        alone pauses the API's writes, for the stall or until another
+        member is elected (rule 1).
+    -   **The two rolls beside each other.** An upgrade moves the agent's
+        image, Envoy's, 75 MB compressed and 220 MB unpacked, and the
+        operator's, and the three workloads do not wait for each other.
+        So in most upgrades two control planes still pull in the same
+        seconds, by estimate for about as long as one pull of Envoy's
+        image takes, and for longer with the operator's pulls counted.
+    -   **The operator's Deployment**, which can replace both its replicas
+        together, 66 MB compressed and 174 MB unpacked on each of two
+        nodes.
+    -   **A pod that is not ready when the roll starts**, which the
+        controller replaces at once, whatever the bound.
+    -   **A first install.** At a bring-up or a whole-cluster rebuild
+        every node pulls at once.
+-   **One pull's own rate is beyond the pull bound and the apply's**, and
     its effect on etcd is a diagnostic (rule 1). Buying disk performance,
     or a new boot volume, is the operator's decision once an objective
     rests on a boot volume's speed: a breach of an objective whose cause

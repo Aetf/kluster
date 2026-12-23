@@ -321,6 +321,86 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     `Passthrough` it stands in for (the comment on the pin in
     `Pulumi.yaml`,
     [Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)).
+
+    **Before the merge, every node is `Ready` and none is cordoned.**
+    `mise x -- kubectl get nodes` prints `Ready` for each, the worker
+    among them, and `Ready,SchedulingDisabled` for none. With a node down
+    or cordoned, the chain fails in `plan-physical`, at `physical`'s
+    health gate (declarative/physical.md §2), and the roll never starts.
+    Until the roll is done, no Talos upgrade (§2.1) or reboot of a node
+    starts, since each takes a control plane down beside the one the roll
+    is on.
+
+    **The roll.** `up-k8s-base` updates the agent's DaemonSet, Envoy's
+    and the operator's Deployment beside each other. Each DaemonSet
+    replaces the pod of one node at a time and goes on once the new pod
+    is ready (cluster/nodes.md §1.2), in an order that is the
+    controller's. The two rolls do not wait for each other, so they can
+    be on two nodes at once. Each of the three is done when its command
+    returns:
+
+        mise x -- kubectl -n kube-system rollout status daemonset/cilium
+        mise x -- kubectl -n kube-system rollout status daemonset/cilium-envoy
+        mise x -- kubectl -n kube-system rollout status deployment/cilium-operator
+
+    **Each control plane's disk takes the images beside etcd, the
+    leader's among them.** `EtcdDiskStall` (§8.1) can fire for each, and
+    a stall of the leader's disk pauses the API's writes for the stall, or
+    until another member is elected (cluster/nodes.md §1.2, rule 1).
+    Either is expected while the roll runs.
+
+    **It takes under six minutes over the four nodes, by estimate.** The
+    figure it rests on is read: on the rebuild of 2026-12-20 both pods
+    were available on every node within 81 s of the first DaemonSet's
+    creation, their pulls and a stall of etcd included. Four nodes in
+    turn, with a few seconds each for the old pod to stop, are the
+    estimate. Of the 81 s, 43 came after the last agent's image was on
+    its disk, so a change of the values that moves no image, and pulls
+    nothing, is estimated at about three minutes.
+
+    **The `up` waits ten minutes for each DaemonSet's whole roll**, the
+    provider's default (`provider/pkg/await/daemonset.go` in
+    `pulumi-kubernetes` v4.35.2), well inside the `Up` step's own bound
+    of two hours. A roll that takes longer, at more than 150 s a node,
+    fails `up-k8s-base`, and `up-apps` is skipped, while the roll itself
+    goes on in the cluster. `WorkloadShort` (§13.3) can fire past ten
+    minutes too. Once the commands above return, the chain is dispatched
+    from `main`, and the failed run is not run again (framework/ci.md
+    §3.4):
+
+        mise x -- gh workflow run deploy.yml --repo Aetf/kluster
+
+    **Where `rollout status` stays at one count**, two readings say why:
+
+        mise x -- kubectl get nodes
+        mise x -- kubectl -n kube-system get pods -l 'k8s-app in (cilium, cilium-envoy)' -o wide -L controller-revision-hash
+
+    -   **Every node is `Ready`, and a new pod is not.** The new version
+        does not start on that node, and the nodes after it keep the old
+        one. §13.3 step 2 reads the pod. A pull request that moves the pin
+        back replaces only the pods that took the new version.
+    -   **A node is down.** Its pod is the one that may be unavailable, so
+        the roll replaces no other, and it goes on by itself once the node
+        is back. Until then every run of the chain fails in
+        `plan-physical`, so nothing else deploys. §3's `NodeNotReady`
+        brings the node back, and §3.2 rebuilds a worker.
+    -   **A control plane is lost** (§3.1). Its `kub delete node` takes
+        the node out of the count, and about a minute later the roll goes
+        on, onto the two control planes left. etcd then has no member to
+        spare, so each pull that stalls a disk stops the API's writes
+        until it ends. The recovery's `physical up` waits for the commands
+        above to return.
+
+    Where the new version cannot wait for the node, the other nodes take
+    it by hand, one at a time, each with both its new pods ready before
+    the next. With a control plane down, each pull on another one is on a
+    disk the quorum needs, as above:
+
+        mise x -- kubectl -n kube-system delete pod -l 'k8s-app in (cilium, cilium-envoy)' --field-selector spec.nodeName=<node>
+        mise x -- kubectl -n kube-system get pods -l 'k8s-app in (cilium, cilium-envoy)' --field-selector spec.nodeName=<node>
+
+    The DaemonSet makes each deleted pod again at the new version. The
+    chain is dispatched once every node is `Ready` again.
 -   **§2.3 State-backend lifecycle** — owned by
     physical/state-backend.md §7 (pointer, not a copy).
 -   **§2.4 CNPG major upgrade** — owned by workloads.md §4
@@ -6208,13 +6288,13 @@ rewrite it ([declarative/dns.md](declarative/dns.md) §5). The commands below ru
 the checkout, and `<node>` is the node the alert carries.
 
 A planned peak moves most of these readings: a bring-up or a rebuild
-(§3), a Talos upgrade (§2), a wave's land
+(§3), a Talos upgrade (§2.1), a Cilium upgrade (§2.2), a wave's land
 ([cluster/migration.md](cluster/migration.md) §0 rule 6), hath's warm
 copy, VolSync's movers at 03:00. A stall that comes during such a peak
 is recorded on the work's issue with the reading beside it; one that
-comes outside any is what the steps below are for. §8.5 is how the peak of a
-bring-up or a rebuild, which no store in the cluster sees, reaches the
-history all the same.
+comes outside any is what the steps below are for. §8.5 is how the peak
+of a bring-up or a rebuild, which no store in the cluster sees, reaches
+the history all the same.
 
 ### 8.1 etcd is slow
 
@@ -6256,8 +6336,9 @@ reading.
     platform's. An apply that is slow while the disk is quiet is CPU
     instead, which is §8.3.
 4.  **Repair**: a peak that was not planned is shaped as nodes.md §1.2
-    shapes a planned one, by the pulls the kubelet runs at once and the
-    resource operations an apply runs at once. A steady writer past the
+    shapes a planned one, by the pulls the kubelet runs at once, the
+    resource operations an apply runs at once and, as for a Cilium
+    upgrade (§2.2), the nodes a roll takes at once. A steady writer past the
     figures nodes.md §1.2 rule 2 gives writers other than etcd, which the
     Disk row reads as an upper bound over the hour, goes to the operator
     with the reading, which is how the canon handles a reading that
@@ -6290,7 +6371,9 @@ member's, and steps 1 and 2 read them.
 1.  **A planned move.** A Talos upgrade (§2.1), a change to etcd's
     configuration (§2.7) or a node replacement (§3) moves the leader
     as it restarts each member, and the leader changes it counts are
-    expected.
+    expected. A Cilium upgrade (§2.2) restarts no member, and can move
+    the leader all the same, by a stall of the leader's disk as the node
+    pulls an image. A change while it rolls is expected too.
 2.  **Read the members.** `mise x -- talosctl -n <node> etcd status`,
     run against each control plane, reports the leader that member
     sees and its raft term, and

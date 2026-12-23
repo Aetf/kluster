@@ -1164,7 +1164,12 @@ All decided behavior from architecture.md §3, expressed as config:
     `rollOutCiliumPods`, `operator.rollOutPods` and `envoy.rollOutPods`,
     which put a checksum of the config map each one reads on its pod
     template: a change that rewrites one replaces the pods that read it,
-    and an `up` that rewrites neither replaces none.
+    and an `up` that rewrites neither replaces none. **The agent's
+    DaemonSet and Envoy's each roll one node at a time**, by
+    `maxUnavailable: 1` in the `updateStrategy` of each where the chart's
+    default is two, so that neither pulls its image on two control planes
+    at once (cluster/nodes.md §1.2; operations.md §2.2 says how long a
+    roll takes and what stops one).
 -   **No `NodePort`** (Aetf/kluster-ops#397): whatever the datapath
     answers on a node's own address is internet-facing on a cloud
     node, because the subnet narrows no TCP or UDP port in either

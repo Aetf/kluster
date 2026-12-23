@@ -100,6 +100,11 @@ AGENT_ADDED_CAPABILITIES = ('NET_BIND_SERVICE',)
 #: The state-cleaning init container's capabilities, as both guides list them.
 CLEAN_STATE_CAPABILITIES = ('NET_ADMIN', 'SYS_ADMIN', 'SYS_RESOURCE')
 
+#: How the agent's and Envoy's DaemonSets each roll: the pod of one node at a
+#: time, where the chart's own strategy takes two, so that neither roll pulls
+#: its image on two control planes at once (cluster/nodes.md §1.2).
+ONE_NODE_AT_A_TIME = {'rollingUpdate': {'maxUnavailable': 1}}
+
 #: Where Talos mounts the control-group hierarchy, which the agent reuses
 #: rather than mounting its own.
 CGROUP_ROOT = '/sys/fs/cgroup'
@@ -205,10 +210,13 @@ def chart_values() -> dict[str, Any]:
         # a ConfigMap rolls what reads it, and an `up` that rewrites none rolls
         # nothing.
         'rollOutCiliumPods': True,
+        # The agent's DaemonSet; Envoy's is under `envoy`.
+        'updateStrategy': ONE_NODE_AT_A_TIME,
         'prometheus': {'enabled': True},
         'operator': {'rollOutPods': True, 'prometheus': {'enabled': True}},
         'envoy': {
             'rollOutPods': True,
+            'updateStrategy': ONE_NODE_AT_A_TIME,
             'prometheus': {'enabled': True},
             # The chart's default, stated so that a moved default cannot pass
             # a backend's timeouts held above it (cluster-infra.md §2).
