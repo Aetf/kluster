@@ -22,6 +22,9 @@ runs:
         # renovate bumps.
         version: 2026.12.10
         experimental: true
+        # Off, so the action does not ask for what the workflow's
+        # `cache-mode: none` refuses (threat-model.md §2.5).
+        cache: false
 
     - name: Sync the Python environment
       shell: bash

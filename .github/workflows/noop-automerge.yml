@@ -172,6 +172,9 @@ permissions:
   checks: read
   statuses: read
 
+# No job here reads or writes the Actions cache (threat-model.md §2.5).
+cache-mode: none
+
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}

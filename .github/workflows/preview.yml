@@ -28,6 +28,9 @@ permissions:
   contents: read
   pull-requests: write
 
+# No job here reads or writes the Actions cache (threat-model.md §2.5).
+cache-mode: none
+
 jobs:
   changes:
     runs-on: ubuntu-26.04

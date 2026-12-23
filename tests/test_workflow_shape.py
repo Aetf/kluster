@@ -11,7 +11,8 @@ too, which is what makes that job exempt.
 
 The same section pins what the jobs run besides the runner: every action from
 outside this repository by commit, and ZeroTier, which the composite action
-installs from its apt repository, by release and by signing key. And every
+installs from its apt repository, by release and by signing key. Every
+workflow denies its jobs the Actions cache (threat-model.md §2.5). And every
 job that joins the overlay is held to the wait its identity calls for: a
 `physical` join waits for every shell it dials, a `dns` join for the first
 resolver API to answer. Which jobs join, and the lock they take, are held as
@@ -328,6 +329,28 @@ def test_every_action_from_outside_this_repository_is_pinned_by_commit() -> None
     # A read that stopped finding them would pass the loop above on nothing.
     assert external, 'no action from outside this repository was found'
     assert findings == [], f'not pinned as `<action>@<commit> # v<release>`: {findings}'
+
+
+def test_every_workflow_denies_its_jobs_the_actions_cache() -> None:
+    """Every workflow declares `cache-mode: none`, and no job declares a mode of its own.
+
+    A workflow without the key gives its jobs GitHub's default, which on a
+    push reads and writes; a job's own mode overrides its workflow's.
+    """
+    workflows = {
+        github_name(path): read_workflow(path) for path in workflows_and_actions() if path.parent.name == 'workflows'
+    }
+    assert workflows
+
+    allowing = [name for name, workflow in workflows.items() if workflow.get('cache-mode') != 'none']
+    assert allowing == [], f'workflows whose jobs can reach the Actions cache: {allowing}'
+    overriding = [
+        f'{name}: {job}'
+        for name, workflow in workflows.items()
+        for job, declared in workflow_jobs(workflow, name).items()
+        if 'cache-mode' in declared
+    ]
+    assert overriding == [], f'jobs with a mode of their own: {overriding}'
 
 
 ZEROTIER = GITHUB / 'actions' / 'zerotier' / 'action.yml'

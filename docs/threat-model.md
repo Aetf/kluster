@@ -211,6 +211,17 @@ Today:
 -   the state backend's Fedora CoreOS artifact and its `age` binary, by
     the sha256 beside each pin in `kluster.lib.state_backend.settings`.
 
+**No job here can read or write the Actions cache.** Every workflow
+declares `cache-mode: none` for all its jobs and no job overrides it, and
+GitHub holds a job to its mode by what the job's cache token grants,
+whichever action or command asks
+([GitHub](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#controlling-cache-access-with-cache-mode)).
+A sum in a lock holds a download, and an install restored from a cache is
+checked against nothing. By default, every job on a ref can write that
+ref's cache, and the jobs on a ref do not hold the same things. So every
+job installs its pinned tools from their locks each time.
+`tests/test_workflow_shape.py` holds every workflow to the declaration.
+
 **A pin that names a version alone**, and so moves under such an upload.
 Each of these carries its reason, and these are accepted residuals:
 
