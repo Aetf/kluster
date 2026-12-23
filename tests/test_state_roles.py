@@ -18,17 +18,20 @@ tools of `mise.toml`'s `postgres` pin, which `state-backend dump` and
 `restore` run and which is held to the server's major
 (`tests/test_postgres_client.py`).
 
-A client tool runs under the test user's account and takes nothing from it
-but the program: `clients` drops the environment's libpq variables, and each
-connection a case makes names a home directory of the case's own
-(`_client_env`), so no `~/.pgpass`, `~/.postgresql` or service file is read.
+A client tool runs under the test user's account and reads none of that
+user's libpq configuration: `clients` drops the environment's `PG*`
+variables, and each bundle a case writes names a home directory of the case's
+own (`_client_env`), so no client tool reads a `~/.pgpass`, a `~/.postgresql`
+or a service file.
 
 Nothing here mounts a host path. A remote `podman` -- one whose service runs
 in another mount namespace than this process -- sees none of this process's
 temporary files, and `podman cp` is the channel that reaches it either way.
 
-A box a case starts for itself goes when the case ends (`start`), and only
-the box the module's cases share stays for the module (`box`).
+A box a case starts for itself goes when the case ends (`start`). Two stay
+for the module: `box`, for the cases of who may connect and as whom, and
+`reused`, for the cases that need only a state table nobody wrote, which hands
+its box out as it started, whatever the case before did there.
 
 Every container here ends by itself once it has started (`_bounded`); one
 left `Created` goes only when something removes it, so each is named for a
@@ -64,6 +67,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import datetime as dt
+import difflib
 import errno
 import gzip
 import io
@@ -133,8 +137,8 @@ COMMAND_TIMEOUT = 60
 CASE_TIMEOUT = 240
 
 #: How long a container these cases start may run: the run's outer bound
-#: (framework/testing.md §1). One worker's cases share the module's box for
-#: as long as that worker runs them, and no container is wanted past the
+#: (framework/testing.md §1). One worker's cases share the module's boxes
+#: for as long as that worker runs them, and no container is wanted past the
 #: longest run the gate admits.
 CONTAINER_TIMEOUT = 3600
 
@@ -477,12 +481,17 @@ class Box:
             raise table.StateError(done.stderr.strip())
         return done.stdout.strip()
 
-    def console(self, command: str) -> str:
-        """A `SHOW` command of the pooler's statistics console, on its own socket, as CSV with its header."""
+    def console(self, *commands: str) -> str:
+        """What `commands` print on the pooler's console, over its own socket, a `SHOW` as CSV with its header.
+
+        `podman exec` runs as the pooler's own user, which PgBouncer admits
+        to every command there and not to the statistics alone.
+        """
         assert self.pooler is not None, f'{self.name} has no pooler'
         done = process_sessions.run(
-            ['podman', 'exec', self.pooler, 'psql', '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '--csv']  # noqa: RUF005 -- keeps -h, -U and -c beside their values
-            + ['-h', '/tmp', '-p', str(settings.PORT), '-U', 'pgbouncer', '-c', command, 'pgbouncer'],
+            ['podman', 'exec', self.pooler, 'psql', '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '--csv']
+            + ['-h', '/tmp', '-p', str(settings.PORT), '-U', 'pgbouncer', '-d', 'pgbouncer']
+            + [f'--command={command}' for command in commands],
             text=True,
             timeout=COMMAND_TIMEOUT,
         )
@@ -786,14 +795,101 @@ def _appliance(start: Start, ignition: dict[str, Any]) -> Box:
 
 @pytest.fixture(scope='module')
 def box(ignition: dict[str, Any]) -> Iterator[Box]:
-    """One appliance for every case that does not restore into it, removed when the module is done.
+    """One appliance for the cases of who may connect and as whom, removed when the module is done.
 
-    Shared because a start is most of what a case here costs. The one case
-    that writes to it checks first that nothing has, so a second writer
-    added later fails that case by name rather than weakening it.
+    Shared because a start is most of what a case here costs. A case that
+    needs a state table nobody wrote takes `reused` instead.
     """
     with closing(Launcher()) as launcher:
         yield _appliance(launcher, ignition)
+
+
+#: What `ReusedBox.unopened` runs as the superuser: every other session ends,
+#: and each is waited for until its server process has gone, a session the
+#: pooler has closed and one a killed case left included; then every large
+#: object and every table of the state's schema goes. Dropped and not
+#: truncated, because the case's first `pulumi` is then what creates the state
+#: table again, by the grants and default privileges the init script gave.
+#: The wait's bound is a stop-loss.
+EMPTY = f"""
+SELECT pg_terminate_backend(pid, {COMMAND_TIMEOUT * 1000}) FROM pg_stat_activity
+    WHERE backend_type = 'client backend' AND pid <> pg_backend_pid();
+SELECT lo_unlink(oid) FROM pg_largeobject_metadata;
+DO $$
+DECLARE made regclass;
+BEGIN
+    FOR made IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP
+        EXECUTE format('DROP TABLE %s', made);
+    END LOOP;
+END $$
+"""
+
+
+class ReusedBox:
+    """One appliance many cases use in turn, which a case gets only through `unopened`.
+
+    What a case leaves on it is of two kinds. **What the next one could read
+    is taken away, or fails it**: `unopened` empties the box and holds the
+    whole cluster to what it was when the box started. **The rest no case
+    that uses the box may read**: the containers' logs, the server's
+    cumulative statistics, and the files a case puts in a container. A case
+    that changes the box's configuration, stops one of its containers or
+    restores into it starts a box of its own (`start`).
+    """
+
+    def __init__(self, box: Box) -> None:
+        self._box = box
+        self._started = self._cluster()
+
+    def _cluster(self) -> list[str]:
+        """What the cluster holds, as the lines of the SQL that makes it again, sorted.
+
+        `pg_dumpall` prints the roles with their attributes, memberships and
+        settings, and each database with its grants, default privileges,
+        tables, rows and large objects. The restrict key it prints is random
+        in each dump unless it is given one, and a role's settings in a
+        database come in no fixed order, which is why the lines are sorted.
+        """
+        dumped = _podman('exec', self._box.name, 'pg_dumpall', '--restrict-key=reused', '-U', self._box.superuser)
+        return sorted(dumped.decode().splitlines())
+
+    def unopened(self) -> Box:
+        """The box as it started: a cluster nobody wrote to, and a pooler that holds no server process.
+
+        The pooler goes first. `KILL` closes every client and server
+        connection of an entry and forgets a login Postgres refused, so the
+        next client meets neither a server process nor a refusal the case
+        before left, and none counts against the cap. `PAUSE` would keep the
+        refusal, and would wait for any transaction a client still holds.
+        `RESUME` opens the entry again. Then the cluster is emptied
+        (`EMPTY`), and what it holds is compared with what it held at the
+        start: a box that is not fit fails the case that asked for it,
+        printing the difference.
+        """
+        _ = self._box.console(
+            *(
+                f'{verb} {entry}'
+                for entry in (settings.DATABASE, settings.SESSION_DATABASE)
+                for verb in ('KILL', 'RESUME')
+            )
+        )
+        _ = self._box.local(EMPTY)
+        left = list(difflib.unified_diff(self._started, self._cluster(), 'as it started', 'emptied', n=0, lineterm=''))
+        assert not left, '\n'.join(['emptied, the reused box does not hold what it held when it started:', *left])
+        return self._box
+
+
+@pytest.fixture(scope='module')
+def reused(ignition: dict[str, Any]) -> Iterator[ReusedBox]:
+    """The appliance the cases that need only a state table nobody wrote share, removed when the module is done."""
+    with closing(Launcher()) as launcher:
+        yield ReusedBox(_appliance(launcher, ignition))
+
+
+def _runtime_directory() -> str:
+    """The runtime directory podman uses here, read off where it puts its socket: `<directory>/podman/podman.sock`."""
+    listening = _podman('info', '--format', '{{.Host.RemoteSocket.Path}}').decode().strip()
+    return str(PurePosixPath(urllib_parse.urlsplit(listening).path).parents[1])
 
 
 @pytest.fixture
@@ -807,7 +903,15 @@ def clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     start is bounded by `COMMAND_TIMEOUT` rather than by its runner's own
     bound, which is set for a transfer over the network and, for `state`'s,
     sits above the run's.
+
+    `TMPDIR` is the case's own too, and where `XDG_RUNTIME_DIR` is unset and
+    the user has no `/run/user/<uid>`, a rootless `podman` keeps its runtime
+    directory under `TMPDIR`: the case would then ask for the module's boxes
+    where they are not. So the case names the one podman uses outside it
+    (`_runtime_directory`).
     """
+    if 'XDG_RUNTIME_DIR' not in os.environ:
+        monkeypatch.setenv('XDG_RUNTIME_DIR', _runtime_directory())
     monkeypatch.setattr(pulumi_cli, 'TIMEOUT', COMMAND_TIMEOUT)
     monkeypatch.setattr(table, 'LISTING_TIMEOUT', COMMAND_TIMEOUT)
     monkeypatch.setattr(state, 'TRANSFER_TIMEOUT', COMMAND_TIMEOUT)
@@ -1213,7 +1317,7 @@ def test_a_client_role_cannot_run_a_program_on_the_box(box: Box, roots: config.R
 
 
 def test_pulumi_writes_as_one_client_role_and_reads_as_the_other(
-    box: Box, roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """Both directions, because the backend's first use is what creates its table.
 
@@ -1221,11 +1325,10 @@ def test_pulumi_writes_as_one_client_role_and_reads_as_the_other(
     other then runs the same `CREATE INDEX IF NOT EXISTS` against a table it
     did not create, which Postgres answers only for the table's owner.
     """
+    # The table does not exist yet, so `ci` is the role whose first use creates it.
+    box = reused.unopened()
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    # The premise: the table does not exist yet, so `ci` is the role whose
-    # first use creates it.
-    assert box.local("SELECT to_regclass('pulumi_state') IS NULL") == 't'
 
     _stack_init(ci, tmp_path / 'written-by-ci', STACK)
     assert _names(state.stacks(operator)) == [STACK]
@@ -1339,7 +1442,7 @@ COMPRESSION_ENV = (
 
 @pytest.mark.parametrize(('compression', 'suffix'), list(COMPRESSION.values()), ids=list(COMPRESSION))
 def test_both_copies_of_the_checkpoint_grammar_count_what_pulumi_writes(
-    start: Start,
+    reused: ReusedBox,
     ignition: dict[str, Any],
     roots: config.Roots,
     clients: Path,
@@ -1360,11 +1463,9 @@ def test_both_copies_of_the_checkpoint_grammar_count_what_pulumi_writes(
     """
     for variable in COMPRESSION_ENV:
         monkeypatch.delenv(variable, raising=False)
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     env = _dump_env(ignition)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    # The premise: nothing has opened this box yet.
-    assert box.local(f"SELECT to_regclass('{BACKEND_TABLE}') IS NULL") == 't'
 
     assert state.stacks(operator) == []
     opened = _nightly(box, clients, env, 'opened')
@@ -1410,8 +1511,7 @@ def _history(target: table.Connection, project: Path, stack: str) -> object:
 
 
 def test_a_switch_to_compression_leaves_plain_copies_and_the_prune_takes_those_alone(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1433,7 +1533,7 @@ def test_a_switch_to_compression_leaves_plain_copies_and_the_prune_takes_those_a
     """
     for variable in STATE_SWITCHES_ENV:
         monkeypatch.delenv(variable, raising=False)
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     neighbour = f'{STACK}-plain'
@@ -1479,8 +1579,7 @@ def test_a_switch_to_compression_leaves_plain_copies_and_the_prune_takes_those_a
 
 
 def test_a_copy_its_stack_is_written_in_again_is_kept_by_the_delete_listed_before(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1496,7 +1595,7 @@ def test_a_copy_its_stack_is_written_in_again_is_kept_by_the_delete_listed_befor
     """
     for variable in STATE_SWITCHES_ENV:
         monkeypatch.delenv(variable, raising=False)
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -1536,8 +1635,7 @@ def _expired_listed(printed: str) -> set[str]:
 
 
 def test_the_expired_copies_go_and_the_history_an_operator_reads_does_not_change(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1554,7 +1652,7 @@ def test_the_expired_copies_go_and_the_history_an_operator_reads_does_not_change
     """
     for variable in STATE_SWITCHES_ENV:
         monkeypatch.delenv(variable, raising=False)
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -1597,8 +1695,7 @@ def test_the_expired_copies_go_and_the_history_an_operator_reads_does_not_change
 
 
 def test_the_update_records_beyond_the_bound_go_and_each_stack_keeps_its_newest(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1607,7 +1704,7 @@ def test_the_update_records_beyond_the_bound_go_and_each_stack_keeps_its_newest(
     """With a bound of two, an aged stack of three updates keeps its newest two, and a stack of one loses none."""
     for variable in STATE_SWITCHES_ENV:
         monkeypatch.delenv(variable, raising=False)
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     other = f'{STACK}-other'
@@ -1628,8 +1725,7 @@ def test_the_update_records_beyond_the_bound_go_and_each_stack_keeps_its_newest(
 
 
 def test_a_lone_bak_goes_and_a_bak_beside_its_checkpoint_stays(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1638,7 +1734,7 @@ def test_a_lone_bak_goes_and_a_bak_beside_its_checkpoint_stays(
     """`pulumi stack rm` leaves its stack's checkpoint as a `.bak` with no checkpoint, which the rule expires."""
     for variable in STATE_SWITCHES_ENV:
         monkeypatch.delenv(variable, raising=False)
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     removed = f'{STACK}-removed'
@@ -1679,8 +1775,7 @@ def test_a_lone_bak_goes_and_a_bak_beside_its_checkpoint_stays(
 
 
 def test_the_delete_applies_the_rule_as_of_its_own_snapshot(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1694,7 +1789,7 @@ def test_the_delete_applies_the_rule_as_of_its_own_snapshot(
     """
     for variable in STATE_SWITCHES_ENV:
         monkeypatch.delenv(variable, raising=False)
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -1783,8 +1878,7 @@ EXPIRING: list[tuple[str, bool, table.Expiry | None]] = [
 
 
 def test_the_rule_reads_the_backends_layout_and_the_delete_takes_what_it_lists(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1794,7 +1888,7 @@ def test_the_rule_reads_the_backends_layout_and_the_delete_takes_what_it_lists(
     The listing is the clauses the table names, and the delete, handed
     every key, takes exactly what the listing names.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     _stack_init(operator, tmp_path / 'project', STACK)
     layout = f'{settings.DATABASE}/.pulumi/'
@@ -1847,7 +1941,7 @@ def _over_listed(printed: str) -> dict[str, int]:
 
 
 def test_a_value_over_the_ceiling_fails_the_run_by_name_whatever_size_it_is_stored_at(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """Every row is held to the ceiling by its value's size, which is what a statement's memory is a multiple of.
 
@@ -1856,7 +1950,7 @@ def test_a_value_over_the_ceiling_fails_the_run_by_name_whatever_size_it_is_stor
     the run; a row under the ceiling is not named, and the largest value is
     printed. The census alone, the same table, passes.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -1880,10 +1974,10 @@ def test_a_value_over_the_ceiling_fails_the_run_by_name_whatever_size_it_is_stor
 
 
 def test_a_copy_over_the_ceiling_that_the_rule_expires_passes_after_the_prune(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """The ceiling reads the table as the prune left it: an expired copy over it fails a read before, and is gone."""
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -1907,8 +2001,7 @@ def test_a_copy_over_the_ceiling_that_the_rule_expires_passes_after_the_prune(
 
 @pytest.mark.parametrize('over', [True, False], ids=['a row over the ceiling', 'every row within it'])
 def test_the_ceiling_runs_after_a_row_the_delete_kept_and_the_run_fails(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -1920,7 +2013,7 @@ def test_the_ceiling_runs_after_a_row_the_delete_kept_and_the_run_fails(
     With a row over the ceiling, the ceiling names it; with every row
     within it, the ceiling passes and the kept row alone fails the run.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -1950,7 +2043,7 @@ def test_the_ceiling_runs_after_a_row_the_delete_kept_and_the_run_fails(
 
 
 def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """`table.py`, run as an interpreter runs it, over a bundle and a settings file, against the same table twice.
 
@@ -1961,7 +2054,7 @@ def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
     (`tests/test_state_table.py`), not here: `-I` leaves out the user's site
     directory, and the environment's packages stay reachable.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -2005,7 +2098,7 @@ def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
 
 
 def test_upkeep_runs_the_census_the_prune_and_the_ceiling_as_itself(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """What the daily upkeep runs, as `upkeep`, over a table the backend created at its first open.
 
@@ -2013,7 +2106,7 @@ def test_upkeep_runs_the_census_the_prune_and_the_ceiling_as_itself(
     `upkeep` reads and deletes there it holds by the owner's default
     privileges, and as itself: it is no member of the owner.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     project = tmp_path / 'project'
     _stack_init(operator, project, STACK)
@@ -2054,7 +2147,7 @@ UPKEEP_REFUSED = {
 
 
 def test_upkeep_is_refused_every_write_but_a_delete_and_the_session_entry(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """An insert, an update, a truncate, a drop, a create and a large object are each refused, and so is the session entry.
 
@@ -2062,7 +2155,7 @@ def test_upkeep_is_refused_every_write_but_a_delete_and_the_session_entry(
     deleting one, so each refusal is the role's grant and not a connection
     that never opened.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     _stack_init(_bundle(roots, box, clients, settings.OPERATOR_ROLE), tmp_path / 'project', STACK)
     upkeep = _bundle(roots, box, clients, settings.UPKEEP_ROLE)
     keys = _keys(box)
@@ -2216,7 +2309,7 @@ def _status(text: str) -> dict[str, int]:
 
 
 def test_a_write_costs_its_server_process_no_more_than_the_multiple_the_cap_assumes(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path, tmp_path: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path, tmp_path: Path
 ) -> None:
     """The private memory of a server process writing a checkpoint, per byte of the value, held to `WRITE_MULTIPLE`.
 
@@ -2231,7 +2324,7 @@ def test_a_write_costs_its_server_process_no_more_than_the_multiple_the_cap_assu
     is a lower bound on the private peak: the case fails only on a write
     that is certainly dearer than the cap assumes.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     _stack_init(operator, tmp_path / 'project', STACK)
     raw = 22_800_000
@@ -2269,8 +2362,7 @@ def test_a_write_costs_its_server_process_no_more_than_the_multiple_the_cap_assu
 
 
 def test_a_credentials_run_against_an_operator_stack_in_the_box_reaches_it_with_its_bundles_files(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -2284,7 +2376,7 @@ def test_a_credentials_run_against_an_operator_stack_in_the_box_reaches_it_with_
     """
     stack = conventions.STACK_NAMES.github
     assert stack_environment.home(stack) is conventions.StateHome.BACKEND
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     for variable in (CA_ENV, CERT_ENV, KEY_ENV):
         monkeypatch.setenv(variable, str(tmp_path / 'elsewhere' / variable))
@@ -2304,8 +2396,7 @@ def test_a_credentials_run_against_an_operator_stack_in_the_box_reaches_it_with_
 
 
 def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -2326,7 +2417,7 @@ def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
         monkeypatch.delenv(variable, raising=False)
     for variable in ('PULUMI_DIY_BACKEND_ZSTD', 'PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS'):
         monkeypatch.setenv(variable, 'false')
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     checkout = tmp_path / 'kluster'
     checkout.mkdir()
     _ = (checkout / 'Pulumi.yaml').write_text(f'name: {checkout.name}\nruntime: yaml\n')
@@ -2532,7 +2623,7 @@ def _hold(stack: ExitStack, box: Box, targets: list[table.Connection]) -> list[p
 
 
 def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path
 ) -> None:
     """With the cap's worth of transactions open across both roles, the next statement waits, and is not refused.
 
@@ -2543,7 +2634,7 @@ def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
     and frees its server process, and then it runs. The commit is what the
     case waits on; no wait here is decided by time.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     cap = settings.POOL_CAP
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
@@ -2576,15 +2667,19 @@ def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
 
 
 def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
-    start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path
+    reused: ReusedBox, roots: config.Roots, clients: Path
 ) -> None:
-    """The cap counts idle server processes too, and an idle one of one role's pool is closed for the other's.
+    """One role's pool may hold the whole cap, and idle server processes count towards it, so one is closed for the other role's client.
 
-    After `ci` statements leave the cap's worth of idle server processes in
-    their pool, an `operator` session still gets one, rather than waiting
-    for the idle ones to time out.
+    `ci` alone holds the cap's worth of transactions, as CI's own statements
+    can (state-backend.md §2), and their commits leave that many idle server
+    processes in its pool. An `operator` session still gets one, rather than
+    waiting for the idle ones to time out, and the two roles' server
+    processes are at the cap again, not one beyond it. That count is waited
+    for, because the pooler closes one of `ci`'s and Postgres's process then
+    ends by itself.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     cap = settings.POOL_CAP
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
@@ -2600,6 +2695,12 @@ def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
         )
 
     assert _psql(operator, 'SELECT current_user') == 'state_owner'
+    _ = _until(
+        lambda: _client_backends(box),
+        lambda serving: serving == cap,
+        'the server processes of both roles at the cap',
+        partial(_cap_view, box, []),
+    )
 
 
 def test_a_dump_through_the_pooler_restores_through_the_pooler(
@@ -3371,8 +3472,7 @@ def test_a_copy_is_superseded_when_its_stack_has_a_checkpoint_and_none_under_its
 
 
 def test_the_delete_takes_what_the_listing_selects_and_nothing_else_it_is_handed(
-    start: Start,
-    ignition: dict[str, Any],
+    reused: ReusedBox,
     roots: config.Roots,
     clients: Path,
     tmp_path: Path,
@@ -3382,7 +3482,7 @@ def test_the_delete_takes_what_the_listing_selects_and_nothing_else_it_is_handed
     Every group's keys go into one table, and the delete is handed all of
     them: what it deletes is what `superseded` selects from the same rows.
     """
-    box = _appliance(start, ignition)
+    box = reused.unopened()
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     _stack_init(operator, tmp_path / 'project', STACK)
     rows = _superseded_rows([key for case in SUPERSEDED for key in case[1]])
