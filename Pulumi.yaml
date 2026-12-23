@@ -510,7 +510,7 @@ packages:
       - 1.6.0
   crds:
     source: kubernetes
-    version: 4.34.2
+    version: 4.35.2
     extensions:
       - name=crds
       - crd-manifest=packages/crds/crds.yaml
