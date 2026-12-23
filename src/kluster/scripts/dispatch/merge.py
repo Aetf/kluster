@@ -14,26 +14,30 @@ compared before anything rewrites the branch.
 `merge` then lands it as §2 rule 4 and github.md §3 have it, at most
 `ATTEMPTS` times while `main` moves under it: fetch, compare again, rebase
 onto the forge's `main`, push, wait for the required checks and then for the
-stack previews at the pushed head, merge with the pushed head as the one the
-forge must still hold. `jj git push` refuses a branch the forge moved since
-the fetch, so the push replaces only the head the comparison read. A
-conflict, a red required check, a merge state other than `main` moving, or a
-wait that runs out stops it with nothing merged, and so does a stack preview
-that failed or was cancelled, unless the operator's word names it (`Word`),
-which the `end` record then quotes beside each preview it went past. A stop after
-the push leaves the forge's head as the dispatcher's own rebase, which a
-second run takes up. Once merged it reads the records again, since a dispatch
-may be claimed while it waits, and ends the pull request's dispatches, which are
-every dispatch on its branch and each on its issue whose `pr` it is, and nothing else on
-the issue: each issue the merge closes and left open closed, unless a
-live dispatch the merge does not end stands on it or its records do not
-read, or, where the record leaves its issue open, a comment saying what
-remains; an `end` record naming those dispatches; the claim label off once
-the records, read again right before, leave no dispatch on the issue live; and each workspace those dispatches name,
+stack previews at the pushed head, read again what is live on the issues the
+merge closes, merge with the pushed head as the one the forge must still
+hold. `jj git push` refuses a branch the forge moved since the fetch, so the
+push replaces only the head the comparison read. A conflict, a red required
+check, a merge state other than `main` moving, or a wait that runs out stops
+it with nothing merged, and so does a stack preview that failed or was
+cancelled, unless the operator's word names it (`Word`), which the `end`
+record then quotes beside each preview it went past, and a dispatch claimed
+while it waited that the merge would close an issue under. A stop after the
+push leaves the forge's head as the dispatcher's own rebase, which a second
+run takes up. Once merged it reads the records again, since a dispatch may be
+claimed as it merges, and ends the pull request's dispatches, which are every
+dispatch on its branch and each on its issue whose `pr` it is, and nothing
+else on the issue: each issue the merge closes and left open closed, unless a
+live dispatch the merge does not end stands on it or its records do not read,
+or, where the record leaves its issue open, a comment saying what remains; an
+`end` record naming those dispatches; the claim label off once the records,
+read again right before, leave no dispatch on the issue live, and, on that
+reading, each closed issue such a dispatch or such records stand on reopened;
+and each workspace those dispatches name,
 and no live one does, forgotten and removed, and the directory each keeps off
-its checkout (`products`), the workspace gone already or not. Each of those steps is skipped
-where it is done already, so a close-out that stopped part way is finished by
-running `merge` again.
+its checkout (`products`), the workspace gone already or not. Each of those
+steps is skipped where it is done already, so a close-out that stopped part
+way is finished by running `merge` again.
 
 The waits are bounded (`Wait`), and a wait that runs out is a stop-loss,
 never a verdict on the checks.
@@ -550,19 +554,45 @@ def _merge_state(forge: MergeForge, number: int, wait: Wait) -> str:
     return state[0]
 
 
-def _merges(forge: MergeForge, number: int, head: str, wait: Wait, word: Word | None) -> tuple[str, ...] | None:
+def _refuse_claimed_since(forge: MergeForge, pull: PullRequest, front: FrontMatter) -> None:
+    """Read the issues the merge closes again, and raise `Stopped` on what `check` would now refuse the merge for.
+
+    That is a live dispatch the merge does not end, or records that do not
+    read, on an issue it closes (`_standing`), and the pull request's own
+    dispatch ended since, by `dispatch abandon`. `front` is the front matter
+    the merge was checked under, and the pull request's own issue and those
+    it closes are all that is read, so that little can land after it.
+    """
+    log.info('reading again what is live on the issues #%d closes (usually a few seconds)', pull.number)
+    try:
+        dispatch = replace(dispatched(forge, pull, on=front.issue), front=front)
+    except PullUnreadable as exc:
+        raise Stopped(f'{exc}. Nothing was merged') from exc
+    standing = _standing(forge, pull, dispatch)
+    if standing:
+        refusals = '; '.join(str(_refusal(pull, dispatch, s)) for s in standing)
+        raise Stopped(f'since #{pull.number} was checked, {refusals}. Nothing was merged')
+
+
+def _merges(
+    forge: MergeForge, pull: PullRequest, front: FrontMatter, head: str, wait: Wait, word: Word | None
+) -> tuple[str, ...] | None:
     """Merge at `head` once the checks pass; None where `main` moved under it.
 
     Where it merged, it returns the stack previews at `head` it went past on
     the operator's `word`, each named. A stack preview that failed or was
     cancelled and that `word` does not name stops it, naming each such
-    preview and its run.
+    preview and its run. So does a dispatch claimed during the wait that the
+    merge would close an issue under, read each time right before the merge
+    is asked for (`_refuse_claimed_since`), `front` being the front matter the
+    merge was checked under.
     A merge the forge refuses is read by its merge state. `BEHIND` is `main`
     moving, which goes round again. `BLOCKED` while a required context is
     still unreported waits, within the same bound, until every required
     context is reported, and only then waits on the checks and asks for the
     merge again. Anything else stops, naming the state.
     """
+    number = pull.number
     deadline = wait.clock() + wait.checks
     while True:
         reported = _checks(forge, number, head, wait, deadline)
@@ -575,6 +605,7 @@ def _merges(forge: MergeForge, number: int, head: str, wait: Wait, word: Word | 
         named = tuple(_named(c, head) for c in licensed)
         for passing in named:
             log.warning("past on the operator's word: %s", passing)
+        _refuse_claimed_since(forge, pull, front)
         log.info('merging #%d at %s', number, head[:12])
         try:
             forge.merge(number, head)
@@ -608,6 +639,7 @@ def _land(
     forge: MergeForge,
     repository: Repository,
     pull: PullRequest,
+    front: FrontMatter,
     head: str,
     reported: str,
     wait: Wait,
@@ -615,9 +647,10 @@ def _land(
 ) -> tuple[str, ...]:
     """Bring the branch up to date, push it, and merge it once its checks pass; `Stopped` where it cannot.
 
-    `head` is what the forge holds: the reported head, or the dispatcher's
-    rebase of it. It returns the stack previews at the merged head it went
-    past on the operator's `word`, each named.
+    `front` is the front matter the merge was checked under, and `head` what
+    the forge holds: the reported head, or the dispatcher's rebase of it. It
+    returns the stack previews at the merged head it went past on the
+    operator's `word`, each named.
     """
     expected = head
     #: Whether this run has pushed, after which nothing it hits is a refusal.
@@ -663,7 +696,7 @@ def _land(
                 _reports(forge, pull.number, pushed),
             )
             expected = pushed
-            passed = _merges(forge, pull.number, pushed, wait, word)
+            passed = _merges(forge, pull, front, pushed, wait, word)
             if passed is not None:
                 return passed
         except ForgeError as exc:
@@ -686,6 +719,13 @@ def _ending(dispatch: Dispatched) -> tuple[record.Name, ...]:
     return tuple(d.name for d in dispatch.ending if d.name in live)
 
 
+def _why(standing: Standing) -> str:
+    """Why the merge leaves `standing`'s issue open."""
+    if standing.unreadable is not None:
+        return f'its records do not read: {standing.unreadable}'
+    return '; '.join(f'{d.name} is live on it' for d in standing.live)
+
+
 def close_out(
     forge: MergeForge,
     repository: Repository,
@@ -702,26 +742,27 @@ def close_out(
     `front` is the front matter the merge was checked under, which says
     whether the merge closes the issue. The dispatches are read here, and once
     more right before the claim label comes off, so one claimed since the
-    check that the merge does not end keeps the label on and its workspace
-    standing, and the close-out does not close its issue. Raises `PullUnreadable` or
-    `RecordUnreadable` where a record posted since does not read, with the
-    label left on.
+    check that the merge does not end keeps the label on, its workspace
+    standing and its issue open, whichever of the two readings finds it.
+    Raises `PullUnreadable` where a record posted since does not read, with
+    the label left on.
 
     The steps: each issue the merge closes (`_closing`) closed where the
-    merge left it open, unless a live dispatch the merge does not end stands
-    on it or its records do not read (`_standing`); or the comment on what remains; the
-    `end` record naming the dispatches it ends, and quoting `waiver`; the claim label, once no
-    dispatch on the issue is live; the directory under `built`'s root of each
+    merge left it open, except one a live dispatch the merge does not end
+    stands on or whose records do not read (`_standing`); or the comment on
+    what remains; the `end` record naming the dispatches it ends, and quoting
+    `waiver`; the claim label, once no dispatch on the issue is live; each
+    issue excepted above, as the second reading finds them, reopened where the
+    description's keyword or this close-out closed it; the directory under `built`'s root of each
     dispatch it ends that no live dispatch names, and its workspace, where the
     workspace is gone already as where it stands. A directory that cannot be
     removed is left with a warning, and the steps after it go on.
     """
-    dispatch = replace(dispatched(forge, pull, ended=True), front=front)
+    dispatch = replace(dispatched(forge, pull, ended=True, on=front.issue), front=front)
     number = dispatch.issue.number
     closing = _closing(pull, dispatch)
     for standing in _standing(forge, pull, dispatch):
-        why = '; '.join(f'{d.name} is live on it' for d in standing.live)
-        log.warning('not closing #%d: %s', standing.issue, why or f'its records do not read: {standing.unreadable}')
+        log.warning('not closing #%d: %s', standing.issue, _why(standing))
         closing.discard(standing.issue)
     for issue in sorted(closing):
         if forge.issue(issue).open:
@@ -736,12 +777,16 @@ def close_out(
     if ending:
         log.info('posting the end record on #%d for %s', number, '; '.join(map(str, ending)))
         forge.comment(number, Record(event=Event.END, session=session, waiver=waiver, ends=ending).render())
-    claimed = ledger.claimed(forge.issue(number))
-    live = record.dispatches(number, forge.comments(number)) if claimed else ()
+    last = replace(dispatched(forge, pull, ended=True, on=number), front=front)
+    live = last.live
     if live:
         log.info('leaving `%s` on #%d, where %d dispatches stay live', ledger.CLAIMED, number, len(live))
-    elif claimed:
+    elif ledger.claimed(last.issue):
         forge.relabel(number, remove=[ledger.CLAIMED])
+    for left in _standing(forge, pull, last):
+        if not forge.issue(left.issue).open:
+            log.warning('reopening #%d, which is closed: %s', left.issue, _why(left))
+            forge.reopen(left.issue, f'Reopened at the merge of {pull.url}: {_why(left)}.')
     standing = repository.workspaces()
     kept = {d.name.workspace for d in live}
     names = dict.fromkeys(
@@ -806,7 +851,8 @@ def merge(
     head = checked.pull.head
     passed: tuple[str, ...] = ()
     if checked.pull.state != MERGED:
-        passed = _land(forge, repository, checked.pull, checked.head, reported, wait or Wait(), word)
+        front = checked.dispatch.front
+        passed = _land(forge, repository, checked.pull, front, checked.head, reported, wait or Wait(), word)
         log.info('#%d is merged', number)
     elif _ending(checked.dispatch):
         log.info('#%d is merged already; reading the stack previews at its head %s', number, head[:12])
@@ -822,7 +868,7 @@ def merge(
     waiver = Waiver(quote=word.quote, passed=passed) if word is not None and passed else None
     try:
         close_out(forge, repository, checked.pull, checked.dispatch.front, session, remains, waiver, built=built)
-    except (ForgeError, OSError, PullUnreadable, RecordUnreadable) as exc:
+    except (ForgeError, OSError, PullUnreadable) as exc:
         again = f'dispatch merge {number} {reported}' + (f' {word.flags()}' if waiver is not None and word else '')
         raise Stopped(f'#{number} is merged, and its close-out stopped: {exc}. `{again}` finishes it') from exc
     return forge.pull_request(number)

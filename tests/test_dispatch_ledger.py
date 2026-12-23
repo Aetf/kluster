@@ -151,6 +151,17 @@ def test_the_audit_lists_a_claim_with_no_record(forge: MemoryForge) -> None:
     assert (audit.Anomaly.CLAIM_WITHOUT_RECORD, '#1') in _found(forge)
 
 
+def test_the_audit_lists_the_closed_issues_that_carry_the_claim_label(forge: MemoryForge) -> None:
+    """Closed by hand, or by a merge made outside `dispatch merge`, under a live dispatch or none."""
+    for number in (1, 2, 3):
+        forge.add(number, PARALLEL, *LABELS)
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py'), 1, serialized.read())
+    forge.relabel(2, add=[ledger.CLAIMED])
+    for number in (1, 2, 3):
+        forge.issues_[number].open = False
+    assert _found(forge) == {(audit.Anomaly.CLOSED_CLAIM, '#1, #2')}
+
+
 def test_the_audit_passes_an_alert_with_no_kind_label(forge: MemoryForge) -> None:
     forge.add(1, None, ledger.ALERT)
     assert not {about for _, about in _found(forge)} & {'#1'}

@@ -5,13 +5,13 @@ from it, so what `dispatch merge` pushes is what the forge then reports. The
 forge merges as `main`'s protection does (github.md §3): only the head it was
 told to expect, only a branch already up to date with `main`, and only once
 every required context has reported a pass; otherwise it refuses, and reports
-the merge state GitHub does (`BEHIND`, `BLOCKED`). Like the real one here, it
-leaves the ledger issues open, which is the merge whose closing keywords
-Aetf/kluster#934's comma list did not fire. Every wait runs on a clock of the
-case's own, which only a pause advances. The records are written by
-`dispatch claim` into `memory_forge`'s forge. The pair from the gates design
-(Aetf/kluster-ops#917, D§5) is here: a head someone else moved, and one no
-review names, against a reviewed, reported, unmoved head.
+the merge state GitHub does (`BEHIND`, `BLOCKED`). It leaves the ledger issues
+open, which is the merge whose closing keywords Aetf/kluster#934's comma list
+did not fire, except where a case has its keywords close them. Every wait runs
+on a clock of the case's own, which only a pause advances. The records are
+written by `dispatch claim` into `memory_forge`'s forge. The pair from the
+gates design (Aetf/kluster-ops#917, D§5) is here: a head someone else moved,
+and one no review names, against a reviewed, reported, unmoved head.
 """
 
 from __future__ import annotations
@@ -131,7 +131,11 @@ class Forge(MemoryForge):
     reported_head: str = ''
     fail: set[str] = field(default_factory=set[str])
     blocked: bool = False
-    #: Called once, as the first merge is asked for: another merge landing on `main` first.
+    #: Whether the merge closes each issue the description closes, as GitHub does by the description's keywords.
+    keywords: bool = False
+    #: Called once, as the required checks are first read: a claim landing in the wait.
+    in_wait: Callable[[], object] | None = None
+    #: Called once, as the first merge is asked for: another merge landing on `main` first, or a claim landing then.
     before_merge: Callable[[], object] | None = None
     #: Called once, as an `end` record has been posted: another claim landing while the merge closes out.
     after_end: Callable[[], object] | None = None
@@ -162,6 +166,9 @@ class Forge(MemoryForge):
 
     def required_checks(self, number: int) -> list[Check]:
         self._failing('checks-read')
+        if self.in_wait is not None:
+            landing, self.in_wait = self.in_wait, None
+            landing()
         self.reported = self.reports.pop(0) if len(self.reports) > 1 else self.reports[0]
         return list(self.reported)
 
@@ -189,6 +196,9 @@ class Forge(MemoryForge):
             raise ForgeError(f'the pull request is not mergeable: {pull.merge_state}')
         _ = _run(self.remote.bare, 'git', 'update-ref', 'refs/heads/main', head)
         self.requests[number] = replace(self.requests[number], state='MERGED')
+        if self.keywords:
+            for issue in ledger.CLOSES.findall(pull.body):
+                self.issues_[int(issue)].open = False
 
     def comment(self, number: int, body: str) -> None:
         ends = body.startswith(record.HEADING) and '"event": "end"' in body
@@ -674,7 +684,58 @@ def test_a_merge_leaves_a_workspace_a_live_dispatch_still_names(
     assert built.is_dir()
 
 
-@pytest.mark.parametrize('late', [False, True], ids=['in-the-wait-on-ci', 'after-the-end-record'])
+def _unreadable_record(world: World) -> None:
+    world.forge.comment(ISSUE, f'{record.HEADING}\n\nA record with no block.')
+
+
+@pytest.mark.parametrize(
+    'lands',
+    [World.sibling, _claim_other, _unreadable_record],
+    ids=['a-dispatch-on-its-issue', 'a-dispatch-on-another-issue-it-closes', 'a-record-that-does-not-read'],
+)
+def test_what_lands_in_the_wait_on_an_issue_the_merge_closes_stops_it_with_nothing_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lands: Callable[[World], object]
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.forge.keywords = True
+    world.review(world.reported)
+    world.forge.in_wait = lambda: lands(world)
+
+    with pytest.raises(Stopped):
+        _ = world.merge()
+
+    assert world.forge.merges == 0
+    assert world.forge.requests[PULL].state == 'OPEN'
+    assert world.forge.issue(ISSUE).open and world.forge.issue(OTHER).open
+
+
+def test_a_dispatch_claimed_as_main_moves_under_the_merge_stops_the_next_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first merge request finds `main` moved, and the next round waits on CI again."""
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+
+    def moves_and_claims() -> None:
+        _ = world.remote.commit('main', 'shared.txt', 'another merge\n')
+        _ = world.sibling()
+
+    world.forge.before_merge = moves_and_claims
+
+    with pytest.raises(Stopped):
+        _ = world.merge()
+
+    assert world.forge.merges == 1
+    world.unmerged()
+
+
+def _claim_past_its_check(world: World, late: brief.Brief) -> None:
+    """The record of a claim whose check passed before the pull request merged."""
+    raced = record.Record(record.Event.CLAIM, SESSION, front=late.front, brief=late.sha256)
+    world.forge.comment(ISSUE, raced.render())
+
+
+@pytest.mark.parametrize('late', [False, True], ids=['as-it-merges', 'after-the-end-record'])
 def test_a_dispatch_claimed_while_the_merge_runs_keeps_the_label_and_its_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
 ) -> None:
@@ -688,8 +749,7 @@ def test_a_dispatch_claimed_while_the_merge_runs_keeps_the_label_and_its_workspa
     world.review(world.reported)
     if late:
         beside = _beside(world, WORKSPACE, 'b-917-other', closes=False)
-        raced = record.Record(record.Event.CLAIM, SESSION, front=beside.front, brief=beside.sha256)
-        world.forge.after_end = lambda: world.forge.comment(ISSUE, raced.render())
+        world.forge.after_end = lambda: _claim_past_its_check(world, beside)
     else:
         world.forge.before_merge = lambda: _claim_beside(world, WORKSPACE, 'b-917-other', closes=False)
 
@@ -705,12 +765,24 @@ def test_a_dispatch_claimed_while_the_merge_runs_keeps_the_label_and_its_workspa
     assert [d.name.branch for d in world.dispatches()] == ['b-917-other', SIBLING_BRANCH]
 
 
-def test_the_close_out_closes_no_issue_under_a_dispatch_claimed_in_the_wait(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize('late', [False, True], ids=['as-it-merges', 'after-the-end-record'])
+@pytest.mark.parametrize('keywords', [False, True], ids=['left-open', 'closed-by-the-keyword'])
+def test_an_issue_ends_open_under_a_dispatch_claimed_as_the_pull_request_merges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keywords: bool, late: bool
 ) -> None:
+    """The claim lands once nothing is left to read before the merge.
+
+    Where it lands after the `end` record, the issue is closed by then,
+    by the keyword or by the close-out itself.
+    """
     world = _world(tmp_path, monkeypatch)
+    world.forge.keywords = keywords
     world.review(world.reported)
-    world.forge.before_merge = world.sibling
+    if late:
+        beside = _beside(world, SIBLING, SIBLING_BRANCH, closes=False)
+        world.forge.after_end = lambda: _claim_past_its_check(world, beside)
+    else:
+        world.forge.before_merge = world.sibling
 
     _ = world.merge()
 
@@ -719,14 +791,32 @@ def test_the_close_out_closes_no_issue_under_a_dispatch_claimed_in_the_wait(
     assert [d.name.workspace for d in world.dispatches()] == [SIBLING]
 
 
-def test_a_review_of_the_pull_request_claimed_in_the_wait_ends_with_it(
+def _second_angle(world: World) -> brief.Brief:
+    """The brief of another review of the pull request, not claimed yet."""
+    front = f'issue: {ISSUE}\nrole: review\ndone: A second angle is read.\nowned: []\npr: {PULL}\n'
+    return _brief(world.checkout.parent, f'---\n{front}workspace: r-917-style\n---\n')
+
+
+def test_a_review_of_the_pull_request_claimed_after_its_end_record_does_not_reopen_the_issue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = _world(tmp_path, monkeypatch)
     world.review(world.reported)
-    front = f'issue: {ISSUE}\nrole: review\ndone: A second angle is read.\nowned: []\npr: {PULL}\n'
-    angle = _brief(tmp_path, f'---\n{front}workspace: r-917-style\n---\n')
-    world.forge.before_merge = lambda: claim.claim(
+    angle = _second_angle(world)
+    world.forge.after_end = lambda: _claim_past_its_check(world, angle)
+
+    _ = world.merge()
+
+    assert not world.forge.issue(ISSUE).open
+
+
+def test_a_review_of_the_pull_request_claimed_while_the_merge_runs_ends_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    angle = _second_angle(world)
+    world.forge.in_wait = lambda: claim.claim(
         world.forge, claim.Dispatch(angle, SESSION), ISSUE, frozenset({'AGENTS.md'})
     )
 
@@ -735,7 +825,7 @@ def test_a_review_of_the_pull_request_claimed_in_the_wait_ends_with_it(
     world.landed()
 
 
-@pytest.mark.parametrize('late', [False, True], ids=['in-the-wait-on-ci', 'after-the-end-record'])
+@pytest.mark.parametrize('late', [False, True], ids=['as-it-merges', 'after-the-end-record'])
 def test_a_record_posted_while_the_merge_runs_that_does_not_read_stops_the_close_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late: bool
 ) -> None:
@@ -743,13 +833,10 @@ def test_a_record_posted_while_the_merge_runs_that_does_not_read_stops_the_close
     world = _world(tmp_path, monkeypatch)
     world.review(world.reported)
 
-    def posts() -> None:
-        world.forge.comment(ISSUE, f'{record.HEADING}\n\nA record with no block.')
-
     if late:
-        world.forge.after_end = posts
+        world.forge.after_end = lambda: _unreadable_record(world)
     else:
-        world.forge.before_merge = posts
+        world.forge.before_merge = lambda: _unreadable_record(world)
 
     with pytest.raises(Stopped, match='close-out stopped'):
         _ = world.merge()

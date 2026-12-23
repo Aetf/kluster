@@ -32,7 +32,16 @@ with no claim label is never read, so a step that fails between the two
 leaves nothing a retry trips on: the retry finds no claim label and starts a
 new run. An issue's claim is its label, and the dispatches its records hold
 live under it (`record`) are each read on their own: every one of them is
-the session's that holds the issue.
+the session's that holds the issue. The label goes on after every record but
+a review's, whether or not `check` found it, since a merge or an abandonment
+may have taken it off between the check and the record, which would then sit
+under none. The issue is then read once more (`_settle`), since one may land
+between the record and the label too: a label gone goes on again, and an issue
+closed is reopened. It is reopened rather than the claim refused, because the
+record and the label stand by then, and a refusal would leave the dispatch
+they make live on a closed issue, which the readers of claimed issues do not
+list. A review's claim leaves the issue as it finds it: where the label came
+off, what it was to review has ended.
 """
 
 from __future__ import annotations
@@ -433,6 +442,17 @@ def _ask(dispatch: Dispatch, verdict: Verdict, asking: Asking | None) -> Verdict
     return replace(verdict, brief_evidence=evidence)
 
 
+def _settle(forge: Forge, number: int, name: record.Name) -> None:
+    """Read issue `number` once more, and leave the dispatch `name`, claimed just now, live on an open issue."""
+    issue = forge.issue(number)
+    if not ledger.claimed(issue):
+        log.warning('`%s` came off #%d as it was claimed; labeling it again', ledger.CLAIMED, number)
+        forge.relabel(number, add=[ledger.CLAIMED])
+    if not issue.open:
+        log.warning('#%d closed since it was checked; reopening it, where %s is live', number, name)
+        forge.reopen(number, f'Reopened by the claim of {name}, which is live on it.')
+
+
 def claim(
     forge: Forge,
     dispatch: Dispatch,
@@ -446,7 +466,8 @@ def claim(
     Once every precondition passes, this checkout's release age is written at
     the root of `built`, where it is given, and the brief is asked about by
     the gates of `asking`, this checkout's where none is given
-    (`ask_about_brief`).
+    (`ask_about_brief`). Where the issue closed since the check, it is
+    reopened (`_settle`). A review's claim posts the record alone.
     """
     verdict = check(forge, dispatch, number, serialized)
     if verdict.refusals:
@@ -456,10 +477,10 @@ def claim(
     verdict = _ask(dispatch, verdict, asking)
     log.info('posting the dispatch record on #%d', number)
     forge.comment(number, _record(dispatch, Event.CLAIM, verdict))
-    labels = verdict.issue.labels
-    if dispatch.brief.front.role is not Role.REVIEW and ledger.CLAIMED not in labels:
+    if dispatch.brief.front.role is not Role.REVIEW:
         log.info('labeling #%d `%s`', number, ledger.CLAIMED)
         forge.relabel(number, add=[ledger.CLAIMED])
+        _settle(forge, number, record.Name.of(dispatch.brief.front))
     return verdict
 
 

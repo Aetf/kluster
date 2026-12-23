@@ -109,17 +109,21 @@ def _ending(
     return (builder, *of_pull.values())
 
 
-def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False) -> Dispatched:
+def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False, on: int | None = None) -> Dispatched:
     """The live dispatch of `pull`; with `ended`, one an `end` ended where none is live. Raises `PullUnreadable`.
 
     The issues read are every open one carrying the claim label and every one
     the description names, which finds a claimed issue its own pull
     request's keyword has already closed, and one whose labels a close-out
-    already took off. Each dispatch on an issue is read on its own, so one
-    that ended leaves the issue's others live.
+    already took off. With `on`, the issue an earlier reading found the
+    dispatch on, that issue alone is read. Each dispatch on an issue is read
+    on its own, so one that ended leaves the issue's others live.
     """
     log.info("reading the ledger for the dispatch of #%d's branch %s", pull.number, pull.branch)
-    numbers = sorted({issue.number for issue in forge.issues(label=ledger.CLAIMED)} | ledger.references(pull.body))
+    if on is not None:
+        numbers = [on]
+    else:
+        numbers = sorted({issue.number for issue in forge.issues(label=ledger.CLAIMED)} | ledger.references(pull.body))
     live: list[Dispatched] = []
     over: list[Dispatched] = []
     unread: list[str] = []
