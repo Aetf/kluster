@@ -626,12 +626,14 @@ preview with `denydefaultprovider not registered`.
     After the merge and the fetch that follows it, `jj rebase -b @ -d
     main` carries it back. The run's files go under `.claude/renumber`,
     and the device's database is read as its `postgres` user, with the
-    query on standard input. `before.json` is the whole state and the
+    query on standard input, in a session that cannot write and that
+    exits other than 0 on a query the server refuses, so an empty answer
+    is never a failed one. `before.json` is the whole state and the
     rollback until the merge; once the merge's apply has run it is
     neither, and the directory goes.
 
         R=.claude/renumber && mkdir -p "$R"
-        gwsql() { ssh gw 'su postgres -s /bin/sh -c "psql -p 5434 -d unifi-network -At"'; }
+        gwsql() { ssh gw 'runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qXAt "port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on"'; }
 
     The census read under "The proof" below is taken here, ahead of step
     2.
