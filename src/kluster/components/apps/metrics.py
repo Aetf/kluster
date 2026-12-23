@@ -34,8 +34,8 @@ the component deletes all three:
     (`conventions.SCRAPER`) to the port over TCP, and nothing else. The
     namespace's default-deny admits only its own pods and the `ingress`
     entity (`kluster.lib.k8s.application_namespace`), so vmagent is refused
-    until this exists. The peer is matched on its label and on its namespace, the
-    label Cilium gives every endpoint for it
+    until this exists. The policy peer is matched on its label and on its
+    namespace, the label Cilium gives every endpoint for it
     ([`kubernetes.rst` L81-85](https://github.com/cilium/cilium/blob/v1.20.1/Documentation/security/policy/kubernetes.rst#L81-L85)),
     so a pod of another namespace carrying the same label gains nothing.
 -   **A `VMRule`, named after the job**: one group, the alerts and then
@@ -177,9 +177,7 @@ def scraped(
             ingress=[
                 crds.cilium.v2.CiliumNetworkPolicySpecIngressArgs(
                     from_endpoints=[
-                        crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(
-                            match_labels={**scraper.labels, 'k8s:io.kubernetes.pod.namespace': scraper.namespace}
-                        )
+                        crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=scraper.selector)
                     ],
                     to_ports=[
                         crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsArgs(

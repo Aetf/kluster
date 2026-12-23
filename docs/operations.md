@@ -393,19 +393,39 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     ([syncthing#8445](https://github.com/syncthing/syncthing/issues/8445)).
     No offline test reads what syncthing announces, and both sides log
     an announcement at `DEBUG` alone, so after the bump's `apps` apply
-    a lookup of the instance at the discovery server is the reading,
-    taken once the instance has announced again. When that is depends
-    on the pin:
+    a lookup of the instance at the discovery server is the reading.
+    When it is taken depends on the pin:
 
     -   **syncthing's bump** replaces the instance's pod, which
-        announces as it starts.
+        announces within seconds of its start. The server adds what a
+        device announces to what it holds, and keeps an address for two
+        hours after the last announcement that named it
+        (`addressExpiryTime`, `cmd/stdiscosrv/main.go`), so until then the
+        names in the answer can be the replaced pod's, and the reading is
+        taken two hours after the bump.
     -   **The discovery server's bump** replaces the server's pod, whose
-        database is an `emptyDir` and starts empty. The instance's last
-        announcement succeeded, so it announces again only when the
-        `Reannounce-After` the old server gave it runs out, 55 to 60
-        minutes at v2.1.2, and nothing brings that forward. Until then
-        a lookup answers `404`, which is no reading. Either wait out the
-        hour or restart the instance, which announces as it starts:
+        database is an `emptyDir` and starts empty, as it does whenever
+        that pod is replaced, a renewal of its certificate included.
+        Each device whose last announcement succeeded, the instance
+        among them, announces again when the `Reannounce-After` it was
+        answered with runs out, 55 to 60 minutes after that announcement
+        at v2.1.2 (`cmd/stdiscosrv/main.go`), so the database fills over
+        the hour. A device announces sooner when it starts, when its own
+        addresses change, or five minutes after an announcement that
+        reached no server (`lib/discover/global.go`); one the server
+        refused is made again after 25 to 30 minutes, as its
+        `Retry-After` says. Nothing at the server brings an announcement
+        forward. The reading is taken once the instance has announced.
+
+        Until a device has announced, a lookup of it answers `404`, which
+        is no reading. A client that looks it up in that time keeps the
+        `404` for as long as its `Retry-After` says, around half an hour
+        from a server just started, so it can go on not finding the
+        device for that long after the device has announced. A connection
+        that stands is not affected, and neither is a device whose
+        address the client holds as a static one; any other shows as
+        disconnected until one side finds the other. To have the instance
+        announce at once, restart it:
 
             mise x -- kubectl -n syncthing rollout restart deploy/syncthing
 

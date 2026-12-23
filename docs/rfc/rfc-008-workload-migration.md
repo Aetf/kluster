@@ -562,6 +562,11 @@
     repository each time it is made. So `claim` takes `storage_class`
     and the arguments of a move or a seed beside `off` alone
     ([cluster/storage.md](../cluster/storage.md) §3.1).
+*   **Updated:** 2026-12-23. The devices' announcements rebuild the
+    discovery server's empty database within the hour, not within
+    minutes, as §4.2 and §5.3 had it: a device whose announcement
+    succeeded makes the next one 55 to 60 minutes later
+    ([operations.md](../operations.md) §2.6).
 *   **Updated:** 2026-12-23. One function gives the path of every backup
     family, `conventions.repo_path`, and one the scope of its key,
     `family_scope`, where each family had one of each. §4.2, §4.3, §4.6
@@ -2117,7 +2122,7 @@ today:
 | matrix | 18 MB, on a 20 GiB claim | `claim`, `PRECIOUS` |
 | the WebDAV server | 1.1 GiB of its own files, on JuiceFS | `claim`, `STANDARD`, for them, which are in no syncthing folder, and `nas_claim('Sync/Stuff')` for the folder it serves |
 | syncthing | 115 GiB on the NAS; 145 MB index and device key | `nas_claim('Sync')`; `claim`, `STANDARD`, for what holds the device key |
-| stdiscosrv | 2 MB | an `emptyDir`: it rebuilds in minutes |
+| stdiscosrv | 2 MB | an `emptyDir`: it rebuilds within the hour |
 | immich | 1.5 GiB database; library, thumbnails and encoded video together on the NAS; 11 GiB model cache; 27 MB queue | the database (§4.3); `nas_claim('Immich')` whole; `claim`, `off`, for the models; a Redis with no claim, since a lost queue re-runs |
 | jellyfin | 21 GiB of configuration: 11 GiB its own backups, 7.9 GiB scrub previews, 2.6 GiB metadata; a 512 GiB claim holding 116 MB | `claim`, `STANDARD`, for the database and settings; `nas_claim` for scrub previews and metadata; its backups not copied; a volume of `local` made with its pod, for transcodes |
 | shoko | 3.3 GiB of configuration | `claim`, `STANDARD`; `nas_claim('Media', read_only)` |
@@ -2644,7 +2649,8 @@ branch.
     reason with the replica gone: it is how a device learns the
     balancer's address, and how two devices at home on different VLANs
     find each other, and retiring it would be a change on every device. **Data**: none; its
-    announcements are rebuilt within minutes. **Verified** by a client's
+    announcements are rebuilt within the hour, each device's as it next
+    announces. **Verified** by a client's
     announcement and lookup on 8443, at the balancer and at the LAN VIP,
     and on 443 through the redirect. After the cut, a device still on
     `https://syncapi…` with no port shows global discovery OK, and the

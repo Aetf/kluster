@@ -50,7 +50,9 @@ announced address with no host, so an announcing pod's lookup carries the
 pod's address beside its names.
 
 **It keeps nothing worth keeping**: its database is an `emptyDir`, which the
-devices' announcements rebuild within minutes (rfc-008 §4.2).
+devices' announcements rebuild within the hour, each device's as it next
+announces. When that is, and what a client sees until then, is operations.md
+§2.6.
 
 The image is `syncthing/discosrv`, pinned as `versions:image-stdiscosrv`. Its
 image config names no user, and its entrypoint drops to `PUID` only when it
@@ -61,7 +63,6 @@ starts as root, so the pod states that user's number, as the namespace's
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import NamedTuple
 
 import pulumi
 import pulumi_crds as crds
@@ -87,7 +88,7 @@ from kluster.lib.k8s import (
 from kluster.lib.versions import ImagePin
 from putils import Component
 
-__all__ = ('DATABASE', 'LABELS', 'NAME', 'TLS_MOUNT', 'TLS_SECRET', 'USER', 'Announcers', 'Stdiscosrv')
+__all__ = ('DATABASE', 'LABELS', 'NAME', 'TLS_MOUNT', 'TLS_SECRET', 'USER', 'Stdiscosrv')
 
 #: The application's name: its namespace, its Deployment and its certificate.
 NAME = 'stdiscosrv'
@@ -105,13 +106,6 @@ TLS_MOUNT = '/tls'
 #: The server's database directory, the image's working directory, where an
 #: `emptyDir` is mounted: the root filesystem is read-only.
 DATABASE = '/var/stdiscosrv'
-
-
-class Announcers(NamedTuple):
-    """The pods of the cluster that announce to the server, as a policy names a peer: their namespace and labels."""
-
-    namespace: str
-    labels: Mapping[str, str]
 
 
 def _discovery(exposure: Exposure) -> Port:
@@ -139,7 +133,7 @@ def _discovery(exposure: Exposure) -> Port:
 def _announcers_allow(
     resource_name: str,
     row: Port,
-    announcers: Announcers,
+    announcers: conventions.PolicyPeer,
     *,
     namespace: pulumi.Input[str],
     opts: pulumi.ResourceOptions,
@@ -158,9 +152,7 @@ def _announcers_allow(
             ingress=[
                 c.CiliumNetworkPolicySpecIngressArgs(
                     from_endpoints=[
-                        c.CiliumNetworkPolicySpecIngressFromEndpointsArgs(
-                            match_labels={**announcers.labels, 'k8s:io.kubernetes.pod.namespace': announcers.namespace}
-                        )
+                        c.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=announcers.selector)
                     ],
                     to_ports=[
                         c.CiliumNetworkPolicySpecIngressToPortsArgs(
@@ -253,7 +245,7 @@ class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
         name: str,
         *,
         exposure: Exposure,
-        announcers: Announcers,
+        announcers: conventions.PolicyPeer,
         image: ImagePin,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,

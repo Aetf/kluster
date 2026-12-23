@@ -192,11 +192,7 @@ def policy_spec() -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
         endpoint_selector=c.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels=dict(LABELS)),
         ingress=[
             c.CiliumNetworkPolicySpecIngressArgs(
-                from_endpoints=[
-                    c.CiliumNetworkPolicySpecIngressFromEndpointsArgs(
-                        match_labels={**scraper.labels, 'k8s:io.kubernetes.pod.namespace': scraper.namespace}
-                    )
-                ],
+                from_endpoints=[c.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=scraper.selector)],
                 to_ports=[
                     c.CiliumNetworkPolicySpecIngressToPortsArgs(
                         ports=[c.CiliumNetworkPolicySpecIngressToPortsPortsArgs(port=str(PORT), protocol='TCP')]

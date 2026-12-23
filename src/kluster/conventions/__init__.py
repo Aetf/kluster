@@ -218,6 +218,10 @@ port redirect
     redirect of a bare name, which `lan-gw` answers with the full name
     (`routes.BARE`).
 
+policy peer
+    A set of pods as a network policy names it: the namespace they run in
+    and the labels each carries (`cluster.PolicyPeer`, `cluster.SCRAPER`).
+
 private space
     Every private-use IPv4 address (RFC 1918) and every unique-local IPv6
     address (`fc00::/7`), as the address plan of the internet sets them
@@ -367,6 +371,7 @@ from kluster.conventions.cluster import (
     BlockioClass,
     GatewayPorts,
     ManagementPorts,
+    PolicyPeer,
     Site,
     TalosGrant,
     Transports,
@@ -626,6 +631,7 @@ __all__ = (
     'ManagementPorts',
     'NodeVolumeEntry',
     'OciTenancy',
+    'PolicyPeer',
     'RetentionClass',
     'Site',
     'SiteHost',

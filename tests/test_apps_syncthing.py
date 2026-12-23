@@ -61,7 +61,7 @@ from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps import syncthing as syncthing_app
 from kluster.components.apps.exposure import PORTAL
-from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
+from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
@@ -343,7 +343,7 @@ async def with_the_discovery_server() -> Recorder:
         _ = Stdiscosrv(
             'stdiscosrv',
             exposure=discovery,
-            announcers=Announcers(namespace=syncthing_app.NAME, labels=syncthing_app.LABELS),
+            announcers=conventions.PolicyPeer(namespace=syncthing_app.NAME, labels=syncthing_app.LABELS),
             image=ImagePin('registry.example.invalid/discosrv', 'v9.9.9', f'sha256:{"3" * 64}'),
             fronts=FRONTS,
         )

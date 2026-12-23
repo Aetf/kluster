@@ -99,7 +99,7 @@ from kluster.components.apps.hath import Hath
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.spoolman import Spoolman
-from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
+from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.syncthing import Syncthing, webdav
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import internet_pool_members
@@ -279,7 +279,7 @@ async def main() -> None:
             STDISCOSRV,
             exposure=exposures[STDISCOSRV],
             # The NAS's instance announces to it from inside the cluster.
-            announcers=Announcers(namespace=syncthing.NAME, labels=syncthing.LABELS),
+            announcers=conventions.PolicyPeer(namespace=syncthing.NAME, labels=syncthing.LABELS),
             image=versions.image['stdiscosrv'],
             fronts=fronts,
             opts=opts,

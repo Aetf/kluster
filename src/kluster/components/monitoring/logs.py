@@ -416,12 +416,12 @@ def policy_spec() -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
 
     Another node is how an API server there arrives with a reader's request,
     and with it every process in that node's host network namespace (the
-    module's docstring says why nothing narrower exists). Each pod peer is matched on its label and on its namespace, the label
-    Cilium gives every endpoint for it, so a pod of another namespace
-    carrying the same label gains nothing. Default-deny on ingress is stated,
+    module's docstring says why nothing narrower exists). Each policy peer is matched
+    on its label and on its namespace, the label Cilium gives every endpoint
+    for it, so a pod of another namespace carrying the same label gains nothing. Default-deny on ingress is stated,
     since imposing it is what the policy is for; on egress it is left off.
     """
-    namespace = {'k8s:io.kubernetes.pod.namespace': conventions.MONITORING_NAMESPACE}
+    agents = conventions.PolicyPeer(conventions.MONITORING_NAMESPACE, AGENT_LABELS)
     port = [
         crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsArgs(
             ports=[crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsPortsArgs(port=str(PORT), protocol='TCP')]
@@ -434,12 +434,8 @@ def policy_spec() -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
         ingress=[
             crds.cilium.v2.CiliumNetworkPolicySpecIngressArgs(
                 from_endpoints=[
-                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(
-                        match_labels={**scraper.labels, 'k8s:io.kubernetes.pod.namespace': scraper.namespace}
-                    ),
-                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(
-                        match_labels={**AGENT_LABELS, **namespace}
-                    ),
+                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=scraper.selector),
+                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=agents.selector),
                 ],
                 to_ports=port,
             ),

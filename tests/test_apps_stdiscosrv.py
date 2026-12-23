@@ -200,7 +200,7 @@ def test_a_device_on_443_is_redirected_to_the_servers_port_at_each_gateway_the_r
 
 
 def test_the_database_is_written_to_an_empty_dir_beside_a_read_only_root(declared: Recorder) -> None:
-    """Its announcements are rebuilt within minutes, so nothing of them is kept across a restart."""
+    """Every device announces again within the hour, so nothing of the database is kept for the pod that replaces this one."""
     container = server(declared)
     database = flags(container)['db-dir']
 
