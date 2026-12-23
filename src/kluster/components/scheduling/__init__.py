@@ -1,21 +1,7 @@
-"""Scheduling: the `PriorityClass` a pod held by its constraints runs at (declarative/workloads.md §1).
+"""Scheduling: the `PriorityClass` a held pod runs at (declarative/cluster-infra.md §1, item 11).
 
-A pod is held by its constraints where a site, an architecture or a
-device leaves it only the nodes that match or offer it, or a volume bound
-on a node keeps it to that one (`kluster.lib.k8s.Constraints`). The scheduler
-fills a node by requests, so without a priority a free pod that reaches the
-node first can leave a held pod pending, since the held pod can run nowhere
-else. At this class the scheduler preempts the free pod instead, and the
-free pod starts again on a node it fits. The class is cluster-scoped, so
-`k8s-base` declares it (declarative/cluster-infra.md §1), under the name a
-held pod's constraints give it (`conventions.HELD_PRIORITY_CLASS`).
-
-Its value is above 0, the priority of every pod that names no class, since
-no class is the global default. The system's own classes, which start at two
-billion and which some charts' pods name (metrics-server's, the
-`local-path` helper's), are above it, so a held pod never preempts one of
-them. It preempts, the default policy, stated because preemption is what
-the class is for.
+What holds a pod is declarative/workloads.md §1's Placement, and a held pod's
+constraints name the class (`kluster.lib.k8s.Constraints`).
 """
 
 from __future__ import annotations
@@ -31,17 +17,16 @@ from putils import Component
 __all__ = ('HELD_PRIORITY', 'HeldPriority')
 
 #: The held class's value: above 0, a pod's priority when it names no class,
-#: and below every class the system reserves.
+#: and below every class the system reserves, which start at two billion.
 HELD_PRIORITY = 1000
 
 
 class HeldPriority(Component, pulumi_type='kluster:scheduling:HeldPriority'):
     """The held `PriorityClass`: a held pod preempts a free one to take a node it fits.
 
-    `after` is what the class is installed behind: Cilium, as every
-    component is. It is stated on the child rather than left to the
-    component's own `depends_on`, which Pulumi does not push down to a
-    component's children.
+    `after` is what the class is installed behind. It is stated on the child
+    rather than left to the component's own `depends_on`, which Pulumi does
+    not push down to a component's children.
     """
 
     def __init__(
@@ -58,6 +43,7 @@ class HeldPriority(Component, pulumi_type='kluster:scheduling:HeldPriority'):
             metadata=k8s.meta.v1.ObjectMetaArgs(name=conventions.HELD_PRIORITY_CLASS),
             value=HELD_PRIORITY,
             global_default=False,
+            # The default, stated because preemption is what the class is for.
             preemption_policy='PreemptLowerPriority',
             description=(
                 'A pod its constraints hold to some nodes, by a site or an architecture, or keep to one, by '

@@ -135,9 +135,20 @@ classes its objects fall into (§1.2):
     `database-restore-drill`, and its binding, cluster-scoped and
     running nothing, which hold the name, labels, annotations and
     `inheritedMetadata` of every database drill's cluster to the drill's
-    manifest (workloads.md §4). Both are behind cert-manager, the
-    operator because its Barman Cloud plugin declares cert-manager's
-    objects. VolSync is behind the **volume snapshot definitions**
+    manifest (workloads.md §4). They are behind the operator, whose chart
+    serves the `Cluster` definition they judge. The operator and VolSync
+    are both behind cert-manager, the operator because its Barman Cloud
+    plugin declares cert-manager's objects. **The plugin** installs into
+    the operator's own namespace, where the operator finds it, and behind
+    the operator's chart. It reads the image of the sidecar it puts into
+    each database instance's pod from an environment variable, once, at
+    its container's start. Its chart fills that variable from a
+    `ConfigMap` and puts nothing of the `ConfigMap` on the pod template,
+    so a change to it alone would leave the running plugin building
+    instance pods with the old image; the component puts a checksum of it
+    there (`components.postgres.barman_cloud_values`;
+    [style/pulumi.md](../style/pulumi.md), "Resources and their
+    contents"). VolSync is behind the **volume snapshot definitions**
     (`snapshot.storage.k8s.io`, from `external-snapshotter`), which its
     controller watches whatever a mover's copy method (storage.md
     §3.1). `external-snapshotter` publishes them only in its source
@@ -751,7 +762,11 @@ classes its objects fall into (§1.2):
     its upstream publishes no chart repository; its namespace is
     `privileged`, because the helper pods it starts mount the path they
     provision (§0),
-    **metrics-server**, **reloader**. Monitoring internals
+    **metrics-server**, **reloader**. What reloader is relied on for is a
+    Secret a controller writes: one the sealing controller unseals, one
+    cert-manager renews, one a database operator writes. Each is updated
+    in place, so acting on an update alone, never on a create, is enough
+    for them. Monitoring internals
     (kube-state-metrics, the node-exporter DaemonSet) count as part of
     the VictoriaMetrics entry. None has an ordering constraint beyond
     Cilium.
@@ -785,8 +800,15 @@ classes its objects fall into (§1.2):
     prune of the rows the retention rule expires and the ceiling. It
     reaches the state backend as the role `upkeep`, with that role's
     client bundle sealed strict as `state-backend-upkeep` (§1.1), and
-    holds no Kubernetes grant. It is behind Cilium and the sealing
-    controller, which defines the SealedSecret.
+    holds no Kubernetes grant. The namespace holds the job and what it
+    mounts and nothing else, so no other workload can mount the bundle.
+    Nothing in the cluster stands between a node and the state backend:
+    the egress block is an application namespace's (§2), and the box
+    admits its port from anywhere (physical/state-backend.md §4). The job
+    goes on through an outage of the home site without a constraint, since
+    the scheduler places no new pod on a node that is not ready. It is
+    behind Cilium and the sealing controller, which defines the
+    SealedSecret.
 11. **The held `PriorityClass`** — `held`
     (`conventions.HELD_PRIORITY_CLASS`, `components.scheduling`), the
     class a pod held by its constraints runs at, by a site or an
@@ -796,9 +818,12 @@ classes its objects fall into (§1.2):
     the global default, and below the classes the system reserves, which
     some charts' pods name (metrics-server's), so the scheduler preempts
     a free pod that names no class to place a held one that fits nowhere
-    else. It is behind Cilium, as every component is, and the API server
-    refuses a pod naming a class it does not hold, so monitoring, which
-    renders pods that name it, is installed behind it.
+    else, and never one of the system's. Without a priority, a free pod
+    that reached the node first would leave the held one pending, since
+    the scheduler fills a node by requests; a preempted free pod starts
+    again on a node it fits. It is behind Cilium, as every component is,
+    and the API server refuses a pod naming a class it does not hold, so
+    monitoring, which renders pods that name it, is installed behind it.
 12. **The cluster's DNS on each site** — server-side-apply patches over
     the `coredns` Deployment and the `kube-dns` Service that Talos'
     bootstrap manifest installs (`components.coredns`), described with
@@ -827,7 +852,10 @@ classes its objects fall into (§1.2):
     thin pool there, and a node whose partition is missing or refused
     leaves that pod ready and publishes no capacity, so it holds up no
     `up`. The StorageClasses are resources of this program rather than
-    the chart's values, named from `conventions`.
+    the chart's values, named from `conventions`. Both format a volume as
+    XFS and mount it with `discard`, which gives the pool back what a
+    file's deletion frees, as it is freed; without it a volume holds the
+    most it ever held.
 
 Every chart this list installs is pinned in `Pulumi.yaml`'s `versions:`
 block as `versions:chart-<name>`, the Gateway API definitions as
@@ -1357,7 +1385,9 @@ All decided behavior from architecture.md §3, expressed as config:
     together** (dns.md §4), in the Gateways' namespace so no listener
     refers across one, issued by **one `ClusterIssuer`, Let's Encrypt
     over DNS-01**, whose Cloudflare token is the sealed value
-    `conventions.sealed.DNS01_TOKEN` in cert-manager's namespace (§1.1).
+    `conventions.sealed.DNS01_TOKEN` in cert-manager's namespace (§1.1),
+    the one a cluster issuer's credentials are read from under the
+    chart's defaults.
     A row in a new zone is a new certificate and a new listener in the
     preview that shows the row. A renewal reaches Envoy with nothing
     restarted: the operator copies a referenced TLS Secret into Cilium's

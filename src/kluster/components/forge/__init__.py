@@ -1,38 +1,19 @@
-"""One repository and the hygiene resources that must come with it.
+"""One repository and the hygiene resources that must come with it (framework/github.md §3).
 
-`ManagedRepository` is one repository as a component: the repository itself,
-the vulnerability alerts, the branch protection where the plan offers it, the
-labels and the variables its census row declares, and one Environment per
-census entry. The stack program is then wiring, and nothing parents a resource
-by hand.
-
-It is the same shape as `dns.zone.ManagedZone` and named the same way for the
-same reason: a component owning one upstream object plus the resources that
-must come with it and are invisible until they are needed. What differs
-between this installation's two repositories is census fields and parameters
--- visibility, the Environments, whether required checks are named -- and not
-branches in the body.
-
-**The census decides what exists; the parameters carry what GitHub stores.**
-Which Environments a repository has, which of them a reviewer gates, which
-labels its workflows and `dispatch` read, which variables its workflows read
-and whether one of them merges with no human are `conventions.forge`, and a
-label's meaning travels beside its name there rather than arriving here,
-because a switch whose name is declared and whose meaning is not is one a
-reader has to reconstruct from the program that reads it. What arrives as a
-parameter is what defines no entry in the design and only this stack reads:
-the description and the required check names (framework/github.md §3).
-
-**The posture is written refusing, and `ALLOWED` is every exception.** Each
-setting that decides what a person or a workflow may do to a repository past
-its gates -- a merge method, an admin past `main`'s protection or past an
-Environment's reviewer, a force push, a deletion, a merge commit in `main`'s
-history, a merge of a stale branch, a reviewer approving their own deployment
--- is refused unless `ALLOWED` names it, and an entry there carries its
-reason. So loosening the posture is one line in that table with the reason
-on it, rather than one value traded for another at a resource's argument.
-The one loosening a repository asks for alone, unattended merging, is its
-census row's (`Repository.unattended_merges`), with the reason on that row.
+-   **`ManagedRepository` is one repository as a component**: the repository,
+    its vulnerability alerts, the branch protection where the plan offers it,
+    the labels and the variables its census row declares, and one Environment
+    per census entry. Two repositories differ in census fields and parameters,
+    and in no branch of the body.
+-   **The census decides what exists, and the parameters carry what GitHub
+    stores**: a repository's Environments and their gates, labels, variables
+    and unattended merges are its row of `conventions.forge`; its description
+    and its required check names arrive as parameters.
+-   **The posture is written refusing, and `ALLOWED` is every exception**: a
+    setting that decides what a person or a workflow may do past a
+    repository's gates is refused unless `ALLOWED` names it beside its reason.
+    The one loosening a repository asks for alone, unattended merging, is its
+    census row's (`Repository.unattended_merges`), with the reason on that row.
 """
 
 from __future__ import annotations
@@ -49,10 +30,8 @@ from putils import Component
 
 __all__ = ('ALLOWED', 'LABEL_COLOR', 'Allowance', 'ManagedRepository')
 
-#: One color for every declared label. These are switches a program reads
-#: rather than a taxonomy a reader browses, so a hue per label would be
-#: meaning nobody put there; it is GitHub's own default-palette blue, which is
-#: what the labels already carry.
+#: The one color of every declared label (framework/github.md §3): a blue of
+#: GitHub's default palette.
 LABEL_COLOR = 'BFD4F2'
 
 
@@ -125,27 +104,22 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
         :param entry: The census row this repository is declared from.
         :param description: What GitHub shows under the repository name.
         :param required_checks: The checks a pull request must pass before it
-            may merge. Naming any is what asks for branch protection at all,
-            and a repository that asks for none is handed the empty roll
-            explicitly rather than by default: the protection is declared
-            when the roll is non-empty and deleted when it is, so a default
-            would let a call site that lost the argument take the guard off
-            `main` with the component raising nothing — only the stack's own
-            tests would notice.
+            may merge. Naming any is what asks for branch protection at all.
+            Naming any on a private repository is refused as a `ValueError`.
+            It has no default, so that a call site that lost the argument
+            fails rather than taking the protection off `main`.
         """
-        # The `github` stack's state holds every repository under the type
-        # below rather than this class's own: the alias moves each onto this
-        # one at the next `up` with nothing replaced, and the engine carries it
-        # down to every resource beneath (style/pulumi.md, a type token is
-        # chosen). It goes once that state carries this class's type.
+        # A stack whose state holds the repositories under the type below
+        # moves each onto this class's own at its next `up`, with nothing
+        # replaced (style/pulumi.md, a type token is chosen). The alias goes
+        # once that state carries this class's type.
         aliases = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_='kluster:components:forge:ManagedRepository')])
         super().__init__(name, opts=pulumi.ResourceOptions.merge(opts, aliases))
         self.entry = entry
 
         if required_checks and not entry.plan_offers_public_features:
-            # Branch protection is public-repository-or-paid on this account
-            # (framework/github.md §2), so declaring checks that can never be
-            # enforced would leave a repository looking guarded and not be.
+            # Checks the plan never enforces would leave a repository looking
+            # guarded without being so (framework/github.md §2).
             raise ValueError(
                 f"{entry.name}: required checks are named, but this account's plan offers no branch "
                 f'protection on a private repository'
@@ -162,10 +136,9 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             allow_rebase_merge=Allowance.REBASE_MERGES in ALLOWED,
             allow_squash_merge=Allowance.SQUASH_MERGES in ALLOWED,
             allow_merge_commit=Allowance.MERGE_COMMITS in ALLOWED,
-            # The two settings an unattended merge needs, offered only where
-            # the census row says which workflow merges unattended and why. A
-            # repository whose merges are all a person's is sent neither, which
-            # Pulumi reads as unset.
+            # The two settings an unattended merge needs (framework/github.md
+            # §3). A repository whose merges are all a person's is sent
+            # neither, which Pulumi reads as unset.
             allow_auto_merge=True if entry.unattended_merges is not None else None,
             allow_update_branch=True if entry.unattended_merges is not None else None,
             delete_branch_on_merge=True,
@@ -176,9 +149,8 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             opts=self.child_opts(protect=True),
         )
 
-        #: Everything below hangs off the upstream object rather than off the
-        #: component, which is what these resources are -- properties of a
-        #: repository.
+        #: Everything below is a property of the repository, so it hangs off
+        #: that rather than off the component.
         on_repository = pulumi.ResourceOptions(parent=self.repository)
         #: The same, for a property the repository holds once under the name or
         #: key the program states: its replacement deletes before it creates
@@ -200,10 +172,8 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             opts=replaced_delete_first,
         )
 
-        # A label a workflow branches on is a resource, because a workflow
-        # that reads a label nothing declares fails in the quietest way there
-        # is: the condition is simply never true, the behavior it guards is
-        # unavailable at the moment somebody needs it, and nothing reports it.
+        # Why a label a program branches on is a resource is
+        # framework/github.md §3, "Labels".
         self.labels = {
             label.name: github.IssueLabel(
                 f'{name}-{label.name}',
@@ -219,10 +189,9 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             for label in entry.labels
         }
 
-        # A variable a workflow reads is a resource for the same reason a
-        # label is. The value is public and comes from the census row, so
-        # nothing here is a secret: a value that would have to be one is a
-        # register row pushed by `credentials derived sync`, never a variable.
+        # The value is public, from the census row. One that would have to be
+        # a secret is a register row and never a variable (framework/github.md
+        # §3, "Repository variables").
         self.variables = {
             variable.name: github.ActionsVariable(
                 f'{name}-{variable.name}',
@@ -237,9 +206,8 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             for variable in entry.variables
         }
 
-        # `strict` is "the branch must be up to date", without which a green
-        # check describes code that was never combined with what is on `main`
-        # -- which is exactly what the zero-diff proof claims about.
+        # `strict` is "the branch must be up to date": without it, a green
+        # check describes code that was never combined with what is on `main`.
         self.protection = (
             github.BranchProtection(
                 f'{name}-main',
@@ -252,13 +220,9 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
                 allows_deletions=Allowance.DELETING_MAIN in ALLOWED,
                 allows_force_pushes=Allowance.FORCE_PUSHES in ALLOWED,
                 # Enforced on the account owner too, while `ALLOWED` lets no
-                # admin past. A gate the one person who can open it routinely
-                # walks around is a suggestion, and this one is why a merge to
-                # `main` implies `required_checks` were green on an up-to-date
-                # branch. That is the whole of what a merge implies: a check
-                # this list does not name is advisory however red it is, so
-                # what those names are is a decision in its own right
-                # (framework/github.md §3).
+                # admin past. What a merge to `main` then implies, and what it
+                # does not, is framework/github.md §3, "Branch protection on
+                # `main`".
                 enforce_admins=Allowance.ADMINS_PAST_PROTECTION not in ALLOWED,
                 # A repository holds one rule per pattern, and GitHub refuses
                 # a second for `main`, so a replacement created before the
@@ -269,10 +233,9 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             else None
         )
 
-        # One Environment per census entry. An entry decides two things and
-        # the census says why for each: which branches may deploy into it, and
-        # whether a reviewer stands in front of it. Everything else about an
-        # Environment is the same in all of them.
+        # An entry decides which branches may deploy into its Environment and
+        # whether a reviewer stands in front of it (framework/github.md §3).
+        # Everything else is the same in all of them.
         self.environments = {
             environment.name: github.RepositoryEnvironment(
                 f'{name}-{environment.name}',
@@ -284,9 +247,8 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
                     else None
                 ),
                 reviewers=_reviewers(environment),
-                # Both settings only qualify a reviewer, so they are sent
-                # beside one and nowhere else: Pulumi drops a `None` input,
-                # which is how an ungated Environment stays a bare one.
+                # Both settings only qualify a reviewer, so an ungated
+                # Environment is sent neither: Pulumi drops a `None` input.
                 prevent_self_review=(Allowance.SELF_REVIEW not in ALLOWED) if environment.gated else None,
                 can_admins_bypass=(Allowance.ADMINS_PAST_GATES in ALLOWED) if environment.gated else None,
                 # The name is stated, and GitHub creates an Environment by
@@ -309,9 +271,7 @@ def _secret_scanning(
 ) -> github.RepositorySecurityAndAnalysisArgsDict | None:
     """Secret scanning and its push protection, on the repositories that can have them.
 
-    Which those are, and why, is `Repository.plan_offers_public_features`:
-    asking for it where the plan does not offer it is an API error rather than
-    a stricter setting.
+    Which those are, and why, is `Repository.plan_offers_public_features`.
     """
     if not entry.plan_offers_public_features:
         return None
@@ -326,10 +286,9 @@ def _reviewers(
 ) -> list[github.RepositoryEnvironmentReviewerArgsDict] | None:
     """Who stands in front of a gated Environment, and nobody in front of the rest.
 
-    The account owner is the reviewer: this installation has one operator, so
-    the reviewer is whoever opened the change and self-review is the only
-    review there can be. A reviewer list is also what makes an Environment a
-    gate, so an ungated entry gets none rather than an empty one.
+    The reviewer is the account owner (framework/github.md §3, "The reviewer
+    gate on `physical`"). A reviewer list is what makes an Environment a gate,
+    so an ungated entry gets none rather than an empty one.
     """
     if not environment.gated:
         return None

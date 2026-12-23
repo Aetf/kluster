@@ -1,50 +1,27 @@
 """The state table's daily upkeep: the census, the prune of the expired rows and the ceiling, as a CronJob.
 
-**What a run does** is what `state-backend census --prune-expired --yes
---ceiling` does on a workstation, through the same function
-(`kluster.lib.state_backend.table.run`): the census of the state table, the
-delete of the rows its retention rule expires, and the ceiling over the table
-as the delete left it, which names every value larger than the row the
-pooler's cap was derived for (physical/state-backend.md §2). The status is
-non-zero when the delete passed over a row it listed or a value is over the
-ceiling, and the log names which. It is a row of the scheduled-job family
-(`conventions.schedule.STATE_UPKEEP`), which gives the CronJob its name, its
-period, the deadline a run is cut off at and the deadline it starts by, and
-whose rules report a failed run and a stale one (physical/state-backend.md
-§7.6).
-
-**The program is `table`**, the module the workstation's command imports,
-rendered into a ConfigMap (`PROGRAM_CONFIGMAP`) as it is on disk, beside a
-settings file rendered from the values of `kluster.lib.state_backend.settings`
-it reads (`kluster.lib.state_backend.state.table_settings`): the database, the
-retention rule's lengths, the ceiling and a client bundle's file names. The
-module imports the standard library alone, so the `postgres-client` image runs
-it with nothing of this repository beside it; the image carries the
-interpreter and the Postgres client and no code of this repository
-(framework/ci.md §4). The code and the values therefore reach the cluster in
-the `up` of `k8s-base` that carries a change to them, and the job runs the
-commit a workstation runs.
-
-**It reaches the state backend as the role `upkeep`**, which reads and deletes
-rows of the state table and nothing else, with the client bundle sealed for
-it (`conventions.sealed.STATE_UPKEEP_BUNDLE`, credentials.md §3). The
-Secret's keys are a bundle directory's file names (`kluster.lib.bundle`), so
-the pod mounts it as one, readable by the pod's group alone, which libpq
-accepts for a key root owns. The connection string goes through the pooler's
-transaction entry with `verify-full` against the bundle's CA, and the census's
-session is read-only (physical/state-backend.md §2). Nothing in the cluster
-stands between a node and the box: the namespace is a platform
-namespace, which no egress policy covers, and the box admits its port from
-anywhere (physical/state-backend.md §4). The job speaks to Postgres alone, so
-its pod mounts no Kubernetes token.
-
-**The namespace holds the job and what it mounts, and nothing else**, so no
-other workload can mount the bundle. The scheduler places the job, as it
-does the etcd snapshot (`kluster.lib.k8s.UNCONSTRAINED`): nothing about a
-node holds it, and it goes on through an outage of the home site without a
-constraint, since the scheduler places no new pod on a node that is not
-ready. Its pod carries CPU and memory limits, as any pod the scheduler may
-place on a cloud node does (declarative/workloads.md §1).
+-   **A run is `state-backend census --prune-expired --yes --ceiling`**,
+    through the function that command calls
+    (`kluster.lib.state_backend.table.run`; physical/state-backend.md §2, "Who
+    runs it"). Its status is non-zero when the delete passed over a row it
+    listed or a value is over the ceiling, and the log names which
+    (state-backend.md §7.6).
+-   **The program is `table` as it is on disk**, in a ConfigMap
+    (`PROGRAM_CONFIGMAP`) beside a settings file rendered from
+    `kluster.lib.state_backend.state.table_settings`. It imports the standard
+    library alone, so the image supplies the interpreter and the Postgres
+    client and nothing of this repository
+    (declarative/cluster-infra.md §1, item 10).
+-   **It reaches the state backend as the role `upkeep`**
+    (state-backend.md §2), with the bundle sealed for it
+    (`conventions.sealed.STATE_UPKEEP_BUNDLE`, credentials.md §3). The
+    Secret's keys are a bundle directory's file names (`kluster.lib.bundle`),
+    so the pod mounts it as one.
+-   **It is a free pod in a namespace of its own**, which holds the job and
+    what it mounts and nothing else (cluster-infra.md §1, item 10).
+-   **Its name, period and deadlines are its row of the scheduled-job family**
+    (`conventions.schedule.STATE_UPKEEP`), whose rules report a failed run and
+    a stale one.
 """
 
 from __future__ import annotations
@@ -107,7 +84,8 @@ PROGRAM = templates.load('kluster.lib.state_backend', PROGRAM_FILE)
 SETTINGS = state.table_settings().dumps()
 
 #: The user and group the job runs as: `nobody`, which owns nothing in the
-#: image. The bundle's files are readable by the group alone.
+#: image. Root owns the bundle's files and the group reads them, a mode libpq
+#: accepts for a key root owns.
 UPKEEP_USER = 65534
 _BUNDLE_MODE = 0o440
 _PROGRAM_MODE = 0o444
@@ -125,8 +103,7 @@ MEMORY = '64Mi'
 #: 0.45 s, a lower bound on a run's. What it does is start the interpreter and
 #: run a handful of `psql` statements, each over a TLS connection of its own.
 #: At the limit, a quarter of a core, ten times that CPU time takes under 20
-#: seconds against the run's deadline of 15 minutes
-#: (`conventions.schedule.STATE_UPKEEP`).
+#: seconds, far inside the run's deadline (`conventions.schedule.STATE_UPKEEP`).
 CPU_REQUEST = '50m'
 CPU = '250m'
 
@@ -134,9 +111,8 @@ CPU = '250m'
 def cronjob_spec(*, image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
     """The upkeep once a day, its row's period, one run at a time, started and cut off by its row's deadlines.
 
-    A failed run is left to the next day's: the prune and the ceiling read
-    the table as it is then, so a missed run costs a day of the rows it would
-    have deleted and nothing after it. The pod runs as `UPKEEP_USER` on a
+    A failed run is not retried: the next day's takes what it did not
+    (physical/state-backend.md §7.6). The pod runs as `UPKEEP_USER` on a
     read-only root, with no capability, and reads the program, its settings
     and the bundle from what it mounts.
     """
@@ -160,7 +136,7 @@ def cronjob_spec(*, image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
 def _pod(image: ImagePin) -> k8s.core.v1.PodSpecArgs:
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
-        # It speaks Postgres alone, and never Kubernetes.
+        # It speaks to Postgres alone, and never to Kubernetes.
         automount_service_account_token=False,
         **UNCONSTRAINED.pod_fields(),
         security_context=restricted_pod(UPKEEP_USER, fs_group=UPKEEP_USER),
@@ -212,11 +188,10 @@ class StateUpkeep(Component, pulumi_type='kluster:state_upkeep:StateUpkeep'):
     (`kluster.lib.k8s.sealed_ciphertext`). `image` is the pin the CronJob
     runs.
 
-    `after` is what it is installed behind: Cilium, since nothing schedules
-    before the CNI, and the sealing controller, whose chart defines the
-    bundle's SealedSecret. It is stated on the children rather than left to
-    the component's own `depends_on`, which Pulumi does not push down to a
-    component's children.
+    `after` is what it is installed behind, the sealing controller among it,
+    whose chart defines the bundle's SealedSecret. It is stated on the
+    children rather than left to the component's own `depends_on`, which
+    Pulumi does not push down to a component's children.
     """
 
     def __init__(

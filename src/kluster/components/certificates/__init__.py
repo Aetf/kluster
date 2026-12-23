@@ -1,30 +1,14 @@
 """cert-manager: its controller, the one issuer for names in a zone, and the Gateways' certificates.
 
-Installed after the sealing controller (declarative/cluster-infra.md §1, item
-4), because the credential its ACME solver answers DNS-01 challenges with is a
-sealed value.
-
-The chart ships its definitions as templates behind a value rather than in
-its `crds/` directory, so they are switched on here; and its start-up check is
-a Helm hook, which `helm.v4.Chart` drops, so it is switched off rather than
-left to vanish (cluster-infra.md §1.2). The issuer and the certificates,
-which are instances of the chart's definitions, are declared behind the
-chart, which covers what the check waited for: the definitions exist, the
-chart's Deployments, the webhook's among them, are ready, and the webhook's
-configuration carries the CA bundle cainjector writes into it, which
-`helm_chart` awaits for every chart (cluster-infra.md §1.2).
-
-**One `ClusterIssuer`, Let's Encrypt over DNS-01** (rfc-007 §5.2), whose
-Cloudflare token is the sealed value `conventions.sealed.DNS01_TOKEN`, in
-cert-manager's own namespace, the one a cluster issuer's credentials are read
-from under the chart's defaults. **One certificate per served zone, for the
-apex and the wildcard together** (dns.md §4), each issued into the Secret the
-Gateways' listeners for that zone read, in the Gateways' namespace. A renewal
-reaches the listeners with nothing restarted: Cilium's operator copies the
-Secret into its own namespace and the agent pushes it to Envoy over SDS
-(cluster-infra.md §2).
-
-Its namespace is `restricted`: the chart's own security contexts meet it.
+-   **It is installed behind the sealing controller**, since the credential
+    its ACME solver answers DNS-01 challenges with is a sealed value
+    (declarative/cluster-infra.md §1, item 4).
+-   **One `ClusterIssuer`, Let's Encrypt over DNS-01, and one certificate per
+    served zone, for the apex and the wildcard together**: what each is, and
+    how a renewal reaches the Gateways' listeners, is cluster-infra.md §2,
+    "Listeners and certificates", and the zones are dns.md §4's.
+-   **The issuer and the certificates are declared behind the chart**, whose
+    readiness covers the admission webhook they pass (cluster-infra.md §1.2).
 """
 
 from __future__ import annotations
@@ -44,17 +28,18 @@ __all__ = ('ACME_DIRECTORY', 'ISSUER', 'CertManager', 'chart_values')
 
 #: The one issuer of every cert-manager certificate the program declares for a
 #: name in a zone: each served zone's, and each raw port's that serves its own
-#: TLS (dns.md §4 item 2). A certificate a chart declares for TLS that only the
-#: cluster speaks is from that chart's own issuer.
+#: TLS (dns.md §4, item 2). A certificate a chart declares for TLS that only
+#: the cluster speaks is from that chart's own issuer.
 ISSUER = 'letsencrypt'
 
-#: Let's Encrypt's production directory, the only certificate authority the
-#: cluster's zones authorize (dns.md §1.1).
+#: Let's Encrypt's production directory. The cluster obtains its certificates
+#: for names in a zone from no other authority, and every CAA record set the
+#: `dns` stack declares names it (dns.md §1.1).
 ACME_DIRECTORY = 'https://acme-v02.api.letsencrypt.org/directory'
 
 
 def chart_values() -> dict[str, object]:
-    """The chart's values: its definitions installed, and its start-up check, a hook, off."""
+    """The chart's values: its definitions installed, and its start-up check, a hook, off (cluster-infra.md §1.2)."""
     return {
         'crds': {'enabled': True},
         'startupapicheck': {'enabled': False},
@@ -108,8 +93,7 @@ class CertManager(Component, pulumi_type='kluster:certificates:CertManager'):
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
 
-        # Instances of the chart's definitions, admitted through its webhook,
-        # so behind the chart.
+        # Instances of the chart's definitions, admitted through its webhook.
         after_the_chart = self.child_opts(depends_on=[self.chart])
         self.issuer = crds.cert_manager.v1.ClusterIssuer(
             f'{name}-issuer',

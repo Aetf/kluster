@@ -1,39 +1,21 @@
 """TopoLVM: claims as logical volumes of their node's thin pool, the cluster's default StorageClass, and the pool each node builds.
 
-A claim of the class `conventions.SC_LOCAL` is a thin logical volume of its
-declared size in the thin pool of the node its pod is scheduled to, with an
-XFS filesystem of its own, so it can be snapshotted and cloned and cannot
-outgrow what it declares. The scheduler places the pod by the room the driver
-publishes for each node (storage.md §3.4).
+What the driver is for, what it refuses and why it is installed this way is
+cluster/storage.md §3.4; its place in the install order is
+declarative/cluster-infra.md §1, item 13.
 
-**A node's thin pool is built by the driver's pod on that node** whenever its
-partition is blank, adopted where it carries this repository's volume group,
-and refused where it carries anything else; a node without its pool keeps its
-driver ready and offers no capacity. The partition is the Talos raw volume
-`conventions.THIN_POOL_VOLUME`, and the builder a sidecar beside the driver
-(`shell/thin-pool.sh`, which states what it writes and when). It starts ahead
-of the driver, which waits for its first pass and for nothing it finds, and it
-passes again for as long as the pool is not built.
-
-**`lvmd` is embedded in the driver's node pod** (`node.lvmdEmbedded`) rather
-than a DaemonSet of its own, since a separate one exits at its start where its
-volume group is absent
-([`root.go`](https://github.com/topolvm/topolvm/blob/v0.42.1/cmd/lvmd/app/root.go)),
-which would hold a node without its pool out of the driver's DaemonSet. The
-embedded one makes no such check, and lists no volume group there. A release
-that gave it one would make such a node's pod fail, so a bump reads it again.
-Both it and the sidecar run the node's own LVM, in the node's namespaces.
-
-**Admission keeps a pool from filling.** The device class provisions no more
-than the pool holds (`overprovision-ratio` 1.0): every volume counts at its
-declared size, a snapshot and a clone included, and one that does not fit is
-refused when it is asked for.
-
-The chart installs no webhook and so needs no certificate, no scheduler
-extender, since the driver publishes each node's capacity to the scheduler
-itself, and no StorageClass: the classes are this component's resources, and
-`conventions` names them. Its namespace is `privileged`, with the reason at
-its declaration.
+-   **A claim of `conventions.SC_LOCAL` is a thin logical volume of its
+    declared size**, with an XFS filesystem of its own, in the pool of the
+    node its pod is scheduled to.
+-   **A node's thin pool is built by a sidecar of the driver's pod there**
+    (`shell/thin-pool.sh`, which states what it writes and when), on the Talos
+    raw volume `conventions.THIN_POOL_VOLUME`. The driver waits for its first
+    pass and for nothing it finds.
+-   **A pool admits no more than it holds**: what does not fit is refused when
+    it is asked for.
+-   **The chart installs no webhook, no scheduler extender and no
+    StorageClass**: the classes are this component's resources, named from
+    `conventions`.
 """
 
 from __future__ import annotations
@@ -64,7 +46,7 @@ _SNAPSHOT_CLASS = 'VolumeSnapshotClass'
 
 #: The thin pool's volume group, which is what tells a pool of this
 #: repository's from any other, and the pool's name in it. Both are on each
-#: node's disk: one renamed here refuses every pool that is built, or builds
+#: node's disk, so a rename here refuses every pool that is built, or builds
 #: another beside it.
 _VOLUME_GROUP = conventions.THIN_POOL_VOLUME
 _THIN_POOL = 'pool'
@@ -79,8 +61,7 @@ _PARTITION = f'/dev/disk/by-partlabel/r-{conventions.THIN_POOL_VOLUME}'
 
 #: The directory on the node the driver keeps its socket in, a volume of the
 #: pod under the chart's own name for it. The builder's lock is there because
-#: every pod of the driver on a node shares it, one being replaced and its
-#: successor among them.
+#: a pod being replaced and its successor share it (cluster/storage.md §3.4).
 _NODE_PLUGIN_DIR = f'/var/lib/kubelet/plugins/{DRIVER}/node'
 
 #: The file the builder leaves in its own container once its first pass ends,
@@ -123,10 +104,10 @@ def thin_pool_script() -> str:
 def _thin_pool_builder(image: ImagePin) -> dict[str, object]:
     """The container that builds the node's thin pool, started ahead of the driver and kept beside it.
 
-    Its startup probe is what the driver's containers wait for. It passes once
-    the first pass has ended, whatever the pass found, so a partition that is
-    not made or is refused holds back nothing; only a command that hangs does,
-    until the probe gives up and the kubelet starts the container again.
+    Its startup probe, which the driver's containers wait for, passes once
+    the first pass has ended, whatever the pass found. Only a command that
+    hangs holds the driver back, until the probe gives up and the kubelet
+    starts the container again.
 
     The kubelet substitutes `$(NAME)` for a name in `env`, and writes `$` for
     `$$`, in a container's command, the program included, which has neither.
@@ -161,7 +142,12 @@ def chart_values(image: ImagePin) -> Mapping[str, object]:
     What is off or on here at the chart's own default is stated because the
     component rests on it: no scheduler extender and no webhook, the capacity
     published for the scheduler, the snapshots, and the claims of a deleted
-    node cleaned up after it.
+    node cleaned up after it (cluster/storage.md §3.4).
+
+    `lvmd` is embedded (`node.lvmdEmbedded`). Why, and what a bump of the
+    release reads again, is cluster/storage.md §3.4; the check a separate one
+    makes at its start is upstream's
+    [`root.go`](https://github.com/topolvm/topolvm/blob/v0.42.1/cmd/lvmd/app/root.go).
     """
     return {
         # Each container's image is this one unless `image.csi` names
@@ -186,7 +172,7 @@ def chart_values(image: ImagePin) -> Mapping[str, object]:
             'priorityClassName': conventions.NODE_AGENT_PRIORITY_CLASS,
             'initContainers': [_thin_pool_builder(image)],
         },
-        # One controller, so its disruption budget would refuse every drain of
+        # A disruption budget over one controller would refuse every drain of
         # its node.
         'controller': {
             'replicaCount': 1,
@@ -258,8 +244,8 @@ class TopoLvm(Component, pulumi_type='kluster:topolvm:TopoLvm'):
         self.storage_class = self._class(
             name, conventions.SC_LOCAL, binding='WaitForFirstConsumer', default=True, opts=after_the_chart
         )
-        # A volume made from another is made on its source's node, so binding
-        # it at once needs no pod to choose one.
+        # Bound at once: its node is its source's, so no pod chooses one
+        # (cluster/storage.md §3.4).
         self.clone_class = self._class(
             f'{name}-clone', conventions.SC_LOCAL_CLONE, binding='Immediate', default=False, opts=after_the_chart
         )
@@ -286,10 +272,10 @@ class TopoLvm(Component, pulumi_type='kluster:topolvm:TopoLvm'):
     def _class(
         self, resource_name: str, name: str, *, binding: str, default: bool, opts: pulumi.ResourceOptions
     ) -> k8s.storage.v1.StorageClass:
-        """A StorageClass over the thin pools, which differs from the other in when it binds alone.
+        """A StorageClass over the thin pools; besides its name, `binding` and `default` are all that tell the two apart.
 
-        `discard` gives the pool back what a file's deletion frees, as it is
-        freed; without it a volume holds the most it ever held.
+        Both format XFS and mount with `discard`
+        (declarative/cluster-infra.md §1, item 13).
         """
         return k8s.storage.v1.StorageClass(
             resource_name,

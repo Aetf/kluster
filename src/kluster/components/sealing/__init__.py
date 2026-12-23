@@ -1,13 +1,7 @@
-"""The sealed-secrets controller, which opens every SealedSecret the cluster is given.
+"""The sealed-secrets controller, which opens every SealedSecret the cluster is given (declarative/cluster-infra.md §1, item 3).
 
-It draws a key pair at its start when it holds none and needs nothing else, so
-it is installed right after the CNI and every later component's credentials
-can be sealed values (declarative/cluster-infra.md §1, item 3). The chart
-installs it under the name and in the namespace `kubeseal` looks for unless
-told otherwise (rfc-007 §6.1). Its key renewal is off (`chart_values`).
-
-`kube-system` is under Talos' Pod Security exemption, so this component creates
-no namespace (cluster-infra.md §0).
+It installs into `kube-system`, which Talos exempts from Pod Security, so
+this component creates no namespace (cluster-infra.md §0).
 """
 
 from __future__ import annotations
@@ -25,12 +19,11 @@ __all__ = ('SealedSecretsController', 'chart_values')
 
 
 def chart_values() -> dict[str, object]:
-    """The chart's values: the name `kubeseal` assumes, and key renewal off."""
+    """The chart's values: the name `kubeseal` looks for, and scheduled key renewal off (cluster-infra.md §1, item 3)."""
     return {
         'fullnameOverride': conventions.SEALING_CONTROLLER,
-        # The sealing key changes only when the installation changes it, never
-        # on the controller's schedule; the controller still draws one at its
-        # start when it holds none. `0` is its switch for scheduled renewal.
+        # `0` turns off scheduled renewal alone: the controller still draws a
+        # key at its start when it holds none.
         'keyrenewperiod': '0',
     }
 

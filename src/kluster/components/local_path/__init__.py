@@ -1,53 +1,26 @@
 """local-path-provisioner: a StorageClass that is a directory on the node a pod is scheduled to, and a class per node volume.
 
-The class `local-path` hands out directories of the node's own disk, under
-`conventions.LOCAL_PATH_ROOT`, a Talos user volume on every node (physical.md
-§2, storage.md §2). The class binds when a pod is scheduled,
-so the volume lands on that pod's node, and it reclaims `Delete`, with a
-volume's backup, where it has one, as the undo (storage.md §3.3).
-
-**A volume's root is root's, closed when it is made, and given to the group of
-the pod that mounts it** (storage.md §2). The helper's setup script makes the
-root `0700`, owned by root, and every class the provisioner serves hands out
-`local` volumes rather than `hostPath` ones (`VOLUME_TYPE_ANNOTATION`). The
-kubelet gives a `local` volume mounted read-write to the `fsGroup` of the pod
-that mounts it: the root's group becomes that group, and its mode gains the
-group's read, write and search bits and setgid, so a root made `0700` reads
-`2770`. It changes no owner and adds no other bit, so the root is open to that
-group alone. It does nothing with a pod's `fsGroup` on a `hostPath` volume.
-
-**A node volume is a pool of the same provisioner** (storage.md §6). Each row
-of `conventions.NODE_VOLUMES` gets a class of its own,
-`conventions.node_volume_class(row)`, whose pool is the row's mount, and the
-provisioner's configuration keys its pools by class. A pool is stated for
-every node rather than for the volume's: the node's name is Kubernetes', and a
-claim of the class lands where its first consumer is scheduled. The class
-confines that to the node carrying the volume by its allowed topology, the
-volume's node label: the scheduler drops every other node from a consumer's
-candidates, so a consumer that selects no node lands on the volume's node, and
-one that selects another node is unschedulable. That node still refuses the
-data while its volume is unmounted: the helper's `DirectoryOrCreate` cannot
-create inside the kubelet's read-only `/var/mnt`, and the claim stays pending
-(physical.md §2).
-
-Such a class reclaims `Retain`, because the dataset is preserved rather than
-backed up and has no undo (storage.md §3.3); it names each claim's directory
-by its namespace and name (`pathPattern`), so that a claim made again under the
-same name finds its directory. A `local` volume's path is checked by the
-kubelet at every start, so a node volume that failed to mount leaves the pod
-pending instead of writing to the node's disk.
-
-Declared as resources rather than installed from a chart, after the release's
-own manifest at the pinned version: its upstream publishes no chart
-repository, and the few objects it is read more clearly here than fetched
-(rfc-007 §8). Its two pins are images, the provisioner's and the helper pod's,
-which the provisioner starts on a node to create and remove a volume's
-directory. The provisioner's configuration, the helper pod's template and the
-helper's two scripts are files beside this module, rendered into one
-ConfigMap the provisioner reads.
-
-Its namespace is `privileged`, with the reason at its declaration: the helper
-pods mount the host path they provision (cluster-infra.md §0).
+-   **`local-path` hands out directories of the node's own disk**, under
+    `conventions.LOCAL_PATH_ROOT`, a Talos user volume on every node
+    (declarative/physical.md §2). A claim of it binds on the node its first
+    consumer is scheduled to and reclaims `Delete` (cluster/storage.md §3.3),
+    with no backup to undo it, since a backed claim is of `local`
+    (storage.md §2).
+-   **Each row of `conventions.NODE_VOLUMES` gets a class of its own**,
+    `conventions.node_volume_class(row)`, whose pool is the row's mount and
+    whose topology admits only the node carrying the volume (storage.md §6).
+    It reclaims `Retain` (storage.md §3.3) and names each claim's directory by
+    the claim (`NODE_VOLUME_PATH_PATTERN`).
+-   **A volume's root is root's, closed when it is made, and given to the
+    group of the pod that mounts it** (storage.md §2): the helper's setup
+    script makes it `0700`, and every class hands out `local` volumes
+    (`VOLUME_TYPE_ANNOTATION`), since the kubelet does nothing with a pod's
+    `fsGroup` on a `hostPath` volume.
+-   **It is declared as resources, after the release's own manifest at the
+    pinned version** (declarative/cluster-infra.md §1, item 8). The
+    provisioner's configuration, the helper pod's template and the helper's
+    two scripts are files beside this module, rendered into the one ConfigMap
+    the provisioner reads.
 """
 
 from __future__ import annotations
@@ -86,7 +59,8 @@ VOLUME_TYPE_ANNOTATION = 'defaultVolumeType'
 
 #: The directory of a node volume's claim inside its pool, a Go template over
 #: the claim (`README.md` at v0.0.37, "Storage classes"): its namespace and its
-#: name, so that a claim made again under the same name finds its directory.
+#: name, so that a claim made again under the same name finds its directory
+#: (storage.md §6).
 NODE_VOLUME_PATH_PATTERN = '{{ .PVC.Namespace }}/{{ .PVC.Name }}/'
 
 #: Where the provisioner's health server listens, which its probes ask.
@@ -96,7 +70,11 @@ _LABELS = {'app': PROVISIONER_NAME}
 
 
 def pools() -> dict[str, str]:
-    """Each class the provisioner serves, with its pool: `local-path` at the user volume, and a node volume's at its mount."""
+    """Each class the provisioner serves, with its pool: `local-path` at the user volume, and a node volume's at its mount.
+
+    The configuration states each pool for every node rather than for the
+    volume's, which would name a Kubernetes node (storage.md §6).
+    """
     return {
         conventions.SC_LOCAL_PATH: conventions.LOCAL_PATH_ROOT,
         **{
@@ -109,25 +87,14 @@ def pools() -> dict[str, str]:
 def _carrying(row: str) -> k8s.core.v1.TopologySelectorTermArgs:
     """The topology of the node volume `row`'s class: the node its machine configuration labels with the row.
 
-    The scheduler is what honors it. Its volume-binding filter holds a node
-    against the class's allowed topologies, as a selector over the node's
-    labels whatever their keys, before it selects the node for a claim that
-    waits for its first consumer (`checkVolumeProvisions` in kube-scheduler's
+    What it does to a consumer, and why it is the node label
+    (`conventions.NODE_VOLUME_LABEL`) and not the hostname, is storage.md §6.
+    The scheduler alone honors it, for a claim that waits for its first
+    consumer (`checkVolumeProvisions` in kube-scheduler's
     `pkg/scheduler/framework/plugins/volumebinding/binder.go`, through
-    `MatchTopologySelectorTerms`), and drops a node outside them from the
-    pod's candidates. A consumer that selects no node is therefore placed on
-    the node the topology admits, and needs no selection of its own. One that
-    no candidate node satisfies, because it selects another node or the
-    admitted node cannot take it, is unschedulable, and its claim is never
-    handed to the provisioner, which reads nothing of the class's topology:
-    only the node the scheduler selected (`provisioner.go` at v0.0.37,
-    `opts.SelectedNode`), whose `kubernetes.io/hostname` it writes into the
-    volume's node affinity.
-
-    The node label and not the hostname, because the label is the row's own
-    fact about the node (`conventions.NODE_VOLUME_LABEL`): it names no
-    Kubernetes node, and a volume that moves to another node changes which
-    node carries the label and leaves the class as it is.
+    `MatchTopologySelectorTerms`). The provisioner reads only the node the
+    scheduler selected (`provisioner.go` at v0.0.37, `opts.SelectedNode`),
+    whose `kubernetes.io/hostname` it writes into the volume's node affinity.
     """
     return k8s.core.v1.TopologySelectorTermArgs(
         match_label_expressions=[
@@ -252,9 +219,9 @@ class LocalPathProvisioner(Component, pulumi_type='kluster:local_path:LocalPathP
             for row in sorted(conventions.NODE_VOLUMES)
         }
 
-        # Read by name, through the API, once at start: the provisioner's
-        # configuration and the helper pod's template, and the helper's scripts
-        # the provisioner mounts into each helper pod.
+        # Read by name, through the API, once at start, so it is immutable and
+        # the Deployment names it (style/pulumi.md, "Resources and their
+        # contents").
         self.config = immutable_config_map(
             name,
             namespace=self.namespace.metadata.name,
