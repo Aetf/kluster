@@ -20,20 +20,26 @@ renders from the resource. A change to anything the resource is rendered
 from changes the digest, which the operator sees as a change of metadata,
 and the workload takes the resource's rendering whole; a change that reaches
 no pod template rolls no pod. A chart resource's digest is of the chart and
-the whole of the values (`marked_values`), since each such resource's spec
-is rendered from values outside its own key too, and the chart's version
-pins the operator; the component's own resource's is of its spec and the
-chart (`marked_spec`). Callers ask for nothing new: the component's values
-and specs are what they would be without the defect, and pass through here
-last.
+the whole of the values `marked_values` is handed, since each such
+resource's spec is rendered from values outside its own key too, and the
+chart's version pins the operator; the component's own resource's is of its
+spec and the chart (`marked_spec`). Callers ask for nothing new: the
+component's values and specs are what they would be without the defect, and
+pass through here last, but for what is laid over the values (below).
 
-**What the marks leave out.** The digest of a resource the component
-declares itself leaves out the operator's own configuration, the stack's
-values under `victoria-metrics-operator`. A default the operator is
-configured with there, such as one of its `VM_VMSINGLEDEFAULT_` variables,
-changes what it renders such a resource as without moving the resource's
-mark; a field such a change drops stays on that one workload. Today those
-values set nothing the operator renders a resource from.
+**What the marks leave out.** A value laid over the marked values is in no
+digest, so it is one none of the chart's VM resources is rendered from.
+Today that is Grafana's admin block, which the chart writes into Grafana's
+pod template alone, and whose Secret's name, an Output, `marked_values`
+cannot take a digest of.
+
+The digest of a resource the component declares itself leaves out the
+operator's own configuration, the stack's values under
+`victoria-metrics-operator`. A default the operator is configured with
+there, such as one of its `VM_VMSINGLEDEFAULT_` variables, changes what it
+renders such a resource as without moving the resource's mark; a field such
+a change drops stays on that one workload. Today those values set nothing
+the operator renders a resource from.
 
 **Its boundary** is everything that exists for the layer: every mention of
 `operator_updates`, `RENDERED_FROM` or `tests/test_operator_updates.py`, the

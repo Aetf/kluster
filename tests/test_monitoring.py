@@ -52,7 +52,7 @@ from k8s_base_installation import (
     sealed_without,
 )
 from k8s_quantity import quantity
-from mock_monitor import Recorder, declaring, run_under_backstop
+from mock_monitor import AUTONAME_SUFFIX, Declaration, Recorder, declaring, run_under_backstop
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.s3.models import s3_backends
 from node_selection import schedulable
@@ -391,11 +391,13 @@ def test_each_store_writes_in_the_class_that_caps_what_it_writes_to_the_disk_etc
 # -- Grafana's admin -----------------------------------------------------------------
 
 
-def _grafana_admin(run: Run) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The chart's `grafana.admin` values, and the Secret declared under the name they give."""
+def _grafana_admin(run: Run) -> tuple[dict[str, Any], Declaration]:
+    """The chart's `grafana.admin` values, and the Secret declared with no stated name whose generated name they give."""
     admin = _values(run)['grafana']['admin']
     (secret,) = [
-        it.inputs for it in run.monitor.of_type(SECRET) if it.inputs['metadata']['name'] == admin['existingSecret']
+        it
+        for it in run.monitor.of_type(SECRET)
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == admin['existingSecret']
     ]
     return admin, secret
 
@@ -414,11 +416,16 @@ def test_grafanas_admin_is_a_secret_the_program_declares_with_a_password_generat
     annotation (`templates/secret.yaml` L1, `templates/deployment.yaml` L44),
     and its pod reads the two keys `userKey` and `passwordKey` name from that
     Secret, in the release's namespace (`templates/_pod.tpl` L1420-1433).
+
+    The name is the one the provider generates, which a replaced password
+    changes, so the replacement is in Grafana's pod template and rolls it: a
+    Grafana started again over its database keeps the password it created the
+    admin with.
     """
     admin, secret = _grafana_admin(applied)
-    data = secret['stringData']
+    data = secret.inputs['stringData']
 
-    assert secret['metadata']['namespace'] == applied.inputs(CHART, STACK)['namespace']
+    assert secret.inputs['metadata']['namespace'] == applied.inputs(CHART, STACK)['namespace']
     # The password reaches the engine as a secret, and so state as one.
     assert {key: data[key] for key in SECRET_ENVELOPE} == SECRET_ENVELOPE
     assert admin['userKey'] in data['value']
@@ -638,10 +645,7 @@ def test_the_stack_chart_still_installs_the_grafana_the_token_filter_answers() -
 
 def test_the_chart_is_installed_behind_grafanas_secret(applied: Run) -> None:
     """Grafana's pod reads the Secret when it starts, and pulumi-kubernetes waits for the pod to be ready."""
-    admin, _ = _grafana_admin(applied)
-    (declared,) = [
-        it for it in applied.monitor.of_type(SECRET) if it.inputs['metadata']['name'] == admin['existingSecret']
-    ]
+    _, declared = _grafana_admin(applied)
 
     assert applied.urn(SECRET, declared.name) in applied.dependencies(CHART, STACK)
 
@@ -1078,7 +1082,7 @@ def test_each_mutating_endpoint_of_the_store_takes_a_generated_key_no_rendered_o
     spec = _values(applied)['vmsingle']['spec']
     mounted = set(spec.get('secrets', []))
     secrets = {
-        (it.inputs['metadata']['namespace'], it.inputs['metadata']['name']): it
+        (it.inputs['metadata']['namespace'], it.inputs['metadata'].get('name')): it
         for it in applied.monitor.of_type(SECRET)
     }
     generated = {Generating.generated(it.name) for it in applied.monitor.of_type(PASSWORD)}
