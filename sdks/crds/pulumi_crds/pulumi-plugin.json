@@ -1,7 +1,7 @@
 {
   "resource": true,
   "name": "kubernetes",
-  "version": "4.34.2",
+  "version": "4.35.2",
   "extensionParameterization": {
     "name": "crds",
     "version": "1.0.0",
