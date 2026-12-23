@@ -104,13 +104,14 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import ClassVar, Literal, get_args
+from typing import Annotated, ClassVar, Literal, get_args
 from urllib.parse import urlsplit
 
 from pulumi.runtime import rpc
 
 from kluster.lib import workstation as lib_workstation
 from kluster.lib.pulumi_cli import Runner
+from kluster.lib.secret import Secret
 from kluster.lib.state_backend import settings as appliance_settings
 
 from ... import conventions
@@ -441,15 +442,17 @@ class Context:
     runner: Runner = pulumi_config.run_pulumi
     #: How a manual row asks. `getpass`, so a typed value never echoes.
     ask: Callable[[str], str] = getpass.getpass
-    _forge: Forge | None = field(default=None, init=False, repr=False, compare=False)
-    _vault: escrow.Vault | None = field(default=None, init=False, repr=False, compare=False)
-    _environment: pulumi_config.BackendEnvironment | None = field(default=None, init=False, repr=False, compare=False)
+    _forge: Annotated[Forge | None, Secret] = field(default=None, init=False, repr=False, compare=False)
+    _vault: Annotated[escrow.Vault | None, Secret] = field(default=None, init=False, repr=False, compare=False)
+    _environment: Annotated[pulumi_config.BackendEnvironment | None, Secret] = field(
+        default=None, init=False, repr=False, compare=False
+    )
     #: The first refusal at the bound of each backend that gave one, keyed by
     #: the URL in the environment its run was started with, which is the
     #: caller's own where the stack names none and keeps the caller's; None
     #: for a run started with none, against the backend the CLI's own login
     #: names.
-    _timed_out: dict[str | None, pulumi_config.BackendTimedOut] = field(
+    _timed_out: Annotated[dict[str | None, pulumi_config.BackendTimedOut], Secret] = field(
         default_factory=dict[str | None, pulumi_config.BackendTimedOut], init=False, repr=False, compare=False
     )
 

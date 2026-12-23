@@ -50,8 +50,10 @@ import tempfile
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
 from kluster.lib import Refused, stack_environment
+from kluster.lib.secret import Secret
 from kluster.scripts.credentials import oci_recovery, pulumi_config
 
 #: Where the forge's `main` is read from, as `git ls-remote` names it.
@@ -263,7 +265,7 @@ class Environments:
     the run starts (`helm_homes`).
     """
 
-    base: Mapping[str, str] = field(repr=False)
+    base: Annotated[Mapping[str, str], Secret] = field(repr=False, compare=False)
     helm: Path
     #: Where `physical`'s passphrase is read: its workstation slot, refused
     #: with the command that fills it where it holds none.

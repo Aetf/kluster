@@ -44,13 +44,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import oci
 
 from kluster.lib import Refused, stack_environment
+from kluster.lib.secret import Secret
 
 from ... import conventions
 from . import derived, lifecycle, oci_iam, pulumi_config, workstation
@@ -110,11 +111,11 @@ class Reading:
 class Session:
     """The SDK clients every verb uses, signing as one API key."""
 
-    compute: Any
-    blockstorage: Any
-    network: Any
-    work_requests: Any
-    identity: Any
+    compute: Annotated[Any, Secret] = field(repr=False, compare=False)
+    blockstorage: Annotated[Any, Secret] = field(repr=False, compare=False)
+    network: Annotated[Any, Secret] = field(repr=False, compare=False)
+    work_requests: Annotated[Any, Secret] = field(repr=False, compare=False)
+    identity: Annotated[Any, Secret] = field(repr=False, compare=False)
 
     @classmethod
     def open(cls, key: oci_iam.ApiKey, *, endpoint: str | None = None) -> Session:

@@ -1,4 +1,4 @@
-"""No record in the credential surface prints a secret it carries.
+"""No record prints a field it marks as a secret.
 
 A dataclass gets a repr for free, and the free one prints every field. That is
 one `%r` in a log line, or one `assert a == b` between two of them that pytest
@@ -6,11 +6,11 @@ then renders, away from putting a live credential into a transcript that
 outlives the run — and a transcript is exactly where a credential cannot be
 retired from, because nobody knows it is there.
 
-The protection is two annotations on every secret field, and neither covers
-for the other. `field(repr=False)` keeps the value out of the repr, which is
-what a log line's `%r` prints and what a failed assertion's first line prints
-for each side. That is all it does: it keeps the value out of a log line, not
-out of an assertion diff. Pytest explains a failed `==` between two dataclasses
+What protects a secret field is two annotations, and neither covers for the
+other. `field(repr=False)` keeps the value out of the repr, which is what a
+log line's `%r` prints and what a failed assertion's first line prints for
+each side. That is all it does: it keeps the value out of a log line, not out
+of an assertion diff. Pytest explains a failed `==` between two dataclasses
 of one type by drilling into every field that takes part in the comparison —
 `compare=True`, the default — whatever its repr, and prints each one that
 differs as `field: <left> != <right>`. `field(compare=False)` is what keeps a
@@ -25,22 +25,12 @@ fields before printing the record. What the marker cannot catch is a
 credential in a field nobody marked, and that residual is stated where the
 marker is declared.
 
-**The modules `MODULES` names do not carry the marker yet — `slots`, whose
-file another change holds — and a census holds them instead**: it pins, for every record in them, which of its fields carry
-secrets and which do not, and then holds both halves against the classes
-themselves. A field added to any of them fails here until its author has said
-which half it is in — the failure mode being guarded is a field added later to
-a class that was safe when it was written. A module leaves the census on the
-commit that marks its secret fields (the remaining modules are queued on
-kluster-ops#587), and from then on it is the marker's residual that applies to
-it: a new field there is held to nothing until it is marked.
-
 **Out of comparison means that two records differing only in a secret are
 equal and hash alike**: a set or a mapping keyed by them keeps one of two
 credentials, and a record whose only unhashable field is a secret mapping
 hashes instead of refusing. So none of them is compared by value, kept in a
 set, used as a mapping key or cached over, and no record is named as an
-exception: every secret field is held to both annotations. A test that
+exception: every marked field is held to both annotations. A test that
 compares two of them compares their public fields, and a test that has to know
 which secret a record carries reads the field itself, as the SSH provider's
 tests read the key a session opened with. A record declared with `eq=False` —
@@ -52,14 +42,7 @@ of constructs that print their contents: everything else inherits `object`'s
 repr and discloses nothing but a type and an address. Only the first of the
 three can hide a field, so the rule for the other two is not an annotation but
 a prohibition — a `NamedTuple` or a `TypedDict` may carry no secret at all, and
-both the marker's case and the census refuse one that says it does.
-
-**No module joins the census**: one that grows a record carrying a
-credential marks the field instead. The census's boundary is deliberate rather
-than exhaustive: it proves nothing about a class in a module it does not name, and
-a module is covered whole or not at all, because a record censused by class
-alone leaves the next record in the same module uncaught. The marker has no
-such boundary: the package is walked whole.
+one that marks a field fails here.
 
 **A field typed `pulumi.Input[str]` is classified by what it holds, not by the
 `Output` it holds in production.** An `Output`'s repr discloses nothing, but
@@ -70,21 +53,28 @@ mounted file's contents, an initial state's contents, the ACME token, and a
 produced Secret's own data.
 
 **A field that holds a library's object is classified by what the object
-holds, not by what it prints**, as `pki.Authority`'s key is. `kdbx` is here
-for that class of field: an unlocked `PyKeePass` holds the master password and
-prints only its type and address. Such a field is filled with the kind of value it holds in production wherever that value
-prints what it carries, and with the bare sentinel where it does not
-(`SHAPED`).
+holds, not by what it prints**, as `pki.Authority`'s key is. An unlocked
+`PyKeePass`, which `kdbx` keeps, holds the master password, and an SDK client
+holds the key it signs with: OCI's in `oci_iam` and `oci_recovery`, Anthropic's
+in the model gates. Each prints only its type and address, and each is marked.
+OCI's clients in `monitoring.state_backend_checkpoint.Clients` hold a key as
+well and are not marked: that module runs in an image without `kluster`, so it
+cannot import the marker. Such a field is filled with the kind of value it
+holds in production wherever that value prints what it carries, and with the
+bare sentinel where it does not (`SHAPED`).
 
 **A field that holds a record is classified by what that record prints**, in
 its repr and in pytest's explanation of a comparison, not by what it holds:
 `pulumi_config.Stack` carries the stack passphrase through a
 `BackendEnvironment` that keeps the function that finds it out of both, and
 the last two tests here pin that mechanism.
-The one exception is a field already out of the repr for another reason —
-`Context`'s caches, the forge with its admin token among them — which
-the census records as secret, since every hidden field has to be one it can
-name.
+The one exception is a field that tells a reader of the record nothing, and so
+is kept out of the repr and out of comparison whatever it holds. Such a field
+is classified by what it holds. `slots.Context` keeps what a command opened in
+such fields, and marks each of them: the forge, the escrow and the backend
+environment carry a credential, and the refusals beside them are keyed by the
+whole URL of the backend that gave them, which can carry a password. The
+escrow a drill's `steps.Sitting` holds is another.
 """
 
 from __future__ import annotations
@@ -113,7 +103,7 @@ from kluster.scripts.credentials import (
     slots,
 )
 
-#: The sentinel written into every secret field of every record built below, and looked for
+#: The sentinel written into every marked field of every record built below, and looked for
 #: in the repr. Distinctive because the assertion that it is *absent* is only
 #: worth anything if a value that shape could not have arrived by accident.
 SECRET = 'SECRET-fbb1a7-MUST-NOT-BE-PRINTED'
@@ -125,71 +115,13 @@ PUBLIC = 'public-fbb1a7'
 
 @final
 @dataclass(frozen=True)
-class Census:
-    """One record, split into what it may print and what it may not.
-
-    Both halves are written out rather than one derived from the other: the
-    whole point is that adding a field to a censused class is a failure until
-    somebody classifies it, and a derived half would classify it silently.
-
-    Space-separated because these are names in declaration order and the lists
-    are read far more often than they are edited.
-    """
-
-    #: Every field of the class, in declaration order.
-    all: str
-    #: The subset that carries credential material.
-    secret: str = ''
-
-    @property
-    def names(self) -> tuple[str, ...]:
-        return tuple(self.all.split())
-
-    @property
-    def secrets(self) -> tuple[str, ...]:
-        return tuple(self.secret.split())
-
-
-#: The modules whose records this census covers: the ones whose secret fields
-#: do not carry the marker yet.
-MODULES: tuple[ModuleType, ...] = (slots,)
-
-CENSUS: dict[type, Census] = {
-    # The caches hold the forge, an opened escrow and the backend environment,
-    # each a record with a secret of its own, and the refusals of each backend
-    # that did not answer, which hold none; they are out of the repr and out of
-    # comparison for being caches, and the first three for their secrets too.
-    # `open_forge` is a function, which holds no value to print.
-    slots.Context: Census(
-        'open_forge open_vault open_environment project runner ask _forge _vault _environment _timed_out',
-        secret='_forge _vault _environment _timed_out',
-    ),
-    slots.Decided: Census('where constant'),
-    slots.Derived: Census('label'),
-    slots.Issued: Census('role'),
-    slots.Manual: Census('describes console command taken'),
-    slots.Minted: Census('command unbuilt'),
-    slots.PulumiConfig: Census('stack key'),
-    slots.Recorded: Census('term what'),
-    slots.Row: Census('register source targets pending'),
-    slots.SealedSecret: Census('what'),
-    slots.StateRead: Census('stack output'),
-}
-
-
-@final
-@dataclass(frozen=True)
 class Record:
-    """One record under test: every field it has, and the subset it may not print.
-
-    Built from a census row for a module the census holds, and from the marker
-    for every other record that carries one.
-    """
+    """One record under test: every field it has, and the subset it may not print, read off the marker."""
 
     cls: type
     #: Every field of the record, in declaration order.
     names: tuple[str, ...]
-    #: The subset that carries credential material.
+    #: The marked subset.
     secrets: tuple[str, ...]
 
     @property
@@ -243,15 +175,7 @@ def _marked(cls: type) -> tuple[str, ...]:
 
 
 def _hidden(cls: type) -> set[str]:
-    """The fields a record keeps out of its repr.
-
-    Empty for everything but a dataclass, and not because those are safe: a
-    `NamedTuple` and a `TypedDict` have no per-field repr control to set, which
-    is why the census forbids a secret in one rather than asking for an
-    annotation that does not exist.
-    """
-    if _kind(cls) != 'dataclass':
-        return set()
+    """The fields a dataclass keeps out of its repr."""
     return {spec.name for spec in dataclasses.fields(cls) if not spec.repr}
 
 
@@ -287,15 +211,9 @@ MARKED: list[Record] = sorted(
     key=lambda record: record.id,
 )
 
-#: Every record the census holds, with its secrets as the census lists them.
-CENSUSED: list[Record] = sorted(
-    (Record(cls, entry.names, entry.secrets) for cls, entry in CENSUS.items()), key=lambda record: record.id
-)
-
-
-def _records(records: list[Record]) -> pytest.MarkDecorator:
-    """Drive a per-record test over `records`, so that a failure names the record rather than a row number."""
-    return pytest.mark.parametrize('record', records, ids=[record.id for record in records])
+#: Drives a case over every marked record, so that a failure names the record
+#: rather than a row number.
+_every_marked_record = pytest.mark.parametrize('record', MARKED, ids=[record.id for record in MARKED])
 
 
 #: The secret fields filled with the kind of value they hold in production, the
@@ -423,7 +341,7 @@ def test_the_package_has_marked_records() -> None:
     assert MARKED, 'no record in the package carries the marker'
 
 
-@_records(MARKED)
+@_every_marked_record
 def test_every_marked_field_is_out_of_the_repr_and_out_of_comparison(record: Record) -> None:
     """The relation the marker exists for, held against every marked field in the package.
 
@@ -444,67 +362,11 @@ def test_every_marked_field_is_out_of_the_repr_and_out_of_comparison(record: Rec
     assert not compared, f'{record.id} compares {", ".join(compared)}: declare it field(compare=False)'
 
 
-@pytest.mark.parametrize('module', MODULES, ids=[module.__name__.rsplit('.', 1)[1] for module in MODULES])
-def test_a_censused_module_carries_no_marker(module: ModuleType) -> None:
-    """A module is held by the census or by the marker, so that the two never disagree about one record.
-
-    The commit that marks a module's secret fields takes the module out of
-    `MODULES` and its rows out of `CENSUS` in the same change.
-    """
-    marked = sorted(record.id for record in MARKED if record.cls.__module__ == module.__name__)
-
-    assert not marked, f'{module.__name__} carries the marker, so it leaves the census: {", ".join(marked)}'
-
-
-@pytest.mark.parametrize('module', MODULES, ids=[module.__name__.rsplit('.', 1)[1] for module in MODULES])
-def test_every_record_in_these_modules_is_censused(module: ModuleType) -> None:
-    """A new record joins the census, rather than arriving unclassified.
-
-    The half that keeps this from being a list somebody forgets: a dataclass
-    added to one of these modules fails here on the commit that adds it, which
-    is where deciding whether it carries a credential costs nothing.
-    """
-    missing = sorted(cls.__name__ for cls in _declared(module) - set(CENSUS))
-
-    assert not missing, f'{module.__name__} declares records this census does not classify: {", ".join(missing)}'
-
-
-@_records(CENSUSED)
-def test_the_census_names_exactly_the_fields_the_record_has(record: Record) -> None:
-    """And so a field added to a censused record fails until it is classified."""
-    assert _field_names(record.cls) == record.names, record.id
-    assert set(record.secrets) <= set(record.names), f'{record.id} calls a field secret that it does not have'
-
-
-@_records(CENSUSED)
-def test_every_secret_field_is_declared_out_of_the_repr(record: Record) -> None:
-    """`field(repr=False)`, held against the census rather than against a reading of the file."""
-    assert _hidden(record.cls) == set(record.secrets), record.id
-
-
-@_records(CENSUSED)
-def test_a_record_that_cannot_hide_a_field_carries_no_secret(record: Record) -> None:
-    """A `NamedTuple` or a `TypedDict` is refused the secret rather than annotated.
-
-    Neither construct has a per-field repr control, so there is nothing to set
-    and the census would be recording a protection that does not exist. What is
-    left is to keep credential material out of them, which is a design rule and
-    is held here.
-    """
-    kind = _kind(record.cls)
-    if kind == 'dataclass':
-        return
-    assert not record.secrets, (
-        f'{record.id} is a {kind} and cannot keep a field out of its repr: '
-        f'carry {", ".join(record.secrets)} in a dataclass instead'
-    )
-
-
-@_records(CENSUSED + MARKED)
+@_every_marked_record
 def test_a_filled_record_prints_none_of_its_secrets(record: Record) -> None:
     """The property itself, measured on a repr rather than inferred from an annotation."""
     if _kind(record.cls) != 'dataclass':
-        # Nothing to measure: the cases above forbid the secret outright, and
+        # Nothing to measure: the case above forbids the secret outright, and
         # neither of the other two constructs can be built past its constructor
         # the way `_filled` builds a dataclass.
         return
@@ -518,13 +380,12 @@ def test_a_filled_record_prints_none_of_its_secrets(record: Record) -> None:
     for field_name in record.secrets:
         assert SECRET in repr(getattr(instance, field_name)), f'{record.id}.{field_name} was not filled'
     assert SECRET not in printed, f'{record.id} prints a secret: {printed}'
-    if record.names:
-        assert PUBLIC in printed or not set(record.names) - set(record.secrets), (
-            f'{record.id} prints nothing at all, so the assertion above is vacuous'
-        )
+    assert PUBLIC in printed or not set(record.names) - set(record.secrets), (
+        f'{record.id} prints nothing at all, so the assertion above is vacuous'
+    )
 
 
-@_records(CENSUSED + MARKED)
+@_every_marked_record
 def test_a_failed_comparison_of_two_filled_records_prints_none_of_their_secrets(
     pytestconfig: pytest.Config, record: Record
 ) -> None:

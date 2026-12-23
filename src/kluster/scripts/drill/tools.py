@@ -46,10 +46,11 @@ import signal
 import subprocess as sp
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Annotated, Protocol
 
+from kluster.lib.secret import Secret
 from kluster.scripts import manual_run
 from kluster.scripts.drill import record
 
@@ -77,7 +78,7 @@ class Completed:
 
     argv: tuple[str, ...]
     exit: int
-    out: str = ''
+    out: Annotated[str, Secret] = field(default='', repr=False, compare=False)
     err: str = ''
 
     @property

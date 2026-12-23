@@ -58,13 +58,14 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Protocol, cast
 
 import anthropic
 from anthropic.types.beta import BetaCacheControlEphemeralParam, BetaMessage, BetaTextBlockParam
 
 from kluster.lib import acquisition
+from kluster.lib.secret import Secret
 from kluster.scripts.credentials import escrow
 from kluster.scripts.credentials import workstation as slots
 
@@ -263,7 +264,7 @@ class Waits(anthropic.Middleware):
 class Messages:
     """`Model` through the Messages API."""
 
-    client: anthropic.Anthropic
+    client: Annotated[anthropic.Anthropic, Secret] = field(repr=False, compare=False)
     #: What a wait for the rate limit sleeps on; a case hands one that only records.
     sleep: Callable[[float], None] = time.sleep
 

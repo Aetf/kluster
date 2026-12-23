@@ -1,8 +1,9 @@
 """The marker a field carrying credential material is declared with.
 
-A record field that holds a credential is declared `Annotated[<its type>,
-Secret]` — `Annotated[str, Secret]`, `Annotated[pulumi.Input[str], Secret]` —
-and kept out of the record's repr and out of its comparison:
+A record field is marked as holding a credential by the type it is declared
+with, `Annotated[<its type>, Secret]` — `Annotated[str, Secret]`,
+`Annotated[pulumi.Input[str], Secret]` — and a marked field is kept out of the
+record's repr and out of its comparison:
 
     password: Annotated[str, Secret] = field(repr=False, compare=False)
 
@@ -31,8 +32,9 @@ The marker spans all of them.
 
 **What nothing here stops is a credential in a field nobody marked.** Neither
 the checker nor the case can tell an unmarked `str` that holds a password from
-one that holds a host name, so a new secret field is held to the two
-annotations from the commit that marks it, and not before.
+one that holds a host name, and no case asks which of the two a new field
+holds, so a new secret field is held to the two annotations from the commit
+that marks it, and not before.
 
 **What is marked is read in one place, `marked`**: the repr checks, the state
 backend's bill of materials and the device files' secret outputs all ask it,

@@ -65,6 +65,7 @@ import base64
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
 import pulumi
 import pulumi_b2 as b2
@@ -74,6 +75,7 @@ from cryptography.hazmat.primitives import serialization
 
 from kluster import conventions
 from kluster.components.state_backend.hooks import Replacement
+from kluster.lib.secret import Secret
 from kluster.lib.state_backend import committed, render, settings
 from kluster.providers.oci_objects import ArtifactObject
 from kluster.providers.postgres_tls import Readiness
@@ -212,9 +214,9 @@ class Keys:
 
     ca_certificate: str
     server_certificate: str
-    server_key: str = field(repr=False, compare=False)
+    server_key: Annotated[str, Secret] = field(repr=False, compare=False)
     #: OpenSSH's own private-key format.
-    ssh_host_key: str = field(repr=False, compare=False)
+    ssh_host_key: Annotated[str, Secret] = field(repr=False, compare=False)
 
 
 #: The `credentials derived` row that issues the server key and certificate.

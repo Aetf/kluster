@@ -42,12 +42,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from kluster import conventions
 from kluster.conventions import schedule
 from kluster.lib import Refused, stack_addresses, versions, workstation
 from kluster.lib.monitoring.vmsingle import store_workload
+from kluster.lib.secret import Secret
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import derived, escrow, oci_recovery, pulumi_config, sealing
@@ -124,7 +125,7 @@ class Sitting:
     ahead: tuple[str, ...] = ()
     #: The escrow, opened with the kit at the start of a run that restores the
     #: sealing key.
-    vault: escrow.Vault | None = field(default=None, repr=False)
+    vault: Annotated[escrow.Vault | None, Secret] = field(default=None, repr=False, compare=False)
     #: The peak recorder, once a step has started it.
     recorder: Background | None = None
 

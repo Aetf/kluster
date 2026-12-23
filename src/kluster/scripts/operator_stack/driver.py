@@ -53,10 +53,11 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Annotated, Any, Protocol, cast
 
 from kluster import conventions
 from kluster.lib import Refused, bundle, pulumi_cli, stack_environment, state_only, workstation
+from kluster.lib.secret import Secret
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import appliance, checkpoint, landing, progress
@@ -237,7 +238,7 @@ class Run:
     stack: str
     checkout: Path
     #: The variables the stack's runs are given (`operator_variables`).
-    variables: Mapping[str, str] = field(repr=False)
+    variables: Annotated[Mapping[str, str], Secret] = field(repr=False, compare=False)
     #: The directory Helm's homes are under for every `pulumi` run of the stack
     #: (`manual_run.ci_helm`): the command line's, empty when the run opens
     #: and removed with it (`manual_run.helm_homes`).
@@ -253,7 +254,9 @@ class Run:
     confirm: Callable[[str], bool] = ask
     #: The environment the driver itself was started in, which every run
     #: inherits less what `stack_environment` decides.
-    base: Mapping[str, str] = field(default_factory=lambda: dict(os.environ), repr=False)
+    base: Annotated[Mapping[str, str], Secret] = field(
+        default_factory=lambda: dict(os.environ), repr=False, compare=False
+    )
     #: The stack's own gate, where it has one (`appliance`).
     gate: appliance.Gate | None = None
     #: The forge's `main` the run started from, read before a committed

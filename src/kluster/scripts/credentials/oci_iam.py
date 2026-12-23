@@ -641,7 +641,7 @@ class Domain:
     rights, which the account root holds and the seed does not.
     """
 
-    client: Any
+    client: Annotated[Any, Secret] = field(repr=False, compare=False)
     #: The endpoint `client` is addressed at, carried with it rather than
     #: beside it: a session hands its domain on to the session of a key it has
     #: just minted, and a client whose endpoint is unknown -- or an endpoint
@@ -785,7 +785,7 @@ class Iam:
     """The tenancy's IAM, as seen through one API key."""
 
     tenancy: str
-    identity: Any
+    identity: Annotated[Any, Secret] = field(repr=False, compare=False)
     #: The OCID this session signs as. It decides which half of the domains
     #: API a call belongs to: its own user is self-service, anyone else's is
     #: administrative -- so it has no default. A session that did not know

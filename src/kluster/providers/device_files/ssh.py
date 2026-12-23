@@ -342,7 +342,7 @@ class CommandResult:
     """The outcome of one command, whatever its exit status."""
 
     exit_status: int
-    stdout: bytes
+    stdout: Annotated[bytes, Secret] = field(repr=False, compare=False)
     stderr: str
 
     @property

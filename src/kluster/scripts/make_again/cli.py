@@ -43,12 +43,14 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Annotated
 
 from kluster import conventions
 from kluster.lib import Refused
+from kluster.lib.secret import Secret
 from kluster.lib.state_backend import table
 from kluster.scripts import ci_stack, manual_run
 from kluster.scripts.backup_bucket import archive, hide, rclone
@@ -116,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
 class Buckets:
     """The archives in their bucket, each read under its namespace's writer key out of `physical`'s outputs."""
 
-    outputs: Mapping[str, object]
+    outputs: Annotated[Mapping[str, object], Secret] = field(repr=False, compare=False)
     stack: str
 
     def _reach(self, name: Ref) -> tuple[hide.Prefix, dict[str, str]]:
