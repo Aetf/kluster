@@ -325,7 +325,7 @@ per-app number:
     `ReplicationSource` with the restic mover, scheduled by the retention
     class. It copies a clone of the claim (cluster/storage.md §3.1), and
     writes to the repository at
-    `conventions.volsync_repo_path` of its namespace and its base name
+    `conventions.repo_path` of its namespace and its base name
     (`<bucket>/volsync/<namespace>/<name>`). The repository's password
     is generated into state and protected, since restic opens the
     repository under that password alone; a land retried after a revert
@@ -342,7 +342,7 @@ per-app number:
 -   **The other backup families plug into the same frame**: CNPG barman
     retention expressed from the same class constants; the monitoring
     stack's `vmbackup` copies of its VictoriaMetrics stores, at
-    `conventions.backup.metrics_repo_path`, under a writer key of their
+    `conventions.repo_path`, under a writer key of their
     own that `k8s-base`, which declares the monitoring stack, carries
     sealed rather than `apps`; etcd snapshots
     (hourly, ~14d), a platform job of `k8s-base` (storage.md §5), and
@@ -460,7 +460,7 @@ per-app number:
         durability and the drill its proof. It has no disruption budget, which over one instance would
         refuse every eviction and hang each drain of its node.
     -   **The archive**: the Barman Cloud plugin as its WAL archiver,
-        to `conventions.barman_repo_path` of the namespace and the
+        to `conventions.repo_path` of the namespace and the
         server name, the database's name, in the databases' bucket
         (cluster/storage.md §4), through an
         `ObjectStore` that reads `writer_key`, the namespace's sealed

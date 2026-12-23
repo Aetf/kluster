@@ -20,7 +20,7 @@ volume (cluster/storage.md §2):
     change to any of it is a new volume and claim.
 
 **A backed claim** carries a VolSync `ReplicationSource` with the restic mover,
-to the repository at `conventions.volsync_repo_path` of its namespace and its
+to the repository at `conventions.repo_path` of its namespace and its
 base name. The repository's password is generated into state, and its Secret
 is a SealedSecret under the base name that carries the namespace's sealed
 writer key, with the password and the repository in its template: in state,
@@ -979,7 +979,7 @@ def _quantity(size: int) -> str:
 def _repository_url(namespace: str, name: str) -> str:
     """The repository of a claim's base name: the bucket's S3 endpoint, the bucket and the path."""
     endpoint = conventions.B2_ACCOUNT.s3_endpoint
-    path = conventions.volsync_repo_path(namespace, name)
+    path = conventions.repo_path(conventions.BackupFamily.VOLSYNC, namespace, name)
     return f's3:{endpoint}/{conventions.BackupFamily.VOLSYNC.bucket}/{path}'
 
 

@@ -68,8 +68,8 @@ def _stored(family: conventions.BackupFamily) -> list[tuple[str, str]]:
 def test_the_hide_leaves_every_version_stored_and_nothing_current_under_its_prefixes_alone(
     server: s3_server.S3Server,
 ) -> None:
-    repository = conventions.volsync_repo_path(NAMESPACE, 'data')
-    archive = conventions.barman_repo_path(NAMESPACE, 'db')
+    repository = conventions.repo_path(VOLSYNC, NAMESPACE, 'data')
+    archive = conventions.repo_path(BARMAN, NAMESPACE, 'db')
     objects = [
         f'{repository}/config',
         # A second version of one name: a non-current version survives the hide too.
@@ -83,7 +83,7 @@ def test_the_hide_leaves_every_version_stored_and_nothing_current_under_its_pref
     ]
     # One name extends the claim's last part, and one is its path without
     # the separator: neither is under the repository.
-    beside = [f'{conventions.volsync_repo_path(NAMESPACE, "data-cache")}/config', repository]
+    beside = [f'{conventions.repo_path(VOLSYNC, NAMESPACE, "data-cache")}/config', repository]
     for name in [*objects, *beside]:
         server.put(VOLSYNC.bucket, name, b'a version')
     for name in archived:
@@ -172,7 +172,7 @@ def test_the_hide_proceeds_only_on_names_it_can_address_where_kubectl_read_nothi
         _ = act()
 
 
-ARCHIVE = conventions.barman_repo_path(NAMESPACE, 'db')
+ARCHIVE = conventions.repo_path(BARMAN, NAMESPACE, 'db')
 (DATABASE,) = hide.prefixes(NAMESPACE, claims=(), databases=['db'])
 
 

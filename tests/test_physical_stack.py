@@ -68,11 +68,9 @@ from unifi_controller import zone_id
 from kluster import conventions
 from kluster.components.backup import (
     BackupBucket,
-    barman_scope,
     etcd_reader_scope,
     etcd_scope,
-    metrics_scope,
-    volsync_scope,
+    family_scope,
 )
 from kluster.components.cloud.guardrails import Guardrails
 from kluster.components.gateway import Gateway, nspawn, persistence
@@ -1633,10 +1631,10 @@ async def test_each_exported_key_reaches_the_bucket_and_the_prefix_its_scope_nam
     expected = [
         (shared, etcd_scope()),
         (shared, etcd_reader_scope()),
-        (shared, volsync_scope('alpha')),
-        (shared, metrics_scope('gamma')),
-        (databases, barman_scope('alpha')),
-        (databases, barman_scope('beta')),
+        (shared, family_scope('alpha', conventions.BackupFamily.VOLSYNC)),
+        (shared, family_scope('gamma', conventions.BackupFamily.VM)),
+        (databases, family_scope('alpha', conventions.BackupFamily.BARMAN)),
+        (databases, family_scope('beta', conventions.BackupFamily.BARMAN)),
     ]
     assert {scope: declared[str(key_id)] for scope, key_id in ids.items()} == {
         scope.name: (bucket, scope.prefix, frozenset(scope.capabilities)) for bucket, scope in expected

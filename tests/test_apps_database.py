@@ -209,12 +209,12 @@ def environment(container: dict[str, Any]) -> dict[str, str]:
 
 @pytest.mark.parametrize('database', ['alpha', 'beta'])
 def test_the_archive_is_the_namespaces_barman_path_of_the_databases_name(declared: Recorder, database: str) -> None:
-    """The archiver writes under the `Cluster`'s name, and the drill reads there: `barman_repo_path` of the namespace and that name."""
+    """The archiver writes under the `Cluster`'s name, and the drill reads there: the `repo_path` of the namespace and that name."""
     cluster = named(declared, CLUSTER, 'pair', database)
     (source,) = drill_manifest(declared, 'pair', database)['spec']['externalClusters']
 
     assert archive_path(declared, 'pair', archiver(cluster)) == (
-        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.barman_repo_path("pair", database)}'
+        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.repo_path(conventions.BackupFamily.BARMAN, "pair", database)}'
     )
     assert source['plugin']['parameters'] == archiver(cluster)
 
@@ -297,7 +297,7 @@ def test_a_migrated_database_recovers_from_the_store_it_is_handed_and_archives_t
     assert credential['key'] == LEGACY.key
     assert recovery['database'] == recovery['owner'] == 'app'
     assert written.startswith(
-        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.barman_repo_path("photos", "")}'
+        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.repo_path(conventions.BackupFamily.BARMAN, "photos")}'
     )
     assert not written.startswith(LEGACY.destination_path)
 

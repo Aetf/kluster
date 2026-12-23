@@ -562,6 +562,11 @@
     repository each time it is made. So `claim` takes `storage_class`
     and the arguments of a move or a seed beside `off` alone
     ([cluster/storage.md](../cluster/storage.md) §3.1).
+*   **Updated:** 2026-12-23. One function gives the path of every backup
+    family, `conventions.repo_path`, and one the scope of its key,
+    `family_scope`, where each family had one of each. §4.2, §4.3, §4.6
+    and §10.1's slices 5 and 8 name them; every path and scope is the
+    same.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -1904,8 +1909,8 @@ canary cluster-infra.md §2 requires lands with Authelia's component
     `ReplicationSource` with the restic mover and `copyMethod: Clone`,
     scheduled by the class, and what fills the claim each time it is
     made, from the copy of its repository its declaration names, the
-    newest by default (storage.md §3.1). The repository is at `conventions.volsync_repo_path`,
-    which a land retried after a
+    newest by default (storage.md §3.1). The repository is at
+    `conventions.repo_path`, which a land retried after a
     revert initializes again once its rollback has hidden the first
     land's repository (§3.6). It generates the repository's
     password into state, as credentials.md §3 says it does, and its
@@ -2069,7 +2074,7 @@ latency is NFS's until a measurement says otherwise
 
 A database is a CNPG `Cluster` on a claim of `local`, held to the
 architecture its data directory is written on, archiving through the
-barman plugin to the backup bucket at `conventions.barman_repo_path`,
+barman plugin to the backup bucket at `conventions.repo_path`,
 with its scheduled backup and retention taken from a retention class
 (workloads.md §3). Three decisions are taken here.
 
@@ -2216,9 +2221,8 @@ pair stays on the VPS until the decommission (dns.md §2).
     deletes it. Its register row says exactly that. **New rule**,
     landing in credentials.md §3.
 *   **The backup bucket's writer keys stay `physical`'s**, one scope per
-    namespace and family on the bucket (`volsync_scope`,
-    `barman_scope`), each minted from the B2 management key as
-    credentials.md §3 already has it. Which namespaces back anything up
+    namespace and family on the bucket (`family_scope`), each minted from
+    the B2 management key as credentials.md §3 already has it. Which namespaces back anything up
     becomes a census, `conventions.backup.BACKED_NAMESPACES`, because
     three programs agree on it: `physical` declares each namespace's
     scopes from it, `credentials` seals their keys, and `apps` declares
@@ -3605,7 +3609,7 @@ program before it.
     reaches the bucket (drop any); every mover states its security
     context and resources, and every source `copyMethod: Direct` (leave
     them out); a backed claim's source schedules by its class and writes
-    to `volsync_repo_path` of its namespace and name (hard-code a cron
+    to `repo_path` of its namespace and name (hard-code a cron
     line; name another path); its repository Secret carries the
     namespace's sealed writer key under the claim's base name, with a
     password generated in state (seal a value per claim; write the
@@ -3714,7 +3718,7 @@ which owns workloads.md before it.
     `docs/declarative/workloads.md`, `docs/cluster/storage.md`,
     `docs/operations.md`.
 *   **Tests that fail without it**: the cluster archives to
-    `barman_repo_path` of its namespace and its name (archive under
+    `repo_path` of its namespace and its name (archive under
     another server name); a recovering cluster bootstraps
     from the store it is handed and archives to the bucket (archive back
     to the legacy store); the drill's role reaches only its namespace,

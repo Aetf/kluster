@@ -99,24 +99,6 @@ BULKY = RetentionClass(name='bulky', schedule='0 4 * * 0', period=dt.timedelta(w
 RETENTION_CLASSES = (STANDARD, PRECIOUS, BULKY)
 
 
-#: One bucket layout, so the backup inventory is derivable from the program.
-def volsync_repo_path(namespace: str, pvc: str) -> str:
-    """The restic repository of a claim's base name.
-
-    The bucket remembers every path written, so a change to this layout
-    strands each repository already at the path it gave.
-    """
-    return f'volsync/{namespace}/{pvc}'
-
-
-def barman_repo_path(namespace: str, cluster: str) -> str:
-    return f'cnpg/{namespace}/{cluster}'
-
-
-def metrics_repo_path(namespace: str, store: str) -> str:
-    return f'vm/{namespace}/{store}'
-
-
 ETCD_SNAPSHOT_PREFIX = 'etcd'
 #: The name of the etcd snapshots' scope on the backup bucket: the name
 #: `physical` mints the scope's writer key under and exports it by, which
@@ -172,18 +154,20 @@ class BackupFamily(StrEnum):
     """What fills a namespace's prefix of the bucket, one writer key each.
 
     A family's value is the word its prefix of the bucket and its key's scope
-    begin with, so one namespace's keys never share a prefix (storage.md §4).
-    Which bucket a family belongs in is storage.md §4's rule on listings.
+    begin with (`repo_path`, `writer_scope`), so one namespace's keys never
+    share a prefix (storage.md §4). The bucket remembers every path written, so
+    a change to a value strands each backup already under it. Which bucket a
+    family belongs in is storage.md §4's rule on listings.
     """
 
     VOLSYNC = 'volsync'
     """The restic repositories of the namespace's claims under a retention
-    class, at `volsync_repo_path`."""
+    class, each named by its claim's base name."""
     BARMAN = 'cnpg'
-    """The archives of the namespace's databases, at `barman_repo_path`."""
+    """The archives of the namespace's databases, each named by its database's server name."""
     VM = 'vm'
-    """The `vmbackup` copies of the namespace's VictoriaMetrics stores, one
-    per store, at `metrics_repo_path`."""
+    """The `vmbackup` copies of the namespace's VictoriaMetrics stores, each
+    named by its store."""
 
     @property
     def bucket(self) -> str:
@@ -193,6 +177,17 @@ class BackupFamily(StrEnum):
                 return BUCKET_DATABASES
             case BackupFamily.VOLSYNC | BackupFamily.VM:
                 return BUCKET_BACKUP
+
+
+def repo_path(family: BackupFamily, namespace: str, name: str = '') -> str:
+    """Where one of a family's stores is in the family's bucket: the restic repository, the archive or the copy `name`.
+
+    With no name it is the prefix of every store of the family in the
+    namespace, with its trailing `/`. It is the one layout of the families'
+    stores, so what each family backs up is derivable from the program, and a
+    change to it strands each backup already at the path it gave.
+    """
+    return f'{family.value}/{namespace}/{name}'
 
 
 def writer_scope(namespace: str, family: BackupFamily) -> str:

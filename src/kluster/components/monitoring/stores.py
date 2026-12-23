@@ -10,7 +10,7 @@ downsamples nothing, so a subset kept for good needs an instance of its own.
 
 **Each store is copied hourly to the backup bucket by `vmbackup`**, from an
 instant snapshot of hard links to the store's immutable parts, under
-`conventions.backup.metrics_repo_path`: one CronJob per store, the two at
+`conventions.repo_path`: one CronJob per store, the two at
 different minutes, mounting the store's claim, so the job's pod lands on the
 store's node with it and, since it can run nowhere else, runs at the held
 priority as the store does (`CONSTRAINTS`). Each of its containers that reads
@@ -211,7 +211,7 @@ class Store:
     @property
     def repository(self) -> str:
         """Where its backup is in the bucket."""
-        return conventions.metrics_repo_path(conventions.MONITORING_NAMESPACE, self.name)
+        return conventions.repo_path(conventions.BackupFamily.VM, conventions.MONITORING_NAMESPACE, self.name)
 
     @property
     def record(self) -> str | None:
