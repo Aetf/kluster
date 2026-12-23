@@ -944,8 +944,11 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > record, and `dns` rewrites it to the `lan` VIP. The doors' apex in
 > `jiahui.love` publishes no record: it is that zone's apex record,
 > which `dns` holds at the balancer's addresses (§2, §6). Of Wave C,
-> the program wires immich, whose `photos` row is held, so nothing
-> publishes its record or its rewrite until its cut.
+> the program wires immich and jellyfin, whose `photos` and `tube` rows
+> are held, so nothing publishes a record or a rewrite of either until
+> their cut; and shoko, on `lan` alone, whose name `dns` rewrites to the
+> `lan` VIP and which publishes no record. Jellyfin's discovery port is
+> heard, so it has no name.
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers

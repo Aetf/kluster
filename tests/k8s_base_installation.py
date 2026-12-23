@@ -238,6 +238,8 @@ VERSIONS_CONFIG = {
     'versions:image-immich-redis': f'registry.example.invalid/redis:9.45.0@sha256:{"a" * 32}{"6" * 32}',
     'versions:image-immich-redis-exporter': f'registry.example.invalid/redis-exporter:v9.46.0@sha256:{"b" * 32}{"6" * 32}',
     'versions:image-immich-database': f'registry.example.invalid/vchord-cnpg:99.13-{"d" * 12}@sha256:{"c" * 32}{"6" * 32}',
+    'versions:image-jellyfin': f'registry.example.invalid/jellyfin:9.47.0@sha256:{"e" * 32}{"7" * 32}',
+    'versions:image-shoko': f'registry.example.invalid/shoko:v9.48.0@sha256:{"f" * 32}{"8" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',

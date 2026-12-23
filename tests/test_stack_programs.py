@@ -558,6 +558,8 @@ APPS_WORKLOAD_PINS = (
     'immich-machine-learning',
     'immich-redis',
     'immich-redis-exporter',
+    'jellyfin',
+    'shoko',
 )
 
 

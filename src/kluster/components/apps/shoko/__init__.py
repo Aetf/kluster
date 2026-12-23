@@ -14,11 +14,12 @@ home site, which alone reaches the export (`NasClaim.constraints`). The
 configuration's claim is handed the same, and binds where the pod is placed.
 
 **The configuration is a claim, backed up under `STANDARD`**: the server's
-settings, its SQLite database and its logs, which the land copies from the
-legacy claim through the NAS. Under its home, the server keeps them in
-`.shoko/Shoko.CLI`, and the claim is mounted at `.shoko`, as the legacy claim
-was, so the copy is the legacy claim's contents whole. One process holds the
-database, so a rollout stops the old pod before it starts the new one.
+settings, its SQLite database and its logs, which the land copies by streaming
+the legacy claim into a one-off pod that mounts this one. Under its home, the
+server keeps them in `.shoko/Shoko.CLI`, and the claim is mounted at `.shoko`,
+as the legacy claim was, so the copy is the legacy claim's contents whole. One
+process holds the database, so a rollout stops the old pod before it starts
+the new one.
 
 **It ports no Secret.** The pinned server reads its settings from
 `settings-server.json` alone (`Shoko.Server/Settings/SettingsProvider.cs`), its

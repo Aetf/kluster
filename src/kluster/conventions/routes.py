@@ -702,6 +702,22 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
                 ),
             )
         ),
+        # The media server (rfc-008 §5.6): through the proxy with no gate,
+        # signing in through the portal, and at home on `media`, which a
+        # television on either home VLAN reaches. A video and the interface's
+        # socket each hold their request open for as long as they last. Its
+        # discovery is a broadcast to a port fixed in the server's code, heard
+        # on the home segments.
+        'jellyfin': Exposure(
+            routes=(Held(Route('tube', internet=PROXIED, media=REWRITE, answers=Answers.HELD_OPEN)),),
+            ports=(Port('jellyfin-discovery', 7359, Transports.UDP, media=Heard()),),
+        ),
+        # The anime library's metadata server (rfc-008 §5.6), at home on `lan`
+        # alone, since its own sign-in is all that guards it. The web
+        # interface in the pinned image (Shoko-WebUI 2.5.1) keeps a SignalR
+        # connection to the server's `/signalr/aggregate`, a socket or a long
+        # poll, open for as long as a page is.
+        'shoko': Exposure(routes=(Route('shoko', lan=REWRITE, answers=Answers.HELD_OPEN),)),
     }
 )
 
