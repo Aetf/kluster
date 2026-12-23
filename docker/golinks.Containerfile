@@ -5,7 +5,7 @@
 # Hub image is stale, so this builds from a pinned commit. The Vue UI is built
 # first and embedded into the Go binary (go:embed), which leaves the final
 # image a single static binary on scratch.
-FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS src
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS src
 ARG GOLINKS_COMMIT
 ADD https://github.com/kellegous/go/archive/${GOLINKS_COMMIT}.tar.gz /tmp/src.tar.gz
 RUN mkdir /src && tar -xzf /tmp/src.tar.gz -C /src --strip-components=1

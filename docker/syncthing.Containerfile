@@ -66,7 +66,7 @@ RUN set -eu; \
 # an OCI image does not carry. The entrypoint is upstream's, from the same
 # tarball: started as root it drops to `PUID`:`PGID`, and started as any other
 # user it runs the binary as that user.
-FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk add --no-cache ca-certificates curl libcap su-exec tzdata
 COPY --from=build /src/syncthing /bin/syncthing
 COPY --from=build /src/script/docker-entrypoint.sh /bin/entrypoint.sh
