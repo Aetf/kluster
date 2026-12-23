@@ -228,14 +228,30 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     naming the address it dialed — so a second workstation reads what
     the first left behind.
 -   **A create beside a held address is refused, `--force` or not.**
-    A run whose refreshed state holds no instance, while the refreshed
-    reserved address is assigned to something, would launch a second
-    box beside one another workstation launched and has not landed the
-    checkpoint of, or one the stack never declared, and take the address
-    from it. The driver refuses that run, naming what the address
-    points at. On a first launch, or after the box is lost, the address
-    points at nothing: an instance's termination deletes the private
-    address the reservation pointed at.
+    A run whose refreshed state holds no instance, while the reserved
+    address is assigned to something, would launch a second box beside
+    one another workstation launched and has not landed the checkpoint
+    of, or one the stack never declared, and take the address from it.
+    The driver refuses that run, naming what the address points at. What
+    it reads is the address's `state`, OCI's `lifecycleState`, off the
+    refresh or the import that adopts the address, and **only
+    `AVAILABLE`, an address assigned to nothing, lets the launch go
+    ahead**. That is the reading after the box is lost, since an
+    instance's termination deletes the private address the reservation
+    pointed at; a first launch, whose state holds no address, has none
+    to read. `ASSIGNED` and `ASSIGNING` are the held address. A state in
+    passing (`PROVISIONING`, `UNASSIGNING`, `TERMINATING`) or none at
+    all says nothing of whether a box holds the address, and refuses
+    too. The ids beside the state, `assignedEntityId` and `privateIpId`,
+    do not say it: the provider writes each only where OCI answers one,
+    so a refresh leaves them naming the lost box (`SetData` in
+    `core_public_ip_resource.go` of `terraform-provider-oci` v9.12.0,
+    which `pulumi-oci` 5.6.0 bridges). An address the refresh does not
+    find is refused too, since OCI answers one that is gone and one the
+    key may not read alike. Once the OCI console shows it gone,
+    `operator-stack state-backend pulumi --issue N refresh` takes it out
+    of the stack's state, and once that run's checkpoint has landed and
+    merged, `up --force` reserves another as a first launch does (§4).
 -   **The server certificate's expiry is a stack output.** The program
     exports when the certificate in its configuration expires, and the
     driver holds it against the **renewal margin**
@@ -1198,9 +1214,9 @@ shell on it:
         the retry.
     -   **Checkpoint.** The box the address serves, read from OCI,
         against the box the checkpoint on the forge's `main` records:
-        the question the stack's guard asks before a create beside the
-        held address (§7.5, "Running the stack"), read from the two
-        places the cluster can read without the operator passphrase.
+        the question the stack's guard asks before a launch (§1, "A
+        create beside a held address"), read from the two places the
+        cluster can read without the operator passphrase.
         The checkpoint is fetched each run from
         `raw.githubusercontent.com`, at the path the stack commits it
         under, and never rendered at deploy time: `checkpoints/` is off
@@ -1764,7 +1780,7 @@ The statuses are an interface, so a script can branch on them
 | `0` | Nothing planned, or what was planned applied, and the backend serves its stacks. | Where the run wrote a checkpoint, review and merge the pull request it names. |
 | other | `pulumi up` itself failed, and the backend serves its stacks: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
 | `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. |
-| `2` | A refusal or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, no `operator` bundle in its slot, a create beside a held address or a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. |
+| `2` | A refusal or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. |
 | `3` | The estate's backend answers and serves no stack: a box owed a restore, or a site before its first `pulumi stack init`. | `state-backend restore <file>` of the dump the replacement took, or the newest nightly one; a new site needs only its first `stack init`. |
 | `4` | The estate's backend does not answer at the address the run names. | `state-backend ssh` reaches the box for diagnosis (§6). |
 | `5` | The run wrote its checkpoint and the checks passed, and the checkpoint did not land: the commit, the push or the pull request failed. | Read the refusal: `operator-stack state-backend land --issue N` where it names it; a branch another run holds takes the reconcile it names. |
@@ -2018,9 +2034,9 @@ on the forge's `main` records another, or `main` records the address
 under another OCID or not at all. Every run of the stack starts from
 `main`'s checkpoint ([framework/pulumi.md](../framework/pulumi.md)
 §3.3), so until `main` records the box, the next run plans a box beside
-the one serving, and the stack's guard refuses it as a create beside the
-held address (§7.5, "Running the stack"). What is owed is the landing of
-the run that launched the box, which recorded it.
+the one serving, and the stack's guard refuses it (§1, "A create beside
+a held address"). What is owed is the landing of the run that launched
+the box, which recorded it.
 
 **Outline**, from the root of the checkout:
 
