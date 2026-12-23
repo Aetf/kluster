@@ -659,11 +659,12 @@ milestone). The rules that keep them out of each other's way:
     AGENTS.md names no such file in a form it reads, every claim is
     refused.
 4.  **Each dispatcher merges only its own pull requests** and absorbs
-    its own rebases when another's merge advances `main` — `jj rebase
-    -d main`, which rewrites commit hashes but carries every change ID
-    through, so the branch stays the same piece of work under a new
-    parent. No one ever force-touches a branch that is not theirs. **A
-    rebase that conflicts goes back to the builder** as a fix cycle
+    its own rebases — `jj rebase -d main`, which rewrites commit hashes
+    but carries every change ID through, so the branch stays the same
+    piece of work under a new parent. One brings the branch up to date
+    at its merge's turn (rule 9), and another follows each time a merge
+    that took no turn advances `main` under it. No one ever
+    force-touches a branch that is not theirs. **A rebase that conflicts goes back to the builder** as a fix cycle
     (§3) naming the conflict: resolving it inside the builder's change
     is implementation, which is not the dispatcher's (§1.3). **So does a
     stacked branch whose lower pull request landed another change than
@@ -727,6 +728,29 @@ milestone). The rules that keep them out of each other's way:
     back on disk and no other effect. Reach for `jj op restore` only
     when no one else is running: it rolls the whole repository back,
     `main` and every other workspace's commits included.
+9.  **One merge at a time, by a turn the forge orders.** `dispatch merge`
+    puts the label `merge-turn` on the pull request it merges, and the
+    queue is the open pull requests that carry the label, in the order
+    of the forge's label events. The first holds the turn. A merge
+    behind it leaves its branch alone, with no fetch, no rebase and no
+    push, so a head that waits starts no run of CI. The turn ends when
+    the pull request merges, which takes it out of the queue though it
+    keeps the label, or when the command stops any other way, which
+    takes the label off. A holder whose command died is passed: a merge
+    that waits takes the label off the pull request at the front once
+    that one has stood there with one head for `turn.GRACE` with no
+    check pending, or for as long as one round of a merge may wait
+    whatever its checks (`forge.Wait.round`). So any merge that waits may
+    take off a label left behind, whichever dispatcher's pull request it
+    is on. Labels left on several pull requests are passed one at a
+    time, each once it reaches the front. **The turn saves runs and
+    guarantees nothing.** What keeps a tree no run judged off `main` is the
+    protection, which merges an up-to-date branch alone
+    ([github.md](github.md) §3). Two merges that both read themselves
+    first, a holder passed while its command still ran, and a merge that
+    took no turn, such as one made in the forge's UI or by
+    `noop-automerge`, each cost what a race costs, another round (§2.1). Where the repository has no such label, a
+    merge takes no turn and says so.
 
 ### 2.1 The `dispatch` script
 
@@ -735,9 +759,11 @@ Each of the ledger's steps is a command of the console script `dispatch`
 under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on
 `PATH`. Each refuses before it changes anything on the forge, naming
 every precondition that failed, and every `gh` call it makes names its
-repository. Each posts its record before it changes a label, so a step
-that fails between the two leaves a record no reader reads, and the
-retry starts afresh:
+repository. Each posts its record before it changes a claim label, so a
+step that fails between the two leaves a record no reader reads, and the
+retry starts afresh. `dispatch merge` alone checks its preconditions
+again after a write, the label of its turn (rule 9), and a refusal there
+takes the label off:
 
 -   **`dispatch file`** files a task, and refuses one that lacks an
     `area/*` label, a `kind/*` label or an open milestone (§4).
@@ -885,9 +911,27 @@ retry starts afresh:
     nothing to merge is ended first with
     `dispatch abandon <issue> --dispatch <name>`, and an issue the pull
     request only partly addresses is named with `Refs` instead. It then
-    fetches, compares the
-    forge and the fetched branch again, rebases the branch onto the
-    forge's `main` and pushes it, waits for the required checks and then
+    takes its turn (rule 9) and waits until the turn is its own. What it
+    checked before that wait it checks again after it, whole, since a
+    review, a head or a claim can move meanwhile, and a refusal there
+    leaves the branch as it was. **Nothing bounds the wait for the turn
+    as a whole, and a merge stopped in it gives up its place**: its
+    label comes off, and the command run again waits at the queue's end.
+    So the command runs where nothing bounds its life, detached from the
+    session, and not as a harness's background task, whose time limit
+    terminates it:
+
+        setsid nohup mise x uv -- uv run dispatch merge <pr> <head> > <log> 2>&1 &
+
+    `<log>` is a file under the `.claude/` of the checkout the command
+    runs in, not one in the dispatch's workspace or its directory, which
+    the merge removes. The command's outcome is the end of `<log>`, which
+    the dispatcher reads again until the command has ended: nothing tells
+    the session that it did.
+
+    With the turn, or with none where the repository has no label for
+    one, it fetches, compares the forge and the fetched branch again,
+    rebases the branch onto the forge's `main` and pushes it, waits for the required checks and then
     for the stack previews, reads again, before each time it asks for the
     merge, what is live on the issues the merge closes, and
     merges with the pushed head as the one the forge must still hold.
@@ -896,10 +940,10 @@ retry starts afresh:
     bookmark it pushes is `<head>` or a rebase of it, never work the
     report did not name. A merge the forge refuses is read by its
     merge state: `BEHIND` is `main` moving under it, which goes round
-    again, for a bounded number of rounds (`merge.ATTEMPTS`); `BLOCKED`
-    while a required context of `main`'s protection is still
-    unreported waits, within the same bound and without spending a
-    round, until every such context is reported, and only then waits on
+    again within its turn, for a bounded number of rounds
+    (`merge.ATTEMPTS`); `BLOCKED` while a required context of `main`'s
+    protection is still unreported waits, within the same bound and
+    without spending a round, until every such context is reported, and only then waits on
     the checks and asks for the merge again; any other state stops it,
     named. A rebase that conflicts, a required
     check that fails, and a wait that runs out stop it too, with
@@ -909,9 +953,15 @@ retry starts afresh:
     the refusal does, and the same command goes on once they have ended
     or the merge no longer closes their issue. What is claimed after that
     last reading, as the pull request merges, is the close-out's, below.
-    A wait is bounded, so running out is a stop-loss
-    and never a verdict on the checks, and a read the forge fails
-    inside a wait is read again. A stop after the push leaves the
+    Each wait on the checks and on the forge's answers is bounded, so
+    running out is a stop-loss and never a verdict on the checks, and a
+    read the forge fails inside a wait is read again. The wait for the
+    turn ends when each pull request ahead has merged, stopped or been
+    passed (rule 9); when the pull request is merged or closed by hand,
+    which the check that follows reads; or when no reading of the queue
+    has succeeded for `forge.Wait.round`, which refuses the merge with
+    the label off. A label taken off a merge that waits goes on again,
+    at the queue's end. A stop after the push leaves the
     dispatcher's rebase as the forge's head, which the same command
     takes up again, the review of `<head>` still standing: the routine
     retry after a check that failed and passed on a re-run of its job.

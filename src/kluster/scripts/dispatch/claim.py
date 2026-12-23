@@ -27,8 +27,8 @@ window between the two runs as long as the model takes. Another dispatcher
 that claims the same issue inside it passes the same check, and both post a
 record.
 
-Each step posts its record before it changes a label. A record on an issue
-with no claim label is never read, so a step that fails between the two
+Each step posts its record before it changes a claim label. A record on an
+issue with no claim label is never read, so a step that fails between the two
 leaves nothing a retry trips on: the retry finds no claim label and starts a
 new run. An issue's claim is its label, and the dispatches its records hold
 live under it (`record`) are each read on their own: every one of them is

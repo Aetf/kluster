@@ -10,13 +10,13 @@ import contract), so `conventions` is the only home the two share.
 ci.md §3 defines the credential partition in exactly the terms below — which
 branches may deploy into a cell, and whether a reviewer stands in front of it —
 and the switches a workflow branches on are the same kind of fact about what a
-repository *is* here: the labels it reads, the identities it tests the
-author of a pull request against, the variables it reads, the Apps whose
-tokens may act on it, and whether a workflow merges its pull requests with no
-human on them. What stays in the `github` stack is the
-upstream object's own settings, which are no part of any entry: the required
-check names, the repository descriptions, and the posture every repository
-shares, merge methods included (`components.forge.ALLOWED`,
+repository *is* here: the labels it reads, and those `dispatch` reads beside
+them, the identities it tests the author of a pull request against, the
+variables it reads, the Apps whose tokens may act on it, and whether a workflow
+merges its pull requests with no human on them. What stays in the `github`
+stack is the upstream object's own settings, which are no part of any entry:
+the required check names, the repository descriptions, and the posture every
+repository shares, merge methods included (`components.forge.ALLOWED`,
 framework/github.md §3).
 
 **`authors` creates nothing, and that is not what decides where it lives.**
@@ -105,11 +105,11 @@ class Environment:
 @final
 @dataclass(frozen=True)
 class Label:
-    """One issue label a workflow branches on.
+    """One label a workflow or `dispatch` branches on.
 
     The name and what it means travel together, because a switch whose name is
     declared and whose meaning is not is one a reader has to reconstruct from
-    the workflow that reads it. What it looks like is not here: every declared
+    the program that reads it. What it looks like is not here: every declared
     label carries the same color, and nothing outside the component that
     declares them has an opinion about which, so that is the component's own.
     """
@@ -223,10 +223,10 @@ class Repository:
     #: In the order the merge chain runs them, which is a fact the credentials
     #: command reads back out.
     environments: tuple[Environment, ...]
-    #: The labels a workflow branches on. A workflow that reads a label nothing
-    #: declares fails in the quietest way there is — the condition is simply
-    #: never true — so the set is written down here rather than made by hand in
-    #: a console.
+    #: The labels a workflow or `dispatch` branches on. A workflow that reads a
+    #: label nothing declares fails in the quietest way there is — the
+    #: condition is simply never true — so the set is written down here rather
+    #: than made by hand in a console.
     labels: tuple[Label, ...] = ()
     #: The accounts a workflow tests the author of a pull request against. Held
     #: beside the labels because it fails the same way and is caught the same
@@ -282,6 +282,13 @@ class Repository:
 #: human on the diff, so `noop-automerge.yml` stands down on this label rather
 #: than proving anything.
 EXPECT_CHANGES = Label('expect-changes', 'Opts a PR out of the noop-automerge zero-diff path (ci.md §3)')
+
+#: The turn `dispatch merge` takes before it touches its branch
+#: (framework/dispatch.md §2 rule 9): the open pull requests that carry it are
+#: the queue. `dispatch` alone puts it on and takes it off, and takes no turn
+#: where the repository has no such label, so the apply of the `github` stack
+#: that creates it is what turns the queue on.
+MERGE_TURN = Label('merge-turn', "A dispatch merge's turn at main, put on by the command (dispatch.md §2)")
 
 #: Renovate as the API reports it: the hosted app's own login is what arrives
 #: as the author of a pull request it opened, and a self-hosted instance, a
@@ -380,7 +387,7 @@ DEPLOYMENT = Repository(
         Environment('k8s-base', BranchPolicy.ANY_BRANCH),
         Environment('apps', BranchPolicy.ANY_BRANCH),
     ),
-    labels=(EXPECT_CHANGES,),
+    labels=(EXPECT_CHANGES, MERGE_TURN),
     authors=(RENOVATE,),
     apps=(DISPATCH_APP, TRIGGER_APP),
     variables=(DISPATCH_APP_CLIENT_ID, ALERTS_APP_CLIENT_ID),

@@ -2,9 +2,9 @@
 
 `ManagedRepository` is one repository as a component: the repository itself,
 the vulnerability alerts, the branch protection where the plan offers it, the
-labels and the variables the workflows read, and one Environment per census
-entry. The stack
-program is then wiring, and nothing parents a resource by hand.
+labels and the variables its census row declares, and one Environment per
+census entry. The stack program is then wiring, and nothing parents a resource
+by hand.
 
 It is the same shape as `dns.zone.ManagedZone` and named the same way for the
 same reason: a component owning one upstream object plus the resources that
@@ -15,13 +15,13 @@ branches in the body.
 
 **The census decides what exists; the parameters carry what GitHub stores.**
 Which Environments a repository has, which of them a reviewer gates, which
-labels and variables its workflows read and whether one of them merges with no
-human are `conventions.forge`, and a label's meaning
-travels beside its name there rather than arriving here, because a switch
-whose name is declared and whose meaning is not is one a reader has to
-reconstruct from the workflow that reads it. What arrives as a parameter is
-what defines no entry in the design and only this stack reads: the
-description and the required check names (framework/github.md §3).
+labels its workflows and `dispatch` read, which variables its workflows read
+and whether one of them merges with no human are `conventions.forge`, and a
+label's meaning travels beside its name there rather than arriving here,
+because a switch whose name is declared and whose meaning is not is one a
+reader has to reconstruct from the program that reads it. What arrives as a
+parameter is what defines no entry in the design and only this stack reads:
+the description and the required check names (framework/github.md §3).
 
 **The posture is written refusing, and `ALLOWED` is every exception.** Each
 setting that decides what a person or a workflow may do to a repository past
@@ -49,7 +49,7 @@ from putils import Component
 
 __all__ = ('ALLOWED', 'LABEL_COLOR', 'Allowance', 'ManagedRepository')
 
-#: One color for every declared label. These are switches a workflow reads
+#: One color for every declared label. These are switches a program reads
 #: rather than a taxonomy a reader browses, so a hue per label would be
 #: meaning nobody put there; it is GitHub's own default-palette blue, which is
 #: what the labels already carry.

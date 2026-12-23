@@ -201,8 +201,9 @@ command pushes a secret into every Environment the register names
 a stack declares from. It also carries the switches a workflow
 branches on: the labels it reads — `expect-changes` on this
 repository (ci.md §3), `alert` on the ops repository (operations.md
-§4) — and the identities it tests a pull request's author against — today
-renovate's — and the repository variables it reads, today the client id
+§4) — with the label `dispatch` reads on this repository, `merge-turn`
+([dispatch.md](dispatch.md) §2 rule 9), beside them; the identities it
+tests a pull request's author against — today renovate's — and the repository variables it reads, today the client id
 of each App a workflow mints a token of, on the repository whose
 workflow mints it: the
 dispatch App's and the alerts App's on this one
@@ -287,15 +288,20 @@ in the component. It is the same shape, and the same name, as the
     make the door impassable rather than stricter. Admin bypass is
     off for the same reason `enforce_admins` is on below.
 -   **Labels**: one resource per census entry, which today is
-    `expect-changes` on `kluster` and `alert` on `kluster-ops`, the
-    label every alert issue there carries, one issue per `routine`
-    alert (operations.md §4). A
+    `expect-changes` and `merge-turn` on `kluster` and `alert` on
+    `kluster-ops`, the label every alert issue there carries, one issue
+    per `routine` alert (operations.md §4). A label that `dispatch`
+    reads on this repository is a census entry like one a workflow
+    reads. `merge-turn` is the turn a `dispatch merge` takes
+    ([dispatch.md](dispatch.md) §2 rule 9), and the apply that creates
+    it is what starts the turns: until then `dispatch merge` finds no
+    such label, says so, and takes none. A
     workflow that reads a label nothing declares fails in the quietest
     way there is — the condition is simply never true, so the escape
     hatch is unavailable at the moment somebody needs it and nothing
     reports that the mechanism this document describes is absent.
     Every declared label carries the same color: these are switches a
-    workflow reads rather than a taxonomy a reader browses, so a hue
+    program reads rather than a taxonomy a reader browses, so a hue
     apiece would be meaning nobody put there.
 -   **Repository variables**: one `ActionsVariable` per census entry,
     which today is `DISPATCH_APP_CLIENT_ID` on `kluster`, the dispatch
@@ -336,8 +342,10 @@ in the component. It is the same shape, and the same name, as the
     `enforce_admins` is on, including for the account owner: a gate
     the only person who can open it walks around is a
     suggestion, and this one is why a merge to `main` implies a green
-    `checks` and `changes` on an up-to-date branch. It implies **no**
-    preview, and not for a code change either: the `preview` matrix is
+    `checks` and `changes` on an up-to-date branch. The turn a
+    `dispatch merge` takes ([dispatch.md](dispatch.md) §2 rule 9) is no
+    part of that: it orders the merges and refuses none. A merge implies
+    **no** preview, and not for a code change either: the `preview` matrix is
     not a required check (above), so nothing in branch protection makes
     its verdict a condition of merging, and a pull request whose two
     required contexts are green is mergeable while the rest of the

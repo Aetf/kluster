@@ -140,7 +140,10 @@ def build_parser() -> argparse.ArgumentParser:
     merging = commands.add_parser(
         'merge',
         help='merge a pull request and end its dispatch',
-        description='Merge a pull request at the head its builder reported, and end its dispatch (dispatch.md §2.1).',
+        description=(
+            'Merge a pull request at the head its builder reported, once the merges ahead of it in the queue at main '
+            'are through, and end its dispatch (dispatch.md §2.1).'
+        ),
     )
     _ = merging.add_argument('pr', type=int)
     _ = merging.add_argument('head', help="the full head SHA the builder's latest report names")

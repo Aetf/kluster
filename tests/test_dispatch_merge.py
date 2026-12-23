@@ -30,10 +30,10 @@ import process_sessions
 import pytest
 from memory_forge import MemoryForge
 
-from kluster.scripts.dispatch import audit, brief, claim, cli, hooks, ledger, prcheck, record
+from kluster.scripts.dispatch import audit, brief, claim, cli, hooks, ledger, prcheck, record, turn
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Landing, Milestone, PullRequest
-from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, PastRefused, Stopped, Wait, merge
+from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Landing, Milestone, PullRequest, Wait
+from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, PastRefused, Stopped, merge
 from kluster.scripts.dispatch.products import NameRefused, NotRemoved, Products
 
 #: Each command's bound: a stop-loss, which nothing asserts on.
@@ -236,9 +236,14 @@ class Clock:
     """A clock only a pause advances."""
 
     now: float = 0
+    #: Called once, in the first pause.
+    in_pause: Callable[[], object] | None = None
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
+        if self.in_pause is not None:
+            during, self.in_pause = self.in_pause, None
+            during()
 
     def wait(self) -> Wait:
         return Wait(head=60, checks=600, poll=10, sleep=self.sleep, clock=lambda: self.now)
@@ -293,6 +298,7 @@ class World:
         repository: Jj | None = None,
         word: str | None = None,
         past: Sequence[str] = (),
+        clock: Clock | None = None,
     ) -> PullRequest:
         return merge(
             self.forge,
@@ -303,7 +309,7 @@ class World:
             remains=remains,
             operator_word=word,
             past=past,
-            wait=Clock().wait(),
+            wait=(clock or Clock()).wait(),
             built=self.built,
         )
 
@@ -1555,3 +1561,106 @@ def test_the_end_record_a_second_merge_posts_waits_for_the_word(
     assert ended.waiver is not None and ended.waiver.quote == word
     [passed] = ended.waiver.passed
     assert RED_PREVIEW.name in passed
+
+
+#: Another session's pull request, whose merge took the turn first.
+AHEAD = 4900
+
+
+def _behind_another_merge(world: World) -> None:
+    """The repository has the turn's label, and another merge holds the turn."""
+    _ = _run(world.remote.bare, 'git', 'branch', 'ahead', 'main')
+    world.forge.requests[AHEAD] = PullRequest(AHEAD, 'the merge ahead', '', 'OPEN', 'ahead', '', '', ())
+    world.forge.label_pull(AHEAD, turn.LABEL)
+
+
+def _merge_ahead(world: World) -> None:
+    """The merge ahead lands, and the forge moves `main`."""
+    _ = world.remote.commit('main', 'ahead.txt', 'landed ahead\n')
+    world.forge.requests[AHEAD] = replace(world.forge.requests[AHEAD], state='MERGED')
+
+
+def test_a_merge_behind_another_leaves_its_branch_alone_until_that_one_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    _behind_another_merge(world)
+    fetched = world.head('main@origin')
+    waiting: list[tuple[str, str, str]] = []
+
+    def lands() -> None:
+        waiting.append((world.head('main@origin'), world.head(), world.remote.ref(BRANCH)))
+        _merge_ahead(world)
+
+    _ = world.merge(clock=Clock(in_pause=lands))
+
+    assert waiting == [(fetched, world.reported, world.reported)]
+    world.landed()
+    # One round: the `main` it was rebased onto already held the merge ahead.
+    assert world.forge.merges == 1
+
+
+def test_a_precondition_that_broke_in_the_wait_for_the_turn_is_refused_when_it_comes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    _behind_another_merge(world)
+
+    def claims_and_lands() -> None:
+        _ = world.sibling()
+        _merge_ahead(world)
+
+    with pytest.raises(Refused) as refused:
+        _ = world.merge(clock=Clock(in_pause=claims_and_lands))
+
+    assert [r.precondition for r in refused.value.refusals] == [Precondition.OTHERS_LIVE]
+    assert (world.remote.ref(BRANCH), world.head()) == (world.reported, world.reported)
+    assert (PULL, turn.LABEL) not in world.forge.carried
+    world.unmerged()
+
+
+def test_a_pull_request_merged_by_hand_in_the_wait_for_the_turn_is_closed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    _behind_another_merge(world)
+
+    def merged_by_hand() -> None:
+        _merge_ahead(world)
+        world.forge.requests[PULL] = replace(world.forge.requests[PULL], state='MERGED')
+
+    _ = world.merge(clock=Clock(in_pause=merged_by_hand))
+
+    assert world.forge.merges == 0
+    assert not world.dispatches()
+
+
+def test_a_merge_that_stops_ends_its_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.defined.add(turn.LABEL)
+    world.forge.reports = [[Check('checks', Bucket.FAIL)]]
+    held: list[bool] = []
+    world.forge.in_wait = lambda: held.append((PULL, turn.LABEL) in world.forge.carried)
+
+    with pytest.raises(Stopped):
+        _ = world.merge()
+
+    assert held == [True]
+    assert not world.forge.carried
+    world.unmerged()
+
+
+def test_a_merge_takes_no_turn_where_the_repository_has_no_label_for_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+
+    _ = world.merge()
+
+    world.landed()
+    assert not world.forge.carried and not world.forge.defined

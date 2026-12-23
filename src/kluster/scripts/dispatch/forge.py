@@ -16,11 +16,13 @@ from __future__ import annotations
 import enum
 import json
 import subprocess as sp
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
+from urllib.parse import quote
 
 #: The ledger: the private repository whose issues are the work (dispatch.md §4).
 LEDGER = 'Aetf/kluster-ops'
@@ -163,6 +165,53 @@ class Check:
     link: str = ''
 
 
+@dataclass(frozen=True)
+class Carrier:
+    """An open pull request of the code repository that carries a label, as one listing reads it."""
+
+    number: int
+    #: The full SHA of its head on the forge.
+    head: str
+    #: When the forge last changed it, as it writes the time. A label put on or taken off moves it.
+    updated: str
+
+
+@dataclass(frozen=True, order=True)
+class LabelEvent:
+    """A label going onto a pull request, ordered as the forge ordered it."""
+
+    #: When, by the forge's clock, in the one format it writes, which sorts as text.
+    at: str
+    #: The event's id, which orders two of the same second.
+    id: int
+
+
+@dataclass(frozen=True)
+class Wait:
+    """How `dispatch merge` waits: a bound on each wait on the forge's answers and on the checks, and the pauses.
+
+    The wait for the turn (`turn`) has no bound here. `round` is how long it
+    gives the merge ahead at one head, and how long it goes on unread.
+    """
+
+    #: For the forge to report the pushed head, or a merge state, which takes seconds.
+    head: float = 5 * 60
+    #: For the required checks, which take ten to twenty minutes.
+    checks: float = 60 * 60
+    #: The pause between two reads in either of those.
+    poll: float = 20
+    #: The pause between two readings of the queue for the turn, where a turn
+    #: lasts the twenty minutes or more of a run of the checks.
+    queue: float = 60
+    sleep: Callable[[float], None] = field(default=time.sleep)
+    clock: Callable[[], float] = field(default=time.monotonic)
+
+    @property
+    def round(self) -> float:
+        """How long one round of a merge may wait, from its push to its merge."""
+        return self.head + self.checks
+
+
 class Forge(Protocol):
     """The operations the subcommands make. Issue numbers are the ledger's."""
 
@@ -228,7 +277,7 @@ class Gh:
         The refusal quotes the last line of standard error, or of standard
         output where that is empty, and no secret can reach either: what these
         commands print is the ledger's issues, comments and milestones, the
-        code repository's pull requests and its branch protection, and the
+        code repository's pull requests, labels and branch protection, and the
         URL of an issue filed or edited, a comment written or a pull request
         merged, all of which the caller reads anyway;
         `gh` prints its own credential only from its `auth` commands, which
@@ -405,6 +454,44 @@ class Gh:
             dict[str, Any], self._json(['api', f'repos/{CODE}/branches/{MAIN}/protection/required_status_checks'])
         )
         return frozenset(str(context) for context in cast(list[object], raw['contexts']))
+
+    def defines_label(self, label: str) -> bool:
+        pages = cast(
+            list[list[dict[str, Any]]],
+            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/labels?per_page=100']),
+        )
+        return any(raw['name'] == label for page in pages for raw in page)
+
+    def carriers(self, label: str) -> list[Carrier]:
+        pages = cast(
+            list[list[dict[str, Any]]],
+            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/pulls?state=open&per_page=100']),
+        )
+        return [
+            Carrier(number=int(raw['number']), head=str(raw['head']['sha']), updated=str(raw['updated_at']))
+            for page in pages
+            for raw in page
+            if any(carried['name'] == label for carried in cast(list[dict[str, Any]], raw['labels']))
+        ]
+
+    def labeled(self, number: int, label: str) -> LabelEvent | None:
+        pages = cast(
+            list[list[dict[str, Any]]],
+            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/issues/{number}/events?per_page=100']),
+        )
+        events = [
+            LabelEvent(at=str(raw['created_at']), id=int(raw['id']))
+            for page in pages
+            for raw in page
+            if raw['event'] == 'labeled' and raw['label']['name'] == label
+        ]
+        return max(events, default=None)
+
+    def label_pull(self, number: int, label: str) -> None:
+        _ = self._run(['api', f'repos/{CODE}/issues/{number}/labels', '-f', f'labels[]={label}'])
+
+    def unlabel_pull(self, number: int, label: str) -> None:
+        _ = self._run(['api', '-X', 'DELETE', f'repos/{CODE}/issues/{number}/labels/{quote(label, safe="")}'])
 
     def merge(self, number: int, head: str) -> None:
         _ = self._run(['pr', 'merge', str(number), '--repo', CODE, '--rebase', '--match-head-commit', head])

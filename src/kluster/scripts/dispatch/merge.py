@@ -13,7 +13,12 @@ compared before anything rewrites the branch. A branch stacked on a pull
 request that merged is compared, and rebased, by its own commits alone,
 which `_stacked` finds.
 
-`merge` then lands it as §2 rule 4 and github.md §3 have it, at most
+`merge` then takes the merge's turn at `main` (`turn`), where the repository
+has the label for one, and until the turn is its own touches nothing of its
+branch. It runs `check` again once it is, since a review, a head or a claim
+can move in that wait, and a refusal there leaves the branch as it was.
+
+It lands the pull request as §2 rule 4 and github.md §3 have it, at most
 `ATTEMPTS` times while `main` moves under it: fetch, compare again, rebase
 onto the forge's `main`, push, wait for the required checks and then for the
 stack previews at the pushed head, read again what is live on the issues the
@@ -50,17 +55,16 @@ from __future__ import annotations
 import logging
 import re
 import shlex
-import time
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-from . import hooks, ledger, prbody, products, record
+from . import hooks, ledger, prbody, products, record, turn
 from .brief import FrontMatter, Role
 from .claim import Precondition, Refusal, Refused, refuse_blank_word
-from .forge import Bucket, Check, ForgeError, Landing, PullForge, PullRequest, run_local
+from .forge import Bucket, Check, ForgeError, Landing, PullForge, PullRequest, Wait, run_local
 from .gates.tags import AT
 from .prcheck import Dispatched, PullUnreadable, dispatched
 from .record import Event, Record, RecordUnreadable, Waiver
@@ -142,15 +146,11 @@ _WAY = (
 )
 
 
-class MergeForge(PullForge, Protocol):
+class MergeForge(PullForge, turn.TurnForge, Protocol):
     """The forge, with what landing a pull request takes."""
 
     def required_checks(self, number: int) -> list[Check]:
         """The pull request's required checks reported at its head; empty while none is."""
-        ...
-
-    def checks(self, number: int) -> list[Check]:
-        """Every check reported at the pull request's head, required or not; empty while none is."""
         ...
 
     def required_contexts(self) -> frozenset[str]:
@@ -353,19 +353,6 @@ class Jj:
 
     def forget(self, name: str) -> None:
         _ = self._run('workspace', 'forget', name)
-
-
-@dataclass(frozen=True)
-class Wait:
-    """How `merge` waits on the forge: a bound on each wait, and the pause between two reads."""
-
-    #: For the forge to report the pushed head, or a merge state, which takes seconds.
-    head: float = 5 * 60
-    #: For the required checks, which take ten to twenty minutes.
-    checks: float = 60 * 60
-    poll: float = 20
-    sleep: Callable[[float], None] = field(default=time.sleep)
-    clock: Callable[[], float] = field(default=time.monotonic)
 
 
 def own_shas(body: str) -> list[str]:
@@ -1044,20 +1031,34 @@ def merge(
     a pull request merged already reads the previews at its head first, and
     stops without posting it while one is red that no word names. Raises
     `WordRefused` for a blank word, `PastRefused` for previews named with no
-    word, `Refused` with nothing changed, and `Stopped` part way.
+    word, `Refused` with nothing changed but the turn's label, which is off
+    again, and `Stopped` part way.
     """
     refuse_blank_word(operator_word)
     if past and operator_word is None:
         raise PastRefused(f"{', '.join(past)} named to go past with no operator's word to license it")
     word = Word(operator_word, frozenset(past)) if operator_word is not None else None
-    checked = check(forge, repository, number, reported, session, remains)
-    if checked.refusals:
-        raise Refused(checked.refusals)
-    head = checked.pull.head
+    wait = wait or Wait()
+
+    def pass_check() -> Checked:
+        checked = check(forge, repository, number, reported, session, remains)
+        if checked.refusals:
+            raise Refused(checked.refusals)
+        return checked
+
+    checked = pass_check()
     passed: tuple[str, ...] = ()
+    landed = False
     if checked.pull.state != MERGED:
-        front = checked.dispatch.front
-        passed = _land(forge, repository, checked.pull, front, checked.head, reported, wait or Wait(), word)
+        with turn.taken(forge, number, wait) as took:
+            checked = pass_check() if took else checked
+            # Someone may have merged it by hand in the wait.
+            if checked.pull.state != MERGED:
+                front = checked.dispatch.front
+                passed = _land(forge, repository, checked.pull, front, checked.head, reported, wait, word)
+                landed = True
+    head = checked.pull.head
+    if landed:
         log.info('#%d is merged', number)
     elif _ending(checked.dispatch):
         log.info('#%d is merged already; reading the stack previews at its head %s', number, head[:12])
