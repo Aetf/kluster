@@ -618,7 +618,8 @@ spends its way back (rfc-008 §5.9).
     revert would copy the stale NAS cache over the live one, the way
     back also takes hath out of `apps` (rfc-008 §5.4). The VPS holds no
     ingress after Wave C's cut, and is cancelled once that wave's
-    retirement has removed its legacy applications (§4).
+    retirement has removed its legacy applications and no zone holds a
+    record of its address (§4).
 -   **Wave B — homelab VM, light**, and no window. A failed
     deploy's alert does not ride `haos`: `deploy.yml` ends in the
     `alert` job, which writes an issue. The applications: golinks, emailproxy and spoolman, the three
@@ -712,10 +713,9 @@ spends its way back (rfc-008 §5.9).
     1.  **Ahead of the head**, the server's pin moves to the release the
         host runs, both components are sized on readings of the host's
         units, which the stop ends, and the API key both pods read is
-        drawn and sealed (credentials.md §4). `bt`'s legacy record, which
-        nothing on the VPS answers, is deleted before the VPS is
-        cancelled, so `bt` lands published, and the cut has no public
-        name to move.
+        drawn and sealed (credentials.md §4). No record holds the name
+        `bt`, so it lands published, and the cut has no public name to
+        move.
     2.  **The head's readings**, while the legacy client runs: its
         release against the pin, its torrent set, seedwatch's report, the
         entities of Home Assistant's `qBittorrent` entry, and what holds
@@ -969,17 +969,57 @@ cluster. The decommission opens with a design of its own; what the
 waves leave it:
 
 1.  Legacy VPS: no application is served from it after Wave C's cut,
-    and hath has left its egress since its own move; it is cancelled
-    once Wave C's retirement has removed the legacy applications (§0
-    rule 3), since immich's legacy database, that wave's way back, runs
-    on it (the $30/mo baseline ends). The records that
-    still name it then are the parked zones' web origin and its anchor;
-    with them gone, nothing in `dns` points at the VPS, and the legacy-held
-    wrapper of route rows (rfc-008 §3.3) and its relation test are
-    deleted together. `archvps.hosts`, which nothing references by
-    then, is deleted from the `dns` stack (dns.md §6). The
-    `Aetf-Arch-VPS` entry leaves `conventions.overlay.ROSTER` no later
-    than the cancellation, which takes its member off the network at the
+    and hath has left its egress since its own move. It is cancelled,
+    which ends the $30/mo baseline, once each of these conditions holds:
+
+    -   Wave C's retirement has removed the legacy applications (§0
+        rule 3), since immich's legacy database, that wave's way back,
+        runs on it.
+    -   **No zone holds a record of its address.** The provider hands a
+        released address to another customer, who then answers for every
+        name that still points there, and can have a certificate issued
+        for one published direct. The records that name it after Wave
+        C's cut are the parked zones' web origin and its anchor,
+        `archvps.hosts` (dns.md §6), and the merge that deletes the last
+        of them from the `dns` stack is applied first.
+
+    **The cancellation's first step reads the zones themselves**, before
+    the provider is told, since the declaration says nothing of a record
+    made by hand. From the primary checkout, which holds
+    `.credentials/`:
+
+    ```sh
+    T="$(mise x uv -- uv run ci-stack dns config get cloudflareApiToken)"
+    cf() { printf 'Authorization: Bearer %s\n' "$T" | curl -fsS -H @- "https://api.cloudflare.com/client/v4/$1"; }
+    for z in $(mise x uv -- uv run python -c 'from kluster.conventions import ALL_ZONES; print(*ALL_ZONES)'); do
+      id="$(cf "zones?name=$z" | mise x -- jq -er '.result[0].id')" &&
+        cf "zones/$id/dns_records?per_page=50000" | mise x -- jq -er --arg z "$z" '
+          if (.result | length) != .result_info.total_count then error("a partial listing") else .result end
+          | length as $all
+          | map(select([.content, .data] | tostring | ascii_downcase | test("45[.]77[.]144[.]92|archvps[.]hosts")))
+          | (.[] | "\(.name) \(.type) \(.content)"), "\($z): \(length) of \($all) records name the VPS"' ||
+        echo "$z: not read"
+    done
+    ```
+
+    It sends GET requests alone, and the token reaches `curl` on its
+    standard input. The VPS is cancelled when every zone of `ALL_ZONES`
+    has its line and each line counts 0. A line that counts more follows
+    the records it counts, and a zone that is `not read`, or has no
+    line, is read again. The address and the anchor are spelled in the
+    command because `legacy.py`, which declares them, is empty by then.
+    Two things are out of its reach. The machine's IPv6 address is
+    written in no file here: where the provider's page for the machine
+    lists one, it joins the pattern, as Cloudflare writes it, before the
+    reading counts. The token cannot list a zone held outside
+    `ALL_ZONES`, so such a zone is read in Cloudflare's console. Taken
+    before the last deletion as well, the reading names the records
+    still to go, which shows that the pattern finds them.
+
+    With those records gone, nothing in `dns` points at the VPS, and the
+    legacy-held wrapper of route rows (rfc-008 §3.3) and its relation
+    test are deleted together. The `Aetf-Arch-VPS` entry leaves
+    `conventions.overlay.ROSTER` no later than the cancellation, which takes its member off the network at the
     next `physical` apply and its `*.zt` record out of `dns`
     (physical/gateway.md §2.1, dns.md §2). DNSControl is not among the
     trackers retired here: it retired at the zones' cutover, the `dns`

@@ -607,6 +607,12 @@
     no longer gives the wave that deletes it, where §7 has it doing so:
     no program read it. [cluster/migration.md](../cluster/migration.md)
     §2 says which wave moves each application.
+*   **Updated:** 2026-12-23. The VPS's cancellation also waits until no
+    zone holds a record of its address, since whoever is handed the
+    address next answers for every name that still points there. §5.4,
+    §5.8 and §10.3's rows 42v and 45k say so, and
+    [cluster/migration.md](../cluster/migration.md) §4 gives the reading
+    of the zones that the cancellation starts with.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -2639,7 +2645,7 @@ Waves B to D move; the address it needs is exercised by nothing but
 hath, so no wave before it proves it; and the VPS, which hath's egress
 leaves through today, then holds no ingress after Wave C's cut, and is
 cancelled once that wave's retirement has removed its legacy
-applications (§5.8).
+applications and no zone holds a record of its address (§5.8).
 
 **hath leaves by the reserved address on its node's primary private
 address**, rfc-007 §15.3 (a), in place of the secondary private address
@@ -3003,11 +3009,12 @@ wiring, so `physical` declares the peer port's forward at its gate, ahead
 of `apps` in the deploy chain, and only once the legacy client can no
 longer ask the gateway for a mapping of that port.
 
-**`bt` lands published.** Its legacy record names the VPS, where nothing
-answers it, so deleting the record takes nothing from anyone. It is
-deleted ahead of the VPS's cancellation, which would otherwise leave the
-name on an address the installation no longer holds. The row is then not
-held (§3.3), and the wave cuts no public name.
+**`bt` lands published.** No record holds the name. Its legacy record
+named the VPS, where nothing answered it, so its deletion takes nothing
+from anyone, and it comes ahead of the VPS's cancellation, which would
+otherwise leave the name on an address the installation no longer holds
+(§5.8). The row is then not held (§3.3), and the wave cuts no public
+name.
 
 **The profile and seedwatch's records are filled as §5.5 has it**, each
 streamed from its directory on the homelab host.
@@ -3062,8 +3069,10 @@ cluster, and what the waves leave is the decommission's:
 *   the VPS cancelled: no application is served from it after Wave C's
     cut, and hath has left its egress since §5.4, but immich's legacy
     database runs on it, which is that wave's way back until its
-    retirement removes it; the records that still name it are the
-    parked zones' web origin and its anchor;
+    retirement removes it. The cancellation also waits until no zone
+    holds a record of its address, and starts by reading the zones for
+    one (migration.md §4, item 1); the records that still name it are
+    the parked zones' web origin and its anchor;
 *   with those records gone, nothing in `dns` points at the VPS, and the
     `Held` wrapper of §3.3 and its relation test are deleted;
 *   the VPS's overlay roster entry removed;
@@ -4050,9 +4059,9 @@ has ended, and slices 45, 45h, 45k and 45m carry the rest.
 | 41a | C | **Cut** of the public names: `photos` and `tube` no longer held, their legacy blocks deleted; the chain run to success | `src/kluster/conventions/routes.py`, `src/kluster/components/dns/legacy.py`, `tests/test_dns_records.py`, `tests/test_dns_stack.py`, `tests/test_conventions.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `docs/declarative/workloads.md` |
 | 41b | C | **Cut** of the retiring LAN zone's row, behind `physical`'s gate: `LEGACY_VHOSTS` loses `tube`, and keeps `bt` and `seedwatch`; each client that held a retiring name re-entered at `tube` | `src/kluster/conventions/gateway.py`, `docs/physical/gateway.md`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `tests/test_conventions.py`, `tests/test_dns_rewrites.py`, `tests/test_dns_stack.py`, `tests/test_device_services.py`, `tests/gateway_services.py`, `tests/test_gateway.py`, `tests/test_gateway_health.py` |
 | 41c | C, inside the soak | immich's recovery from the legacy store deleted and its database's origin made its own archive, once that holds a completed base backup and its restore drill has passed once by hand | `src/kluster/components/apps/immich/`, `tests/test_apps_immich.py`, `tests/apps_immich.py`, `src/kluster/stacks/apps.py` |
-| 45k | C, at the soak's end | Wave C's legacy pieces removed: immich with its database, jellyfin and shoko; the legacy monitoring, its Prometheus's claim kept cold (§5.5); the mail relay; the GPU plugin; `haos`'s Service and Endpoints; and the database operator, which has no database left. The VPS is cancelled only after it (§5.8) | kluster-code |
+| 45k | C, at the soak's end | Wave C's legacy pieces removed: immich with its database, jellyfin and shoko; the legacy monitoring, its Prometheus's claim kept cold (§5.5); the mail relay; the GPU plugin; `haos`'s Service and Endpoints; and the database operator, which has no database left. The VPS is cancelled only after it, and only once no zone holds a record of its address (§5.8) | kluster-code |
 | 42p | D, ahead of the head | The server's pin at the release the homelab host runs (§5), read again at the head; and every container of qbittorrent and seedwatch sized on readings of the host's units (migration.md §0 rule 7), taken while they run, since the stop ends them | `Pulumi.yaml`, `src/kluster/components/apps/qbittorrent/`, `tests/test_apps_qbittorrent.py`, `tests/apps_qbittorrent.py`, `docs/rfc/rfc-008-workload-migration.md` |
-| 42v | D, ahead of the VPS's cancellation | `bt`'s legacy record deleted (§5.7) | `src/kluster/components/dns/legacy.py`, `tests/test_dns_records.py`, `tests/test_dns_stack.py`, `docs/declarative/dns.md`, `docs/sources-of-truth.md` |
+| 42v | D, ahead of the VPS's cancellation | `bt`'s legacy record deleted (§5.7), and the cancellation made to wait until no zone holds a record of the VPS's address (§5.8) | `src/kluster/components/dns/legacy.py`, `tests/test_dns_records.py`, `tests/test_dns_stack.py`, `docs/cluster/migration.md`, `docs/declarative/dns.md`, `docs/sources-of-truth.md`, `docs/rfc/rfc-008-workload-migration.md` |
 | 42k | D, ahead of the land | The server's API key, which both pods read, drawn and sealed by `credentials derived qbittorrent-api-key generate`; its stack file merged as a pull request of its own | `Pulumi.apps.yaml` |
 | 42 | D | The head, and the wave's steps that no pull request carries: the host's release, the gateway's port forwards and leases, the legacy torrent set, seedwatch's report and Home Assistant's entities read; the stop, seedwatch and then qbittorrent, read as a clean exit; the leases read again, and one left on the peer port deleted | none |
 | 42h | D | The host units held stopped, committed once the stop is read: aconfmgr no longer enables qbittorrent's unit, and nothing starts seedwatch's quadlet at a boot; the package, the units and the profile stay, as the way back | aconfmgr; yadm |

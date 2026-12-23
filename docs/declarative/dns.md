@@ -465,10 +465,10 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     import: `abacus.hosts` (the machine no longer exists — its
     dependents, the Abacus overlay entry and the jupyter/mc records, went
     with it). `archvps.hosts` is **not** dropped: every app record that
-    has not migrated targets it, and it retires with the VPS in Wave F
-    (§6). The state-backend micro deliberately gets **no anchor**:
-    clients pin its IP (`verify-full`, SAN = IP literal) so the state
-    backend's hot path never depends on this stack
+    has not migrated targets it, and it is deleted in Wave F, before the
+    VPS is cancelled (§6). The state-backend micro deliberately gets
+    **no anchor**: clients pin its IP (`verify-full`, SAN = IP literal)
+    so the state backend's hot path never depends on this stack
     (physical/state-backend.md §3).
 -   **Anchors are declared in the primary zone only.** An app
     publishing in several zones gets a CNAME in each, and every one of
@@ -476,7 +476,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     rebuild moves one record instead of one per zone. The legacy VPS
     anchor `archvps.hosts` is in the primary zone alone for the same
     reason: every CNAME that names the VPS, in every zone, targets that
-    one record, and it retires with the machine.
+    one record, and it goes before the machine is cancelled.
     Declaring the anchors, and the apex of each zone an `Apex` row
     names, which carries the cluster anchor's addresses, reaches across a
     StackReference and nothing else in this stack does, and each address
@@ -572,9 +572,9 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     gateway's renewals long after its last record goes; peifeng.phd is
     held because a domain in hand is cheaper than a domain reacquired.
     What each carries is the apex and `www` and the CAA set, and the
-    apex and `www` retire with the machine they address rather than
-    being repointed, since neither zone holds anything for the cluster
-    to serve. **The end state is that both zones are dark**: an old
+    apex and `www` go before the machine they address is cancelled (§6)
+    rather than being repointed, since neither zone holds anything for
+    the cluster to serve. **The end state is that both zones are dark**: an old
     link that used to land on the primary's front page stops resolving
     rather than arriving somewhere else. Nothing in any repository,
     configuration file or certificate references either name.
@@ -1122,10 +1122,7 @@ application named in its header is cut, and the module empties block by
 block through Wave F, with no row of a shared tuple to pick out. A block whose
 header names no application is a block no migration will ever delete,
 publishing a name no component will ever claim, so it is dropped rather
-than carried. One block is kept whose owner exists but whose component
-does not yet: `bt`, which the host qbittorrent claims when it migrates.
-It names that owner in its header, which is what says it is waiting
-rather than orphaned.
+than carried.
 
 Base records import wholesale into the `dns` stack early. **The web
 origin is two blocks, split by what answers.** In the zones whose apex
@@ -1135,9 +1132,11 @@ and unlimitedcodeworks.xyz, the blog answers there and `www` is the
 blog's row, which `apps` publishes (§5); in jiahui.love a door answers
 there, and the zone's other names alias the apex. In the parked zones,
 peifeng.phd and ucw.phd, it is the apex and `www`, the **base records
-that themselves reference the VPS**. The parked pair goes with the
-machine rather than being repointed (§2). None may still reference
-`archvps.hosts` when the VPS retires (migration.md Wave F checks this).
+that themselves reference the VPS**. The parked pair is deleted rather
+than repointed (§2). It goes, and `archvps.hosts` with it, before the
+VPS is cancelled: the cancellation waits until no zone holds a record of
+the VPS's address, and its first step reads the zones for one
+([cluster/migration.md](../cluster/migration.md) §4, item 1).
 The DNSControl repo retired with a pointer commit at the zones' cutover
 and is archived (the old-tracker rule, migration.md §0;
 sources-of-truth.md, row R1).

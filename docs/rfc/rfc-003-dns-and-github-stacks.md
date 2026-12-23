@@ -67,6 +67,10 @@
     and `www` were dropped with the site they addressed
     (`kluster-ops#702`), so declarative/dns.md §2 names the apex clause
     alone.
+    **§4.5 keeps `bt`'s block until a component declares the name**: the
+    block goes ahead of that component, because nothing answers the name
+    on the VPS and no record may name the VPS's address once it is
+    cancelled ([rfc-008](rfc-008-workload-migration.md) §5.7, §5.8).
 *   **Created:** 2026-08-29
 *   **Updated:** 2026-09-03, revised under review. §4 inverts the record
     tables: the unit is a block of records naming the zone set it appears in,

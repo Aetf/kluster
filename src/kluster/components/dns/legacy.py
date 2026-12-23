@@ -8,9 +8,8 @@ row held (`conventions.routes.Held`), and its cut deletes the block and takes
 the wrapper off, so the component declares the same name against
 `kluster.hosts` (dns.md §6). A row on `internet` is held exactly while a
 record here, or the web origin's, points its name at the VPS, which the
-census tests hold. Wave F checks that nothing still references
-`archvps.hosts`, which is the same statement as "this module is empty"
-(dns.md §6, migration.md).
+census tests hold. The VPS is cancelled only once no zone holds a record of
+its address (migration.md §4), so this module is empty by then.
 
 **The unit is the application, because the unit of every remaining edit here
 is a cut.** migration.md's waves are enumerated by application, so a cut
@@ -74,9 +73,4 @@ LEGACY: tuple[Block, ...] = (
     _vps('photos', 'immich; unproxied for large uploads', unproxied='uploads larger than the proxy accepts'),
     # jellyfin -- Wave C
     _vps('tube', 'jellyfin'),
-    # qbittorrent -- Wave D. Nothing on the VPS answers this name today; it is
-    # kept because the host qbittorrent migrates and its component declares the
-    # name, so deleting it here would unpublish a name that is about to be
-    # claimed.
-    _vps('bt', 'qbittorrent web UI'),
 )
