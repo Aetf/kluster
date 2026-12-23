@@ -46,6 +46,54 @@ API with one, and it opens no more than a session of the interface does, which
 a browser behind the gate holds. Beside those two callers the REST API answers
 the unauthenticated health check, and refuses every other.
 
+**The instance drops its index IDs once, at its first start on a home that
+came back from a copy.** A device remembers how far it has read the instance's
+index of a folder, by the index's ID and a sequence number, and is sent only
+what comes after. A restored home holds an older index under the same ID, so
+a device that connects once the instance has written past that number never
+hears of the entries in between, and shows itself in sync without them. An
+instance with no ID exchanges the whole index with each device, once, and no
+file is read or sent for it. syncthing drops the IDs at a start that carries
+`--debug-reset-delta-idxs`, and the instance's container starts by a script
+(`shell/index-ids.sh`) that passes the flag at such a start, and passes none
+at a start whose record, below, names the witness.
+
+The script tells the home by two files it keeps there: `index-ids.witness`,
+an empty file, and `index-ids.dropped`, the record, which holds the witness's
+inode number and the time the kernel last changed that inode. A restore writes
+the witness anew, or changes it where it stands, and either changes that time,
+which nothing sets but the kernel. So the record that came back beside it names
+nothing there. A home with no record, or one the script cannot read, is taken
+as restored, and so is one whose witness was changed by hand, as by a `chown`
+over the home: what it costs is one whole exchange.
+
+The record misses an older index that comes in under a witness that stays as
+it was. Today's ways are a block copy of the volume, such as a snapshot of the
+claim put back; a volume the instance had left and is started on again; and a
+copy laid over the standing home that passes over the witness as unchanged, or
+that brings the index alone. Nothing here does any of them. Whoever does reads
+the first line of the next start: one that says it keeps the index IDs has
+missed it. They delete `index-ids.dropped` from the home and restart the pod,
+and that drop repairs what the starts before it missed.
+
+The record is written once the start's API answers and the index is on disk.
+syncthing drops the IDs before it sets its API up (`startup` in its
+`lib/syncthing/syncthing.go`), an order no test holds, so a bump of its pin
+reads it. A start cut off before its record drops again. One that ends by
+itself with syncthing's status for a failure is followed by one start without
+the flag and, once that one's API answers, another with it. syncthing ends a
+start that carries the flag where its index lists a folder with no database,
+and a start without it gives the folder one, or takes the folder off the list
+where the configuration does not hold it. A paused folder is given none, so
+there every start ends with syncthing's status until a person sets the
+folder's `paused` to `false` in the home's `config.xml`.
+
+Each start logs a line of the script's first, which says whether it keeps the
+index IDs or drops them. One that drops them also logs syncthing's
+`Reinitializing delta index IDs`, and then the script's line on the record.
+A device is logged with `Peer has mismatching index ID for us`, for each folder
+it shares, when it first connects after a drop, at that start or a later one.
+
 **What the rendered options say, and from where.** syncthing listens for peers
 on the peer row's port, on TCP where the row carries TCP and on QUIC where it
 carries UDP, and adds an address of the same transports at each name the row is
@@ -195,8 +243,8 @@ SYNC = 'Sync'
 #: where the instance's folders already are, and moving it moves none of them.
 FOLDER_ROOT = '/hostsync'
 
-#: Where the rendered configuration and the merge script are mounted, read by
-#: the merge alone.
+#: Where the rendered configuration and the scripts are mounted, in the merge's
+#: container and in the instance's.
 RENDERED_MOUNT = '/rendered'
 
 #: The instance's configuration file, which the merge writes and syncthing reads.
@@ -232,10 +280,20 @@ _BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 #: How many of the hash's characters each check character follows.
 _CHECKED = 13
 
-#: The files the merge reads, beside this module.
+#: The files the pod reads, beside this module: the configuration, the merge,
+#: and the script the instance's container starts by.
 _TEMPLATE = 'templates/config.xml.j2'
 _MERGE = 'config-merge.sh'
 _MERGE_SOURCE = f'shell/{_MERGE}'
+_INDEX_IDS = 'index-ids.sh'
+_INDEX_IDS_SOURCE = f'shell/{_INDEX_IDS}'
+
+#: The image's own entrypoint, which the script starts syncthing by: a
+#: container that names a command runs none of the image's.
+_ENTRYPOINT = ('/bin/entrypoint.sh', '/bin/syncthing')
+
+#: The path of syncthing's unauthenticated health check.
+_HEALTH = '/rest/noauth/health'
 
 
 def _schemes(transports: conventions.Transports) -> tuple[str, ...]:
@@ -430,11 +488,15 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             generation=1,
             opts=in_namespace,
         )
-        # The merge writes it into the server's configuration at the pod's start.
+        # The merge writes the configuration into the instance's at the pod's start.
         self.config = immutable_config_map(
             f'{name}-config',
             namespace=namespace,
-            data={'config.xml': rendered, _MERGE: templates.load(__name__, _MERGE_SOURCE)},
+            data={
+                'config.xml': rendered,
+                _MERGE: templates.load(__name__, _MERGE_SOURCE),
+                _INDEX_IDS: templates.load(__name__, _INDEX_IDS_SOURCE),
+            },
             opts=self.child_opts(),
         )
 
@@ -476,7 +538,8 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         self, peer: Port, retired: tuple[str, ...], *, image: ImagePin, config_image: ImagePin
     ) -> k8s.core.v1.PodTemplateSpecArgs:
         state = k8s.core.v1.VolumeMountArgs(name='state', mount_path=STATE_MOUNT)
-        health = k8s.core.v1.HTTPGetActionArgs(path='/rest/noauth/health', port='gui')
+        mounted = k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=RENDERED_MOUNT, read_only=True)
+        health = k8s.core.v1.HTTPGetActionArgs(path=_HEALTH, port='gui')
         return self.state.pod(
             volume='state',
             labels=LABELS,
@@ -499,16 +562,20 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                         ),
                     ).requirements(),
                     security_context=restricted_container(read_only=False),
-                    volume_mounts=[
-                        state,
-                        k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=RENDERED_MOUNT, read_only=True),
-                    ],
+                    volume_mounts=[state, mounted],
                 )
             ],
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
                     image=str(image),
+                    command=[
+                        '/bin/sh',
+                        f'{RENDERED_MOUNT}/{_INDEX_IDS}',
+                        HOME,
+                        f'http://127.0.0.1:{GUI_PORT}{_HEALTH}',
+                        *_ENTRYPOINT,
+                    ],
                     args=[
                         '--no-browser',
                         '--no-restart',
@@ -535,7 +602,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                     env=[k8s.core.v1.EnvVarArgs(name='GOMEMLIMIT', value=_GOMEMLIMIT)],
                     resources=_RESOURCES.requirements(),
                     security_context=restricted_container(read_only=False),
-                    volume_mounts=[state, k8s.core.v1.VolumeMountArgs(name='sync', mount_path=FOLDER_ROOT)],
+                    volume_mounts=[state, mounted, k8s.core.v1.VolumeMountArgs(name='sync', mount_path=FOLDER_ROOT)],
                 )
             ],
             volumes=[

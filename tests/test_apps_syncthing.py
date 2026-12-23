@@ -1,4 +1,4 @@
-"""syncthing on the NAS and the WebDAV server beside it, declared against mocks, and the merge their configuration runs.
+"""syncthing on the NAS and the WebDAV server beside it, declared against mocks, and the two scripts the instance's pod runs.
 
 Every row here is the test's own: an interface route, a peer port dialed at one
 name at the balancer and another at the LAN VIP, a discovery port, and the
@@ -7,20 +7,29 @@ is how the rows a component is handed decide what it declares, never what the
 census happens to say. The pins of syncthing and the WebDAV server are the
 test's own too; the merge's is the one `Pulumi.yaml` pins, because the merge
 script runs here under that image's busybox and its `yq`, the bytes the init
-container runs (`image_busybox`).
+container runs (`image_busybox`). The script the instance starts by runs in
+the syncthing image `Pulumi.yaml` pins, as the declared pod runs it, over a
+home with an index of its own.
 
 Literals written here are the upstream projects' contracts: syncthing's
-listener schemes and the elements of its configuration, Kubernetes' Pod
-Security label, the Gateway API's spellings, and the label Talos gives a
-control plane node.
+listener schemes, the elements of its configuration, the tables of its index
+and what it answers while it opens that index, Kubernetes' Pod Security label,
+the Gateway API's spellings, and the label Talos gives a control plane node.
 """
 
 from __future__ import annotations
 
+import io
+import json
+import sqlite3
 import stat
 import subprocess
+import tarfile
+import time
+import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -46,6 +55,7 @@ from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
+from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
@@ -737,3 +747,297 @@ def test_the_merge_refuses_a_configuration_that_holds_no_device_and_is_not_what_
     assert ran.returncode != 0
     assert (home / 'config.xml').read_text() == kept
     assert sorted(it.name for it in home.iterdir()) == ['config.xml']
+
+
+# -- the index IDs -------------------------------------------------------------------
+
+#: The label a container started here carries, and so the census of what a run
+#: has left: `podman ps --all --filter label=kluster-test=test_apps_syncthing`.
+LABEL = f'kluster-test={Path(__file__).stem}'
+
+#: How long a start may take to reach what a case waits for, a second or two on
+#: an idle machine: a stop-loss.
+READY_TIMEOUT = 60
+
+#: The bound on a case that runs the instance: the pull and the start that make
+#: the module's home, which the first case pays for, and the case's own starts.
+#: A stop-loss, which nothing asserts on.
+INSTANCE_CASE_TIMEOUT = PULL_TIMEOUT + 4 * READY_TIMEOUT
+
+#: The index ID a case puts in the index for every device, as the instance's own
+#: and each peer's stand there: a start that drops the IDs leaves none of them.
+KNOWN_ID = 'feedfacefeedface'
+
+#: What syncthing answers at every path, with status 200, while it opens its
+#: index (`migratingAPI` in its `cmd/syncthing/main.go`), served at `OPENING_PORT`
+#: beside the instance by a shell that writes a line to `ASKED` for each request.
+OPENING_PORT = 8385
+ASKED = '/tmp/asked'
+OPENING = f"""
+while read -r line && [ "${{#line}}" -gt 1 ]; do :; done
+printf 'HTTP/1.0 200 OK\\r\\nContent-Type: text/plain; charset=utf-8\\r\\n\\r\\n*** Database migration in progress ***\\n\\n'
+echo >>{ASKED}
+"""
+
+
+class Start:
+    """One start of the instance's container, as a case watches it and ends it."""
+
+    def __init__(self, name: str, command: process_sessions.Command, log: Path) -> None:
+        self._name = name
+        self._command = command
+        self._log = log
+
+    def until(self, reached: Callable[[], bool]) -> None:
+        """Wait until `reached`, and fail with the container's log where it ends first or takes past `READY_TIMEOUT`.
+
+        Each look is a command run in a container, which paces them.
+        """
+        limit = time.monotonic() + READY_TIMEOUT
+        while not reached():
+            try:
+                status = self._command.wait(timeout=0)
+            except subprocess.TimeoutExpired:
+                assert time.monotonic() < limit, f'not reached in {READY_TIMEOUT} s:\n{self._log.read_text()}'
+            else:
+                pytest.fail(f'the container ended first, with status {status}:\n{self._log.read_text()}')
+
+    def stop(self) -> int:
+        """Stop the container as the kubelet does, SIGTERM and SIGKILL once its time is up, and return its status."""
+        podman('stop', f'--time={COMMAND_TIMEOUT // 2}', self._name)
+        return self._command.wait(timeout=COMMAND_TIMEOUT)
+
+    def kill(self) -> None:
+        podman('kill', self._name)
+        _ = self._command.wait(timeout=COMMAND_TIMEOUT)
+
+
+class Instance:
+    """The instance's state volume, held by a container of the pinned image that outlives each start over it."""
+
+    def __init__(self, monitor: Recorder, holder: str, reference: str, scratch: Path) -> None:
+        self._pod = pod_of(monitor, syncthing_app.NAME)
+        self._container = container(self._pod, syncthing_app.NAME)
+        self._holder = holder
+        self._reference = reference
+        self._scratch = scratch
+        self._scripts = scratch / 'rendered'
+        self._scripts.mkdir()
+        # The pod's user is none of the case's, and reads the files as anyone.
+        self._scripts.chmod(0o755)
+        for name, text in rendered(monitor).items():
+            _ = (self._scripts / name).write_text(text)
+
+    @property
+    def user(self) -> str:
+        context = self._pod['spec']['securityContext']
+        return f'{int(context["runAsUser"])}:{int(context["runAsGroup"])}'
+
+    def shell(self, script: str, *arguments: str, input: bytes | None = None) -> bytes:  # noqa: A002 -- `subprocess.run`'s own name
+        """`script` run beside the instance, in its network and over its volume, as the pod's user."""
+        return podman(
+            'exec', '--interactive', f'--user={self.user}', self._holder, '/bin/sh', '-euc', script, 'sh', *arguments, input=input,
+        )  # fmt: skip
+
+    def holds(self, script: str, *arguments: str) -> bool:
+        """Whether `script` succeeds beside the instance."""
+        return self.shell(f'if {script}; then echo yes; fi', *arguments) != b''
+
+    def healthy(self) -> bool:
+        path = self._container['readinessProbe']['httpGet']['path']
+        return self.holds('curl -sf -o /dev/null "$1"', f'http://127.0.0.1:{syncthing_app.GUI_PORT}{path}')
+
+    def recorded(self) -> bool:
+        return self.holds('[ -e "$1/index-ids.dropped" ]', syncthing_app.HOME)
+
+    def asked_twice_while_opening(self) -> bool:
+        """Whether the stand-in at `OPENING_PORT` was asked again, by one that did not take its first answer."""
+        return self.holds(f'[ "$(cat {ASKED} 2>/dev/null | wc -l)" -ge 2 ]')
+
+    @contextmanager
+    def index(self) -> Generator[Path]:
+        """The index of an instance that is not running, as a directory of the case's that replaces it at the block's end."""
+        at = f'{syncthing_app.HOME}/index-v2'
+        directory = self._scratch / f'index-{uuid.uuid4().hex[:12]}'
+        with tarfile.open(fileobj=io.BytesIO(self.shell('tar -C "$1" -cf - .', at))) as tar:
+            tar.extractall(directory, filter='data')
+        yield directory
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode='w') as tar:
+            tar.add(directory, arcname='.')
+        _ = self.shell('rm -rf "$1"/*; tar -C "$1" -xf -', at, input=packed.getvalue())
+
+    def give_known_ids(self) -> None:
+        """Make `KNOWN_ID` the index ID of every device in the folder's database."""
+        with self.index() as index, closing(sqlite3.connect(folder_database(index))) as database, database:
+            _ = database.execute(
+                'INSERT OR REPLACE INTO indexids (device_idx, index_id, sequence) SELECT idx, ?, 0 FROM devices',
+                (KNOWN_ID,),
+            )
+
+    def keeps_the_known_ids(self) -> bool:
+        with self.index() as index, closing(sqlite3.connect(folder_database(index))) as database:
+            return (KNOWN_ID,) in database.execute('SELECT index_id FROM indexids').fetchall()
+
+    @contextmanager
+    def start(self, *, command: list[str] | None = None) -> Generator[Start]:
+        """The container started over the volume as the declared pod runs it, or with `command` in its command's place.
+
+        The pod's user, its environment, its arguments, no capability and no
+        privilege to gain, with the scripts where the pod mounts them and a
+        scratch filesystem where it mounts the NAS.
+        """
+        name = f'kluster-test-syncthing-{uuid.uuid4().hex[:12]}'
+        log = self._scratch / f'{name}.log'
+        argv = [
+            'podman', 'run', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}',
+            process_sessions.LOG_TO_FILE, f'--name={name}', f'--network=container:{self._holder}', '--http-proxy=false',
+            '--cap-drop=all', '--security-opt=no-new-privileges', f'--user={self.user}',
+            f'--volumes-from={self._holder}',
+            f'--volume={self._scripts}:{syncthing_app.RENDERED_MOUNT}:ro',
+            f'--tmpfs={syncthing_app.FOLDER_ROOT}:mode=1777',
+            *(f'--env={it["name"]}={it["value"]}' for it in self._container['env']),
+            f'--entrypoint={json.dumps(self.command if command is None else command)}',
+            self._reference,
+            *self._container['args'],
+        ]  # fmt: skip
+        with (
+            process_sessions.removing(name, timeout=COMMAND_TIMEOUT),
+            log.open('wb') as output,
+            process_sessions.started(argv, stdout=output, stderr=process_sessions.STDOUT) as running,
+        ):
+            yield Start(name, running, log)
+
+    @property
+    def command(self) -> list[str]:
+        return self._container['command']
+
+    @property
+    def command_while_opening(self) -> list[str]:
+        """The container's command with the stand-in at `OPENING_PORT` for the health check it asks."""
+        served = f'127.0.0.1:{syncthing_app.GUI_PORT}'
+        assert len([it for it in self.command if served in it]) == 1
+        return [it.replace(served, f'127.0.0.1:{OPENING_PORT}') for it in self.command]
+
+
+def podman(*argv: str, input: bytes | None = None) -> bytes:  # noqa: A002 -- `subprocess.run`'s own name
+    return process_sessions.run(['podman', *argv], input=input, timeout=COMMAND_TIMEOUT, check=True).stdout
+
+
+def folder_database(index: Path) -> Path:
+    """The database of the one folder the instance holds."""
+    (found,) = index.glob('folder.*.db')
+    return found
+
+
+@contextmanager
+def instance_over(monitor: Recorder, scratch: Path, home: bytes) -> Generator[Instance]:
+    """An instance whose home holds the files of the archive `home`, none of them running yet."""
+    require_podman('the instance is run from the image it is pinned to with it')
+    reference = pulled(pinned('syncthing'))
+    holder = f'kluster-test-syncthing-home-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(holder, timeout=COMMAND_TIMEOUT):
+        # The volume is the one the image declares, anonymous, which goes with
+        # the last container that mounts it.
+        _ = podman(
+            'run', '--detach', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}', process_sessions.LOG_TO_FILE,
+            f'--name={holder}', '--network=none', '--user=0:0', '--entrypoint=nc',
+            reference, '-lk', '-p', str(OPENING_PORT), '-e', '/bin/sh', '-c', OPENING,
+        )  # fmt: skip
+        instance = Instance(monitor, holder, reference, scratch)
+        _ = podman('exec', '--user=0:0', holder, 'chown', instance.user, syncthing_app.STATE_MOUNT)
+        _ = instance.shell('mkdir -m 0700 "$1"; tar -C "$1" -xf -', syncthing_app.HOME, input=home)
+        yield instance
+
+
+@pytest.fixture(scope='module', name='kept_home')
+def kept_home_fixture(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """The home of an instance that has run without the script, as an archive: one folder, and `KNOWN_ID` in its index."""
+    configuration = ET.fromstring(rendered(declared)['config.xml'])
+    _ = ET.SubElement(configuration, 'folder', id='kept', path=f'{syncthing_app.FOLDER_ROOT}/Kept')
+    content = ET.tostring(configuration)
+    member = tarfile.TarInfo('config.xml')
+    member.size = len(content)
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode='w') as tar:
+        tar.addfile(member, io.BytesIO(content))
+
+    with instance_over(declared, tmp_path_factory.mktemp('kept-home'), packed.getvalue()) as instance:
+        with instance.start(command=['/bin/entrypoint.sh', '/bin/syncthing']) as start:
+            start.until(lambda: instance.healthy() and instance.holds('ls "$1"/index-v2/folder.*', syncthing_app.HOME))
+            _ = start.stop()
+        instance.give_known_ids()
+        return instance.shell('tar -C "$1" -cf - .', syncthing_app.HOME)
+
+
+@pytest.fixture(name='instance')
+def instance_fixture(declared: Recorder, kept_home: bytes, tmp_path: Path) -> Generator[Instance]:
+    with instance_over(declared, tmp_path, kept_home) as instance:
+        yield instance
+
+
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_a_home_with_no_record_drops_its_index_ids_at_one_start_and_keeps_them_at_the_next(instance: Instance) -> None:
+    with instance.start() as first:
+        first.until(instance.recorded)
+        assert first.stop() == 0
+    assert not instance.keeps_the_known_ids()
+
+    instance.give_known_ids()
+    with instance.start() as second:
+        second.until(instance.healthy)
+        assert second.stop() == 0
+    assert instance.keeps_the_known_ids()
+
+
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_a_home_restored_over_the_files_that_stand_drops_its_index_ids_again(instance: Instance) -> None:
+    """The restore that leaves the witness most like itself: restic sets the times of a file whose content stands, which keeps its inode."""
+    with instance.start() as first:
+        first.until(instance.recorded)
+        _ = first.stop()
+    instance.give_known_ids()
+    _ = instance.shell(r'find "$1" -type f -exec touch -r {} {} \;', syncthing_app.HOME)
+
+    with instance.start() as restored:
+        restored.until(instance.healthy)
+        _ = restored.stop()
+
+    assert not instance.keeps_the_known_ids()
+
+
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_a_start_killed_before_its_api_answers_leaves_no_record_and_the_next_drops_again(instance: Instance) -> None:
+    """What syncthing serves while it opens its index, ahead of the drop, is no answer of its API."""
+    with instance.start(command=instance.command_while_opening) as killed:
+        killed.until(instance.asked_twice_while_opening)
+        killed.kill()
+    assert not instance.recorded()
+
+    instance.give_known_ids()
+    with instance.start() as after:
+        after.until(instance.recorded)
+        _ = after.stop()
+    assert not instance.keeps_the_known_ids()
+
+
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_an_index_that_lists_a_folder_with_no_database_is_repaired_and_its_ids_dropped(instance: Instance) -> None:
+    """syncthing ends with an error at a start that drops the IDs of such an index, and repairs it at one that does not."""
+    with instance.index() as index, closing(sqlite3.connect(index / 'main.db')) as database, database:
+        _ = database.execute("INSERT INTO folders (folder_id) VALUES ('no-database')")
+
+    with instance.start() as start:
+        start.until(instance.recorded)
+        assert instance.healthy()
+        _ = start.stop()
+
+    assert not instance.keeps_the_known_ids()
+
+
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_a_stop_reaches_syncthing_at_a_start_whose_api_has_not_answered(instance: Instance) -> None:
+    with instance.start(command=instance.command_while_opening) as start:
+        start.until(instance.healthy)
+
+        assert start.stop() == 0

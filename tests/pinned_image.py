@@ -146,6 +146,7 @@ DEPLOYED = (
     'start-wait',
     'static-site',
     'static-site-git-sync',
+    'syncthing',
     'syncthing-config',
     'volsync-mover',
 )
