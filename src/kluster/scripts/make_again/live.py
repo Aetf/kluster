@@ -148,6 +148,12 @@ class Live:
         moment = self.get(Ref(claim.namespace, SOURCE, claim.name), 'status', 'lastSyncTime')
         return datetime.fromisoformat(moment) if isinstance(moment, str) else None
 
+    def last_log(self, claim: Ref) -> str:
+        """What VolSync keeps of the log of the last run of the source of `claim`, empty where it keeps none."""
+        return str(
+            self.get(Ref(claim.namespace, SOURCE, claim.name), 'status', 'latestMoverStatus', 'logs') or ''
+        ).strip()
+
 
 def mounts(pod: object, claim: Ref) -> bool:
     """Whether `pod`, a pod or a workload's template of one, mounts `claim`."""

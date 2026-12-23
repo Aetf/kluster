@@ -27,6 +27,10 @@ from .objects import Ref
 RESTORING = re.compile(r'^restoring snapshot .*$', re.MULTILINE)
 NO_COPY = 'No eligible snapshots found'
 
+#: The line a source's mover prints over a claim that holds no file, of which
+#: it takes no copy.
+HELD_NOTHING = 'Directory is empty skipping backup'
+
 
 @dataclass(frozen=True)
 class Work:
@@ -129,7 +133,7 @@ class Filled:
 
 @dataclass(frozen=True)
 class Emptied:
-    """The claim came back empty, and its source records a run from before it was made."""
+    """The claim came back empty, its source records a run from before it was made, and no declaration that it may be empty accounts for it."""
 
     said: str
 
@@ -156,9 +160,17 @@ def claim_stage(claim: Claim, live: Live) -> Restoring | Unclaimed | Filled | Em
         return Filled(line[0])
     if NO_COPY in logs:
         # A run of the source over the claim made again says nothing of the one before.
-        if (ran := live.last_run(claim.ref)) is not None and ran < live.made(claim.ref):
-            return Emptied(f'came back EMPTY, and its source had run at {ran:%Y-%m-%d %H:%M:%SZ}, before it was made')
-        return Filled('came back EMPTY: its repository holds no copy to restore')
+        ran = live.last_run(claim.ref)
+        if ran is None or ran >= live.made(claim.ref):
+            return Filled('came back EMPTY: its repository holds no copy to restore')
+        said = f'came back EMPTY, and its source had run at {ran:%Y-%m-%d %H:%M:%SZ}, before it was made'
+        if claim.may_be_empty is None:
+            return Emptied(said)
+        # The declaration accounts for a claim nobody has written to, and not for copies that are gone.
+        if HELD_NOTHING in (log := live.last_log(claim.ref)):
+            return Filled(f'{said}, and found it empty, as it may be: {claim.may_be_empty}')
+        held = '; '.join(log.splitlines()) or 'nothing'
+        return Emptied(f'{said}; it may be empty, and that run does not say it was, its log holding: {held}')
     return Unread(f'{claim.restore} says nothing of the copy it restored')
 
 

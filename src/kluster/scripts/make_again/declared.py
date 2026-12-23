@@ -57,6 +57,8 @@ class Claim:
     """What names the claim as its owner: its restore and that restore's release."""
     point: str | None
     """The copy the declaration names for the restore to start from, where it names one."""
+    may_be_empty: str | None = None
+    """Why the claim may hold no file, where its source is declared to say so (`conventions.MAY_BE_EMPTY`)."""
 
     @property
     def ref(self) -> Ref:
@@ -144,9 +146,7 @@ def _refuse_short(found: list[tuple[Resource, object]], claims: list[Claim], dat
     """
     handed = [(it.ref, at(state, 'inputs')) for it, state in found]
     backed = {
-        ref._replace(kind=CLAIM, name=str(at(it, 'spec', 'sourcePVC')))
-        for ref, it in handed
-        if at(it, 'kind') == SOURCE and at(it, 'spec', 'restic') is not None
+        _copied(ref, it) for ref, it in handed if at(it, 'kind') == SOURCE and at(it, 'spec', 'restic') is not None
     }
     archived = {
         ref._replace(kind=DATABASE, name=str(at(it, 'spec', 'cluster', 'name')))
@@ -184,7 +184,22 @@ def _claim(resource: Resource, found: list[tuple[Resource, object]]) -> Claim:
     named = [f'the newest copy at or before {moment}'] if moment is not None else []
     if previous:
         named.insert(0, f'the copy {previous} before')
-    return Claim(resource, tuple(it for it, _ in owned), ' '.join(named) or None)
+    return Claim(resource, tuple(it for it, _ in owned), ' '.join(named) or None, _may_be_empty(resource.ref, found))
+
+
+def _may_be_empty(claim: Ref, found: list[tuple[Resource, object]]) -> str | None:
+    """The reason the source of `claim` is annotated with, or None where it carries none."""
+    for resource, state in found:
+        inputs = at(state, 'inputs')
+        if at(inputs, 'kind') == SOURCE and _copied(resource.ref, inputs) == claim:
+            reason = at(inputs, 'metadata', 'annotations', conventions.MAY_BE_EMPTY)
+            return None if reason is None else str(reason)
+    return None
+
+
+def _copied(source: Ref, inputs: object) -> Ref:
+    """The claim that `source`, declared with `inputs`, copies."""
+    return source._replace(kind=CLAIM, name=str(at(inputs, 'spec', 'sourcePVC')))
 
 
 def _owns(claim: Ref, ref: Ref, inputs: object) -> bool:

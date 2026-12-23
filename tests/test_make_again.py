@@ -787,6 +787,45 @@ def test_a_claim_that_comes_back_empty_is_finished_only_where_no_copy_was_expect
     assert _run(world) == ends
 
 
+def _annotated(world: _World, **annotations: str) -> Mapping[str, object]:
+    """The preview with the source of `DATA` in it, carrying `annotations`."""
+    spec = {'sourcePVC': DATA.name, 'restic': {'repository': 'data'}}
+    state = world.state(SOURCED, {'kind': SOURCE, 'spec': spec, 'metadata': {'annotations': annotations}})
+    source = {'urn': _urn(SOURCED), 'op': 'same', 'oldState': state, 'newState': state}
+    return {'steps': [*items(world.preview(), 'steps'), source]}
+
+
+MAY_BE = {conventions.MAY_BE_EMPTY: 'nobody has written yet'}
+FOUND_EMPTY = '== Directory is empty skipping backup ==='
+
+
+@pytest.mark.parametrize(
+    ('annotations', 'last_log', 'ends', 'says'),
+    [
+        pytest.param(MAY_BE, FOUND_EMPTY, 0, 'nobody has written yet', id='declared, and last found empty'),
+        pytest.param(
+            MAY_BE,
+            'processed 41 files, 1.2 MiB in 0:01\nsnapshot 5f1e saved\n',
+            1,
+            'snapshot 5f1e saved',
+            id='declared, and its copies are gone',
+        ),
+        pytest.param(MAY_BE, '', 1, 'holding: nothing', id='declared, and its last run is not read'),
+        pytest.param({}, FOUND_EMPTY, 1, 'came back EMPTY', id='not declared'),
+    ],
+)
+def test_a_claim_that_comes_back_empty_is_finished_by_its_declaration_only_as_its_last_run_left_it(
+    world: _World, annotations: dict[str, str], last_log: str, ends: int, says: str
+) -> None:
+    """The declaration accounts for a claim nobody has written to, and not for a repository that lost what it held."""
+    _lose_everything(world)
+    cast('dict[str, object]', world.objects[SOURCED]['status'])['latestMoverStatus'] = {'logs': last_log}
+    world.copied = 'No eligible snapshots found'
+
+    assert _run(world, preview=_annotated(world, **annotations)) == ends
+    assert any(says in line for line in world.said)
+
+
 def test_a_workload_apps_does_not_declare_keeps_its_database_from_being_made(world: _World) -> None:
     """Nothing would say what count to give it back, and a recovery under a running application hands it whatever came."""
     _lose_everything(world)
@@ -894,6 +933,18 @@ def test_every_claim_restore_and_database_the_program_declares_is_read(program: 
     assert {it.ref for it in found.claims} == claims
     assert {it.restore for it in found.claims} - {None} == restores
     assert {it.ref for it in found.databases} == databases
+
+
+def test_every_claim_the_program_declares_may_be_empty_is_read_with_its_reason(program: Recorder) -> None:
+    reasons = {
+        source._replace(kind=CLAIM, name=str(at(it, 'spec', 'sourcePVC'))): reason
+        for source, it in _handed(program, SOURCE).items()
+        if (reason := at(it, 'metadata', 'annotations', conventions.MAY_BE_EMPTY)) is not None
+    }
+    assert reasons
+
+    found = declared.parse(_preview(program.declared, held=True))
+    assert {it.ref: it.may_be_empty for it in found.claims if it.may_be_empty is not None} == reasons
 
 
 @pytest.mark.parametrize('held', [False, True])

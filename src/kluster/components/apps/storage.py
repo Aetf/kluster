@@ -224,6 +224,13 @@ CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
 #:     pool. Removed once VolSync deletes a consumed image, or a
 #:     destination can be told not to keep one, but for what the layer of
 #:     `KUBERNETES_READ` needs of it while that one stands.
+#:
+#: A runbook step leans on the same releases and has no layer here: a source
+#: resumed from a hold has its clone deleted first (operations.md §3.8, "A
+#: source is held"), because `paused` only sets the mover's Job to no pods, so
+#: a sync that comes due still makes the clone, and a clone that exists is
+#: used as it is. The step goes once a held source makes no clone, or a
+#: resumed one makes its clone again.
 VOLSYNC_READ = ('0.16.0', '0.17.0')
 
 #: The Kubernetes minor versions whose scheduler was read for the layer below,

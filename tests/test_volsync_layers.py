@@ -38,6 +38,12 @@ Read each passage in the release's source, then add the release to `VOLSYNC_READ
     `ensureJob` and `getDestinationPVCName`), and a Job that is gone is made again at once, the controller watching
     the Jobs it owns (`internal/controller/replicationdestination_controller.go`, `Owns`). Where a destination's mover
     is placed by the node its claim names, the layer goes (`KUBERNETES_READ`).
+-   What the resume of a held source leans on, which no layer answers (docs/operations.md §3.8, "A source is held"):
+    `paused` only sets the mover's Job to no pods (`mover/restic/mover.go`, `ensureJob`), which `Synchronize` reaches
+    after it has made the clone; a clone that exists is used and compared with nothing
+    (`internal/controller/volumehandler/volumehandler.go`, `ensureClone`); and one that is deleted is made again at
+    once, the controller watching the claims it owns (`internal/controller/replicationsource_controller.go`, `Owns`).
+    Once a held source makes no clone, or a resumed one makes its clone again, the delete goes from the runbook.
 """
 
 #: What a reader of another minor version of Kubernetes looks for, in the

@@ -3535,7 +3535,12 @@ replacement: §3.6, and §3.7 where no member is left.
     holding no copy. Where the source had run before the claim was made,
     an empty one is left as unfinished and goes on the issue: either each
     run found the claim empty, or its copies are no longer in the
-    repository.
+    repository. One case is not left so: a claim declared with a
+    `may_be_empty` (declarative/workloads.md §3) whose source's last run
+    found it empty too, whose line ends in the declaration's reason. Where
+    that run's log says anything else, the claim is left as unfinished
+    whatever is declared, and its line gives the log: a run that saved a
+    snapshot is of a claim whose copies are gone.
 
     It deletes nothing that holds data, waits with no deadline, and prints
     what it waits for. **It is stopped and run again at any time**, in the
@@ -3895,12 +3900,33 @@ replacement: §3.6, and §3.7 where no member is left.
     barman archive.
 
     **A source is held** while its claim holds what is not to be copied, and
-    resumed once the claim holds its data again (§12.1). The two patches, and
-    the read that ends in `true` for a source that is held:
+    resumed once the claim holds its data again (§12.1). The patch that holds
+    it, and the read that ends in `true` for a source that is held:
 
         kub -n <namespace> patch replicationsource <claim> --type merge -p '{"spec":{"paused":true}}'
-        kub -n <namespace> patch replicationsource <claim> --type merge -p '{"spec":{"paused":false}}'
         kub -n <namespace> get replicationsource <claim> -o jsonpath='{.spec.paused}'
+
+    **It is resumed by two commands, in this order**, and by both each time:
+
+        kub -n <namespace> delete pvc volsync-<claim>-src --ignore-not-found
+        kub -n <namespace> patch replicationsource <claim> --type merge -p '{"spec":{"paused":false}}'
+
+    The first deletes the clone the mover reads. A hold keeps the mover from
+    running and stops nothing ahead of it: a sync under way when the source
+    was held keeps its clone, and a schedule that comes due meanwhile still
+    has VolSync clone the claim as it then stands. A clone that exists is
+    used and not made again (VolSync 0.16.0, `ensureClone`). Resumed over that clone,
+    the source would copy the claim as it was before the repair. The delete
+    prints that the clone is `deleted`, or nothing where there is none. It
+    takes no data: the clone is VolSync's own, and VolSync makes another at
+    once, of the claim as it stands by then. So the delete is run only once
+    the claim holds its data again.
+
+    **A delete that does not return** waits for a mover's pod. Where the read
+    above ends in `true`, that pod is ending, and the delete returns with it.
+    Where it does not, the source is not held and is copying the old clone:
+    the source is held, the delete returns once its pod is gone, and both
+    commands are run again.
 
     The program does not declare the field. A source whose schedule came due
     while it was held runs at once when it is resumed. A held source's last
@@ -3913,6 +3939,8 @@ replacement: §3.6, and §3.7 where no member is left.
     -   `make-again`'s preview of `apps` with a node gone;
     -   whether an apply of `apps` leaves a held source held, which the read
         above settles;
+    -   the clone of a held source deleted, and the first copy after the
+        resume;
     -   a copy brought back from the bucket's hidden versions, past the
         deadline;
     -   `backup-bucket hide --timeline` against the bucket, with the
@@ -7186,7 +7214,7 @@ raises `BackupStale`.
         brings back what was deleted. Where they did, the source is
         resumed, and the last case below applies. Where they did not, the
         claim is filled again by deleting it and running `make-again`
-        (§3.8).
+        (§3.8), and the source is resumed after that.
 
         The older copies stay for their class's retention, which is §3.8's
         deadline. A run that skipped the empty claim removed none of them.
@@ -7203,9 +7231,13 @@ raises `BackupStale`.
         emptied claim. Neither the alert's start nor a moment ahead of it
         is such a time: the alert starts a day and an hour after the first
         empty sync ended. The making's log line, `restoring snapshot <id>
-        … at <time>`, says which copy it took. The source is resumed only
-        once that line names a real copy and the application has passed
-        §3.8's judgment.
+        … at <time>`, says which copy it took.
+
+        **The source is resumed** only once that line names a real copy and
+        the application has passed §3.8's judgment, as §3.8 resumes one. Its
+        first command deletes the clone `volsync-<claim>-src`: one made
+        ahead of the restore is of the emptied claim, and the resumed source
+        would copy it in place of the restored one.
     -   **The application first wrote after the last copy**: the data path
         is on the claim, which holds files now, and the recent store reads
         zero. The alert is left to the next copy.
