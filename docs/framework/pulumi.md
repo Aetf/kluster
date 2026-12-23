@@ -1124,6 +1124,72 @@ A refresh with no target acts on the whole stack, which this rule does
 not ask for. `up --refresh` meets it too, with every drift of the stack
 written and put back by the same `up`.
 
+### 3.5 The engine crashes while it writes a snapshot
+
+**Known, rare, and accepted: do not look for its cause again, and do not
+report it upstream.** A crash of `pulumi` is this one where all three
+hold:
+
+-   **The line.** `pulumi` exits 2 and prints one of these:
+
+        fatal error: concurrent map read and map write
+        fatal error: concurrent map iteration and map write
+
+-   **The frames.** The stack trace below the line has
+    `SerializeProperties` or `propertyMapNeedsByteString`, called from
+    `SerializeResource`, under `(*SnapshotManager).saveSnapshot`.
+-   **The run.** On a resource otherwise unchanged, it adds a secret mark
+    to an output the state holds in the clear: one that
+    `additional_secret_outputs` names, or one whose input of the same name
+    the program now passes as a secret.
+
+The trace shows only the side that read, so the same frames on any other
+run mean another writer, and another crash.
+
+**What it is.** The step of an unchanged resource gives the new state the
+old state's map of outputs, not a copy, and marks secrets in it. The
+snapshot manager can be reading that map for a write another step asked
+for, and each side holds the lock of its own state only.
+
+**What to do.**
+
+-   **A preview, or a CI job that applies nothing**: run it again. It
+    took no lock and wrote no state, so there is nothing to clean up. For
+    a run of `deploy.yml`, that is a new dispatch from `main`
+    ([ci.md](ci.md) §3.4).
+-   **An `up`**: the state is the last one written whole, and the
+    operations in flight are pending in it. In CI, `stack-up` has deleted
+    the lock, so nothing stops the next `up`, a run the `deploy` group
+    queued behind this one included, and it only warns of them. Settle
+    them by step 3 of ci.md §3.3, then dispatch by its step 4. Its steps 1
+    and 2 come first where the lock is still there: the `Up` step's
+    annotation says it may be, or the `up` was run by hand, through
+    `ci-stack` (§3.4) or the operator driver (§3.3), neither of which
+    deletes a lock `pulumi` left. For an operator stack, those steps run
+    through the driver, and its next `up` stands in for the dispatch.
+
+**Which releases have it.** A preview, 3.274.0 to 3.277.0: from 3.278.0
+on, a preview serializes no snapshot. An `up`, every release, 3.283.0
+among them, in whose `pkg/resource/deploy` the map is still shared, by
+`SameStep.Apply` in `step.go`, and still written in place, by either line
+of `continueExecuteStep` in `step_executor.go`:
+
+    s.new.Outputs = s.old.Outputs
+    newState.Outputs[k] = resource.MakeSecret(v)
+    newState.Outputs[k] = resource.MakeSecret(out)
+
+This section goes once `mise.toml` pins a release where that no longer
+holds.
+
+**Nothing works around it**, neither a retry nor a setting:
+
+-   A retry built into a test, `stack-plan` or a workflow hides the next
+    crash, and one of an `up` runs over the pending operations.
+-   `--parallel 1` slows every apply and leaves the race: the outputs a
+    program registers are written to the snapshot outside the one worker.
+-   `PULUMI_SKIP_CHECKPOINTS` writes no state until the run ends, so an
+    `up` that dies leaves no record of what it made.
+
 ## 4. CRD Types Handling
 
 Custom resources are written against generated Python types, so
