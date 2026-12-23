@@ -15,12 +15,12 @@ its own (`REGION_LABEL`) after them.
 
 **etcd's own exposition is kept by name** (`etcd_families`): the families a
 reading reads from etcd's job, read off the readings' expressions by the walk
-the component's rules read them with (`kluster.lib.monitoring.selectors`), and the
-ones the controlled reproduction of Aetf/kluster-ops#785 §5 sampled beside
-them. The rest of etcd's families, which no reading reads, would make the
-file several times larger for nothing. A kept line is written with the three
-labels put ahead of its own and the time it was read appended: etcd's
-exposition carries no timestamps of its own.
+the component's rules read them with (`kluster.lib.monitoring.selectors`), and
+those kept beside them whatever the readings read (`ALWAYS_KEPT`). The rest of
+etcd's families, which no reading reads, would make the file several times
+larger for nothing. A kept line is written with the three labels put ahead of
+its own and the time it was read appended: etcd's exposition carries no
+timestamps of its own.
 """
 
 from __future__ import annotations
@@ -39,9 +39,9 @@ from kluster.scripts.perf.procfs import Sample
 log = logging.getLogger(__name__)
 
 __all__ = (
+    'ALWAYS_KEPT',
     'ETCD_PROBE',
     'REGION_LABEL',
-    'SAMPLER_FAMILIES',
     'SOURCE',
     'SOURCE_LABEL',
     'Recorded',
@@ -61,10 +61,9 @@ SOURCE = 'peak-recorder'
 #: which makes each such stretch a series of its own.
 REGION_LABEL = 'recorded_from'
 
-#: The families of etcd's the controlled reproduction sampled beside those a
-#: reading reads (Aetf/kluster-ops#785 §5): whether a member leads, and the
-#: applies it took too long over.
-SAMPLER_FAMILIES = ('etcd_server_is_leader', 'etcd_server_slow_apply_total')
+#: The families of etcd's kept whatever the readings read (operations.md
+#: §8.5): whether a member leads, and the applies it took too long over.
+ALWAYS_KEPT = ('etcd_server_is_leader', 'etcd_server_slow_apply_total')
 
 #: The etcd series the import reads to find where the cluster scraped a member
 #: (`perf.history`), kept whatever the readings read.
@@ -74,7 +73,7 @@ _NAME = re.compile(r'[a-zA-Z_:][a-zA-Z0-9_:]*')
 
 
 def etcd_families(readings: Sequence[Reading]) -> frozenset[str]:
-    """The names of etcd's series the recorder keeps: every one a reading selects from etcd's job, and the sampler's.
+    """The names of etcd's series kept: each a reading selects from etcd's job, `ALWAYS_KEPT` and `ETCD_PROBE`.
 
     A name a reading reads from etcd's job that etcd does not export, such as
     the `up` vmagent writes for its scrape, selects nothing from etcd's
@@ -87,7 +86,7 @@ def etcd_families(readings: Sequence[Reading]) -> frozenset[str]:
         for selector in selectors(reading.expr)
         if selector.jobs is not None and ETCD_JOB in selector.jobs
     }
-    return frozenset({*read, *SAMPLER_FAMILIES, ETCD_PROBE})
+    return frozenset({*read, *ALWAYS_KEPT, ETCD_PROBE})
 
 
 def _escaped(value: str) -> str:

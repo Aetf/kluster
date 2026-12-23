@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog='perf',
         description=(
             "Record the control planes' peaks the cluster cannot see of itself, import the recording into the "
-            "metrics history (Aetf/kluster-ops#790 §4.5), and judge a wave's window against the readings' budgets."
+            "metrics history, and judge a wave's window against the readings' budgets."
         ),
         epilog=(
             'When: around every run that creates nodes or applies k8s-base from empty -- a bring-up, a control '

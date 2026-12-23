@@ -28,7 +28,7 @@ group, as an annotation so it also reaches the run summary.
 
 A kill is retried once, on that file alone and under the same bound: the
 checker has been seen past the bound on a file it checks in under 20 seconds,
-with nothing changed (kluster-ops#465). A retry that passes prints its own
+with nothing changed (framework/ci.md §3). A retry that passes prints its own
 duration, which is what tells a slow file from a stalled checker. A second kill
 fails the run naming the file; any other exit, a finding or the checker
 failing, is its verdict and is not retried.

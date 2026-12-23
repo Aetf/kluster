@@ -57,14 +57,15 @@ from kluster.lib.state_backend import settings, table
 log = logging.getLogger(__name__)
 
 #: How long the backend is given to answer, and the pause between attempts.
-#: What the wait outlasts is a Postgres recovering from a kill: in the
-#: incident this exists for, its crash recovery inside the running container
-#: took about a second (kluster-ops#784), and a container that ends instead
-#: is started again 10 s later by its unit (`RestartSec` in
-#: `machine/butane.yaml.j2`), with the pooler's unit waiting until it
-#: serves. Ten minutes is far above both. What bounds it from above is the
-#: `Up` step that runs it: the worst case, the wait and then one last attempt
-#: of two `table.LISTING_TIMEOUT`s, stays well inside that step's bound.
+#: What the wait outlasts is a Postgres recovering from a kill. When the
+#: kernel kills one server process for memory, Postgres ends every session
+#: and replays its log inside the running container. A container that ends
+#: instead is started again 10 s later by its unit (`RestartSec` in
+#: `machine/butane.yaml.j2`), with the pooler's unit waiting until it serves.
+#: Ten minutes is far above that restart; how long a replay takes is not
+#: established. What bounds it from above is the `Up` step that runs it: the
+#: worst case, the wait and then one last attempt of two
+#: `table.LISTING_TIMEOUT`s, stays well inside that step's bound.
 WAIT = 600
 INTERVAL = 15
 

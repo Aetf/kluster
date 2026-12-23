@@ -50,8 +50,8 @@ __all__ = ('ETCD', 'FILES', 'HOSTNAME', 'INTERVAL', 'Recorded', 'Recorder', 'app
 
 log = logging.getLogger(__name__)
 
-#: How often a round starts: the design's 5 s (Aetf/kluster-ops#790 §4.5),
-#: six samples to the cluster's one scrape.
+#: How often a round starts (operations.md §8.5): six samples to the
+#: cluster's one scrape (`kluster.lib.monitoring.jobs.SCRAPE_INTERVAL`).
 INTERVAL = dt.timedelta(seconds=5)
 
 #: The names a node's two reads go by, in the log and in the record of what is under way.

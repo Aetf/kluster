@@ -21,8 +21,9 @@ from .cases import Case
 from .cases import load as load_cases
 from .examples import selection
 
-#: The model a gate is asked on unless it names another: the cheapest that
-#: meets a gate's calibration bar is the one it stays on (dispatch.md §3).
+#: The model a gate is asked on unless it names another. A gate stays on the
+#: cheapest model that meets its calibration bar (rfc-009 §8; the bar is
+#: `gates.calibration`'s).
 DEFAULT_MODEL = 'claude-haiku-5-5'
 
 #: The files of a gate's directory. The prompt is what makes a directory a gate.
