@@ -16,12 +16,21 @@ started from:
 2.  **The bookmark `checkpoint-<stack>`** on it
     (`stack_environment.landing_branch`), so it is a visible commit that
     survives every `jj` command.
-3.  **The push**, not forced, and the forge's head read back to equal it.
-    The branch is named for the stack, so a second run's push of another
-    commit to it is a rejected non-fast-forward.
+3.  **The push**, made only where the forge holds no such branch, and the
+    forge's head read back to equal it. The branch is named for the stack,
+    so a landing that finds it there with another commit is refused.
+    `jj git push` alone does not hold that: it compares the forge's branch
+    with the repository's record of it (set by its last fetch or push), not
+    with the commit pushed, so it moves a branch that is where that record
+    says, sideways included.
 4.  **The pull request**, its description held to the form dispatch.md
     §1.1 gives one (`prbody.lint`) before it is sent, and no auto-merge: no
     pull request merges reviewed by nobody but its author (dispatch.md §3).
+
+**One landing runs at a time in one repository** (`Vcs.alone`), from before
+it reads the working copy's checkpoint to its pull request, in every
+workspace of the repository; framework/pulumi.md §3.3 says why, and what
+two clones do.
 
 The commit message and the pull request are built from `M`'s checkpoint, the
 new one, the issue and the command alone (`describe`), so `land` writes what
@@ -34,12 +43,15 @@ What reaches the checkout's repository is `Vcs`, and what reaches GitHub is
 from __future__ import annotations
 
 import datetime as dt
+import fcntl
 import json
 import logging
+import os
 import re
 import subprocess as sp
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -58,6 +70,10 @@ META = f'{stack_environment.CHECKPOINTS}/.pulumi/meta.yaml'
 #: How long one `git` or `jj` command may take. A push and `ls-remote` talk
 #: to the forge; the rest are local.
 TIMEOUT = 120
+
+#: The file a landing locks (`Jj.alone`), in a directory where neither `jj`
+#: nor `git` tracks anything.
+LOCK = 'kluster-checkpoint-landing.lock'
 
 
 class VcsError(Exception):
@@ -78,6 +94,10 @@ class Commit:
 
 class Vcs(Protocol):
     """The checkout's repository, as the landing reads and writes it."""
+
+    def alone(self) -> AbstractContextManager[None]:
+        """Holds off every other landing in this repository, from any of its workspaces, waiting for one that runs."""
+        ...
 
     def read(self, commit: str, path: str) -> bytes | None:
         """The bytes of `path` at `commit`, or None where `commit` holds no such file."""
@@ -173,6 +193,32 @@ class Jj:
         if done.returncode != 0:
             raise VcsError(f'`{" ".join(command)}` failed: {str(done.stderr).strip() or done.returncode}')
         return str(done.stderr if stderr else done.stdout)
+
+    @contextmanager
+    def alone(self) -> Generator[None]:
+        """An exclusive `flock` on `LOCK` in the directory `jj git root` prints, which every workspace shares.
+
+        The kernel drops it with the process that holds it, and the commands
+        the landing starts do not inherit it (framework/pulumi.md §3.3). The
+        file names the last process to take it, for one that waits to name.
+        """
+        path = Path(self._jj('git', 'root').strip()) / LOCK
+        try:
+            held = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        except OSError as exc:
+            raise VcsError(f'the lock {path} cannot be opened: {exc}') from exc
+        try:
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                holder = os.pread(held, 32, 0).decode().strip() or 'unknown'
+                log.info('another landing (process %s) holds %s; waiting for it to end', holder, path)
+                fcntl.flock(held, fcntl.LOCK_EX)
+            os.ftruncate(held, 0)
+            _ = os.pwrite(held, f'{os.getpid()}\n'.encode(), 0)
+            yield
+        finally:
+            os.close(held)
 
     def read(self, commit: str, path: str) -> bytes | None:
         if not self._out(['git', 'ls-tree', commit, '--', path]).strip():
@@ -656,7 +702,18 @@ class Landing:
         Raises `NotLanded` naming what stands and how it lands.
         """
         try:
+            with self.vcs.alone():
+                return self._publish(main, issue, command=command, status=status)
+        except VcsError as exc:
+            # The lock could not be taken; `_publish` raises none.
+            raise self._uncommitted(issue, str(exc)) from exc
+
+    def _publish(self, main: str, issue: int, *, command: str | None, status: int | None) -> Landed | None:
+        try:
             paths = self._paths(main)
+            theirs = self.vcs.bookmark(self.branch) if paths else None
+            if theirs is not None and self._differs(main, theirs):
+                raise self._raced(None, theirs.commit, issue)
         except VcsError as exc:
             raise self._uncommitted(issue, str(exc)) from exc
         if not paths:
@@ -677,6 +734,10 @@ class Landing:
         `check` runs the post-write checks again over the working copy, and
         is called before anything is published.
         """
+        with self.vcs.alone():
+            return self._land(main, issue, check=check)
+
+    def _land(self, main: str, issue: int, *, check: Callable[[], None]) -> Landed | None:
         local = self.vcs.bookmark(self.branch)
         on_forge = self.vcs.on_forge(self.branch)
         path = stack_environment.checkpoint(self.checkout, self.stack)
@@ -697,6 +758,8 @@ class Landing:
                 local = self._commit(main, issue, paths, command=None, status=None)
             except (VcsError, ValueError) as exc:
                 raise self._uncommitted(issue, str(exc)) from exc
+        elif on_forge in (None, local.commit) and self._differs(main, local):
+            raise self._raced(None, local.commit, issue)
         elif on_forge is None:
             assert path is not None, 'a landing bookmark stands for a stack with no checkpoint'
             relative = path.relative_to(self.checkout).as_posix()
@@ -709,6 +772,11 @@ class Landing:
             self.require_ready(main, issue)
             check()
         return self._send(local, issue)
+
+    def _differs(self, main: str, landing: Commit) -> bool:
+        """Whether the working copy holds a checkpoint that is neither `main`'s nor the one `landing` carries: another run's."""
+        paths = self._paths(main)
+        return bool(paths) and self.vcs.read(landing.commit, paths[0]) != (self.checkout / paths[0]).read_bytes()
 
     def _commit(
         self, main: str, issue: int, paths: Sequence[str], *, command: str | None, status: int | None
@@ -769,13 +837,19 @@ class Landing:
             _ = written.write_text(body)
             return self.forge.open_pull_request(branch=self.branch, title=title.strip(), body=written)
 
-    def _raced(self, commit: Commit, theirs: str, issue: int) -> NotLanded:
+    def _raced(self, commit: Commit | None, theirs: str, issue: int) -> NotLanded:
+        """The refusal of a run whose checkpoint is not the one landing, `theirs`; `commit` None where it made no commit."""
         path = stack_environment.checkpoint(self.checkout, self.stack)
         relative = path.relative_to(self.checkout).as_posix() if path is not None else 'the checkpoint'
         restore = ('jj', 'restore', '--from', 'main', relative)
+        where, stands = (
+            ('the bookmark', "This run's checkpoint stands in the working copy's @ and nowhere else")
+            if commit is None
+            else ("the forge's", f'This run is committed as {commit.change} ({commit.commit})')
+        )
         return NotLanded(
-            f"the forge's {self.branch} holds another run's commit {theirs} ({self._pull_request_named()}): two "
-            f'runs started from one base. This run is committed as {commit.change} ({commit.commit}). Once that '
+            f"{where} {self.branch} holds another run's commit {theirs} ({self._pull_request_named()}): two "
+            f'runs started from one base. {stands}. Once that '
             f"pull request lands, keep main's side ({manual_run.spelled(restore)}), run a refreshed `plan`, and "
             "bring in through the program's `import_` what this run created, or delete it by hand; an instance is "
             f'terminated by hand. Ledger: {dispatch_forge.LEDGER}#{issue}.'

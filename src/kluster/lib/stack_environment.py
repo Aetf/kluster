@@ -162,8 +162,9 @@ def landing_branch(stack: str) -> str:
     """The forge branch a committed checkpoint of `stack` lands on (framework/pulumi.md §3.3).
 
     Named for the stack rather than for the run, so the forge holds at most
-    one landing of a stack at a time: a second run's push of another commit
-    to it is a rejected non-fast-forward.
+    one landing of a stack at a time: a landing pushes only where the forge
+    holds no such branch, and one that finds it there with another commit is
+    refused.
     """
     return f'checkpoint-{stack}'
 

@@ -803,11 +803,17 @@ since the file records every step that finished. From `M`, the forge's
     would carry onto a public branch.
 2.  **The bookmark `checkpoint-<stack>`** on it, so it is a visible `jj`
     commit that survives every `jj` command.
-3.  **The push**, `jj git push --bookmark checkpoint-<stack>`, not
-    forced, and the forge's head read back with `git ls-remote`, which
-    must equal the commit. The branch is named for the stack rather
-    than for the run, so the forge holds at most one landing of a stack:
-    a second push of another commit is a rejected non-fast-forward.
+3.  **The push**, `jj git push --bookmark checkpoint-<stack>`, made only
+    where `git ls-remote` finds no such branch on the forge, and the
+    forge's head read back with `git ls-remote`, which must equal the
+    commit. The branch is named for the stack rather than for the run,
+    so the forge holds at most one landing of a stack: one that finds
+    the branch there with another commit is refused. The push alone does
+    not hold that. `jj git push` compares the forge's branch with the
+    repository's record of it, `checkpoint-<stack>@origin`, which its
+    last fetch or its own last push set, and not with the commit it
+    pushes. So it moves a branch that is where that record says,
+    sideways too, and refuses one it has no record of.
 4.  **The pull request**, `gh pr create` from that branch into `main`,
     its description held to the form [dispatch.md](dispatch.md) §1.1
     gives one (`prbody.lint`) before it is sent. No auto-merge is set: no
@@ -815,6 +821,31 @@ since the file records every step that finished. From `M`, the forge's
     ([dispatch.md](dispatch.md) §3), and a run queueing its own merge is
     an author's own switch letting its merge through
     ([ci.md](ci.md) §3).
+
+**One landing runs at a time in one repository**, in all its workspaces.
+`jj` takes no lock between operations, so two landings started together
+could both create the bookmark and leave it conflicted. A landing holds
+a lock from before it reads the working copy's checkpoint to its pull
+request. The lock is an `flock` on a file in the directory `jj git root`
+prints, the git directory every workspace shares. The second landing
+waits, and is then refused, naming the first one's commit. Where both
+hold the same checkpoint, as two landings from one working copy do,
+`land` then names the first one's pull request; where the second holds
+another, two runs started from one base, and its refusal, from the run
+and from `land` alike, names that reconcile (below). Reading the bookmark
+again after `create` would not do in the lock's place: both landings
+could find the conflict and both give way, or one could read before the
+other's operation is recorded. A run's check before `pulumi` starts reads
+the bookmark outside the lock, and only refuses early.
+
+The lock ends with the process that holds it, however that ends. A `jj`
+or `git` that process started is not killed with it and does not hold the
+lock. A landing stopped part way leaves a commit on the bookmark, or the
+checkpoint in `@`, with at most a change no bookmark holds beside it, and
+`land` finishes the first two. Two clones share neither the lock nor the
+bookmark, and between them the forge decides: the later landing finds the
+branch there, or, where both found none, its push is refused, because
+that clone has no record of the branch.
 
 The run's last lines name the branch, the commit's full SHA, the pull
 request and the ledger issue. Its title, the commit's subject, is
@@ -843,12 +874,13 @@ names it; and no landing stands.
 what exists: the commit, by its change id and its commit id, on the
 bookmark, when the push or the pull request failed; the working copy's
 `@`, when no commit was made; or the other run's commit and its pull
-request, when the forge already held the branch, two runs having started
-from one base, whose reconcile is the one a conflicted checkpoint takes
-(below). 5 stands in for every status but 3, the restore owed, which
-is the outage to answer first, and the landing's remedy is still the
-run's last line there; a status of `pulumi`'s own is among those it
-stands in for, and a failed check, which lands nothing, keeps its 2.
+request, when the bookmark or the forge's branch already held another
+checkpoint, two runs having started from one base, whose reconcile is the
+one a conflicted checkpoint takes (below). 5 stands in for every status
+but 3, the restore owed, which is the outage to answer first, and the
+landing's remedy is still the run's last line there; a status of
+`pulumi`'s own is among those it stands in for, and a failed check,
+which lands nothing, keeps its 2.
 `operator-stack <stack> land --issue N` is the landing on its own, and
 is idempotent: it pushes the bookmark where the forge lacks it, commits
 what the working copy holds where no commit is made, opens the pull

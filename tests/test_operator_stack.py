@@ -65,8 +65,11 @@ import struct
 import subprocess as sp
 import sys
 import termios
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -333,6 +336,9 @@ class FakeVcs:
     def _fail(self, step: str) -> None:
         if step in self.failing:
             raise landing.VcsError(f'`{step}` failed: the case says so')
+
+    def alone(self) -> AbstractContextManager[None]:
+        return nullcontext()
 
     def read(self, commit: str, path: str) -> bytes | None:
         self._fail('read')
@@ -3916,34 +3922,85 @@ def test_a_real_landing_takes_the_change_its_own_jj_new_made(
     assert _jj('log', '--no-graph', '-r', other, '-T', 'commit_id', cwd=checkout) != landed.commit
 
 
+@dataclass
+class Together:
+    """Two landings held to running together: neither creates its bookmark until the other is about to, or waits for its end."""
+
+    #: Each landing's `jj bookmark create`, each pull request opened, and each
+    #: lock taken after a wait for it, in the order they came.
+    steps: list[str] = field(default_factory=list[str])
+    met: threading.Event = field(default_factory=threading.Event)
+
+    def creates(self) -> None:
+        self.steps.append('create')
+        if self.steps.count('create') == 2:
+            self.met.set()
+        assert self.met.wait(timeout=30), 'the other landing neither reached its bookmark nor waited for this one'
+
+    def flock(self, held: int, operation: int, *, real: Callable[[int, int], None] = fcntl.flock) -> None:
+        """`fcntl.flock`, which a landing calls without `LOCK_NB` only once it found the lock taken."""
+        if not operation & fcntl.LOCK_NB:
+            self.met.set()
+        real(held, operation)
+        if not operation & fcntl.LOCK_NB:
+            self.steps.append('locked')
+
+
+@dataclass(frozen=True)
+class MeetingJj(landing.Jj):
+    """The real repository, whose `jj bookmark create` waits for the other landing (`Together`)."""
+
+    together: Together = field(kw_only=True)
+
+    def _run(self, command: Sequence[str], *, text: bool = True) -> sp.CompletedProcess[Any]:
+        if 'bookmark' in command:
+            self.together.creates()
+        return super()._run(command, text=text)
+
+
+@dataclass
+class MeetingForge(FakeForge):
+    """The forge both landings open their pull request on, each still holding `lock` as it does."""
+
+    together: Together = field(kw_only=True)
+    lock: Path = field(kw_only=True)
+
+    def open_pull_request(self, *, branch: str, title: str, body: Path) -> str:
+        self.together.steps.append('pull request')
+        with self.lock.open() as another, pytest.raises(BlockingIOError):
+            fcntl.flock(another.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return super().open_pull_request(branch=branch, title=title, body=body)
+
+
 @needs_jj
-def test_a_real_landing_that_loses_the_bookmark_to_another_run_is_not_landed_and_abandons_its_change(
+def test_of_two_real_landings_started_together_one_lands_and_the_other_is_refused_naming_it(
     repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Two runs that passed their checks together: the second lands, with the
-    # same message, between the first run's `jj new` and its bookmark.
     checkout, main = _jj_landing(repository, monkeypatch)
     branch = stack_environment.landing_branch(committed)
-    second: list[landing.Landed | None] = []
+    together = Together()
+    monkeypatch.setattr(fcntl, 'flock', together.flock)
+    lock = Path(_jj('git', 'root', cwd=checkout).strip()) / landing.LOCK
+    forge = MeetingForge(together=together, lock=lock)
+    lands = landing.Landing(committed, checkout, MeetingJj(checkout, together=together), forge)
 
-    def the_second_run(_command: list[str]) -> None:
-        second.append(
-            landing.Landing(committed, checkout, landing.Jj(checkout), FakeForge()).publish(
-                main, ISSUE, command='up', status=0
-            )
-        )
+    def run() -> landing.Landed | landing.NotLanded | None:
+        try:
+            return lands.publish(main, ISSUE, command='up', status=0)
+        except landing.NotLanded as refusal:
+            return refusal
 
-    first = landing.Landing(committed, checkout, Interleaved(checkout, between=the_second_run), FakeForge())
+    with ThreadPoolExecutor(2) as pool:
+        ended = [started.result() for started in [pool.submit(run), pool.submit(run)]]
 
-    with pytest.raises(landing.NotLanded) as refused:
-        _ = first.publish(main, ISSUE, command='up', status=0)
-
-    (landed,) = second
-    assert landed is not None
-    assert landed.commit in str(refused.value)
-    # The bookmark and the forge's branch are the second run's. The first
-    # run's change, which its restore had already filled, is abandoned: main
-    # has no child but the landed commit and `@`.
+    # Whichever was first was done before the other had the lock.
+    assert together.steps == ['create', 'pull request', 'locked', 'create']
+    (landed,) = [end for end in ended if isinstance(end, landing.Landed)]
+    (refused,) = [end for end in ended if isinstance(end, landing.NotLanded)]
+    assert landed.commit in str(refused)
+    # The bookmark and the forge's branch are the one that landed. The other's
+    # change, which its restore had already filled, is abandoned: main has no
+    # child but the landed commit and `@`.
     assert _git('ls-remote', 'origin', f'refs/heads/{branch}', cwd=checkout).split()[0] == landed.commit
     assert landing.Jj(checkout).bookmark(branch) == landing.Commit(
         change=_jj('log', '--no-graph', '-r', landed.commit, '-T', 'change_id', cwd=checkout), commit=landed.commit
@@ -3951,6 +4008,68 @@ def test_a_real_landing_that_loses_the_bookmark_to_another_run_is_not_landed_and
     assert (
         _jj('log', '--no-graph', '-r', f'children({main}) ~ {landed.commit} ~ @', '-T', 'change_id', cwd=checkout) == ''
     )
+    # What the refusal names, `land`, finds the one that landed.
+    assert _land_named(str(refused), committed)
+    assert lands.land(main, ISSUE, check=lambda: None) == landed
+
+
+@needs_jj
+def test_a_landing_in_another_workspace_of_the_repository_waits_for_the_lock(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    checkout, _ = _jj_landing(repository, monkeypatch)
+    other = checkout.parent / 'second-workspace'
+    _ = _jj('workspace', 'add', '-r', 'main', str(other), cwd=checkout)
+    caplog.set_level(logging.INFO)
+    first = ExitStack()
+    first.enter_context(landing.Jj(checkout).alone())
+    waited: list[str] = []
+
+    def flock(held: int, operation: int, *, real: Callable[[int, int], None] = fcntl.flock) -> None:
+        if not operation & fcntl.LOCK_NB:
+            waited.append(caplog.messages[-1])
+            first.close()
+        real(held, operation)
+
+    monkeypatch.setattr(fcntl, 'flock', flock)
+    with landing.Jj(other).alone():
+        pass
+    assert waited, 'a landing in a second workspace took the lock while one in the first held it'
+    # What the operator is told names the process to look for.
+    assert str(os.getpid()) in waited[0]
+
+
+@needs_jj
+@pytest.mark.parametrize('pushed', [True, False], ids=['on the forge', 'on the bookmark alone'])
+def test_a_real_landing_of_another_checkpoint_than_the_one_landing_is_refused_naming_the_reconcile(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch, pushed: bool
+) -> None:
+    # Two runs from one base, in two workspaces, that both passed the check a
+    # run makes before it writes. The first one's push may have failed.
+    checkout, main = _jj_landing(repository, monkeypatch)
+    other = checkout.parent / 'second-workspace'
+    _ = _jj('workspace', 'add', '-r', 'main', str(other), cwd=checkout)
+    path = _checkpoint(other, [NEW_BOX], time='t1')
+    forge = FakeForge()
+    landed = landing.Landing(committed, checkout, landing.Jj(checkout), forge).publish(
+        main, ISSUE, command='up', status=0
+    )
+    assert landed is not None
+    if not pushed:
+        _ = _git('push', '-q', 'origin', f':refs/heads/{landed.branch}', cwd=repository.other)
+        forge.pulls.clear()
+    second = landing.Landing(committed, other, landing.Jj(other), forge)
+
+    for lands in (
+        lambda: second.publish(main, ISSUE, command='up', status=0),
+        lambda: second.land(main, ISSUE, check=lambda: None),
+    ):
+        with pytest.raises(landing.NotLanded) as refused:
+            _ = lands()
+        assert landed.commit in str(refused.value)
+        assert (LANDED_URL in str(refused.value)) == pushed
+        assert ['jj', 'restore', '--from', 'main', str(path.relative_to(other))] in _named_commands(refused.value)
+        assert not _land_named(str(refused.value), committed)
 
 
 @needs_jj
