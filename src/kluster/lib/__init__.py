@@ -34,6 +34,6 @@ class Refused(Exception):
     The type carries no exit status: each program's statuses are its own
     contract, stated in its epilog or its constants, and only its `main` knows
     which one a refusal ends it with. It carries no field either. A field, like
-    a subclass, exists only where a program reads it; a refusal no program
-    catches by name is raised as `Refused` itself.
+    a subclass, exists only where a program reads it; a script's refusal no
+    program catches by name is raised as `Refused` itself.
     """

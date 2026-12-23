@@ -239,7 +239,7 @@ def refuse_out_of_step(keys: Keys) -> None:
     """
     public = committed.public_host_key(keys.ssh_host_key)
     if public != committed.host_key():
-        raise committed.Refused(
+        raise ValueError(
             f'the configured host key is not the one {committed.HOST_KEY} names: '
             f'`credentials derived {committed.HOST_KEY_ROW} generate` writes both again'
         )
@@ -247,7 +247,7 @@ def refuse_out_of_step(keys: Keys) -> None:
     key = serialization.load_pem_private_key(keys.server_key.encode(), password=None)
     der, spki = serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     if key.public_key().public_bytes(der, spki) != certificate.public_key().public_bytes(der, spki):
-        raise committed.Refused(
+        raise ValueError(
             'the configured server key does not open the configured server certificate: '
             f'`credentials derived {SERVER_ROW} issue` issues both again'
         )

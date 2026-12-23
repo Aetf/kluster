@@ -173,7 +173,7 @@ def checkpoint_url() -> str:
     checkout = workstation.repo_root()
     committed = stack_environment.checkpoint(checkout, stack)
     if committed is None:
-        raise stack_environment.EnvironmentRefused(
+        raise ValueError(
             f'{checkout} holds no checkpoint of the {stack} stack under {stack_environment.CHECKPOINTS}/, '
             "so there is no path for the reading of the box against main's checkpoint to fetch"
         )

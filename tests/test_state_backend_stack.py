@@ -530,7 +530,7 @@ async def test_a_host_key_the_committed_line_does_not_name_is_refused(
     machine = _machine(tmp_path)
     _ = (tmp_path / committed.HOST_KEY.name).write_text(f'{committed.public_host_key(_host_key())}\n')
 
-    with _files_in(monkeypatch, machine.directory), pytest.raises(committed.Refused) as refused:
+    with _files_in(monkeypatch, machine.directory), pytest.raises(ValueError) as refused:
         _ = await _run(Appliance(), machine)
 
     assert derived.STATE_BACKEND_HOST_KEY_ROW in _command_named(refused.value)
@@ -544,7 +544,7 @@ async def test_a_server_key_that_does_not_open_its_certificate_is_refused(
     other = machine.authority.issue_server(settings.ADDRESS)
     keys = dataclasses.replace(machine.keys, server_key=other.key_pem.decode())
 
-    with _files_in(monkeypatch, machine.directory), pytest.raises(committed.Refused) as refused:
+    with _files_in(monkeypatch, machine.directory), pytest.raises(ValueError) as refused:
         _ = await _run(Appliance(), dataclasses.replace(machine, keys=keys))
 
     assert derived.STATE_BACKEND_SERVER_ROW in _command_named(refused.value)
