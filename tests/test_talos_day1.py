@@ -458,6 +458,23 @@ async def test_the_kubeconfig_takes_the_renewal_window_the_alert_on_its_copies_i
 
 
 @pytest.mark.asyncio
+async def test_a_moved_management_address_replaces_the_kubeconfig(fake: Talos) -> None:
+    """The kubeconfig names its server at the address it is dialed at, and the provider reads one only at the create.
+
+    Its update outside the renewal window writes the new address into state
+    beside the kubeconfig read at the old one, which every copy would be made
+    from.
+    """
+    async with declaring():
+        _ = build()
+
+    kubeconfig = 'kluster-kubeconfig'
+    dialed_at = {field for field, value in fake.inputs_of(kubeconfig).items() if BALANCER in str(value)}
+    assert dialed_at, 'no input of the kubeconfig names the management address'
+    assert dialed_at <= set(fake.options_of(kubeconfig).replaceOnChanges)
+
+
+@pytest.mark.asyncio
 @pytest.mark.usefixtures('fake')
 async def test_a_renewal_window_of_no_whole_hours_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """The window is written in hours, the unit of the provider's default, so a remainder is refused, not dropped."""

@@ -1127,13 +1127,24 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         # within the renewal window of its expiry. The window is stated, so
         # the alert on the copies' expiry is held against the one this
         # resource takes (`conventions.cluster.KUBECONFIG_ALERT_MARGIN`).
+        #
+        # `endpoint` is the management address, where the call is dialed, and
+        # the server the kubeconfig names is at that address too, so a moved
+        # one replaces the resource. The provider's update writes the plan
+        # into state and reads a kubeconfig only inside that window, so an
+        # update would record the new address over a kubeconfig that still
+        # names the old server. Its create reads the one the node renders from
+        # the cluster endpoint it holds, which the node's apply has set ahead
+        # of the bootstrap, and its delete calls no node
+        # (`talos_cluster_kubeconfig_resource.go` in `terraform-provider-talos`
+        # v0.11.0, which `pulumiverse-talos` 0.8.1 bridges).
         self.kubeconfig_source = Kubeconfig(
             f'{name}-kubeconfig',
             node=self._addresses[first],
             endpoint=endpoint,
             client_configuration=_client_configuration_input(generated, KubeconfigClientConfigurationArgs),
             certificate_renewal_duration=_go_duration(conventions.KUBECONFIG_RENEWAL),
-            opts=self.child_opts(depends_on=[*forward, self.bootstrap]),
+            opts=self.child_opts(depends_on=[*forward, self.bootstrap], replace_on_changes=['endpoint']),
         )
 
         # Every node is nameable, by the names the applies use, through the

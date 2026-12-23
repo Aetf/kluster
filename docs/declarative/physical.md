@@ -1125,6 +1125,18 @@ machine_secrets
     plan of this stack shows the `Kubeconfig`'s update, which is the
     renewal and not drift; `KubeconfigCopyExpiring` asks for the apply
     and the copy that follow it (operations.md §2.5).
+-   **A moved management address issues the kubeconfig again.** The
+    `Kubeconfig` is dialed at the management address, its `endpoint`,
+    which is also the server its kubeconfig names. The provider's update
+    reads no kubeconfig outside the renewal window: it would record the
+    new address beside a kubeconfig that still names the old server. So
+    the `Kubeconfig` is declared `replace_on_changes=['endpoint']`, and
+    its delete calls no node. Its create reads the kubeconfig that the
+    first control plane renders from the cluster endpoint it then holds.
+    The apply to that control plane has set the endpoint by then, since
+    the `Kubeconfig` depends on it through the `Bootstrap`. Every copy of
+    the old kubeconfig then names a server that the cluster has left, and
+    is made again from the new one (operations.md §2.5).
 -   **Secrets in state, accepted**: the TF provider's ephemeral
     resources don't bridge to Pulumi, so `machine_secrets` (cluster PKI)
     lives in Pulumi state — passphrase-encrypted, in the TLS-guarded

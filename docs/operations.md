@@ -682,9 +682,10 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     the value (credentials.md §4.4). A stack already holding the current
     value as a secret is left alone, so a run writes only what changed.
     A stale copy keeps opening the cluster only while the certificate it
-    carries is valid and its authority still trusted. Past that, both
-    stacks fail to authenticate to the API server until the copy is
-    made. That is a provider error, not the programs' own refusal of the
+    carries is valid, its authority still trusted, and the server it
+    names still the cluster endpoint. Past that, both
+    stacks fail to reach the API server, or to authenticate to it, until
+    the copy is made. That is a provider error, not the programs' own refusal of the
     copy (`kluster.lib.k8s.kubeconfig_from`,
     `client_certificate_expiry`), which refuses it by its form and never
     by its certificate's date: one
@@ -693,11 +694,14 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     The copy in `apps`'s configuration is not watched apart from
     `k8s-base`'s: the same run writes both, into files one pull request
     commits, and a file left out of it shows at `apps`'s first apply
-    after the old expiry, as a failed chain run. Replacing the cluster's
-    PKI breaks both copies at once, which no expiry rule sees, so a PKI
-    replacement runs the sync as a step of its own. The whole-cluster
-    rebuild (§3.5) keeps the PKI and the endpoint, so both copies open
-    the rebuilt cluster as they stand. In a bring-up the first copy
+    after the old expiry, as a failed chain run. Two events break both
+    copies at once, and no expiry rule sees either: replacing the
+    cluster's PKI, and moving the cluster endpoint, whose old address
+    every copy names as its server. Each runs the sync as a step of its
+    own. For a moved endpoint that step follows the apply that moves it,
+    which replaces the `Kubeconfig` (declarative/physical.md §2). The
+    whole-cluster rebuild (§3.5) keeps the PKI and the endpoint, so both
+    copies open the rebuilt cluster as they stand. In a bring-up the first copy
     waits for the readings that need no network plugin
     (physical/gateway-cutover.md §8.1) rather than following
     `physical`'s first `up`: the commit of both stack files is an `up`
@@ -4002,8 +4006,9 @@ With the setup above:
     kubeconfig copies `main` holds, and those open the rebuilt cluster
     as they open it for the refreshes: step 5 issued the `Kubeconfig`
     again under the kept PKI and for the kept endpoint, and §2.5 names
-    what ends a stale copy, its certificate's expiry and its authority's
-    distrust, neither of which a rebuild under the kept roots brings. So
+    what ends a stale copy, its certificate's expiry, its authority's
+    distrust and the endpoint's move, none of which a rebuild under the
+    kept roots and endpoint brings. So
     this step syncs no copy and needs no pull request. A rebuild that
     replaces the roots (credentials.md §5.5) ends both copies, and there
     the sync of §2.5 and its merge come before this step, whose
