@@ -520,9 +520,17 @@ def test_redis_takes_the_password_the_server_reads_for_it(portal: Recorder) -> N
     redis_service = service(portal, 'authelia-redis')
 
     assert (password['name'], password['key']) == server_reads
-    assert session['host'] == f'{redis_service["metadata"]["name"]}.{NAMESPACE}.svc'
+    assert session['host'] == redis_service['metadata']['name']
     assert session['port'] == redis_service['spec']['ports'][0]['port']
     assert redis_service['spec']['selector'].items() <= pod_of(portal, 'authelia-redis')['metadata']['labels'].items()
+
+
+def test_the_server_starts_after_the_redis_its_configuration_names(portal: Recorder) -> None:
+    """It exits at its start where a ping of Redis fails."""
+    session = configuration(portal)['session']['redis']
+    (wait,) = pod_of(portal)['spec']['initContainers']
+
+    assert wait['command'][-2:] == [session['host'], str(session['port'])]
 
 
 # -- the clients -----------------------------------------------------------------

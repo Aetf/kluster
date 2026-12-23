@@ -65,6 +65,10 @@ holds. One server owns the database at a time. **The sessions live in a Redis
 with no claim**: a restart of it signs everyone in again, which is all it
 costs (rfc-008 §4.2).
 
+**The server starts after that Redis** (`kluster.components.apps.startup`):
+it pings Redis as it starts, and exits where the ping fails
+(`internal/session/provider.go` L22-25 at v4.39.4).
+
 **The server does not start without its users file**, so a claim that came
 back empty serves nobody. Left to itself, Authelia writes an example file
 where it finds none, with one administrator whose password it publishes, and
@@ -164,6 +168,7 @@ from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
 from kluster.components.apps.metrics import Metrics, scraped
+from kluster.components.apps.startup import service_port, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec, scheduled_job_rules
@@ -192,7 +197,7 @@ from kluster.lib.k8s import (
 )
 from kluster.lib.monitoring.jobs import AUTHELIA_JOB
 from kluster.lib.versions import ImagePin
-from putils import Component
+from putils import Component, async_output, resolve
 
 __all__ = (
     'ADMISSIONS',
@@ -679,8 +684,8 @@ def _canary_rule(exposure: Exposure) -> AccessRule:
     return AccessRule((_portal_host(exposure),), _CANARY_ADMISSION, resources=(f'^{CANARY_PATH}([/?].*)?$',))
 
 
-def portal_configuration(exposure: Exposure) -> str:
-    """Authelia's configuration, rendered for the portal at `exposure`'s row, ahead of Authelia's own `template` filter."""
+def portal_configuration(exposure: Exposure, *, redis_host: str, redis_port: str) -> str:
+    """Authelia's configuration, rendered for the portal at `exposure`'s row and its sessions' Redis, ahead of Authelia's own `template` filter."""
     portal = portal_url(exposure)
     canary = _canary_rule(exposure)
     clients = tuple(_client(client) for client in conventions.sso.CLIENTS)
@@ -692,8 +697,8 @@ def portal_configuration(exposure: Exposure) -> str:
         endpoints=gate_endpoints(PORTAL),
         zone=conventions.ZONE_PRIMARY,
         users=_USERS,
-        redis_host=f'{_REDIS}.{NAMESPACE}.svc',
-        redis_port=_REDIS_PORT,
+        redis_host=redis_host,
+        redis_port=redis_port,
         portal=portal,
         # Where a browser that signed in with nowhere to go lands.
         landing=f'{portal}/settings',
@@ -734,8 +739,9 @@ def _server(
     secrets: pulumi.Input[str],
     config_secrets: pulumi.Input[str],
     storage: Claim,
+    redis: k8s.core.v1.Service,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
-    """The server's pod: Authelia, reading its configuration, its Secrets and its claim, placed where the claim is.
+    """The server's pod, started after its sessions' Redis: Authelia, reading its configuration, its Secrets and its claim, placed where the claim is.
 
     `config` is the name of the ConfigMap holding the configuration.
     """
@@ -822,6 +828,7 @@ def _server(
         # A Service's link variables would land beside the server's own, and
         # Authelia reads every `AUTHELIA_` variable as configuration.
         enable_service_links=False,
+        init_containers=starts_after(redis),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
@@ -1060,7 +1067,6 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        configuration = portal_configuration(exposure)
         portal = portal_url(exposure)
         canary_host = _canary_host(exposure)
         super().__init__(name, opts=opts)
@@ -1084,9 +1090,37 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         self.storage_key = sealed_value(
             f'{name}-storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY, ciphertext=storage_key, opts=behind
         )
+        self.redis = k8s.apps.v1.Deployment(
+            f'{name}-redis',
+            metadata=k8s.meta.v1.ObjectMetaArgs(
+                name=_REDIS, namespace=namespace, annotations={'reloader.stakater.com/auto': 'true'}
+            ),
+            spec=k8s.apps.v1.DeploymentSpecArgs(
+                replicas=1,
+                selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(_REDIS_LABELS)),
+                template=k8s.core.v1.PodTemplateSpecArgs(
+                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(_REDIS_LABELS)),
+                    spec=_redis(redis_image, self.secrets.metadata.name, self.constraints),
+                ),
+            ),
+            opts=self.child_opts(),
+        )
+        self.redis_service = k8s.core.v1.Service(
+            f'{name}-redis',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=_REDIS, namespace=namespace),
+            spec=k8s.core.v1.ServiceSpecArgs(
+                selector=dict(_REDIS_LABELS),
+                ports=[k8s.core.v1.ServicePortArgs(name='redis', port=_REDIS_PORT, target_port='redis')],
+            ),
+            opts=self.child_opts(),
+        )
+
         # The server reads its configuration at its start.
         self.config = immutable_config_map(
-            name, namespace=namespace, data={_CONFIG_FILE: configuration}, opts=self.child_opts()
+            name,
+            namespace=namespace,
+            data={_CONFIG_FILE: async_output(lambda: self._configuration(exposure))},
+            opts=self.child_opts(),
         )
         self.data = claim(
             f'{name}-storage',
@@ -1121,6 +1155,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                     self.secrets.metadata.name,
                     self.config_secrets.metadata.name,
                     self.data,
+                    self.redis_service,
                 ),
             ),
             opts=self.child_opts(depends_on=[self.storage_key]),
@@ -1150,31 +1185,6 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         )
         self.checks = check_allow(f'{name}-checks', PORTAL, selector=LABELS, opts=behind)
         scraped(f'{name}-metrics', METRICS, namespace=namespace, opts=self.child_opts())
-
-        self.redis = k8s.apps.v1.Deployment(
-            f'{name}-redis',
-            metadata=k8s.meta.v1.ObjectMetaArgs(
-                name=_REDIS, namespace=namespace, annotations={'reloader.stakater.com/auto': 'true'}
-            ),
-            spec=k8s.apps.v1.DeploymentSpecArgs(
-                replicas=1,
-                selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(_REDIS_LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(_REDIS_LABELS)),
-                    spec=_redis(redis_image, self.secrets.metadata.name, self.constraints),
-                ),
-            ),
-            opts=self.child_opts(),
-        )
-        self.redis_service = k8s.core.v1.Service(
-            f'{name}-redis',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=_REDIS, namespace=namespace),
-            spec=k8s.core.v1.ServiceSpecArgs(
-                selector=dict(_REDIS_LABELS),
-                ports=[k8s.core.v1.ServicePortArgs(name='redis', port=_REDIS_PORT, target_port='redis')],
-            ),
-            opts=self.child_opts(),
-        )
 
         self.target = k8s.apps.v1.Deployment(
             f'{name}-canary-target',
@@ -1274,3 +1284,8 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         )
 
         self.register_outputs({})
+
+    async def _configuration(self, exposure: Exposure) -> str:
+        """The server's configuration, its Redis read off the Service its pod waits for."""
+        host, port = await resolve(self.redis_service.metadata.name, service_port(self.redis_service))
+        return portal_configuration(exposure, redis_host=host, redis_port=port)

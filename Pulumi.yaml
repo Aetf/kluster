@@ -256,8 +256,8 @@ config:
   versions:image-claim-release: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
 
   # The wait of a pod for what its start needs (declarative/workloads.md §1,
-  # Start), in the application's namespace, on either architecture: a shell
-  # and BusyBox's `nc`.
+  # Start), in the application's namespace, on either architecture: a shell,
+  # `curl` and BusyBox's `nc`.
   versions:image-start-wait: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
 
   # VolSync's own restic mover at the chart's release, which `k8s-base` sets

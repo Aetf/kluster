@@ -311,6 +311,13 @@ def test_the_server_discovers_the_portal_at_the_issuer_it_is_handed(homeserver: 
     assert oidc_config(homeserver)['discovery_url'] == ISSUER
 
 
+def test_the_server_starts_after_the_document_it_discovers_the_portal_from(homeserver: Recorder) -> None:
+    """It exits at its start where it cannot fetch the document, which it looks for under its `discovery_url`."""
+    (wait,) = pod_of(homeserver)['spec']['initContainers']
+
+    assert wait['command'][-1] == f'{oidc_config(homeserver)["discovery_url"]}/.well-known/openid-configuration'
+
+
 def test_a_client_whose_id_token_lacks_the_localpart_is_refused() -> None:
     """Without the claim, continuwuity fails every sign-in, since it asks for no localpart."""
     client = dataclasses.replace(

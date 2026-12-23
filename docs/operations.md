@@ -6535,7 +6535,8 @@ last. Every other answer is read at once.
    refuses everyone, the signed-in included. Read the portal with
    `mise x -- kubectl -n serving-system get pods,endpoints`, then
    `mise x -- kubectl -n serving-system logs deploy/authelia`. A pod that
-   does not start names a Secret it waits on, or its configuration's
+   does not start waits in `wait-authelia-redis` for its sessions' Redis
+   (§13.3 step 2), or names a Secret it waits on, or its configuration's
    refusal in its log, which for a users file that is not there is
    §10.3's. Where the portal is healthy, read the errors by Envoy, over
    the time of the failed runs (§13.4 step 2):
@@ -8033,7 +8034,12 @@ sample of the workload at full.
        `mise x -- kubectl -n <namespace> logs <pod> -c wait-<service>` says
        whether its name does not resolve, its port refuses, or nothing
        answers. That workload is the one to repair, and the pod starts by
-       itself once it is ready.
+       itself once it is ready. `wait-authelia` asks for the portal's
+       discovery document at the portal's own name, through the Gateway
+       `lan-gw`, so its log can also say that the certificate was refused
+       or that the answer was an HTTP error. Where the Deployment
+       `authelia` in `serving-system` is ready, the fault is on that way:
+       the Gateway, its certificate or the portal's route.
    -   **Running but not ready**: its readiness probe fails, and the
        events say how. A container that restarts as well raises
        `ContainerRestartLoop` beside this alert, whose reason is §13.1's.
@@ -8068,7 +8074,8 @@ on every cloud node also raises this alert.
 1. **Read the portal.**
    `mise x -- kubectl -n serving-system get pods,endpoints`, then
    `mise x -- kubectl -n serving-system logs deploy/authelia`. A pod that
-   does not start names a Secret it waits on, or its configuration's
+   does not start waits in `wait-authelia-redis` for its sessions' Redis
+   (§13.3 step 2), or names a Secret it waits on, or its configuration's
    refusal in its log, which for a users file that is not there is
    §10.3's. `AuthCanaryFailed` reading `answered 403` beside this alert
    is the same fault, §10.2 step 4.

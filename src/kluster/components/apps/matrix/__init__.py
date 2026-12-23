@@ -29,11 +29,12 @@ the legacy one: the identifier reaches the server as an environment variable,
 and the secret as a file (`client_secret_file`). Nothing secret is in the
 configuration, which is a ConfigMap.
 
-**The server does not start while the portal's discovery document is out of
-reach.** It fetches it from `issuer` at every start and exits when the fetch
-fails, so a restart during a portal outage keeps the homeserver, and its
-federation, down until the portal answers and the kubelet's back-off next
-retries it.
+**The server starts after the portal** (`kluster.components.apps.startup`).
+It fetches the portal's discovery document from `issuer` at every start, and
+then the key set the document names, and exits when either fails
+(`src/service/oidc/mod.rs` and `src/service/manager.rs` upstream, at v26.9.1).
+So a pod that starts during a portal outage waits, and keeps the homeserver
+and its federation down until the portal answers.
 
 The image is built from scratch and names no user, so the pod states a
 numeric one, as `restricted` requires (rfc-008 §10.2). It writes nothing
@@ -53,6 +54,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
+from kluster.components.apps.startup import starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
@@ -242,7 +244,7 @@ def _server(
     data: Claim,
     issuer: conventions.sso.Issuer,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
-    """The server's pod: continuwuity, reading its configuration, the client's secret and its claim, placed as the claim records, reaching the issuer at its alias.
+    """The server's pod, started after the portal: continuwuity, reading its configuration, the client's secret and its claim, placed as the claim records, reaching the issuer at its alias.
 
     `config` is the name of the ConfigMap holding the configuration.
     """
@@ -322,6 +324,7 @@ def _server(
         automount_service_account_token=False,
         enable_service_links=False,
         host_aliases=issuer_aliases(issuer),
+        init_containers=starts_after(issuer),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
