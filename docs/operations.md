@@ -37,8 +37,8 @@ pin is an edit to `mise.toml`, and the declared base that moves with it
 reaches the device through a deploy of the `physical` stack.
 
 The deploy-failure alert the images row names as its safety valve is
-built, and is the interim Home Assistant webhook (ci.md §3): it fires on
-the merge whose chain fails. The noop-automerge workflow is built, and
+built: the `alert` job `deploy.yml` ends in writes an issue on the merge
+whose chain fails (ci.md §3). The noop-automerge workflow is built, and
 it merges a bump only when every path the bump changes is on its
 allow-list — `uv.lock`, and renovate's bump of `Pulumi.yaml`'s
 `packages:` block with the `sdks/` it regenerates (ci.md §3) — and its
@@ -3942,12 +3942,11 @@ repository widens the reach of a forge compromise by one repository
 rather than by a kind of access. Privacy is all the repository
 setting can give — GitHub Free grants a private repository neither
 branch protection nor rulesets (framework/github.md §2) — so the
-containment is the one architecture.md §4.3 builds in their place:
-an Environment secret is delivered only to a job whose workflow
-names that Environment, and the sole credential aimed at the ops
-repo (the dispatch App) cannot write a workflow file, holding no
-`workflows` permission. Its accepted residual, writing non-workflow
-files to the default branch, buys no path to this key. The key's own
+containment is two facts: an Environment secret is delivered only to a
+job whose workflow names that Environment, and nothing this repository's
+runs hold can write a workflow file there. The alerts App's key writes
+that repository's issues alone, and the dispatch App holds no
+`workflows` permission (architecture.md §4.3). The key's own
 scope is the remainder of the argument, and it has two halves that are
 not the same sentence. Its *contract* is the newest dump alone — that
 is what the drill relies on, and why it has no generational pair —
@@ -3968,8 +3967,8 @@ An in-cluster drill's CronJob is watched by the scheduled-job rule
 family (the rule below), so a drill that stops raises its stale alert
 and a run that fails raises its failed one, as `EtcdRestoreVerifyStale`
 and `EtcdRestoreVerifyFailed` do for the restore-verify (§7.2). The
-ops-repository drill is watched by its alert job and its dead-man
-timer. A whole-cluster
+ops-repository drill's alert job reports a run that failed, and
+nothing reports one that stops (the alert contract below). A whole-cluster
 rebuild's readings are the drill's own record (§3.5). What this
 repository declares of the table: `k8s-base` declares the etcd
 restore-verify beside the hourly snapshot it reads, both in
@@ -4055,10 +4054,10 @@ namespace, a kube-native operation, the restore-verify starts a scratch
 etcd inside its own pod, and the orphan-volume audit compares each
 node's on-disk volume directories against the live volumes, which needs
 what only a node can read; each is the cluster's. Each automated job in
-the cluster or the ops repository, and the gateway's daily check on the
+the cluster, and the gateway's daily check on the
 homelab host, is covered against stopping silently, because a job that
 silently stops running is indistinguishable from a failing one: an
-ops-repository workflow by its dead-man timer, an in-cluster CronJob by
+in-cluster CronJob by
 the scheduled-job rule family (the rule below) and, behind the family,
 the cluster's check-in, and the daily check by the homelab host's
 check-in (both in the alert contract). The host's kernel-log counter is
@@ -4073,10 +4072,9 @@ series, the etcd snapshot and the state table's upkeep do, is declared
 with it: a value lands ahead of its reader (credentials.md §1 rule 6),
 and a stack file that does not hold one stops the run at its read,
 naming the value and the command that seals it, so no such job is
-left undeclared and unwatched. An ops-repository workflow that stops
-running is reported by its dead-man timer alone (the alert contract
-below), so one whose timer Home Assistant does not hold stops in
-silence. A device's own jobs are
+left undeclared and unwatched. An ops-repository workflow's run that
+fails is reported by its alert job, and nothing reports a workflow
+there that stops (the alert contract below). A device's own jobs are
 watched as the census below says: the gateway's by its daily check,
 and the daily check by its check-in. One calendar act is left to the
 operator, the yearly offline day, because its steps need the offline
@@ -4105,7 +4103,7 @@ this repository's the same way under `--repo Aetf/kluster`. A device's
 job is read on the device, and the check its liveness column names
 reads it from outside.
 
-| Job | Runs in, and why | Credentials there | Liveness to Home Assistant |
+| Job | Runs in, and why | Credentials there | Liveness |
 | --- | --- | --- | --- |
 | etcd snapshot, hourly | The cluster: `siderolabs/talos-backup` as a CronJob in `etcd-backup`, a free pod (storage.md §5) | A certificate Talos issues for `os:etcd:backup` and renews itself; the `etcd` writer key, sealed | The family's rules (§7.1), then the cluster's check-in |
 | Age of the newest object under `etcd/` | No job of its own: the snapshot job's stale rule stands in for it, since a run that succeeded is an object uploaded, and the daily restore-verify reads the newest object's age off the bucket as a second, independent reading | None | The snapshot job's rules, and the restore-verify's (§7.2) |
@@ -4130,10 +4128,10 @@ reads it from outside.
 | The gateway's weekly backup pull (`gateway-backup.timer`) | The homelab host: it keeps copies of the gateway's backups, and the gateway runs no timer of its own (physical/gateway.md §1.6) | The host's SSH access to the gateway | The daily check, which reads how fresh the copies are: a run that failed is reported at the next daily check, and a pull that stopped is reported within one of the controller's autobackup periods, plus eight days, of the stop. Both hold while the daily check runs, which its check-in watches |
 | The gateway's daily check (`check-gateway.timer`) | The homelab host: the check reads the gateway as `root` over SSH, which the cluster may not hold, and the host already reads the gateway (physical/gateway.md §1.6) | The host's SSH access to the gateway; the check-in's webhook id, in a file yadm encrypts on the host | Its findings, mailed with their playbooks, and its check-in to `timer.homelab_ops_check_gateway` after every run that delivered its findings or had none (the alert contract) |
 | The homelab host's kernel-log counter, every minute (`kernel-log-counter.timer`) | The homelab host: it counts lines of the host's own kernel log, which the host's node exporter serves; what judges the counts is the cluster's rules (physical/homelab-host.md §4, §7) | None | `HostKernelCountsStale`, once what it wrote is older than one and a half of its periods (physical/homelab-host.md §7.6), and `ScrapeTargetDown` where the host does not answer; then the cluster's check-in |
-| Slot-drift probe | The ops repository: it lists every repository's and Environment's secrets, which takes a GitHub credential (credentials.md §4) | A token that lists secrets | Its alert job, then its own timer |
-| Weekly drift trigger, `drift-trigger.yml` | The ops repository: the trigger App starts runs on this repository's `main`, which acts on GitHub (framework/ci.md §3) | The trigger App's key and client id | Its alert job, then its own timer |
+| Slot-drift probe | The ops repository: it lists every repository's and Environment's secrets, which takes a GitHub credential (credentials.md §4) | A token that lists secrets | Its alert job, for a run that failed; nothing reports one that stops (the alert contract) |
+| Weekly drift trigger, `drift-trigger.yml` | The ops repository: the trigger App starts runs on this repository's `main`, which acts on GitHub (framework/ci.md §3) | The trigger App's key and client id | Its alert job, for a run that failed; nothing reports one that stops (the alert contract) |
 | The drift check, `drift.yml` | This repository's CI, dispatched by the trigger: it needs `physical`'s passphrase, which threat-model.md §3.1 keeps from every unmerged ref | The CI Environments | Its own alert job |
-| State-backend rebuild drill, quarterly | The ops repository, in the `drill` Environment: its OCI user administers the `drill` compartment, and nothing an unmerged ref holds can create an instance (state-backend.md §7.3) | The `drill` Environment | Its alert job, then its own timer |
+| State-backend rebuild drill, quarterly | The ops repository, in the `drill` Environment: its OCI user administers the `drill` compartment, and nothing an unmerged ref holds can create an instance (state-backend.md §7.3) | The `drill` Environment | Its alert job, for a run that failed; nothing reports one that stops (the alert contract) |
 
 Outside the rule is the job that does not run on a clock: the ops
 repository's `lint.yml`, which runs on push and pull request and gates
@@ -4228,21 +4226,19 @@ contract the issues and the Home Assistant side are built against:
     with the run and the details; where none is open, it opens one, so
     the first alert of a key after its issue was closed opens a fresh
     issue. A `heartbeat` opens nothing.
--   **Home Assistant's side.** One intake automation, a webhook
-    trigger that accepts `POST` from the internet, with one branch on
-    the body: it restarts the source's timer when the source has one.
-    The webhook id is the whole of Home Assistant's credential; it holds
-    no GitHub token. The legacy deploy-failure automation beside it
-    is kluster-code's and keeps its own id until that repository's
-    cutover.
+-   **Home Assistant's side.** One intake automation, which alertmanager
+    posts to, and one automation for the homelab host's check-in, both
+    below. Each is a webhook trigger that accepts `POST` from the home
+    site alone, and its id is the whole of its sender's credential. The
+    legacy deploy-failure automation beside them is kluster-code's and
+    keeps its own id until that repository's cutover.
 -   **alertmanager's post to Home Assistant.** alertmanager posts the
     body its webhook documents. Since v0.32.0 its `payload` option
     templates the body instead, but the receivers are a
     `VMAlertmanagerConfig`, whose webhook the VictoriaMetrics operator
     renders with no `payload`, and alertmanager's documentation marks
     the option unsupported, to be used at one's own risk. So the
-    cluster posts alertmanager's own body to a second intake
-    automation, a
+    cluster posts alertmanager's own body to an intake automation, a
     webhook trigger that accepts `POST` from the home site alone, where
     the post comes from. Only its id is sealed, the value
     `conventions.sealed.ALERT_WEBHOOK`; the URL is assembled around it
@@ -4402,20 +4398,14 @@ contract the issues and the Home Assistant side are built against:
     6.  **Confirm**: the alert resolves 15 minutes after the last failed
         delivery, and the next firing alert reaches the receiver that
         failed.
--   **The dead-man.** Every scheduled ops-repo workflow is watched by a
-    Home Assistant timer, `timer.kluster_ops_<workflow>` (the
-    workflow's file name without the suffix, hyphens as underscores),
-    whose duration is `conventions.backup.max_age` of
-    the workflow's cadence and which survives a restart; every post
-    from `kluster-ops/<workflow>` restarts it, whatever its tier, and
-    its expiry pushes "no check-in from kluster-ops/<workflow>". Its
-    playbook is that workflow's Actions page: disabled
-    (`gh workflow enable`), a run that never started (fire it by
-    hand), or a green run whose post landed on a webhook id nothing
-    is registered under (`credentials derived sync --only
-    haos-webhook`). An in-cluster job has no timer of its own: the
-    scheduled-job rule family watches it (the rule above), and the
-    cluster's check-in below is the timer behind the family.
+-   **A scheduled job that stops.** Nothing reports a scheduled ops-repo
+    workflow whose runs stop: its alert job reports a run that failed,
+    and is itself part of a run. Whether one runs is read as the census
+    says. One that stopped is either disabled, which `gh workflow
+    enable` undoes, or was never started, which a run by hand answers.
+    An in-cluster job is watched by the scheduled-job rule family (the
+    rule above), and the cluster's check-in below is the timer behind
+    the family.
 -   **The homelab host's check-in.** The gateway's daily check
     (physical/gateway.md §1.6) is watched by a Home Assistant timer of
     its own, `timer.homelab_ops_check_gateway`, named from the source
@@ -4433,8 +4423,8 @@ contract the issues and the Home Assistant side are built against:
     with no register row, like the job's SSH access to the gateway (the
     census). There is no retry: one lost check-in is absorbed by the
     next run, and two in a row expire the timer. A check-in is not an
-    alert: it carries no tier, pushes nothing and reaches neither
-    intake. The timer's expiry pushes "no check-in from
+    alert: it carries no tier, pushes nothing and does not reach
+    alertmanager's intake. The timer's expiry pushes "no check-in from
     homelab-ops/check-gateway", whose message is the playbook,
     physical/gateway.md §3, "The check stopped checking in". It
     reports a timer, a unit, the user manager or a tool shim that
@@ -4492,7 +4482,7 @@ alerts App's key sealed: alertmanager's receivers and routes, the issue
 receiver, the rules, the scheduled-job rule family among them, and the
 two check-ins. The alert job every ops-repository workflow on a clock
 ends in is that repository's, read as the census says. Home Assistant's
-side, its intake automations, its timers and their expiry pushes, is
+side, its automations, its timers and their expiry pushes, is
 Home Assistant's own configuration, read in its list of automations
 and entities, and the homelab host's check-in is a script and a unit
 line on the host.
@@ -4589,7 +4579,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
-| Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | §4 here, with the alert contract; the channel's design is architecture.md §4.3 |
+| Alert-channel failure (HA push down → meta-alert; GitHub leg down) | §4 here, with the alert contract; the channel's design is architecture.md §4.3 |
 | CI alerts (a red `checks` or `images` run; a drift run that failed, or its trigger; a failed deploy chain) | framework/ci.md §3.1, §3.2 and §3.4 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |

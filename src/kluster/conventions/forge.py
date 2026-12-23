@@ -399,10 +399,8 @@ OPS = Repository(
     # The alerts App is installed here alone, for the alert issues the
     # cluster and the alert producer write; the producer runs in `kluster`
     # and reads the client id from that repository's variable, since a
-    # variable belongs to the repository whose workflow reads it. The
-    # dispatch App's installation here is console state no workflow of
-    # `kluster` mints for (cluster/architecture.md §4.3).
-    apps=(DISPATCH_APP, ALERTS_APP),
+    # variable belongs to the repository whose workflow reads it.
+    apps=(ALERTS_APP,),
     # The drift trigger runs here and mints for `kluster`, so the variable is
     # this row's and the installation is the deployment row's.
     variables=(TRIGGER_APP_CLIENT_ID,),

@@ -143,10 +143,8 @@ and nothing here is built against it.** What it carries is not trusted:
 
 It does what the configuration on the default branch of the repository
 it updates tells it, so whatever can write that branch directs a trusted
-App. On `kluster` that is a merge (§3.2). It is not installed on the
-operations repository, where the dispatch App's token can write the
-default branch: nothing there that can write a workflow takes instructions from a
-file that token can write (cluster/architecture.md §4.3).
+App. On `kluster`, the one repository it is installed on, that is a
+merge (§3.2).
 
 ### 2.5 Code the installation runs and did not write
 
@@ -348,10 +346,10 @@ merges a pull request whose required checks are green and that changes
 no workflow file; under the clearance check (§3.2) it merges only a head
 that carries the clearance. Either way it pushes to every unprotected branch,
 a Renovate branch among them, and the regeneration workflow hands that
-token to the code of the branch it regenerates (§3.2). On the operations
-repository, what a token reaches is held by that repository's fence
-(cluster/architecture.md §4.3). The alerts App's token reads and writes
-that repository's issues, their comments and their labels, and nothing
+token to the code of the branch it regenerates (§3.2). `kluster` is the
+one repository that App is installed on (cluster/architecture.md §4.3).
+The alerts App's token reads and writes the operations repository's
+issues, their comments and their labels, and nothing
 else; what it reaches is accepted (§4).
 
 ### 2.8 Anyone on the internet

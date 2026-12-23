@@ -1146,22 +1146,18 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     **What the App's key buys and what it costs.** The regeneration
     takes no App of its own: the
     dispatch App's permission set is `contents: write` and nothing else,
-    an installation adds repositories and no permissions, and
-    `repositories:` scopes each run's token to the one repository that
-    run pushes to, this one. The trigger App keeps `actions: write` alone, so the
+    and it is installed on this repository alone. The trigger App keeps
+    `actions: write` alone, so the
     partition stands: one App starts runs and never pushes code, the
     other pushes code and never starts a run by itself. The residual is
     the key's placement: the dispatch App's key is a repository secret
-    readable by any same-repository job, and its token pushes to
-    `kluster`'s unprotected branches and to any branch of
-    `kluster-ops`, `main` included — a private repository has no branch
-    protection on this plan (github.md §2) — and to no workflow file in
-    either (no `workflows` permission). `kluster`'s `main` requires
+    readable by any same-repository job, and its token pushes to the
+    unprotected branches and to no workflow file (no `workflows`
+    permission). `main` requires
     `checks` and `changes` on an up-to-date branch and restricts nobody
-    (github.md §3), so on `kluster` the token's contents:write also
+    (github.md §3), so the token's contents:write also
     merges any pull request whose required checks are green and that
-    changes no workflow file (threat-model.md §3.2); on `kluster-ops` it
-    is held by the fence of architecture.md §4.3. A merge route of the
+    changes no workflow file (threat-model.md §3.2). A merge route of the
     regeneration workflow's own is not part of it and never was: it
     would be a second copy of `prove`, for a proof it cannot improve on.
 -   **Plan-pinning (`preview --save-plan` / `up --plan`) is deliberately
@@ -1266,7 +1262,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     credentials.md). The trigger does not wait for the run it starts
     or read its verdict, which is the drift run's own alert job's to
     report: the trigger's alert says only whether a run was
-    dispatched, a `heartbeat` when it was and otherwise a
+    dispatched, a `heartbeat`, delivered nowhere, when it was and otherwise a
     `routine` alert keyed `kluster-ops/drift-trigger` whose
     playbook is §3.2, posted by its alert job. A run started by hand here, as
     physical/gateway-cutover.md §8.3 starts one, is the same run with
@@ -1685,11 +1681,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     credential.** *Synced* rows are copies of a value whose truth lives
     elsewhere, and `credentials derived sync` re-reads and re-pushes
     them: the stack passphrase and `physical`'s out of the escrow, `ZEROTIER_IDENTITY`
-    out of the `physical` stack's state, `ZEROTIER_NETWORK_ID` out of
-    the constant `conventions.overlay.NETWORK_ID`, and the Home
-    Assistant webhook URL from whoever types it — `HA_WEBHOOK_URL` in
-    `kluster-ops`, pushed by `credentials derived sync --only
-    haos-webhook` (credentials.md §3). Re-running such a
+    out of the `physical` stack's state, and `ZEROTIER_NETWORK_ID` out of
+    the constant `conventions.overlay.NETWORK_ID`. Re-running such a
     push is a refill, never a rotation. The four `PULUMI_BACKEND_*`
     carriers are the exception: the leaf key of a client certificate is
     stored nowhere, so a push *issues* a fresh `ci` bundle under the
@@ -1709,8 +1702,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     Environment's listing and its timestamp moved. That distinguishes a
     delivered secret from a refused one and nothing more: no channel
     here can tell a correct value from a corrupted one. A row whose
-    source is not yet reachable — a stack that has not run, a
-    credential nobody has typed in — is reported by name and the walk
+    source is not yet reachable, such as a stack that has not run, is
+    reported by name and the walk
     continues, so the exit status of a full `sync` is the answer to
     "is the map filled".
 -   **Scheduled work runs in the cluster; a job runs in the ops
@@ -1756,22 +1749,18 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 
     **This repository keeps zero `schedule:` triggers, by rule**:
     GitHub disables a public repository's scheduled workflow after 60
-    days without activity, and a check that dies quietly with the
-    thing it watches is the failure the dead-man exists to prevent. A
-    workflow here that runs on a clock is dispatched from the ops
+    days without activity, and a check here would stop with nothing to
+    say so. A workflow here that runs on a clock is dispatched from the ops
     repository, as `drift.yml` is (the drift bullet above).
 
-    Every ops-repository workflow writes its own alert issue when it
-    failed, as the workflows here do, but with that repository's own
-    token, `issues: write`, in its inline script — and each scheduled one is
-    watched by a Home
-    Assistant timer of its own, because a workflow that stops running
-    cannot report its own absence (operations.md §4, which says what
-    of it is built). The ops repository holds real credentials for
+    Every ops-repository workflow on a clock writes its own alert issue
+    when it failed, as the workflows here do, but with that repository's own
+    token, `issues: write`, in its inline script. A workflow that stops
+    running cannot report its own absence, and nothing else reports it
+    (operations.md §4). The ops repository holds real credentials for
     those jobs — each a register row whose slot names it
-    (credentials.md §3) — which is what forced the dispatch App's
-    fencing (architecture.md §4.3), and its Actions-minutes bill is
-    accounted there.
+    (credentials.md §3) — and its Actions-minutes bill is accounted
+    there.
 
 ## 4. Self-built images (decided 2026-08-22: they live in this repo)
 

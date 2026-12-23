@@ -767,22 +767,6 @@ def test_no_device_field_is_delivered_into_the_committed_file_in_the_clear() -> 
     assert plain == set()
 
 
-def test_no_row_delivers_a_webhook_into_the_deployment_repository() -> None:
-    """CI holds no Home Assistant credential; the ops repository's dispatch handler does.
-
-    The secret `deploy.yml` still reads in the deployment repository is the
-    legacy channel, which this map leaves alone rather than re-syncing, so no
-    row of the map delivers a webhook there. Where the ops repository's copy
-    lands is §3's cell, held by the cases above.
-    """
-    assert not [
-        slot
-        for row in slots.ROWS.values()
-        for slot in row.sinks
-        if slot.repository == REPOSITORY and 'WEBHOOK' in slot.name.upper()
-    ]
-
-
 def test_no_github_secret_is_filled_by_two_rows() -> None:
     # Two rows pushing one secret overwrite each other on every `derived sync`,
     # and which value survives is the order of the map.
@@ -1197,17 +1181,27 @@ def test_a_re_push_inside_one_second_is_a_warning_and_not_a_failure(caplog: pyte
     assert 'the listing still reads' in caplog.text
 
 
+#: A row whose value an operator types and whose slot is its only storage.
+TYPED_IN_SLOT = slots.Slot(repository=OPS_REPOSITORY, name='A_TYPED_IN_VALUE')
+TYPED_IN = {
+    'typed-in': slots.Row(
+        register='a value typed in at the prompt',
+        source=slots.Manual('a value typed in at the prompt', 'where the operator reads it'),
+        targets=(TYPED_IN_SLOT,),
+    )
+}
+
+
 def test_a_typed_in_row_is_asked_for_once_and_left_alone_afterwards(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO)
     gh = RecordedGh()
-    webhook = {'haos-webhook': slots.ROWS['haos-webhook']}
 
-    _ = slots.sync(context(gh), only='haos-webhook')
-    pushed = slots.sync(context(gh), rows=webhook)
+    _ = slots.sync(context(gh), rows=TYPED_IN, only='typed-in')
+    pushed = slots.sync(context(gh), rows=TYPED_IN)
 
     # A bring-up run walks the whole map; stopping to re-type a value that is
     # already in place would make that run interactive for no reason.
-    assert gh.values == {(OPS_REPOSITORY, None, slots.HA_WEBHOOK_URL): 'typed-in'}
+    assert gh.values == {(OPS_REPOSITORY, None, TYPED_IN_SLOT.name): 'typed-in'}
     assert pushed == []
     assert 'already in every slot' in caplog.text
     # The listing read before and the verification after both scope the same
@@ -1218,21 +1212,21 @@ def test_a_typed_in_row_is_asked_for_once_and_left_alone_afterwards(caplog: pyte
 
 
 def test_naming_a_typed_in_row_replaces_what_is_there() -> None:
-    gh = RecordedGh(collections={(OPS_REPOSITORY, None): {slots.HA_WEBHOOK_URL: '2026-01-01T00:00:00Z'}})
+    gh = RecordedGh(collections={(OPS_REPOSITORY, None): {TYPED_IN_SLOT.name: '2026-01-01T00:00:00Z'}})
 
-    pushed = slots.sync(context(gh, ask=typing_in('a-new-webhook')), only='haos-webhook')
+    pushed = slots.sync(context(gh, ask=typing_in('a-new-value')), rows=TYPED_IN, only='typed-in')
 
-    # Rotating it is a new webhook id in Home Assistant and this command, so
-    # naming the row has to mean "replace" rather than "leave it".
+    # Rotating it is a new value typed at this command, so naming the row has
+    # to mean "replace" rather than "leave it".
     assert pushed
-    assert gh.values == {(OPS_REPOSITORY, None, slots.HA_WEBHOOK_URL): 'a-new-webhook'}
+    assert gh.values == {(OPS_REPOSITORY, None, TYPED_IN_SLOT.name): 'a-new-value'}
 
 
 def test_a_typed_in_row_that_is_left_empty_is_refused() -> None:
     gh = RecordedGh()
 
     with pytest.raises(SlotRefused, match='is required'):
-        _ = slots.sync(context(gh, ask=typing_in('  ')), only='haos-webhook')
+        _ = slots.sync(context(gh, ask=typing_in('  ')), rows=TYPED_IN, only='typed-in')
 
 
 def test_a_state_read_pushes_the_output_the_map_names() -> None:

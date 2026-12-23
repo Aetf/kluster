@@ -1051,8 +1051,10 @@ step 8).
         (operations.md §4, credentials.md §3) is what lets the rebuild
         drill run unattended; it adds no new *class* of exposure —
         the kluster CI's client cert already reads the live
-        database, and the ops repo holding the key is fenced at
-        the same private tier (architecture.md §4.3) — while the
+        database, and the ops repo hands the key only to a job whose
+        workflow names its `drill` Environment, where nothing this
+        repository's runs hold can write a workflow (operations.md
+        §4) — while the
         offline generations keep the survive-loss-of-GitHub role. It needs **no
         generational pair of its own**: its contract is decrypting
         the *latest* object only (retention coverage is the offline

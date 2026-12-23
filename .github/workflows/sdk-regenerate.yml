@@ -90,9 +90,9 @@ jobs:
     # everything else.
     timeout-minutes: 75
     steps:
-      # The dispatch App's installation token, for this repository alone: the
-      # same installation covers the ops repository, and `repositories:` is
-      # what keeps this run's token off it. `client-id` is the App's client
+      # The dispatch App's installation token. `repositories:` names this
+      # repository, so the token reaches no other whatever the installation
+      # covers. `client-id` is the App's client
       # id, a public identifier the census records in the clear
       # (`conventions/forge.py`) and the `github` stack declares as this
       # repository variable (framework/github.md §3). The action revokes

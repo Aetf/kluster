@@ -889,28 +889,15 @@ producers' shapes:
     *theirs* to write their issues; CI's producer takes the alerts
     App's only because a token cannot cross repos.)
 -   **Cluster (state-shaped): both legs are pushed from the
-    cluster.** Alertmanager does not trigger the ops repo. Its
-    webhook's URL and, since v0.32.0, its body are templates (`url`,
-    `payload`), but the operator renders no `payload` from the
-    `VMAlertmanagerConfig` the receivers are declared in, and
-    alertmanager's documentation marks `payload` unsupported
-    (operations.md §4). Nor does it hold a credential the repository's
-    dispatch endpoint takes: an App's installation token lasts an hour
-    and alertmanager mints none, while a personal token is a long-lived
-    credential with no API to mint it (below). And a run the dispatch
-    started would spend the ops repo's Actions minutes, which neither
-    leg of the cluster's alerts does (below).
-    So alertmanager posts to two receivers of its own, routed by tier
-    (`kluster.components.monitoring.receiver_spec`):
+    cluster.** Alertmanager posts to two receivers of its own, routed by
+    tier (`kluster.components.monitoring.receiver_spec`):
     -   **Home Assistant stays a native receiver** (instant, no
         third party in the home-alert path — the § above), posting to
-        **a webhook of its own**: a second intake automation, apart
-        from the one the handler posts to. It is sent `urgent` alerts
+        an intake automation's webhook. It is sent `urgent` alerts
         and `ClusterCheckIn` alone, and reads the tier, the summary and
         the playbook off each alert: an `urgent` one pushes, and its
         resolution withdraws the push; a check-in restarts the
-        cluster's timer (operations.md §4). Both end at the same phone
-        notification, which is what makes the two intakes one channel.
+        cluster's timer (operations.md §4).
         The webhook's id is the sealed value; the SealedSecret renders
         the URL from `conventions.HOME_ASSISTANT`'s address and the id,
         and the receiver reads that URL from the Secret, so no rendered
@@ -967,51 +954,20 @@ producers' shapes:
 Costs and facts on record:
 
 -   **The dispatch App** (this repo's CI → its own renovate
-    branches): a single-purpose GitHub App installed on both
-    repositories, carrying contents:write, and on this repo pushing is
+    branches): a single-purpose GitHub App installed on this repo
+    alone, carrying contents:write, and pushing is
     the point: `sdk-regenerate.yml`
     pushes a regeneration onto renovate's branch with the App's
     token so that the pushed head's runs start without a click
     (framework/ci.md §3). CI holds no long-lived credential: it
-    mints a **one-hour installation token** per run, scoped to the
-    one repository that run pushes to, and the App's private key
-    is escrowed rather than held in the seed kit (credentials.md
+    mints a **one-hour installation token** per run, and the App's
+    private key is escrowed rather than held in the seed kit (credentials.md
     §3) — GitHub has no API for creating personal access tokens,
     which is what makes the App the programmatic shape here rather
-    than a matter of taste. The excess permission is **fenced by what a
-    pushed commit can reach, not by who may push**: the ops repo is
-    private, and GitHub Free gives a private repository neither
-    branch protection nor rulesets (framework/github.md §2), so a
-    PR-only default branch is unavailable there rather than a
-    switch left off. Two mechanisms carry the fence in its place. The
-    App holds **no `workflows` permission**, and GitHub refuses
-    every write under `.github/workflows/` without it, so
-    contents:write cannot add or edit a workflow. And every ops-repo
-    workflow is **self-contained** — inline `run:` steps only, no
-    repo-local script or executable that a step checks out and
-    invokes — so a commit that does land leaves no path any workflow
-    would execute. Together they bound a leaked installation token
-    to writing non-workflow files onto the default branch, which is
-    the **accepted residual**: that write is noise and a corrupted
-    document rather than execution, and it reaches none of the
-    repository's secrets, which are handed to workflow jobs alone.
-    The self-contained rule is therefore load-bearing security
-    rather than a style preference, and it binds every workflow ever
-    added to the ops repo. The two mechanisms bound what a pushed
-    file can *be*; a **rule** bounds what it can *steer*: *nothing in
-    the ops repo that can write a workflow takes instructions from a
-    file the dispatch App's token can write* (rfc-005 §9.1). Its
-    ground is that token. The App's key is readable by any run of
-    this repo (credentials.md §3), and the ops repo's default branch
-    is unprotected on its plan, so such a file lands wherever a bot
-    reads its configuration, and a bot that writes workflows would
-    carry the token past the fence to the repository's secrets.
-    Renovate is trusted (threat-model.md §2.4), and the rule keeps it off the
-    ops repo only because its configuration would be such a file; the
-    operator removed its installation there on 2026-10-01. So the ops
-    repo's own pins move by hand, while the tool versions it shares
-    with this repo come from the commit of this repo it checks out.
-    On this repo `main`'s own protection is no fence against the
+    than a matter of taste. The App holds **no `workflows`
+    permission**, and GitHub refuses every write under
+    `.github/workflows/` without it, so contents:write cannot add or
+    edit a workflow. `main`'s own protection is no fence against the
     token: it requires `checks` and `changes` on an up-to-date branch
     and restricts nobody (framework/github.md §3), so a token holder
     pushes to every unprotected branch, and its contents:write merges
@@ -1059,7 +1015,7 @@ Costs and facts on record:
     author in that item's history. Everything the App writes itself
     is authored by `kluster-alerts[bot]`, which the dispatch protocol
     reads as data (framework/dispatch.md §1). It holds no Contents
-    permission, so it writes no file the fence above bounds.
+    permission, so it writes no file there.
     Register row in credentials.md.
 -   **The ops repo burns private-repo Actions minutes** (billed
     per-minute, min 1/run): the weekly drift trigger, the slot-drift
@@ -1073,6 +1029,9 @@ Costs and facts on record:
     every unmerged ref's runs, which ci.md §3's rule admits for this
     token alone: what it reaches is the ops repo's issues, accepted
     (threat-model.md §4), and the alerts App above is its credential.
+-   **The ops repo's own pins move by hand**: Renovate is installed on
+    this repo alone. The tool versions the two repositories share come
+    from the commit of this repo that the ops repo checks out.
 -   **The inactivity auto-disable of scheduled workflows reaches
     none of them**: the 60-day rule applies to public repos,
     scheduled work runs in the cluster or, where ci.md §3's rule

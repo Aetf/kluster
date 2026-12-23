@@ -312,6 +312,20 @@
     route and its record together.
 *   **Updated:** 2026-12-22 — the status: its sentence on §15.3 gave a
     count that section never held, and gives none now.
+*   **Updated:** 2026-12-23 — each run that failed writes its own
+    alert's issue in the operations repository, and nothing relays it
+    ([cluster/architecture.md](../cluster/architecture.md) §4.3), so
+    Home Assistant's side of the alert contract has one intake
+    automation, alertmanager's ([operations.md](../operations.md) §4),
+    and credentials.md §3 one webhook row, its id's. So what this body
+    says of a sender beside alertmanager holds of nothing built: the
+    dispatch handler this document leaves out of scope; §7.2's
+    "the fields the dispatch payload carries", which are the fields of
+    the census `kluster.conventions.alert`; §7.3's intake the operations
+    repository posts to, its "second automation" and "both automations
+    end at the same phone notification"; §10's finding 8; §12's "one
+    webhook for both producers"; and §13's "second intake automation"
+    and "the existing one's consumers".
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

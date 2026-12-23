@@ -567,6 +567,14 @@
     `family_scope`, where each family had one of each. §4.2, §4.3, §4.6
     and §10.1's slices 5 and 8 name them; every path and scope is the
     same.
+*   **Updated:** 2026-12-23. A workflow's run that failed writes its own
+    alert's issue in the operations repository, and nothing relays it
+    ([cluster/architecture.md](../cluster/architecture.md) §4.3), so no
+    alert of this repository needs a path to Home Assistant. §4.1, §5.9,
+    §9 and §11.4 state it and give Wave B's head no wait on an alert
+    path, and §10.1 has no slice 46 and no slice 47; the other slices
+    keep their numbers. The lines of 2026-12-07 and 2026-12-10 above
+    that name those two read the text of their dates.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -1634,8 +1642,8 @@ What crosses neither gap stays as it is declared today:
     (physical/gateway.md §1). This is the one place a second proxy
     answers a name, and that requirement is why.
 *   **A sender with a route of its own**: Alertmanager on the worker
-    posting to Home Assistant's address, the worker mounting the host's
-    export, and the operations handler on the overlay (below).
+    posting to Home Assistant's address, and the worker mounting the
+    host's export.
 *   **The forwards a row already states**: `SiteForward` and the
     balancer are values of a `Port`.
 *   **The controller's reflection of multicast DNS**, which is a setting
@@ -1795,51 +1803,21 @@ any, and the VIP of the Gateway the side is on. `jellyfin-discovery` is
 the one such row, and §5.6 states its unit. A later DLNA's search is a
 second row of the same kind, with a group (§4.7).
 
-**The operations handler posts to Home Assistant over the overlay.** CI
-alerts must not route through the cluster (architecture.md §4.3), and
-the relay is the cluster, so the handler's webhook cannot be the public
-name. Home Assistant is an overlay member already, "reachable while the
-cluster is not" (physical/gateway.md §2.1), and the overlay carries the
-stacks' runs. So the handler joins as a member of its own,
-`ops-handler`, generated as the CI identities are but outside
-`CI_MEMBERS`, with a role of its own, since it is neither a stack nor
-this repository's CI (architecture.md §4.3). The flow rules confine it
-to Home Assistant's overlay address on 8123 and its return leg, and
-`HA_WEBHOOK_URL` names that address. Its post runs share one concurrency
-group, since a member holds one endpoint at a time (physical/gateway.md
-§2.6), and a run that supersedes another delivers every post not yet
-delivered, with the issue step outside the group, so a burst loses no
-push.
+**No alert of this repository rides the name.** CI alerts must not route
+through the cluster (architecture.md §4.3), and the relay is the
+cluster. The run that failed writes its alert's issue in the operations
+repository itself, `deploy.yml`'s in the `alert` job it ends in
+(framework/ci.md §3), so `haos` moves with no alert path to move first.
 
-Wave B's head waits for three things, in this order, so that nothing of
-Wave B is stopped while they are outstanding. Slice 46 mints the member.
-A handler run then delivers a post over the overlay that reaches the
-phone, which waits on the handler (framework/ci.md §3). It is built in
-the operations repository under Aetf/kluster-ops#715, ahead of Wave B's
-head and by no slice here, as ruled (§11.4). Only then does
-slice 47 turn `deploy.yml`'s `notify-failure` into the `alert` job
-framework/ci.md §3 designs: until the handler delivers, that job is the
-one deploy alert that reaches a phone, and it posts to
-`HAOS_DEPLOY_WEBHOOK_URL`, which a hosted runner reaches only at a
-public address. None of the three needs a wave, so they run before the
-first land or beside Wave A's soaks (§5.9). A handler that has not
-delivered by then holds Wave B's head, with Wave B's legacy applications
-still serving. Cutting the rest of Wave B and leaving `haos` behind is
-the alternative: it keeps the legacy route to Home Assistant past Wave
-C's head, which removes it, and it is not taken.
-
-kluster-code's own deploy alert is not moved. It posts to that
-repository's secret of the same name, and where that address is the
+kluster-code's own deploy alert is not moved. It posts to the address in
+that repository's secret `HAOS_DEPLOY_WEBHOOK_URL`, and where that is the
 public name it rides this cluster's relay from the cut until
 kluster-code's last deploy, as it rides the legacy cluster today.
 
 Alertmanager's post stays direct, at Home Assistant's own address, which
 only the home site reaches, so Alertmanager is held at home by that reach
 (workloads.md §1), and rfc-007's slice 11 gains the reason and a
-placement test (§10). **New rule**, landing in
-operations.md §4 and physical/gateway.md §2.1, §2.3 and §2.6; slice 46
-builds it, and the handler's join step is the operations repository's
-(Aetf/kluster-ops#715).
+placement test (§10). **New rule**, landing in operations.md §4.
 
 **`photos` stays direct, because the proxy's limit cannot be raised.**
 The proxy is Cloudflare's, the `proxied` flag on a record. Its request
@@ -3044,14 +3022,6 @@ days:
     that has no old address to return to, only a repair on the new one.
     It saves 3 days of a $30 bill, about $3; the choice is the operator's
     and cheap either way.
-*   **The operations handler gates Wave B's head.** Slice 46's apply,
-    the handler's first push delivered over the overlay and slice 47
-    (§4.1) take one approved apply and one test dispatch from the
-    operator, and fit before the first land or inside A2's soak. The
-    handler is built in the operations repository, outside this plan
-    (Aetf/kluster-ops#715): if it has not delivered by day 4, Wave B's
-    head and Wave C's behind it move by the delay, hath's steps and Wave
-    D need not, and nothing is stopped while they wait.
 *   **Data copies are no bound.** Every claim is small, and the one
     large move, hath's warm copy, runs ahead of its window.
 *   **Worker growth is one window**, Wave C's (§6.2), so it costs one
@@ -3279,10 +3249,6 @@ worker has given the memory back. **New rule**, landing in migration.md
 *   **From nodes.md §4.1 and the host's unit, the discovery relay as
     plumbing declared on the host alone.** Its row states the port and
     the Gateway, as `Heard`, and the unit copies that row (§4.1, §5.6).
-*   **From physical/gateway.md §2.1, §2.3 and §2.6 and
-    `conventions.overlay`, generated members only for this repository's
-    CI.** The operations handler is one more, outside `CI_MEMBERS`,
-    confined to Home Assistant's port (§4.1).
 *   **From the legacy immich database, two instances.** One (§4.3).
 *   **From the legacy charts, the immich and Redis releases.** The
     components declare their workloads (§5).
@@ -3311,24 +3277,23 @@ worker has given the memory back. **New rule**, landing in migration.md
 
 | Document | What lands there |
 | --- | --- |
-| [cluster/migration.md](../cluster/migration.md) | migration.md §0 rule 1: build, land, verify, cut, the stop and removal in kluster-code, and the legacy services that outlive their successor's land, from §3. migration.md §0 rule 4: growing to fit, the windows, the reading before each growth and the rollback across one, from §6. migration.md §1: the legacy key's carry and the writer keys' seal, from §4.6. migration.md §2: `haos` on a device relay in the cluster, with its home side on `media`, the UPS card's and thread-dashboard's names cut in Wave B, Wave B's head waiting on the operations handler's first delivered push (Aetf/kluster-ops#715) and slice 47, exim at Wave A1's head, syncthing and the WebDAV server in Wave A2, hath after it, one window at Wave C, the legacy monitoring until Wave C's head, and thread-dashboard staying on the host, from §5 and §11.4. migration.md §3: the stream through the API server, recovery from the legacy store, the JuiceFS row's replica gone and its two copies, from §4.3 and §5. migration.md §4: what the decommission inherits, from §5.8 |
+| [cluster/migration.md](../cluster/migration.md) | migration.md §0 rule 1: build, land, verify, cut, the stop and removal in kluster-code, and the legacy services that outlive their successor's land, from §3. migration.md §0 rule 4: growing to fit, the windows, the reading before each growth and the rollback across one, from §6. migration.md §1: the legacy key's carry and the writer keys' seal, from §4.6. migration.md §2: `haos` on a device relay in the cluster, with its home side on `media`, the UPS card's and thread-dashboard's names cut in Wave B, exim at Wave A1's head, syncthing and the WebDAV server in Wave A2, hath after it, one window at Wave C, the legacy monitoring until Wave C's head, and thread-dashboard staying on the host, from §5 and §11.4. migration.md §3: the stream through the API server, recovery from the legacy store, the JuiceFS row's replica gone and its two copies, from §4.3 and §5. migration.md §4: what the decommission inherits, from §5.8 |
 | [cluster/nodes.md](../cluster/nodes.md) | nodes.md §2.1: large syncs, from §4.1. nodes.md §4.1: thread-dashboard stays on the host, with its name served through a device relay, and the discovery relay is the unit of its `Heard` row, at the media VIP, from §4.1, §5.6 and §11.4. nodes.md §4.2: the transitional and end-state ceilings, and the end state as the decommission's decision, grown to fit, from §6 |
 | [declarative/workloads.md](../declarative/workloads.md) | workloads.md §1: a component receives its `Exposure` and merges unwired, one `Port` shape, the gate on `internet`, a raw port's allow, the discovery server, from §3.1 and §4.1. workloads.md §2: `claim` with its required retention and `off`, `cloud-block-<row>`, and the thumbnails, from §4.2. workloads.md §3: the namespace's sealed writer key in each repository Secret, and where freshness is read, from §4.2 and §4.6. workloads.md §4: the block-volume application over `local-path`, the dedicated-VIP pattern on the node's primary address, one database instance with recovery and the drill, the static site's apex, the single sign-on census, and an end the data plane does not reach as `device` or `Heard`, with the device relay in place of the selectorless backend, from §4 and §5.4. workloads.md §5: a ported ciphertext keeps its namespace, from §4.6 |
 | [declarative/dns.md](../declarative/dns.md) | dns.md §1: the order of the stacks' applies, and the reference `k8s-base` makes, from §3.4 and §5.5. dns.md §2: an apex row's record is the web origin, from §4.1 and §4.5. dns.md §5: the composed declaration, one name per service, `Held`, bare names, ports' rewrites, the redirect to a raw port, and the census with every `Held` taken off, from §3.3 and §4.1. dns.md §6: the cut's pull request and the land's, from §3.2 |
 | [declarative/README.md](../declarative/README.md) | §2: the StackReferences `apps` makes for the pool's members and `k8s-base` makes for the zone identifiers, from §4.1 and §5.5 |
 | [framework/rfc.md](../framework/rfc.md) | rfc.md §2: an intention is read from what is declared, and a reading is evidence for it, from §4.1 |
-| [framework/ci.md](../framework/ci.md) | ci.md §3: `up-k8s-base` and `up-apps` after `up-dns`, from §3.4; the handler's member among what `credentials derived sync` pushes, `HA_WEBHOOK_URL` at Home Assistant's overlay address, and `deploy.yml` ending in the `alert` job with its webhook secret gone, from §4.1 |
+| [framework/ci.md](../framework/ci.md) | ci.md §3: `up-k8s-base` and `up-apps` after `up-dns`, from §3.4 |
 | [sources-of-truth.md](../sources-of-truth.md) | sources-of-truth.md §3: a component that has not migrated is not wired, from §3.1. Note N4 replaced by its answer, from §3.2 and §3.4. Rows R12 and R13: each flip is a cut, and its pull request edits the row; R12's arrangements, from §5.5 and §5.6; R13 without thread-dashboard, from §11.4 |
-| [cluster/architecture.md](../cluster/architecture.md) | architecture.md §3.2 and §3.5: hath's address and egress on its node's primary private address, from §5.4. architecture.md §3.4: Home Assistant's reach, and `haos` among the names `media-gw` answers, from §4.1. architecture.md §4.3: the operations handler's post over the overlay, from §4.1. architecture.md §5.1: the device relays reaching Home Assistant on the IoT VLAN, the UPS card on the Default LAN and the host's leg on the cluster VLAN, from §4.1. architecture.md §3.5: large syncs, from §4.1. architecture.md §3.6: the two dimensions, and the raw home row on its Gateway's VIP, from §4.1. architecture.md §3.6 and §6.7: a TLS passthrough is dropped beside the zone's wildcard listener, so the discovery server is a raw port on 8443, with a redirect to it on 443, from §4.1 |
+| [cluster/architecture.md](../cluster/architecture.md) | architecture.md §3.2 and §3.5: hath's address and egress on its node's primary private address, from §5.4. architecture.md §3.4: Home Assistant's reach, and `haos` among the names `media-gw` answers, from §4.1. architecture.md §5.1: the device relays reaching Home Assistant on the IoT VLAN, the UPS card on the Default LAN and the host's leg on the cluster VLAN, from §4.1. architecture.md §3.5: large syncs, from §4.1. architecture.md §3.6: the two dimensions, and the raw home row on its Gateway's VIP, from §4.1. architecture.md §3.6 and §6.7: a TLS passthrough is dropped beside the zone's wildcard listener, so the discovery server is a raw port on 8443, with a redirect to it on 443, from §4.1 |
 | [declarative/physical.md](../declarative/physical.md) | physical.md §1: the reserved address on the node's primary private address, and no secondary address, from §5.4. physical.md §2: the node volume's label, which its class's allowed topology matches, from §4.2. physical.md §6: a claim made with the volume unmounted stays pending, from §4.2 |
 | [declarative/cluster-infra.md](../declarative/cluster-infra.md) | cluster-infra.md §1.1: the writer keys' channel, from §4.6. cluster-infra.md §2: the canary as built with authelia, the apex listeners, a pod's device and route MTU and the discovery mode, from §4.1 and §5.2. cluster-infra.md §3: the `mon` route and the Cloudflare provider of `k8s-base`, from §5.5 |
-| [credentials.md](../credentials.md) | credentials.md §3: the operations handler's overlay member and its webhook at Home Assistant's overlay address, `HAOS_DEPLOY_WEBHOOK_URL` gone with `deploy.yml`'s own alert, the alert webhook as Home Assistant's own address, the writer keys' sealed delivery, the zones token's `k8s-base` target, the legacy sealing key's row, from §4.6 and §5.5. credentials.md §4: the seal of the writer keys from `physical`'s state, and the sentence on a new volume, from §4.6 |
+| [credentials.md](../credentials.md) | credentials.md §3: the alert webhook as Home Assistant's own address, the writer keys' sealed delivery, the zones token's `k8s-base` target, the legacy sealing key's row, from §4.6 and §5.5. credentials.md §4: the seal of the writer keys from `physical`'s state, and the sentence on a new volume, from §4.6 |
 | [cluster/storage.md](../cluster/storage.md) | storage.md §2: the two kinds of claim and `cloud-block-<row>`, from §4.2. storage.md §3.1: a move by `rsync-tls`, from §4.2. storage.md §3.3: `off` has no undo, from §4.2. storage.md §6: a node volume as a `local-path` pool, from §4.2. storage.md §5: one database instance, its archive under its name, and the restore drill in place, from §4.3 |
-| [operations.md](../operations.md) | operations.md §4: the handler's post to Home Assistant over the overlay, and the sentence that the intake accepts `POST` from the internet, from §4.1; the database restore drill and the authentication canary built, from §4.3 and §5.2; its paragraph dated 2026-09-25 corrected by slice 11, which edits that section: the reason it gives for no drill running, that no job in the operations repository starts until the Actions billing of Aetf/kluster-ops#393 is restored, ended when that issue closed on 2026-10-26, and the paragraph says what runs and what is not built as of the slice's merge |
-| [physical/gateway.md](../physical/gateway.md) | gateway.md §1 and §1.5: the UPS card's and thread-dashboard's rows leave `LEGACY_VHOSTS` at Wave B's cut for device rows, and the proxy answers the gateway's own names alone once that census is empty, from §4.1 and §5.5. gateway.md §2.1, §2.3 and §2.6: the operations handler's member, its confinement to Home Assistant's port, and its concurrency group, from §4.1. gateway.md §4.2: Home Assistant's allow, "a single host as a literal" narrowed to destinations, the peer rows read the census, and the names the media VIP answers as the rows on `media`, `haos` among them, from §4.1. gateway.md §4.3: the sentences that call a television the sole IoT-originated flow, from §4.1 |
+| [operations.md](../operations.md) | operations.md §4: alertmanager's post to Home Assistant's own address, from §4.1; the database restore drill and the authentication canary built, from §4.3 and §5.2; its paragraph dated 2026-09-25 corrected by slice 11, which edits that section: the reason it gives for no drill running, that no job in the operations repository starts until the Actions billing of Aetf/kluster-ops#393 is restored, ended when that issue closed on 2026-10-26, and the paragraph says what runs and what is not built as of the slice's merge |
+| [physical/gateway.md](../physical/gateway.md) | gateway.md §1 and §1.5: the UPS card's and thread-dashboard's rows leave `LEGACY_VHOSTS` at Wave B's cut for device rows, and the proxy answers the gateway's own names alone once that census is empty, from §4.1 and §5.5. gateway.md §4.2: Home Assistant's allow, "a single host as a literal" narrowed to destinations, the peer rows read the census, and the names the media VIP answers as the rows on `media`, `haos` among them, from §4.1. gateway.md §4.3: the sentences that call a television the sole IoT-originated flow, from §4.1 |
 | [physical/homelab-host.md](../physical/homelab-host.md) | homelab-host.md §2: the host's leg on the cluster VLAN answering the worker on thread-dashboard's port, and the heard relay as a unit of the host whose command is its row's port, group and VIP, under a task ceiling and a restart, from §4.1 and §5.6. homelab-host.md §3: the A380's bind in Wave C's window, with the growth, from §5.6 and §6.2 |
 | physical/bring-up.md | The runbook is written beside this RFC by a pull request of its own (Aetf/kluster#663), and no slice here creates it. It states: an absent sealed value stops the run at its read, the values sealed at its stage 6, from §10. The sealed values arriving as one commit to the stack file, from §10. The uplink's MTU read, and UDP through the balancer tried at the gate, from §4.1. The volume's size read, from §4.2. The last stage carrying the legacy sealing key and sealing the writer keys, from §4.6 |
-| [threat-model.md](../threat-model.md) | threat-model.md §2.10 and §4: which members the program generates and the flow rules confine, with the operations handler's identity and the one port it reaches, from §4.1 |
 | [cluster/security-audit.md](../cluster/security-audit.md) | The worker's address and Cloudflare's ranges in place of the gateway pod range in Home Assistant's trusted proxies, the home side adding none, `haos` answering on the IoT VLAN at the media VIP, the client Home Assistant sees on each path, what it sees where the balancer does not preserve the source, and the residuals that a pod on the worker, or a sender inside Cloudflare's ranges, can assert a client address, from §4.1. The restic password in clear in each repository SealedSecret and in the etcd snapshots, with its actor and why it opens nothing, from §4.2 |
 | [style/pulumi.md](../style/pulumi.md) | "Data": the composed declaration in place of `Exposure` as its example, from §4.1. "Layering": the StackReference uses `apps` and `k8s-base` gain, from §4.1 and §5.5 |
 | [rfc-003](rfc-003-dns-and-github-stacks.md) | The status header: the enumeration and the route row replaced by the two dimensions, from §4.1 |
@@ -3355,8 +3320,8 @@ nothing shared unless their line says so, and run together once their
 shapes have merged. The pin files pass down one line: slice 2, slice 48,
 and the pull request of slice 23 that pins seedwatch. A land owns
 `Pulumi.yaml` too, and comes after every build (§5.1).
-`docs/framework/ci.md` is serialized, and slices 1, 46 and 47 touch it,
-one at a time. A slice of rfc-007 still open counts too: where one
+`docs/framework/ci.md` is serialized, so the slices that touch it go one
+at a time. A slice of rfc-007 still open counts too: where one
 shares an owned path with a slice here, the line names it.
 
 **What of rfc-007 runs ahead of this list.** Slices 9, 10 and 11 merge
@@ -3914,73 +3879,6 @@ to 9, which own `docs/declarative/workloads.md` before it.
     the host's address on the Default LAN, which the allow from the
     cluster zone admits.
 
-**Slice 46: the operations handler on the overlay.** Live: its merge is
-the gated `physical` apply that mints the member, which needs no wave,
-so it merges as soon as the slices before it have, ahead of Wave B's
-head (slice 36) by the time the handler and slice 47 take. **After**
-slices 1, 3 to 8 and 11, which own its documents, its tests and the
-`credentials` command before it; slices 25, 37 and 38 share its paths
-and come after it.
-
-*   **Done means**: the roster gains `ops-handler`, a generated member
-    for the operations repository's dispatch handler, outside
-    `CI_MEMBERS`, with a role and an output of its own; the flow rules
-    confine it to Home Assistant's overlay address on TCP 8123 and its
-    return leg; `credentials derived sync` pushes its identity and the
-    network's id into `kluster-ops`, and `HA_WEBHOOK_URL` is typed at that
-    address; `deploy.yml`'s `notify-failure` stays as it is, for slice
-    47; every statement of which members the rules confine or the
-    program generates is true, in physical/gateway.md §2.1, §2.3 and
-    §2.6, the threat model and the glossary of `conventions`, and
-    operations.md §4, credentials.md §3, architecture.md §4.3 and ci.md
-    §3 say the handler posts over the overlay. The handler's join step,
-    its concurrency and its delivery of a superseded run's posts are the
-    operations repository's (Aetf/kluster-ops#715).
-*   **Owned paths**: `src/kluster/conventions/overlay.py`,
-    `src/kluster/conventions/outputs.py`,
-    `src/kluster/conventions/__init__.py`,
-    `src/kluster/components/overlay/`, `src/kluster/stacks/physical.py`,
-    `src/kluster/scripts/credentials/`, `tests/test_overlay.py`,
-    `tests/test_flow_rules.py`, `tests/overlay_flow_rules.py`,
-    `tests/test_conventions.py`, `tests/test_physical_stack.py`,
-    `tests/test_slots.py`, `docs/physical/gateway.md`,
-    `docs/threat-model.md`, `docs/operations.md`, `docs/credentials.md`,
-    `docs/cluster/architecture.md`, `docs/framework/ci.md` (serialized).
-*   **Tests that fail without it**: `ops-handler` reaches Home
-    Assistant's overlay address on 8123 and nothing else, and its return
-    leg alone comes back (allow the LAN; open another port); it is no
-    member of `CI_MEMBERS`, and the generated members are those and it
-    (add it to them); its identity is pushed to the operations repository
-    and to no other (push it nowhere).
-*   **Live**: a handler run's post restarting its Home Assistant timer
-    over the overlay.
-
-**Slice 47: the deploy alert through the handler.** Live: it merges once
-a run of the handler Aetf/kluster-ops#715 builds has delivered, over the
-overlay, a post with `push` true that reached the phone, from a `notify`
-dispatch sent by hand or a red workflow on `main`, and before Wave B's
-head (slice 36). **After**
-slices 1, 3, 6, 7 and 46, which own its workflow, its test and its
-documents before it; slice 37 shares its paths and comes after it.
-
-*   **Done means**: `deploy.yml`'s `notify-failure` is the `alert` job
-    framework/ci.md §3 designs, and the excuse that kept it apart is
-    gone; `HAOS_DEPLOY_WEBHOOK_URL` is deleted from the repository's
-    secrets; ci.md §3, credentials.md §3 and the comment on the
-    webhook's row in `slots.py` state the designed shape and no interim
-    one.
-*   **Owned paths**: `.github/workflows/deploy.yml`,
-    `tests/test_conventions.py`,
-    `src/kluster/scripts/credentials/slots.py`, `docs/framework/ci.md`
-    (serialized), `docs/credentials.md`.
-*   **Tests that fail without it**: the relation that every workflow
-    running on `main` ends in the `alert` job holds `deploy.yml` with no
-    excuse (keep the excuse; keep `notify-failure`), and the case for
-    the excused alert retires with it.
-*   **Unproven live**: `deploy.yml`'s own call of the producer, which
-    its first failed run shows; the dispatch, the handler and the push
-    are the ones proven before the merge.
-
 ### 10.3 Live: the windows
 
 Each window is a sequence of slices, in the order below within it;
@@ -4011,7 +3909,7 @@ has ended, and slice 45 carries the rest.
 | 35 | after A2, at the sitting after slice 34's | **Cut**: the stage, the seed and the NAS claim deleted, and nothing done at the network | `src/kluster/components/apps/hath/`, `tests/test_apps_hath.py`, `tests/apps_hath.py` (the stage its `declared()` reads), `src/kluster/stacks/apps.py`, `docs/sources-of-truth.md` |
 | 35a | after A2, once slice 35 merges | The seed's machinery deleted, which nothing calls after the cut: `Seeding`, `Seed`, `Claim.seed`, the seed's refusals, their tests and storage.md's paragraphs on them; the pair's timeout back to one every caller passes; the NAS-claim census relation back to pods alone | `src/kluster/components/apps/storage.py`, `tests/test_apps_storage.py`, `tests/test_apps_placement.py`, `docs/cluster/storage.md` |
 | 36c | B | Grafana's client a row of `conventions.sealed`, declared by `k8s-base` in the monitoring namespace and sealed strict, with the `record` that carries both of its values from the legacy Secret; the zones token's row naming `k8s-base` beside `dns` and `apps` | `src/kluster/conventions/sealed.py`, `src/kluster/scripts/credentials/`, `tests/test_sealing.py`, `docs/credentials.md`, `docs/declarative/workloads.md` |
-| 36 | B | The head: slice 47 merged, so `deploy.yml` ends in the `alert` job, which writes its issue and rides no `haos`; Home Assistant's configured addresses read; the UPS card's address and MAC read; the legacy claims, spoolman's store, emailproxy's clients and the printer's `server` read; the doors' content copied once onto the NAS; then a sitting from `main` mints the zones token into `dns`, `k8s-base` and `apps` and records Grafana's values, and its stack files merge as a pull request of their own | `Pulumi.dns.yaml`, `Pulumi.k8s-base.yaml`, `Pulumi.apps.yaml` |
+| 36 | B | The head: `deploy.yml` read as ending in the `alert` job, which writes its issue and rides no `haos`; Home Assistant's configured addresses read; the UPS card's address and MAC read; the legacy claims, spoolman's store, emailproxy's clients and the printer's `server` read; the doors' content copied once onto the NAS; then a sitting from `main` mints the zones token into `dns`, `k8s-base` and `apps` and records Grafana's values, and its stack files merge as a pull request of their own | `Pulumi.dns.yaml`, `Pulumi.k8s-base.yaml`, `Pulumi.apps.yaml` |
 | 37a | B | **Land** with no stop, ahead of the window: the device relays behind `haos`, `ups` and `thread`, the doors, and `mon`, each `Route` on `internet` held; the UPS card a `SiteHost` with its `Reservation` in the controller census; `k8s-base` hands the monitoring component the `mon` row and Grafana's client with its sealed values. Before the merge, Home Assistant's trusted proxies gain the worker's address and Cloudflare's published ranges, and the DNS-01 token is minted on its tree, widened to `jiahui.love`, as its last commit | `src/kluster/stacks/apps.py`, `src/kluster/stacks/k8s_base.py`, `src/kluster/conventions/__init__.py`, `src/kluster/conventions/routes.py`, `src/kluster/conventions/sealed.py`, `src/kluster/conventions/site.py`, `src/kluster/conventions/sso.py`, `src/kluster/components/gateway/unifi.py`, `src/kluster/lib/monitoring/readings.py`, `src/kluster/scripts/update_crds/values.py`, `packages/crds/chart-values.json`, `Pulumi.k8s-base.yaml`, `tests/k8s_base_installation.py`, `tests/test_conventions.py`, `tests/test_front_door.py`, `tests/test_monitoring.py`, `tests/test_route_readings.py`, `tests/test_stack_programs.py`, `docs/sources-of-truth.md`, `docs/credentials.md`, `docs/operations.md`, `docs/cluster/architecture.md`, `docs/declarative/README.md`, `docs/declarative/cluster-infra.md`, `docs/declarative/dns.md`, `docs/declarative/physical.md`, `docs/declarative/workloads.md`, `docs/physical/gateway.md`, `docs/physical/homelab-host.md`, `docs/style/pulumi.md` |
 | 36k | B | The stop, in kluster-code: the Deployments of golinks, emailproxy and spoolman at no replicas, every claim, Service, front and Secret kept; read as no pod of the three running or terminating; its revert opened and held | kluster-code |
 | 37b | B | **Land** behind the stop: golinks, emailproxy and spoolman, wired with the ported `emailproxy` ciphertext, their writer keys and their pins, golinks on `lan=REWRITE` and spoolman held; then the three fills (§5.5), and emailproxy's clients pointed at `imap` | `src/kluster/stacks/apps.py`, `src/kluster/conventions/routes.py`, `src/kluster/components/apps/golinks/__init__.py`, `tests/apps_golinks.py`, `tests/test_apps_golinks.py`, `tests/k8s_base_installation.py`, `tests/test_stack_programs.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md` |
@@ -4094,8 +3992,8 @@ decision (§5.8). The question is asked if Wave C's reading (§6.3, item
 ### 11.4 Ruled: the operator's answers
 
 The operator ruled items 1 to 9 on the reviews of 2026-11-05, items 10
-to 13 on 2026-11-09, items 14 to 18 on 2026-11-11, and items 19 and
-20 on 2026-12-03.
+to 13 on 2026-11-09, items 15 to 18 on 2026-11-11, item 14 on
+2026-12-07, and items 19 and 20 on 2026-12-03.
 
 1.  **shoko stays for now.** It moves in Wave C beside jellyfin, on the
     LAN (§5.6).
@@ -4114,19 +4012,16 @@ to 13 on 2026-11-09, items 14 to 18 on 2026-11-11, and items 19 and
 9.  **Securing the IoT VLAN is a separate task.** Nothing here narrows,
     shapes or argues on that basis.
 10. **`haos` takes the relay.** Home Assistant's own tunnel is declined:
-    the operator does not want a third tunnelling mechanism (§4.1). Wave
-    B's head waits for the operations handler's first delivered push,
-    under item 14, and cutting Wave B without `haos` is the alternative
-    not taken (§4.1, §5.9).
+    the operator does not want a third tunnelling mechanism (§4.1).
 11. **`photos` stays direct.** The account is on Free, and the limit is
     100 MB (§4.1).
 12. **`tube` stays proxied**, for now.
 13. **Jellyfin's discovery on 7359 stays**, through a relay on the host
     (§5.6), which item 16 makes its row's. DLNA is not built, and the
     design leaves it open (§4.7).
-14. **The operations handler is built in the operations repository**,
-    under Aetf/kluster-ops#715, ahead of Wave B's head and by no slice
-    of this plan (§4.1, §5.9).
+14. **A workflow's alert is its own run's issue**
+    (architecture.md §4.3), so no alert of this repository rides `haos`
+    and no wave waits on one (§4.1).
 15. **`haos` has a home side, on `media`.** A rewrite exists so that one
     name switches between the internet and home without a change on the
     client, and that holds for every service with one. The name must

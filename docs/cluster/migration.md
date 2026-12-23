@@ -601,9 +601,9 @@ spends its way back (rfc-008 §5.9).
     back also takes hath out of `apps` (rfc-008 §5.4). The VPS holds no
     ingress after Wave C's cut, and is cancelled once that wave's
     retirement has removed its legacy applications (§4).
--   **Wave B — homelab VM, light**, and no window. **Its head waited**
-    for `deploy.yml` to end in the `alert` job, so that a failed
-    deploy's alert does not ride `haos`. The applications: golinks, emailproxy and spoolman, the three
+-   **Wave B — homelab VM, light**, and no window. A failed
+    deploy's alert does not ride `haos`: `deploy.yml` ends in the
+    `alert` job, which writes an issue. The applications: golinks, emailproxy and spoolman, the three
     with a store, which kluster-code stops and whose stores are filled
     once each has landed, spoolman's database and its backups off the
     shared JuiceFS volume (§3); **`haos` on a

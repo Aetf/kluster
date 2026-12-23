@@ -1579,10 +1579,9 @@ machine set.
 
 **What the readings do not do.** Drift is a preview's to find, not
 theirs. No resolver is probed, because every device in the house
-notices a resolver that stops answering within minutes. And the alert
-goes by mail rather than through the one channel
-([operations.md](../operations.md) §4), whose dispatch handler is not
-built: until it is, mail is the one path that delivers. A check that
+notices a resolver that stops answering within minutes. And the host
+writes no alert issue ([operations.md](../operations.md) §4): mail is
+the one path that delivers a finding. A check that
 stops running is reported by its check-in's timer (step 5), which
 reaches Home Assistant directly. What that timer cannot report is the
 homelab host itself stopping: Home Assistant is a domain on the same

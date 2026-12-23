@@ -668,8 +668,8 @@ classes its objects fall into (§1.2):
     tier: `IssueLegCheckIn`, which always fires and which alertmanager
     repeats to the issue receiver alone, which rewrites one standing
     issue each time; and `ClusterCheckIn`, which alertmanager repeats to
-    Home Assistant, whose timer for it is the dead-man of operations.md
-    §4, and which holds only while the receiver has written an issue
+    Home Assistant, whose timer for it pushes when it expires
+    (operations.md §4), and which holds only while the receiver has written an issue
     within the last 30 minutes. A receiver's failure to deliver surfaces as
     a meta-alert on the notification-failure metric, which is an issue,
     so each leg's failure is carried by the other: a failing Home

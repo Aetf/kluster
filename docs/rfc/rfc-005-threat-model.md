@@ -69,6 +69,15 @@
     §9.1 and §14 name describe an actor the installation no longer has,
     and framework/dispatch.md §1.4, which §2, §4.4 and §5.2 cite, is
     gone; threat-model.md leaves the actor out.
+*   **Updated:** 2026-12-23. The dispatch App is installed on `kluster`
+    alone ([cluster/architecture.md](../cluster/architecture.md) §4.3),
+    so its token reaches no file of the operations repository. What
+    rests on that reach does not hold: the fence in the status, §2,
+    §4.8, §7, §9.1, §12 and §13, §4.5's "anything that holds the dispatch
+    App's token", and §9.1's rule on what may write a workflow there,
+    with its ground for keeping Renovate off. Renovate is installed on
+    `kluster` alone all the same, and the operations repository's pins
+    move by hand.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

@@ -50,17 +50,15 @@ slot and is no business of that command:
     passphrase they do not hold. The kubeconfig has a third, the workstation's
     `kubectl`, which reads a file rather than a stack, and takes its copy as
     the one workstation slot outside `.credentials/`.
--   **manual** -- a value this system does not produce. Some are pasted from a
-    console (the Home Assistant webhook, whose slot is its only storage), some
-    are made by hand and delivered by a command of their own (`devices.py`) --
-    in the console that checks them for the UniFi key, the ZeroTier Central
-    token, the GitHub admin token and alertmanager's webhook, and drawn by the
-    operator for the AdGuard login and the gateway's BGP session password,
-    which no console makes -- some are carried from the legacy cluster, piped
-    from the Secret that holds them there (the mail relay's DKIM key, and
-    Grafana's client identifier and secret), and some
-    are installed by another tracker's automation entirely (the UDM and libvirt
-    SSH identities, §3).
+-   **manual** -- a value this system does not produce. Some are made by hand
+    and delivered by a command of their own (`devices.py`) -- in the console
+    that checks them for the UniFi key, the ZeroTier Central token, the GitHub
+    admin token and alertmanager's webhook, and drawn by the operator for the
+    AdGuard login and the gateway's BGP session password, which no console
+    makes -- some are carried from the legacy cluster, piped from the Secret
+    that holds them there (the mail relay's DKIM key, and Grafana's client
+    identifier and secret), and some are installed by another tracker's
+    automation entirely (the UDM and libvirt SSH identities, §3).
 -   **decided** -- not a credential at all, but a constant this repository
     holds in `conventions` that a continuous-integration job needs beside one.
     There is one: the overlay network's id, which a workflow can only pass as a
@@ -190,17 +188,15 @@ TRIGGER_APP_KEY = 'TRIGGER_APP_PRIVATE_KEY'
 #: token minted from for the length of one run. `sdk-regenerate.yml` reads it
 #: to push a regeneration onto a renovate branch of `kluster` as the App, so
 #: that the pushed head's runs start on their own (ci.md §3). The App is
-#: installed on both repositories (`conventions.forge`, `Repository.apps`),
-#: and the mint is scoped to the one its run pushes to. A repository secret of
-#: `kluster` rather than an Environment one: the job belongs to no stack.
-#: Its exposure is the fence's (cluster/architecture.md §4.3): any same-repo
-#: branch can read it, previews included, and what that buys is a token that
-#: can write non-workflow files onto `kluster`'s unprotected branches and onto
-#: any branch of `kluster-ops` (a private repository has no branch protection
-#: on this plan), and nothing else: no workflow file in either, since the App
-#: holds no `workflows` permission. The name is a contract with every workflow
-#: that names it, so it is a constant here and is renamed only together with
-#: them.
+#: installed on `kluster` alone (`conventions.forge`, `Repository.apps`). A
+#: repository secret of `kluster` rather than an Environment one: the job
+#: belongs to no stack. Any same-repo branch can read it, previews included,
+#: and what that buys is a token that writes non-workflow files onto
+#: `kluster`'s unprotected branches and merges a pull request whose required
+#: checks are green (cluster/architecture.md §4.3), and no workflow file, since
+#: the App holds no `workflows` permission. The name is a contract with every
+#: workflow that names it, so it is a constant here and is renamed only
+#: together with them.
 DISPATCH_APP_KEY = 'DISPATCH_APP_PRIVATE_KEY'
 
 #: The secret the alerts App's private key is read from by the alert producer
@@ -214,14 +210,6 @@ DISPATCH_APP_KEY = 'DISPATCH_APP_PRIVATE_KEY'
 #: (threat-model.md §4). The name is a contract with every workflow that names
 #: it, so it is a constant here and is renamed only together with them.
 ALERTS_APP_KEY = 'ALERTS_APP_PRIVATE_KEY'
-
-#: The secret the ops repository's dispatch handler reads the Home Assistant
-#: webhook URL from and posts every alert to (cluster/architecture.md §4.3).
-#: A repository secret of `kluster-ops`, no prefix -- the handler names no
-#: Environment, and the prefix rule is for Environment secrets -- and the
-#: value's whole power is one phone push. A contract with that workflow, so a
-#: constant here, renamed only together with it.
-HA_WEBHOOK_URL = 'HA_WEBHOOK_URL'
 
 
 # --------------------------------------------------------------------------
@@ -426,7 +414,7 @@ def _no_environment() -> pulumi_config.BackendEnvironment:
 class Context:
     """What a push may reach for, each part opened only when a row needs it.
 
-    Everything here is lazy on purpose: pushing the one manual row asks for no
+    Everything here is lazy on purpose: copying a constant asks for no
     kit, recovering an escrowed row reads no stack, and copying a row whose
     every slot is a Pulumi config secret reads no admin token.
 
@@ -1415,26 +1403,6 @@ ROWS: dict[str, Row] = {
         # `Device.sealed` names.
         onward=(Recorded('device secret', "the site's BGP configuration on the gateway's controller"),),
     ),
-    'haos-webhook': Row(
-        register='HA webhook URL/ID',
-        source=Manual(
-            "the Home Assistant webhook URL the ops repository's dispatch handler posts to",
-            'Home Assistant → Settings → Automations → the alert-intake automation\n'
-            '  (created by the operator against the contract operations.md §4 gives, before\n'
-            '  this command; the one the ops repository posts every alert to; the\n'
-            "  deploy-failure automation beside it is the legacy tracker's and keeps its\n"
-            '  own id) → its webhook\n'
-            '  trigger, which shows the full URL. Nothing mints this and nothing derives\n'
-            '  it, so this slot is where it lives: rotating it is a new webhook id there\n'
-            '  and one more run of this command.',
-        ),
-        # The ops repository's secret and no copy in `kluster`: CI holds no Home
-        # Assistant credential, because a workflow's alert is an issue the run
-        # writes itself (cluster/architecture.md §4.3).
-        # alertmanager is not a consumer: it posts to a webhook of its own,
-        # the row below (operations.md §4 says why).
-        targets=(Slot(repository=conventions.forge.OPS.full_name, name=HA_WEBHOOK_URL),),
-    ),
     derived.AUTHELIA_STORAGE_KEY_ROW: _escrowed(
         'Authelia storage encryption key',
         escrow.AUTHELIA_STORAGE_KEY,
@@ -1717,7 +1685,6 @@ __all__ = (
     'BACKEND_KEY',
     'BACKEND_URL',
     'DISPATCH_APP_KEY',
-    'HA_WEBHOOK_URL',
     'KUBECONFIG_KEY',
     'PASSPHRASE_SECRET',
     'PHYSICAL_ENVIRONMENTS',
