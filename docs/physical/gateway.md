@@ -1287,7 +1287,7 @@ each sits where the fact it compares against is declared:
 
 | Piece | Lives in | Runs | Compares the device against |
 | --- | --- | --- | --- |
-| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the offline package cache, the base the program is written for, and what `networkd` is told; and the kernel's record of the WAN port's carrier over the last day |
+| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the offline package cache, the base the program is written for, and what `networkd` is told; and the kernel's record of the WAN port's carrier since before the last daily run |
 | `check-gateway` | homelab-ops, behind a yadm timer on the homelab host | daily | `gateway-health`'s verdict, the proxy's certificates as a LAN host sees them, and how fresh the copies of the backups are; it mails each finding with its playbook, and checks in to a Home Assistant timer of its own after every run that delivered its findings or had none |
 | `gateway-backup-pull` | homelab-ops, behind a yadm timer on the homelab host | weekly | nothing: it copies the controller's autobackups into `~/.config/gw-backups` |
 
@@ -1301,7 +1301,7 @@ starts and stops each of them is
 [gateway-cutover.md](gateway-cutover.md) §3–6.
 
 **`gateway-health` reads the device against the declaration, and its
-record of the last day, and writes nothing.** It is rendered from the
+record of its recent past, and writes nothing.** It is rendered from the
 same declarations `Gateway` builds its children from, so a fifth
 machine or another delivered unit is read from the push that declares
 it, and it is an executable with no unit (§1.2). On a healthy device it
@@ -1492,27 +1492,59 @@ What it reads:
     reading is what holds it to the census: it belongs to the layer
     §4.2 rule 8 removes once the census declares that opt-in, and leaves
     with it.
-11. **The WAN port held its carrier through the last day**: the kernel's
-    log, `/var/log/kern.log` (`KERNEL_LOG`), holds no `link down` for
-    the WAN port (`WAN_INTERFACE`, `eth8`) timed in the 24 hours before
-    the reading, the daily run's period. The file rotated out of it,
-    `kern.log.1`, is read with it, since the day can straddle a
-    rotation, unless it was last written before the day. The kernel logs
+11. **The WAN port held its carrier since before the last daily run**:
+    the kernel's log, `/var/log/kern.log` (`KERNEL_LOG`), holds no
+    `link down` for the WAN port (`WAN_INTERFACE`, `eth8`) timed in the
+    window before the reading (`CARRIER_WINDOW`). The kernel logs
     one such line each time the port loses carrier, the driver's name
     ahead of the port's, and a `link up` when the carrier comes back:
 
         2026-12-03T12:44:55-08:00 DMSE kernel: r8125: eth8: link down
 
     Each line starts with its time in RFC 3339, at the device's offset,
-    which `date` reads. Every loss in the day is one finding together,
-    "The WAN port lost carrier", giving each loss's time in UTC. Nothing
-    places a loss whose time `date` cannot read in the day or outside it,
-    so the finding counts every such loss, with what `date` said of the
-    first, and a kernel's log that is missing is the same finding, naming
-    the file.
+    which `date` reads. Every loss in the window is one finding together,
+    "The WAN port lost carrier", giving the window's length and each
+    loss's time in UTC once, in order of time. Nothing places a loss whose
+    time `date` cannot read in the window or outside it, so the finding
+    counts every such loss, with what `date` said of the first.
+    -   **The window** is wider than the time between two daily runs, so
+        a loss lies in at least one run's window. The most time between
+        two starts of the timer below is `CHECK_SPACING`: the 25 hours of
+        the day the clocks go back, `RandomizedDelaySec`, and the minute
+        of systemd's default `AccuracySec`. `CARRIER_WINDOW` is twice
+        that, taken up to the whole hour, so one run that never happened,
+        or that read a loss and could not mail it, leaves nothing unread
+        either. The device keeps no record of the last run: a run made by
+        hand would move it, and so would one whose mail failed. The price
+        is that a loss is in the findings of two or three runs, each
+        giving the same time. A change of the timer's schedule in
+        homelab-ops moves `CHECK_SPACING`, and the window with it.
+    -   **A longer gap** is a host that was off, or runs that failed two
+        days in a row. The first run after it reads the window before
+        itself, and the rest of the gap is read by hand: "The check
+        stopped checking in" in §3 has the command.
+    -   **The rotation** is read with it: every file beside the log that
+        carries its name and a rotation's number or date, such as
+        `kern.log.1` or `kern.log.2.zst`, is read when it was last written
+        inside the window. The device's rotation compresses with `zstd`,
+        and `zstd -cdf` reads a file that is not compressed as well.
+    -   **What the reading could not read** is a finding of its own under
+        the same title, beside the finding of any loss it did read: the
+        log missing; a file of it that `zstd -cdf` failed on, with its
+        exit status and what it said; a file that is not empty and starts
+        with no time `date` can read, since `zstd -cdf` copies a form it
+        does not know as it is and exits 0; and a log that starts later
+        than `CHECK_SPACING` ago, or that gives no time in any file, as
+        when every one is empty. A log that starts that late leaves time
+        after the run before this one that no run read. One that reaches
+        past that run and not through the whole window is no finding: the
+        run before read what it lacks. Where that run was lost, the
+        check-in's timer has expired, whose playbook reads the gap by
+        hand. Where the log starts is the earliest first line of its
+        files, those older than the window included.
 
 `gateway-health --state` makes every reading but those of what the
-device recorded over the last day, today reading 11. It holds the
+device recorded of its past, today reading 11. It holds the
 device to its declaration alone, which an event the device recorded is
 no departure from, and it is the form a reading of the device's state
 takes, such as the rebuild drill's ([operations.md](../operations.md)).
@@ -3613,6 +3645,29 @@ unless the entry says otherwise.
     `~/.config/check-in/check-gateway.url` without echoing it, and commit
     the file in yadm. Then `systemctl --user start
     check-gateway.service`, and the timer restarts.
+
+    That run reads the WAN port's losses of carrier in the window before
+    it that §1.6 reading 11 gives. Where the last run that checked in is
+    older than that, the losses between the two are in no run's
+    findings. The same holds after the homelab host was off for as long,
+    when Home Assistant was off with it and pushed nothing meanwhile
+    ([operations.md](../operations.md) §4, "The homelab host's
+    check-in"). The device's log is then read from the homelab host:
+
+        ssh gw 'ls -l /var/log/kern.log*
+          for f in /var/log/kern.log*; do zstd -cdf "$f" | head -n 1; done | sort | head -n 1
+          zstd -cdf /var/log/kern.log* | grep -a "eth8: link down" | sort'
+
+    It prints the files it reads, then the oldest line they hold, which
+    is where the log starts, and then each loss in order of time, every
+    time at the device's own offset. Nothing after the list of files and the
+    oldest line means no loss since the log's start, and a part of the
+    gap older than that start is not in the log, so this reading says
+    nothing of it. A session that
+    printed no list of files read nothing, and a file that an error names
+    was not read whole, unless the list gives its size as 0: `zstd` calls
+    an empty file an unexpected end, and it holds nothing. A loss in the
+    gap is answered by "The WAN port lost carrier" below.
 -   **The proxy's certificate is not renewing** — trigger: a probe from
     the LAN finds no certificate served for a name, one that does not
     verify for it, or one with fewer than 21 days left. Each site block
@@ -3723,8 +3778,51 @@ unless the entry says otherwise.
     -   **What the reading tells apart.** Downtime in the window means
         the uplink failed, and the failures in it that cross the uplink
         share that cause. No downtime and a steady latency, in buckets
-        whose uptime fills them, mean the uplink held, and the failures
-        are separate faults.
+        whose uptime fills them, mean the controller counted no outage.
+        That does not settle a loss in which the port kept its carrier:
+        whether the controller counts one is not established. So the
+        failures are separate faults only once the reading below names
+        no such loss either.
+    -   **A loss of the uplink with no carrier loss**, such as a transmit
+        timeout: a transmit queue of the port stops, and the driver
+        resets the port once the queue has stood for six seconds.
+        `gateway-health` does not report one, since its reading is of
+        `link down` alone. The reading that names one is of the kernel's
+        log and the port's own counters, from the homelab host:
+
+        ```sh
+        ssh gw 'uname -r; uptime -s; ethtool -i eth8
+          zstd -cdf /var/log/kern.log* | grep -aE "eth8: link|NETDEV WATCHDOG|eth8: Transmit timeout"
+          grep . /sys/class/net/eth8/queues/tx-*/tx_timeout'
+        ```
+
+        The log's times are at the device's offset, and `uptime -s` is
+        the device's local time.
+        -   **`eth8: link down` in the window** is a loss of carrier
+            after all, and "The WAN port lost carrier" below answers it.
+        -   **`tx_timeout` counts each queue's transmit timeouts since
+            boot**, and gives no time. At 0 on every queue, with the boot
+            before the window, there was no transmit timeout in it. Above
+            0, one happened since the boot, and whether in the window is
+            what the counter alone cannot say. A count that rose between
+            a reading before the window and one after it puts a timeout
+            between the two, so the reading is kept with its time, for
+            the next loss to be read against.
+        -   **`NETDEV WATCHDOG: eth8 (r8125): transmit queue <n> timed
+            out` in the window** names a transmit timeout, at its time.
+            Linux 4.19, the device's kernel, writes that line once in a
+            boot, for the first timeout on any port, so its absence says
+            nothing of a later one (`WARN_ONCE` in `dev_watchdog`,
+            `net/sched/sch_generic.c`).
+        -   **`eth8: Transmit timeout reset Device!`** is the driver's
+            own line, one for each timeout, so in the window it names
+            one, at its time. The vendor's `r8125` writes it in release
+            9.013.02 and writes nothing in 9.011.00, and `ethtool -i`
+            names the release the device runs. On a driver without it,
+            its absence says nothing.
+        -   **None of these, over counters that did not move**, points the
+            reader past the port, at the modem or the provider, and the
+            modem's event log at that time is the next reading.
 -   **UPnP answers other networks than rule 8 names** — trigger:
     `gateway-health` reports a subnet whose network does not opt in to
     UPnP, a network that opts in and §4.2 rule 8 does not name, or the
@@ -3763,16 +3861,24 @@ unless the entry says otherwise.
     Then run `gateway-health --state` again; it reports nothing once
     the networks that opt in are rule 8's.
 -   **The WAN port lost carrier** — trigger: `gateway-health` reports
-    a `link down` of the WAN port, `eth8`, in the last 24 hours, with
-    each loss's time in UTC, or the kernel's log missing (§1.6 reading
-    11). On each loss the gateway removes the WAN's address and default
-    route and the delegated prefix, from the WAN and from every bridge
-    the prefix numbers, and empties its connection tracking about two
-    seconds later. So every connection across the uplink is cut, the
+    a `link down` of the WAN port, `eth8`, in the window §1.6 reading 11
+    covers, with each loss's time in UTC, or a kernel's log it could not
+    read back to the run before. A loss is in the findings of each run
+    whose window holds it, two or three of them, so a time already
+    answered is no new loss. On each loss the gateway removes the WAN's
+    address and default route and the delegated prefix, from the WAN and
+    from every bridge the prefix numbers, and empties its connection
+    tracking about two seconds later. So every connection across the uplink is cut, the
     worker's to the API servers among them, and the uplink stays down
     until the carrier is back and the DHCP client holds its lease again.
     The finding says the port lost its link, not which end of the link
     dropped it:
+    -   **A restart of the gateway itself** is ruled out first. The port
+        can lose its carrier several times in the first minutes after the
+        device starts, and a loss there is the restart's: neither the
+        modem nor the cable is read for it. `uptime -s` on the device
+        gives the start in its local time, where the finding's times are
+        UTC. A restart nobody asked for is then what is left to answer.
     -   **The modem's event log, at the finding's times**, tells the two
         ends apart. A reboot or a resync of the cable link there puts the
         cause on the provider's side, which the provider answers. A quiet
@@ -3793,11 +3899,50 @@ unless the entry says otherwise.
         writes the kernel's messages to that file. `grep -l 'kernel:'
         /var/log/*` names the file that holds them now, and `KERNEL_LOG`
         follows it.
+    -   **`zstd -cdf` failed on a file of the log**, which is then read
+        only as far as it decompressed. `command -v zstd` on the
+        device says whether the tool is there. Without `zstd` no file is
+        read, and the firmware no longer ships it. The package set does
+        not hold it: it is added there, as `rsync` is
+        (`BACKUP_PULL_PACKAGES`, §1.2), and the `physical` push that
+        follows installs it. A rotated file that is damaged is read by
+        hand as far as it goes, with `zstd -cdf`, and moved out of
+        `/var/log`, which clears the finding.
+    -   **A file of the log that starts with no time `date` can read**,
+        named by the finding, was not read where it is in a form
+        `zstd -cdf` does not know. `grep compress
+        /etc/logrotate.d/syslog-ng` on the device names what the
+        firmware's rotation compresses with, and the reading's command
+        follows it. A file that is text has another stamp ahead of its
+        lines, and the reading of the time follows that.
+    -   **The kernel's log starting too late**, or with no time in any
+        file: `ls -l --time-style=full-iso /var/log/kern.log*` lists
+        its files, and tells two cases apart. The time between the run
+        before and the log's start is read from the uplink's own record
+        in either.
+        -   **A log begun anew**, with no rotated file beside it, as a
+            firmware update leaves it (§1.2, `/var` is wiped), clears by
+            itself once the log is older than the most time between
+            two runs, so it is in one or two runs' findings.
+        -   **A rotation that keeps less than that** repeats the finding.
+            The log is shortest right after it rotates, when it holds the
+            rotated files alone, from the oldest one's first line on. The
+            finding ends once the most time between two runs is less than
+            that: more `OnCalendar=` times in `check-gateway.timer` in
+            homelab-ops, and then `CHECK_SPACING` here moved to what the
+            new schedule makes it, which a `physical` push delivers.
+        -   **A rotation that keeps no file** has no cure in the timer,
+            since the log then holds nothing right after it rotates,
+            however often the check runs. Its cure is the rotation: one
+            that keeps a file, which is the firmware's setting and takes
+            a file of this program's to change (§1.2). Until then the
+            finding stands, and says that the time before the log's start
+            is unread.
 
     How long each loss kept the uplink down is the device's own record,
-    "The uplink's own record of a window" above. The finding clears on
-    the first run with a day behind it in which the port lost no
-    carrier.
+    "The uplink's own record of a window" above, which also has the
+    reading for a loss of the uplink in which the port kept its carrier.
+    The finding clears on the first run whose window holds no loss.
 -   **The homelab member reads `RELAY`** — trigger: `ci-physical`'s
     join or at-failure reading lists `Aetf-Arch-Homelab=RELAY`. The
     member's direct path is §4.2 rule 8's mapping, and the readings

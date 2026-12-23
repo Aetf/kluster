@@ -89,7 +89,7 @@ ON_THE_GATEWAY = ('ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'gw')
 
 #: How `gateway-health` is run, in the form physical/gateway.md §1.6 gives:
 #: `--state`, which holds the device to its declaration and leaves out what it
-#: recorded over the last day. Nothing the drill changes reaches the device, so
+#: recorded of its past. Nothing the drill changes reaches the device, so
 #: an event the device recorded, a carrier loss on its WAN port among them, is
 #: none of the drill's.
 GATEWAY_HEALTH = (*ON_THE_GATEWAY, '/data/custom/bin/gateway-health', '--state')

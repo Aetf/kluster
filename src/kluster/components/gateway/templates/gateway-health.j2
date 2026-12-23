@@ -7,13 +7,12 @@
 # and active, the BGP daemon holding the declared peer, every network on the
 # site's delegated prefix on the /64 the last run read for it, the PD
 # lease naming that /64, the controller's UPnP answering the networks the
-# census names and no other, the WAN port holding its carrier through the last
-# day, the overlay member online, an offline
-# package cache that would carry an offline boot, the base under the firmware
-# being the one the program is written for, and systemd-networkd kept from the
-# firmware's policy routing. Nothing on the device
-# runs this. The homelab host's daily check runs it over SSH, and an operator
-# can run it by hand (physical/gateway.md §1.6).
+# census names and no other, the WAN port holding its carrier since before the
+# last daily run, the overlay member online, an offline package cache that
+# would carry an offline boot, the base under the firmware being the one the
+# program is written for, and systemd-networkd kept from the firmware's policy
+# routing. Nothing on the device runs this. The homelab host's daily check runs
+# it over SSH, and an operator can run it by hand (physical/gateway.md §1.6).
 #
 # Read-only. It asks systemd questions and changes nothing: the package script
 # runs in its --check mode, which writes nothing, the overlay member is read
@@ -22,16 +21,17 @@
 # BGP daemon with `vtysh -c 'show bgp neighbors <peer> json'`, a bridge's
 # addresses with `ip -6 -o addr show`, the PD lease with `awk`, the networks
 # that opt in to UPnP with a `select` from the controller's database, in a
-# read-only session, the WAN port's carrier with `awk` through the kernel's
-# log, the dash package with `dpkg-query -W`, and networkd's state with
-# `ip rule show`, `networkctl list` and `systemd-analyze cat-config`.
+# read-only session, the WAN port's carrier with `zstd -cdf` and `awk`
+# through the kernel's log, the dash package with `dpkg-query -W`, and
+# networkd's state with `ip rule show`, `networkctl list` and
+# `systemd-analyze cat-config`.
 #
 # A healthy device gives no output and exit status 0. Otherwise it prints one
 # line per finding, each naming its playbook in physical/gateway.md §3, and
 # exits 1.
 #
 # With --state it reads the device's state alone, and leaves out the readings
-# of what the device recorded over the last day, today the WAN port's carrier:
+# of what the device recorded of its past, today the WAN port's carrier:
 # a reading to hold the device to its declaration, which a past event on the
 # device is no departure from.
 #
@@ -45,7 +45,7 @@ usage() {
     exit 2
 }
 
-# Whether the readings of the device's record over the last day are made.
+# Whether the readings of the device's record of its past are made.
 record=1
 
 [ $# -le 1 ] || usage
@@ -76,11 +76,22 @@ oneline() {
 # A command run with no input, its standard output left in `out`, its
 # standard error in `err` and its exit status in `status`, so that what is
 # parsed is the answer alone and what a finding quotes is everything the
-# command said. Each line is tagged with the stream it came from on the way out
-# of the subshell, the status is written beside them on a tag of its own, and
-# the tags sorted back.
+# command said. Each line is tagged with what it is on the way out of the
+# subshell, and the tags sorted back. The output is held until the command has
+# ended, and the output, the status and the standard error are then written one
+# after the other, each by a writer that has ended before the next starts: two
+# writing at once would put one's line inside another's wherever an answer is
+# longer than a writer's buffer.
 apart() {
-    both=$( { { { "$@" </dev/null; printf 's %s\n' "$?" >&3; } | sed 's/^/o /'; } 2>&1 1>&3 | sed 's/^/e /'; } 3>&1)
+    both=$({
+        err=$({
+            out=$("$@" </dev/null 2>&4 3>&- 4>&-)
+            status=$?
+            printf '%s\n' "$out" | sed 's/^/o /' >&3
+            printf 's %s\n' "$status" >&3
+        } 4>&1)
+        printf '%s\n' "$err" | sed 's/^/e /'
+    } 3>&1)
     out=$(printf '%s\n' "$both" | sed -n 's/^o //p')
     err=$(printf '%s\n' "$both" | sed -n 's/^e //p')
     status=$(printf '%s\n' "$both" | sed -n 's/^s //p')
@@ -336,37 +347,91 @@ $others
 EOF
 fi
 
-# The WAN port's carrier over the last 24 hours, the period of the daily run:
-# each `link down` the kernel logged for the port in that time is a loss of
-# carrier, and every loss in it is one finding that gives each one's time in
-# UTC. The kernel's log is read with the file rotated out of it, since the day
-# can straddle a rotation; a rotated file last written before the day holds
-# nothing of it, and is not read. Each line starts with its time in RFC 3339,
-# which `date` takes to seconds since the epoch. A loss whose time `date`
-# cannot read has no place in the day or outside it, so such losses are counted
-# whatever their age, with what `date` said of the first. A kernel's log that
-# is missing is a finding too: the reading would otherwise pass on a device it
-# read nothing of. --state leaves it out.
+# The WAN port's carrier over the last {{ carrier_hours }} hours, a window wider
+# than the time between two daily runs, so that no loss falls between them
+# (physical/gateway.md §1.6, reading 11, holds what sizes it): each `link down`
+# the kernel logged for the port in that time is a loss of carrier, and every
+# loss in it is one finding that gives each time in UTC once, oldest first. The
+# kernel's log is read with every file rotated out of it that was written to in
+# the window, compressed or not: the device's rotation compresses with `zstd`,
+# and `zstd -cdf` copies a file that is not compressed as it is. Each line
+# starts with its time in RFC 3339, which `date` takes to seconds since the
+# epoch. A loss whose time `date` cannot read has no place in the window or
+# outside it, so such losses are counted whatever their age, with what `date`
+# said of the first.
+#
+# What the reading would pass over unread is a finding of its own: a log that is
+# missing, a file of it that did not decompress whole, a file whose first line
+# has no time, as one in a form `zstd` copies through without knowing it has
+# none, and a log that starts later than the daily run before this one can have
+# been. Where it starts is the earliest first line of its files, the ones too
+# old to be read for losses included. An empty file, as the log is right after
+# it rotates, holds nothing to read, and `zstd` would call it cut short.
+# --state leaves all of it out.
+
+# The times of the port's losses in one file of the log, with the exit status
+# of its decompression, which the pipe would lose: the status is the last line
+# `awk` reads, and what it exits with.
+losses() {
+    { zstd -cdf "$1"; printf '\n%s\n' "$?"; } | awk -v port={{ wan }}: '
+        NF >= 4 && $(NF - 2) == port && $(NF - 1) == "link" && $NF == "down" { print $1 }
+        { last = $0 }
+        END { exit last }'
+}
+
+# Each of the times given, one to a line, as seconds since the epoch and in
+# UTC. What `date` says of one it cannot read is its standard error, one line
+# for each, in the order given.
+dated() {
+    printf '%s\n' "$1" | awk 'NF' | date -u -f - '+%s %Y-%m-%dT%H:%M:%SZ'
+}
+
 if [ -z "$record" ]; then
     :
 elif [ ! -f {{ kernel_log }} ]; then
     finding {{ wan }} {{ kernel_log }}" is missing" {{ playbooks.carrier }}
 else
-    since=$(($(date +%s) - 86400))
-    rotated=
-    [ "$(stat -c %Y {{ kernel_log }}.1 2>/dev/null || echo 0)" -lt "$since" ] || rotated={{ kernel_log }}.1
-    lost=$(cat ${rotated:+"$rotated"} {{ kernel_log }} 2>/dev/null |
-        awk -v port={{ wan }}: 'NF >= 4 && $(NF - 2) == port && $(NF - 1) == "link" && $NF == "down" { print $1 }' |
-        date -u -f - '+%s %Y-%m-%dT%H:%M:%SZ' 2>&1 |
-        awk -v since="$since" '
-            NF == 2 && $1 ~ /^[0-9]+$/ { if ($1 >= since) at = at (at == "" ? "" : ", ") $2; next }
-            NF { if (!unread++) first = $0 }
-            END {
-                if (at != "") printf "lost carrier in the last 24 hours at %s", at
-                if (unread) printf "%s%d link%s down at times date cannot read, the first: %s", (at != "" ? "; " : ""),
-                    unread, (unread == 1 ? "" : "s"), first
-            }')
+    now=$(date +%s)
+    since=$((now - {{ carrier_hours }} * 3600))
+    down=
+    starts=
+    whole=1
+    for log in {{ kernel_log }} {{ kernel_log }}[.-][0-9]*; do
+        written=$(stat -c %Y "$log" 2>/dev/null) || continue
+        [ -s "$log" ] || continue
+        start=$(zstd -cdf "$log" 2>/dev/null | head -n 1 | awk '{ print $1 }')
+        starts="$starts
+$start"
+        [ "$written" -ge "$since" ] || continue
+        apart losses "$log"
+        down="$down
+$out"
+        if [ "$status" -ne 0 ]; then
+            whole=
+            said=$(printf '%s\n' "$err" | oneline)
+            finding {{ wan }} "zstd -cdf $log answered ${said:-nothing} (exit $status)" {{ playbooks.carrier }}
+        elif [ -z "$(dated "$start" 2>/dev/null)" ]; then
+            whole=
+            finding {{ wan }} "$log starts with no time date can read" {{ playbooks.carrier }}
+        fi
+    done
+    lost=$(dated "$down" 2>/dev/null | sort -n | awk -v since="$since" '
+        $1 >= since && $1 != given { at = at (at == "" ? "" : ", ") $2; given = $1 }
+        END { if (at != "") print "lost carrier in the last {{ carrier_hours }} hours at " at }')
+    undated=$(dated "$down" 2>&1 >/dev/null | awk '
+        NR == 1 { first = $0 }
+        END { if (NR) print NR " link" (NR == 1 ? "" : "s") " down at times date cannot read, the first: " first }')
+    lost="$lost${lost:+${undated:+; }}$undated"
     [ -z "$lost" ] || finding {{ wan }} "$lost" {{ playbooks.carrier }}
+    if [ -n "$whole" ]; then
+        late=$(dated "$starts" 2>/dev/null | sort -n | awk -v before=$((now - {{ check_spacing }})) '
+            NR == 1 { start = $1; at = $2 }
+            END {
+                if (at == "") print "gives no time in any file"
+                else if (start > before) print "starts at " at ", later than the daily run before this one can have been"
+            }')
+        [ -z "$late" ] || finding {{ wan }} {{ kernel_log }}" $late" {{ playbooks.carrier }}
+    fi
 fi
 
 # networkd and the firmware's policy routing, read three ways. networkd under

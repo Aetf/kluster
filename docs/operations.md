@@ -2136,7 +2136,7 @@ replacement: §3.6, and §3.7 where no member is left.
     certificate, and every backed claim to `local`; reads what the
     stores are declared to start from; reads `gateway-health --state`,
     which is clean where the device holds what is declared, whatever it
-    recorded over the last day, since nothing the drill changes reaches
+    recorded of its past, since nothing the drill changes reaches
     it; holds the opening; and copies the claims and the metrics stores
     a first time. No application stops in it, nor in steps 1 and 2.
 
@@ -7938,9 +7938,9 @@ leaves the 2 hours, the pod gone or not.
    long the uplink was down around them. Whether the WAN port lost
    carrier is `gateway-health`'s to say, run from the homelab host
    (`ssh gw /data/custom/bin/gateway-health`,
-   [physical/gateway.md](physical/gateway.md) §1.6), for the 24 hours
-   before that run, and the first run of `check-gateway` after the
-   loss says the same in that host's journal
+   [physical/gateway.md](physical/gateway.md) §1.6), for the window
+   its reading 11 covers, and the first run of `check-gateway` after
+   the loss says the same in that host's journal
    (`journalctl --user -u check-gateway.service`). "The WAN port lost
    carrier" in [physical/gateway.md](physical/gateway.md) §3 is that
    finding's entry.

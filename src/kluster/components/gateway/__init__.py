@@ -27,9 +27,11 @@ for the gateway and the network id its daemon joins (physical/gateway.md §2).
 
 from __future__ import annotations
 
+import math
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 from ipaddress import IPv4Address, IPv6Address, IPv6Network, ip_address
 from typing import final
 
@@ -123,9 +125,21 @@ UPNP_QUERY = (
 
 #: The kernel's log on the device, as the firmware's syslog writes it: one line
 #: per message, its time first in RFC 3339. The health reading reads the WAN
-#: port's losses of carrier off it, and off the file rotated out of it beside
-#: it, `.1` (physical/gateway.md §1.6, reading 11).
+#: port's losses of carrier off it, and off the files rotated out of it beside
+#: it, each named for it with a number or a date after a `.` or a `-`
+#: (physical/gateway.md §1.6, reading 11).
 KERNEL_LOG = '/var/log/kern.log'
+
+#: The most time between two starts of the homelab host's daily check: a day at
+#: its longest, the timer's random delay and its accuracy (physical/gateway.md
+#: §1.6, reading 11). The timer is homelab-ops's, so this is a fact about it, and
+#: moves with its schedule.
+CHECK_SPACING = timedelta(hours=25) + timedelta(minutes=10) + timedelta(minutes=1)
+
+#: How far back the health reading reads the WAN port's losses of carrier: twice
+#: `CHECK_SPACING`, taken up to the whole hour, so that a loss one run missed, or
+#: read and could not mail, is in the next run's reading.
+CARRIER_WINDOW = timedelta(hours=math.ceil(2 * CHECK_SPACING / timedelta(hours=1)))
 
 #: The address families in each of which the health reading holds a policy
 #: rule that looks up the main table (physical/gateway.md §1.6, reading 7).
@@ -271,8 +285,8 @@ def health_program(
     paths, and are parameters so the executable can be run against a tree
     that is not a device.
 
-    `--state` makes every reading but those of the device's record over the
-    last day, the WAN port's carrier among them: what holds the device to the
+    `--state` makes every reading but those of the device's record of its
+    past, the WAN port's carrier among them: what holds the device to the
     declaration alone.
 
     `--certificates` lists the proxy's address with one name per site block
@@ -330,6 +344,8 @@ def health_program(
         pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
         wan=shlex.quote(WAN_INTERFACE),
         kernel_log=shlex.quote(f'{root}{KERNEL_LOG}'),
+        carrier_hours=CARRIER_WINDOW // timedelta(hours=1),
+        check_spacing=CHECK_SPACING // timedelta(seconds=1),
         # The subnets the controller's UPnP service answers, zero-based, from the
         # census's port-mapping row: one word each, and all of them as one.
         upnp_subnets=tuple(shlex.quote(str(network.v4)) for network in port_mapping().networks),

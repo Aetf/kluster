@@ -21,8 +21,10 @@ reports are the ones a case set, and the configuration it assembles is the
 files under the stand-in's tree. The base is read under that tree too: its
 `/etc/debian_version` and its `/bin/sh` are files there, and so are the PD
 lease and the kernel's log. `date` is the host's, except that the time it
-gives for now is the one a case sets, so a case's day is fixed against the
-recorded log it reads.
+gives for now is the one a case sets, so a case's window is fixed against the
+recorded log it reads. `zstd`, which reads the kernel's log and writes a
+rotated file as the device's rotation does, is the one `mise.lock` holds
+(`_zstd`).
 
 What it reads it reads against the declaration, so the wiring of the
 declaration into the program -- which machines, which units -- is
@@ -32,6 +34,8 @@ monitor; here the program is rendered from the same declarations directly.
 
 from __future__ import annotations
 
+import bz2
+import functools
 import json
 import os
 import re
@@ -40,8 +44,10 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Network
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import device_shell
+import pinned_tools
 import process_sessions
 import pytest
 from fake_systemd import NETWORKCTL, SYSTEMD_ANALYZE, FakeSystemd
@@ -174,9 +180,9 @@ CLEAN = ''.join(line for line in LOSSES.splitlines(keepends=True) if not line.en
 #: The zone the device's clock is set to, whose offset its kernel's log gives.
 DEVICE_ZONE = 'America/Los_Angeles'
 
-#: When the daily run reads the day's log: a day after the second loss, so
-#: the first falls outside the day and every other one inside it.
-MORNING = datetime(2026, 12, 4, 8, 0, tzinfo=UTC)
+#: When the daily run reads the log: its window starts between the first loss
+#: and the second, so the first falls outside it and every other one inside.
+MORNING = datetime(2026, 12, 3, 8, 0, tzinfo=UTC) + gateway.CARRIER_WINDOW
 
 
 def _renumbered(lease: str, subnets: Mapping[str, IPv6Network]) -> str:
@@ -271,7 +277,7 @@ class _Device:
     #: The PD lease, where the device keeps it under the stand-in's tree.
     leases: Path
     #: The kernel's log, where the device keeps it under the stand-in's tree;
-    #: the file rotated out of it is beside it, with `.1` appended.
+    #: a file rotated out of it is beside it, with a suffix appended.
     kernel_log: Path
     #: The time `date +%s` gives for now, in seconds since the epoch.
     now: Path
@@ -304,6 +310,22 @@ class _Device:
 def _stub(path: Path, body: str) -> None:
     _ = path.write_text(f'#!/bin/sh\n{body}')
     path.chmod(0o755)
+
+
+@functools.cache
+def _zstd() -> str:
+    """The `zstd` among the conda packages `mise.toml`'s `postgres` pin installs, which `mise.lock` holds by sum.
+
+    mise puts only the pinned package's own commands on `PATH`, so this one is
+    named by its place in the install.
+    """
+    prefix = process_sessions.run(
+        [pinned_tools.located('mise'), 'where', 'postgres'], text=True, check=True, timeout=60
+    ).stdout.strip()
+    zstd = Path(prefix) / 'bin' / 'zstd'
+    if not zstd.is_file():
+        pytest.fail(f'{zstd} is not there: the postgres pin no longer brings zstd, so mise.toml has to pin it itself')
+    return str(zstd)
 
 
 def _systemd_release(*, terminate_signals_nspawn: bool) -> int:
@@ -509,6 +531,9 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         tools / 'date',
         f'if [ "$*" = +%s ]; then cat {device.now}; exit 0; fi\nexec /usr/bin/date "$@"\n',
     )
+    # The device's `zstd`, as a program of its own rather than a link, so that
+    # a case that takes it away writes over nothing outside the device.
+    _stub(tools / 'zstd', f'exec {_zstd()} "$@"\n')
     _ = device.now.write_text(f'{int(MORNING.timestamp())}\n')
     _ = device.kernel_log.write_text(CLEAN)
     # `vtysh -c 'show bgp neighbors <peer> json'`, which prints what the case
@@ -819,12 +844,45 @@ def _misshape_the_bridges_lease_line(device: _Device) -> None:
     )
 
 
-def _lose_carrier_within_the_day(device: _Device) -> None:
+def _lose_carrier_within_the_window(device: _Device) -> None:
     _ = device.kernel_log.write_text(LOSSES)
+
+
+#: What a shell says of a `zstd` that is not there.
+NO_ZSTD = 'zstd: not found'
 
 
 def _remove_the_kernel_log(device: _Device) -> None:
     device.kernel_log.unlink()
+
+
+def _link_up(at: datetime) -> str:
+    """A line of the kernel's log at `at`, stamped at the device's offset, that is no loss."""
+    return f'{at.astimezone(ZoneInfo(DEVICE_ZONE)).isoformat()} DMSE kernel: r8125: {WAN_INTERFACE}: link up\n'
+
+
+#: The latest a log can start and still leave no time between two runs unread.
+LATEST_START = MORNING - gateway.CHECK_SPACING
+
+
+def _start_the_kernel_log_after_the_run_before(device: _Device) -> None:
+    _ = device.kernel_log.write_text(_link_up(LATEST_START + timedelta(minutes=1)))
+
+
+def _take_zstd_away(device: _Device) -> None:
+    _stub(device.tools / 'zstd', f'echo "{NO_ZSTD}" >&2\nexit 127\n')
+
+
+def _compress_a_rotated_log_in_another_form(device: _Device) -> None:
+    _write_rotated(device, '.2.bz2', bz2.compress(LOSSES.encode()), written=MORNING - timedelta(hours=1))
+
+
+def _truncate_a_rotated_log(device: _Device) -> None:
+    _rotate(device, '.2.zst', CLEAN, written=MORNING - timedelta(hours=1), kept=0.5)
+
+
+def _empty_the_kernel_log(device: _Device) -> None:
+    _ = device.kernel_log.write_text('')
 
 
 @pytest.mark.parametrize(
@@ -860,8 +918,13 @@ def _remove_the_kernel_log(device: _Device) -> None:
         (_opt_the_server_lan_out, str(conventions.SERVER_LAN.v4), gateway.PLAYBOOKS.upnp),
         (_opt_another_network_in, str(conventions.IOT_VLAN.v4), gateway.PLAYBOOKS.upnp),
         (_stop_the_controller_database, 'networkconf', gateway.PLAYBOOKS.upnp),
-        (_lose_carrier_within_the_day, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_lose_carrier_within_the_window, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_remove_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_start_the_kernel_log_after_the_run_before, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_empty_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_take_zstd_away, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_truncate_a_rotated_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_compress_a_rotated_log_in_another_form, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
     ],
     ids=[
         'machine',
@@ -896,6 +959,11 @@ def _remove_the_kernel_log(device: _Device) -> None:
         'upnp-no-database',
         'carrier-lost',
         'no-kernel-log',
+        'kernel-log-starts-after-the-run-before',
+        'kernel-log-empty',
+        'no-zstd',
+        'rotated-log-truncated',
+        'rotated-log-in-another-form',
     ],
 )
 def test_each_deviation_is_exactly_one_finding_that_names_its_subject_and_its_playbook(
@@ -1382,7 +1450,7 @@ def _healthy(_: _Device) -> None:
         _renumber_the_bridge,
         _name_another_subnet_in_the_lease,
         _opt_another_network_in,
-        _lose_carrier_within_the_day,
+        _lose_carrier_within_the_window,
     ],
 )
 def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device], None]) -> None:
@@ -1511,49 +1579,226 @@ def _losses_in(log: str) -> list[datetime]:
     return [datetime.fromisoformat(line.split(' ', 1)[0]) for line in log.splitlines() if line.endswith(' link down')]
 
 
-def test_each_loss_of_carrier_in_the_day_is_reported_by_its_time_in_utc(tmp_path: Path) -> None:
-    """One finding carries every loss of the last 24 hours, each at its time in UTC, and none from before."""
+def _utc(at: datetime) -> str:
+    """`at` as a finding gives a time."""
+    return at.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def test_each_loss_of_carrier_in_the_window_is_reported_by_its_time_in_utc(tmp_path: Path) -> None:
+    """One finding carries every loss of the window, each at its time in UTC, and none from before."""
     device = _device(tmp_path)
-    _lose_carrier_within_the_day(device)
+    _lose_carrier_within_the_window(device)
 
     (finding,) = _findings(_read(device))
 
-    day = [loss for loss in _losses_in(LOSSES) if loss >= MORNING - timedelta(days=1)]
-    before = [loss for loss in _losses_in(LOSSES) if loss < MORNING - timedelta(days=1)]
-    assert day and before
+    since = MORNING - gateway.CARRIER_WINDOW
+    within = [loss for loss in _losses_in(LOSSES) if loss >= since]
+    before = [loss for loss in _losses_in(LOSSES) if loss < since]
+    assert within and before
     times = re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', finding['state'])
-    assert times == [loss.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ') for loss in day]
+    assert times == [_utc(loss) for loss in within]
 
 
-def test_a_loss_older_than_the_day_is_not_reported(tmp_path: Path) -> None:
+@pytest.mark.parametrize('runs', [1, 2], ids=['the-next-run', 'the-run-after-one-that-was-lost'])
+def test_a_loss_just_after_a_daily_run_is_reported_by_a_later_one(tmp_path: Path, runs: int) -> None:
+    """The timer's greatest spacing leaves no time unread, nor do two of them, which is one run lost between."""
     device = _device(tmp_path)
-    _lose_carrier_within_the_day(device)
+    _lose_carrier_within_the_window(device)
     last = max(_losses_in(LOSSES))
-    _ = device.now.write_text(f'{int((last + timedelta(days=1, minutes=1)).timestamp())}\n')
+    run_before = last - timedelta(seconds=1)
+    _ = device.now.write_text(f'{int((run_before + runs * gateway.CHECK_SPACING).timestamp())}\n')
+
+    (finding,) = _findings(_read(device))
+
+    assert _utc(last) in finding['state']
+
+
+def test_a_loss_older_than_the_window_is_not_reported(tmp_path: Path) -> None:
+    device = _device(tmp_path)
+    _lose_carrier_within_the_window(device)
+    last = max(_losses_in(LOSSES))
+    _ = device.now.write_text(f'{int((last + gateway.CARRIER_WINDOW + timedelta(minutes=1)).timestamp())}\n')
 
     reading = _read(device)
 
     assert (reading.status, reading.lines) == (0, [])
 
 
-def test_a_loss_in_the_rotated_log_is_read_with_the_current_one(tmp_path: Path) -> None:
-    """The day can straddle a rotation, so a loss the rotated file holds is reported as one the current file holds."""
+def _rotate(device: _Device, suffix: str, log: str, *, written: datetime, kept: float = 1) -> None:
+    """Put `log` in the file rotated out as `suffix`, last written at `written`, compressed where `suffix` says so.
+
+    `kept` is the part of the file that is there, from its front: less than 1 is a file cut short.
+    """
+    whole = log.encode()
+    if suffix.endswith('.zst'):
+        whole = process_sessions.run([_zstd()], input=whole, timeout=30, check=True).stdout
+    _write_rotated(device, suffix, whole[: int(len(whole) * kept)], written=written)
+
+
+def _write_rotated(device: _Device, suffix: str, held: bytes, *, written: datetime) -> None:
+    """Put `held` in the file rotated out as `suffix`, last written at `written`."""
+    rotated = Path(f'{device.kernel_log}{suffix}')
+    _ = rotated.write_bytes(held)
+    os.utime(rotated, (written.timestamp(), written.timestamp()))
+
+
+@pytest.mark.parametrize('suffix', ['.1', '.2.zst', '-20261204'])
+def test_a_loss_in_a_rotated_log_is_read_with_the_current_one(tmp_path: Path, suffix: str) -> None:
+    """The window can straddle a rotation, so a loss a rotated file holds is reported as one the current file holds."""
     device = _device(tmp_path)
-    rotated = Path(f'{device.kernel_log}.1')
-    _ = rotated.write_text(LOSSES)
-    written = (MORNING - timedelta(hours=1)).timestamp()
-    os.utime(rotated, (written, written))
+    _rotate(device, suffix, LOSSES, written=MORNING - timedelta(hours=1))
 
     (finding,) = _findings(_read(device))
 
     assert finding['subject'] == WAN_INTERFACE
-    assert max(_losses_in(LOSSES)).astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ') in finding['state']
+    assert _utc(max(_losses_in(LOSSES))) in finding['state']
+
+
+def test_losses_in_two_files_are_given_oldest_first(tmp_path: Path) -> None:
+    device = _device(tmp_path)
+    lines = LOSSES.splitlines(keepends=True)
+    _rotate(device, '.1', ''.join(lines[:-6]), written=MORNING - timedelta(hours=1))
+    _ = device.kernel_log.write_text(''.join(lines[-6:]))
+
+    (finding,) = _findings(_read(device))
+
+    times = re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', finding['state'])
+    within = [loss for loss in _losses_in(LOSSES) if loss >= MORNING - gateway.CARRIER_WINDOW]
+    assert times == [_utc(loss) for loss in within]
+
+
+@pytest.mark.parametrize(
+    'current',
+    ['', _link_up(MORNING - timedelta(hours=2))],
+    ids=['current-empty', 'current-starts-after-the-run-before'],
+)
+@pytest.mark.parametrize(
+    'written',
+    [timedelta(hours=3), gateway.CARRIER_WINDOW + timedelta(hours=1)],
+    ids=['rotated-inside-the-window', 'rotated-before-it'],
+)
+def test_a_rotated_log_that_reaches_past_the_run_before_covers_a_current_one_that_does_not(
+    tmp_path: Path, written: timedelta, current: str
+) -> None:
+    """Where the log starts is the earliest line of its files, so a device whose log just rotated is healthy."""
+    device = _device(tmp_path)
+    _ = device.kernel_log.write_text(current)
+    _rotate(device, '.1', CLEAN, written=MORNING - written)
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+def test_a_log_that_reaches_the_run_before_and_not_the_whole_window_is_no_finding(tmp_path: Path) -> None:
+    """A rotation that keeps less than the window, and more than the time between two runs, leaves no time unread."""
+    device = _device(tmp_path)
+    _ = device.kernel_log.write_text(_link_up(LATEST_START - timedelta(minutes=1)))
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+@pytest.mark.parametrize(('suffix', 'log'), [('.bak', CLEAN), ('.5', '')], ids=['no-rotation', 'rotated-empty'])
+def test_an_older_file_that_shows_no_earlier_start_covers_nothing(tmp_path: Path, suffix: str, log: str) -> None:
+    device = _device(tmp_path)
+    _start_the_kernel_log_after_the_run_before(device)
+    _rotate(device, suffix, log, written=MORNING - gateway.CARRIER_WINDOW - timedelta(hours=1))
+
+    (finding,) = _findings(_read(device))
+
+    assert _utc(LATEST_START + timedelta(minutes=1)) in finding['state']
+
+
+def test_a_loss_two_files_hold_is_given_once(tmp_path: Path) -> None:
+    """A log rotated while it is read is read under both its names, and each of its losses is one all the same."""
+    device = _device(tmp_path)
+    _lose_carrier_within_the_window(device)
+    _rotate(device, '.1', LOSSES, written=MORNING - timedelta(hours=1))
+
+    (finding,) = _findings(_read(device))
+
+    times = re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', finding['state'])
+    assert times == [_utc(loss) for loss in _losses_in(LOSSES) if loss >= MORNING - gateway.CARRIER_WINDOW]
+
+
+def _old_losses(count: int) -> str:
+    """A log of `count` losses, all older than the window, from thirty days back on.
+
+    Their stamps carry microseconds, which RFC 3339 allows and a syslog may
+    write. A tagged stamp is then 35 bytes long, so no 4096-byte buffer of the
+    first 35 ends at the end of a line.
+    """
+    start = MORNING - timedelta(days=30, microseconds=-123456)
+    zone = ZoneInfo(DEVICE_ZONE)
+    return ''.join(
+        f'{(start + timedelta(minutes=5 * index)).astimezone(zone).isoformat()} '
+        f'DMSE kernel: r8125: {WAN_INTERFACE}: link down\n'
+        for index in range(count)
+    )
+
+
+#: Losses whose tagged stamps come to 136 kB: more than a pipe holds, which is
+#: 64 KiB, and than `sed` holds back, which is 4096 bytes. A status written
+#: beside the stamps rather than after them then lands inside one.
+MANY = 3900
+
+
+def test_a_log_of_many_old_losses_is_healthy(tmp_path: Path) -> None:
+    """The stamps and the status of a file's reading stay apart, however many stamps there are."""
+    device = _device(tmp_path)
+    _ = device.kernel_log.write_text(_old_losses(MANY))
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
+
+
+def test_a_rotated_log_cut_short_after_many_old_losses_is_quoted(tmp_path: Path) -> None:
+    device = _device(tmp_path)
+    _rotate(device, '.2.zst', _old_losses(2 * MANY), written=MORNING - timedelta(hours=1), kept=0.9)
+
+    reading = _read(device)
+
+    (finding,) = _findings(reading)
+    assert finding['state'].startswith(f'zstd -cdf {device.kernel_log}.2.zst ')
+    assert finding['state'].endswith('(exit 1)')
+    assert reading.errors == ''
+
+
+def test_a_stamp_the_shell_could_expand_is_read_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A first field of `*` is a time `date` cannot read, whatever the working directory holds."""
+    device = _device(tmp_path)
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    (elsewhere / '2020-01-01').touch()
+    monkeypatch.chdir(elsewhere)
+    _ = device.kernel_log.write_text(f'* DMSE kernel: r8125: {WAN_INTERFACE}: link down\n')
+
+    start, down = _findings(_read(device))
+
+    assert down['state'].startswith('1 link down at times date cannot read')
+    assert start['state'].endswith('starts with no time date can read')
+
+
+def test_a_decompression_that_fails_is_quoted_with_its_exit_status(tmp_path: Path) -> None:
+    """The log is not read, so a loss it holds cannot be reported, and the finding says why."""
+    device = _device(tmp_path)
+    _lose_carrier_within_the_window(device)
+    _take_zstd_away(device)
+
+    (finding,) = _findings(_read(device))
+
+    assert finding['state'].startswith(f'zstd -cdf {device.kernel_log} ')
+    assert NO_ZSTD in finding['state']
+    assert finding['state'].endswith('(exit 127)')
 
 
 def test_the_state_alone_leaves_a_loss_of_carrier_out(tmp_path: Path) -> None:
     """`--state` holds the device to its declaration, which a loss the kernel's log records is no departure from."""
     device = _device(tmp_path)
-    _lose_carrier_within_the_day(device)
+    _lose_carrier_within_the_window(device)
 
     reading = _read(device, '--state')
 
@@ -1570,7 +1815,7 @@ def test_a_link_down_on_another_port_is_not_the_wans(tmp_path: Path) -> None:
 
 
 def test_a_loss_whose_time_date_cannot_read_is_quoted(tmp_path: Path) -> None:
-    """A stamp in another format places the loss nowhere in the day, so the finding quotes what `date` said of it."""
+    """A stamp in another format places the loss nowhere in the window, so the finding quotes what `date` said of it."""
     device = _device(tmp_path)
     _ = device.kernel_log.write_text(f'{CLEAN}Dec  3 12:44:55 DMSE kernel: r8125: {WAN_INTERFACE}: link down\n')
 
@@ -1578,3 +1823,14 @@ def test_a_loss_whose_time_date_cannot_read_is_quoted(tmp_path: Path) -> None:
 
     assert (finding['subject'], finding['title']) == (WAN_INTERFACE, gateway.PLAYBOOKS.carrier)
     assert 'Dec' in finding['state']
+
+
+def test_the_first_loss_whose_time_date_cannot_read_is_the_one_quoted(tmp_path: Path) -> None:
+    device = _device(tmp_path)
+    losses = ''.join(f'{day}  3 12:44:55 DMSE kernel: r8125: {WAN_INTERFACE}: link down\n' for day in ('Zed', 'Dec'))
+    _ = device.kernel_log.write_text(CLEAN + losses)
+
+    (finding,) = _findings(_read(device))
+
+    assert '2 links down' in finding['state']
+    assert 'Zed' in finding['state']
