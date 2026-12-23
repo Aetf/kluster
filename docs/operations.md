@@ -6335,7 +6335,8 @@ nothing from the ones that failed.
    The recipients are the committed escrowed backup generations
    (`src/kluster/lib/state_backend/machine/backup-recipients.txt`),
    which `k8s-base`'s plan refuses with a line that is no recipient,
-   so a run that fails this way runs a configuration no plan made.
+   with a generation outside the backup window or without the current
+   one, so a run that fails this way runs a configuration no plan made.
    Apply `k8s-base` through the merge chain.
 7. **`failed to push encrypted snapshot`.** B2 refused the upload. An
    `InvalidAccessKeyId` or `SignatureDoesNotMatch` is a key the cluster

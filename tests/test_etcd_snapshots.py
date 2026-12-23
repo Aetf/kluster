@@ -34,7 +34,7 @@ from kluster.components.backup.etcd import (
 from kluster.conventions.schedule import ETCD_SNAPSHOT
 from kluster.lib import etcd_backup
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, Ciphertext, PodSecurity
-from kluster.lib.state_backend import committed
+from kluster.lib.state_backend import committed, settings
 from kluster.lib.versions import ImagePin
 from kluster.scripts.credentials import age, derived
 
@@ -214,20 +214,50 @@ def test_the_memory_limit_holds_every_in_memory_directory_and_the_processes_shar
     assert quantity(container['resources']['limits']['memory']) >= in_memory + PROCESS_MEMORY_MIB * MIB
 
 
-def test_each_snapshot_is_encrypted_to_every_escrowed_generation_on_file_and_then_to_the_restore_verify(
-    applied: Run,
+def _recipients_file(patch: pytest.MonkeyPatch, directory: Path, *generations: int) -> dict[int, str]:
+    """Point the program at a recipients file naming `generations` in that order, and return the recipient of each."""
+    recipients = {number: age.generate().public for number in generations}
+    path = directory / committed.BACKUP_RECIPIENTS.name
+    _ = path.write_text(
+        ''.join(f'{committed.BACKUP_LABEL_PREFIX}/{number} {value}\n' for number, value in recipients.items())
+    )
+    patch.setattr(committed, 'BACKUP_RECIPIENTS', path)
+    return recipients
+
+
+@pytest.mark.asyncio
+async def test_each_snapshot_is_encrypted_to_the_window_as_the_dumps_are_and_then_to_the_restore_verify(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The generations are the committed file the state backend's dumps are encrypted to, so one rotation moves both.
+    """After a rotation both backups name the same generations, in one order, and each its own drill's recipient last."""
+    previous, current = committed.FIRST_GENERATION, committed.FIRST_GENERATION + 1
+    monkeypatch.setattr(settings, 'AGE_GENERATION', current)
+    on_file = _recipients_file(monkeypatch, tmp_path, previous, current)
 
-    The restore-verify's recipient comes after them: it stands outside the
-    generations, and a reader of the list finds the generations where the
-    dumps' own list has them.
-    """
-    recipients = _environment(applied)['AGE_X25519_PUBLIC_KEY'].split(',')
-    generations = list(committed.backup_recipients().values())
+    recipients = _environment(await applied())['AGE_X25519_PUBLIC_KEY'].split(',')
 
-    assert sorted(recipients[: len(generations)]) == sorted(generations)
-    assert recipients[len(generations) :] == [etcd_backup.drill_recipient()]
+    assert recipients == [on_file[current], on_file[previous], etcd_backup.drill_recipient()]
+    assert recipients[:-1] == list(committed.age_recipients()[:-1])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'on_file',
+    [(settings.AGE_GENERATION, settings.AGE_GENERATION + 1), (settings.AGE_GENERATION + 1,)],
+    ids=['a generation outside the window', 'no current generation'],
+)
+async def test_a_recipients_file_out_of_step_with_the_window_stops_the_program_as_it_stops_the_state_backends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_file: tuple[int, ...]
+) -> None:
+    """A snapshot is encrypted to no key a restore does not try, and to the current generation always."""
+    _ = _recipients_file(monkeypatch, tmp_path, *on_file)
+    with pytest.raises(ValueError) as dumps:
+        _ = committed.age_recipients()
+
+    with pytest.raises(ValueError) as snapshots:
+        _ = await applied()
+
+    assert str(snapshots.value) == str(dumps.value)
 
 
 def test_a_snapshot_encrypted_as_declared_opens_with_the_identity_whose_recipient_is_on_file(

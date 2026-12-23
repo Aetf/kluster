@@ -597,16 +597,38 @@ def test_an_absent_recipients_file_names_each_generation_of_the_window_current_f
     assert _commands_named(refused.value) == _generating(map(escrow.row_name, window))
 
 
-def test_the_current_generation_absent_from_the_recipients_file_is_refused(tmp_path: Path) -> None:
-    (current, *_) = committed.backup_window()
+def test_a_recipients_file_that_stops_at_the_generation_before_is_refused_naming_the_current_ones_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A rotation between its pin bump and its row.
+    monkeypatch.setattr(settings, 'AGE_GENERATION', committed.FIRST_GENERATION + 1)
+    current, previous = committed.backup_window()
     backup, drill = tmp_path / 'backup', tmp_path / 'drill'
-    _ = backup.write_text(f'{current.rsplit("/", 1)[0]}/{settings.AGE_GENERATION + 1} {CURRENT}\n')
+    _ = backup.write_text(f'{previous} {CURRENT}\n')
     _ = drill.write_text(f'{DRILL}\n')
 
     with pytest.raises(ValueError) as refused:
         _ = committed.age_recipients(backup=backup, drill=drill)
 
     assert _commands_named(refused.value) == _generating([escrow.row_name(current)])
+
+
+@pytest.mark.parametrize('ahead', [(1,), (1, 2)], ids=['one row run', 'both rows run'])
+def test_a_recipients_file_with_newer_generations_alone_is_refused_naming_the_pin_and_no_command(
+    tmp_path: Path, ahead: tuple[int, ...]
+) -> None:
+    # A rotation after a compromise whose pin bump is missing. The current
+    # generation's row would make the compromised key a recipient again.
+    newer = [f'{escrow.BACKUP}/{settings.AGE_GENERATION + step}' for step in ahead]
+    backup, drill = tmp_path / 'backup', tmp_path / 'drill'
+    _ = backup.write_text(''.join(f'{label} {AHEAD}\n' for label in newer))
+    _ = drill.write_text(f'{DRILL}\n')
+
+    with pytest.raises(ValueError) as refused:
+        _ = committed.age_recipients(backup=backup, drill=drill)
+
+    assert named_commands(str(refused.value)) == []
+    assert 'settings.AGE_GENERATION' in str(refused.value)
 
 
 def test_a_generation_outside_the_window_in_the_recipients_file_is_refused(tmp_path: Path) -> None:

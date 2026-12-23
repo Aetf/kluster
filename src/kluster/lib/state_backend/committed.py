@@ -7,6 +7,8 @@ recipient (`DRILL_RECIPIENT`). The command that writes each is a script's,
 since writing one needs the escrow or a configuration only a script opens; the
 stack program reads all three, and a script imports no component, so the
 readers live here (style/pulumi.md, "Layering") and the writers import them.
+`k8s-base` reads the generations' recipients too, since the etcd snapshots are
+encrypted to the same window (`window_recipients`).
 
 **Each reader is the file's grammar and nothing more.** Whether a recipient is
 one the pinned `age` parses takes the tool, which a script has and a program
@@ -44,7 +46,8 @@ MACHINE_DIRECTORY = Path(render.__file__).with_name(render.MACHINE)
 #: stack holds its configured host key to.
 HOST_KEY = MACHINE_DIRECTORY / 'host-key.txt'
 #: The backup generations' public halves, one line per generation the box
-#: encrypts its dumps to: the escrow label, then the recipient.
+#: encrypts its dumps to, and `k8s-base` the etcd snapshots: the escrow label,
+#: then the recipient.
 BACKUP_RECIPIENTS = MACHINE_DIRECTORY / 'backup-recipients.txt'
 #: The drill identity's public half, one line.
 DRILL_RECIPIENT = MACHINE_DIRECTORY / 'drill-recipient.txt'
@@ -83,8 +86,13 @@ def backup_row(label: str) -> str:
     return label.replace('/', '-')
 
 
+def _generation(label: str) -> int:
+    """The generation `label` names: the number at its end."""
+    return int(label.rsplit('/', 1)[1])
+
+
 def backup_window() -> tuple[str, ...]:
-    """The backup generations the box encrypts its dumps to, newest first.
+    """The backup generations the dumps and the etcd snapshots are encrypted to, newest first.
 
     The current generation (`settings.AGE_GENERATION`) and the one before it,
     clamped at the first, which is the escrow's own window
@@ -154,7 +162,7 @@ def backup_recipients(path: Path | None = None, *, check: Check = form_only) -> 
     if not path.is_file():
         rows = ', '.join(f'`credentials derived {backup_row(label)} generate`' for label in backup_window())
         raise Refused(
-            f'no {path}: it is committed, a line per generation the box encrypts to, '
+            f'no {path}: it is committed, a line per generation the backups encrypt to, '
             f"and each generation's row writes its line: {rows}"
         )
     found: dict[str, str] = {}
@@ -201,39 +209,65 @@ def drill_recipient(path: Path | None = None, *, check: Check = form_only) -> st
     return value
 
 
-def age_recipients(
-    *, backup: Path | None = None, drill: Path | None = None, check: Check = form_only
-) -> tuple[str, ...]:
-    """Every recipient the box encrypts its dumps to: the window's generations, newest first, then the drill's.
+def window_recipients(path: Path | None = None, *, check: Check = form_only) -> tuple[str, ...]:
+    """The recipients of `backup_window()` on file, `BACKUP_RECIPIENTS` by default, newest first.
+
+    Every backup encrypted to the backup generations takes them from here: the
+    state backend's dumps (`age_recipients`), and the etcd snapshots `k8s-base`
+    declares. Each adds the recipient of its own drill, whose key is not the
+    other's. A restore of either run from the kit tries the window's identities
+    and no other, so a recipient outside the window helps no restore, and lets
+    a key that has left the window open every new object.
 
     The window's current generation must be on file; the one before it is
     taken where the file names it, since the escrow holds no predecessor
     until a rotation has happened. A line for a generation outside the window
-    is refused: the box encrypts to the window alone, so a rotation whose pin
-    bump is missing would pass for one that is done, with every dump still on
-    the old key. A rotation taken in order never meets this refusal. The pin
-    (`settings.AGE_GENERATION`) moves first, and until the new generation's
-    row has run, the current generation is what is missing, which is refused
-    ahead of this; that row then drops the generation the window has left.
+    is refused: the backups encrypt to the window alone, so a rotation whose
+    pin bump is missing would pass for one that is done, with every new dump
+    and snapshot still on the old key. A rotation taken in order never meets
+    this refusal. The pin (`settings.AGE_GENERATION`) moves first, and until
+    the new generation's row has run, the current generation is what is
+    missing, which is refused ahead of this; that row then drops the
+    generation the window has left.
+
+    A file without the current generation that names a newer one is refused
+    for the pin and not for the line. An ordinary rotation keeps the current
+    generation's line, so what leaves it out is a rotation after a
+    compromise, and the row that writes the line would make the compromised
+    key a recipient again.
 
     Both are refused as a `ValueError`, since only a declaration calls this
     (style/python.md, "The receiver of a refusal decides its type"); what
     `backup_recipients` refuses, which a script calls too, stays `Refused`.
     """
-    backup = BACKUP_RECIPIENTS if backup is None else backup
-    on_file = backup_recipients(backup, check=check)
+    path = BACKUP_RECIPIENTS if path is None else path
+    on_file = backup_recipients(path, check=check)
     window = backup_window()
     current = window[0]
     if current not in on_file:
+        newer = [label for label in on_file if _generation(label) > settings.AGE_GENERATION]
+        if newer:
+            raise ValueError(
+                f'{path} names {", ".join(newer)} and not {current}, the generation the backups encrypt to: a rotation '
+                f'that leaves {current} out is missing its pin bump. Bump `settings.AGE_GENERATION` to the generation '
+                'it moves to, which after a compromise is two past the one it drops (physical/state-backend.md §7.4)'
+            )
         raise ValueError(
-            f'{backup} names no recipient for {current}, the generation the box encrypts to: '
+            f'{path} names no recipient for {current}, the generation the backups encrypt to: '
             f'`credentials derived {backup_row(current)} generate` writes it'
         )
     outside = sorted(set(on_file) - set(window))
     if outside:
         raise ValueError(
-            f'{backup} names {", ".join(outside)}, and the box encrypts to {", ".join(window)} alone: '
+            f'{path} names {", ".join(outside)}, and the backups encrypt to {", ".join(window)} alone: '
             'where it is the line of a rotation whose pin bump is missing, bump `settings.AGE_GENERATION`; '
             f'otherwise `credentials derived {backup_row(current)} generate` drops it'
         )
-    return (*(on_file[label] for label in window if label in on_file), drill_recipient(drill, check=check))
+    return tuple(on_file[label] for label in window if label in on_file)
+
+
+def age_recipients(
+    *, backup: Path | None = None, drill: Path | None = None, check: Check = form_only
+) -> tuple[str, ...]:
+    """Every recipient the box encrypts its dumps to: the window's generations (`window_recipients`), then the drill's."""
+    return (*window_recipients(backup, check=check), drill_recipient(drill, check=check))

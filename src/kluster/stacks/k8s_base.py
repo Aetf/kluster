@@ -57,11 +57,12 @@ each is read so that anything but an address stops the run
 their primary VNICs cross the same way, which the pull of OCI's volume and
 VNIC series names its series by; they are read so that anything but a map of
 OCIDs stops the run (`kluster.lib.stack_volumes`, `kluster.lib.stack_vnics`). The age recipients the etcd snapshots are
-encrypted to are the escrowed backup generations' committed file, the one the
-state backend's dumps are encrypted to (`kluster.lib.state_backend.committed`),
+encrypted to are the backup window's, read from the committed file as the
+state backend's dumps are (`kluster.lib.state_backend.committed.window_recipients`),
 and after them the restore-verify's committed recipient
 (`kluster.lib.etcd_backup`), each read so that a line that is no recipient,
-or a file that is absent, stops the run. And the sealed values
+or a file that is absent, stops the run, as does a file that names a
+generation outside the window or lacks the current one. And the sealed values
 it declares are plain values of this stack's configuration, under the one key
 `conventions.sealed.CONFIG_KEY`, read out per value by the value's census row
 (`kluster.lib.k8s.sealed_ciphertext`) and handed to the component that
@@ -290,15 +291,15 @@ async def main() -> None:
         client=_grafana_client(sealed),
         opts=opts if zones is None else pulumi.ResourceOptions(providers=[provider, generator, zones]),
     )
-    # Encrypted to the escrowed backup generations, the recipients the state
-    # backend's dumps are encrypted to, so one rotation moves both; and,
-    # after them, to the restore-verify's own recipient, which no rotation
-    # moves, so the identity the cluster holds opens each snapshot too.
+    # Encrypted to the backup window, by the reading the state backend's dumps
+    # are encrypted by, so one rotation moves both; and, after it, to the
+    # restore-verify's own recipient, which no rotation moves, so the identity
+    # the cluster holds opens each snapshot too.
     etcd_snapshots = EtcdSnapshots(
         'etcd-snapshots',
         image=versions.image['etcd-backup'],
         writer_key=sealed_ciphertext(conventions.sealed.ETCD_WRITER_KEY, sealed),
-        recipients=(*committed.backup_recipients().values(), etcd_backup.drill_recipient()),
+        recipients=(*committed.window_recipients(), etcd_backup.drill_recipient()),
         after=[cilium, sealing],
         opts=opts,
     )

@@ -14,7 +14,7 @@ What it reads, and from where:
     stack's state, where `physical` exports it under `backup_keys`. The stack
     opens under its own passphrase, read from its workstation slot, and its
     state is reached through the client bundle;
--   the identities that open the snapshot: every escrowed backup generation,
+-   the identities that open the snapshot: the backup window's generations,
     recovered with the kit, or the identities in `--identity-file`, which
     needs no kit.
 
@@ -92,12 +92,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def identities(args: argparse.Namespace) -> Sequence[str]:
-    """The identities to open the snapshot with: the file's, or every escrowed backup generation."""
+    """The identities to open the snapshot with: the file's, or the backup window's generations."""
     if args.identity_file is not None:
         path: Path = args.identity_file
         log.info('reading the age identities in %s', path)
         return state.identity_file(path)
-    log.info('opening the escrow with the kit, for the escrowed backup generations every snapshot is encrypted to')
+    log.info("opening the escrow with the kit, for the identities of the backup window's generations")
     vault = escrow.Vault.open(KdbxStore.from_env(args.kdbx), escrow.Registry.open(args.escrow))
     return appliance.backup_identities(vault)
 
