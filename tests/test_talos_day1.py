@@ -700,7 +700,7 @@ async def test_a_volume_is_booted_with_by_the_node_it_attaches_to_and_by_no_othe
     # Day 0: the census is known before any instance exists, while the
     # attachment waits on the instance, so the disk arrives on a machine that
     # already runs this configuration.
-    cluster = build_cluster(volumes={'data': conventions.NodeVolumeEntry(node='cp2', size_gb=1)})
+    cluster = build_cluster(volumes={'data': conventions.NodeVolumeEntry(node='cp2', size_gb=1, directory='data')})
     patches = await patches_of(cluster, 'cp2')
     assert volumes_in(patches) == ['data']
     assert volume_label_in(patches) == 'data'
@@ -714,7 +714,7 @@ async def test_a_volume_that_follows_the_dedicated_vip_is_mounted_where_the_vip_
     # Grouped by the node the volume resolves to, not by what its row says:
     # the row says "whichever node holds the VIP", and that is a node only
     # once the sentinel is resolved.
-    following = conventions.NodeVolumeEntry(node=conventions.FOLLOWS_DEDICATED_VIP, size_gb=1)
+    following = conventions.NodeVolumeEntry(node=conventions.FOLLOWS_DEDICATED_VIP, size_gb=1, directory='data')
     cluster = build_cluster(volumes={'cache': following})
     assert volumes_in(await patches_of(cluster, conventions.DEDICATED_VIP_NODE)) == ['cache']
     # And only there: a second node carrying the label would let a `local`
@@ -727,7 +727,7 @@ async def test_a_volume_that_follows_the_dedicated_vip_is_mounted_where_the_vip_
 @pytest.mark.asyncio
 async def test_a_volume_on_a_node_outside_the_cluster_is_refused(fake: Talos) -> None:
     with pytest.raises(ValueError):
-        _ = build_cluster(volumes={'stray': conventions.NodeVolumeEntry(node='nowhere', size_gb=1)})
+        _ = build_cluster(volumes={'stray': conventions.NodeVolumeEntry(node='nowhere', size_gb=1, directory='data')})
 
 
 @pytest.mark.asyncio
@@ -737,8 +737,8 @@ async def test_two_volumes_on_one_node_are_refused(fake: Talos) -> None:
     with pytest.raises(ValueError):
         _ = build_cluster(
             volumes={
-                'one': conventions.NodeVolumeEntry(node='cp2', size_gb=1),
-                'two': conventions.NodeVolumeEntry(node='cp2', size_gb=1),
+                'one': conventions.NodeVolumeEntry(node='cp2', size_gb=1, directory='data'),
+                'two': conventions.NodeVolumeEntry(node='cp2', size_gb=1, directory='data'),
             }
         )
     # A following volume collides the same way, once it has resolved.
@@ -746,8 +746,8 @@ async def test_two_volumes_on_one_node_are_refused(fake: Talos) -> None:
         _ = build_cluster(
             'kluster-following',
             volumes={
-                'one': conventions.NodeVolumeEntry(node=conventions.DEDICATED_VIP_NODE, size_gb=1),
-                'two': conventions.NodeVolumeEntry(node=conventions.FOLLOWS_DEDICATED_VIP, size_gb=1),
+                'one': conventions.NodeVolumeEntry(node=conventions.DEDICATED_VIP_NODE, size_gb=1, directory='data'),
+                'two': conventions.NodeVolumeEntry(node=conventions.FOLLOWS_DEDICATED_VIP, size_gb=1, directory='data'),
             },
         )
 

@@ -128,7 +128,9 @@ def mounts(monitor: Recorder) -> dict[str, tuple[dict[str, Any], dict[str, Any]]
 
 
 def cache_claim(monitor: Recorder) -> dict[str, Any]:
-    (found,) = in_namespace(monitor, CLAIM)
+    (found,) = [
+        it for it in in_namespace(monitor, CLAIM) if it['spec']['storageClassName'] == conventions.SC_NODE_VOLUME
+    ]
     return found
 
 
@@ -177,26 +179,15 @@ def test_there_is_never_a_second_client_under_the_login(declared: Recorder) -> N
 # -- the cache -------------------------------------------------------------------
 
 
-def test_the_cache_is_claimed_under_its_node_volumes_class_protected(declared: Recorder) -> None:
-    """The class's allowed topology is the node carrying the volume, and the class retains a claim's data; the claim is protected too."""
-    found = cache_claim(declared)
-    (logical,) = [
-        it.name for it in declared.of_type(CLAIM) if it.inputs['metadata']['name'] == found['metadata']['name']
-    ]
-
-    assert found['spec']['storageClassName'] == conventions.node_volume_class(hath_app.CACHE_VOLUME)
-    assert declared.options_of(logical, CLAIM).protect is True
-
-
 def test_nothing_backs_the_cache_up_and_the_namespace_is_no_backed_one(declared: Recorder) -> None:
-    """The cache's redundancy is the network's, so the claim takes `off`: no restic source, no repository, and no writer key to mint."""
+    """The cache's redundancy is the network's: no restic source, no repository, and no writer key to mint."""
     assert [it for it in in_namespace(declared, SOURCE) if 'restic' in it['spec']] == []
     assert [it['metadata']['name'] for it in in_namespace(declared, SEALED)] == [hath_app.PORTED.name]
     assert hath_app.NAMESPACE not in conventions.BACKED_NAMESPACES
 
 
 def test_the_pod_selects_no_node_and_runs_at_the_held_priority(declared: Recorder) -> None:
-    """Its claim's class places it on the volume's node, which is all that holds it there."""
+    """Its volume's node affinity places it on the node volume's node, which is all that holds it there."""
     spec = pod_of(declared)['spec']
 
     assert 'nodeSelector' not in spec
@@ -205,7 +196,7 @@ def test_the_pod_selects_no_node_and_runs_at_the_held_priority(declared: Recorde
 
 
 def test_every_directory_the_client_is_handed_is_a_directory_of_the_cache_claim(declared: Recorder) -> None:
-    """The client's state sits beside its cache, so the claim holds all of what a move carries."""
+    """The client's state sits beside its cache, so the one directory holds all of what the client keeps."""
     found = mounts(declared)
 
     for directory in hath_app.DIRECTORIES:
@@ -217,7 +208,9 @@ def test_every_directory_the_client_is_handed_is_a_directory_of_the_cache_claim(
 def test_a_cache_volume_off_the_dedicated_node_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """The client is reached at the dedicated node's address, and would run where its volume is."""
     monkeypatch.setattr(
-        conventions, 'NODE_VOLUMES', {hath_app.CACHE_VOLUME: conventions.NodeVolumeEntry(node='cp2', size_gb=55)}
+        conventions,
+        'NODE_VOLUMES',
+        {hath_app.CACHE_VOLUME: conventions.NodeVolumeEntry(node='cp2', size_gb=55, directory='data')},
     )
 
     with pytest.raises(ValueError, match=r'must follow the dedicated VIP \(`FOLLOWS_DEDICATED_VIP`\)'):

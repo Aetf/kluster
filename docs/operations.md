@@ -1692,9 +1692,11 @@ replacement: §3.6, and §3.7 where no member is left.
         backup, and it comes back after the recovery by §3.8; what it took
         since its last copy, up to its class's period (cluster/storage.md
         §5), is given up. A claim under `off` is carried off the node by
-        cluster/storage.md §3.1's move, or is given up. A node volume's
-        claim is listed too and loses nothing: the block volume outlives
-        the instance.
+        cluster/storage.md §3.1's move, or is given up. A node
+        volume loses nothing, since the block volume outlives the
+        instance. A claim of the class `cloud-block-<row>` is listed all
+        the same, and a static volume over the node volume is not, since
+        it names the node by the row's label.
 
         A database's instance claim, `<name>-1`, goes with the node, and
         the database is made again ahead of the drain, below. It starts
@@ -7572,6 +7574,78 @@ whether it wrote anything.
     `sum by (kind, code) (increase(hath_requests_total{job="hath"}[10m]))`
     in Grafana's Explore.
 
+**The client waits for its volume.** The cache is the dataset of the
+node volume `hath-cache`, on the node that carries it, in the directory
+its row of `conventions.NODE_VOLUMES` names. Nothing makes that directory
+([cluster/storage.md](cluster/storage.md) §6). Where it is not there, the
+pods of `hath` and of `hath-exporter` start no container, `WorkloadShort`
+names both Deployments (§13.3), and the pods' events end in
+`path "/var/mnt/hath-cache/hath/cache-g0" does not exist`:
+
+    mise x -- kubectl -n hath get events --field-selector involvedObject.kind=Pod
+
+1.  **Read the volume before anything is made.** On an unmounted volume,
+    `/var/mnt/hath-cache` is a directory of the node's own disk.
+
+        kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
+        tal() { mise x -- talosctl --talosconfig ~/.talos/kluster "$@"; }
+        ADDR=$(kub get node -l kluster.ucw.phd/node-volume=hath-cache -o json | mise x -- jq -r 'first(.items[].status.addresses[] | select(.type == "InternalIP" and (.address | contains(":") | not)) | .address)')
+        tal -n "$ADDR" get volumestatus u-hath-cache
+        mounts=$(tal -n "$ADDR" get mountstatus -o json) && mise x -- jq -rs 'map(select(.spec.target == "/var/mnt/hath-cache") | .spec | "\(.source) \(.filesystem)") | "\(length) mounted", .[]' <<<"$mounts"
+        tal -n "$ADDR" ls -l /var/mnt/hath-cache
+
+    The phase says that Talos found the partition and not that it is
+    mounted, which the count of mounts says. A read that prints no count
+    is no reading.
+
+    -   **The phase is not `ready`**: the disk is not attached, or Talos
+        refused it, and `-o yaml` gives its error. A disk that is not
+        attached is attached again by
+        [declarative/physical.md](declarative/physical.md) §6. The pods
+        start by themselves once the volume is mounted, and step 2 is not
+        run.
+    -   **`ready`, and `0 mounted`**: the filesystem did not mount, and
+        the listing is the node's own disk. The cache may be whole, so
+        nothing is made and nothing is formatted. Talos tries again by
+        itself, and says why it fails in
+        `tal -n "$ADDR" dmesg | grep -F block.MountController`. What it
+        says is what to repair, and the pods start by themselves after it.
+    -   **`ready`, `1 mounted`, and the listing holds nothing but `.`**:
+        the filesystem is new. The disk was lost, or was formatted, and
+        the cache with it, which nothing backs up. Step 2 follows.
+    -   **`ready`, `1 mounted`, and the listing holds anything else, or
+        fails**: the filesystem is one that held data, or its disk does
+        not answer. Nothing is made, and what is there is read first,
+        `tal -n "$ADDR" ls -l -d 3 /var/mnt/hath-cache`.
+2.  **Make the directory**, once, as the client's group's and closed to
+    every other user, in the image of `rclone` the repository pins, which
+    carries what the line runs. It runs as root on the node, whose
+    filesystem it has under `/host`:
+
+        IMAGE=$(mise x uv -- uv run python -c 'from kluster.lib.state_backend.settings import RCLONE_IMAGE; print(RCLONE_IMAGE)')
+        tal -n "$ADDR" debug "$IMAGE" --args sh,-c,'mountpoint -q /host/var/mnt/hath-cache && mkdir -p -m 2770 /host/var/mnt/hath-cache/hath/cache-g0 && chgrp 1000 /host/var/mnt/hath-cache/hath/cache-g0'
+        tal -n "$ADDR" ls -l /var/mnt/hath-cache/hath
+
+    Where nothing is mounted there, the line makes nothing and ends in
+    `container exited with code 1`: back to step 1. The listing shows
+    `cache-g0` with the owner `0`, the group `1000` and the mode
+    `dgrwxrwx---`. That is the state the kubelet would give it, and only
+    for a pod that mounts it to write: the exporter mounts it to read, and
+    may be first. The kubelet tries both pods again by itself, and makes
+    the client's directories inside it.
+3.  Confirm: both pods are `Running`, and `Start notification successful`
+    is in the client's log. The client starts on an empty cache, which the
+    network fills again over time.
+
+**Not established, and read by the first run that meets it:**
+
+-   step 2 whole: whether `talosctl debug` pulls the image by its digest,
+    whether `mountpoint` sees the node's mount from inside it, and whether
+    the kubelet then starts the pods with nothing done to them;
+-   what step 1's listing holds on a volume Talos has just formatted, and
+    that a filesystem which does not mount reads `ready` with
+    `0 mounted`.
+
 ## 11. The GPU's playbooks
 
 What to do when the GPU canary reports that a pod which starts now would
@@ -8810,6 +8884,13 @@ sample of the workload at full.
        or that the answer was an HTTP error. Where the Deployment
        `authelia` in `serving-system` is ready, the fault is on that way:
        the Gateway, its certificate or the portal's route.
+   -   **`ContainerCreating` or `Init:0/<all>`, with a `FailedMount`
+       event**: a volume of the pod does not mount, so no container of it
+       is created. The event names the volume and the reason: a Secret or
+       a `ConfigMap` that does not exist, a claim's volume its node cannot
+       mount, or a directory that is not there. The kubelet tries again
+       by itself, so the pod starts once the reason is gone. For the pods
+       of `hath` that is §10.4's "The client waits for its volume".
    -   **Running but not ready**: its readiness probe fails, and the
        events say how. A container that restarts as well raises
        `ContainerRestartLoop` beside this alert, whose reason is §13.1's.

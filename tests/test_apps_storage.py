@@ -1,4 +1,4 @@
-"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes, a move, a seed, and `nas_claim`.
+"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes, a move, a seed, and the static pairs of `nas_claim` and `node_volume_claim`.
 
 Every claim here is the test's own, each in a namespace of its own, so what is
 held is how a claim's arguments decide what is emitted. The retention class is
@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -48,10 +48,12 @@ from kluster.components.apps import storage
 from kluster.components.apps.storage import (
     AsOf,
     NasClaim,
+    NodeVolumeClaim,
     Seeding,
     backed,
     claim,
     nas_claim,
+    node_volume_claim,
     off,
 )
 from kluster.lib.k8s import (
@@ -63,6 +65,7 @@ from kluster.lib.k8s import (
     NodeRequirement,
     at_home,
     kept,
+    node_selector,
     on_architecture,
 )
 
@@ -91,8 +94,9 @@ SELECTOR = {'example.com/workload': 'app'}
 
 UID = 1234
 
-#: A node volume's class, the first the table holds.
-NODE_VOLUME_CLASS = conventions.node_volume_class(next(iter(conventions.NODE_VOLUMES)))
+#: A node volume, the first the table holds, and its class.
+NODE_VOLUME = next(iter(conventions.NODE_VOLUMES))
+NODE_VOLUME_CLASS = conventions.node_volume_class(NODE_VOLUME)
 
 #: The constraints of a workload the home site holds.
 HOME = at_home('mounts something only the home site reaches')
@@ -1444,7 +1448,7 @@ def test_a_nas_claim_is_its_volume_under_the_export_bound_to_it_alone(declared: 
 
 @dataclass(frozen=True)
 class Rendered:
-    """One NAS claim's volume and claim, as one run declared them."""
+    """One static pair's volume and claim, as one run declared them."""
 
     volume: dict[str, Any]
     claim: dict[str, Any]
@@ -1460,59 +1464,73 @@ class Rendered:
         `pkg/apis/core/validation/validation.go`, Kubernetes v1.36.3). The
         claim's `volumeName` is left out: it is the volume's name.
         """
-        volume = {key: self.volume['spec'].get(key) for key in ('nfs', 'nodeAffinity', 'volumeMode')}
+        volume = {key: self.volume['spec'].get(key) for key in ('nfs', 'local', 'nodeAffinity', 'volumeMode')}
         claim = {key: value for key, value in self.claim['spec'].items() if key != 'volumeName'}
         return json.dumps(volume, sort_keys=True), json.dumps(claim, sort_keys=True)
 
 
-async def rendered(path: str = 'Photos/Library', *, read_only: bool = False) -> Rendered:
-    """`nas_claim('library', ...)` declared alone in a run of its own."""
+def on_the_nas(path: str = 'Photos/Library', *, read_only: bool = False) -> NasClaim:
+    return nas_claim('library', 'library', path, namespace='photos', read_only=read_only)
+
+
+def on_a_node_volume() -> NodeVolumeClaim:
+    return node_volume_claim('library', 'library', NODE_VOLUME, namespace='photos')
+
+
+def another_directory(row: str) -> str:
+    return f'{conventions.node_volume_mount(row)}/elsewhere'
+
+
+async def rendered(declare: Callable[[], NasClaim | NodeVolumeClaim]) -> Rendered:
+    """A static pair declared alone in a run of its own."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        _ = nas_claim('library', 'library', path, namespace='photos', read_only=read_only)
+        _ = declare()
     (volume,) = [it.inputs for it in monitor.of_type(VOLUME)]
     (bound,) = in_namespace(monitor, CLAIM, 'photos')
     return Rendered(volume=volume, claim=bound)
 
 
-#: The home site's selector replaced by another site's, typed and as JSON from one requirement.
-_ELSEWHERE_KEY, _ELSEWHERE = 'example.com/site', 'elsewhere'
-ELSEWHERE_NODE_SELECTOR = k8s.core.v1.NodeSelectorArgs(
-    node_selector_terms=[
-        k8s.core.v1.NodeSelectorTermArgs(
-            match_expressions=[
-                k8s.core.v1.NodeSelectorRequirementArgs(key=_ELSEWHERE_KEY, operator='In', values=[_ELSEWHERE])
-            ]
-        )
-    ]
-)
-ELSEWHERE_NODE_SELECTOR_JSON = {
-    'nodeSelectorTerms': [{'matchExpressions': [{'key': _ELSEWHERE_KEY, 'operator': 'In', 'values': [_ELSEWHERE]}]}]
-}
+#: The home site's selector replaced by another site's, typed and as JSON.
+ELSEWHERE = node_selector('example.com/site', 'elsewhere')
 
 
 @pytest.mark.asyncio
-async def test_a_nas_claim_and_its_volume_are_named_by_what_neither_can_change(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_static_pair_is_named_by_what_neither_object_can_change(monkeypatch: pytest.MonkeyPatch) -> None:
     """A change to any field the API server holds fixed is a volume and claim of new names; no other change is.
 
     So the change is a pair created beside the old one rather than an update
     the server refuses, and the same declaration rendered again keeps its
-    names. Each variant changes one declared value: the path, the access, the
-    home site's selector, the class, the size.
+    names. Each variant changes one declared value of a NAS claim's pair or of
+    a node volume's: the path, the access, the node affinity, the class, the
+    size.
     """
-    renders = [await rendered(), await rendered('Photos/Other'), await rendered(read_only=True), await rendered()]
-    with monkeypatch.context() as patched:
-        patched.setattr(storage, 'HOME_NODE_SELECTOR', ELSEWHERE_NODE_SELECTOR)
-        patched.setattr(storage, 'HOME_NODE_SELECTOR_JSON', ELSEWHERE_NODE_SELECTOR_JSON)
-        renders.append(await rendered())
-    with monkeypatch.context() as patched:
-        patched.setattr(conventions, 'SC_NAS', 'nas-elsewhere')
-        renders.append(await rendered())
-    with monkeypatch.context() as patched:
-        patched.setattr(storage, '_NAS_NOMINAL_SIZE', '2Gi')
-        renders.append(await rendered())
+    renders = [
+        await rendered(on_the_nas),
+        await rendered(lambda: on_the_nas('Photos/Other')),
+        await rendered(lambda: on_the_nas(read_only=True)),
+        await rendered(on_a_node_volume),
+    ]
+    for declare, changed in (
+        (
+            on_the_nas,
+            {(storage, 'HOME_NODE_SELECTOR'): ELSEWHERE[0], (storage, 'HOME_NODE_SELECTOR_JSON'): ELSEWHERE[1]},
+        ),
+        (on_the_nas, {(conventions, 'SC_NAS'): 'nas-elsewhere'}),
+        (on_the_nas, {(storage, '_NOMINAL_SIZE'): '2Gi'}),
+        (on_a_node_volume, {(conventions, 'node_volume_directory'): another_directory}),
+        (on_a_node_volume, {(conventions, 'NODE_VOLUME_LABEL'): 'example.com/node-volume'}),
+        (on_a_node_volume, {(conventions, 'SC_NODE_VOLUME'): 'node-volume-elsewhere'}),
+        (on_a_node_volume, {(storage, '_NOMINAL_SIZE'): '2Gi'}),
+    ):
+        with monkeypatch.context() as patched:
+            for (module, attribute), value in changed.items():
+                patched.setattr(module, attribute, value)
+            renders.append(await rendered(declare))
+    distinct = len(renders)
+    renders += [await rendered(on_the_nas), await rendered(on_a_node_volume)]
 
-    assert len({it.fixed for it in renders}) == len(renders) - 1
+    assert len({it.fixed for it in renders}) == distinct
     for one in renders:
         for other in renders:
             same = one.fixed == other.fixed
@@ -1521,8 +1539,11 @@ async def test_a_nas_claim_and_its_volume_are_named_by_what_neither_can_change(m
 
 
 @pytest.mark.asyncio
-async def test_a_nas_claim_binds_the_volume_named_for_it_and_carries_its_base_name() -> None:
-    it = await rendered()
+@pytest.mark.parametrize('declare', [on_the_nas, on_a_node_volume])
+async def test_a_static_claim_binds_the_volume_named_for_it_and_carries_its_base_name(
+    declare: Callable[[], NasClaim | NodeVolumeClaim],
+) -> None:
+    it = await rendered(declare)
 
     assert it.claim['metadata']['name'].startswith('library-')
     assert it.claim['spec']['volumeName'] == it.volume['metadata']['name']

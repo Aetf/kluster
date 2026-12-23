@@ -972,7 +972,10 @@ async def test_every_cloud_nodes_volumes_are_exported_under_the_node_that_holds_
     monkeypatch.setattr(
         conventions,
         'NODE_VOLUMES',
-        {**conventions.NODE_VOLUMES, 'scratch': conventions.NodeVolumeEntry(node=bare[-1], size_gb=10)},
+        {
+            **conventions.NODE_VOLUMES,
+            'scratch': conventions.NodeVolumeEntry(node=bare[-1], size_gb=10, directory='data'),
+        },
     )
     computed = setup.computed
 

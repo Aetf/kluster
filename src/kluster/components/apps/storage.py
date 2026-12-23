@@ -1,9 +1,8 @@
-"""The application base's storage: a claim on a node, a claim on the NAS, and how a claim moves.
+"""The application base's storage: a claim on a node, a claim on the NAS, a claim on a node volume, and how a claim moves.
 
-Two calls make a claim that outlives its pod, and a node volume takes a class
-rather than a call (declarative/workloads.md §2, rfc-008 §4.2). A cache that
-lives as long as its pod is the pod's own to declare, as a generic ephemeral
-volume (cluster/storage.md §2):
+Each kind of claim that outlives its pod has a call (declarative/workloads.md
+§2). A cache that lives as long as its pod is the pod's own to declare, as a
+generic ephemeral volume (cluster/storage.md §2):
 
 -   **`claim`** is the one call for a claim on a node, of `local` unless it
     names another class. Its `retention` is required:
@@ -11,13 +10,18 @@ volume (cluster/storage.md §2):
     the namespace's writer key, which backs the claim up to the bucket on the
     class's schedule, or `off('<reason>')`, which emits the claim alone and
     takes no key, so that an unbacked claim is a decision on record rather
-    than an omission. A claim of a node volume is an ordinary `claim` whose
-    `storage_class` is `conventions.node_volume_class(row)`.
+    than an omission.
 -   **`nas_claim`** is a static PersistentVolume over a path of the host's one
     export and its claim, for data the cluster does not own, scheduled to the
-    home site alone, since no node elsewhere can reach the export. The two
-    are named with a digest of what neither can change once it exists, so a
-    change to any of it is a new volume and claim.
+    home site alone, since no node elsewhere can reach the export.
+-   **`node_volume_claim`** is a static PersistentVolume over the dataset of a
+    node volume and its claim, on the node that carries the volume, for data
+    that outlives the cluster's record of it. The volume's row says where the
+    dataset lies.
+
+The volume and the claim of a static pair are named with a digest of what
+neither can change once it exists, so a change to any of it is a new volume
+and claim.
 
 **A backed claim** carries a VolSync `ReplicationSource` with the restic mover,
 to the repository at `conventions.repo_path` of its namespace and its
@@ -163,6 +167,7 @@ from kluster.lib.k8s import (
     SecretTemplate,
     at_home,
     kept,
+    node_selector,
     restricted_container,
     restricted_pod,
     sealed_secret,
@@ -183,6 +188,7 @@ __all__ = (
     'Claim',
     'Move',
     'NasClaim',
+    'NodeVolumeClaim',
     'Off',
     'Seed',
     'Seeding',
@@ -192,6 +198,7 @@ __all__ = (
     'claim_name',
     'copy_timeout',
     'nas_claim',
+    'node_volume_claim',
     'off',
 )
 
@@ -646,10 +653,9 @@ def claim(
         it. The claim, its hold and the `Claim`'s constraints are what the same
         call renders without it.
     :param storage_class: `local`, the default, or a node volume's class.
-    :param protect: Whether a claim is protected: a precious claim, and a node
-        volume's, whose class retains its data (storage.md §3.3). A protected
-        claim of the generation before is unprotected by a merge of its own
-        ahead of the finish.
+    :param protect: Whether a claim is protected: a precious claim
+        (storage.md §3.3). A protected claim of the generation before is
+        unprotected by a merge of its own ahead of the finish.
     """
     if size < 1:
         raise ValueError(f'{resource_name}: a claim is at least 1 GiB, and {name!r} asks for {size}')
@@ -1563,9 +1569,90 @@ def _movers(
     )
 
 
-#: What a NAS volume and its claim state as their size, which NFS does not
-#: enforce: the claim's request has only to fit the volume's capacity.
-_NAS_NOMINAL_SIZE = '1Gi'
+#: What a static volume and its claim state as their size, which neither NFS nor
+#: a `local` volume enforces: the claim's request has only to fit the volume's
+#: capacity.
+_NOMINAL_SIZE = '1Gi'
+
+#: How many hex digits of the digest the name of a static pair carries.
+_DIGEST_DIGITS = 8
+
+
+def _static_pair(
+    logical_name: str,
+    name: str,
+    source: k8s.core.v1.NFSVolumeSourceArgs | k8s.core.v1.LocalVolumeSourceArgs,
+    selector: tuple[k8s.core.v1.NodeSelectorArgs, Mapping[str, Any]],
+    *,
+    namespace: str,
+    access: str,
+    storage_class: str,
+    opts: pulumi.ResourceOptions | None,
+) -> tuple[k8s.core.v1.PersistentVolume, k8s.core.v1.PersistentVolumeClaim]:
+    """A static PersistentVolume over `source`, on the nodes `selector` admits, and the one claim it is bound to.
+
+    The two are bound by name, each naming the other, under a class no
+    StorageClass answers to, so no provisioner touches either. The volume
+    reclaims `Retain`, so deleting either object never touches the data.
+
+    **Their name carries what neither can change.** The API server refuses a
+    change to a volume's source and node affinity once it exists, and to a
+    claim's spec, whose request only a class that allows expansion may grow;
+    so `name` is a base name, and both objects carry it with a digest of those
+    fields as declared, as a claim moved to a new generation carries the
+    generation (`claim_name`). A change to any of them is a volume and a claim
+    of a new name: both are created, the workload, which mounts the claim by
+    its name, rolls onto the new one, and the old claim and volume are deleted
+    after it, unmounted and then unbound.
+    """
+    typed_selector, json_selector = selector
+    nfs = source if isinstance(source, k8s.core.v1.NFSVolumeSourceArgs) else None
+    local = source if isinstance(source, k8s.core.v1.LocalVolumeSourceArgs) else None
+    requests = {'storage': _NOMINAL_SIZE}
+    # Each value below is the one the specs further down declare, as the
+    # Kubernetes API spells the field: the volume's source and node affinity,
+    # and the claim's spec but its `volumeName`, which is this name itself.
+    fixed = {
+        'volume': {
+            **({'nfs': {'server': nfs.server, 'path': nfs.path, 'readOnly': nfs.read_only}} if nfs else {}),
+            **({'local': {'path': local.path}} if local else {}),
+            'nodeAffinity': {'required': json_selector},
+        },
+        'claim': {
+            'accessModes': [access],
+            'storageClassName': storage_class,
+            'resources': {'requests': requests},
+        },
+    }
+    canonical = json.dumps(fixed, sort_keys=True, separators=(',', ':'))
+    pair_name = f'{name}-{hashlib.sha256(canonical.encode()).hexdigest()[:_DIGEST_DIGITS]}'
+    volume = k8s.core.v1.PersistentVolume(
+        logical_name,
+        metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{namespace}-{pair_name}'),
+        spec=k8s.core.v1.PersistentVolumeSpecArgs(
+            capacity={'storage': _NOMINAL_SIZE},
+            access_modes=[access],
+            persistent_volume_reclaim_policy='Retain',
+            storage_class_name=storage_class,
+            claim_ref=k8s.core.v1.ObjectReferenceArgs(namespace=namespace, name=pair_name),
+            nfs=nfs,
+            local=local,
+            node_affinity=k8s.core.v1.VolumeNodeAffinityArgs(required=typed_selector),
+        ),
+        opts=opts,
+    )
+    bound = k8s.core.v1.PersistentVolumeClaim(
+        logical_name,
+        metadata=k8s.meta.v1.ObjectMetaArgs(name=pair_name, namespace=namespace),
+        spec=k8s.core.v1.PersistentVolumeClaimSpecArgs(
+            access_modes=[access],
+            storage_class_name=storage_class,
+            volume_name=volume.metadata.name,
+            resources=k8s.core.v1.VolumeResourceRequirementsArgs(requests=requests),
+        ),
+        opts=opts,
+    )
+    return volume, bound
 
 
 #: What a pod that mounts the NAS states: the home site, which alone reaches
@@ -1573,16 +1660,6 @@ _NAS_NOMINAL_SIZE = '1Gi'
 #: pod states it too, so that it is held as a pod at home is, and so that a
 #: backed claim mounted beside it binds where the pod can run.
 _ON_THE_NAS = at_home("mounts the NAS's export, which only the home site reaches (physical/homelab-host.md §5)")
-
-
-#: How many hex digits of the digest a NAS claim's name carries.
-_NAS_DIGEST_DIGITS = 8
-
-
-def _nas_claim_name(name: str, fixed: Mapping[str, Any]) -> str:
-    """The name of a NAS claim: its base name and a digest of the fields its volume and it cannot change."""
-    canonical = json.dumps(fixed, sort_keys=True, separators=(',', ':'))
-    return f'{name}-{hashlib.sha256(canonical.encode()).hexdigest()[:_NAS_DIGEST_DIGITS]}'
 
 
 @dataclass(frozen=True)
@@ -1613,20 +1690,9 @@ def nas_claim(
     own regime is its safety net. The export is reachable from the worker and
     from no other node (physical/homelab-host.md §5), so the volume's node
     affinity is the home site's (`kluster.lib.k8s.HOME_NODE_SELECTOR`), and
-    the scheduler places every pod that mounts it there. The volume is bound to its claim by name and to no other, under a
-    class no StorageClass answers to, so no provisioner touches either, and it
-    reclaims `Retain`: removing the claim never touches the data.
-
-    **Its name carries what neither object can change.** The API server
-    refuses a change to a volume's source and node affinity once it exists,
-    and to a claim's spec, whose request only a class that allows expansion
-    may grow, and no StorageClass answers to the NAS's; so `name` is a base
-    name, and the claim and the volume carry it with a digest of those fields
-    as declared (`_nas_claim_name`), as a claim moved to a new generation
-    carries the generation (`claim_name`). A change to any of them is a volume and a claim
-    of a new name: both are created, the workload, which mounts the claim by
-    its name, rolls onto the new one, and the old claim and volume are
-    deleted after it, unmounted and then unbound.
+    the scheduler places every pod that mounts it there. The volume and its
+    claim are a static pair (`_static_pair`): removing either never touches
+    the data, and a change to what neither can change is a pair of a new name.
 
     A pod writes through it as the export's anonymous user, whatever it runs as
     (`conventions.NAS_EXPORT`).
@@ -1644,51 +1710,77 @@ def nas_claim(
     parts = [part for part in path.split('/') if part]
     if path.startswith('/') or '..' in parts or '.' in parts:
         raise ValueError(f'{resource_name}: a NAS path is relative to the export and stays under it, not {path!r}')
-    access = 'ReadOnlyMany' if read_only else 'ReadWriteMany'
-    server = str(conventions.HOMELAB_HOST_LEG_IPV4)
-    export_path = '/'.join([conventions.NAS_EXPORT, *parts])
-    requests = {'storage': _NAS_NOMINAL_SIZE}
-    # Each value below is the one the specs further down declare, as the
-    # Kubernetes API spells the field: the volume's source and node affinity,
-    # and the claim's spec but its `volumeName`, which is this name itself.
-    # `HOME_NODE_SELECTOR_JSON` is the typed selector's JSON, written with it.
-    claim_name = _nas_claim_name(
+    volume, bound = _static_pair(
+        f'{resource_name}-nas',
         name,
-        {
-            'volume': {
-                'nfs': {'server': server, 'path': export_path, 'readOnly': read_only},
-                'nodeAffinity': {'required': HOME_NODE_SELECTOR_JSON},
-            },
-            'claim': {
-                'accessModes': [access],
-                'storageClassName': conventions.SC_NAS,
-                'resources': {'requests': requests},
-            },
-        },
-    )
-    volume = k8s.core.v1.PersistentVolume(
-        f'{resource_name}-nas',
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{namespace}-{claim_name}'),
-        spec=k8s.core.v1.PersistentVolumeSpecArgs(
-            capacity={'storage': _NAS_NOMINAL_SIZE},
-            access_modes=[access],
-            persistent_volume_reclaim_policy='Retain',
-            storage_class_name=conventions.SC_NAS,
-            claim_ref=k8s.core.v1.ObjectReferenceArgs(namespace=namespace, name=claim_name),
-            nfs=k8s.core.v1.NFSVolumeSourceArgs(server=server, path=export_path, read_only=read_only),
-            node_affinity=k8s.core.v1.VolumeNodeAffinityArgs(required=HOME_NODE_SELECTOR),
+        k8s.core.v1.NFSVolumeSourceArgs(
+            server=str(conventions.HOMELAB_HOST_LEG_IPV4),
+            path='/'.join([conventions.NAS_EXPORT, *parts]),
+            read_only=read_only,
         ),
+        (HOME_NODE_SELECTOR, HOME_NODE_SELECTOR_JSON),
+        namespace=namespace,
+        access='ReadOnlyMany' if read_only else 'ReadWriteMany',
+        storage_class=conventions.SC_NAS,
         opts=opts,
     )
-    volume_claim = k8s.core.v1.PersistentVolumeClaim(
-        f'{resource_name}-nas',
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=claim_name, namespace=namespace),
-        spec=k8s.core.v1.PersistentVolumeClaimSpecArgs(
-            access_modes=[access],
-            storage_class_name=conventions.SC_NAS,
-            volume_name=volume.metadata.name,
-            resources=k8s.core.v1.VolumeResourceRequirementsArgs(requests=requests),
-        ),
+    return NasClaim(volume=volume, claim=bound)
+
+
+@dataclass(frozen=True)
+class NodeVolumeClaim:
+    """What `node_volume_claim` emitted: the volume, bound to its claim alone, and the claim."""
+
+    volume: k8s.core.v1.PersistentVolume
+    claim: k8s.core.v1.PersistentVolumeClaim
+    constraints: Constraints
+    """What a pod that mounts it states, and a claim mounted beside it is handed: the hold of the node volume."""
+
+
+def node_volume_claim(
+    resource_name: str,
+    name: str,
+    row: str,
+    *,
+    namespace: str,
+    opts: pulumi.ResourceOptions | None = None,
+) -> NodeVolumeClaim:
+    """A static PersistentVolume over the dataset of the node volume `row`, and its claim, on the node that carries it.
+
+    For a dataset that outlives the cluster's record of it, which nothing
+    backs up, so it takes no retention (cluster/storage.md §6). The volume's
+    node affinity is the label of the node carrying the row
+    (`conventions.NODE_VOLUME_LABEL`), so the scheduler places every pod that
+    mounts it there, and the pair stays as it is where the row moves to
+    another node. The volume and its claim are a static pair
+    (`_static_pair`): removing either never touches the data, and a change to
+    what neither can change is a pair of a new name.
+
+    **The row says where the dataset lies** (`conventions.node_volume_directory`),
+    and nothing makes the directory. Where it is absent, because the volume is
+    not mounted or its disk is new, the kubelet refuses the volume and the pod
+    waits, with nothing written.
+
+    :param resource_name: The logical name, which carries the declaring
+        component's name.
+    :param name: The claim's base name in its namespace; the claim is named
+        `NodeVolumeClaim.claim`'s `metadata.name`, which a pod mounts.
+    :param row: The row of `conventions.NODE_VOLUMES`; any other is refused.
+    :param namespace: The claim's namespace; the caller's `opts` carries the
+        dependency on the Namespace resource, since this is a plain name.
+    """
+    volume, bound = _static_pair(
+        f'{resource_name}-node-volume',
+        name,
+        k8s.core.v1.LocalVolumeSourceArgs(path=conventions.node_volume_directory(row)),
+        node_selector(conventions.NODE_VOLUME_LABEL, row),
+        namespace=namespace,
+        access='ReadWriteOnce',
+        storage_class=conventions.SC_NODE_VOLUME,
         opts=opts,
     )
-    return NasClaim(volume=volume, claim=volume_claim)
+    return NodeVolumeClaim(
+        volume=volume,
+        claim=bound,
+        constraints=kept(Keeper.NODE_VOLUME, f'its data is on the node that carries the node volume {row!r}'),
+    )

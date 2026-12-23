@@ -337,8 +337,8 @@ machine_secrets
     StorageClass's provisioner is k8s-base's, but the directory under
     it is machine config); and on a node a block volume
     attaches to (§1), the **node volume** and a **node label** naming
-    it (`conventions.NODE_VOLUME_LABEL`), which the volume's class
-    matches as its allowed topology, in the configuration the node
+    it (`conventions.NODE_VOLUME_LABEL`), which the node affinity of a
+    static volume over it matches, in the configuration the node
     boots with; and on every node, the **raw volume** `local` its thin
     pool is built on, the thin pool's kernel module and the **thin pool
     label** (`conventions.THIN_POOL_LABEL`), with **EPHEMERAL's cap**
@@ -828,8 +828,8 @@ machine_secrets
         strand every existing volume. Talos mounts it at
         `/var/mnt/<name>` and finds it on every later boot by the
         partition label `u-<name>` it wrote; what it will and will not
-        format, and how the volume's `local-path` class hands out a
-        directory inside it, are storage.md §6. The volume is part of the configuration the node
+        format, and how a directory inside it reaches a pod, are
+        storage.md §6. The volume is part of the configuration the node
         boots with because the table is known at day 0, while the
         attachment waits on the instance: the disk arrives on a node
         that already runs the document. `TalosCluster` refuses a volume
@@ -1587,12 +1587,11 @@ same gate confirms them:
     unmount. What a file written there would add is the kubelet's write
     path through `/var/mnt`, which is an item of its own below. The
     drill's commands are physical/gateway-cutover.md §8.1.
--   A pod writes through a claim of the volume's class,
-    `cloud-block-<name>`, whose directory the provisioner creates at
-    `/var/mnt/<name>/<namespace>/<claim>/`, despite the kubelet's
+-   A pod writes through a static volume over the directory the volume's
+    row names, `/var/mnt/<name>/<directory>`, despite the kubelet's
     read-only view of `/var/mnt`.
--   With the volume unmounted, a claim made of the class stays pending,
-    and that pod stays pending at its next start (storage.md §6).
+-   With the volume unmounted, that pod stays pending at its next start,
+    its event saying that the path does not exist (storage.md §6).
 -   The node label appears on the Node object.
 
 **A node volume is re-attached through the program**, not in the

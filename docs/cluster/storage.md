@@ -65,17 +65,18 @@ resort, object storage used directly where an app supports it.
 | `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | nothing: no claim is declared of it | any claim |
 | ~~`longhorn`~~ (deferred, §3.2) | Longhorn v1 engine | RWO | — not in the initial build — | — |
 | NAS (`nas_claim`) | a static NFS PersistentVolume over a path of the host's one export, and its claim | RWX or read-only, the worker only | bulk media, large read-mostly sets | a pod that may not be held at home; databases |
-| `cloud-block-<row>` | `local-path` served from an OCI block volume on a cloud node, one per node (`conventions.NODE_VOLUMES`), mounted at `/var/mnt/<name>` (§6) | RWO, node-pinned | the preserved dataset on a cloud node: the hath cache | a pod held at home; anything a node may have to lose |
+| Node volume (`node_volume_claim`) | a static `local` PersistentVolume over a directory of an OCI block volume on a cloud node, one volume per node (`conventions.NODE_VOLUMES`), mounted at `/var/mnt/<name>` (§6), and its claim | RWO, the volume's node only | the preserved dataset on a cloud node: the hath cache | a pod held at home; anything a node may have to lose |
 | Object storage (direct) | S3-compatible bucket (§4) | app-native | apps with first-class S3 support; all backups | POSIX pretenders |
 | JuiceFS (quarantined, no CSI — §6) | object storage + per-app metadata, mounted in-pod | RWX | last resort only, one app at a time | everything else; it is not selectable by `storageClassName` |
 
-**Two calls claim them**, and a cache that lives as long as its pod takes
-a volume of `local` with no call: a generic ephemeral volume its pod
-declares, whose claim Kubernetes makes with the pod and deletes with it.
+**A call claims each**: `claim`, `nas_claim` and `node_volume_claim`. A
+cache that lives as long as its pod takes a volume of `local` with no
+call: a generic ephemeral volume its pod declares, whose claim
+Kubernetes makes with the pod and deletes with it.
 It is for a cache too large for an `emptyDir`, which is on the disk of the
 node's images, and it counts in the node's pool as any claim of its size
 does. `claim` is the one call for a claim on a node that outlives its pod.
-It is of `local` unless its call names a node volume's class. Its
+It is of `local` unless its call names another class. Its
 retention is required: `backed(<class>, <key>)`, a retention class with
 the namespace's writer key (§4), which the claim's repository Secret
 carries, or `off('<reason>')`, which emits the claim alone. A claim under
@@ -87,6 +88,8 @@ key are one value, so a claim under a class with no key, and one under
 class has no `volsync` family in `conventions.backup.BACKED_NAMESPACES`, so
 `physical` mints it no such key. `nas_claim` is the one claim on the NAS,
 with no retention to set, since the source's own regime is its safety net.
+`node_volume_claim` is the claim on a directory of a node volume (§6), with
+none either: what it holds is preserved and not backed up (§3.3).
 declarative/workloads.md §2 says how each is chosen.
 
 A snapshot of a volume of `local` is asked for through the
@@ -156,13 +159,16 @@ does nothing with a pod's `fsGroup` on a `hostPath` volume, and a volume
 keeps its type for its life. Such a volume's directory has to exist at
 every mount, so a claim whose directory was lost with its node, by any
 of the losses above, keeps its pod pending until the claim is made
-again.
+again. A node volume's directory (§6) is of the same type of volume, and
+a person makes it as the kubelet would leave it, `0:<group> 2770`
+(operations.md §10.4), since a pod that mounts it read-only may be the
+first.
 
 **Every pod that mounts a claim states its `fsGroup`**, the one
 statement that gives a root to its workload, whoever made the claim.
 Every pod of a claim states the same group, so whichever pod mounts it
-first gives the root to that group, and the order the pods come in does
-not matter:
+to write first gives the root to that group, and among those pods the
+order they come in does not matter:
 
 -   an application's pod, over a claim `claim` made, the number its
     claim's movers run as (`claim`'s `uid`);
@@ -175,6 +181,12 @@ not matter:
 -   the log store's pod the same number, the VictoriaMetrics operator's
     own for a pod it secures, which costs the store nothing, since its
     image runs as root.
+
+**A pod that mounts a volume of the type `local` read-only gives its
+root to no group**, and while it has the volume mounted, no pod that
+comes after it does either (`pkg/volume/local/local.go`, `SetUpAt`,
+Kubernetes v1.36.3). So where a pod mounts such a claim read-only, the
+root is in its final state before any pod mounts it.
 
 A pod that does not run as root and states none is refused at its first
 write, by the root itself. The pods this repository builds state
@@ -612,22 +624,21 @@ Three related lessons, folded into policy:
     retention class) is the safety net. **A claim under `off` has no
     undo**: its deletion takes the data, which is what `off` means and
     why a move's copy is confirmed before its finish removes the old
-    claim (§3.1). Two kinds of volume reclaim `Retain` instead, each
-    for its own reason. A NAS claim's static PV points at a path of the
-    export, and deleting it never touches the data, which is what lets
-    a change to the PV's source or node affinity, or to its claim's
-    spec, all fixed once they exist, make a new pair: both are named
-    with a digest of those fields, so the new PV and claim are created,
-    the workload rolls onto the new claim, and the old claim and PV are
-    deleted after it. A moved claim takes a new name the same way, by its
-    generation (§3.1). A node volume's
-    class (§6) holds a dataset preserved rather than backed up, and
-    its directory is named by its claim's namespace and name, so a
-    claim made again under the same name, generation included, finds
-    it rather than an orphan. What `Retain` leaves is accounted for by
-    hand: a removed claim's PersistentVolume stays `Released` until it
-    is deleted, and a move within such a class leaves the old
-    generation's directory on the volume until it is removed there.
+    claim (§3.1). A static PersistentVolume reclaims `Retain` instead,
+    since it is over data its objects do not own, a path of the NAS's
+    export or a directory of a node volume (§6), so deleting either
+    object never touches the data. That is what lets a change to the
+    volume's source or node affinity, or to its claim's spec, all fixed
+    once they exist, make a new pair: both are named with a digest of
+    those fields, so the new volume and claim are created, the workload
+    rolls onto the new claim, and the old claim and volume are deleted
+    after it. A moved claim takes a new name the same way, by its
+    generation (§3.1). What `Retain` leaves is accounted for by hand: a
+    volume whose claim was deleted by hand stays `Released`, and is
+    deleted before the claim is made again, since the controller binds
+    it to no other claim. The class over a node volume,
+    `cloud-block-<row>`, reclaims `Retain` as well, over the directory
+    the provisioner made for a claim of it (§6).
 -   **Deliberate preservation happens at the IaC layer, not the reclaim
     layer: `protect=True`.** Data-bearing and identity-bearing
     resources are Pulumi-protected so destroys/replaces fail loudly:
@@ -799,7 +810,9 @@ the most room.
     replaces it, since the new cluster knows none of the volumes it
     holds, which would keep the pool's room; the claims come back from
     the last copies that `drill rebuild` takes ahead of it
-    (operations.md §3.5).
+    (operations.md §3.5). A dataset that has to outlive the cluster's
+    record of it is therefore no claim of `local`. It is a directory of a
+    node volume, which a static volume names (§6).
 -   **A control plane's pool** is the raw volume `local`, 30 GiB of its
     boot volume, beside an EPHEMERAL capped at 16 GiB, three times what
     each holds; both state their size, so each is made at its own on the
@@ -1398,12 +1411,11 @@ are the rules a node volume lives by:
     label `u-<name>` that Talos wrote to it
     ([declarative/physical.md](../declarative/physical.md) §2). The same
     configuration labels the node with the volume's name, and the
-    cluster sees a `local-path` class whose pool is the mount (below).
+    cluster sees a static volume over a directory of the mount (below).
     No OCI CSI driver, no cloud controller.
 -   **The row's name is the dataset's identity**, in every place it
     appears: the OCI volume's logical name, the partition label, the
-    mount path, the node label and the class,
-    `conventions.node_volume_class(row)`. A renamed row is therefore a
+    mount path and the node label. A renamed row is therefore a
     protected volume deleted, which Pulumi refuses; moving a dataset to
     a new name is a migration, never an edit.
 -   **Talos formats a volume only where its disk probe finds nothing.**
@@ -1420,12 +1432,13 @@ are the rules a node volume lives by:
     that a volume row names. Once located, a partition carrying XFS is
     mounted as it is, and one carrying another filesystem is refused
     rather than mounted. A located partition on which the probe finds
-    no filesystem at all is formatted. For the hath cache both
-    formatting paths cost a reseed, which is accepted because it is
-    preserved rather than backed up and is recovered by reseeding
-    (§3.3); the rule above is what keeps any other data off those
-    paths. The dataset's own disk has free space only between an OCI
-    resize and the node's next boot, when `grow` extends the partition
+    no filesystem at all is formatted. Either formatting loses the
+    cache, which is accepted because it is preserved rather than backed
+    up (§3.3), and neither passes in silence: the pod waits for a
+    directory a formatted volume does not have, until a person makes it
+    and the client reseeds (operations.md §10.4). The rule above is what
+    keeps any other data off those paths. The dataset's own disk has
+    free space only between an OCI resize and the node's next boot, when `grow` extends the partition
     into it. A disk re-attached in that window can gain a second, empty
     `u-<name>` partition, if Talos looks for the volume before the
     existing partition has been discovered, and every boot after that
@@ -1435,47 +1448,32 @@ are the rules a node volume lives by:
     and before any rebuild of the node. Nothing is encrypted: every key source Talos offers either
     binds the dataset to a machine that a rebuild replaces or puts the
     key in the instance's own metadata.
--   **A node volume is a `local-path` pool, and needs no mechanism of
-    its own.** The provisioner's configuration keys its pools by class,
-    so `k8s-base` derives one class per row, `cloud-block-<row>`, whose
-    pool is the row's mount, `/var/mnt/<name>`, stated for every node
-    (`DEFAULT_PATH_FOR_NON_LISTED_NODES`), which spares it a Kubernetes
-    node name. Each class reclaims `Retain`, names each claim's directory
-    `<namespace>/<claim>/` inside the pool (the parameter `pathPattern`),
-    so that a claim made again finds its directory, and hands out
-    `local` volumes (the annotation `defaultVolumeType`). An application
-    declares an ordinary `claim` of the class, and the pod that consumes
-    it needs no node selection of its own: the class places it.
--   **The class confines its consumers to the node carrying the
-    volume.** Each class allows one topology, the node label with the
-    row's name, which only the volume's node carries. The scheduler holds
-    every candidate node of a pod against the allowed topologies of each
-    claim it still has to provision, as a selector over the node's
-    labels, and drops each node outside them from the pod's candidates.
-    A consumer that selects no node therefore lands on the volume's node.
-    One that selects another node, or that the volume's node cannot take
-    for its other constraints or its resources, is never scheduled, and
-    its claim is never handed to the provisioner. Its `FailedScheduling`
-    event counts each node dropped this way under `didn't find available
-    persistent volumes to bind`. The topology is the label rather than
-    `kubernetes.io/hostname` so that the class names no Kubernetes node:
-    a volume that moves to another node changes which node carries the
-    label and leaves the class as it is. The provisioner reads no
-    topology of its own; it provisions on the node the scheduler
-    selected and pins the volume there by hostname.
--   **A volume that failed to mount still cannot take the data**, and
-    neither half needs a step of its own. Talos leaves the mount point
-    behind on the node's own disk once it has mounted a volume there, so
-    what the data meets is that plain directory:
-    -   **At provisioning.** The helper pod's `hostPath` asks for
-        `DirectoryOrCreate`, but the kubelet's view of `/var/mnt` is
-        read-only, and it can create nothing inside a plain directory
-        there (declarative/physical.md §2). The helper does not start,
-        the claim stays pending, and nothing lands on the node's disk.
-    -   **At every later start.** A `local` volume's path has to exist,
-        and with the volume unmounted the claim's directory inside it
-        does not, so the kubelet refuses the volume and the pod stays
-        pending until the volume is back.
+-   **New rule: a node volume reaches its application as a static volume
+    over the directory its data lies in, which the volume's row names.**
+    The application names the row, and `node_volume_claim` declares the
+    volume and its claim. No provisioner makes the directory or its
+    name, so a cluster made from empty has the data back with the two
+    objects. The directory (`conventions.node_volume_directory`) is
+    inside the mount and never its root, whose owner and mode Talos sets
+    again at each mount: the kubelet would then walk every file of the
+    volume to give it back to its pod's group (§2). The volume's node
+    affinity is the node label with the row's name, so its consumer
+    selects no node and lands on the node that carries the volume, and a
+    volume that moves changes which node carries the label and nothing
+    else.
+-   **`k8s-base` also serves a class over each node volume**,
+    `cloud-block-<row>` (`conventions.node_volume_class(row)`), a pool of
+    local-path-provisioner at the row's mount. The provisioner names a
+    claim's directory in it, `<namespace>/<claim>/`, and hands out a
+    volume of the type `local` that reclaims `Retain`, so a claim made
+    again under its name finds its directory. The class allows one
+    topology, the node label with the row's name, which places its
+    consumers. hath's claim of it is mounted by no pod
+    ([declarative/workloads.md](../declarative/workloads.md) §4).
+-   **A volume that failed to mount cannot take the data.** Talos leaves
+    the mount point behind on the node's own disk, and the directory
+    inside it is not there, so the kubelet refuses the volume and the pod
+    waits until the volume is back.
 
 **Lifting the quarantine: the criterion is not on file.** Containment
 has two levers and only one of them has a written test. *Admitting

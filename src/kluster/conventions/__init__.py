@@ -186,7 +186,8 @@ node volume
     claims it, so an entry is named after its claimant and the type is not;
     that name is also its dataset's identity on the node, its mount path, its
     node label and its storage class (`cloud.node_volume_mount`,
-    `cloud.NODE_VOLUME_LABEL`, `cluster.node_volume_class`).
+    `cloud.NODE_VOLUME_LABEL`, `cluster.node_volume_class`). The entry also
+    says where in the mount the dataset lies (`cloud.node_volume_directory`).
 
 thin pool
     The LVM thin pool that claims of the classes `local` and `local-clone`
@@ -294,6 +295,7 @@ from kluster.conventions.cloud import (
     VCN_SUBNET_CIDR,
     FollowsDedicatedVip,
     NodeVolumeEntry,
+    node_volume_directory,
     node_volume_mount,
 )
 from kluster.conventions.cluster import (
@@ -346,6 +348,7 @@ from kluster.conventions.cluster import (
     SC_LOCAL_CLONE,
     SC_LOCAL_PATH,
     SC_NAS,
+    SC_NODE_VOLUME,
     SCRAPER,
     SEALING_CERTIFICATE,
     SEALING_CONTROLLER,
@@ -580,6 +583,7 @@ __all__ = (
     'SC_LOCAL_CLONE',
     'SC_LOCAL_PATH',
     'SC_NAS',
+    'SC_NODE_VOLUME',
     'SEALING_CERTIFICATE',
     'SEALING_CONTROLLER',
     'SEALING_NAMESPACE',
@@ -639,6 +643,7 @@ __all__ = (
     'gateway',
     'max_age',
     'node_volume_class',
+    'node_volume_directory',
     'node_volume_mount',
     'overlay',
     'repo_path',

@@ -595,11 +595,7 @@ def node_volume_document(name: str) -> dict[str, Any]:
 
 
 def node_volume_label_patch(name: str) -> dict[str, Any]:
-    """Label the node carrying the node volume `name` with it.
-
-    The label is the topology the volume's class allows, which confines the
-    class's consumers to this node (cluster/storage.md §6).
-    """
+    """Label the node carrying the node volume `name` with it, under `conventions.NODE_VOLUME_LABEL` (cluster/storage.md §6)."""
     return {'machine': {'nodeLabels': {conventions.NODE_VOLUME_LABEL: name}}}
 
 

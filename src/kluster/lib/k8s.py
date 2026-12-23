@@ -1,22 +1,23 @@
 """Kubernetes helpers for the `k8s-base` and `apps` stacks.
 
 What both stacks need: checking the kubeconfig their Kubernetes provider is
-opened with and reading when its client certificate expires, installing a pinned upstream chart with its objects created in
-the order they need (`kluster.lib.install_order`), reaching into what one
-rendered, creating a namespace at its Pod Security level, declaring the
-ConfigMap a running container reads at its start (`immutable_config_map`),
-declaring a SealedSecret in the shape
+opened with and reading when its client certificate expires, installing a
+pinned upstream chart with its objects created in the order they need
+(`kluster.lib.install_order`), reaching into what one rendered, creating a
+namespace at its Pod Security level, declaring the ConfigMap a running
+container reads at its start (`immutable_config_map`), declaring a SealedSecret
+in the shape
 [declarative/cluster-infra.md](../../docs/declarative/cluster-infra.md) §1.1
-fixes -- for a row of the sealed census, from the row -- labeling a
-Service into a Cilium load-balancer pool, and stating the constraints on the
-nodes a pod may run on, typed or as JSON (`Constraints`), which every
-component that runs a pod states, the platform's as well as the applications',
-with the home site's node selector (`HOME_NODE_SELECTOR`) for a volume that
-only the home site reaches, and building a container's memory and CPU on the
-evidence they rest on (`Resources`). Anything specific to one component
-belongs with that component, not here. A pinned release manifest is fetched
-by `kluster.lib.release_assets`, which imports no bindings, so `update_crds`
-can run it while it regenerates them.
+fixes -- for a row of the sealed census, from the row -- labeling a Service
+into a Cilium load-balancer pool, and stating the constraints on the nodes a
+pod may run on, typed or as JSON (`Constraints`), which every component that
+runs a pod states, the platform's as well as the applications', with the node
+selector of a label (`node_selector`) for a volume that only the nodes carrying
+it reach, the home site's (`HOME_NODE_SELECTOR`) among them, and building a
+container's memory and CPU on the evidence they rest on (`Resources`). Anything
+specific to one component belongs with that component, not here. A pinned
+release manifest is fetched by `kluster.lib.release_assets`, which imports no
+bindings, so `update_crds` can run it while it regenerates them.
 
 These are functions returning provider resources rather than subclasses of
 them. A subclass buys nothing over a call — the resource is the resource — and
@@ -106,6 +107,7 @@ __all__ = (
     'kubeconfig_from',
     'lb_pool_labels',
     'namespace',
+    'node_selector',
     'on_architecture',
     'pick_resource',
     'rendered_template',
@@ -1376,11 +1378,11 @@ def lb_pool_labels(pool: str) -> dict[str, str]:
     return {conventions.LB_POOL_LABEL: pool}
 
 
-# -- The home site ------------------------------------------------------------
+# -- A label's node selector ---------------------------------------------------
 
 
-def _home_selector() -> tuple[k8s.core.v1.NodeSelectorArgs, Mapping[str, Any]]:
-    """The required node selector of the home site, by `conventions.SITE_LABEL`, typed and as JSON.
+def node_selector(key: str, value: str) -> tuple[k8s.core.v1.NodeSelectorArgs, Mapping[str, Any]]:
+    """The node selector of the nodes whose label `key` holds `value`, typed and as JSON.
 
     Both forms are written here, from the one requirement, so the typed and
     JSON selectors cannot part.
@@ -1388,26 +1390,18 @@ def _home_selector() -> tuple[k8s.core.v1.NodeSelectorArgs, Mapping[str, Any]]:
     typed = k8s.core.v1.NodeSelectorArgs(
         node_selector_terms=[
             k8s.core.v1.NodeSelectorTermArgs(
-                match_expressions=[
-                    k8s.core.v1.NodeSelectorRequirementArgs(
-                        key=conventions.SITE_LABEL, operator='In', values=[conventions.Site.HOME]
-                    )
-                ]
+                match_expressions=[k8s.core.v1.NodeSelectorRequirementArgs(key=key, operator='In', values=[value])]
             )
         ]
     )
-    as_json = {
-        'nodeSelectorTerms': [
-            {'matchExpressions': [{'key': conventions.SITE_LABEL, 'operator': 'In', 'values': [conventions.Site.HOME]}]}
-        ]
-    }
+    as_json = {'nodeSelectorTerms': [{'matchExpressions': [{'key': key, 'operator': 'In', 'values': [value]}]}]}
     return typed, as_json
 
 
 #: The home site's nodes, as a node selector, typed and as JSON: the nodes
 #: whose `conventions.SITE_LABEL` says home. A volume that only the home site
 #: reaches, such as the NAS's, states it as its node affinity.
-HOME_NODE_SELECTOR, HOME_NODE_SELECTOR_JSON = _home_selector()
+HOME_NODE_SELECTOR, HOME_NODE_SELECTOR_JSON = node_selector(conventions.SITE_LABEL, conventions.Site.HOME)
 
 
 # -- Node constraints ----------------------------------------------------------
@@ -1463,7 +1457,7 @@ class Keeper(StrEnum):
     apart from the first's, so the pod could find the two on two nodes.
     """
     NODE_VOLUME = 'node volume'
-    """A volume that is on one node before any pod is placed, which the volume's own class decides."""
+    """A volume over a node volume, which is attached to one node before any pod is placed."""
     DEVICE = 'device'
     """A device that a node offers, which the pod requests: the nodes that offer it carry a label (`Kept.offered_on`)."""
 

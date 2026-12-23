@@ -437,6 +437,13 @@ def test_a_volume_is_mounted_under_its_own_name() -> None:
     assert conventions.node_volume_mount('example') == '/var/mnt/example'
 
 
+@pytest.mark.parametrize('directory', ['', '.', '/data', '..', 'data/../..', 'data/'])
+def test_a_volumes_dataset_lies_in_a_directory_inside_the_mount(directory: str) -> None:
+    """At the root the kubelet would walk every file at each boot, and a path that leaves the mount is another disk's."""
+    with pytest.raises(ValueError, match='inside its mount'):
+        _ = conventions.NodeVolumeEntry(node='cp3', size_gb=1, directory=directory)
+
+
 def test_no_node_carries_two_volumes() -> None:
     """Checked after the sentinel resolves, which is where two rows can collide.
 
@@ -469,7 +476,7 @@ def test_the_following_volume_is_wherever_the_dedicated_vip_is() -> None:
 
     assert hath.node is conventions.FOLLOWS_DEDICATED_VIP
     assert hath.attached_node == conventions.DEDICATED_VIP_NODE
-    assert conventions.NodeVolumeEntry(node='cp3', size_gb=1).attached_node == 'cp3'
+    assert conventions.NodeVolumeEntry(node='cp3', size_gb=1, directory='data').attached_node == 'cp3'
 
 
 def test_the_block_quota_admits_the_largest_volume_and_a_restore_beside_it() -> None:

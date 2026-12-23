@@ -471,11 +471,12 @@ def nas_volumes(monitor: Recorder) -> dict[tuple[str, str], Mapping[str, Any]]:
     return {
         (it.inputs['spec']['claimRef']['namespace'], it.inputs['spec']['claimRef']['name']): it.inputs['spec']
         for it in monitor.of_type(VOLUME)
+        if it.inputs['spec']['storageClassName'] == conventions.SC_NAS
     }
 
 
 def node_volume_claims(monitor: Recorder) -> set[tuple[str, str]]:
-    """Every claim on a node volume's class the run declares, by its namespace and name."""
+    """Every claim on a node volume the run declares, by its namespace and name."""
     return {
         (it.inputs['metadata']['namespace'], it.inputs['metadata']['name'])
         for it in monitor.of_type('kubernetes:core/v1:PersistentVolumeClaim')

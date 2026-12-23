@@ -58,17 +58,34 @@ class NodeVolumeEntry:
     attachment, and the attachment is protected, so the volume migration that
     implies surfaces as a refusal rather than as a silent break at cutover.
 
-    The entry carries no path, because the name is the dataset's identity in
-    every layer it passes through: the OCI volume's logical name, the Talos
-    user volume and the partition label Talos writes for it (`u-<name>`),
-    the path Talos mounts it at (`node_volume_mount`), and the value of the
-    node's `NODE_VOLUME_LABEL`. Renaming a row therefore renames the OCI
-    volume, which is a delete of a protected resource that Pulumi refuses; a
-    rename is a migration — move the data, then the row — and never an edit.
+    The name is the dataset's identity in every layer it passes through: the
+    OCI volume's logical name, the Talos user volume and the partition label
+    Talos writes for it (`u-<name>`), the path Talos mounts it at
+    (`node_volume_mount`), and the value of the node's `NODE_VOLUME_LABEL`.
+    Renaming a row therefore renames the OCI volume, which is a delete of a
+    protected resource that Pulumi refuses; a rename is a migration — move the
+    data, then the row — and never an edit.
+
+    `directory` is where in the volume the dataset lies, relative to its mount
+    (`node_volume_directory`): one, since a volume carries one dataset. It is
+    never the mount's root, whose owner and mode Talos sets at every mount, so
+    that the kubelet would walk every file to give the volume back to its
+    pod's group (storage.md §6); the type refuses the root, and a path that
+    leaves it. The value says where the data is and moves none of it: one that
+    names another directory has the pod wait for a directory that is not
+    there, or start on what that one holds.
     """
 
     node: str | FollowsDedicatedVip
     size_gb: int
+    directory: str
+
+    def __post_init__(self) -> None:
+        if any(part in ('', '.', '..') for part in self.directory.split('/')):
+            raise ValueError(
+                "a node volume's dataset lies in a directory inside its mount, stated relative to it, "
+                f'not in {self.directory!r}'
+            )
 
     @property
     def attached_node(self) -> str:
@@ -88,7 +105,7 @@ class NodeVolumeEntry:
 #: invariants the type cannot carry are held by `tests/test_conventions.py`,
 #: after the sentinel resolves.
 NODE_VOLUMES: Mapping[str, NodeVolumeEntry] = {
-    'hath-cache': NodeVolumeEntry(node=FOLLOWS_DEDICATED_VIP, size_gb=55),
+    'hath-cache': NodeVolumeEntry(node=FOLLOWS_DEDICATED_VIP, size_gb=55, directory='hath/cache-g0'),
 }
 
 #: Where Talos mounts every user volume: its `constants.UserVolumeMountPoint`.
@@ -101,18 +118,21 @@ USER_VOLUME_ROOT = '/var/mnt'
 def node_volume_mount(name: str) -> str:
     """The path a node volume is mounted at on its node, from the row's name.
 
-    The pool of the row's `local-path` class (`cluster.node_volume_class`),
-    which hands out a directory *inside* this path for each claim, never the
-    path itself (storage.md §6).
+    Data lies in a directory inside it, never at the path itself
+    (`NodeVolumeEntry`; storage.md §6).
     """
     return f'{USER_VOLUME_ROOT}/{name}'
 
 
+def node_volume_directory(row: str) -> str:
+    """The path on its node of the directory the dataset of the node volume `row` lies in; a name that is no row is a `KeyError`."""
+    return f'{node_volume_mount(row)}/{NODE_VOLUMES[row].directory}'
+
+
 #: The node label naming the volume a node carries, with the row's name as its
-#: value. The row's class (`cluster.node_volume_class`) allows it as its one
-#: topology, so the scheduler places every consumer of the class on the
-#: volume's node, and a consumer needs no node selection of its own
-#: (storage.md §6). Placement is thereby a fact about the node rather than a
+#: value. It is in the machine configuration of the node the volume attaches
+#: to, so a constraint on it holds a pod to the volume's node, whichever that
+#: is (storage.md §6). Placement is thereby a fact about the node rather than a
 #: string a workload repeats (rfc-002 §10.5). One key is enough because a node
 #: carries at most one volume.
 NODE_VOLUME_LABEL = f'{LABEL_DOMAIN}/node-volume'

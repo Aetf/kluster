@@ -21,7 +21,7 @@ Every app is a `Component` subclass (putils, RFC-001) that owns:
 | Namespace | created by the component (never shared) with `application_namespace` (`kluster.lib.k8s`), which enforces its level and gives it `conventions.routes.ROUTE_LABEL`, the label the Gateways admit routes from; a namespace with no route carries it too | README.md §1, cluster-infra.md §2 |
 | Workload | Deployment/StatefulSet with **honest requests/limits** — every pod carries a CPU limit and a memory limit, since the scheduler may place any pod on a cloud node, where etcd shares the cores (nodes.md §1.1); requests are what the pod runs at, and the scheduler fits the requests of a control plane's pods into the allocatable its reservation leaves (nodes.md §1.1); each container's figures are built from `Resources` (`kluster.lib.k8s`) on a basis, which is the evidence. Only a reading on this cluster holds a limit: a measured basis states the container's own peaks here, the limits they were read under and the node classes they were read on (nodes.md §4.4), and holds a limit it was read under and did not run into, and no other: `Resources` refuses any other limit — one under its peak, one moved from where it was read, or one its reading ran into — unless the limit gives the reason it stands, and refuses a reason on a limit its reading holds. A measured basis also states the container's start, from its process starting to its first healthy answer, which a running reading says nothing of: a start faults in the pages of the container's binary, which the kernel charges to the container, and under a memory limit that binary and the start's heap do not fit in, the start reads its binary back from disk at the cost of CPU its CPU limit throttles, so a container that runs within its limits can fail every start under them and loop once it restarts. The start's memory is read on a start whose binary the page cache does not hold, or bounded by the binary's size beside the peak of the heap over a start; its time is read under a CPU limit on the node classes it names, and holds on those alone, as any CPU reading does, against the window its probes allow, until a liveness or startup probe kills it or, under a readiness probe alone, until its Deployment's progress deadline. `Resources` refuses a memory limit the start's peak reaches 95 % of, and a CPU limit below the one the start was read under or one it answered past its window under, whatever reason the limit gives; a container no probe watches says so in the start's place (`Unprobed`). Until a container has run here, its figures are an estimate, said to be one; one the legacy cluster also runs cites the legacy declaration's requests and limits and its 30-day peaks, each CPU peak naming its node, homelab or VPS, as a reference for the shape of its need, not as numbers to carry over, the two clusters differing in node CPU architecture and in the workloads themselves. Its wave's soak end replaces either with a measured basis (cluster/migration.md §0 rule 7). A peak at its limit, or a container killed or throttled there, ran into its limit, which is then no evidence of its need: the limit goes above it, or the declaration argues why what the limit cut is not a need of the container's, and either is read again. Requests are sized from evidence, not idle numbers (the JuiceFS-sidecar lesson, storage.md §6) | nodes.md §§1, 4.4 |
 | Start | **New rule:** a pod whose server exits, fails or stays broken at its start without its database, a store in its namespace or the portal names each with `starts_after` (`kluster.components.apps.startup`), as the object that declares it: the `Database` that `database` returns (§4), the store's Service, or the `Issuer` the program hands the component. The pod gets one of its `initContainers` for each, named `wait-` and the Service of what it waits for, which ends once that is ready at the address the server dials, and which runs at every start of a pod. A database or a store is ready when it takes a connection there, and the portal when it serves its discovery document there, since the Gateway in front of it takes a connection for a portal that is down too. What the server dials later, or waits for by itself, is not named, since a wait would make that thing's outage this application's | style/pulumi.md, "Runtime behavior belongs to the runtime"; operations.md §13.3 |
-| Storage | by the two-axis selection in §2 (performance × persistence; fixed assets → NAS/object), through `claim` and `nas_claim` on the application base (`kluster.components.apps.storage`) | §2, storage.md §2 |
+| Storage | by the two-axis selection in §2 (performance × persistence; fixed assets → NAS/object), through `claim`, `nas_claim` and `node_volume_claim` on the application base (`kluster.components.apps.storage`) | §2, storage.md §2 |
 | Backup | the `retention` every `claim` takes: a **retention class**, never an ad-hoc schedule, or `off` with its reason (§3) | §3, storage.md §3.1 |
 | Exposure | the component receives its application's `Exposure`, its row of `conventions.routes.EXPOSURES`, and makes one call, `expose(exposure)` (`kluster.components.apps.exposure`, which the application base re-exports), with the Service its routes forward to, the pods its raw ports select and the fronts the `apps` program read (dns.md §5). Per `Route`, one `HTTPRoute` for each Gateway its fields set (`route`, in the same module); the gate is a field of its `internet` side and puts the ExternalAuth filter → Authelia on that route alone, so the home side is ungated (cluster-infra.md §2, which holds the gate's Cilium floor); every route that forwards a request without a gate removes the portal's identity headers from it; `media` on the row is the explicit "IoT may reach this" decision, recorded on the row rather than at a call site (jellyfin; physical/gateway.md §4.2). A `Passthrough` row is refused by name: Cilium drops a passthrough listener together with the zone's wildcard listener on the same port (cluster-infra.md §2). Per `PortRedirect`, one `HTTPRoute` for each Gateway it sets, whose one rule is a `308` to the same name at a raw port of the exposure, with no backend and no gate: how a client that names a pod's own TLS with no port reaches its raw port (the discovery server, [Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)). Per `Port`, one shape whatever its fronts: a LoadBalancer Service for each Gateway it sets, at that front's addresses, under the `Cluster` traffic policy every Service on a shared address takes (architecture.md §3.1) and with `allocateLoadBalancerNodePorts: false`, a home side at its Gateway's VIP under that Gateway's sharing key; the row's NLB listener, the site's forward and its pinhole are `physical`'s (physical.md §1); and one allow admitting the world on the port and its transports alone. A component merges unwired, and is wired into the `apps` program by its application's land (sources-of-truth.md §3), with the fronts and the `dns` stack's zone identifiers the program read | architecture.md §3.6, dns.md §5 |
 | DNS | `expose` declares, for each name the exposure publishes, one CNAME to the cluster anchor, proxied exactly where its row is, in the zone whose identifier the `dns` stack exports (dns.md §5); the split-horizon rewrite a row implies is applied by the `dns` stack from the same declaration, not by this one (dns.md §3) | dns.md |
@@ -39,8 +39,9 @@ answered at the node's public address, ahead of its firewall
 (cluster-infra.md §2);
 cross-namespace reach-ins; unbudgeted sidecars;
 cluster-scoped resources (those belong to `k8s-base` and go through its
-closed-list rule), save the PersistentVolume of a `nas_claim`, which is
-bound to its claim by name and to no other (§2).
+closed-list rule), save the PersistentVolume of a `nas_claim` or a
+`node_volume_claim`, which is bound to its claim by name and to no other
+(§2).
 
 Namespaces are created with **Pod Security `restricted` enforced** by
 default — non-root, no added capabilities, RuntimeDefault seccomp
@@ -205,9 +206,10 @@ claim, never at the claim's root.
     a node that outlives its pod, of `size` GiB. A cache that lives as
     long as its pod and is too large for an `emptyDir` is a generic
     ephemeral volume of `local` in the pod instead (storage.md §2).
-    `storage_class` is named only for a node volume's claim. It,
-    `moving_to` and `stopped` are taken beside `off` alone, since a
-    claim under a class is of `local` and restores itself. `retention` is
+    `storage_class` is named by one claim: hath's of its node volume's
+    `local-path` class (§4). It, `moving_to` and `stopped` are taken
+    beside `off` alone, since a claim under a class is of `local` and
+    restores itself. `retention` is
     `backed(<class>, <key>, restore_as_of=None)`, a retention class (§3)
     with the namespace's writer key, or `off('<reason>')`, which emits
     the claim alone and takes no key, since `off` has no writer scope. The key is the ciphertext of the namespace's sealed writer
@@ -240,8 +242,7 @@ claim, never at the claim's root.
     is the one claim on a node its pod mounts: `claim` refuses a claim
     being moved, into any class, beside a second claim on a node, of any
     kind, a second claim being moved included. `protect` protects the
-    claim, for precious data and for a node volume's (storage.md §3.3).
-    The caller's `opts`
+    claim, for precious data (storage.md §3.3). The caller's `opts`
     carries the dependency on the namespace, which `namespace` names as
     a plain string, since the repository's path is built from it.
 -   **`AsOf(time, previous=0)`**, as the `restore_as_of` of `backed`,
@@ -289,12 +290,17 @@ claim, never at the claim's root.
     there, and states the home site itself (`NasClaim.constraints`), so
     that it is held there as a pod at home is. The export is one filesystem with no dataset boundary under
     it, so a new path needs no census and no change to the export.
--   **`cloud-block-<row>`**, `conventions.node_volume_class(row)`, is the
-    class a node volume's data is claimed under: an ordinary `claim`
-    with that `storage_class` (storage.md §6). The pod that consumes it
-    needs no node selection: the class's allowed topology matches the
-    volume's node label (`conventions.NODE_VOLUME_LABEL`), so the
-    scheduler places the pod on the node carrying the volume.
+-   **`node_volume_claim(resource_name, name, row, *, namespace)`** is a
+    static PersistentVolume over the dataset of the node volume `row`
+    (`conventions.NODE_VOLUMES`) and its claim, for data that outlives
+    the cluster's record of it (storage.md §6). The row says where in
+    the volume the dataset lies, and the application does not. It takes
+    no retention, since nothing backs up what it holds. The volume's
+    node affinity is the node volume's label
+    (`conventions.NODE_VOLUME_LABEL`), so every pod that mounts it lands
+    on the node carrying the row and selects no node, and states the
+    node volume's hold (`NodeVolumeClaim.constraints`). The call makes
+    no directory: the pod waits where the row's is not there.
 
 **A pod writes to the NAS as the export's anonymous user.** The export
 squashes every client, so every NFS write arrives as one user, whatever
@@ -309,7 +315,7 @@ media root whole (originals, thumbnails and encoded video) + a claim,
 export, since hard links into `Media` need one mount + a claim,
 `STANDARD`, for its config/state; syncthing, the one instance, with
 dav beside it = `nas_claim('Sync')` + a claim, `STANDARD`, for its index
-and device key; hath = one claim of its row's class, `off`, the client's
+and device key; hath = `node_volume_claim('hath-cache')`, the client's
 state beside the cache — **preserved but not backed**: the cache is a
 slice of the globally distributed H@H archive, not scratch, yet like NAS
 volumes its safety net is outside the cluster backup regime: the H@H
@@ -402,19 +408,19 @@ per-app number:
 -   **Dedicated-VIP workload (hath)**: its row's one raw port at the
     `Dedicated` front, which `expose` declares as a LoadBalancer Service
     at the dedicated VIP's node's own address, shared with `internet-gw`
-    (§1, Exposure) + a claim of its cache volume's
-    class (`cloud-block-<row>`, storage.md §6) + strict CPU limits + the
-    exporter of its readings, a Deployment of its own that mounts the
-    claim's log directory read-only (§1, Monitoring). All of them are in
-    the one component (architecture.md §3.2), and none of them names a
-    node: the volume's entry declares that it
-    follows the dedicated VIP, so the volume's node label and the VIP
-    are on the same machine by construction. The component declares no
-    egress: the reserved address is on the dedicated node's primary
-    private address (architecture.md §3.2), so the client leaves by its
-    node's own address, through the node's masquerading, as every pod on
-    that node does. The cache volume and its claim are `protect=True` and
-    moved-never-recreated (storage.md §3.3).
+    (§1, Exposure) + a `node_volume_claim` of its cache volume
+    (storage.md §6) + strict CPU limits + the exporter of its readings,
+    a Deployment of its own that mounts the claim's log directory
+    read-only (§1, Monitoring). All of them are in the one component
+    (architecture.md §3.2), and none of them names a node: the volume's
+    entry declares that it follows the dedicated VIP, so the volume's
+    node label and the VIP are on the same machine by construction. The
+    component declares no egress: the reserved address is on the
+    dedicated node's primary private address (architecture.md §3.2), so
+    the client leaves by its node's own address, through the node's
+    masquerading, as every pod on that node does. The cache volume is
+    `protect=True` and moved-never-recreated (storage.md §3.3); its
+    claim holds none of the data and is not protected.
 -   **Split-horizon app (immich)**: one set of pods and one name, a
     `Route` of its row that sets both `internet` and `lan`
     (`conventions.routes.Route`; immich's is in rfc-008 §4.1). An
@@ -438,22 +444,25 @@ per-app number:
     hostname behind Authelia forward-auth on `internet-gw`, plus the
     LAN rewrite to `lan-gw` — continuing the legacy `bt.` entry rather
     than going rewrite-only.
--   **Block-volume app (hath's cache)**: an ordinary `claim` of the
-    node volume's class, `cloud-block-<row>`, a `local-path` class
-    served from the node volume the `physical` stack attached
-    (`conventions.node_volume_class(row)` over
-    `conventions.NODE_VOLUMES`), protected; the client selects no node,
-    since the class's topology places it on the volume's node. The
-    provisioner hands out a directory inside the volume, `/var/mnt/<name>/<namespace>/<claim>/`
-    — never the mount point, so a volume that failed to mount is a
-    claim that stays pending, or a path missing at the pod's start
-    (storage.md §6). `off` on record — the H@H network's own
-    replication is the dataset's redundancy (storage.md §3.3). No
-    sidecar, no privileged namespace for the application, and no
-    filesystem between the app and its data. The claim is
-    `ReadWriteOnce`, which a second pod on its node mounts, so the
-    exporter beside the client reads the client's log file through the
-    same claim, placed on the volume's node by the volume.
+-   **Block-volume app (hath's cache)**: a `node_volume_claim`, a static
+    volume over the dataset of the node volume the `physical` stack
+    attached (a row of `conventions.NODE_VOLUMES`). The client selects
+    no node, since the volume's node affinity places it on the node
+    volume's node. The row names the directory,
+    `/var/mnt/<name>/<directory>`, inside the volume and never the mount
+    point, so a volume that failed to mount is a path missing at the
+    pod's start (storage.md §6). The H@H network's own replication is
+    the dataset's redundancy (storage.md §3.3). No sidecar, no
+    privileged namespace for the application, and no filesystem between
+    the app and its data. The claim is `ReadWriteOnce`, which a second
+    pod on its node mounts, so the exporter beside the client reads the
+    client's log file through the same claim, placed on the volume's
+    node by the volume. The component also declares a claim of the node
+    volume's `local-path` class, `cloud-block-<row>`
+    (`conventions.node_volume_class(row)`), under `off`, bound, or bound
+    at its first mount, to a volume over the same directory. No pod
+    mounts it: it is what the pods go back to where the static volume
+    has to be given up, with no data to copy.
 -   **CNPG-backed app (immich, splitpro, …)**: one call on the
     application base, **`database(resource_name, name, size, retention,
     *, namespace, image, dbname, origin, architecture, resources,

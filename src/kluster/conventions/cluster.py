@@ -460,6 +460,9 @@ SC_LOCAL_CLONE = 'local-clone'
 #: StorageClass object answers to: it is what binds the one to the other, and
 #: keeps every provisioner off both (`kluster.components.apps.storage`).
 SC_NAS = 'nas'
+#: The class the static PersistentVolume over a directory of a node volume and
+#: its claim name, which no StorageClass object answers to, as `SC_NAS`.
+SC_NODE_VOLUME = 'node-volume'
 
 
 def node_volume_class(row: str) -> str:

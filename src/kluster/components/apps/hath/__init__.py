@@ -11,25 +11,27 @@ so every pod on the node leaves through it by the node's own masquerading, and
 nothing here declares egress.
 
 **Its cache holds it to that node.** The cache and the client's state beside it
-are one claim of the node volume `CACHE_VOLUME`'s class
-(`conventions.node_volume_class`), whose allowed topology is the label of the
-node carrying the volume, so the scheduler places the client there and the pod
-selects no node. The volume's row follows the dedicated VIP
-(`conventions.FOLLOWS_DEDICATED_VIP`), so the node that holds the cache is the
-node that holds the address; a row that does not follow it is refused, since
-the client would be reached at one node and run on another. The client's
-port is answered on its own node, and the proxy replacement translates a
-connection to a local backend without rewriting its source (Cilium's
-`kubeproxy-free.rst`, "Direct Server Return (DSR)"), so the client sees each
-caller's address and keeps the network's origin check on its commands.
+are the dataset of the node volume `CACHE_VOLUME`, which a static
+PersistentVolume is over (`kluster.components.apps.storage.node_volume_claim`).
+That volume's node affinity is the label of the node carrying the node volume,
+so the scheduler places the client there and the pod selects no node. The
+volume's row follows the dedicated VIP (`conventions.FOLLOWS_DEDICATED_VIP`),
+so the node that holds the cache is the node that holds the address; a row that
+does not follow it is refused, since the client would be reached at one node
+and run on another. The client's port is answered on its own node, and the
+proxy replacement translates a connection to a local backend without rewriting
+its source (Cilium's `kubeproxy-free.rst`, "Direct Server Return (DSR)"), so
+the client sees each caller's address and keeps the network's origin check on
+its commands.
 
 **The cache is preserved, and nothing backs it up**: a slice of a distributed
-archive whose redundancy is the network it came from, so the claim takes `off`
-and is protected, and the class retains its data (cluster/storage.md §3.3;
-declarative/workloads.md §2). The claim is mounted a directory at a time at
-each directory the client's start script names, `DIRECTORIES`, which are the
-image's volumes too: a volume of the image that no mount covers would hide
-what the claim holds there.
+archive whose redundancy is the network it came from. The claim and its volume
+hold none of it, so deleting either leaves the data as it is, and what is
+protected is the OCI volume (cluster/storage.md §3.3, §6). Where the disk is
+new, the client waits until a person has prepared it (operations.md §10.4). The
+claim is mounted a directory at a time at each directory the client's start
+script names, `DIRECTORIES`, which are the image's volumes too: a volume of the
+image that no mount covers would hide what the claim holds there.
 
 **Its login is the ported Secret's**, `PORTED`: the legacy ciphertext, sealed
 namespace-wide to the legacy client's namespace, which is why the namespace is
@@ -177,7 +179,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
-from kluster.components.apps.storage import Claim, claim, off
+from kluster.components.apps.storage import NodeVolumeClaim, claim, node_volume_claim, off
 from kluster.components.monitoring.rules import TARGET_DOWN_PENDING, AlertRule
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
@@ -185,6 +187,7 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Constraints,
     Cpu,
     Estimate,
     Legacy,
@@ -233,7 +236,7 @@ NAMESPACE = 'hath'
 #: The labels its pods carry, which its raw port's Services and allow select.
 LABELS: Mapping[str, str] = {'app.kubernetes.io/name': NAME}
 
-#: The row of `conventions.NODE_VOLUMES` whose class the cache is claimed under.
+#: The row of `conventions.NODE_VOLUMES` the cache is on.
 CACHE_VOLUME = 'hath-cache'
 
 #: The legacy Secret whose ciphertext is ported as it is: the client's ID and
@@ -255,11 +258,6 @@ LOGIN = f'{ROOT}/data/client_login'
 
 #: The user and group the client runs as, which owns the claim's files.
 USER = 1000
-
-#: The cache's claim, in GiB: 49.3 GiB of data, on a volume that keeps a few
-#: GiB beside it (rfc-008 §4.2). `local-path` enforces no size; how much the
-#: client caches is its setting at the network.
-_CACHE_GIB = 50
 
 #: The file of warnings and errors of the client's current run, which it opens
 #: anew at each start, in its log directory.
@@ -435,15 +433,14 @@ def _port(exposure: Exposure) -> Port:
     return row
 
 
-def _cache_class() -> str:
-    """The class of the cache's node volume, refused unless the volume is on the node that holds the dedicated address."""
+def _refuse_volume_off_the_dedicated_node() -> None:
+    """Refuse a cache volume that is not on the node that holds the dedicated address."""
     entry = conventions.NODE_VOLUMES.get(CACHE_VOLUME)
     if entry is not None and entry.node is not conventions.FOLLOWS_DEDICATED_VIP:
         raise ValueError(
             f'the node volume {CACHE_VOLUME!r} is attached to {entry.node!r}, and the client it holds there is '
             "reached at the dedicated node's address: the volume must follow the dedicated VIP (`FOLLOWS_DEDICATED_VIP`)"
         )
-    return conventions.node_volume_class(CACHE_VOLUME)
 
 
 class Hath(Component, pulumi_type='kluster:apps:Hath'):
@@ -460,7 +457,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
 
     namespace: ApplicationNamespace
     login: crds.bitnami.v1alpha1.SealedSecret
-    cache: Claim
+    cache: NodeVolumeClaim
     deployment: k8s.apps.v1.Deployment
     exporter_config: k8s.core.v1.ConfigMap
     exporter: k8s.apps.v1.Deployment
@@ -478,7 +475,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
     ) -> None:
         # Refused before anything is registered.
         row = _port(exposure)
-        cache_class = _cache_class()
+        _refuse_volume_off_the_dedicated_node()
         super().__init__(name, opts=opts)
 
         self.namespace = application_namespace(f'{name}-namespace', name=NAMESPACE, opts=self.child_opts())
@@ -490,16 +487,21 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.login = sealed_value(f'{name}-login', PORTED, ciphertext=login, opts=in_namespace)
-        self.cache = claim(
+        self.cache = node_volume_claim(f'{name}-cache', 'cache', CACHE_VOLUME, namespace=NAMESPACE, opts=in_namespace)
+        held = self.constraints & self.cache.constraints
+        # A claim of the node volume's `local-path` class, bound, or bound at its
+        # first mount, to a volume over the same data. No pod mounts it: while
+        # it is declared, the pods can be put on it instead of `self.cache`,
+        # with no data to copy.
+        _ = claim(
             f'{name}-cache',
             'cache',
-            _CACHE_GIB,
+            50,
             off("a slice of the H@H network's archive, whose redundancy is the network it came from"),
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,
-            storage_class=cache_class,
-            protect=True,
+            storage_class=conventions.node_volume_class(CACHE_VOLUME),
             opts=in_namespace,
         )
         self.deployment = k8s.apps.v1.Deployment(
@@ -517,10 +519,8 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
                 template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.cache.pod_annotations)
-                    ),
-                    spec=self._pod(row, image=image),
+                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(LABELS)),
+                    spec=self._pod(row, held, image=image),
                 ),
             ),
             opts=self.child_opts(),
@@ -554,10 +554,8 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(EXPORTER_LABELS)),
                 template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(EXPORTER_LABELS), annotations=dict(self.cache.pod_annotations)
-                    ),
-                    spec=self._exporter_pod(exporter),
+                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(EXPORTER_LABELS)),
+                    spec=self._exporter_pod(held, image=exporter),
                 ),
             ),
             opts=self.child_opts(),
@@ -566,11 +564,10 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
 
         self.register_outputs({})
 
-    def _exporter_pod(self, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
+    def _exporter_pod(self, held: Constraints, *, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
         return k8s.core.v1.PodSpecArgs(
             automount_service_account_token=False,
-            # The claim's hold: the volume's node is where it is mounted.
-            **self.cache.constraints.pod_fields(),
+            **held.pod_fields(),
             # The client's user and group, which own the log it reads.
             security_context=restricted_pod(USER, fs_group=USER),
             containers=[
@@ -605,12 +602,12 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             ],
         )
 
-    def _pod(self, row: Port, *, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
+    def _pod(self, row: Port, held: Constraints, *, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
         return k8s.core.v1.PodSpecArgs(
             # It speaks to the network and its clients alone, and never to
             # Kubernetes.
             automount_service_account_token=False,
-            **self.cache.constraints.pod_fields(),
+            **held.pod_fields(),
             termination_grace_period_seconds=_GRACE_SECONDS,
             # The login's file is the group's to read alone, and the claim's
             # root opens to the group alone.

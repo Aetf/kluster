@@ -620,6 +620,16 @@
     where both are units outside the legacy cluster. Its sums, the
     paragraphs around the table and §6.2's figure for Wave D follow. The
     worker's 32 GiB holds them, and Wave D needs no window.
+*   **Updated:** 2026-12-23. A node volume is no `local-path` pool, and
+    hath's cache is no claim of the class `cloud-block-<row>`, where
+    §4.2's calls, its paragraphs on a node volume and on one that failed
+    to mount, and hath's row in its table say so. It is a static volume
+    of the type `local` over the directory its data lies in, the form
+    §4.2 dropped. The provisioner makes a missing directory by itself, so
+    where the disk was lost its client starts on an empty one with nobody
+    told, and a pod of the static volume waits instead.
+    [cluster/storage.md](../cluster/storage.md) §6 has the design. The
+    claim of the class stays declared, mounted by no pod.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
