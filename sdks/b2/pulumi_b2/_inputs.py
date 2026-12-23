@@ -54,15 +54,15 @@ class BucketCorsRuleArgsDict(TypedDict):
     """
     max_age_seconds: pulumi.Input[_builtins.float]
     """
-    This specifies the maximum number of seconds that a browser may cache the response to a preflight request.
+    The maximum number of seconds that a browser may cache the response to a preflight request.
     """
     allowed_headers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    If present, this is a list of headers that are allowed in a pre-flight OPTIONS's request's Access-Control-Request-Headers header value.
+    If present, the list of headers allowed in a preflight OPTIONS request's Access-Control-Request-Headers header value.
     """
     expose_headers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
     """
-    If present, this is a list of headers that may be exposed to an application inside the client.
+    If present, the list of headers that may be exposed to an application inside the client.
     """
 
 @pulumi.input_type
@@ -78,9 +78,9 @@ class BucketCorsRuleArgs:
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] allowed_operations: A list specifying which operations the rule allows.
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] allowed_origins: A non-empty list specifying which origins the rule covers.
         :param pulumi.Input[_builtins.str] cors_rule_name: A name for humans to recognize the rule in a user interface.
-        :param pulumi.Input[_builtins.float] max_age_seconds: This specifies the maximum number of seconds that a browser may cache the response to a preflight request.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] allowed_headers: If present, this is a list of headers that are allowed in a pre-flight OPTIONS's request's Access-Control-Request-Headers header value.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] expose_headers: If present, this is a list of headers that may be exposed to an application inside the client.
+        :param pulumi.Input[_builtins.float] max_age_seconds: The maximum number of seconds that a browser may cache the response to a preflight request.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] allowed_headers: If present, the list of headers allowed in a preflight OPTIONS request's Access-Control-Request-Headers header value.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] expose_headers: If present, the list of headers that may be exposed to an application inside the client.
         """
         pulumi.set(__self__, "allowed_operations", allowed_operations)
         pulumi.set(__self__, "allowed_origins", allowed_origins)
@@ -131,7 +131,7 @@ class BucketCorsRuleArgs:
     @pulumi.getter(name="maxAgeSeconds")
     def max_age_seconds(self) -> pulumi.Input[_builtins.float]:
         """
-        This specifies the maximum number of seconds that a browser may cache the response to a preflight request.
+        The maximum number of seconds that a browser may cache the response to a preflight request.
         """
         return pulumi.get(self, "max_age_seconds")
 
@@ -143,7 +143,7 @@ class BucketCorsRuleArgs:
     @pulumi.getter(name="allowedHeaders")
     def allowed_headers(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        If present, this is a list of headers that are allowed in a pre-flight OPTIONS's request's Access-Control-Request-Headers header value.
+        If present, the list of headers allowed in a preflight OPTIONS request's Access-Control-Request-Headers header value.
         """
         return pulumi.get(self, "allowed_headers")
 
@@ -155,7 +155,7 @@ class BucketCorsRuleArgs:
     @pulumi.getter(name="exposeHeaders")
     def expose_headers(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        If present, this is a list of headers that may be exposed to an application inside the client.
+        If present, the list of headers that may be exposed to an application inside the client.
         """
         return pulumi.get(self, "expose_headers")
 
@@ -269,7 +269,7 @@ class BucketFileLockConfigurationDefaultRetentionArgsDict(TypedDict):
     """
     period: NotRequired[pulumi.Input[Optional['BucketFileLockConfigurationDefaultRetentionPeriodArgsDict']]]
     """
-    How long for to make files immutable.
+    How long files remain immutable. Omit when default retention mode is none.
     """
 
 @pulumi.input_type
@@ -279,7 +279,7 @@ class BucketFileLockConfigurationDefaultRetentionArgs:
                  period: pulumi.Input[Optional['BucketFileLockConfigurationDefaultRetentionPeriodArgs']] = None):
         """
         :param pulumi.Input[_builtins.str] mode: Default retention mode (compliance|governance|none).
-        :param pulumi.Input['BucketFileLockConfigurationDefaultRetentionPeriodArgs'] period: How long for to make files immutable.
+        :param pulumi.Input['BucketFileLockConfigurationDefaultRetentionPeriodArgs'] period: How long files remain immutable. Omit when default retention mode is none.
         """
         pulumi.set(__self__, "mode", mode)
         if period is not None:
@@ -301,7 +301,7 @@ class BucketFileLockConfigurationDefaultRetentionArgs:
     @pulumi.getter
     def period(self) -> pulumi.Input[Optional['BucketFileLockConfigurationDefaultRetentionPeriodArgs']]:
         """
-        How long for to make files immutable.
+        How long files remain immutable. Omit when default retention mode is none.
         """
         return pulumi.get(self, "period")
 
@@ -313,7 +313,7 @@ class BucketFileLockConfigurationDefaultRetentionArgs:
 class BucketFileLockConfigurationDefaultRetentionPeriodArgsDict(TypedDict):
     duration: pulumi.Input[_builtins.float]
     """
-    Duration.
+    Retention duration in the specified unit of days or years.
     """
     unit: pulumi.Input[_builtins.str]
     """
@@ -326,7 +326,7 @@ class BucketFileLockConfigurationDefaultRetentionPeriodArgs:
                  duration: pulumi.Input[_builtins.float],
                  unit: pulumi.Input[_builtins.str]):
         """
-        :param pulumi.Input[_builtins.float] duration: Duration.
+        :param pulumi.Input[_builtins.float] duration: Retention duration in the specified unit of days or years.
         :param pulumi.Input[_builtins.str] unit: Unit for duration (days|years).
         """
         pulumi.set(__self__, "duration", duration)
@@ -336,7 +336,7 @@ class BucketFileLockConfigurationDefaultRetentionPeriodArgs:
     @pulumi.getter
     def duration(self) -> pulumi.Input[_builtins.float]:
         """
-        Duration.
+        Retention duration in the specified unit of days or years.
         """
         return pulumi.get(self, "duration")
 
@@ -366,6 +366,10 @@ class BucketFileVersionServerSideEncryptionArgsDict(TypedDict):
     """
     Key used in SSE-C mode.
     """
+    key_fingerprint: NotRequired[pulumi.Input[Optional[_builtins.str]]]
+    """
+    SHA-256 fingerprint of the SSE-C key; the key itself is not stored in state.
+    """
     mode: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
     Server-side encryption mode. SSE-B2 and SSE-C are supported.
@@ -376,16 +380,20 @@ class BucketFileVersionServerSideEncryptionArgs:
     def __init__(__self__, *,
                  algorithm: pulumi.Input[Optional[_builtins.str]] = None,
                  key: pulumi.Input[Optional['BucketFileVersionServerSideEncryptionKeyArgs']] = None,
+                 key_fingerprint: pulumi.Input[Optional[_builtins.str]] = None,
                  mode: pulumi.Input[Optional[_builtins.str]] = None):
         """
         :param pulumi.Input[_builtins.str] algorithm: Server-side encryption algorithm. AES256 is the only one supported.
         :param pulumi.Input['BucketFileVersionServerSideEncryptionKeyArgs'] key: Key used in SSE-C mode.
+        :param pulumi.Input[_builtins.str] key_fingerprint: SHA-256 fingerprint of the SSE-C key; the key itself is not stored in state.
         :param pulumi.Input[_builtins.str] mode: Server-side encryption mode. SSE-B2 and SSE-C are supported.
         """
         if algorithm is not None:
             pulumi.set(__self__, "algorithm", algorithm)
         if key is not None:
             pulumi.set(__self__, "key", key)
+        if key_fingerprint is not None:
+            pulumi.set(__self__, "key_fingerprint", key_fingerprint)
         if mode is not None:
             pulumi.set(__self__, "mode", mode)
 
@@ -412,6 +420,18 @@ class BucketFileVersionServerSideEncryptionArgs:
     @key.setter
     def key(self, value: pulumi.Input[Optional['BucketFileVersionServerSideEncryptionKeyArgs']]):
         pulumi.set(self, "key", value)
+
+    @_builtins.property
+    @pulumi.getter(name="keyFingerprint")
+    def key_fingerprint(self) -> pulumi.Input[Optional[_builtins.str]]:
+        """
+        SHA-256 fingerprint of the SSE-C key; the key itself is not stored in state.
+        """
+        return pulumi.get(self, "key_fingerprint")
+
+    @key_fingerprint.setter
+    def key_fingerprint(self, value: pulumi.Input[Optional[_builtins.str]]):
+        pulumi.set(self, "key_fingerprint", value)
 
     @_builtins.property
     @pulumi.getter
@@ -478,19 +498,19 @@ class BucketFileVersionServerSideEncryptionKeyArgs:
 class BucketLifecycleRuleArgsDict(TypedDict):
     file_name_prefix: pulumi.Input[_builtins.str]
     """
-    It specifies which files in the bucket it applies to.
+    The file name prefix matched by this lifecycle rule.
     """
     days_from_hiding_to_deleting: NotRequired[pulumi.Input[Optional[_builtins.float]]]
     """
-    It says how long to keep file versions that are not the current version.
+    Number of days from hiding a file version until deleting it.
     """
     days_from_starting_to_canceling_unfinished_large_files: NotRequired[pulumi.Input[Optional[_builtins.float]]]
     """
-    It cancels any unfinished large file versions after a given number of days.
+    Number of days from starting an unfinished large file until canceling it.
     """
     days_from_uploading_to_hiding: NotRequired[pulumi.Input[Optional[_builtins.float]]]
     """
-    It causes files to be hidden automatically after the given number of days.
+    Number of days from upload until hiding a file.
     """
 
 @pulumi.input_type
@@ -501,10 +521,10 @@ class BucketLifecycleRuleArgs:
                  days_from_starting_to_canceling_unfinished_large_files: pulumi.Input[Optional[_builtins.float]] = None,
                  days_from_uploading_to_hiding: pulumi.Input[Optional[_builtins.float]] = None):
         """
-        :param pulumi.Input[_builtins.str] file_name_prefix: It specifies which files in the bucket it applies to.
-        :param pulumi.Input[_builtins.float] days_from_hiding_to_deleting: It says how long to keep file versions that are not the current version.
-        :param pulumi.Input[_builtins.float] days_from_starting_to_canceling_unfinished_large_files: It cancels any unfinished large file versions after a given number of days.
-        :param pulumi.Input[_builtins.float] days_from_uploading_to_hiding: It causes files to be hidden automatically after the given number of days.
+        :param pulumi.Input[_builtins.str] file_name_prefix: The file name prefix matched by this lifecycle rule.
+        :param pulumi.Input[_builtins.float] days_from_hiding_to_deleting: Number of days from hiding a file version until deleting it.
+        :param pulumi.Input[_builtins.float] days_from_starting_to_canceling_unfinished_large_files: Number of days from starting an unfinished large file until canceling it.
+        :param pulumi.Input[_builtins.float] days_from_uploading_to_hiding: Number of days from upload until hiding a file.
         """
         pulumi.set(__self__, "file_name_prefix", file_name_prefix)
         if days_from_hiding_to_deleting is not None:
@@ -518,7 +538,7 @@ class BucketLifecycleRuleArgs:
     @pulumi.getter(name="fileNamePrefix")
     def file_name_prefix(self) -> pulumi.Input[_builtins.str]:
         """
-        It specifies which files in the bucket it applies to.
+        The file name prefix matched by this lifecycle rule.
         """
         return pulumi.get(self, "file_name_prefix")
 
@@ -530,7 +550,7 @@ class BucketLifecycleRuleArgs:
     @pulumi.getter(name="daysFromHidingToDeleting")
     def days_from_hiding_to_deleting(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        It says how long to keep file versions that are not the current version.
+        Number of days from hiding a file version until deleting it.
         """
         return pulumi.get(self, "days_from_hiding_to_deleting")
 
@@ -542,7 +562,7 @@ class BucketLifecycleRuleArgs:
     @pulumi.getter(name="daysFromStartingToCancelingUnfinishedLargeFiles")
     def days_from_starting_to_canceling_unfinished_large_files(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        It cancels any unfinished large file versions after a given number of days.
+        Number of days from starting an unfinished large file until canceling it.
         """
         return pulumi.get(self, "days_from_starting_to_canceling_unfinished_large_files")
 
@@ -554,7 +574,7 @@ class BucketLifecycleRuleArgs:
     @pulumi.getter(name="daysFromUploadingToHiding")
     def days_from_uploading_to_hiding(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        It causes files to be hidden automatically after the given number of days.
+        Number of days from upload until hiding a file.
         """
         return pulumi.get(self, "days_from_uploading_to_hiding")
 
@@ -566,7 +586,7 @@ class BucketLifecycleRuleArgs:
 class BucketNotificationRulesNotificationRuleArgsDict(TypedDict):
     event_types: pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]
     """
-    The list of event types for the event notification rule.
+    Event types for the rule. Accepted values: b2:ObjectCreated:*, b2:ObjectCreated:Upload, b2:ObjectCreated:MultipartUpload, b2:ObjectCreated:Copy, b2:ObjectCreated:Replica, b2:ObjectCreated:MultipartReplica, b2:ObjectDeleted:*, b2:ObjectDeleted:Delete, b2:ObjectDeleted:LifecycleRule, b2:HideMarkerCreated:*, b2:HideMarkerCreated:Hide, b2:HideMarkerCreated:LifecycleRule, b2:MultipartUploadCreated:*, and b2:MultipartUploadCreated:LiveRead. A wildcard matches all event types in its category, including future types.
     """
     name: pulumi.Input[_builtins.str]
     """
@@ -604,7 +624,7 @@ class BucketNotificationRulesNotificationRuleArgs:
                  object_name_prefix: pulumi.Input[Optional[_builtins.str]] = None,
                  suspension_reason: pulumi.Input[Optional[_builtins.str]] = None):
         """
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] event_types: The list of event types for the event notification rule.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] event_types: Event types for the rule. Accepted values: b2:ObjectCreated:*, b2:ObjectCreated:Upload, b2:ObjectCreated:MultipartUpload, b2:ObjectCreated:Copy, b2:ObjectCreated:Replica, b2:ObjectCreated:MultipartReplica, b2:ObjectDeleted:*, b2:ObjectDeleted:Delete, b2:ObjectDeleted:LifecycleRule, b2:HideMarkerCreated:*, b2:HideMarkerCreated:Hide, b2:HideMarkerCreated:LifecycleRule, b2:MultipartUploadCreated:*, and b2:MultipartUploadCreated:LiveRead. A wildcard matches all event types in its category, including future types.
         :param pulumi.Input[_builtins.str] name: A name for the event notification rule. The name must be unique among the bucket's notification rules.
         :param pulumi.Input['BucketNotificationRulesNotificationRuleTargetConfigurationArgs'] target_configuration: The target configuration for the event notification rule.
         :param pulumi.Input[_builtins.bool] is_enabled: Whether the event notification rule is enabled. Defaults to <span pulumi-lang-nodejs="`true`" pulumi-lang-dotnet="`True`" pulumi-lang-go="`true`" pulumi-lang-python="`true`" pulumi-lang-yaml="`true`" pulumi-lang-java="`true`" pulumi-lang-hcl="`true`">`true`</span>.
@@ -628,7 +648,7 @@ class BucketNotificationRulesNotificationRuleArgs:
     @pulumi.getter(name="eventTypes")
     def event_types(self) -> pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]:
         """
-        The list of event types for the event notification rule.
+        Event types for the rule. Accepted values: b2:ObjectCreated:*, b2:ObjectCreated:Upload, b2:ObjectCreated:MultipartUpload, b2:ObjectCreated:Copy, b2:ObjectCreated:Replica, b2:ObjectCreated:MultipartReplica, b2:ObjectDeleted:*, b2:ObjectDeleted:Delete, b2:ObjectDeleted:LifecycleRule, b2:HideMarkerCreated:*, b2:HideMarkerCreated:Hide, b2:HideMarkerCreated:LifecycleRule, b2:MultipartUploadCreated:*, and b2:MultipartUploadCreated:LiveRead. A wildcard matches all event types in its category, including future types.
         """
         return pulumi.get(self, "event_types")
 
@@ -716,15 +736,15 @@ class BucketNotificationRulesNotificationRuleTargetConfigurationArgsDict(TypedDi
     """
     url: pulumi.Input[_builtins.str]
     """
-    The URL for the webhook.
+    The HTTPS URL for the webhook.
     """
     custom_headers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleTargetConfigurationCustomHeaderArgsDict']]]]]
     """
-    When present, additional header name/value pairs to be sent on the webhook invocation.
+    Additional header name/value pairs sent with webhook requests. At most 10 headers are allowed.
     """
     hmac_sha256_signing_secret: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     """
-    The signing secret for use in verifying the X-Bz-Event-Notification-Signature.
+    The signing secret used to verify X-Bz-Event-Notification-Signature. It must be exactly 32 bytes long.
     """
 
 @pulumi.input_type
@@ -736,9 +756,9 @@ class BucketNotificationRulesNotificationRuleTargetConfigurationArgs:
                  hmac_sha256_signing_secret: pulumi.Input[Optional[_builtins.str]] = None):
         """
         :param pulumi.Input[_builtins.str] target_type: The type of the target configuration, currently "webhook" only.
-        :param pulumi.Input[_builtins.str] url: The URL for the webhook.
-        :param pulumi.Input[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleTargetConfigurationCustomHeaderArgs']]] custom_headers: When present, additional header name/value pairs to be sent on the webhook invocation.
-        :param pulumi.Input[_builtins.str] hmac_sha256_signing_secret: The signing secret for use in verifying the X-Bz-Event-Notification-Signature.
+        :param pulumi.Input[_builtins.str] url: The HTTPS URL for the webhook.
+        :param pulumi.Input[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleTargetConfigurationCustomHeaderArgs']]] custom_headers: Additional header name/value pairs sent with webhook requests. At most 10 headers are allowed.
+        :param pulumi.Input[_builtins.str] hmac_sha256_signing_secret: The signing secret used to verify X-Bz-Event-Notification-Signature. It must be exactly 32 bytes long.
         """
         pulumi.set(__self__, "target_type", target_type)
         pulumi.set(__self__, "url", url)
@@ -763,7 +783,7 @@ class BucketNotificationRulesNotificationRuleTargetConfigurationArgs:
     @pulumi.getter
     def url(self) -> pulumi.Input[_builtins.str]:
         """
-        The URL for the webhook.
+        The HTTPS URL for the webhook.
         """
         return pulumi.get(self, "url")
 
@@ -775,7 +795,7 @@ class BucketNotificationRulesNotificationRuleTargetConfigurationArgs:
     @pulumi.getter(name="customHeaders")
     def custom_headers(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleTargetConfigurationCustomHeaderArgs']]]]:
         """
-        When present, additional header name/value pairs to be sent on the webhook invocation.
+        Additional header name/value pairs sent with webhook requests. At most 10 headers are allowed.
         """
         return pulumi.get(self, "custom_headers")
 
@@ -787,7 +807,7 @@ class BucketNotificationRulesNotificationRuleTargetConfigurationArgs:
     @pulumi.getter(name="hmacSha256SigningSecret")
     def hmac_sha256_signing_secret(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        The signing secret for use in verifying the X-Bz-Event-Notification-Signature.
+        The signing secret used to verify X-Bz-Event-Notification-Signature. It must be exactly 32 bytes long.
         """
         return pulumi.get(self, "hmac_sha256_signing_secret")
 

@@ -32,13 +32,13 @@ class BucketArgs:
         """
         The set of arguments for constructing a Bucket resource.
 
-        :param pulumi.Input[_builtins.str] bucket_name: The name of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that files in this bucket can be downloaded by anybody, or 'allPrivate'.
+        :param pulumi.Input[_builtins.str] bucket_name: The bucket name. Names must be globally unique across B2 accounts. See https://www.backblaze.com/apidocs/b2-create-bucket for the naming rules. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that anybody can download files in this bucket, or 'allPrivate'. B2 validates the value when the bucket is created or updated.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] bucket_info: User-defined information to be stored with the bucket. B2 converts keys to lower case, so they are stored and returned in lower case. Each key can be up to 50 bytes long, keys starting with 'b2-' are reserved, and all values together can take up to 10000 bytes.
-        :param pulumi.Input[Sequence[pulumi.Input['BucketCorsRuleArgs']]] cors_rules: The initial list of CORS rules for this bucket.
+        :param pulumi.Input[Sequence[pulumi.Input['BucketCorsRuleArgs']]] cors_rules: The CORS rules for this bucket.
         :param pulumi.Input['BucketDefaultServerSideEncryptionArgs'] default_server_side_encryption: The default server-side encryption settings for this bucket.
         :param pulumi.Input[Sequence[pulumi.Input['BucketFileLockConfigurationArgs']]] file_lock_configurations: File lock enabled flag, and default retention settings.
-        :param pulumi.Input[Sequence[pulumi.Input['BucketLifecycleRuleArgs']]] lifecycle_rules: The initial list of lifecycle rules for this bucket.
+        :param pulumi.Input[Sequence[pulumi.Input['BucketLifecycleRuleArgs']]] lifecycle_rules: The lifecycle rules for this bucket.
         """
         pulumi.set(__self__, "bucket_name", bucket_name)
         pulumi.set(__self__, "bucket_type", bucket_type)
@@ -59,7 +59,7 @@ class BucketArgs:
     @pulumi.getter(name="bucketName")
     def bucket_name(self) -> pulumi.Input[_builtins.str]:
         """
-        The name of the bucket. **Modifying this attribute will force creation of a new resource.**
+        The bucket name. Names must be globally unique across B2 accounts. See https://www.backblaze.com/apidocs/b2-create-bucket for the naming rules. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "bucket_name")
 
@@ -71,7 +71,7 @@ class BucketArgs:
     @pulumi.getter(name="bucketType")
     def bucket_type(self) -> pulumi.Input[_builtins.str]:
         """
-        The bucket type. Either 'allPublic', meaning that files in this bucket can be downloaded by anybody, or 'allPrivate'.
+        The bucket type. Either 'allPublic', meaning that anybody can download files in this bucket, or 'allPrivate'. B2 validates the value when the bucket is created or updated.
         """
         return pulumi.get(self, "bucket_type")
 
@@ -104,7 +104,7 @@ class BucketArgs:
     @pulumi.getter(name="corsRules")
     def cors_rules(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['BucketCorsRuleArgs']]]]:
         """
-        The initial list of CORS rules for this bucket.
+        The CORS rules for this bucket.
         """
         return pulumi.get(self, "cors_rules")
 
@@ -140,7 +140,7 @@ class BucketArgs:
     @pulumi.getter(name="lifecycleRules")
     def lifecycle_rules(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['BucketLifecycleRuleArgs']]]]:
         """
-        The initial list of lifecycle rules for this bucket.
+        The lifecycle rules for this bucket.
         """
         return pulumi.get(self, "lifecycle_rules")
 
@@ -170,14 +170,14 @@ class _BucketState:
         :param pulumi.Input[_builtins.str] account_id: Account ID that the bucket belongs to.
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] bucket_info: User-defined information to be stored with the bucket. B2 converts keys to lower case, so they are stored and returned in lower case. Each key can be up to 50 bytes long, keys starting with 'b2-' are reserved, and all values together can take up to 10000 bytes.
-        :param pulumi.Input[_builtins.str] bucket_name: The name of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that files in this bucket can be downloaded by anybody, or 'allPrivate'.
-        :param pulumi.Input[Sequence[pulumi.Input['BucketCorsRuleArgs']]] cors_rules: The initial list of CORS rules for this bucket.
+        :param pulumi.Input[_builtins.str] bucket_name: The bucket name. Names must be globally unique across B2 accounts. See https://www.backblaze.com/apidocs/b2-create-bucket for the naming rules. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that anybody can download files in this bucket, or 'allPrivate'. B2 validates the value when the bucket is created or updated.
+        :param pulumi.Input[Sequence[pulumi.Input['BucketCorsRuleArgs']]] cors_rules: The CORS rules for this bucket.
         :param pulumi.Input['BucketDefaultServerSideEncryptionArgs'] default_server_side_encryption: The default server-side encryption settings for this bucket.
         :param pulumi.Input[Sequence[pulumi.Input['BucketFileLockConfigurationArgs']]] file_lock_configurations: File lock enabled flag, and default retention settings.
-        :param pulumi.Input[Sequence[pulumi.Input['BucketLifecycleRuleArgs']]] lifecycle_rules: The initial list of lifecycle rules for this bucket.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: List of bucket options.
-        :param pulumi.Input[_builtins.float] revision: Bucket revision.
+        :param pulumi.Input[Sequence[pulumi.Input['BucketLifecycleRuleArgs']]] lifecycle_rules: The lifecycle rules for this bucket.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: Bucket options returned by B2, such as S3 API access.
+        :param pulumi.Input[_builtins.float] revision: The bucket revision counter, updated when the bucket changes.
         """
         if account_id is not None:
             pulumi.set(__self__, "account_id", account_id)
@@ -253,7 +253,7 @@ class _BucketState:
     @pulumi.getter(name="bucketName")
     def bucket_name(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        The name of the bucket. **Modifying this attribute will force creation of a new resource.**
+        The bucket name. Names must be globally unique across B2 accounts. See https://www.backblaze.com/apidocs/b2-create-bucket for the naming rules. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "bucket_name")
 
@@ -265,7 +265,7 @@ class _BucketState:
     @pulumi.getter(name="bucketType")
     def bucket_type(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        The bucket type. Either 'allPublic', meaning that files in this bucket can be downloaded by anybody, or 'allPrivate'.
+        The bucket type. Either 'allPublic', meaning that anybody can download files in this bucket, or 'allPrivate'. B2 validates the value when the bucket is created or updated.
         """
         return pulumi.get(self, "bucket_type")
 
@@ -277,7 +277,7 @@ class _BucketState:
     @pulumi.getter(name="corsRules")
     def cors_rules(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['BucketCorsRuleArgs']]]]:
         """
-        The initial list of CORS rules for this bucket.
+        The CORS rules for this bucket.
         """
         return pulumi.get(self, "cors_rules")
 
@@ -313,7 +313,7 @@ class _BucketState:
     @pulumi.getter(name="lifecycleRules")
     def lifecycle_rules(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['BucketLifecycleRuleArgs']]]]:
         """
-        The initial list of lifecycle rules for this bucket.
+        The lifecycle rules for this bucket.
         """
         return pulumi.get(self, "lifecycle_rules")
 
@@ -325,7 +325,7 @@ class _BucketState:
     @pulumi.getter
     def options(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        List of bucket options.
+        Bucket options returned by B2, such as S3 API access.
         """
         return pulumi.get(self, "options")
 
@@ -337,7 +337,7 @@ class _BucketState:
     @pulumi.getter
     def revision(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        Bucket revision.
+        The bucket revision counter, updated when the bucket changes.
         """
         return pulumi.get(self, "revision")
 
@@ -367,12 +367,12 @@ class Bucket(pulumi.CustomResource):
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] bucket_info: User-defined information to be stored with the bucket. B2 converts keys to lower case, so they are stored and returned in lower case. Each key can be up to 50 bytes long, keys starting with 'b2-' are reserved, and all values together can take up to 10000 bytes.
-        :param pulumi.Input[_builtins.str] bucket_name: The name of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that files in this bucket can be downloaded by anybody, or 'allPrivate'.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketCorsRuleArgs', 'BucketCorsRuleArgsDict', 'outputs.BucketCorsRule']]]] cors_rules: The initial list of CORS rules for this bucket.
+        :param pulumi.Input[_builtins.str] bucket_name: The bucket name. Names must be globally unique across B2 accounts. See https://www.backblaze.com/apidocs/b2-create-bucket for the naming rules. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that anybody can download files in this bucket, or 'allPrivate'. B2 validates the value when the bucket is created or updated.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketCorsRuleArgs', 'BucketCorsRuleArgsDict', 'outputs.BucketCorsRule']]]] cors_rules: The CORS rules for this bucket.
         :param pulumi.Input[Union['BucketDefaultServerSideEncryptionArgs', 'BucketDefaultServerSideEncryptionArgsDict', 'outputs.BucketDefaultServerSideEncryption']] default_server_side_encryption: The default server-side encryption settings for this bucket.
         :param pulumi.Input[Sequence[pulumi.Input[Union['BucketFileLockConfigurationArgs', 'BucketFileLockConfigurationArgsDict', 'outputs.BucketFileLockConfiguration']]]] file_lock_configurations: File lock enabled flag, and default retention settings.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketLifecycleRuleArgs', 'BucketLifecycleRuleArgsDict', 'outputs.BucketLifecycleRule']]]] lifecycle_rules: The initial list of lifecycle rules for this bucket.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketLifecycleRuleArgs', 'BucketLifecycleRuleArgsDict', 'outputs.BucketLifecycleRule']]]] lifecycle_rules: The lifecycle rules for this bucket.
         """
         ...
     @overload
@@ -464,14 +464,14 @@ class Bucket(pulumi.CustomResource):
         :param pulumi.Input[_builtins.str] account_id: Account ID that the bucket belongs to.
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket.
         :param pulumi.Input[Mapping[str, pulumi.Input[_builtins.str]]] bucket_info: User-defined information to be stored with the bucket. B2 converts keys to lower case, so they are stored and returned in lower case. Each key can be up to 50 bytes long, keys starting with 'b2-' are reserved, and all values together can take up to 10000 bytes.
-        :param pulumi.Input[_builtins.str] bucket_name: The name of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that files in this bucket can be downloaded by anybody, or 'allPrivate'.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketCorsRuleArgs', 'BucketCorsRuleArgsDict', 'outputs.BucketCorsRule']]]] cors_rules: The initial list of CORS rules for this bucket.
+        :param pulumi.Input[_builtins.str] bucket_name: The bucket name. Names must be globally unique across B2 accounts. See https://www.backblaze.com/apidocs/b2-create-bucket for the naming rules. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.str] bucket_type: The bucket type. Either 'allPublic', meaning that anybody can download files in this bucket, or 'allPrivate'. B2 validates the value when the bucket is created or updated.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketCorsRuleArgs', 'BucketCorsRuleArgsDict', 'outputs.BucketCorsRule']]]] cors_rules: The CORS rules for this bucket.
         :param pulumi.Input[Union['BucketDefaultServerSideEncryptionArgs', 'BucketDefaultServerSideEncryptionArgsDict', 'outputs.BucketDefaultServerSideEncryption']] default_server_side_encryption: The default server-side encryption settings for this bucket.
         :param pulumi.Input[Sequence[pulumi.Input[Union['BucketFileLockConfigurationArgs', 'BucketFileLockConfigurationArgsDict', 'outputs.BucketFileLockConfiguration']]]] file_lock_configurations: File lock enabled flag, and default retention settings.
-        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketLifecycleRuleArgs', 'BucketLifecycleRuleArgsDict', 'outputs.BucketLifecycleRule']]]] lifecycle_rules: The initial list of lifecycle rules for this bucket.
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: List of bucket options.
-        :param pulumi.Input[_builtins.float] revision: Bucket revision.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketLifecycleRuleArgs', 'BucketLifecycleRuleArgsDict', 'outputs.BucketLifecycleRule']]]] lifecycle_rules: The lifecycle rules for this bucket.
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: Bucket options returned by B2, such as S3 API access.
+        :param pulumi.Input[_builtins.float] revision: The bucket revision counter, updated when the bucket changes.
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
 
@@ -554,7 +554,7 @@ class Bucket(pulumi.CustomResource):
     @pulumi.getter(name="bucketName")
     def bucket_name(self) -> pulumi.Output[_builtins.str]:
         """
-        The name of the bucket. **Modifying this attribute will force creation of a new resource.**
+        The bucket name. Names must be globally unique across B2 accounts. See https://www.backblaze.com/apidocs/b2-create-bucket for the naming rules. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "bucket_name")
 
@@ -562,7 +562,7 @@ class Bucket(pulumi.CustomResource):
     @pulumi.getter(name="bucketType")
     def bucket_type(self) -> pulumi.Output[_builtins.str]:
         """
-        The bucket type. Either 'allPublic', meaning that files in this bucket can be downloaded by anybody, or 'allPrivate'.
+        The bucket type. Either 'allPublic', meaning that anybody can download files in this bucket, or 'allPrivate'. B2 validates the value when the bucket is created or updated.
         """
         return pulumi.get(self, "bucket_type")
 
@@ -570,7 +570,7 @@ class Bucket(pulumi.CustomResource):
     @pulumi.getter(name="corsRules")
     def cors_rules(self) -> pulumi.Output[Optional[Sequence['outputs.BucketCorsRule']]]:
         """
-        The initial list of CORS rules for this bucket.
+        The CORS rules for this bucket.
         """
         return pulumi.get(self, "cors_rules")
 
@@ -594,7 +594,7 @@ class Bucket(pulumi.CustomResource):
     @pulumi.getter(name="lifecycleRules")
     def lifecycle_rules(self) -> pulumi.Output[Optional[Sequence['outputs.BucketLifecycleRule']]]:
         """
-        The initial list of lifecycle rules for this bucket.
+        The lifecycle rules for this bucket.
         """
         return pulumi.get(self, "lifecycle_rules")
 
@@ -602,7 +602,7 @@ class Bucket(pulumi.CustomResource):
     @pulumi.getter
     def options(self) -> pulumi.Output[Sequence[_builtins.str]]:
         """
-        List of bucket options.
+        Bucket options returned by B2, such as S3 API access.
         """
         return pulumi.get(self, "options")
 
@@ -610,7 +610,7 @@ class Bucket(pulumi.CustomResource):
     @pulumi.getter
     def revision(self) -> pulumi.Output[_builtins.float]:
         """
-        Bucket revision.
+        The bucket revision counter, updated when the bucket changes.
         """
         return pulumi.get(self, "revision")
 

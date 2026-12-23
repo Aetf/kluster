@@ -29,12 +29,12 @@ class ApplicationKeyArgs:
         """
         The set of arguments for constructing a ApplicationKey resource.
 
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: A set of strings, each one naming a capability the key has. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: The key capabilities. See https://www.backblaze.com/docs/cloud-storage-application-key-capabilities for valid names. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] key_name: The name of the key. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] bucket_id: When present, restricts access to one bucket. Conflicts with <span pulumi-lang-nodejs="`bucketIds`" pulumi-lang-dotnet="`BucketIds`" pulumi-lang-go="`bucketIds`" pulumi-lang-python="`bucket_ids`" pulumi-lang-yaml="`bucketIds`" pulumi-lang-java="`bucketIds`" pulumi-lang-hcl="`bucket_ids`">`bucketIds`</span>. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] bucket_ids: When provided, the new key can only access the specified buckets. Conflicts with <span pulumi-lang-nodejs="`bucketId`" pulumi-lang-dotnet="`BucketId`" pulumi-lang-go="`bucketId`" pulumi-lang-python="`bucket_id`" pulumi-lang-yaml="`bucketId`" pulumi-lang-java="`bucketId`" pulumi-lang-hcl="`bucket_id`">`bucketId`</span>. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] name_prefix: When present, restricts access to files whose names start with the prefix. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: When provided, the key will expire after the given number of seconds, and will have expirationTimestamp set. Value must be a positive integer, and must be less than 1000 days (in seconds). **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: The key lifetime in seconds, from 1 to 86400000. When set, <span pulumi-lang-nodejs="`expirationTimestamp`" pulumi-lang-dotnet="`ExpirationTimestamp`" pulumi-lang-go="`expirationTimestamp`" pulumi-lang-python="`expiration_timestamp`" pulumi-lang-yaml="`expirationTimestamp`" pulumi-lang-java="`expirationTimestamp`" pulumi-lang-hcl="`expiration_timestamp`">`expirationTimestamp`</span> gives the expiry time. **Modifying this attribute will force creation of a new resource.**
         """
         pulumi.set(__self__, "capabilities", capabilities)
         pulumi.set(__self__, "key_name", key_name)
@@ -56,7 +56,7 @@ class ApplicationKeyArgs:
     @pulumi.getter
     def capabilities(self) -> pulumi.Input[Sequence[pulumi.Input[_builtins.str]]]:
         """
-        A set of strings, each one naming a capability the key has. **Modifying this attribute will force creation of a new resource.**
+        The key capabilities. See https://www.backblaze.com/docs/cloud-storage-application-key-capabilities for valid names. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "capabilities")
 
@@ -126,7 +126,7 @@ class ApplicationKeyArgs:
     @pulumi.getter(name="validDurationInSeconds")
     def valid_duration_in_seconds(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        When provided, the key will expire after the given number of seconds, and will have expirationTimestamp set. Value must be a positive integer, and must be less than 1000 days (in seconds). **Modifying this attribute will force creation of a new resource.**
+        The key lifetime in seconds, from 1 to 86400000. When set, <span pulumi-lang-nodejs="`expirationTimestamp`" pulumi-lang-dotnet="`ExpirationTimestamp`" pulumi-lang-go="`expirationTimestamp`" pulumi-lang-python="`expiration_timestamp`" pulumi-lang-yaml="`expirationTimestamp`" pulumi-lang-java="`expirationTimestamp`" pulumi-lang-hcl="`expiration_timestamp`">`expirationTimestamp`</span> gives the expiry time. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "valid_duration_in_seconds")
 
@@ -152,16 +152,16 @@ class _ApplicationKeyState:
         """
         Input properties used for looking up and filtering ApplicationKey resources.
 
-        :param pulumi.Input[_builtins.str] application_key: The key.
-        :param pulumi.Input[_builtins.str] application_key_id: The ID of the newly created key.
+        :param pulumi.Input[_builtins.str] application_key: The secret key, returned only when created and stored in Terraform state. It is empty after import.
+        :param pulumi.Input[_builtins.str] application_key_id: The ID of the key.
         :param pulumi.Input[_builtins.str] bucket_id: When present, restricts access to one bucket. Conflicts with <span pulumi-lang-nodejs="`bucketIds`" pulumi-lang-dotnet="`BucketIds`" pulumi-lang-go="`bucketIds`" pulumi-lang-python="`bucket_ids`" pulumi-lang-yaml="`bucketIds`" pulumi-lang-java="`bucketIds`" pulumi-lang-hcl="`bucket_ids`">`bucketIds`</span>. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] bucket_ids: When provided, the new key can only access the specified buckets. Conflicts with <span pulumi-lang-nodejs="`bucketId`" pulumi-lang-dotnet="`BucketId`" pulumi-lang-go="`bucketId`" pulumi-lang-python="`bucket_id`" pulumi-lang-yaml="`bucketId`" pulumi-lang-java="`bucketId`" pulumi-lang-hcl="`bucket_id`">`bucketId`</span>. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: A set of strings, each one naming a capability the key has. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: The key capabilities. See https://www.backblaze.com/docs/cloud-storage-application-key-capabilities for valid names. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.float] expiration_timestamp: When present, says when this key will expire, in milliseconds since 1970.
         :param pulumi.Input[_builtins.str] key_name: The name of the key. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] name_prefix: When present, restricts access to files whose names start with the prefix. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: List of application key options.
-        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: When provided, the key will expire after the given number of seconds, and will have expirationTimestamp set. Value must be a positive integer, and must be less than 1000 days (in seconds). **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: The application key options returned by B2.
+        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: The key lifetime in seconds, from 1 to 86400000. When set, <span pulumi-lang-nodejs="`expirationTimestamp`" pulumi-lang-dotnet="`ExpirationTimestamp`" pulumi-lang-go="`expirationTimestamp`" pulumi-lang-python="`expiration_timestamp`" pulumi-lang-yaml="`expirationTimestamp`" pulumi-lang-java="`expirationTimestamp`" pulumi-lang-hcl="`expiration_timestamp`">`expirationTimestamp`</span> gives the expiry time. **Modifying this attribute will force creation of a new resource.**
         """
         if application_key is not None:
             pulumi.set(__self__, "application_key", application_key)
@@ -193,7 +193,7 @@ class _ApplicationKeyState:
     @pulumi.getter(name="applicationKey")
     def application_key(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        The key.
+        The secret key, returned only when created and stored in Terraform state. It is empty after import.
         """
         return pulumi.get(self, "application_key")
 
@@ -205,7 +205,7 @@ class _ApplicationKeyState:
     @pulumi.getter(name="applicationKeyId")
     def application_key_id(self) -> pulumi.Input[Optional[_builtins.str]]:
         """
-        The ID of the newly created key.
+        The ID of the key.
         """
         return pulumi.get(self, "application_key_id")
 
@@ -251,7 +251,7 @@ class _ApplicationKeyState:
     @pulumi.getter
     def capabilities(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        A set of strings, each one naming a capability the key has. **Modifying this attribute will force creation of a new resource.**
+        The key capabilities. See https://www.backblaze.com/docs/cloud-storage-application-key-capabilities for valid names. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "capabilities")
 
@@ -299,7 +299,7 @@ class _ApplicationKeyState:
     @pulumi.getter
     def options(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
         """
-        List of application key options.
+        The application key options returned by B2.
         """
         return pulumi.get(self, "options")
 
@@ -311,7 +311,7 @@ class _ApplicationKeyState:
     @pulumi.getter(name="validDurationInSeconds")
     def valid_duration_in_seconds(self) -> pulumi.Input[Optional[_builtins.float]]:
         """
-        When provided, the key will expire after the given number of seconds, and will have expirationTimestamp set. Value must be a positive integer, and must be less than 1000 days (in seconds). **Modifying this attribute will force creation of a new resource.**
+        The key lifetime in seconds, from 1 to 86400000. When set, <span pulumi-lang-nodejs="`expirationTimestamp`" pulumi-lang-dotnet="`ExpirationTimestamp`" pulumi-lang-go="`expirationTimestamp`" pulumi-lang-python="`expiration_timestamp`" pulumi-lang-yaml="`expirationTimestamp`" pulumi-lang-java="`expirationTimestamp`" pulumi-lang-hcl="`expiration_timestamp`">`expirationTimestamp`</span> gives the expiry time. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "valid_duration_in_seconds")
 
@@ -341,10 +341,10 @@ class ApplicationKey(pulumi.CustomResource):
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.str] bucket_id: When present, restricts access to one bucket. Conflicts with <span pulumi-lang-nodejs="`bucketIds`" pulumi-lang-dotnet="`BucketIds`" pulumi-lang-go="`bucketIds`" pulumi-lang-python="`bucket_ids`" pulumi-lang-yaml="`bucketIds`" pulumi-lang-java="`bucketIds`" pulumi-lang-hcl="`bucket_ids`">`bucketIds`</span>. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] bucket_ids: When provided, the new key can only access the specified buckets. Conflicts with <span pulumi-lang-nodejs="`bucketId`" pulumi-lang-dotnet="`BucketId`" pulumi-lang-go="`bucketId`" pulumi-lang-python="`bucket_id`" pulumi-lang-yaml="`bucketId`" pulumi-lang-java="`bucketId`" pulumi-lang-hcl="`bucket_id`">`bucketId`</span>. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: A set of strings, each one naming a capability the key has. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: The key capabilities. See https://www.backblaze.com/docs/cloud-storage-application-key-capabilities for valid names. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] key_name: The name of the key. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] name_prefix: When present, restricts access to files whose names start with the prefix. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: When provided, the key will expire after the given number of seconds, and will have expirationTimestamp set. Value must be a positive integer, and must be less than 1000 days (in seconds). **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: The key lifetime in seconds, from 1 to 86400000. When set, <span pulumi-lang-nodejs="`expirationTimestamp`" pulumi-lang-dotnet="`ExpirationTimestamp`" pulumi-lang-go="`expirationTimestamp`" pulumi-lang-python="`expiration_timestamp`" pulumi-lang-yaml="`expirationTimestamp`" pulumi-lang-java="`expirationTimestamp`" pulumi-lang-hcl="`expiration_timestamp`">`expirationTimestamp`</span> gives the expiry time. **Modifying this attribute will force creation of a new resource.**
         """
         ...
     @overload
@@ -432,16 +432,16 @@ class ApplicationKey(pulumi.CustomResource):
         :param str resource_name: The unique name of the resulting resource.
         :param pulumi.Input[str] id: The unique provider ID of the resource to lookup.
         :param pulumi.ResourceOptions opts: Options for the resource.
-        :param pulumi.Input[_builtins.str] application_key: The key.
-        :param pulumi.Input[_builtins.str] application_key_id: The ID of the newly created key.
+        :param pulumi.Input[_builtins.str] application_key: The secret key, returned only when created and stored in Terraform state. It is empty after import.
+        :param pulumi.Input[_builtins.str] application_key_id: The ID of the key.
         :param pulumi.Input[_builtins.str] bucket_id: When present, restricts access to one bucket. Conflicts with <span pulumi-lang-nodejs="`bucketIds`" pulumi-lang-dotnet="`BucketIds`" pulumi-lang-go="`bucketIds`" pulumi-lang-python="`bucket_ids`" pulumi-lang-yaml="`bucketIds`" pulumi-lang-java="`bucketIds`" pulumi-lang-hcl="`bucket_ids`">`bucketIds`</span>. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] bucket_ids: When provided, the new key can only access the specified buckets. Conflicts with <span pulumi-lang-nodejs="`bucketId`" pulumi-lang-dotnet="`BucketId`" pulumi-lang-go="`bucketId`" pulumi-lang-python="`bucket_id`" pulumi-lang-yaml="`bucketId`" pulumi-lang-java="`bucketId`" pulumi-lang-hcl="`bucket_id`">`bucketId`</span>. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: A set of strings, each one naming a capability the key has. **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] capabilities: The key capabilities. See https://www.backblaze.com/docs/cloud-storage-application-key-capabilities for valid names. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.float] expiration_timestamp: When present, says when this key will expire, in milliseconds since 1970.
         :param pulumi.Input[_builtins.str] key_name: The name of the key. **Modifying this attribute will force creation of a new resource.**
         :param pulumi.Input[_builtins.str] name_prefix: When present, restricts access to files whose names start with the prefix. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: List of application key options.
-        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: When provided, the key will expire after the given number of seconds, and will have expirationTimestamp set. Value must be a positive integer, and must be less than 1000 days (in seconds). **Modifying this attribute will force creation of a new resource.**
+        :param pulumi.Input[Sequence[pulumi.Input[_builtins.str]]] options: The application key options returned by B2.
+        :param pulumi.Input[_builtins.float] valid_duration_in_seconds: The key lifetime in seconds, from 1 to 86400000. When set, <span pulumi-lang-nodejs="`expirationTimestamp`" pulumi-lang-dotnet="`ExpirationTimestamp`" pulumi-lang-go="`expirationTimestamp`" pulumi-lang-python="`expiration_timestamp`" pulumi-lang-yaml="`expirationTimestamp`" pulumi-lang-java="`expirationTimestamp`" pulumi-lang-hcl="`expiration_timestamp`">`expirationTimestamp`</span> gives the expiry time. **Modifying this attribute will force creation of a new resource.**
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
 
@@ -492,7 +492,7 @@ class ApplicationKey(pulumi.CustomResource):
     @pulumi.getter(name="applicationKey")
     def application_key(self) -> pulumi.Output[_builtins.str]:
         """
-        The key.
+        The secret key, returned only when created and stored in Terraform state. It is empty after import.
         """
         return pulumi.get(self, "application_key")
 
@@ -500,7 +500,7 @@ class ApplicationKey(pulumi.CustomResource):
     @pulumi.getter(name="applicationKeyId")
     def application_key_id(self) -> pulumi.Output[_builtins.str]:
         """
-        The ID of the newly created key.
+        The ID of the key.
         """
         return pulumi.get(self, "application_key_id")
 
@@ -530,7 +530,7 @@ class ApplicationKey(pulumi.CustomResource):
     @pulumi.getter
     def capabilities(self) -> pulumi.Output[Sequence[_builtins.str]]:
         """
-        A set of strings, each one naming a capability the key has. **Modifying this attribute will force creation of a new resource.**
+        The key capabilities. See https://www.backblaze.com/docs/cloud-storage-application-key-capabilities for valid names. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "capabilities")
 
@@ -562,7 +562,7 @@ class ApplicationKey(pulumi.CustomResource):
     @pulumi.getter
     def options(self) -> pulumi.Output[Sequence[_builtins.str]]:
         """
-        List of application key options.
+        The application key options returned by B2.
         """
         return pulumi.get(self, "options")
 
@@ -570,7 +570,7 @@ class ApplicationKey(pulumi.CustomResource):
     @pulumi.getter(name="validDurationInSeconds")
     def valid_duration_in_seconds(self) -> pulumi.Output[Optional[_builtins.float]]:
         """
-        When provided, the key will expire after the given number of seconds, and will have expirationTimestamp set. Value must be a positive integer, and must be less than 1000 days (in seconds). **Modifying this attribute will force creation of a new resource.**
+        The key lifetime in seconds, from 1 to 86400000. When set, <span pulumi-lang-nodejs="`expirationTimestamp`" pulumi-lang-dotnet="`ExpirationTimestamp`" pulumi-lang-go="`expirationTimestamp`" pulumi-lang-python="`expiration_timestamp`" pulumi-lang-yaml="`expirationTimestamp`" pulumi-lang-java="`expirationTimestamp`" pulumi-lang-hcl="`expiration_timestamp`">`expirationTimestamp`</span> gives the expiry time. **Modifying this attribute will force creation of a new resource.**
         """
         return pulumi.get(self, "valid_duration_in_seconds")
 

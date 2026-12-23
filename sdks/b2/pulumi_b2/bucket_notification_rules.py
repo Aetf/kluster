@@ -28,7 +28,7 @@ class BucketNotificationRulesArgs:
         The set of arguments for constructing a BucketNotificationRules resource.
 
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleArgs']]] notification_rules: An array of Event Notification Rules.
+        :param pulumi.Input[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleArgs']]] notification_rules: Event notification rules for the bucket. At least one rule is required.
         """
         pulumi.set(__self__, "bucket_id", bucket_id)
         pulumi.set(__self__, "notification_rules", notification_rules)
@@ -51,7 +51,7 @@ class BucketNotificationRulesArgs:
     @pulumi.getter(name="notificationRules")
     def notification_rules(self) -> pulumi.Input[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleArgs']]]:
         """
-        An array of Event Notification Rules.
+        Event notification rules for the bucket. At least one rule is required.
         """
         return pulumi.get(self, "notification_rules")
 
@@ -79,7 +79,7 @@ class _BucketNotificationRulesState:
         Input properties used for looking up and filtering BucketNotificationRules resources.
 
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleArgs']]] notification_rules: An array of Event Notification Rules.
+        :param pulumi.Input[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleArgs']]] notification_rules: Event notification rules for the bucket. At least one rule is required.
         """
         if bucket_id is not None:
             pulumi.set(__self__, "bucket_id", bucket_id)
@@ -113,7 +113,7 @@ class _BucketNotificationRulesState:
     @pulumi.getter(name="notificationRules")
     def notification_rules(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['BucketNotificationRulesNotificationRuleArgs']]]]:
         """
-        An array of Event Notification Rules.
+        Event notification rules for the bucket. At least one rule is required.
         """
         return pulumi.get(self, "notification_rules")
 
@@ -138,7 +138,7 @@ class BucketNotificationRules(pulumi.CustomResource):
         :param str resource_name: The name of the resource.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketNotificationRulesNotificationRuleArgs', 'BucketNotificationRulesNotificationRuleArgsDict', 'outputs.BucketNotificationRulesNotificationRule']]]] notification_rules: An array of Event Notification Rules.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketNotificationRulesNotificationRuleArgs', 'BucketNotificationRulesNotificationRuleArgsDict', 'outputs.BucketNotificationRulesNotificationRule']]]] notification_rules: Event notification rules for the bucket. At least one rule is required.
         """
         ...
     @overload
@@ -205,7 +205,7 @@ class BucketNotificationRules(pulumi.CustomResource):
         :param pulumi.Input[str] id: The unique provider ID of the resource to lookup.
         :param pulumi.ResourceOptions opts: Options for the resource.
         :param pulumi.Input[_builtins.str] bucket_id: The ID of the bucket. **Modifying this attribute will force creation of a new resource.**
-        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketNotificationRulesNotificationRuleArgs', 'BucketNotificationRulesNotificationRuleArgsDict', 'outputs.BucketNotificationRulesNotificationRule']]]] notification_rules: An array of Event Notification Rules.
+        :param pulumi.Input[Sequence[pulumi.Input[Union['BucketNotificationRulesNotificationRuleArgs', 'BucketNotificationRulesNotificationRuleArgsDict', 'outputs.BucketNotificationRulesNotificationRule']]]] notification_rules: Event notification rules for the bucket. At least one rule is required.
         """
         opts = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(id=id))
 
@@ -245,7 +245,7 @@ class BucketNotificationRules(pulumi.CustomResource):
     @pulumi.getter(name="notificationRules")
     def notification_rules(self) -> pulumi.Output[Sequence['outputs.BucketNotificationRulesNotificationRule']]:
         """
-        An array of Event Notification Rules.
+        Event notification rules for the bucket. At least one rule is required.
         """
         return pulumi.get(self, "notification_rules")
 

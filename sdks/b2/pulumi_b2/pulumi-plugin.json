@@ -4,7 +4,7 @@
   "version": "1.5.0",
   "parameterization": {
     "name": "b2",
-    "version": "0.14.0",
-    "value": "eyJyZW1vdGUiOnsidXJsIjoicmVnaXN0cnkub3BlbnRvZnUub3JnL2JhY2tibGF6ZS9iMiIsInZlcnNpb24iOiIwLjE0LjAifX0="
+    "version": "0.15.0",
+    "value": "eyJyZW1vdGUiOnsidXJsIjoicmVnaXN0cnkub3BlbnRvZnUub3JnL2JhY2tibGF6ZS9iMiIsInZlcnNpb24iOiIwLjE1LjAifX0="
   }
 }
