@@ -93,6 +93,7 @@ from kluster.components.monitoring.rules import (
     ISSUE_LEG_WINDOW,
     KIND_LABEL,
     KUBECONFIG_COPY,
+    NODE_BOOTED_WINDOW,
     POOL_DATA_PERCENT,
     POOL_METADATA_PERCENT,
     POOL_READ_WINDOW,
@@ -716,6 +717,167 @@ def nodes(group: Group) -> Iterator[Case]:
         [
             Check(down + EVALUATION_INTERVAL * k, rule['alert'])
             for k in range((blip + EVALUATION_INTERVAL) // EVALUATION_INTERVAL + 1)
+        ],
+    )
+    yield from _boots(group)
+
+
+def _boot_times(
+    node: str, boots: Mapping[dt.timedelta, dt.timedelta | Literal['stale'] | None], until: dt.timedelta, **target: str
+) -> Series:
+    """The boot time the node exporter on `node` publishes: from each time on, the time it names, or a gap."""
+    points: dict[dt.timedelta, Point] = {
+        at: timestamp(boot) if isinstance(boot, dt.timedelta) else boot for at, boot in boots.items()
+    }
+    return series('node_boot_time_seconds', {**_exporter(node), **target}, points, until)
+
+
+def _boots(group: Group) -> Iterator[Case]:
+    """A node's boot raises one alert, which a gap in its series and a correction of its clock neither end nor raise again.
+
+    A node that keeps booting inside the window keeps the one alert firing,
+    with the last boot's time as its reading, and so does a node whose machine
+    is made again under its name. A boot after the window is a firing of its
+    own, the alert having ended before it. A node seen for the first time raises it as
+    any other boot does. A node that has run for longer than the window raises
+    nothing, whatever its series or its clock does.
+    """
+    rule = group.rule('NodeBooted')
+    window = NODE_BOOTED_WINDOW
+    start = dt.timedelta(0)
+    up = -dt.timedelta(days=30)
+    until = 3 * window
+
+    def booted(node: str, boot: dt.timedelta) -> Alert:
+        at = dt.datetime.fromtimestamp(timestamp(boot), dt.UTC)
+        return Alert(rule, {'node': node}, node, f'at {at:%Y-%m-%d %H:%M:%S} +0000 UTC')
+
+    def quiet(*at: dt.timedelta) -> list[Check]:
+        return [Check(time, rule['alert']) for time in at]
+
+    def steady(since: dt.timedelta, end: dt.timedelta, *alerts: Alert) -> list[Check]:
+        """The same alerts at every evaluation from `since` to `end`."""
+        steps = (end - since) // EVALUATION_INTERVAL
+        return [Check(since + EVALUATION_INTERVAL * k, rule['alert'], alerts) for k in range(steps + 1)]
+
+    down, boot, back = _minutes(10), _minutes(11), _minutes(13)
+    joined = back + window / 2
+    yield Case(
+        'a node reboots, another joins, and a third stays up',
+        [
+            _boot_times('node-a', {start: up, down: STALE, back: boot}, until),
+            _boot_times('node-b', {joined: joined - MARGIN}, until),
+            _boot_times('node-c', {start: up}, until),
+        ],
+        [
+            *quiet(down - MARGIN, back - MARGIN),
+            Check(back + MARGIN, rule['alert'], [booted('node-a', boot)]),
+            Check(joined + MARGIN, rule['alert'], [booted('node-a', boot), booted('node-b', joined - MARGIN)]),
+            Check(boot + window + MARGIN, rule['alert'], [booted('node-b', joined - MARGIN)]),
+            *quiet(joined + window),
+        ],
+    )
+    second = boot + 2 * window
+    yield Case(
+        'a node boots a second time after the first firing ended',
+        [
+            _boot_times(
+                'node-a',
+                {start: up, down: STALE, back: boot, second - MARGIN: STALE, second + MARGIN: second},
+                2 * until,
+            )
+        ],
+        [
+            *steady(back + MARGIN, boot + window - MARGIN, booted('node-a', boot)),
+            *steady(boot + window + MARGIN, second),
+            *steady(second + 2 * MARGIN, second + window - MARGIN, booted('node-a', second)),
+            *quiet(second + window + MARGIN),
+        ],
+    )
+    # The exporter's restart ends its series with a marker, and vmagent's stop
+    # with none. Each node is scraped a last time, or not at all for a while,
+    # for longer than a query reads a series back over.
+    exporter, gone = back + _minutes(1), back + _minutes(4)
+    yield Case(
+        'the node exporter restarts and then the node goes down, and vmagent is away, inside the window of a boot',
+        [
+            _boot_times(
+                'node-a',
+                {
+                    start: up,
+                    down: STALE,
+                    back: boot,
+                    exporter: STALE,
+                    exporter + RESTART: boot,
+                    gone: STALE,
+                },
+                until,
+            ),
+            _boot_times(
+                'node-b', {start: up, down: STALE, back: boot, exporter: None, exporter + _minutes(10): boot}, until
+            ),
+        ],
+        [
+            *steady(back + MARGIN, boot + window - MARGIN, booted('node-a', boot), booted('node-b', boot)),
+            *quiet(boot + window + MARGIN, until - MARGIN),
+        ],
+    )
+    gap = _minutes(10)
+    yield Case(
+        'nodes long up are not scraped for a while, and the clock of one is set forward by hours meanwhile',
+        [
+            _boot_times('node-a', {start: up, gap: STALE, 2 * gap: up}, until),
+            _boot_times('node-b', {start: up, gap: None, 2 * gap: up + 5 * window}, until),
+        ],
+        quiet(*(gap / 2 * k for k in range(1, 9))),
+    )
+    corrected = back + _minutes(5)
+    ahead, behind = boot + _minutes(5), boot - _minutes(5)
+    yield Case(
+        "a node's clock is ahead at its boot and is set back after its first scrapes, and another's is behind",
+        [
+            _boot_times('node-a', {start: up, down: STALE, back: ahead, corrected: boot}, until),
+            _boot_times('node-b', {start: up, down: STALE, back: behind, corrected: boot}, until),
+        ],
+        [
+            *steady(back + MARGIN, corrected - MARGIN, booted('node-a', ahead), booted('node-b', behind)),
+            *steady(corrected + MARGIN, boot + window - MARGIN, booted('node-a', boot), booted('node-b', boot)),
+            *quiet(boot + window + MARGIN, until - MARGIN),
+        ],
+    )
+    # Each boot follows the one before by less than the window. The old series
+    # is read until the first scrape of the new boot, two minutes later.
+    every = window * 2 / 3
+    loop = [boot + every * k for k in range(4)]
+    settled = loop[-1] + window
+    scraped = _minutes(2)
+    boots: dict[dt.timedelta, dt.timedelta | Literal['stale'] | None] = {start: up}
+    for at in loop:
+        boots |= {at - MARGIN: STALE, at + scraped: at}
+    yield Case(
+        'a node keeps booting',
+        [_boot_times('node-a', boots, settled + window)],
+        [
+            *(
+                check
+                for at, following in zip(loop, [*loop[1:], settled - scraped], strict=True)
+                for check in steady(at + scraped + MARGIN, following + scraped - MARGIN, booted('node-a', at))
+            ),
+            *quiet(settled + MARGIN),
+        ],
+    )
+    again = _minutes(20)
+    yield Case(
+        'a node boots, and its machine is made again under its name inside the window',
+        [
+            _boot_times('node-a', {start: up, down: STALE, back: boot, again - MARGIN: STALE}, until),
+            _boot_times('node-a', {again + scraped: again}, until, instance='node-a.replaced:9100'),
+        ],
+        [
+            Check(again, rule['alert'], [booted('node-a', boot)]),
+            Check(again + scraped + MARGIN, rule['alert'], [booted('node-a', again)]),
+            Check(boot + window + MARGIN, rule['alert'], [booted('node-a', again)]),
+            *quiet(again + window + MARGIN),
         ],
     )
 

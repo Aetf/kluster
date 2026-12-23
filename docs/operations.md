@@ -315,6 +315,9 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     After the worker's upgrade, `mise x -- talosctl -n <node> get extensions`
     still lists both extensions.
 
+    Each node's reboot raises `NodeBooted` (§3): an issue per node, closed
+    once it reads `resolved`.
+
     **After the Talos upgrade, and again after `upgrade-k8s`, each
     control plane's CPU weights are read** (cluster/nodes.md §1.1): by
     hand after the Talos upgrade, and by the chain's report after
@@ -1576,6 +1579,103 @@ sitting is given up there, by its deliberate replacement.
 The worker's domain or disk gone, or a worker given up, is §3.2. Two
 control planes not ready at once is quorum to read before any
 replacement: §3.6, and §3.7 where no member is left.
+
+**`NodeBooted`**, `routine`: the node the alert's `node` label names
+booted, at the time its reading gives. Every boot raises it, whatever
+came before: a reset, a panic, a reboot or an upgrade somebody ran, or a
+machine that joins for the first time. It fires from the boot's first
+scrape until 15 minutes after the boot, and reads the boot time that the
+node exporter publishes over those 15 minutes, so a gap in the scrape,
+such as a restart of the exporter or of vmagent, neither raises it nor
+ends it.
+
+There is one alert per node, so one issue holds all of a node's boots
+(§4). A boot that follows the one before by more than about 20 minutes is
+a new firing: it is commented there, and reopens the issue where it was
+closed. A comment that gives the same time as the one before it is the
+same boot, reported again by a vmalert that was away for more than four
+of its evaluations, 80 seconds, within the 15 minutes.
+
+**A loop faster than that is one firing, which posts once.** A boot
+within the 15 minutes keeps the alert firing, and alertmanager posts a
+firing alert again only at its repeat interval, four hours. It posts an
+alert's end up to five minutes late, and a boot before that post counts
+as the same firing too. So the issue stays open, not `resolved`, with the
+reading of its first boot, and nothing on it says that the node booted
+again. An issue that still does not read `resolved` 25 minutes after the
+time its reading gives is such a loop, and step 4 shows every boot.
+
+**What it does not see**: a boot that is first scraped more than 15
+minutes later. What kept the scrape away that long is `NodeNotReady`'s,
+or one of §6.4's alerts. vmagent and vmalert run on the worker, so where
+its own boot keeps them away that long, the boot is not reported.
+
+**What it can take for a boot**: a pause or a managed save of the
+worker's domain stops the worker's clock, and once the clock is set
+forward again, the boot time has moved by as much. A worker that had run
+for less than 15 minutes by its own clock can then be reported a second
+time.
+
+With the setup above:
+
+1.  **Whether somebody asked for it.** The reading's time falls in a
+    sitting that boots nodes: §2.1's upgrade, §2.7's reboots, a
+    replacement or a resize of this section, or a restore. The rebuild
+    of the whole cluster (§3.5) raises one for each node that booted less
+    than 15 minutes before the rules run again. Where
+    `kub get node <node>` reads `Ready`, nothing below is read but when
+    to close, step 5.
+2.  **Whether Talos took the node down.** It unmounts the node's
+    filesystems before a reboot it runs, so the next mount is a clean
+    one. The kernel log says which it was, and is read soon, since its
+    buffer turns over. The first command names the partitions of `STATE`
+    and `EPHEMERAL`, and the second gives their mounts:
+
+        tal -n <address> get volumestatus
+        log=$(tal -n <address> dmesg) && grep -E 'XFS \([^)]+\): (Starting recovery|Ending)' <<<"$log"
+
+    Each partition's first mount since the boot decides, and a log that
+    no longer holds it is no reading:
+
+    -   **`Ending clean mount`** on both is a reboot Talos ran: one
+        asked of its machine API, a shutdown or a restart the host or OCI
+        asked the machine for, or Talos's own after 70 minutes of a boot
+        that did not finish (declarative/physical.md §6).
+    -   **`Starting recovery`** on either is an end Talos did not run: a
+        reset, a panic or a loss of power, step 3. A
+        `talosctl reboot --mode force` unmounts nothing and reads the
+        same.
+3.  **A reset or a panic.** A panic reboots the machine by itself, 10
+    seconds after the kernel prints it on the console.
+
+    -   **A control plane**: its console history, captured on the
+        instance's page in OCI, holds the last lines its serial console
+        printed. `Kernel panic` ahead of the boot is a panic. Lines that
+        break off without one are a reset, and OCI's Audit page lists it
+        where somebody asked OCI for it.
+    -   **The worker**: nothing records its console. On the homelab host,
+        `ps -o lstart= -p "$(pgrep -of 'guest=kluster-worker,')"` prints
+        when its QEMU started. A start just ahead of the boot is a domain
+        that was off, and what ended it is the host's to say (step 5 of
+        `NodeNotReady`, above). A QEMU older than the boot is a machine
+        that was reset in place: by `virsh reset`, where somebody ran it,
+        and otherwise by a panic.
+4.  **Whether it is a loop.** In Grafana's Explore,
+    `node_boot_time_seconds{job="node-exporter", node="<node>"}` over the
+    last day takes a new value at each boot. More than one that nobody
+    asked for is a loop, and what last changed on the node, an upgrade or
+    an applied configuration, is read first. On a control plane each turn
+    takes a member of etcd away and brings it back, so
+    `tal -n "$CPS" etcd status` is read for the other two. A control
+    plane that goes on looping is given up by §3.1, and the worker by
+    §3.2. A loop that never gets as far as the node exporter is
+    `NodeNotReady`'s.
+5.  **Close once the title reads `resolved`**, within about 20 minutes
+    of the node's last boot, and not before. A boot that follows while the
+    alert still fires posts nothing, so an issue closed too early stays
+    closed through it. A node that is `Ready` again after one boot has
+    nothing to repair. The issue is closed with how the node went down,
+    and with the console's lines where it was a panic.
 
 -   **§3.1 Cloud CP node.** Trigger: hardware loss, A1 reclamation,
     or deliberate rebuild; or, on a node that keeps its instance, a
@@ -3187,7 +3287,11 @@ replacement: §3.6, and §3.7 where no member is left.
         schedules have been suspended for an hour and a half.
 
     `WorkloadShort` does not name a stopped workload, which asks for no
-    replica.
+    replica. No step up to the loss boots a node, so a `NodeBooted` (§3)
+    whose reading is a time before the stop is no fault of the run's, and
+    one that reads a later time is a fault as any other is. A rebuilt
+    node raises one where the rules run again within 15 minutes of its
+    boot, read and closed with the run by §3's `NodeBooted`, step 1.
 
     **The last copies are the round of step 0 again, and a base backup
     of every database beside it.** A database's waits until no client is
@@ -5473,6 +5577,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §2.5 here | `KubeconfigCopyExpiring` |
 | §2.9 here | `kubernetes` |
 | §3 here, ahead of §3.1 | `NodeNotReady` |
+| §3 here, after `NodeNotReady` | `NodeBooted` |
 | §4 here, in the alert contract | `AlertNotificationsFailing` |
 | §6.1 here | `MetricsDropped` |
 | §6.2 here | `MetricsBackupStale`, `MetricsBackupFailed` |
@@ -5523,6 +5628,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
 | The homelab host (its root filesystem running out of space, a disk that stalls, a ZFS pool degraded or missing, memory running out, a failed unit; and its kernel-log counter stopped) | physical/homelab-host.md §7 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
+| A node that is not ready, or that booted | §3 here, ahead of §3.1 |
 | etcd quorum lost (two control planes of three down, one member left) | §3.6 here |
 | etcd restored from the backup bucket (no member left, the account intact) | §3.7 here |
 | Upgrades (Talos serial, Cilium canary); the cluster credential's copies near their expiry (`KubeconfigCopyExpiring`); Kubernetes behind its pin (the deploy chain's `kubernetes` issue, and the drift check's reading of Kubernetes against its pin) | §2 here |

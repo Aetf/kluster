@@ -135,6 +135,13 @@ range shorter than `TARGET_DOWN_PENDING`, through the recording rules it
 reads too, so such an alert written to read one bare is refused where the
 program declares it.
 
+**Each boot of a node raises `NodeBooted`**, planned or not: one alert per
+node, firing from the boot's first scrape until `NODE_BOOTED_WINDOW` after the
+boot, so a boot later than that is a firing of its own, and one sooner keeps
+the alert firing. It reads the node's boot time over the whole window, so a gap in the
+node exporter's series neither ends the alert nor starts it. It is `routine`,
+and its playbook is operations.md §3.
+
 **Every certificate cert-manager issues is watched by
 `CertificateRenewalOverdue`** (`CERTIFICATE_RENEWAL_OVERDUE`), whatever
 program or chart declares it: kube-state-metrics publishes each
@@ -198,6 +205,7 @@ from kluster.lib.monitoring.jobs import (
     KUBELET_JOB,
     LOG_AGENT_JOB,
     LOG_STORE_JOB,
+    NODE_EXPORTER_JOB,
     TARGET_DOWN_PENDING,
     TOPOLVM_NODE_JOB,
     bridged,
@@ -237,6 +245,7 @@ __all__ = (
     'KIND_LABEL',
     'KUBECONFIG_COPY',
     'LOGS_DROPPED',
+    'NODE_BOOTED_WINDOW',
     'PLAYBOOK_URL_ANNOTATION',
     'POOL_DATA_PERCENT',
     'POOL_METADATA_PERCENT',
@@ -1472,6 +1481,32 @@ _NOTIFICATIONS = conventions.duration(_NOTIFICATIONS_WINDOW)
 #: does not.
 _NODE_READY = 'kube_node_status_condition{condition="Ready",status="true"}'
 
+#: How long after a node's boot `NodeBooted` fires, and how far back it reads
+#: the boot time. The one length for both is what holds a boot to one firing:
+#: a scrape made since the boot is read until the alert's end, whatever gap
+#: follows it. A boot first scraped later than this raises nothing, so it is
+#: longer than a node takes from its boot to its first scrape: on 2026-12-19
+#: the worker, where vmagent runs too, started its applications three minutes
+#: after it booted. And it is short, so that the alert resolves between the
+#: boots of a slow loop and each is posted. alertmanager posts a resolution at
+#: its group's next flush, up to `group_interval` late, five minutes at the
+#: default the issue route leaves standing. It posts an alert that goes on
+#: firing, or fires again before that flush, only at `repeat_interval`, four
+#: hours (`needsUpdate`, `notify/notify.go` at v0.32.1), so of boots within
+#: about 20 minutes of one another the first alone is posted.
+NODE_BOOTED_WINDOW = dt.timedelta(minutes=15)
+_BOOTED = conventions.duration(NODE_BOOTED_WINDOW)
+
+#: Each node's boot time, a Unix time in whole seconds: the kernel's `btime`,
+#: its wall clock less the time since boot (`getboottime64`,
+#: `kernel/time/timekeeping.c` at Linux v6.18.44), so a step of the clock moves
+#: it by the step and a slew does not. Talos steps a clock that is more than
+#: 400 ms off (`AdjustTimeLimit`, `internal/pkg/ntp/consts.go` at v1.13.9), and
+#: starts the kubelet, and so the node exporter, only once the clock is in
+#: sync (`Condition`, `internal/app/machined/pkg/system/services/kubelet.go`),
+#: so the correction made at a boot is over before the first scrape.
+_BOOT_TIME = readings.series('node_boot_time_seconds', job=NODE_EXPORTER_JOB)
+
 #: The window `MetricsDropped` counts ignored rows over.
 _ROWS_WINDOW = dt.timedelta(minutes=30)
 
@@ -1528,6 +1563,25 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 reading=None,
                 playbook=Citation('docs/operations.md', '3'),
                 pending=dt.timedelta(minutes=10),
+            ),
+            # One alert per node, its identity: with the boot time for a
+            # label, each turn of a loop would be an alert of its own. The
+            # value is the boot time rather than its age, so two firings that
+            # read one time are one boot. The latest of the node's series is
+            # read, since a machine made again under its node's name is
+            # scraped under a new `instance` beside the old. The evaluation's
+            # time less a boot time is how long the node has run by its own
+            # clock, where that clock agrees with vmalert's, so a step that
+            # brings it there raises the alert only for a node that has run
+            # for less than the window by its own clock.
+            AlertRule(
+                alert='NodeBooted',
+                expr=f'max by (node) (last_over_time({_BOOT_TIME}[{_BOOTED}])) > time() - {_BOOTED}',
+                tier=Tier.ROUTINE,
+                subject='{{ $labels.node }}',
+                state='booted',
+                reading='at {{ $value | humanizeTimestamp }}',
+                playbook=Citation('docs/operations.md', '3'),
             ),
         ),
     ),
