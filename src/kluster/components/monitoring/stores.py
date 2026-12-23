@@ -79,7 +79,7 @@ from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
 from kluster.lib.k8s import Keeper, Resources, kept, restricted_container, restricted_pod
-from kluster.lib.monitoring.jobs import APISERVER_JOB, AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB
+from kluster.lib.monitoring.jobs import APISERVER_JOB, AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB, HATH_JOB
 from kluster.lib.monitoring.vmsingle import METRICS_STORES, VMSINGLE_PORT, stack_fullname, vmsingle_workload
 
 __all__ = (
@@ -287,10 +287,10 @@ class Kept:
 #: state the per-wave gate reads, a container's restarts and its last
 #: termination, each workload's replicas asked for and ready, the outcomes of
 #: the gate's ExternalAuth check, and each cluster's requests at Envoy by
-#: their code; the portal's password verifications; and whether each API
-#: server answered its scrape, the `up` vmagent writes of it. A reading is a query
-#: over these, so a reading defined later is computed over every period on
-#: record.
+#: their code; the portal's password verifications; the lines hath's exporter
+#: counts; and whether each API server, and hath's exporter, answered its
+#: scrape, the `up` vmagent writes of it. A reading is a query over these, so a
+#: reading defined later is computed over every period on record.
 HISTORY_CLASS: tuple[Kept, ...] = (
     Kept(
         'node_cpu_seconds_total|node_pressure_.*|node_memory_(MemAvailable|MemTotal|Dirty|Writeback)_bytes'
@@ -317,6 +317,7 @@ HISTORY_CLASS: tuple[Kept, ...] = (
         job=CILIUM_ENVOY_JOB,
     ),
     Kept('authelia_authn', job=AUTHELIA_JOB),
+    Kept('hath_.*|up', job=HATH_JOB),
     Kept('|'.join(['kluster:.*', *(f'{namespace}_.*' for namespace in conventions.OCI_PULLED_METRICS)])),
 )
 

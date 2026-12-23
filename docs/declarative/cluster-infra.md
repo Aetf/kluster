@@ -203,9 +203,10 @@ classes its objects fall into (§1.2):
     long an operation of etcd takes; the API server's requests, by count
     and in flight, and not how long they take; a pod's node, its
     requests and limits and its phase, which a reading attributes that
-    consumption by; the workloads' state the per-wave gate reads; OCI's
-    volume and VNIC series; and the recording rules under `kluster:`,
-    from which a reading whose inputs the class leaves out is read, the
+    consumption by; the workloads' state the per-wave gate reads; what
+    hath's exporter counts of its client's log, and whether it answered
+    its scrape; OCI's volume and VNIC series; and the recording rules
+    under `kluster:`, from which a reading whose inputs the class leaves out is read, the
     API server's latency among them. vmagent writes that class to it
     through a second remote write, and vmalert writes its recording
     rules through vmagent, so they reach both stores the same way. The
@@ -433,7 +434,15 @@ classes its objects fall into (§1.2):
     reading with no budget is a diagnostic (cluster/nodes.md §1),
     recorded, drawn and printed beside its baseline, and stopping
     nothing: etcd's readings but its quorum, the boot volume's and OCI's,
-    CPU and I/O pressure, the network's, and the portal's. **The front
+    CPU and I/O pressure, the network's, the portal's, and hath's.
+    hath's are its session at the H@H network, counted off its client's
+    log: the contacts the network answers, the calls to it that failed,
+    and the requests the client answers. A line the client has not
+    written has no series, so a 0 stands beside each reading. Each
+    stands only where the exporter that counts the lines answered its
+    scrape at both ends of the reading's window, so a panel with no
+    value at all is an exporter that was not read, and says nothing of
+    the client. **The front
     door is read per route at Envoy**, by the cluster each route
     forwards to: its errors, a `5xx` other than `501`, and the 99th
     percentile of its time to the
@@ -537,8 +546,8 @@ classes its objects fall into (§1.2):
     the metrics they read under its job, and one that nothing reads is
     refused. The job they read is watched beside the alerts, so no
     alert here reads an application's job; a reading may, as the
-    portal's read Authelia's, and adds no job to watch, which only an
-    alert does. **What vmagent scrapes is
+    portal's read Authelia's and hath's its exporter's, and adds no job
+    to watch, which only an alert does. **What vmagent scrapes is
     held to what the store keeps.** Every job is scraped every 30 s.
     The chart's kubelet scrapes, the per-container metrics among them,
     label a series with its node's name and none of the node's labels:

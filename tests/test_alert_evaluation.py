@@ -1299,6 +1299,69 @@ def portal(group: Group) -> Iterator[Case]:
     yield Case("the legacy cluster's portal alone", _legacy(inputs), samples=_empty(group, at))
 
 
+# -- hath-readings ----------------------------------------------------------------------
+
+
+def hath_readings(group: Group) -> Iterator[Case]:
+    """hath's contacts, failed calls and answered requests: at a steady rate, with no line written, and across an exporter that stops and comes back; and the legacy cluster's alone."""
+    until = _minutes(30)
+    at = _minutes(20)
+    start = dt.timedelta(0)
+    steps = _window('hath_requests') // SCRAPE_INTERVAL
+    contacts, failures, requests = (
+        group.record(name) for name in ('hath_server_contacts', 'hath_still_alive_failures', 'hath_requests')
+    )
+    reporting = series('up', HATH_TARGET, {start: 1}, until)
+    inputs = [
+        reporting,
+        counter(HATH_CONTACTS, HATH_TARGET, {start: 1}, until),
+        counter(HATH_FAILURES, HATH_UNANSWERED, {start: 1}, until),
+        counter(HATH_REQUESTS, HATH_ANSWERED, {start: 2}, until),
+        counter(HATH_REQUESTS, HATH_FORBIDDEN, {start: 1}, until),
+    ]
+    yield Case(
+        'hath-readings: each counter at a steady rate, and a 0 beside those told apart by a label',
+        inputs,
+        samples=[
+            Sample(at, contacts, [({}, steps)]),
+            Sample(at, failures, [({'kind': 'no_response'}, steps), ({}, 0)]),
+            Sample(
+                at,
+                requests,
+                [
+                    ({'kind': 'file', 'code': '200'}, 2 * steps),
+                    ({'kind': 'file', 'code': '403'}, steps),
+                    ({}, 0),
+                ],
+            ),
+        ],
+    )
+    yield Case(
+        'hath-readings: no counter has a series, and the exporter reports',
+        [reporting],
+        samples=[Sample(at, record, [({}, 0)]) for record in (contacts, failures, requests)],
+    )
+    failed, stops = _minutes(5), _minutes(30)
+    window = _window('hath_still_alive_failures')
+    back = stops + 2 * window
+    later = back + window + 2 * MARGIN
+    yield Case(
+        'hath-readings: a failure is counted, and the exporter stops for longer than the window and comes back',
+        [
+            series('up', HATH_TARGET, {start: 1, stops: 0, back: 1}, later),
+            series(HATH_FAILURES, HATH_UNANSWERED, {failed: 1, stops: STALE, back: 1}, later),
+        ],
+        samples=[
+            Sample(failed + window - MARGIN, failures, [({'kind': 'no_response'}, 1), ({}, 0)]),
+            # Away, its last samples still in the window; and back, its first
+            # window begun before it was.
+            *(sample for away in (stops + window / 2, back + window / 2) for sample in _empty(group, away)),
+            Sample(later, failures, [({'kind': 'no_response'}, 0), ({}, 0)]),
+        ],
+    )
+    yield Case("hath-readings: the legacy cluster's alone", _legacy(inputs), samples=_empty(group, at))
+
+
 # -- backup-freshness ---------------------------------------------------------------
 
 #: The labels kube-state-metrics gives each series it publishes off a
@@ -4143,6 +4206,7 @@ FAMILIES: Mapping[str, Family] = {
     'nodes': Family(nodes),
     'workloads': Family(workloads),
     'portal': Family(portal),
+    'hath-readings': Family(hath_readings),
     'backup-freshness': Family(backup_freshness, parts=('', BACKUPS_RESTARTED)),
     BACKUP_SIZE_GROUP: Family(backup_sizes_family),
     'volumes': Family(volumes),

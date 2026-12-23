@@ -22,8 +22,8 @@ another, which rule 6 states beside the budget's own phrase.
 **A reading with no budget is a diagnostic** (cluster/nodes.md §1): it is
 recorded, drawn and printed beside its baseline, it explains a breach of an
 objective when one comes, and it stops nothing. etcd's readings but its
-quorum, the boot volume's and OCI's, CPU and I/O pressure, and the network's
-are diagnostics.
+quorum, the boot volume's and OCI's, CPU and I/O pressure, the network's, the
+portal's and hath's are diagnostics.
 
 Everything else reads this table:
 
@@ -142,6 +142,15 @@ checks by outcome, the requests to each route, and the passwords the portal
 verifies, whose count beside a route's requests says whether the Basic
 cache holds. None carries a budget.
 
+**hath is read for its session at the H@H network** (`Resource.HATH`): the
+contacts the network answers, the calls to it that failed, and the requests
+the client answers, each counted off the client's log by its exporter. None
+carries a budget. The exporter's counter has no series until the client writes
+a line of it, so a 0 stands beside each reading, and a line the client never
+wrote reads as 0. Each reading, its 0 included, stands only where the exporter
+answered its scrape at both ends of the window, so no value at all is an
+exporter that was not read, which says nothing of the client.
+
 **KubeSpan's paths are read through what crosses them**, since KubeSpan
 exports no peer's state as a series: between control planes, each etcd member's connected peers;
 from each node to every other, its Cilium agent's health probes of every
@@ -175,6 +184,7 @@ from kluster.lib.monitoring.jobs import (
     CILIUM_AGENT_JOB,
     CILIUM_ENVOY_JOB,
     ETCD_JOB,
+    HATH_JOB,
     KUBE_STATE_METRICS_JOB,
     KUBELET_JOB,
     NODE_EXPORTER_JOB,
@@ -291,6 +301,8 @@ class Resource(StrEnum):
     LOAD_CLASSES = 'load-classes'
     WORKLOADS = 'workloads'
     PORTAL = 'portal'
+    HATH = 'hath-readings'
+    """The group holds the recording rules of hath's readings; the group `hath`, named after its job, holds hath's own alerts."""
     API_SERVER = 'apiserver'
 
 
@@ -1728,6 +1740,92 @@ def _portal() -> tuple[Reading, ...]:
     )
 
 
+# -- hath -----------------------------------------------------------------------------
+
+
+def _hath_lines(metric: str, by: str, window: dt.timedelta) -> str:
+    """The lines of the client's log hath's exporter counted under `metric` over the window, per `by`, and a series of 0; no value where the exporter did not answer its scrape at the window's start or at its end.
+
+    A counter starts at the first line of it the exporter reads, and a start
+    of the exporter starts each anew, so one with no series is a line not
+    written since. Where `by` is empty the 0 stands only while the counter
+    has no value.
+
+    The counters are slow ones, so they are held to the window as
+    `_route_errors` holds a route's, to a series read at the window's start
+    rather than to their own, which start at the first line: the exporter's
+    `up`. A count read again after a gap would otherwise read whole as lines
+    of the window. The window's end is held too, since a count falls to 0
+    over the window after the last scrape, as a client that lost its session
+    does. What the hold gives up is the first window after the exporter is
+    back, and each window that starts inside an absence. `increase` gives up
+    one thing more: a counter whose first sample is 10 or more, and whose next
+    does not move, reads as no growth, so a first block of that many lines is
+    not counted.
+    """
+    up = series('up', job=HATH_JOB)
+    read = f'(max({up}) == 1 and max({up} offset {conventions.duration(window)}) == 1)'
+    return f'({_increase(metric, by, window, job=HATH_JOB)} or (0 * {read})) and on () {read}'
+
+
+#: What no value of a reading of hath means, which each panel's note ends on.
+_HATH_UNREAD = (
+    'No value is an exporter that was not read at both ends of the ten minutes, and says nothing of the client.'
+)
+
+
+def _hath() -> tuple[Reading, ...]:
+    return (
+        Reading(
+            name='hath_server_contacts',
+            window=_TEN,
+            compute=lambda window: _hath_lines('hath_server_contacts_total', '', window),
+            unit='short',
+            title='Contacts with the H@H network',
+            resource=Resource.HATH,
+            per=(),
+            note=(
+                "About 5 is a client online: the network's OK to its regular call, one about every two minutes, or to a "
+                'start, counted over ten minutes. A stretch at 0 is a client offline, out of contact with the network. '
+                f'{_HATH_UNREAD}'
+            ),
+        ),
+        Reading(
+            name='hath_still_alive_failures',
+            window=_TEN,
+            compute=lambda window: _hath_lines('hath_still_alive_failures_total', 'kind', window),
+            unit='short',
+            title='Failed calls to the H@H network, by kind',
+            resource=Resource.HATH,
+            per=('kind',),
+            note=(
+                "0 is normal: the client's regular calls to the network that failed, counted over ten minutes. "
+                '`no_response` is a call the network left unanswered, and `refused` one it answered with a failure '
+                'code. One alone passes with the next call; a stretch of about 5 is a client that reaches the network '
+                "with none. A kind has a line from its first failure after the exporter's start, and the line with no "
+                f'kind is always 0. {_HATH_UNREAD}'
+            ),
+        ),
+        Reading(
+            name='hath_requests',
+            window=_TEN,
+            compute=lambda window: _hath_lines('hath_requests_total', 'kind, code', window),
+            unit='short',
+            title='Requests hath answered, by kind and code',
+            resource=Resource.HATH,
+            per=('kind', 'code'),
+            note=(
+                '`file` with `200` above 0 is normal: the requests the client answered, counted over ten minutes. '
+                "`file` is a file asked of the cache, `test` a peer's test of the port, and `servercmd` a command of the "
+                'network. `200` is a request served, and `403` one refused, as for a key that is wrong or out of '
+                'date. A stretch of every line at 0 beside normal contacts is a client online that nothing reaches. '
+                "A kind and code has a line from its first request after the exporter's start, and the line with "
+                f'neither is always 0. {_HATH_UNREAD}'
+            ),
+        ),
+    )
+
+
 # -- The API server -------------------------------------------------------------------
 
 
@@ -1787,5 +1885,6 @@ READINGS: Sequence[Reading] = (
     *_load_classes(),
     *_workloads(),
     *_portal(),
+    *_hath(),
     *_api_server(),
 )
