@@ -716,11 +716,23 @@ the flow records themselves are read one node at a time, with
 Rule (2026-08-24): **an automation alert whose response procedure is
 not written down is not shipped.** Alerts exist to be acted on at a
 bad moment by whoever is on the other end of the push notification;
-"figure it out then" is the failure mode this rule forbids. The
-playbook lives with the design that owns the alert
-(physical/state-backend.md §7 is the pattern); the playbook index
-lives in [operations.md](../operations.md) §5. Adding an alert and
-adding its playbook is one change.
+"figure it out then" is the failure mode this rule forbids. Adding an
+alert and adding its playbook is one change.
+
+**An alert's subject decides where its playbook goes**, and who raises
+the alert does not. The playbook of an alert about a machine or a
+service that is outside the cluster and has a document of its own goes
+in that document, beside the design and the procedures of what the alert
+is about, as the state backend's does (physical/state-backend.md §7,
+which is the pattern), the gateway's (physical/gateway.md §3) and CI's
+(framework/ci.md §3). The playbook of an alert about the cluster goes in
+[operations.md](../operations.md), by area. The cluster has no one
+document of its own: its design is spread over `cluster/`,
+`declarative/` and `physical/`, and a response to one of its alerts
+reads across them and often leads into the runbooks of operations.md.
+The index of every playbook is operations.md §5, which also says where
+in that document a new one goes and names any that stands outside this
+rule.
 
 **Terminology, fixed (2026-08-24)**: **"CI" means the kluster repo's
 GitHub Actions** — the deployment pipeline. Workflows in any other

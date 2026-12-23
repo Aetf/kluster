@@ -20,7 +20,7 @@ Cross-layer companions at the docs root: the
 [credential register](../credentials.md) (every credential, offline
 and automation tiers) and [operations.md](../operations.md) (day-2:
 update ownership, upgrade/replacement runbooks, the drill program,
-the playbook index).
+the playbook index, the cluster's own playbooks).
 
 Documents:
 

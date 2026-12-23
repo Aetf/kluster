@@ -1,12 +1,16 @@
 # Day-2 Operations
 
 Who and what keeps the system current and its recovery paths proven:
-the update-ownership matrix, the upgrade, node-replacement, rebuild and
-resize runbooks, and the drill program with its trigger machinery. Sits at
-the docs root like [credentials.md](credentials.md) — day-2 crosses
-every layer boundary. Runbooks here follow the census discipline
-(title, trigger, gist; executable form — the console scripts of
-`src/kluster/scripts/` — ships with the implementation).
+the update-ownership matrix (§1); the runbooks for an upgrade, a node's
+replacement or resize, a rebuild and a restore (§2 and §3); the drill
+program with its trigger machinery, and the alert contract (§4); the
+index of every alert's playbook (§5); and the cluster's own playbooks,
+by area (from §6 on). Sits at the docs root like
+[credentials.md](credentials.md) — day-2 crosses every layer boundary.
+A runbook gives its title, its trigger and its gist, and then its steps
+where it has them; one that another document owns is a pointer to it.
+The repository's own commands in them are the console scripts of
+`src/kluster/scripts/`, and `drill rebuild` runs the steps of §3.5.
 
 ## 1. Update ownership matrix
 
@@ -4490,8 +4494,10 @@ line on the host.
 ## 5. Playbook index
 
 The unified alert channel requires every alert to name its playbook
-(architecture.md §4.3); this index is where the names resolve.
-Owning docs keep the content — the index only locates it.
+(architecture.md §4.3); this index is where the names resolve. It
+names every playbook, the ones this document holds and the ones the
+document of a machine or a service outside the cluster holds;
+architecture.md §4.3 says which is which.
 
 **An alert of either delivered tier, `urgent` or `routine`, has an
 entry named for it**, whether the cluster raises it or a workflow
@@ -4510,6 +4516,26 @@ scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 is raised at two tiers, told apart by its `tier`, and its `routine` one
 names the member's `node`. A `heartbeat` names a section that says
 what it means.
+
+**Where a new playbook goes.** The alert's subject decides the document
+(architecture.md §4.3). For an alert about the cluster, where a runbook
+of §2 or §3 or the alert contract of §4 is the response, the entry
+stands there, as `KubeconfigCopyExpiring`'s does at §2.5. Otherwise, it
+goes in its area's section, from §6 on: in the entry there that already
+answers it; as an entry of its own in the subsection that holds its
+kind, as each of the portal's alerts has in §10.3; or in a new numbered
+subsection after that section's last, so that no section is numbered
+again. An area none of them covers is a new section at the end of this
+document. For an alert about a machine or a service that is outside the
+cluster and has a document of its own, the entry goes in that document,
+in the section that holds its playbooks; the first such alert opens that
+section. In every case the alert's row in the table of entries below
+lands in the same change, and so does a row in the table of families
+where none there covers it. A finding that a check reports on a line of
+its own, as the gateway's daily check and the cluster's checks of the
+state backend do, has no row among the entries: its family's row names
+the section that leads to its playbook. One playbook of the cluster's
+stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 
 | Entry | The alerts it answers |
 | --- | --- |
@@ -4585,8 +4611,8 @@ The playbooks by family, the cluster's alerts and the rest:
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |
 | The control planes (etcd slow or stalled, its leader changed or gone, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
 
-vmalert rule families adopt this index as they are ported: an alert
-that cannot point at a row (or at its owner doc's census) does not
+An alert of either delivered tier that cannot point at a row of the
+table of entries, whichever document holds its playbook, does not
 ship — the same-change rule. For the rules the cluster declares it is
 a test rather than a review question: `tests/test_monitoring.py` holds
 every rule the `k8s-base` program declares, and every rule the `apps`
