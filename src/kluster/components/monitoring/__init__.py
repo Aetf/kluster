@@ -27,14 +27,13 @@ and with no client it configures no sign-in.
 
 **Two stores keep what is scraped** (`stores`): the chart's vmsingle, the
 recent store, every series for a month; and the history store, a vmsingle the
-component declares, the series that measure what the cluster consumes and how
-long its control plane takes, for good, so that every period compares with
-every other. vmagent writes the history's class to it through a second
-remote write, and vmalert writes its recording rules through vmagent, so they
-reach both stores the same way. Grafana reads the history as a datasource of
-its own. Each store's volume is of `local`, which binds on the node the
-first pod that mounts it is placed on and keeps the store there, at the held
-priority, and each store's pod runs in the blockio class
+component declares, the series of `stores.HISTORY_CLASS` alone, for good, so
+that every period compares with every other. vmagent writes the history's
+class to it through a second remote write, and vmalert writes its recording
+rules through vmagent, so they reach both stores the same way. Grafana reads
+the history as a datasource of its own. Each store's volume is of `local`,
+which binds on the node the first pod that mounts it is placed on and keeps
+the store there, at the held priority, and each store's pod runs in the blockio class
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
 shares where that node is a control plane (cluster/nodes.md §1.2). **Each metrics store is
 backed up hourly to the backup bucket and restores itself before it starts**

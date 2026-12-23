@@ -2485,7 +2485,7 @@ def test_vmagent_writes_to_the_history_stores_service(applied: Run) -> None:
 def test_the_history_store_is_written_the_class_it_keeps_and_nothing_else(
     applied: Run, series: dict[str, str], kept: bool
 ) -> None:
-    """What a node, etcd or a container consumes and how long the control plane takes; etcd's process, not another's.
+    """What a node, etcd or a container consumes and how long etcd's operations take; etcd's process, not another's.
 
     The class of Aetf/kluster-ops#790's design, §2, read through the remote
     write's relabeling as vmagent applies it to a series it sends.

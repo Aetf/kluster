@@ -278,8 +278,9 @@ class Kept:
 
 
 #: The class of series the history store keeps: what a node, etcd or a
-#: container consumes -- CPU, memory, disk, network, pressure -- and how long an
-#: operation of etcd or of the API server takes, beside every series made for
+#: container consumes (CPU, memory, disk, network, pressure), how long an
+#: operation of etcd takes, and the API server's requests, by count and in
+#: flight, and not how long they take, beside every series made for
 #: comparison: the recording rules under `kluster:`, and OCI's volume and VNIC
 #: series -- and what a reading attributes them by: a pod's node, its requests
 #: and limits, its phase, and whether it is scheduled; beside the workloads'
