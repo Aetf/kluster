@@ -7,7 +7,8 @@ and the cases below hold both (framework/ci.md §4):
 
 - **What an image is built from is written down whole.** Every base is pinned
   by digest, so a rebuild pulls what the files name rather than what a tag
-  upstream points to that day.
+  upstream points to that day, and every `ADD` names the bytes it fetches, or
+  is listed as a signed fetch.
 - **A published tag is never pushed again.** The tag carries a fingerprint of
   those files, so a change to what the image is built from moves the tag and a
   comment edit does not; and a push run whose tag the registry already serves
@@ -145,6 +146,15 @@ PINNED = re.compile(r'^[^\s@$]+:[\w][\w.-]*@sha256:[0-9a-f]{64}$')
 FROM_OPTION = re.compile(r'(?:--from=|--mount=\S*?\bfrom=)(?P<image>[^\s,]+)')
 
 
+#: A line of a recipe continued on the next.
+CONTINUED = re.compile(r'\\[ \t]*\n')
+
+
+def _instructions(recipe: str) -> list[str]:
+    """The recipe's instructions, each on one line, without its comments."""
+    return [line.strip() for line in CONTINUED.sub(' ', images.recipe(recipe.encode()).decode()).splitlines()]
+
+
 def _substituted(text: str, args: dict[str, str]) -> str:
     """`text` with the build args substituted, as the build substitutes them; an arg not given is left as written."""
     return VARIABLE.sub(lambda m: args.get(m.group(1) or m.group(2), m.group(0)), text)
@@ -164,7 +174,7 @@ def _bases(recipe: str, args: dict[str, str]) -> list[str]:
     def resolve(image: str) -> str:
         return _substituted(image, args)
 
-    for line in recipe.splitlines():
+    for line in _instructions(recipe):
         found = FROM.match(line)
         if found is not None:
             image = resolve(found.group('image'))
@@ -236,6 +246,13 @@ def test_an_image_read_beside_from_is_pinned_like_a_base(case: str) -> None:
     assert all(PINNED.match(base) for base in bases) == pinned, bases
 
 
+def test_an_indented_from_is_read() -> None:
+    """A recipe may indent an instruction, and the base it names is pulled all the same."""
+    assert _bases('FROM scratch\n  FROM docker.io/library/alpine:3.22 AS extra\n', {}) == [
+        'docker.io/library/alpine:3.22'
+    ]
+
+
 #: How a Containerfile reads a file: from another stage, or from a URL.
 COPY_OR_ADD = re.compile(r'^(COPY|ADD)\s+(?P<rest>.*)$', re.IGNORECASE | re.MULTILINE)
 
@@ -252,7 +269,7 @@ def test_nothing_is_read_from_the_build_context(image: str) -> None:
     see: a change to that file would rebuild the image under the tag it already
     has, and the publish would leave the old image standing without a word.
     """
-    recipe = (DOCKER / f'{image}.Containerfile').read_text()
+    recipe = '\n'.join(_instructions((DOCKER / f'{image}.Containerfile').read_text()))
     for found in COPY_OR_ADD.finditer(recipe):
         rest = found.group('rest')
         sources = [word for word in rest.split()[:-1] if not word.startswith('--')]
@@ -268,6 +285,102 @@ def test_nothing_is_read_from_the_build_context(image: str) -> None:
             options[key] = value
         if options.get('type', 'bind') == 'bind':
             assert 'from' in options, f'{image} mounts the build context: {found.group(0)}'
+
+
+#: What names the bytes an `ADD` fetches: the checksum it is held to, or the
+#: commit a forge serves an archive by. A commit is written whole, because a
+#: branch or a tag can be named like an abbreviation of one.
+CHECKSUM = re.compile(r'--checksum=sha256:[0-9a-f]{64}')
+COMMIT = re.compile(r'[0-9a-f]{40}')
+
+SYNCTHING_SOURCE = (
+    'https://github.com/syncthing/syncthing/releases/download/v${SYNCTHING_VERSION}/'
+    'syncthing-source-v${SYNCTHING_VERSION}.tar.gz'
+)
+
+#: The census of signed fetches: each `ADD` that names no bytes, by its image
+#: and the URL as the recipe writes it. An entry is for a file its publisher
+#: signs, whose signature the recipe checks, before it reads the file, under a
+#: key it holds by checksum or by fingerprint. That is read in the recipe when
+#: an entry is written: no case here checks it.
+SIGNED_FETCHES = {
+    ('syncthing', SYNCTHING_SOURCE),
+    ('syncthing', f'{SYNCTHING_SOURCE}.asc'),
+}
+
+
+def _unnamed_fetches(recipe: str, args: dict[str, str]) -> set[str]:
+    """Each source of an `ADD` that does not name its bytes, as the recipe writes it.
+
+    A source that is no URL is read like one, and names no bytes either.
+    """
+    unnamed: set[str] = set()
+    for instruction in _instructions(recipe):
+        found = COPY_OR_ADD.match(instruction)
+        if found is None or found.group(1).upper() != 'ADD':
+            continue
+        words = found.group('rest').split()[:-1]
+        if any(CHECKSUM.fullmatch(_substituted(word, args)) for word in words):
+            continue
+        for source in (word for word in words if not word.startswith('--')):
+            values = [args.get(name.group(1) or name.group(2), '') for name in VARIABLE.finditer(source)]
+            if not any(COMMIT.fullmatch(value) for value in values):
+                unnamed.add(source)
+    return unnamed
+
+
+def _unnamed_fetches_of(image: str) -> set[str]:
+    """`_unnamed_fetches` of an image's own recipe and conf, over every architecture built."""
+    recipe = (DOCKER / f'{image}.Containerfile').read_text()
+    unnamed: set[str] = set()
+    for arch in _architectures():
+        unnamed |= _unnamed_fetches(recipe, _run_conf(ROOT, image, arch=arch).args)
+    return unnamed
+
+
+@pytest.mark.parametrize('image', _images())
+def test_every_add_names_its_bytes_or_is_a_signed_fetch(image: str) -> None:
+    """An `ADD` of a URL alone builds whatever the URL serves that day, under a tag that does not move with it."""
+    unsigned = [url for url in _unnamed_fetches_of(image) if (image, url) not in SIGNED_FETCHES]
+    assert unsigned == [], f'{image} fetches by neither a checksum nor a whole commit: {unsigned}'
+
+
+@pytest.mark.parametrize(('image', 'url'), sorted(SIGNED_FETCHES))
+def test_a_signed_fetch_is_one_its_recipe_makes(image: str, url: str) -> None:
+    """An entry whose `ADD` is gone, or names its bytes now, excuses nothing."""
+    assert image in _images(), f'{image} is built no more, and its signed fetch stands: {url}'
+    assert url in _unnamed_fetches_of(image), f'{image} has no such fetch: {url}'
+
+
+#: `ADD` instructions, each with the sources in it that name no bytes, under a
+#: conf of `ADD_ARGS`.
+ADD_ARGS = {'COMMIT': 'a0' * 20, 'SHORT': 'a0' * 6, 'VERSION': '1.2.3', 'SUM': PINNED_DIGEST}
+ADDS: dict[str, tuple[str, set[str]]] = {
+    'a URL alone': ('ADD https://example.invalid/a /a\n', {'https://example.invalid/a'}),
+    'a version': ('ADD https://example.invalid/v${VERSION} /a\n', {'https://example.invalid/v${VERSION}'}),
+    'a whole commit': ('ADD https://example.invalid/${COMMIT}.tar.gz /a\n', set()),
+    'an abbreviated commit': ('ADD https://example.invalid/${SHORT} /a\n', {'https://example.invalid/${SHORT}'}),
+    'a checksum': (f'ADD --checksum={PINNED_DIGEST} https://example.invalid/a /a\n', set()),
+    'a checksum in the conf': ('ADD --checksum=${SUM} https://example.invalid/a /a\n', set()),
+    'a checksum the conf does not carry': (
+        'ADD --checksum=${GONE} https://example.invalid/a /a\n',
+        {'https://example.invalid/a'},
+    ),
+    'a URL alone, on a continued line': (
+        'ADD \\\n  # a comment\n  https://example.invalid/a /a\n',
+        {'https://example.invalid/a'},
+    ),
+    'a URL alone beside a commit': (
+        'ADD https://example.invalid/${COMMIT} https://example.invalid/b /a/\n',
+        {'https://example.invalid/b'},
+    ),
+}
+
+
+@pytest.mark.parametrize('case', ADDS)
+def test_an_add_names_its_bytes_by_a_checksum_or_a_whole_commit(case: str) -> None:
+    instruction, unnamed = ADDS[case]
+    assert _unnamed_fetches(f'FROM scratch\n{instruction}', ADD_ARGS) == unnamed
 
 
 # --------------------------------------------------------------------------
