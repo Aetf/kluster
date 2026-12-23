@@ -654,7 +654,11 @@ machine_secrets
     -   in `kluster.lib.monitoring.readings`, the thresholds in the
         comment and the note of `apiserver_memory_pressure_full`;
     -   in `components.monitoring.memory`, the threshold in the reason of
-        the recent store's limit and in Grafana's comment.
+        the recent store's limit, in Grafana's comment and in those of
+        `HISTORY_STORE` and `RECENT_QUERY_BOUND`;
+    -   in cluster-infra.md §1, item 6, the clause on the kubelet slowing
+        the recent store, and in operations.md §6.5, the threshold in its
+        last paragraph.
 -   **The Talos ingress firewall is the only filter on ports.** It is a
     `NetworkDefaultActionConfig` of `block` plus a `NetworkRuleConfig`
     per opening, and the subnet in front of it narrows no port (§1;

@@ -707,8 +707,19 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
                 },
                 'retentionPeriod': conventions.duration(stores.RECENT_RETENTION),
                 # Each key read from its file at start, so none is in the
-                # object the operator renders the store's arguments from.
-                **_store_keys(),
+                # object the operator renders the store's arguments from. Beside
+                # them, what a query may take of this store, which every alert
+                # is evaluated from.
+                **memory.merged(
+                    _store_keys(),
+                    {
+                        'extraArgs': {
+                            'search.maxMemoryPerQuery': f'{memory.RECENT_QUERY_BOUND}MiB',
+                            'search.maxConcurrentRequests': str(memory.RECENT_QUERIES_AT_ONCE),
+                            'search.logQueryMemoryUsage': f'{memory.RECENT_QUERY_LOGGED}MiB',
+                        }
+                    },
+                ),
                 **_restore(restore),
             },
         },

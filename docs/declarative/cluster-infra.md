@@ -230,7 +230,20 @@ classes its objects fall into (§1.2):
     at, pinned beside its backup and restore images
     (`versions:image-metrics-*`). Its memory, a 150 Mi request, is a line
     of its own in the same table, beside the monitoring line (nodes.md
-    §4.4), and a test holds it to that line's 150 Mi. Each store's
+    §4.4), and a test holds it to that line's 150 Mi. **The recent store
+    refuses a query that would take too much of its memory**, since every
+    alert is evaluated from it, and a few wide queries asked by hand can
+    fill it to where the kubelet slows it ([physical.md](physical.md) §2).
+    A selector whose series and points pass the bound is answered with a
+    message that says so ([operations.md](../operations.md) §6.5), and a
+    stated number of requests run at once, which bounds what wide queries
+    take beside its caches; the figures, and what they do not cover, are
+    in `components/monitoring/memory.py`. A rule it refused would be an alert
+    gone silent, so a test holds the query of every rule both stacks
+    declare under the bound. The history store is given no such bound:
+    the ceiling a vmsingle derives from its own memory limit for the
+    queries under way already fits there, and no alert is evaluated from
+    it. Each store's
     volume is of `local`, named rather than left to the default class, and
     each store's pod writes in the `blockio` class `etcd-disk-writer`,
     which caps its writes where its claim binds on a control plane

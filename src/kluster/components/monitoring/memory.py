@@ -8,8 +8,9 @@ of the issue receiver's pod and the backup-sizes reader's, is a row of
 issue receiver, the commenter and the reader, which the component declares
 itself, each its own (`HISTORY_STORE`, `LOG_STORE`, `LOG_AGENT`,
 `ISSUE_RECEIVER`, `ISSUE_COMMENTER`, `BACKUP_SIZES`), the log store with the
-bound on its caches beside its row (`LOG_STORE_CACHES`). A job's
-container is no row: its resources are declared here beside the rows
+bound on its caches beside its row (`LOG_STORE_CACHES`), and the recent
+store's row with the bound on a query beside it (`RECENT_QUERY_BOUND`). A
+job's container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
 `STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
 `VMRESTORE` for the restore that runs ahead of each store).
@@ -42,6 +43,9 @@ __all__ = (
     'LOG_STORE_CACHES',
     'METRICS_SERVER_CHART',
     'OCI_PULL',
+    'RECENT_QUERIES_AT_ONCE',
+    'RECENT_QUERY_BOUND',
+    'RECENT_QUERY_LOGGED',
     'SNAPSHOT_STEP',
     'STATE_BACKEND_CERTIFICATE',
     'STATE_BACKEND_CHECKPOINT',
@@ -173,7 +177,10 @@ _STORE_NODES = (
 #: recent store's process, whose caches are sized from its limit, over the few
 #: thousand series it keeps. Its memory request is the process's floor
 #: (cluster/nodes.md §4.4), and its limit leaves a query over a long period of
-#: the history room: its working set peaked at about half of it.
+#: the history room: its working set peaked at about half of it. It is given no
+#: bound on a query (`RECENT_QUERY_BOUND`): the store refuses the queries under
+#: way past a quarter of what it allows its caches, 76.8 MiB at this limit,
+#: which fits under its threshold beside that peak.
 HISTORY_STORE = Container(
     'vmsingle-history',
     None,
@@ -386,9 +393,46 @@ BACKUP_SIZES = Container(
     ),
 )
 
+#: The most memory the recent store lends one selector of a query, in MiB,
+#: which it is given as `-search.maxMemoryPerQuery`; unset, there is no such
+#: bound. A query past it is refused with a 422 whose message names the flag,
+#: after the search for its series and before a sample is read.
+#:
+#: What it bounds is an estimate the store makes: for each series the selector
+#: keeps, 1000 bytes and 16 for each point (`evalRollupFuncNoCache`,
+#: `app/vmselect/promql/eval.go` L1845-1883 at VictoriaMetrics v1.150.0). An
+#: aggregate the store computes as it reads, such as a `sum` over a selector,
+#: counts as a thousand series at most for each CPU, so one that groups is
+#: refused past 2,034 points a series, which a wide Explore window asks for
+#: over a day. A selector takes about a tenth more than its estimate, and each
+#: counts alone, so a query of several may take the bound several times over.
+#:
+#: It is the largest power of two at which two queries of one selector each fit
+#: under the store's threshold beside its caches (`_RECENT_STORE`): at 64 MiB
+#: they would take about 170 MiB and pass it. Queries of several selectors are
+#: not held to that fit. What they take at once stops at the store's own
+#: ceiling, a quarter of what it allows its caches, 153.6 MiB at this limit. A
+#: rule past the bound is an alert gone silent, so `tests/test_monitoring.py`
+#: holds every declared rule under it.
+RECENT_QUERY_BOUND = 32
+
+#: How many requests the recent store runs at once, which it is given as
+#: `-search.maxConcurrentRequests`: the fit of `RECENT_QUERY_BOUND` counts this
+#: many queries. It is what the store takes by itself at its CPU limit, twice
+#: the CPUs it sees (`app/victoria-metrics/main.go` L43-49 at v1.150.0), stated
+#: so that a raised CPU limit does not raise what its queries take.
+RECENT_QUERIES_AT_ONCE = 2
+
+#: The estimate from which the recent store logs a query and counts it in
+#: `vm_memory_intensive_queries_total`, in MiB, which it is given as
+#: `-search.logQueryMemoryUsage`: a quarter of the bound, so a query in service
+#: that grows toward the bound is seen before it is refused.
+RECENT_QUERY_LOGGED = RECENT_QUERY_BOUND // 4
+
 #: The recent store's vmsingle, in the stack chart. Its caches, about half of
-#: its memory, may take up to 60 % of its limit (the `-memory.allowedPercent`
-#: default), so its request is met through its limit.
+#: its memory, are each sized as a share of 60 % of its limit (the
+#: `-memory.allowedPercent` default) and follow the limit up, so its request is
+#: met through its limit.
 _RECENT_STORE = Container(
     'vmsingle',
     STACK_CHART,
@@ -403,9 +447,13 @@ _RECENT_STORE = Container(
                 '717 MiB from which the kubelet slows it at that limit (declarative/physical.md §2). Memory of its '
                 'own cannot be reclaimed, so past that threshold the kernel would all but stop the store for as '
                 'long as it held it, and every alert is evaluated from this store. At 1024Mi the threshold is '
-                '947 MiB. Its caches, which are sized from the limit and follow it up, may take 60 % of the limit, '
-                'which leaves about 330 MiB under the threshold beside them for a merge or a long query, an '
-                'estimate until it is read again'
+                '947 MiB. Its caches follow the limit up, and no bound holds their sum: each is a share of 60 % of '
+                'the limit, and the shares sum to over 840 MiB (`vm_cache_size_max_bytes`). So the fit rests on what '
+                'they are read to hold, which wide queries asked by hand took from 385 to 520 MiB on 2026-12-20. That '
+                'rise beside the 7-day peak, which was read under the smaller limit, and the 89 MiB that '
+                f'{RECENT_QUERIES_AT_ONCE} queries of one selector at the bound of {RECENT_QUERY_BOUND} MiB took of the '
+                'same release over 61,000 synthetic series, come to about 900 MiB, an estimate until the caches are '
+                'read again'
             ),
         ),
         _STORE_CPU,

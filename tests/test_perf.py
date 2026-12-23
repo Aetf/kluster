@@ -24,6 +24,12 @@ with two scrapes missed inside it, ending before the recording does, and a
 leader change just before the stretch starts. **A reading no recording feeds**,
 of pods left unscheduled, is judged the same way, over kube-state-metrics'
 series written as the cluster's scrape writes them.
+
+**The recent store's bound on a query** is read on the same harness, since
+the two metrics stores run one release: the binary is started with the
+arguments the program gives the recent store. The count the bound is held
+against, which `tests/test_monitoring.py` holds every declared rule by, is
+read off a store that refuses every query and says what it counted.
 """
 
 from __future__ import annotations
@@ -44,15 +50,16 @@ from collections.abc import Callable, Collection, Generator, Iterator, Mapping, 
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import image_busybox
 import process_sessions
 import psutil
 import pytest
+import query_points
 
 from kluster import conventions
-from kluster.components.monitoring import stores
+from kluster.components.monitoring import memory, stack_values, stores
 from kluster.conventions.alert import Citation
 from kluster.lib import Refused, pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.jobs import (
@@ -76,6 +83,8 @@ from kluster.lib.monitoring.readings import (
     series,
 )
 from kluster.lib.monitoring.selectors import selectors
+from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
+from kluster.lib.versions import Versions, read_project
 from kluster.scripts import manual_run
 from kluster.scripts.perf import cli, cluster, exposition, gate, history, procfs, record
 
@@ -1943,3 +1952,77 @@ def test_a_query_the_store_refuses_is_refused_in_the_store_s_words(
     ((status, said),) = limited.refused
     assert status == 422
     assert json.loads(said)['error'] in refusal
+
+
+# -- What the recent store refuses ------------------------------------------------------
+
+
+def test_the_recent_store_refuses_a_query_past_its_bound_naming_the_flag(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path
+) -> None:
+    """The release both metrics stores run, started with the arguments the program gives the recent one, as the operator spells them.
+
+    A hundred series, asked for as a panel asks: an hour at the scrape
+    interval is answered whole, and ten days of the same are refused. The
+    store runs as many requests at once as its fit counts
+    (`memory.RECENT_QUERIES_AT_ONCE`), however many CPUs it sees.
+    """
+    pinned = Versions(read_project(Path(__file__).resolve().parents[1] / 'Pulumi.yaml')).chart[STACK_CHART]
+    values = cast('Mapping[str, Any]', stack_values(STACK_RELEASE, pinned, restore=[]))
+    flags = [f'-{flag}={value}' for flag, value in values['vmsingle']['spec']['extraArgs'].items()]
+    now = int(time.time())
+
+    def asked(span: dt.timedelta) -> tuple[int, dict[str, Any]]:
+        query = {'query': 'wide', 'start': now - span.total_seconds(), 'end': now, 'step': 30}
+        status, answer, _ = served.answer('GET', '/api/v1/query_range?' + urllib.parse.urlencode(query))
+        return status, json.loads(answer)
+
+    with history_store(request.config, tmp_path_factory, tmp_path / 'recent', flags) as served:
+        lines = [f'wide{{pod="{number}"}} 1 {(now - 60) * 1000}\n' for number in range(100)]
+        _ = served.request('POST', '/api/v1/import/prometheus', ''.join(lines).encode())
+        served.flushed()
+        answered, hour = asked(dt.timedelta(hours=1))
+        refused, said = asked(dt.timedelta(days=10))
+        metrics = served.request('GET', '/metrics').decode().splitlines()
+
+    assert (answered, len(hour['data']['result'])) == (200, 100)
+    assert refused == 422
+    assert '-search.maxMemoryPerQuery' in said['error']
+    assert f'vm_concurrent_select_capacity {memory.RECENT_QUERIES_AT_ONCE}' in metrics
+
+
+#: How the store says what it counted a selector at, in a refusal.
+_COUNTED = re.compile(
+    r'across (?P<series>\d+) time series with (?P<points>\d+) points in each time series.*requested memory: (?P<bytes>\d+) bytes'
+)
+
+
+@pytest.mark.parametrize(
+    'expr',
+    ['x', 'max_over_time(x[5m:30s])', 'max_over_time(max_over_time(x[10m:])[1h:30s])'],
+    ids=['instant', 'subquery', 'subquery-in-a-subquery'],
+)
+def test_a_selector_is_counted_at_no_fewer_points_than_the_store_counts(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path, expr: str
+) -> None:
+    """By one point more at most, and at the bytes the store asks for them; a count below the store's would pass a rule it refuses.
+
+    Asked as vmalert asks, at an instant between two steps, where the store
+    moves both ends of a subquery out and so counts the most.
+    """
+    at = int(time.time()) // 30 * 30 - 60 + 7
+    with history_store(
+        request.config, tmp_path_factory, tmp_path / 'counting', ['-search.maxMemoryPerQuery=1']
+    ) as served:
+        lines = [f'x{{n="{number}"}} 1 {(at - 5) * 1000}\n' for number in range(3)]
+        _ = served.request('POST', '/api/v1/import/prometheus', ''.join(lines).encode())
+        served.flushed()
+        query = urllib.parse.urlencode({'query': expr, 'time': at, 'step': '5m'})
+        status, answer, _ = served.answer('GET', f'/api/v1/query?{query}')
+
+    assert status == 422, answer
+    said = _COUNTED.search(json.loads(answer)['error'])
+    assert said is not None, answer
+    counted, (most,) = int(said['points']), query_points.points(expr)
+    assert counted <= most <= counted + 1
+    assert int(said['bytes']) == query_points.requested(counted, series=int(said['series']))

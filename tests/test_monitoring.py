@@ -38,6 +38,7 @@ import psutil
 import pulumi
 import pytest
 import pytest_asyncio
+import query_points
 import s3_server
 import yaml
 from client_kubeconfig import KUBECONFIG, NOT_AFTER
@@ -2442,6 +2443,45 @@ def test_the_history_stores_mutating_endpoints_take_the_stacks_keys(applied: Run
         flag: recent['extraArgs'][flag] for flag in MUTATING_ENDPOINT_FLAGS
     }
     assert set(recent['secrets']) <= set(spec.get('secrets', []))
+
+
+def test_the_history_store_is_given_no_bound_on_a_query(applied: Run) -> None:
+    """The two stores share their keys' arguments, and the bound is the recent store's alone: the history's own ceiling is enough (`memory.HISTORY_STORE`)."""
+    assert not [flag for flag in _history(applied)['spec']['extraArgs'] if flag.startswith('search.')]
+
+
+#: The series each selector of a rule may keep before its query is refused:
+#: more than any selector a rule keeps whole is expected to hold. The store's
+#: own count of the selectors past a quarter of the bound,
+#: `vm_memory_intensive_queries_total`, is what shows one that comes near.
+SERIES_OF_A_SELECTOR = 10_000
+
+
+def test_every_declared_rules_query_fits_the_recent_stores_bound(applied: Run, wired: Recorder) -> None:
+    """A rule whose query the store refuses is an alert gone silent, and nothing raises it.
+
+    Every rule of `k8s-base` and of `apps`, the recording rules an alert reads
+    among them. The store counts each selector alone and refuses the query on
+    one past the bound, so each is held to it at `SERIES_OF_A_SELECTOR` series
+    kept whole. An aggregate, which the store may count at fewer, is held the
+    same way.
+    """
+    given = re.fullmatch(r'(\d+)MiB', _values(applied)['vmsingle']['spec']['extraArgs']['search.maxMemoryPerQuery'])
+    assert given is not None
+    bound = int(given[1]) * 2**20
+    declared, beside = _declared(applied), _rules(wired)
+
+    assert declared
+    assert beside, 'the wired database declared no rule'
+    refused = {
+        rule.get('alert') or rule['record']: rule['expr']
+        for rule in [*declared, *beside]
+        if any(
+            query_points.requested(points, series=SERIES_OF_A_SELECTOR) > bound
+            for points in query_points.points(rule['expr'])
+        )
+    }
+    assert refused == {}
 
 
 def _history_write(run: Run) -> dict[str, Any]:

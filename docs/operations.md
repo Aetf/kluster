@@ -5510,7 +5510,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down) | §4 here, with the alert contract; the channel's design is architecture.md §4.3 |
 | CI alerts (a red `checks` or `images` run; a drift run that failed, or its trigger; a failed deploy chain) | framework/ci.md §3.1, §3.2 and §3.4 |
-| The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
+| The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all; a query the recent store refuses) | §6 here |
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |
 | The control planes (etcd slow or stalled, its leader changed or gone, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
 
@@ -6024,6 +6024,72 @@ each one `scrape_jobs` names among them; and each of
 `scrape_jobs` claims for it and no other. A job that answers and is not claimed is
 one whose stopping would silence a rule: its claim goes into
 `scrape_jobs` in the pull request that brings the change.
+
+### 6.5 A query the recent store refuses
+
+**No alert leads here**: the refusal is the answer to whoever asked, in
+Grafana's Explore, in the store's own `vmui` or as the 422 `curl` reads.
+Every alert is evaluated from this store, so it lends each selector of a
+query a bounded part of its memory (`RECENT_QUERY_BOUND` in
+`kluster.components.monitoring.memory`), and says what the selector asked
+for:
+
+    not enough memory for processing <selector>, which returns <n> data points across <n> time series with <n> points in each time series according to -search.maxMemoryPerQuery=33554432; requested memory: <n> bytes; …
+
+It counts each selector of a query alone, by the series the selector
+keeps and the points it is read at, the range over the step.
+
+Either store also refuses what would take the selectors under way at once
+past a ceiling of its own, `total available memory for concurrent
+requests`: the query then asks for less, for fewer selectors at a time,
+or waits for the others to end. The history store has this ceiling alone.
+
+**Gist**:
+
+1. **Ask for less.** The message says which of the two is large. Fewer
+   series: name the job, the namespace or the pod in the selector. Fewer
+   points: a shorter range or a longer step, which Explore takes as the
+   query's `Min step`. Or an aggregate in place of the series:
+   `sum(rate(<selector>[5m]))` is counted as one series. One that groups,
+   `sum by (namespace) (…)`, is counted as a thousand where it reads that
+   many or more, however few groups it returns, so past about 2,000
+   points it is refused as well: give it a longer `Min step`, or end it in
+   a limit no smaller than the groups it has,
+   `sum by (namespace) (…) limit 50`, which is then what the store counts.
+2. **`couldn't start executing the request in 10.000 seconds`**, a 429, is
+   the other refusal: as many requests as the store runs at once
+   (`RECENT_QUERIES_AT_ONCE`) were under way for the ten seconds this one
+   waited. Ask again once they end. The rules wait in the same line. A
+   query runs until it is answered or for the 30 seconds the store gives
+   one, and canceling it in Explore does not end it. So one that runs long
+   is left to end, and is narrowed before it is asked again.
+3. **A rule refused** is an alert that does not fire, and nothing raises
+   it. vmalert holds the store's message for each rule whose last
+   evaluation failed:
+
+        rules=$(mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vmalert-monitoring-victoria-metrics-k8s-stack:http/proxy/api/v1/rules") && mise x -- jq -r '[.data.groups[].rules[]] | "\(length) rules", (.[] | select(.health != "ok") | "\(.name): \(.lastError)")' <<<"$rules"
+
+    It prints how many rules it read, and then the failing ones alone; a
+    read that prints no count is no reading. The repair is the rule's
+    query, most often one that reads a long range at a short step,
+    `[<range>:<step>]`.
+4. **What comes near the bound.** `vm_memory_intensive_queries_total` on
+   the recent store counts each selector past a quarter of the bound, the
+   refused ones among them, and the store's log names the query and its
+   bytes:
+
+        log=$(mise x -- kubectl -n monitoring logs deployment/vmsingle-monitoring-victoria-metrics-k8s-stack --since=24h) && grep -c . <<<"$log" && grep 'bytes of memory for processing' <<<"$log"
+
+    The count of the lines read comes first; a read that prints no count,
+    or 0, is no reading. No line after it is no such query in the day, or
+    since the store last started where that is later: the lines from
+    before that are in the log store (§8.7).
+
+**The bound is raised only with the fit it rests on**, which the reason of
+the recent store's memory limit states in
+`kluster.components.monitoring.memory`: as many queries of one selector as
+it runs at once, at the bound, beside its caches and under the threshold
+the kubelet slows it from.
 
 ## 7. The etcd snapshots' playbooks
 
