@@ -286,7 +286,6 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
         _check(scopes)
         super().__init__(name, opts=opts)
         self.bucket_name = bucket_name
-        self.scopes = tuple(scopes)
 
         self.bucket = b2.Bucket(
             f'{name}-backup',

@@ -1023,11 +1023,7 @@ be able to destroy the safety net it lives inside.
     likewise. A store's writer key is `listFiles + readFiles +
     writeFiles`. One key per family of each backed namespace, from the
     census `conventions.backup.BACKED_NAMESPACES`, minted by
-    `physical` on the family's bucket (`BackupFamily.bucket`). A
-    namespace's databases hold a second key, on the shared bucket, which
-    reads and hides the archives left there. Nothing archives with it:
-    B2 fixes the buckets a key reaches when it makes the key, so the one
-    key cannot be given the other bucket.
+    `physical` on the family's bucket (`BackupFamily.bucket`).
     (restic/barman need list+read even to *back up*, and `vmbackup`
     lists the destination to upload only what it lacks — a literally
     write-only key cannot work — and their prunes still run in-cluster

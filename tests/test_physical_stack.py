@@ -1605,10 +1605,7 @@ async def test_each_exported_key_reaches_the_bucket_and_the_prefix_its_scope_nam
     Run under a census of the case's own, so a roll written into the program
     in place of the census -- today's namespaces, or any other -- declares the
     wrong keys here. Each key is exported under the scope `credentials` reads
-    it by when it seals the key for the stack that declares what reads it. A
-    database namespace has a key on either bucket under one prefix, so what
-    each name exports is held by the key's bucket too: the scope's own name
-    is the key on the databases' bucket.
+    it by when it seals the key for the stack that declares what reads it.
     """
     census = {
         'alpha': frozenset({conventions.BackupFamily.VOLSYNC, conventions.BackupFamily.BARMAN}),
@@ -1639,19 +1636,15 @@ async def test_each_exported_key_reaches_the_bucket_and_the_prefix_its_scope_nam
 
     shared, databases = conventions.BUCKET_BACKUP, conventions.BUCKET_DATABASES
     expected = [
-        (shared, '', etcd_scope()),
-        (shared, '', etcd_reader_scope()),
-        (shared, '', volsync_scope('alpha')),
-        (shared, '', metrics_scope('gamma')),
-        *(
-            (bucket, prefix, barman_scope(namespace))
-            for namespace in ('alpha', 'beta')
-            for bucket, prefix in ((databases, ''), (shared, 'retiring-'))
-        ),
+        (shared, etcd_scope()),
+        (shared, etcd_reader_scope()),
+        (shared, volsync_scope('alpha')),
+        (shared, metrics_scope('gamma')),
+        (databases, barman_scope('alpha')),
+        (databases, barman_scope('beta')),
     ]
     assert {scope: declared[str(key_id)] for scope, key_id in ids.items()} == {
-        f'{prefix}{scope.name}': (bucket, scope.prefix, frozenset(scope.capabilities))
-        for bucket, prefix, scope in expected
+        scope.name: (bucket, scope.prefix, frozenset(scope.capabilities)) for bucket, scope in expected
     }
 
 
