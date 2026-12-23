@@ -2030,8 +2030,9 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **After the opening, only what failed asks:** `stand down`, until an
     instance has ended; `again`, or the `--keep` that `make-again`
-    printed, at step 9; and the bytes a metrics store restored, where
-    its first pod is gone. `pulumi` writes with `--yes`, behind a
+    printed, at step 9; `accept` and a store's name, for one that came
+    back short of its last copy; and the bytes a metrics store restored,
+    where its first pod is gone. `pulumi` writes with `--yes`, behind a
     preview the drill has read wherever the write reaches past state. A
     run gone on from later asks, ahead of its first command, for what of
     the opening it lacks: the kit's password until step 8 has the key in
@@ -2328,7 +2329,9 @@ replacement: §3.6, and §3.7 where no member is left.
     comes back from the last copies. Anything else, the node volume
     above all, is a diff nobody expected, and nothing is applied until
     it has been read: a plan with a step outside the scope is applied by
-    nothing. The `up` ends on the Talos health gate, every node named.
+    nothing. Refused, it changed nothing, and the run passes on a later
+    plan inside the scope. The `up` ends on the Talos health gate, every
+    node named.
     The new disk is created at the capacity `HOMELAB_DISK_GIB` declares
     (physical/homelab-host.md §1), so the worker needs no reboot to grow
     into it, and the drill holds its `EPHEMERAL` to 4 GiB less, within a
@@ -2556,9 +2559,8 @@ replacement: §3.6, and §3.7 where no member is left.
     holds what it queued for the stores while they waited in `Init`, so
     the drill tries it again each minute, for half an hour.
 
-    **Last, every store is held to its last copy**, and each is named with
-    what was read. A store that did not come back reads the same at every
-    run, and the step fails there with the readings ahead of it taken:
+    **Last, every store is held to its last copy**, once the readings
+    ahead of it are taken, and each is named with what was read:
 
     -   a claim's restore names the snapshot it restored, and it is the
         last copy's. `No eligible snapshots found` fails for a claim
@@ -2573,6 +2575,69 @@ replacement: §3.6, and §3.7 where no member is left.
         did, both of them the size of the whole backup. Where the pod
         that restored is gone, its log is too, and the drill asks for the
         figure from the log store.
+
+    **A store that came back short stops the step, unless the operator
+    accepts it.** It is short where it lacks something of its last copy:
+    a claim restored from another snapshot, or empty; a database whose
+    recovery ended ahead of that place in the WAL, or left the timeline
+    out; the recent metrics store, where it restored fewer bytes. The
+    drill says what the store lacks and asks for `accept` and the
+    store's name, as in `accept database ledger/db`. It asks only where
+    no other reading stops the step, and otherwise names the short store
+    with what it lacks, to be asked about at a later run. Any other
+    answer stops the step, which asks again at the next run. A restore
+    can be looked into between the two, since the reading is the same
+    until the store is restored again.
+
+    **An acceptance is of one store, for what it lacked then.** It
+    covers a later reading of a store that came back from the same
+    snapshot, the same backup or along the same timeline, a database no
+    less far; one restored from anything else, or a database that came
+    less far, is asked about anew. `run.json` holds what each accepted
+    store lacks, and the drill's summary lists it. A database kept by
+    `--keep` is asked about here too where its recovery ended ahead of
+    what its last client wrote, since only this reading says by how
+    much. Nothing else is accepted: a reading that is no reading is no
+    shortfall, and a store that came back with what its last copy did
+    not hold was not restored from it.
+
+    **A short history is never accepted**, whether `metrics` reads less
+    than its baseline or its store restored fewer bytes than the last
+    backup. What is done depends on whether the store restored, which
+    the logs of its first pod say: `restore-check` what it decided, and
+    `restore` the bytes (§6.2 item 7 has the commands).
+
+    -   **It started without restoring.** Its backup refuses it for as
+        long as it holds fewer rows than the last run recorded, so the
+        bucket's copy is as the last run left it. §6.2 item 6 restores
+        the store from that copy, and `drill rebuild` reads it again.
+        Where `restore-check` found no backup under the store's prefix,
+        there is no copy to restore, and step 9 does not pass.
+    -   **It restored, and is short.** It holds all that the bucket's
+        copy did, another restore reads the same copy, and step 9 does
+        not pass. What a later backup hid in the bucket stays stored for
+        `BACKUP_VERSION_RETENTION_DAYS`, out of a restore's reach (§6.2
+        item 7, "The clock").
+
+    **A run left at a short store has not passed, and leaves nothing
+    frozen.** The cluster serves: the chain has converged,
+    `make-again` has ended with nothing left, and step 9's gate has
+    held. `deploy.yml` and `noop-automerge.yml` are enabled since step
+    8, and the rebuilt cluster's backups run on the schedules the
+    program declares, the history's refusing for as long as the store
+    holds fewer rows than were recorded. The drill takes none of the
+    pass readings below and prints no summary, so both are the
+    operator's to make. Where `metrics` is what stopped it, the
+    recording is not imported either,
+    which `mise x uv -- uv run perf import .claude/drill/peaks` does.
+
+    **While its record stands, no later rebuild starts from that
+    checkout**: `drill rebuild` goes back to the reading that stopped
+    it, and step 0 is refused. The drill has no command that ends such a
+    run. Its record is deleted by hand, with `rm -r .claude/drill`, once
+    the transcripts are on the issue that records the run and, where
+    `metrics` stopped it, the recording is imported: `peaks` in that
+    directory is its only copy.
 
     Then come the pass readings, which the drill takes after step 9.
 
@@ -2595,7 +2660,15 @@ replacement: §3.6, and §3.7 where no member is left.
         -   `dns`'s refreshed preview plans no change, the four outputs
             equal their baseline, and `anchors` reads what its baseline
             holds;
-        -   every plan read during the run passed the scope check.
+        -   the drill applied no plan with a step outside the scope,
+            which step 5 holds: it passes only behind a plan inside the
+            scope. The close names what each refused plan would have
+            changed, for the operator to know that nobody applied one by
+            hand. `outside` shows a change of a resource's inputs,
+            outputs or protection. It does not show a replacement that
+            left all three as they were, nor an update of the provider
+            the dynamic resources are registered against, which it
+            leaves out.
     5.  **The metrics history came back**: `metrics` reads the earliest
         sample its baseline holds, and no fewer rows, and the history's
         backup job succeeds on its next run (§6.2). `metrics` counts the
@@ -2603,7 +2676,8 @@ replacement: §3.6, and §3.7 where no member is left.
         reading at all rather than a count of zero, at step 0 as here.
     6.  `deploy.yml` and `noop-automerge.yml` are enabled again.
     7.  **Every store came back from its last copy**, as step 9 reads
-        it, and `make-again` ended with nothing left to do.
+        it, or came back short and was accepted there by name; and
+        `make-again` ended with nothing left to do.
 
     The drill reads `DiskPressure` at step 9's gate and once more among
     the pass readings, and it ends by saying what is still owed: the

@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Protocol, override
 
 from kluster import conventions
@@ -62,6 +62,9 @@ MOVERS = 8
 #: one for a claim that holds no file, of which it takes none.
 SAVED = re.compile(r'^snapshot (?P<id>[0-9a-f]+) saved', re.MULTILINE)
 HELD_NOTHING = 'Directory is empty skipping backup'
+
+#: When the snapshot was taken that a mover's log says it restores.
+TAKEN = re.compile(r' at (.+?) by ')
 
 #: What `vmbackup` and `vmrestore` each say at their end: the size of the
 #: whole backup, whatever of it had to be sent (`lib/backup/actions`).
@@ -486,35 +489,93 @@ def asked_since(held: Live, claims: Sequence[Ref], *, tag: str) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def claim_back(held: Live, claim: str, snapshot: str | None) -> tuple[Verdict, str]:
+@dataclass(frozen=True)
+class LastCopyShortfall:
+    """What a store that came back lacks of its last copy, as the operator accepts it and the record keeps it.
+
+    How far a recovery came short of its archive is another reading, and
+    `make_again.verdict`'s.
+    """
+
+    lacks: str
+    """In words, with how much."""
+    against: str
+    """The last copy, and what the store came back from: a claim's snapshot, a metrics store's backup by its size, a database's timeline."""
+    holds: int
+    """How far along that timeline a database came back, as a place in the WAL; 0 for any other store."""
+
+    def within(self, accepted: LastCopyShortfall) -> bool:
+        """Whether the acceptance of `accepted` covers this: the same last copy, come back from the same, and no less far."""
+        return self.against == accepted.against and self.holds >= accepted.holds
+
+
+@dataclass(frozen=True)
+class Back:
+    """One reading of a store that came back."""
+
+    store: str
+    """What the store is, and its name."""
+    verdict: Verdict
+    said: str
+    shortfall: LastCopyShortfall | None = None
+    """What the operator may accept that it lacks; None where it lacks nothing or was not read, and where nobody may accept what it lacks."""
+
+
+def claim_back(held: Live, claim: str, snapshot: str | None) -> Back:
     """Whether `claim` was restored from `snapshot`, or made empty where its last copy found no file."""
+    store = f'claim {claim}'
     log = str(held.get(named(DESTINATION, claim), 'status', 'latestMoverStatus', 'logs') or '')
     if line := RESTORING.search(log):
         restored = line[0].split()[2]
-        verdict = Verdict.PASS if restored == snapshot else Verdict.FAIL
-        return verdict, f'{claim} was restored from {restored}; its last copy is {snapshot or "of no file"}'
+        said = f'{claim} was restored from {restored}; its last copy is {snapshot or "of no file"}'
+        if restored == snapshot:
+            return Back(store, Verdict.PASS, said)
+        if snapshot is None:
+            return Back(store, Verdict.FAIL, said)
+        taken = f', taken at {when[1]},' if (when := TAKEN.search(line[0])) else ''
+        lacks = f'what its last copy {snapshot} holds and {restored}{taken} does not'
+        return Back(store, Verdict.FAIL, said, LastCopyShortfall(lacks, f'{snapshot} from {restored}', 0))
     if NO_COPY in log:
-        verdict = Verdict.PASS if snapshot is None else Verdict.FAIL
-        return verdict, f'{claim} came back empty: {NO_COPY!r}; its last copy is {snapshot or "of no file"}'
-    return Verdict.NO_READING, f'{claim}: the log of its restore names neither a snapshot nor that there was none'
+        said = f'{claim} came back empty: {NO_COPY!r}; its last copy is {snapshot or "of no file"}'
+        if snapshot is None:
+            return Back(store, Verdict.PASS, said)
+        lacks = f'every file: it is empty, and its last copy {snapshot} is not'
+        return Back(store, Verdict.FAIL, said, LastCopyShortfall(lacks, f'{snapshot} from nothing', 0))
+    said = f'{claim}: the log of its restore names neither a snapshot nor that there was none'
+    return Back(store, Verdict.NO_READING, said)
 
 
-def database_back(cluster: Kubectl, held: Live, database: str, last: Mapping[str, object]) -> tuple[Verdict, str]:
+def database_back(cluster: Kubectl, held: Live, database: str, last: Mapping[str, object]) -> Back:
     """Whether the recovery of `database` replayed all that was written when its last copy was asked for."""
-    ref = named(DATABASE, database)
+    store, ref = f'database {database}', named(DATABASE, database)
     primary = held.get(ref, 'status', 'currentPrimary')
     if not isinstance(primary, str):
-        return Verdict.NO_READING, f'{database}: the cluster names no primary of it'
+        return Back(store, Verdict.NO_READING, f'{database}: the cluster names no primary of it')
     current = cluster.position(ref, primary).timeline
     left = forks(cluster.history(ref, primary, current)) if current != FIRST_TIMELINE else {}
     timeline, written = str(last['timeline']), str(last['written'])
-    reached = left.get(timeline)
-    if reached is None:
-        return Verdict.FAIL, f'{database} is on timeline {current}, which does not come from {timeline}, its last one'
-    return (
-        Verdict.PASS if reached >= lsn(written) else Verdict.FAIL,
-        f'{database} was recovered along timeline {timeline} to {_printed(reached)}; its last client had gone by {written}',
+    # The last timeline the database shares with its last copy, and where it left that one.
+    along = max((it for it in left if it <= timeline), default=None)
+    reached = 0 if along is None else left[along]
+    against = f'{written} on {timeline}, along {along}'
+    if along != timeline:
+        came = 'it began afresh' if along is None else f'it left timeline {along} at {_printed(reached)}'
+        return Back(
+            store,
+            Verdict.FAIL,
+            f'{database} is on timeline {current}, which does not come from {timeline}, its last one',
+            LastCopyShortfall(
+                f'all that was written on timeline {timeline}, up to {written}: {came}', against, reached
+            ),
+        )
+    said = (
+        f'{database} was recovered along timeline {timeline} to {_printed(reached)}; its last client had gone by '
+        f'{written}'
     )
+    if (missing := lsn(written) - reached) <= 0:
+        return Back(store, Verdict.PASS, said)
+    lacks = f'the last {missing} bytes of WAL on timeline {timeline}, from {_printed(reached)} to {written}'
+    return Back(store, Verdict.FAIL, said, LastCopyShortfall(lacks, against, reached))
 
 
 def metrics_restored(cluster: Kubectl, store: str) -> int | None:
@@ -522,3 +583,19 @@ def metrics_restored(cluster: Kubectl, store: str) -> int | None:
     workload = Ref(METRICS_BACKUPS[store].namespace, DEPLOYMENT, store_workload(store))
     size = RESTORED.search(cluster.said(workload, RESTORE_CONTAINER))
     return int(size['bytes']) if size else None
+
+
+def metrics_back(store: str, *, restored: int, copied: int) -> Back:
+    """Whether the metrics store `store` restored the bytes its last backup `copied`.
+
+    The history store's shortfall is nobody's to accept (docs/operations.md §3.5).
+    """
+    back = Back(
+        f'metrics store {store}',
+        Verdict.PASS if restored == copied else Verdict.FAIL,
+        f'the {store} store restored {restored} bytes; its last copy is {copied}',
+    )
+    if restored >= copied or store == conventions.HISTORY_STORE:
+        return back
+    lacks = f'{copied - restored} of the {copied} bytes of its last backup'
+    return replace(back, shortfall=LastCopyShortfall(lacks, f'{copied} from {restored}', 0))
