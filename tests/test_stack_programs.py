@@ -554,6 +554,10 @@ APPS_WORKLOAD_PINS = (
     'emailproxy',
     'spoolman',
     'memhub',
+    'immich-server',
+    'immich-machine-learning',
+    'immich-redis',
+    'immich-redis-exporter',
 )
 
 

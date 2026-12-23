@@ -35,10 +35,11 @@ and the discovery server (rfc-008 §5.3), and hath, the Hentai@Home client,
 which serves from the cluster (rfc-008 §5.4). Of Wave B, every
 application is wired but Grafana, which `k8s-base` declares (rfc-008 §5.5): a
 relay for each row of the census that names a device (`DEVICES`); the doors;
-and the three with a store of their own, golinks, emailproxy and spoolman.
-It wires one of no wave too, the memory service, which the legacy cluster does
-not run: it signs nobody in, and takes a call that carries a token of the
-portal's, whose issuer it is handed with the pods that serve it. An
+and the three with a store of their own, golinks, emailproxy and spoolman. Of
+Wave C, immich is wired, its row held (rfc-008 §5.6). Of no wave is the memory
+service, which the legacy cluster does not run: it signs nobody in, and takes
+a call that carries a token of the portal's, whose issuer it is handed with
+the pods that serve it. An
 application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer, which the
@@ -88,6 +89,7 @@ from kluster.components.apps import (
     exim,
     golinks,
     hath,
+    immich,
     matrix,
     memhub,
     splitpro,
@@ -102,6 +104,7 @@ from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
 from kluster.components.apps.golinks import Golinks
 from kluster.components.apps.hath import Hath
+from kluster.components.apps.immich import Immich
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.memhub import Memhub
 from kluster.components.apps.splitpro import SplitPro
@@ -131,6 +134,7 @@ DOORS = 'doors'
 GOLINKS = 'golinks'
 EMAILPROXY = 'emailproxy'
 SPOOLMAN = 'spoolman'
+IMMICH = 'immich'
 MEMHUB = 'memhub'
 
 #: The applications that are a device at home, each answered by a relay to it
@@ -157,6 +161,7 @@ NAMESPACES: Mapping[str, str] = {
     GOLINKS: golinks.NAME,
     EMAILPROXY: emailproxy.NAMESPACE,
     SPOOLMAN: spoolman.NAME,
+    IMMICH: immich.NAMESPACE,
     MEMHUB: memhub.NAME,
 }
 
@@ -223,6 +228,24 @@ async def main() -> None:
             for application, exposure in exposures.items()
             if any(authelia.gated_routes(exposure))
         ],
+        fronts=fronts,
+        opts=opts,
+    )
+    photos = Immich(
+        IMMICH,
+        exposure=exposures[IMMICH],
+        client=conventions.sso.client_of(IMMICH),
+        issuer=issuer,
+        server_image=versions.image['immich-server'],
+        ml_image=versions.image['immich-machine-learning'],
+        redis_image=versions.image['immich-redis'],
+        exporter_image=versions.image['immich-redis-exporter'],
+        database_image=versions.image['immich-database'],
+        drill_image=versions.image['database-restore-drill'],
+        redis=sealed_ciphertext(immich.REDIS, sealed),
+        config=sealed_ciphertext(immich.CONFIG, sealed),
+        recovery=sealed_ciphertext(immich.RECOVERY, sealed),
+        writer_key=_writer_key(immich.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
         fronts=fronts,
         opts=opts,
     )
@@ -343,6 +366,7 @@ async def main() -> None:
             fronts=fronts,
             opts=opts,
         ),
+        photos,
         Memhub(
             MEMHUB,
             exposure=exposures[MEMHUB],
@@ -357,8 +381,7 @@ async def main() -> None:
         GPU_CANARY,
         video_image=versions.image['immich-server'],
         compute_image=versions.image['immich-machine-learning'],
-        # No workload wired above runs in these images.
-        after=[],
+        after=[photos],
         opts=opts,
     )
 

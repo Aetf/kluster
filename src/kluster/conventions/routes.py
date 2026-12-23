@@ -685,6 +685,23 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
                 ),
             )
         ),
+        # The photo library, Wave C's first (rfc-008 §5.6): past the proxy,
+        # which refuses a body over its limit where immich sends an asset
+        # whole, and at home on `lan`, so an upload from home never crosses
+        # the uplink. An upload, a video and the interface's socket each hold
+        # their request open for as long as their content lasts.
+        'immich': Exposure(
+            routes=(
+                Held(
+                    Route(
+                        'photos',
+                        internet=Direct('uploads larger than the proxy accepts'),
+                        lan=REWRITE,
+                        answers=Answers.HELD_OPEN,
+                    )
+                ),
+            )
+        ),
     }
 )
 

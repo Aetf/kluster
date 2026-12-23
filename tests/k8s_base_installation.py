@@ -35,7 +35,7 @@ from mock_monitor import AUTONAME_SUFFIX as AUTONAME_SUFFIX
 from mock_monitor import Recorder, declaring, run_under_backstop
 
 from kluster import conventions
-from kluster.components.apps import authelia, emailproxy, exim, hath, matrix, splitpro
+from kluster.components.apps import authelia, emailproxy, exim, hath, immich, matrix, splitpro
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 from kluster.lib.versions import ManifestPin, SourcePin
@@ -235,6 +235,9 @@ VERSIONS_CONFIG = {
     'versions:image-memhub': f'registry.example.invalid/mcp-sdk:9.44.0@sha256:{"e" * 32}{"6" * 32}',
     'versions:image-immich-server': f'registry.example.invalid/immich-server:v9.44.0@sha256:{"e" * 32}{"6" * 32}',
     'versions:image-immich-machine-learning': f'registry.example.invalid/immich-ml:v9.44.0-openvino@sha256:{"f" * 32}{"7" * 32}',
+    'versions:image-immich-redis': f'registry.example.invalid/redis:9.45.0@sha256:{"a" * 32}{"6" * 32}',
+    'versions:image-immich-redis-exporter': f'registry.example.invalid/redis-exporter:v9.46.0@sha256:{"b" * 32}{"6" * 32}',
+    'versions:image-immich-database': f'registry.example.invalid/vchord-cnpg:99.13-{"d" * 12}@sha256:{"c" * 32}{"6" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',
@@ -378,6 +381,9 @@ PORTED: dict[str, tuple[PortedSecret, ...]] = {
         matrix.OIDC,
         hath.PORTED,
         emailproxy.PORTED,
+        immich.REDIS,
+        immich.CONFIG,
+        immich.RECOVERY,
     ),
 }
 

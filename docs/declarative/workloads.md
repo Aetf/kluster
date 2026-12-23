@@ -130,7 +130,7 @@ data has a durability objective beside it.
 
 | Workload | Its users | Class |
 | --- | --- | --- |
-| the portal and the gate's check (`auth`) | a person signing in, on the internet and at home; every request to a gated route; the OpenID Connect clients, splitpro and matrix | Interactive, the gate's check within 1 s at the 99th percentile; its users and second factors, nightly |
+| the portal and the gate's check (`auth`) | a person signing in, on the internet and at home; every request to a gated route; the OpenID Connect clients, each an application that signs its users in through it | Interactive, the gate's check within 1 s at the 99th percentile; its users and second factors, nightly |
 | the mail relay | the portal's reset and enrollment mail, and the mail of the other applications that send it | Mail |
 | the blog, at the apex and `www` | anonymous readers through Cloudflare; federation partners reading matrix's delegation files | Interactive; a publish shown within git-sync's period |
 | splitpro | household members entering expenses through the portal | Interactive; its database by WAL archive, its receipts nightly |
@@ -416,7 +416,8 @@ per-app number:
     claim holds none of the data and is not protected.
 -   **Split-horizon app (immich)**: one set of pods and one name, a
     `Route` of its row that sets both `internet` and `lan`
-    (`conventions.routes.Route`; immich's is in rfc-008 §4.1). An
+    (`conventions.routes.Route`; immich's row is in
+    `conventions.routes.EXPOSURES`). An
     application reached from home and from outside has one name, its
     home side a field of that row, and `Exposure` refuses the same
     service under two. `expose(exposure)` emits an `HTTPRoute` at each

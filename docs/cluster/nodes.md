@@ -1013,14 +1013,19 @@ uses, and no memory the guest frees returns to the host.
     architecture.md §1.1): **16 vCPU and 32 GiB**, its end state, and
     the size it has before the migration waves; disk on local NVMe.
     The 32 GiB is twice what the workload set the waves bring home comes
-    to with every peak at once, about 15 GiB, against requests of about
-    6.6 GiB (rfc-008 §6.1): requests are sized from what each
-    application runs at, and the peaks are the legacy 30-day maxima, a
-    reference for each limit rather than the limit (migration.md
-    §0 rule 7), so the margin beyond them is room for applications the
-    migration has not yet sized. The 16 vCPU are two thirds of the
-    host's 24 hardware threads, and unpinned: they are host threads like
-    any other, so what the worker leaves idle the host's own work uses.
+    to with every peak at once, about 16 GiB, against requests of about
+    4.9 GiB (rfc-008 §6.1): requests are sized from what each
+    application runs at, and the peaks are the maxima the legacy cluster
+    read, a reference for each limit rather than the limit (migration.md
+    §0 rule 7). Two of them understate their application: a backlog of
+    immich's media jobs killed its legacy server at a limit of 4 GiB, so
+    the server's limit is 12 GiB, and no reading shows where the growth
+    of qbittorrent's memory ends. With both at their limits, every peak
+    at once comes to about 25 GiB. The margin beyond that is room for
+    applications the migration has not yet sized. The 16 vCPU are two
+    thirds of the host's 24 hardware threads, and unpinned: they are
+    host threads like any other, so what the worker leaves idle the
+    host's own work uses.
 
     **The host keeps about 90 GiB beside it**, for Home Assistant's
     machine, the legacy cluster until the decommission, the host's own
@@ -1076,7 +1081,7 @@ uses, and no memory the guest frees returns to the host.
 
     | What EPHEMERAL holds at its peak | GiB | Basis |
     | --- | --- | --- |
-    | Images | 16.6 | 9.9 on the worker, superseded ones included (the kubelet, 2026-12-20), and 6.7 for the images the waves still bring: immich's server, machine learning, database and Redis exporter, jellyfin, shoko, qbittorrent and seedwatch. Those are the pinned layers unpacked, 2.7 times what their registries count, since Talos has containerd keep no layer it has unpacked |
+    | Images | 16.6 | 9.9 on the worker, superseded ones included (the kubelet, 2026-12-20), and 6.7 for the images Waves C and D add to that reading: immich's server, machine learning, database and Redis exporter, jellyfin, shoko, qbittorrent and seedwatch. Those are the pinned layers unpacked, 2.7 times what their registries count, since Talos has containerd keep no layer it has unpacked |
     | One rollout's images | 3.5 | the largest, a release of immich, which moves its server and its machine learning together |
     | A pull under way | 0.6 | the compressed layers of immich's machine learning, which containerd keeps until the pull ends; the kubelet pulls one image at a time |
     | Logs | 3.5 | the kubelet's rotation, which keeps five files of `10Mi` for each container, over about 70 containers; 54 of them held under 0.1 GiB (2026-12-13) |
