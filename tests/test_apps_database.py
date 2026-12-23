@@ -45,12 +45,10 @@ from kluster.components.apps.database import (
     DATABASE_LABEL,
     DRILL_ADMISSION_LABEL,
     DRILL_POLICY,
-    DatabaseRefused,
     Drill,
     Empty,
     LegacyStore,
     OwnArchive,
-    Refusal,
     database,
     drill_admission,
     drill_job,
@@ -647,14 +645,14 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    ('overrides', 'refusal'),
+    'overrides',
     [
-        ({'size': 0}, Refusal.SIZE),
-        ({'drill': Drill(table='asset; drop table asset')}, Refusal.IDENTIFIER),
-        ({'drill': Drill(table='asset', extensions=("vector'",))}, Refusal.IDENTIFIER),
+        {'size': 0},
+        {'drill': Drill(table='asset; drop table asset')},
+        {'drill': Drill(table='asset', extensions=("vector'",))},
         # The database label carries the database's name onto every pod, the
         # drill's included.
-        ({'name': 'two\nlines'}, Refusal.HELD_VALUE),
+        {'name': 'two\nlines'},
     ],
     ids=[
         'no size',
@@ -663,20 +661,14 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
         'a held label value with a newline',
     ],
 )
-def test_what_a_database_cannot_be_is_refused_before_anything_is_declared(
-    overrides: dict[str, Any], refusal: Refusal
-) -> None:
-    with pytest.raises(DatabaseRefused) as refused:
+def test_what_a_database_cannot_be_is_refused_before_anything_is_declared(overrides: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
         _refused(**overrides)
-
-    assert refused.value.refusal is refusal
 
 
 def test_a_legacy_store_its_google_credential_cannot_read_is_refused() -> None:
-    with pytest.raises(DatabaseRefused) as refused:
+    with pytest.raises(ValueError):
         _ = LegacyStore(destination_path='s3://elsewhere', server_name='a', key='k', ciphertext='v')
-
-    assert refused.value.refusal is Refusal.STORE
 
 
 def test_a_database_handed_another_row_than_its_namespaces_barman_writer_key_is_refused() -> None:

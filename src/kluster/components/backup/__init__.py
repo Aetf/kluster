@@ -116,52 +116,6 @@ READER_CAPABILITIES: tuple[str, ...] = ('listFiles', 'readFiles')
 UNFINISHED_UPLOAD_DAYS = 1
 
 
-class UnseparatedPrefix(ValueError):
-    """A scope whose prefix has no trailing separator, and so matches its siblings too."""
-
-    def __init__(self, message: str, *, scope: str, prefix: str) -> None:
-        super().__init__(message)
-        self.scope: str = scope
-        self.prefix: str = prefix
-
-
-class NonPositiveHideAge(ValueError):
-    """A hide age under a day, which would give the scope no hiding rule.
-
-    B2 takes a hide age of a day or more, and the provider sends a zero as
-    unset, so a scope asking to be hidden at once would be kept forever
-    instead; a negative age means nothing.
-    """
-
-    def __init__(self, message: str, *, scope: str, days: int) -> None:
-        super().__init__(message)
-        self.scope: str = scope
-        self.days: int = days
-
-
-class OverlappingHide(ValueError):
-    """A hiding scope whose prefix also covers files another scope writes.
-
-    B2 applies a rule to every file whose name starts with its prefix, so a
-    hide on a prefix that encloses or repeats another writer's would retire
-    that consumer's files on the same timer, current backups included. A
-    scope that writes nothing puts no file there for the hide to reach.
-    """
-
-    def __init__(self, message: str, *, scope: str, other: str) -> None:
-        super().__init__(message)
-        self.scope: str = scope
-        self.other: str = other
-
-
-class DuplicateScope(ValueError):
-    """Two scopes under one name, which is the key's name too."""
-
-    def __init__(self, message: str, *, scope: str) -> None:
-        super().__init__(message)
-        self.scope: str = scope
-
-
 @dataclass(frozen=True)
 class Scope:
     """One consumer of the bucket: the prefix its key reaches, what the key may do there, and whether the bucket retires its files.
@@ -394,22 +348,19 @@ def _check(scopes: Sequence[Scope]) -> None:
     seen: set[str] = set()
     for scope in scopes:
         if not scope.prefix.endswith('/'):
-            raise UnseparatedPrefix(
+            raise ValueError(
                 f'scope {scope.name!r} has prefix {scope.prefix!r}: a prefix without a trailing '
-                'separator also matches its siblings, which is the opposite of prefix-scoping',
-                scope=scope.name,
-                prefix=scope.prefix,
+                'separator also matches its siblings, which is the opposite of prefix-scoping'
             )
         if scope.hide_after_days is not None and scope.hide_after_days <= 0:
-            raise NonPositiveHideAge(
+            raise ValueError(
                 f'scope {scope.name!r} asks to be hidden {scope.hide_after_days} days after upload: '
                 'B2 takes a day or more, and the provider sends a zero as unset, so the scope would get '
-                'no hiding rule',
-                scope=scope.name,
-                days=scope.hide_after_days,
+                'no hiding rule'
             )
+        # A scope's name is its key's name too.
         if scope.name in seen:
-            raise DuplicateScope(f'scope {scope.name!r} is declared twice', scope=scope.name)
+            raise ValueError(f'scope {scope.name!r} is declared twice')
         seen.add(scope.name)
     # A hide stays on its own consumer's files: a hiding scope inside another
     # scope's prefix is fine, one enclosing or repeating the prefix of a scope
@@ -422,10 +373,8 @@ def _check(scopes: Sequence[Scope]) -> None:
             if other is scope or 'writeFiles' not in other.capabilities:
                 continue
             if other.prefix.startswith(scope.prefix):
-                raise OverlappingHide(
+                raise ValueError(
                     f'scope {scope.name!r} hides files under {scope.prefix!r} {scope.hide_after_days} days after '
                     f'upload, and scope {other.name!r} writes under {other.prefix!r}: B2 would hide that '
-                    "consumer's files on the same timer, current backups included",
-                    scope=scope.name,
-                    other=other.name,
+                    "consumer's files on the same timer, current backups included"
                 )

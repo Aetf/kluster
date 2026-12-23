@@ -92,7 +92,6 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any, cast
 
 import pulumi
@@ -141,13 +140,11 @@ __all__ = (
     'SIDECAR_RESOURCES',
     'STATUS_PORT',
     'Database',
-    'DatabaseRefused',
     'Drill',
     'Empty',
     'LegacyStore',
     'Origin',
     'OwnArchive',
-    'Refusal',
     'barman_schedule',
     'database',
     'drill_admission',
@@ -379,27 +376,6 @@ CNPG_READ: Mapping[str, str] = {'0.29.0': 'CloudNativePG v1.30.0'}
 BARMAN_PLUGIN_READ: Mapping[str, str] = {'0.7.1': 'plugin-barman-cloud v0.14.0'}
 
 
-class Refusal(StrEnum):
-    """What a database's arguments say that no database can be, which `database` refuses before it declares anything."""
-
-    SIZE = 'size'
-    """A claim smaller than a GiB."""
-    IDENTIFIER = 'identifier'
-    """A table or an extension for the drill that is no plain SQL name, which its queries would quote wrongly."""
-    STORE = 'store'
-    """A store to recover from that the Google credential cannot read."""
-    HELD_VALUE = 'held-value'
-    """A label or annotation the drill's cluster carries whose value holds a newline, which its parameters cannot carry."""
-
-
-class DatabaseRefused(ValueError):
-    """A database refused, and which of its arguments refused it."""
-
-    def __init__(self, refusal: Refusal, message: str) -> None:
-        super().__init__(message)
-        self.refusal = refusal
-
-
 def drill_job(namespace: str, name: str) -> ScheduledJob:
     """A database's drill as the scheduled-job family reads it: its CronJob, its cadence, its deadlines and its playbook."""
     return ScheduledJob(
@@ -473,10 +449,9 @@ class LegacyStore:
 
     def __post_init__(self) -> None:
         if not self.destination_path.startswith('gs://'):
-            raise DatabaseRefused(
-                Refusal.STORE,
+            raise ValueError(
                 f'the legacy store of {self.server_name!r} is read with a Google credential, which reads a `gs://` store, '
-                f'not {self.destination_path!r}',
+                f'not {self.destination_path!r}'
             )
 
 
@@ -577,14 +552,12 @@ def database(
     :param parameters: PostgreSQL's settings beside the operator's own.
     """
     if size < 1:
-        raise DatabaseRefused(
-            Refusal.SIZE, f'{resource_name}: a database is at least 1 GiB, and {name!r} asks for {size}'
-        )
+        raise ValueError(f'{resource_name}: a database is at least 1 GiB, and {name!r} asks for {size}')
+    # The drill's query holds the table's name between double quotes, and its
+    # list of extensions is split at whitespace.
     for identifier in (drill.table, *drill.extensions):
         if not _IDENTIFIER.fullmatch(identifier):
-            raise DatabaseRefused(
-                Refusal.IDENTIFIER, f'{resource_name}: the drill checks {identifier!r}, which is no plain SQL name'
-            )
+            raise ValueError(f'{resource_name}: the drill checks {identifier!r}, which is no plain SQL name')
 
     labels = {**conventions.API_CLIENT_LABEL, DATABASE_LABEL: name}
     instance = _Instance(
@@ -1086,10 +1059,9 @@ def _drill_parameters(resource_name: str, manifest: Mapping[str, Any], *, accoun
     for key, path in _HELD.items():
         for entry, value in _held(manifest, path).items():
             if '\n' in value:
-                raise DatabaseRefused(
-                    Refusal.HELD_VALUE,
+                raise ValueError(
                     f"{resource_name}: the drill's {'.'.join(path)}, its parameter {key!r}, holds {entry!r} "
-                    'with a newline in its value, which a parameter line cannot carry',
+                    'with a newline in its value, which a parameter line cannot carry'
                 )
     return {
         'account': account,
