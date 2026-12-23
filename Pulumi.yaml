@@ -492,7 +492,7 @@ packages:
     version: 1.5.0
     parameters:
       - backblaze/b2
-      - 0.14.0
+      - 0.15.0
   unifi:
     source: terraform-provider
     version: 1.5.0
