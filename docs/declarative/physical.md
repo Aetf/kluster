@@ -383,12 +383,11 @@ machine_secrets
     upgrade runbook reads that value from this field
     (operations.md §2.1). A pin bump moves the tag in the configuration.
     `machine.install` is among the fields Talos applies immediately, so
-    `machine_configuration_apply` carries that change without a reboot
-    when nothing else in the apply needs one. Otherwise, the whole
-    document is staged ("Reboot-requiring config changes" below), and
-    the tag moves in the active configuration at the next reboot; until
-    then it is the node's `persistent` configuration that names it,
-    which is where the runbook reads it first.
+    `machine_configuration_apply` carries that change without a reboot.
+    Where the apply is staged ("No apply reboots a node" below), the tag
+    moves in the active configuration at the next reboot; until then it
+    is the node's `persistent` configuration that names it, which is
+    where the runbook reads it first.
 -   **The control planes grant one Talos role to one namespace.**
     `machine.features.kubernetesTalosAPIAccess` is on, with
     `allowedRoles` holding `os:etcd:backup` alone and
@@ -516,8 +515,8 @@ machine_secrets
 
     **A change to `cluster.etcd` reaches a member only when its etcd
     starts again.** `cluster` is among the fields Talos applies
-    immediately, so the apply (`staged_if_needing_reboot`, below)
-    applies it with no reboot and restarts no member: Talos turns the
+    immediately, so the apply (`no_reboot`, below) lands it in the
+    active configuration and restarts no member: Talos turns the
     document into etcd's arguments as its etcd service starts
     (`PreFunc`), no controller restarts that service on a change, and
     the service refuses `talosctl service etcd restart`. Each member
@@ -551,8 +550,8 @@ machine_secrets
     `machine.files` only at boot, and at every boot, which is how
     a changed file reaches a node whose `/var` holds the old one; the
     field is not among those Talos applies immediately, so
-    an apply that changes either file is staged ("Reboot-requiring
-    config changes" below), and each node takes the change when it
+    a change to either file is applied with the mode at `staged` ("No
+    apply reboots a node" below), and each node takes it when it
     reboots. A change to a rate reboots every control plane, one at a
     time, since the worker's class is empty whatever the rates; a change
     to the class's name or to that part of containerd's configuration
@@ -993,9 +992,47 @@ machine_secrets
     the deploy chain runs it in `up-physical`, once its reviewer has
     approved and before the apply, which then writes no image
     (operations.md §2.9).
--   **Reboot-requiring config changes**: `apply_mode:
-    staged_if_needing_reboot`, and CI applies node-serially, so the
-    quorum never reboots together.
+-   **No apply reboots a node.** Every configuration apply names a mode
+    in which Talos reboots nothing (`APPLY_MODE`, `components.talos`).
+    That holds the quorum against a configuration change: the restart it
+    needs is an operation, one control plane at a time, and never part of
+    the apply.
+
+    -   **`no_reboot` is the standing mode.** A node takes the change live
+        or refuses the document whole, with nothing written. It compares
+        the `v1alpha1` document with the active one, so a node that holds
+        a staged change refuses every apply that keeps the change, until
+        it has rebooted.
+    -   **A change that Talos takes only at boot is applied under
+        `staged`.** Of what this program declares that is
+        `machine.files`. The base the provider generates holds others,
+        such as `machine.features.diskQuotaSupport`, which a pin onto
+        another Talos minor can move once the provider is built on that
+        minor. The fields Talos takes live are listed at
+        `CanApplyImmediate` (`v1alpha1_runtime.go`, Talos v1.13.9). Each
+        node stores the document, the control planes are rebooted one at
+        a time, and the mode is set back (operations.md §2.7). Until then
+        every other change is stored as well, and waits for a reboot or
+        for the `up` that sets the mode back, and each run warns that the
+        mode is `staged`.
+    -   **A refusal prints the lines that differ, and three lines around
+        them, in the run's log, which is public.** `machine.files` and
+        `machine.features` stand clear of every secret. The head of the
+        document does not: a changed `machine.token` prints itself and the
+        private key of the Talos API's CA below it, and a changed
+        `persist` or `machine.type` prints the token. So no apply changes
+        any of the three, in either mode, since the `up` that sets the
+        mode back prints them on a node that has not rebooted. The token
+        comes from the secrets resource alone, which is protected, and
+        changes only with every root, by a rebuild (credentials.md §5.5).
+    -   **The applies run one after another so that a refusal stops the run
+        at the first node.** An apply waits for no reboot and for no
+        health, so the order protects no quorum by itself.
+    -   **The provider's `staged_if_needing_reboot` is not used**, because
+        it reboots nodes: a single dry run decides it, and where that call
+        fails, on a lost connection for one, the apply is made in `auto`,
+        which reboots the node for a change that needs it
+        (`handleRebootPrevention`, `terraform-provider-talos` v0.11.0).
 -   **Where a machine is reached**: a call over apid is *dialed* at
     one address, whose certificate it verifies, and *names* a node in
     the request. Every call the stack makes — each apply, the

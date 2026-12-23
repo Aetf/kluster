@@ -251,8 +251,9 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 -   **§2.1 Talos node upgrade.** Trigger: version-pin PR merged.
     Gist: one cloud node first as canary (health + workload
     settle), then the remaining nodes serially — never two quorum
-    members at once (the CI-serialization rule,
-    declarative/physical.md §2);
+    members at once, which nothing but this order holds, since
+    `talosctl upgrade` reboots the node it names and no apply reboots
+    any (declarative/physical.md §2, "No apply reboots a node");
     homelab worker last. Kubernetes does not move in this rollout; it
     moves in the deploy chain, before the apply of a moved pin (§2.9).
     A Talos pull request within a minor moves `versions:kubernetes` to
@@ -304,12 +305,14 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     first, since the reboot takes its member out of the quorum.
 
     The first command reads the `persistent` configuration where the
-    node has one, and the active `v1alpha1` otherwise. An apply that
-    needs a reboot is staged rather than applied (`apply_mode:
-    staged_if_needing_reboot`, declarative/physical.md §2), and the node
-    judges the whole document against its active one, so a pin bump
-    stages too whenever any reboot-requiring change is pending on that
-    node. A staged apply writes only `persistent` (`v1alpha1_server.go`,
+    node has one, and the active `v1alpha1` otherwise. A pin bump
+    applied while the mode is `staged`, for a change that Talos takes
+    only at boot (§2.7), waits for the reboot with the rest of the
+    document. A pin onto another minor whose base moves such a field is
+    refused by the first control plane under `no_reboot`. It goes in with
+    the mode at `staged`: the reboot that ends each node's upgrade takes
+    the document, and a second pull request sets the mode back. A staged
+    apply writes only `persistent` (`v1alpha1_server.go`,
     the `STAGED` case), so `v1alpha1` then still names the old tag; the
     reboot that ends the upgrade applies the staged document with it. A
     node that has rebooted since its last apply has no `persistent`:
@@ -494,13 +497,15 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     pin is reverted before any node is replaced or rebuilt; where
     another runs it, the pin stays.** The pin names the image a replaced
     control plane or a rebuilt worker boots (declarative/physical.md §1,
-    §3). The revert upgrades nothing. With a node down its chain fails
-    at `physical`'s health gate, and §3.1's `up`, from a checkout that
-    holds the revert, applies both. A pull request that moved
-    `versions:kubernetes` as well has no revert that applies (§2.9,
-    `tests/test_kubernetes_pin.py`), and its pin stays. Where the pin
-    stays, a node that went back is recorded on an issue of its own, and
-    upgraded once its cause is cured or at the next release.
+    §3). The revert upgrades nothing. Where the pin went in under
+    `staged`, it is given up as §2.7 says, with the mode left there. With
+    a node down the revert's chain fails at `physical`'s health gate, and
+    §3.1's `up`, from a checkout that holds the revert, applies both. A
+    pull request that moved `versions:kubernetes` as well has no revert
+    that applies (§2.9, `tests/test_kubernetes_pin.py`), and its pin
+    stays. Where the pin stays, a node that went back is recorded on an
+    issue of its own, and upgraded once its cause is cured or at the next
+    release.
 
     What Talos does here is read at v1.13.9 (`talos/upgrade.go`,
     `lifecycle/container.go`, `machined/main.go` and `revert.go`), its
@@ -776,16 +781,19 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     copies the entries, that constraint is removed with its statements:
     this paragraph, that comment's paragraph on it, and the sentence on
     the filter in the component's docstring.
--   **§2.7 A change to etcd's configuration.** Trigger: a change to
-    `cluster.etcd` in the control planes' patch
+-   **§2.7 A change a node takes only when it boots.** Trigger: a change
+    to `cluster.etcd` in the control planes' patch
     (`components.talos.control_plane_patch`) that `physical` has
-    applied. Gist: the apply restarts no member, and each takes the
-    change at its node's next boot (declarative/physical.md §2, "etcd's
-    heartbeat and election timeout"), so the control planes are
-    rebooted one at a time, the leader last, and only once it has
-    handed its role to a member already on the new configuration. While
-    the reboots run, the members carry different values, which etcd's
-    tuning guide warns against, so they run back to back. Each command
+    applied; a change to a field Talos takes only at boot, such as
+    `machine.files`, which goes through `staged` (below); or an `up` of
+    `physical` that a node refused (below). Gist: no apply reboots a
+    node or restarts an etcd member (declarative/physical.md §2, "No
+    apply reboots a node" and "etcd's heartbeat and election timeout"),
+    so the control planes are rebooted one at a time, the leader last,
+    and only once it has handed its role to a member already on the new
+    configuration. While the reboots of a change to `cluster.etcd` run,
+    the members carry different values, which etcd's tuning guide warns
+    against, so they run back to back. Each command
     runs from the root of the checkout and names a control plane by the
     address `talosctl` names it by.
 
@@ -824,7 +832,77 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     4.  **Read what each member runs.** For each control plane,
         `mise x -- talosctl -n <cp> processes | grep -- '/usr/local/bin/etcd'`
         prints etcd's command line, which carries every flag of
-        `cluster.etcd.extraArgs` as `--<flag>=<value>`.
+        `cluster.etcd.extraArgs` as `--<flag>=<value>`. A file of
+        `machine.files` is read by its path,
+        `mise x -- talosctl -n <node> read <path>`.
+
+    **A field Talos takes only at boot goes through `staged`**, in two
+    pull requests:
+
+    -   *The first* makes the change and sets `APPLY_MODE`
+        (`components.talos`) to `staged`. Its plan reads `applyMode:
+        "no_reboot" => "staged"` on every node, and its `up` stores the
+        document on each and reboots none. Every run of `physical` warns
+        that changes wait, until the mode is set back.
+    -   *The control planes are rebooted* by the steps above. The worker
+        follows, by step 2's `reboot --drain`, where its own document
+        changed.
+    -   *The second* sets the mode back to `no_reboot`, and its `up` is
+        the proof: a node that has not booted with the change refuses
+        it. Any other change to a node's configuration that merges ahead
+        of it is stored too. A change that Talos takes live lands with
+        this `up`. A second one that it takes only at boot makes the
+        nodes refuse this `up` until they have rebooted again.
+    -   *To give the change up* once a node has rebooted into it, a pull
+        request takes the change back and leaves the mode at `staged`.
+        Each node that has not rebooted then holds its old document again.
+        Each that has is rebooted once more by the steps above, and the
+        second pull request follows. A revert that sets the mode back as
+        well is refused by the first node that rebooted, and the nodes
+        after it keep the change for their next boot.
+
+    **A node that refuses an apply** stops `up-physical` within seconds.
+    The provider does not ask again, and the run prints the error under
+    the node's resource, `<cluster>-<node>-config`, with the lines that
+    differ and three around them:
+
+        error: Error applying configuration: rpc error: code = InvalidArgument desc = this config change can't be applied in immediate mode
+        diff:
+
+    Nothing was written on that node, and no node after it was asked.
+    The nodes before it, the control planes in order and the worker last,
+    have taken the new document. No node was rebooted, and no stack after
+    `physical` was applied. A step of the plan that does not wait on the
+    applies may have been made, and a Kubernetes upgrade that ran ahead
+    of the `up` stands (§2.9). The diff is from what the node runs to
+    what it was given, and this says which of two cases it is:
+
+        mise x -- talosctl -n <node> get machineconfig persistent -o jsonpath='{.spec}' | mise x -- talosctl -n <node> apply-config --mode no-reboot --dry-run -f /dev/stdin
+
+    It asks the node, writing nothing, whether it would take live what it
+    has stored for its next boot. Its answer can carry the node's
+    secrets, so it stays on the terminal.
+
+    -   **It prints the same refusal**: the node holds a staged change,
+        whose reboot is outstanding. Every node is asked, and each that
+        refuses is rebooted by the steps above. Then the chain runs again
+        from `main`, `mise x -- gh workflow run deploy.yml --repo
+        Aetf/kluster`, and its `up-physical` is approved. The node takes
+        the document it refused, unless the merge changes such a field
+        itself, which the command then says, and the nodes after it are
+        asked.
+    -   **It prints `Applied configuration without a reboot (skipped in
+        dry-run)`**, or `no configuration data read` under a `persistent`
+        that is not found: the node holds nothing staged, and the change
+        that merged is itself one Talos takes only at boot. A pull
+        request sets the mode to `staged`, as above, or takes the change
+        back.
+    -   **Anything else**, such as `Unavailable` ahead of `no
+        configuration data read`, is a node that has not answered, and it
+        is asked again.
+
+    Asked of every node before an `up-physical` is approved, the same
+    command says whether one would refuse for a change it already holds.
 -   **§2.9 Kubernetes behind its pin, the `kubernetes` issue.**
     Trigger: the `kubernetes` issue in the ops repository, which the
     deploy chain writes when `plan-physical` reads the cluster behind

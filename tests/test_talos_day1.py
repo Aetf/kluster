@@ -1,10 +1,10 @@
 """The day-1 chain: apply, bootstrap, credentials, and the health gate.
 
 Day 1 is the part of the Talos design that cannot be re-run casually — a
-second bootstrap starts a second etcd cluster, a simultaneous reboot takes the
-quorum, and a kubeconfig handed out before the cluster is healthy sends the
-next stack at an API that is not there yet. None of those show up in a diff,
-so they are asserted here against the resource graph.
+second bootstrap starts a second etcd cluster, an apply that reboots its node
+can take the quorum, and a kubeconfig handed out before the cluster is healthy
+sends the next stack at an API that is not there yet. None of those show up in
+a diff, so they are asserted here against the resource graph.
 
 The other half of the file is the seam between the two days: what a machine
 boots with, and what is only applied to it afterwards.
@@ -35,6 +35,7 @@ from pulumiverse_talos.cluster import KubeconfigArgs, get_health_output
 from talos_secrets import declared_input_type, field_hint, generated_secrets, names_in, wire_names
 
 from kluster import conventions
+from kluster.components import talos
 from kluster.components.talos import TalosCluster, TalosDay1, TalosNode
 from kluster.stacks import physical
 
@@ -263,15 +264,29 @@ async def test_day_zero_stands_on_its_own(fake: Talos) -> None:
 
 
 @pytest.mark.asyncio
-async def test_configuration_is_applied_over_apid_without_rebooting_the_quorum(fake: Talos) -> None:
+async def test_every_nodes_configuration_is_applied_over_apid_in_a_mode_that_reboots_nothing(fake: Talos) -> None:
+    # Left out, the mode is the provider's default, `auto`, which reboots a
+    # node for a change that needs it.
     day1 = build()
     # Every node is applied, so the set of them is pinned before it is walked.
     assert set(day1.applies) == set(ADDRESSES)
     for node, applied in day1.applies.items():
         assert await applied.node.future() == ADDRESSES[node]
-        # A reboot-needing change is staged, so the reboot is an operator's
-        # decision rather than a side effect of an apply.
-        assert await applied.apply_mode.future() == 'staged_if_needing_reboot'
+        assert await applied.apply_mode.future() in {'no_reboot', 'staged'}, node
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(('mode', 'warned'), [('staged', True), ('no_reboot', False)])
+async def test_a_run_warns_while_the_mode_holds_every_change_back(
+    fake: Talos, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, mode: str, warned: bool
+) -> None:
+    # A mode left at `staged` passes the health gate and changes no node, so
+    # nothing else says that it was never set back.
+    monkeypatch.setattr(talos, 'APPLY_MODE', mode)
+    async with declaring():
+        day1 = build()
+    assert {await applied.apply_mode.future() for applied in day1.applies.values()} == {mode}
+    assert any(record.levelno == logging.WARNING for record in caplog.records) is warned
 
 
 def apid_sans(patches: list[dict[str, Any]]) -> set[str]:
@@ -333,8 +348,8 @@ async def test_destroying_an_apply_never_wipes_the_disk(fake: Talos) -> None:
 
 @pytest.mark.asyncio
 async def test_nodes_are_applied_one_after_another(fake: Talos) -> None:
-    # A configuration change that reboots the machine is applied to one node
-    # at a time, so the quorum never goes down together.
+    # A node that refuses its configuration stops the run before the next
+    # node is asked.
     day1 = build()
     order = list(day1.applies)
     # Registration is asynchronous; the graph is only complete once it is.

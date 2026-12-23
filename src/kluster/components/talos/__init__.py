@@ -44,6 +44,19 @@ from putils import Component, async_output, resolve
 #: carry workloads (architecture.md §1.1); the homelab machine is a worker.
 Role = Literal['controlplane', 'worker']
 
+#: The modes in which Talos reboots no node, whatever the change is. Of the
+#: provider's other modes, `reboot` reboots a node, `auto` one whose change
+#: needs it, and `staged_if_needing_reboot` is `auto` wherever the dry run
+#: that decides it fails.
+ApplyMode = Literal['no_reboot', 'staged']
+
+#: How every node's configuration is applied. Under `no_reboot`, where it
+#: stands, a node takes a change live or refuses the whole document. A change
+#: Talos takes only at boot is applied under `staged`, and this is set back
+#: once the nodes have rebooted (declarative/physical.md §2, "No apply reboots
+#: a node"; operations.md §2.7).
+APPLY_MODE: ApplyMode = 'no_reboot'
+
 
 @dataclass(frozen=True, kw_only=True)
 class TalosNode:
@@ -1061,8 +1074,12 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         generated = cluster.secrets.client_configuration
         client_configuration = _client_configuration_input(generated, machine.ClientConfigurationArgs)
 
-        # Node-serial by construction: each apply waits for the one before it,
-        # so a change that reboots the machine never takes the quorum with it.
+        if APPLY_MODE == 'staged':
+            pulumi.warn('a change to any node waits until APPLY_MODE is set back (operations.md §2.7)', self)
+
+        # One node after another, so a configuration a node refuses stops the
+        # run before the next node. An apply waits for no reboot and no health,
+        # so the order protects no quorum by itself: `APPLY_MODE` does.
         self.applies: dict[str, machine.ConfigurationApply] = {}
         previous: list[pulumi.Resource] = []
         for node in cluster.nodes:
@@ -1072,9 +1089,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
                 endpoint=endpoint,
                 client_configuration=client_configuration,
                 machine_configuration_input=self.configurations[node].machine_configuration,
-                # A change needing a reboot is staged rather than applied, so
-                # the reboot is an operator's decision and not a side effect.
-                apply_mode='staged_if_needing_reboot',
+                apply_mode=APPLY_MODE,
                 # `reset` wipes every partition the node has (provider issue
                 # #205), so it stays off on every node: replacing a node is an
                 # explicit procedure (declarative/physical.md §2, "Footgun on
