@@ -95,10 +95,11 @@ class World:
         word: str | None = None,
         past: Sequence[str] = (),
         clock: Clock | None = None,
+        session: str = SESSION,
     ) -> PullRequest:
         asked = Asked.of(PULL, self.reported, remains=remains, operator_word=word, past=past)
         repository, wait = repository or Jj(self.checkout), (clock or Clock()).wait()
-        train.land(self.forge, repository, [asked], SESSION, wait=wait, built=self.built)
+        train.land(self.forge, repository, [asked], session, wait=wait, built=self.built)
         return self.forge.pull_request(PULL)
 
     def head(self, revision: str = BRANCH) -> str:
@@ -137,6 +138,11 @@ def _brief(directory: Path, text: str) -> brief.Brief:
     return brief.read(path.read_bytes())
 
 
+#: What a brief says of its role and its pull request: a builder's, and a design's by the branch and by the number.
+BUILDER = f'role: builder\nbranch: {BRANCH}'
+DESIGN_BY_BRANCH = f'role: design\nbranch: {BRANCH}'
+DESIGN_BY_NUMBER = f'role: design\npr: {PULL}'
+
 #: A line the builder's work adds to `shared.txt`, as two changes each add one word-list entry.
 ENTRY = 'shared.txt at the base\nan entry\n'
 #: The line the builder's work adds to `shared.txt` where it is stacked.
@@ -158,8 +164,11 @@ def _world(
     entry: bool = False,
     lowers: int = 0,
     upper: str = UPPER,
+    opener: str = BUILDER,
 ) -> World:
     """A remote whose `main` moved after the builder pushed its branch, and a claimed, reviewable pull request.
+
+    `opener` is what the front matter of the dispatch that opened it says of its role and the pull request.
 
     With `entry`, the builder's work also adds `ENTRY`'s line to `shared.txt`.
     With `lowers`, it is stacked on that many pull requests, each of two
@@ -197,7 +206,7 @@ def _world(
     front = f'issue: {ISSUE}\ndone: The merge lands.\nworkspace: {WORKSPACE}\n'
     built = _brief(
         tmp_path,
-        f'---\n{front}role: builder\nowned: [work.txt]\ncloses: {str(closes).lower()}\nbranch: {BRANCH}\n---\n',
+        f'---\n{front}{opener}\nowned: [work.txt]\ncloses: {str(closes).lower()}\n---\n',
     )
     _ = claim.claim(forge, claim.Dispatch(built, SESSION), ISSUE, frozenset({'AGENTS.md'}))
     line = (
@@ -559,6 +568,131 @@ def test_a_reviewed_reported_unmoved_head_merges_and_its_dispatch_ends(
         assert world.forge.comments(ISSUE)[-2].body.endswith(f'What remains: {remains}')
 
 
+@pytest.mark.parametrize('opener', [DESIGN_BY_BRANCH, DESIGN_BY_NUMBER], ids=['by-branch', 'by-number'])
+def test_a_designs_pull_request_merges_and_its_dispatch_ends_as_a_builders_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opener: str
+) -> None:
+    """The close-out stops once the `end` record is posted, so a second merge finds the design among the ended."""
+    world = _world(tmp_path, monkeypatch, opener=opener)
+    built = _build(world, WORKSPACE)
+    world.review(world.reported)
+    world.forge.fail = {'relabel'}
+
+    with pytest.raises(Stopped, match='close-out stopped'):
+        _ = world.merge()
+    assert not world.dispatches()
+    _ = world.merge()
+
+    world.landed()
+    assert not built.exists()
+    assert not world.forge.issue(ISSUE).open
+
+
+def _abandoned_beside(world: World, session: str = SESSION) -> None:
+    """A builder's dispatch of `session` on the merging branch, briefed to close the issue, that `abandon` ended."""
+    front = _beside(world, 'b-abandoned', BRANCH, closes=True)
+    ended = (record.Name('b-abandoned', BRANCH),)
+    for posted in (
+        record.Record(record.Event.CLAIM, session, front=front.front, brief=front.sha256),
+        record.Record(record.Event.END, session, ends=ended),
+    ):
+        world.forge.comment(ISSUE, posted.render())
+
+
+@pytest.mark.parametrize('failing', ['end-record', 'relabel'], ids=['before-the-end', 'after-the-end'])
+@pytest.mark.parametrize('opener', [DESIGN_BY_BRANCH, DESIGN_BY_NUMBER], ids=['by-branch', 'by-number'])
+def test_a_rerun_leaves_open_the_issue_a_refs_design_left_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opener: str, failing: str
+) -> None:
+    """A design lands the pull request beside an abandoned builder of its branch, which the second run reads first."""
+    world = _world(tmp_path, monkeypatch, closes=False, opener=opener)
+    _abandoned_beside(world)
+    world.review(world.reported)
+    world.forge.fail = {failing}
+
+    with pytest.raises(Stopped, match='close-out stopped'):
+        _ = world.merge(remains='the rest')
+    assert world.forge.issue(ISSUE).open
+    with pytest.raises(Refused) as refused:
+        _ = world.merge()
+    assert [r.precondition for r in refused.value.refusals] == [Precondition.REMAINS]
+    _ = world.merge(remains='the rest')
+
+    world.landed()
+    assert world.forge.issue(ISSUE).open
+    assert sum('What remains:' in c.body for c in world.forge.comments(ISSUE)) == 1
+
+
+def test_a_rerun_leaves_open_the_issue_whatever_a_design_claimed_since_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The later design names the merged pull request, is live, and is briefed to close the issue."""
+    world = _world(tmp_path, monkeypatch, closes=False, opener=DESIGN_BY_NUMBER)
+    world.review(world.reported)
+    _ = world.merge(remains='the rest')
+    front = (
+        f'issue: {ISSUE}\ndone: It lands.\nworkspace: tl-later\n{DESIGN_BY_NUMBER}\nowned: [other.txt]\ncloses: true\n'
+    )
+    later = _brief(tmp_path, f'---\n{front}---\n')
+    _ = claim.claim(world.forge, claim.Dispatch(later, SESSION), ISSUE, frozenset({'AGENTS.md'}))
+
+    _ = world.merge(remains='the rest')
+
+    assert world.forge.issue(ISSUE).open
+
+
+@pytest.mark.parametrize('failing', ['end-record', 'relabel'], ids=['before-the-end', 'after-the-end'])
+def test_the_session_that_merged_finishes_its_close_out_beside_another_sessions_abandoned_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    world = _world(tmp_path, monkeypatch, opener=DESIGN_BY_NUMBER)
+    _abandoned_beside(world, 'session-of-another-dispatcher')
+    world.review(world.reported)
+    world.forge.fail = {failing}
+
+    with pytest.raises(Stopped, match='close-out stopped'):
+        _ = world.merge()
+    _ = world.merge()
+
+    world.landed()
+
+
+def test_a_session_whose_dispatch_has_ended_does_not_end_anothers_live_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The close-out stopped before its `end`, and the session whose dispatch on the branch was abandoned runs it."""
+    world = _world(tmp_path, monkeypatch)
+    _abandoned_beside(world, 'session-of-another-dispatcher')
+    world.review(world.reported)
+    world.forge.fail = {'end-record'}
+    with pytest.raises(Stopped, match='close-out stopped'):
+        _ = world.merge()
+    live = world.dispatches()
+
+    with pytest.raises(Refused) as refused:
+        _ = world.merge(session='session-of-another-dispatcher')
+
+    assert [r.precondition for r in refused.value.refusals] == [Precondition.NOT_HELD]
+    assert world.dispatches() == live
+
+
+def test_a_merged_pull_request_another_session_dispatched_is_not_closed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    held = world.forge.issues_[ISSUE]
+    held.comments[:] = [
+        replace(c, body=c.body.replace(SESSION, 'session-of-another-dispatcher')) for c in held.comments
+    ]
+    world.forge.requests[PULL] = replace(world.forge.requests[PULL], state='MERGED')
+
+    with pytest.raises(Refused) as refused:
+        _ = world.merge()
+
+    assert [r.precondition for r in refused.value.refusals] == [Precondition.NOT_HELD]
+    assert world.dispatches()
+
+
 def _moved(world: World) -> None:
     _ = world.remote.commit(BRANCH, 'work.txt', 'the work, as someone else pushed it\n')
     world.review(world.reported)
@@ -769,7 +903,7 @@ def test_a_merge_ends_its_own_dispatch_and_leaves_the_issues_other_one_live(
     opening = f'gh pr create --repo Aetf/kluster --head {SIBLING_BRANCH} --title "the slice" --body-file {body}'
     assert hooks.pr_create(hooks.Event({'command': opening}, agent_type=hooks.BUILDER), world.forge) is None
     pull = PullRequest(PULL + 1, 'the slice', body.read_text(), 'OPEN', SIBLING_BRANCH, '', '', ())
-    assert prcheck.dispatched(world.forge, pull).builder.name.workspace == SIBLING
+    assert prcheck.dispatched(world.forge, pull).opener.name.workspace == SIBLING
     found = audit.audit(world.forge, _workspaces(world), world.built)
     assert not [f for f in found if f.anomaly is audit.Anomaly.WORKSPACE_WITHOUT_RECORD]
 

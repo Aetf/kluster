@@ -94,7 +94,7 @@ closes: true            # false: the pull request says Refs, and the issue gets 
 rfc: rfc-008 slice 12   # an RFC slice only: the issue's title leads with it
 workspace: b-s12
 branch: b-s12-blog
-pr: null                # a review names the pull request it reads
+pr: null                # the pull request a review reads, or the one a design opened
 ---
 ```
 
@@ -104,8 +104,12 @@ directory, written with its trailing `/`; a pattern, in which `*` and
 `?` match within one path segment and `**` across segments; or a file
 narrowed to one of its sections after a `#`, by the section's number or
 by its heading's whole text. A builder's brief
-carries `closes` and owns at least one path. A review's carries `pr`,
-and it may own nothing, as may a design written on its issue. Every
+carries `closes` and owns at least one path. So does the brief of a
+design that opens a pull request, an RFC's ([rfc.md](rfc.md) §3.3): it
+names the `branch` the pull request is opened from, or, for one opened
+from a branch the brief did not name, its number as `pr`. A design
+written on its issue opens none, so it names neither, and may own
+nothing. A review's brief carries `pr`, and may own nothing. Every
 brief names a `workspace` or a `branch`, which name its dispatch
 (§2.1). A field outside this block refuses the brief. So does a `done` that holds a
 space and a `#` unquoted, which YAML reads as the start of a comment
@@ -853,8 +857,9 @@ takes the label off:
     `--dispatch <name>`, a workspace or a branch, it ends only the live
     dispatches whose name holds it, and takes `in-flight` off only
     once no dispatch on the issue stays live: the way to end a dispatch
-    that has no pull request of its own to merge, a design, a builder
-    that died, or the review of a pull request that was superseded.
+    that has no pull request of its own to merge: a design written on
+    its issue, a builder that died, or the review of a pull request that
+    was superseded.
     Neither form touches a workspace, nor the dispatch's directory off
     its checkout (§1.2): a dispatch ended this way may be claimed again
     under the same workspace, and goes on in the directory it left. An
@@ -910,13 +915,13 @@ takes the label off:
     those pull requests tag; and `dispatch gates appeal <pr> <report>` writes a
     builder's appeals into the comment of the pull request's head.
 -   **`dispatch merge <pr> <head>`** lands a pull request at the head
-    its builder's latest report names, or several as one train (below),
-    and ends each pull request's
+    the latest report of the agent that opened it names, or several as
+    one train (below), and ends each pull request's
     dispatches: every dispatch on its branch, which merges once, and
     each dispatch on its issue whose `pr` it is. It
     refuses, before it changes anything, unless the pull request is
-    open, no draft, and asks to merge into `main`, its
-    branch is the one a live builder dispatch names, that dispatch is
+    open, no draft, and asks to merge into `main`, a live dispatch of a
+    builder or a design opened it (below), that dispatch is
     this session's, the title leads with the record's RFC slice, the
     description holds the form of §1.1, a review dispatched for the
     pull request left a comment naming `<head>` (§3), the forge's head is
@@ -933,7 +938,7 @@ takes the label off:
     branches', every one: each keeps the change id of a commit the
     forge has on `main`, or on a branch and not under this one's own, or
     of the pull request this one is stacked on, and none is one of this
-    branch's own amended. So a commit its builder slipped under `<head>`,
+    branch's own amended. So a commit slipped unreported under `<head>`,
     or a change to an earlier commit of it, is refused as any other
     unreported work is. So is a change made in this branch to a commit of
     the pull request it is stacked on, where these commits are compared
@@ -971,6 +976,38 @@ takes the label off:
     the dispatcher reads again until the command has ended: nothing tells
     the session that it did.
 
+    **It merges the pull request of a builder and of a design**, an RFC's
+    ([rfc.md](rfc.md) §3.3), and of no other role. The dispatch that
+    opened a pull request is that of a builder or a design whose record
+    names its branch. Where no record does, it is that of a design whose
+    record names its number as `pr`. A design that names neither opened
+    none, and no pull request is taken for its own. Several builder
+    dispatches of one issue on the branch are one piece of work
+    dispatched again, and the latest speaks for them. Where a design
+    names the branch beside another live dispatch of a builder or a
+    design, live dispatches of two issues name it, or two designs name
+    the number alone, nothing says whose record holds, and the merge is
+    refused with each of them named. The one that did not open the pull
+    request is ended with `dispatch abandon <issue> --dispatch <workspace>`.
+    `dispatch gates` finds the dispatch of a pull request the same way.
+
+    Once the pull request has merged, the dispatches an `end` ended are
+    read beside the live ones, in this order: a dispatch on an issue the
+    description names before one on any other, then the branch before the
+    number, then a live dispatch before an ended one, then, among the
+    ended, a builder's before a design's. That order can read another
+    dispatch than the merge did, such as one abandoned on the branch, so
+    a second run takes two things from elsewhere. The description's
+    ledger line says whether the issue closes, since the merge held that
+    line to the record of the dispatch that opened the pull request. And
+    the run is open to the session of each live dispatch on the issue
+    that opened the pull request, or, where none is live, of each ended
+    one whose record says it opened it.
+
+    A design's pull request merges at the head its report names in full,
+    read after the push as §4 gives it for a builder's, and no hook holds
+    a design's report to that (§2.2).
+
     With the turn, or with none where the repository has no label for
     one, it fetches, compares the forge and the fetched branch again,
     rebases the branch onto the forge's `main` and pushes it, waits for
@@ -986,7 +1023,7 @@ takes the label off:
     rewritten only while it names the commit this command last compared or
     left there, it has to name it still as it is pushed, and the forge has
     to hold it after, until `main` moves. `jj git push` refuses a branch the
-    forge moved since the fetch. So a builder that commits or amends
+    forge moved since the fetch. So an agent that commits or amends
     before the push, or pushes at any time before the move, stops the
     command and keeps its branch as it has it, here and on the forge. What
     it commits or amends here after the push, and does not push, stops
@@ -1045,10 +1082,10 @@ takes the label off:
     **Whichever way a train ends, each member that did not land has a
     branch of its own commits alone.** One left on the forge on
     another's commits, or whose runs were cancelled, is rebased onto
-    `main` by itself, or onto the member its builder built it on, and
+    `main` by itself, or onto the member it was built on, and
     pushed, so that it has runs of its own. Where someone else moved that
-    member meanwhile, it goes onto the commit of it that its builder had
-    it on. After a red top that is
+    member meanwhile, it goes onto the commit of it that it was
+    built on. After a red top that is
     every one of them: nothing landed, the members' own runs name the
     one at fault, and the rest are asked for again. The command's last
     words say what `main` holds and where each other member is. One that
@@ -1098,14 +1135,15 @@ takes the label off:
     Where a review read the head and `main` holds another change, as when
     the lower pull request had a fix cycle after the branch was built on
     it, nothing says where the branch's own commits begin, and the merge
-    stops before it pushes: the branch goes back to its builder (rule 4).
+    stops before it pushes: the branch goes back to the agent that opened
+    it (rule 4).
     Where no review of a merged pull request read a commit below
     `<head>`, the whole branch is taken as its own. In a train, a branch
     may also be built on a member below it, whose own `<head>` is then
     where its commits begin. One built on any other commit of that member,
     which a review of it read or whose change id it still has, stops the
-    train the same way, and its builder rebases it onto that `<head>`:
-    landed as it is, it would bring back what the lower one has dropped
+    train the same way, and the agent that opened it rebases it onto that
+    `<head>`: landed as it is, it would bring back what the lower one has dropped
     since.
 
     Where a stack's two halves are dispatches of one issue, the lower one
@@ -1174,9 +1212,11 @@ takes the label off:
     since then does not read, the close-out stops with the label on, and the
     same command finishes it once the record reads.
     Each step of the close-out is skipped where it is done already, and
-    run on a pull request that is already merged it finds the dispatch
-    its `end` ended, so a close-out that stopped part way is finished by
-    running the command again. In a train, a close-out that stops leaves
+    run on a pull request that is already merged it finds a dispatch an
+    `end` ended (above) and closes that dispatch's issue only where the
+    description closes it, asking for `--remains` where it does not. So a
+    close-out that stopped part way is finished by running the command
+    again. In a train, a close-out that stops leaves
     those of the other members to go on. A run that posts the `end`
     record of a pull request merged already reads first the stack
     previews its landing was judged on. The forge's record of the moves

@@ -59,16 +59,18 @@ class FrontMatter:
     #: What "done" means, in one sentence.
     done: str
     #: The paths the work owns, exhaustively. Empty only for a role that
-    #: writes nothing of its own: a review, or a design on its issue.
+    #: writes nothing of its own: a review, or a design on its issue, which
+    #: names no `branch` and no `pr`.
     owned: tuple[OwnedPath, ...]
     #: Whether the pull request closes the issue; None where no pull request
-    #: of the dispatch's own will exist, which only a builder's must.
+    #: of the dispatch's own will exist, which a builder's must, and a
+    #: design's that names a `branch` or a `pr`.
     closes: bool | None
     #: The RFC slice, when the issue is one (`RFC_SLICE`).
     rfc: str | None
     workspace: str | None
     branch: str | None
-    #: The pull request a review reads.
+    #: The pull request a review reads, or the one a design opened.
     pr: int | None
 
     def as_json(self) -> dict[str, object]:
@@ -115,7 +117,20 @@ def _optional_int(raw: dict[str, Any], key: str, problems: list[str]) -> int | N
     return value
 
 
-def _owned(raw: dict[str, Any], role: Role | None, problems: list[str]) -> tuple[OwnedPath, ...]:
+def _writer(raw: dict[str, Any], role: Role | None) -> str | None:
+    """Who opens a pull request under a brief of `role`, as a refusal names it; None where none is opened.
+
+    A builder always does, and a design does where the brief names the
+    `branch` it opens it from, or the `pr` it opened.
+    """
+    if role is Role.BUILDER:
+        return 'a builder'
+    if role is Role.DESIGN and (raw.get('branch') is not None or raw.get('pr') is not None):
+        return 'a design that names a `branch` or a `pr`'
+    return None
+
+
+def _owned(raw: dict[str, Any], writer: str | None, problems: list[str]) -> tuple[OwnedPath, ...]:
     if 'owned' not in raw:
         problems.append('`owned` is missing')
         return ()
@@ -129,8 +144,8 @@ def _owned(raw: dict[str, Any], role: Role | None, problems: list[str]) -> tuple
             owned.append(OwnedPath.parse(item))
         except PathRefused as exc:
             problems.append(f'`owned`: {exc}')
-    if not owned and role is Role.BUILDER:
-        problems.append('`owned` is empty, and a builder owns the paths it writes')
+    if not owned and writer is not None:
+        problems.append(f'`owned` is empty, and {writer} owns the paths it writes')
     return tuple(owned)
 
 
@@ -166,15 +181,16 @@ def front_matter(raw: object, *, recorded: bool = False) -> FrontMatter:
         problems.append(f'`role` is not one of {", ".join(member.value for member in Role)}')
     #: The role whose rules apply: none, for a record.
     ruled = None if recorded else role
+    writer = _writer(fields, ruled)
     done = _optional_str(fields, 'done', problems)
     if done is None and 'done' not in fields:
         problems.append('`done` is missing')
-    owned = _owned(fields, ruled, problems)
+    owned = _owned(fields, writer, problems)
     closes = fields.get('closes')
     if closes is not None and not isinstance(closes, bool):
         problems.append('`closes` is not true or false')
-    if closes is None and ruled is Role.BUILDER:
-        problems.append("`closes` is missing, and it decides a builder's issue line")
+    if closes is None and writer is not None:
+        problems.append(f'`closes` is missing, and it decides the issue line of the pull request of {writer}')
     rfc = _optional_str(fields, 'rfc', problems)
     if rfc is not None and not recorded and not RFC_SLICE.fullmatch(rfc):
         problems.append(f'`rfc` is not of the form `rfc-NNN slice N`: {rfc!r}')

@@ -270,6 +270,18 @@ moves to the operator. The issue stays claimed while the operator reads:
 `in-flight` and `decision/*` are orthogonal
 ([dispatch.md](dispatch.md) §2, §4).
 
+**The brief of an RFC says that it opens a pull request.** Its front
+matter ([dispatch.md](dispatch.md) §1.1) carries `role: design`, the
+`branch` the pull request is opened from, `owned: [docs/rfc/]`, which
+holds the document and its index row, and `closes: true`, since the merge
+closes the decision issue. `dispatch merge` finds the RFC's dispatch by
+that branch and merges its pull request as it merges a builder's
+([dispatch.md](dispatch.md) §2.1). A later round, such as the push that
+writes **Accepted** (§3.1), is claimed under the same workspace and
+branch, which amends the dispatch. Under another workspace it is a second
+dispatch on the branch, and the merge is refused until one of the two is
+ended.
+
 **The label is set by whoever is putting the ball down, for the party
 picking it up, in the same action as the comment.** It is a hand-off
 flag, not a verdict pronounced on someone else's work.

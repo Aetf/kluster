@@ -587,7 +587,9 @@ def test_a_member_built_on_an_earlier_head_of_a_lower_one_goes_back_to_its_build
     with pytest.raises(Stopped, match=f'a commit of #{lower.number} that is not the head it lands at') as stopped:
         world.merge(B, C)
 
-    assert 'goes back to the builder' in str(stopped.value) and 'takes it up again' not in str(stopped.value)
+    assert 'goes back to the agent that opened it' in str(stopped.value) and 'takes it up again' not in str(
+        stopped.value
+    )
     world.ended()
     assert [world.head(name) for name in (B, C)] == [world.members[name].reported for name in (B, C)]
     # The lower one lands by itself.

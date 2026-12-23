@@ -1,15 +1,21 @@
 """What `dispatch merge` holds each pull request to before it lands, and how it ends the pull request's dispatch after.
 
 `check` reads the forge and returns every precondition a landing fails, so a
-refused one reports all of them at once and has changed nothing: the pull
-request belongs to a live builder dispatch this session holds; its title
+refused one reports all of them at once and has changed nothing: a live
+dispatch of a builder or of a design opened the pull request
+(`prcheck.dispatched`), and this session holds it; its title
 leads with the record's RFC slice; its description holds the form of
-dispatch.md §1.1 for the record's `closes`; no issue it closes carries a live
-dispatch the merge does not end, or records that do not read; a review
-dispatched for the pull request left a comment naming the head the builder
-reported; and the forge's head is that reported head, or the dispatcher's own
-rebase of it (§2 rule 8). `refuse_claimed_since` reads again, right before the
-landing, what a claim made since would refuse.
+dispatch.md §1.1 for the record's `closes`; no issue the merge closes carries
+a live dispatch the merge does not end, or records that do not read; a review
+dispatched for the pull request left a comment naming the head the agent that
+opened it reported; and the forge's head is that reported head, or the
+dispatcher's own rebase of it (§2 rule 8). `refuse_claimed_since` reads again,
+right before the landing, what a claim made since would refuse.
+
+Of a pull request merged already `check` reads less: that this session holds a
+live dispatch that opened it, or, where none is live, held an ended one, and
+whether the description closes the dispatch's issue. That, and not the record,
+then decides whether the close-out closes the issue or says what remains.
 
 **A branch is judged and moved by its own commits.** They are the ones that
 make the change of the reported head since the commit it was built on, which
@@ -97,9 +103,9 @@ class Asked:
     """A pull request `dispatch merge` is asked to land, with what it takes for that one."""
 
     number: int
-    #: The full SHA of the head its builder's latest report names.
+    #: The full SHA of the head the latest report of the agent that opened it names.
     reported: str
-    #: What is left of an issue its record leaves open.
+    #: What is left of an issue its merge leaves open.
     remains: str | None = None
     word: Word | None = None
 
@@ -505,7 +511,8 @@ def starts_after(
                 raise StackUntold(
                     f'{commit} is built on {head}, which a review of the merged {", ".join(f"#{n}" for n in other)} '
                     'read, and what landed on main is another change than it, so nothing says where the commits of '
-                    'its own begin: it goes back to the builder, to be rebased onto main as a fix cycle (§2 rule 4)'
+                    'its own begin: it goes back to the agent that opened it, to be rebased onto main as a fix cycle '
+                    '(§2 rule 4)'
                 )
             earlier = earlier or [number for number, changes in changing.items() if versions.get(head) in changes]
             if earlier:
@@ -513,7 +520,7 @@ def starts_after(
                 raise StackUntold(
                     f'{commit} is built on {head}, a commit of #{lower} that is not the head it lands at, '
                     f'{in_train[lower]}, so nothing says where the commits of its own begin: it goes back to the '
-                    f'builder, to be rebased onto the head of #{lower} as a fix cycle (§2 rule 4)'
+                    f'agent that opened it, to be rebased onto the head of #{lower} as a fix cycle (§2 rule 4)'
                 )
         return None
 
@@ -616,7 +623,7 @@ def _review(dispatch: Dispatched, pull: PullRequest, head: str) -> Refusal | Non
 
 
 def _closing(pull: PullRequest, dispatch: Dispatched) -> set[int]:
-    """The issues the merge closes: each the description closes, and the dispatch's own where its record says so."""
+    """The issues the merge closes: each the description closes, and the dispatch's own where its front says so."""
     own = {dispatch.issue.number} if dispatch.front.closes else set[int]()
     return {int(n) for n in ledger.CLOSES.findall(pull.body)} | own
 
@@ -704,6 +711,12 @@ def check(
     """The pull request, its dispatch, and every precondition its merge fails. Raises `PullUnreadable`.
 
     `beneath` is the reported head of each pull request that lands under it in one train.
+
+    Of a pull request merged already, the dispatch's front matter carries the
+    `closes` its description's ledger line says. The merge held that line to the
+    record of the dispatch that opened it, and nothing on the ledger says which
+    of the ended dispatches that was: one abandoned on the same branch reads
+    the same, and its `closes` can differ.
     """
     number, reported, remains = asked.number, asked.reported, asked.remains
     log.info('reading #%d', number)
@@ -714,11 +727,15 @@ def check(
     unfit = not_landing(pull)
     if unfit is not None and not merged:
         refusals.append(Refusal(Precondition.CLOSED, unfit))
-    live = dispatch.builder.live
-    if live.session != session:
+    holders = dispatch.holders if merged else {dispatch.opener.live.session}
+    if session not in holders:
+        held = ' and '.join(sorted(holders))
         refusals.append(
-            Refusal(Precondition.NOT_HELD, f'#{dispatch.issue.number} is claimed by dispatcher session {live.session}')
+            Refusal(Precondition.NOT_HELD, f'#{dispatch.issue.number} is claimed by dispatcher session {held}')
         )
+    if merged:
+        closes = dispatch.issue.number in {int(n) for n in ledger.CLOSES.findall(pull.body)}
+        dispatch = replace(dispatch, front=replace(dispatch.front, closes=closes))
     closes = dispatch.front.closes
     if closes is None:
         refusals.append(
@@ -728,7 +745,7 @@ def check(
         refusals.append(
             Refusal(
                 Precondition.REMAINS,
-                f'the record leaves #{dispatch.issue.number} open, and its comment says what remains: '
+                f'the merge leaves #{dispatch.issue.number} open, and its comment says what remains: '
                 "pass `--remains '<what remains>'`",
             )
         )
@@ -826,8 +843,8 @@ def close_out(
 ) -> None:
     """End the dispatches of a merged pull request, skipping each step that is done already.
 
-    `front` is the front matter the merge was checked under, which says
-    whether the merge closes the issue. The dispatches are read here, and once
+    `front` is the front matter `check` returned, which says whether the
+    merge closes the issue. The dispatches are read here, and once
     more right before the claim label comes off, so one claimed since the
     check that the merge does not end keeps the label on, its workspace
     standing and its issue open, whichever of the two readings finds it.

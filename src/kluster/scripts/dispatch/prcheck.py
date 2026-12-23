@@ -65,20 +65,25 @@ PullGh = Gh
 
 @dataclass(frozen=True)
 class Dispatched:
-    """The dispatch whose builder record names a pull request's branch, beside the issue's other dispatches."""
+    """The dispatch that opened a pull request, as its records name it, beside the issue's other dispatches."""
 
     issue: Issue
-    #: The builder's dispatch: live, or, where `ended`, the latest one an `end` ended.
-    builder: record.Dispatch
-    #: The front matter of its latest builder record.
+    #: The dispatch that opened it, a builder's or a design's, as `dispatched`
+    #: orders the ones that say so: live, or, where `ended`, one an `end` ended.
+    opener: record.Dispatch
+    #: The front matter it opened it under (`_opening`).
     front: FrontMatter
-    #: Every dispatch live on the issue, `builder` among them unless it has ended.
+    #: Every dispatch live on the issue, `opener` among them unless it has ended.
     live: tuple[record.Dispatch, ...]
-    #: What merging the pull request ends, `builder` first: every dispatch on
+    #: What merging the pull request ends, `opener` first: every dispatch on
     #: its branch, which merges once, and each whose `pr` it is, its reviews;
     #: the live ones, and, where `ended`, the ones ended too.
     ending: tuple[record.Dispatch, ...]
-    #: Whether an `end` record has ended the builder's dispatch.
+    #: The dispatcher sessions of the live dispatches on the issue whose records
+    #: say they opened the pull request, or, where none is live, of the ended
+    #: ones that say so.
+    holders: frozenset[str]
+    #: Whether an `end` record has ended the opener.
     ended: bool = False
 
     @property
@@ -88,29 +93,54 @@ class Dispatched:
         return tuple(d for d in self.live if d.name not in ending)
 
 
-def _builder(found: Sequence[record.Dispatch], branch: str) -> tuple[record.Dispatch, FrontMatter] | None:
-    """The latest of `found` named for `branch` that holds a builder record, with that record's front matter."""
-    for dispatch in reversed(found):
-        fronts = [r.front for r in dispatch.records if r.front is not None and r.front.role is Role.BUILDER]
-        if dispatch.name.branch == branch and fronts:
-            return dispatch, fronts[-1]
-    return None
+def _opening(dispatch: record.Dispatch) -> FrontMatter | None:
+    """The front matter `dispatch` opens a pull request under; None for one that holds only reviews.
+
+    It is that of its latest record as a builder or a design, which amends those before it.
+    """
+    fronts = [r.front for r in dispatch.records if r.front is not None and r.front.role is not Role.REVIEW]
+    return fronts[-1] if fronts else None
+
+
+def _openers(found: Sequence[record.Dispatch], pull: PullRequest) -> list[tuple[record.Dispatch, FrontMatter]]:
+    """The dispatches of `found` whose records say they opened `pull`, each with its front matter.
+
+    A builder or a design says so where its record names the branch, and a
+    design also where its `pr` is `pull`, so a design that names neither
+    opened nothing.
+    """
+    opening = [(d, front) for d in found if (front := _opening(d)) is not None]
+    return [
+        (d, front)
+        for d, front in opening
+        if d.name.branch == pull.branch or (front.role is Role.DESIGN and front.pr == pull.number)
+    ]
 
 
 def _ending(
-    found: Sequence[record.Dispatch], pull: PullRequest, builder: record.Dispatch
+    found: Sequence[record.Dispatch], pull: PullRequest, opener: record.Dispatch
 ) -> tuple[record.Dispatch, ...]:
-    """`builder`, then each other dispatch of `found` on `pull`'s branch or whose `pr` is `pull`, once by name."""
+    """`opener`, then each other dispatch of `found` on `pull`'s branch or whose `pr` is `pull`, once by name."""
     of_pull = {
         d.name: d
         for d in found
-        if d.name != builder.name and (d.name.branch == pull.branch or d.front.pr == pull.number)
+        if d.name != opener.name and (d.name.branch == pull.branch or d.front.pr == pull.number)
     }
-    return (builder, *of_pull.values())
+    return (opener, *of_pull.values())
 
 
 def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False, on: int | None = None) -> Dispatched:
-    """The live dispatch of `pull`; with `ended`, one an `end` ended where none is live. Raises `PullUnreadable`.
+    """The live dispatch that opened `pull`; with `ended`, one an `end` ended is read beside the live.
+
+    One order holds within an issue and across them: with `ended`, a dispatch
+    on an issue the description names before one on any other, since the
+    merge held the description to name its own; then a dispatch that names
+    the branch before a design that names the number alone, then a live one
+    before an ended one, then, among the ended, a builder before a design.
+    That order can read another dispatch than the merge did, such as one
+    abandoned on the branch, so its front matter does not say what the merge
+    did. Raises `PullUnreadable` where none opened it, or where nothing says which
+    of several did.
 
     The issues read are every open one carrying the claim label and every one
     the description names, which finds a claimed issue its own pull
@@ -124,8 +154,7 @@ def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False, on: int 
         numbers = [on]
     else:
         numbers = sorted({issue.number for issue in forge.issues(label=ledger.CLAIMED)} | ledger.references(pull.body))
-    live: list[Dispatched] = []
-    over: list[Dispatched] = []
+    found: list[Dispatched] = []
     unread: list[str] = []
     for number in numbers:
         issue = forge.issue(number)
@@ -138,24 +167,65 @@ def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False, on: int 
             unread.append(str(exc))
             continue
         standing = history.live if claimed else ()
-        found = _builder(standing, pull.branch)
-        if found is not None:
-            builder, front = found
-            ending = _ending(standing, pull, builder)
-            live.append(Dispatched(issue=issue, builder=builder, front=front, live=standing, ending=ending))
-        found = _builder(history.ended, pull.branch) if ended else None
-        if found is not None:
-            builder, front = found
-            ending = _ending([*history.ended, *standing], pull, builder)
-            over.append(Dispatched(issue=issue, builder=builder, front=front, live=standing, ending=ending, ended=True))
-    candidates = live or over
+        every = [*history.ended, *standing] if ended else standing
+        holders = frozenset(o.live.session for o, _ in _openers(standing, pull)) or frozenset(
+            o.live.session for o, _ in _openers(every, pull)
+        )
+        found += [
+            Dispatched(
+                issue=issue,
+                opener=opener,
+                front=front,
+                live=standing,
+                ending=_ending(standing, pull, opener),
+                holders=holders,
+            )
+            for opener, front in _openers(standing, pull)
+        ]
+        if ended:
+            found += [
+                Dispatched(
+                    issue=issue,
+                    opener=opener,
+                    front=front,
+                    live=standing,
+                    ending=_ending(every, pull, opener),
+                    holders=holders,
+                    ended=True,
+                )
+                for opener, front in _openers(history.ended, pull)
+            ]
+    named = ledger.references(pull.body)
+
+    def rank(one: Dispatched) -> tuple[bool, bool, bool, bool]:
+        # The branch goes before `pr`, whatever is live: a design that names a
+        # builder's pull request, on its issue or another, takes nothing from
+        # that builder. Two live dispatches on the branch rank alike, and two
+        # ended ones by role, since no command can end one of those any more.
+        by_number = one.opener.name.branch != pull.branch
+        elsewhere = ended and one.issue.number not in named
+        return elsewhere, by_number, one.ended, one.ended and one.front.role is Role.DESIGN
+
+    first = min(map(rank, found), default=None)
+    candidates = [one for one in found if rank(one) == first]
+    if all(one.ended or one.front.role is Role.BUILDER for one in candidates):
+        # Builders of one issue on the branch are one piece of work dispatched
+        # again, and so are its ended dispatches: the latest speaks for them.
+        candidates = list({one.issue.number: one for one in candidates}.values())
     if len(candidates) > 1:
-        issues = ', '.join(f'#{d.issue.number}' for d in candidates)
-        raise PullUnreadable(f'the records of {issues} all name branch {pull.branch}')
+        names = '; '.join(f'{one.opener.name} of #{one.issue.number}' for one in candidates)
+        raise PullUnreadable(
+            f"nothing says which dispatch opened #{pull.number}, on branch {pull.branch}: these dispatches' records "
+            f'all name it: {names}. End each live one that did not open it with '
+            '`dispatch abandon <issue> --dispatch <workspace>`'
+        )
     if not candidates:
         unreadable = f' (and these records do not read: {"; ".join(unread)})' if unread else ''
-        which = 'no live builder record, nor a dispatch an `end` ended,' if ended else 'no live builder record'
-        raise PullUnreadable(f'#{pull.number} is on branch {pull.branch}, which {which} names{unreadable}')
+        which = 'dispatch, live or ended,' if ended else 'live dispatch'
+        raise PullUnreadable(
+            f'#{pull.number} is on branch {pull.branch}, and no {which} of a builder or a design names that branch, '
+            f'nor does a design name #{pull.number} as its `pr`{unreadable}'
+        )
     return candidates[0]
 
 

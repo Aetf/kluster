@@ -18,7 +18,7 @@ import process_sessions
 import pytest
 from memory_forge import MemoryForge
 
-from kluster.scripts.dispatch import brief, claim, prcheck
+from kluster.scripts.dispatch import brief, claim, ledger, prcheck, record
 from kluster.scripts.dispatch.forge import Milestone, PullRequest
 from kluster.scripts.dispatch.paths import OwnedPath, section_lines
 from kluster.scripts.dispatch.prcheck import Check, Git
@@ -28,6 +28,8 @@ GIT_TIMEOUT = 10
 
 PARALLEL = 'Parallel — non-blocking'
 ISSUE = 909
+#: Another claimed issue.
+OTHER = 910
 PULL = 4909
 BRANCH = 'b-909-ops'
 SESSION = 'session-of-the-dispatcher'
@@ -142,6 +144,126 @@ def _gates(
     body = BODY.format(sweep=sweep, extra=extra)
     forge.requests[PULL] = PullRequest(PULL, 'docs: the runbook', body, 'OPEN', BRANCH, tip, base, ())
     return prcheck.gates(forge, Git(repository), PULL)
+
+
+def _ledger(tmp_path: Path, *fronts: str) -> MemoryForge:
+    """A forge where a brief of each of `fronts` is claimed; one opens with its issue's number."""
+    forge = MemoryForge()
+    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
+    for number in (ISSUE, OTHER):
+        forge.add(number, PARALLEL, 'area/docs', 'kind/task')
+    _claim(forge, tmp_path, *fronts)
+    return forge
+
+
+def _claim(forge: MemoryForge, tmp_path: Path, *fronts: str) -> None:
+    path = tmp_path / 'brief.md'
+    for front in fronts:
+        number, _, rest = front.partition('\n')
+        _ = path.write_text(f'---\nissue: {number}\ndone: It is done.\n{rest}\n---\n')
+        dispatch = claim.Dispatch(brief=brief.read(path.read_bytes()), session=SESSION)
+        _ = claim.claim(forge, dispatch, int(number), frozenset({'AGENTS.md'}), text_of=BASE.get)
+
+
+def _end(forge: MemoryForge, *workspaces: str) -> None:
+    """The `end` record a merge posts, naming the dispatch in each of `workspaces` on `BRANCH`, and the label off."""
+    ends = tuple(record.Name(workspace, BRANCH) for workspace in workspaces)
+    forge.comment(ISSUE, record.Record(event=record.Event.END, session=SESSION, ends=ends).render())
+    forge.relabel(ISSUE, remove=[ledger.CLAIMED])
+
+
+def _front(
+    role: str, workspace: str, *, on: int = ISSUE, branch: str = 'null', pr: str = 'null', closes: str = 'true'
+) -> str:
+    owned = '[]' if branch == pr == 'null' else '[docs/]'
+    return f'{on}\nrole: {role}\nowned: {owned}\ncloses: {closes}\nworkspace: {workspace}\nbranch: {branch}\npr: {pr}'
+
+
+#: The pull request whose dispatch the cases below look for.
+OPEN = PullRequest(PULL, 'docs: the runbook', f'Closes Aetf/kluster-ops#{ISSUE}', 'OPEN', BRANCH, '', '', ())
+
+
+@pytest.mark.parametrize(
+    ('fronts', 'opener'),
+    [
+        ([_front('design', 'tl', branch=BRANCH)], 'tl'),
+        ([_front('design', 'tl', pr=str(PULL))], 'tl'),
+        ([_front('design', 'tl'), _front('design', 'rfc', branch=BRANCH)], 'rfc'),
+        ([_front('builder', 'b', branch=BRANCH), _front('design', 'tl', pr=str(PULL))], 'b'),
+        ([_front('builder', 'b', branch=BRANCH), _front('design', 'tl', on=OTHER, pr=str(PULL))], 'b'),
+        ([_front('builder', 'b', branch=BRANCH), _front('builder', 'again', branch=BRANCH)], 'again'),
+    ],
+    ids=[
+        'a-design-by-its-branch',
+        'a-design-by-its-number',
+        'a-design-beside-one-that-opened-none',
+        'a-builder-beside-a-design-naming-its-number',
+        'a-builder-beside-a-design-of-another-issue-naming-its-number',
+        'a-builder-dispatched-again',
+    ],
+)
+def test_the_dispatch_that_opened_a_pull_request_is_found(tmp_path: Path, fronts: list[str], opener: str) -> None:
+    assert prcheck.dispatched(_ledger(tmp_path, *fronts), OPEN).opener.name.workspace == opener
+
+
+@pytest.mark.parametrize(
+    'fronts',
+    [
+        [_front('design', 'one', branch=BRANCH), _front('design', 'two', branch=BRANCH)],
+        [_front('design', 'one', branch=BRANCH), _front('builder', 'two', branch=BRANCH)],
+        [_front('design', 'one', branch=BRANCH), _front('builder', 'two', on=OTHER, branch=BRANCH)],
+        [_front('design', 'one', pr=str(PULL)), _front('design', 'two', pr=str(PULL))],
+    ],
+    ids=['two-designs', 'a-design-and-a-builder', 'of-two-issues', 'two-designs-by-number'],
+)
+def test_a_pull_request_two_live_dispatches_name_is_refused_naming_both(tmp_path: Path, fronts: list[str]) -> None:
+    with pytest.raises(prcheck.PullUnreadable, match=r'workspace one.*workspace two'):
+        _ = prcheck.dispatched(_ledger(tmp_path, *fronts), OPEN)
+
+
+def test_a_builder_and_a_design_one_end_ended_read_as_the_builders(tmp_path: Path) -> None:
+    """Whichever of them the `end` names last."""
+    design = _front('design', 'rfc', branch=BRANCH, closes='false')
+    forge = _ledger(tmp_path, design, _front('builder', 'accepted', branch=BRANCH, pr=str(PULL)))
+    _end(forge, 'accepted', 'rfc')
+
+    found = prcheck.dispatched(forge, OPEN, ended=True)
+
+    assert (found.opener.name.workspace, found.front.closes, found.ended) == ('accepted', True, True)
+
+
+def test_a_design_naming_a_merged_builders_number_since_takes_nothing_from_it(tmp_path: Path) -> None:
+    """The design is live on the builder's issue, and the builder's own merge has ended it."""
+    forge = _ledger(tmp_path, _front('builder', 'b', branch=BRANCH, closes='false'))
+    _end(forge, 'b')
+    _claim(forge, tmp_path, _front('design', 'tl', pr=str(PULL)))
+
+    found = prcheck.dispatched(forge, OPEN, ended=True)
+
+    assert (found.opener.name.workspace, found.front.closes) == ('b', False)
+
+
+def test_a_merged_pull_request_is_read_on_the_issue_its_description_names(tmp_path: Path) -> None:
+    """Another issue is claimed, and a dispatch that ended there named the branch, as each landing of a stack does."""
+    forge = _ledger(tmp_path, _front('design', 'tl', pr=str(PULL)), _front('builder', 'b', on=OTHER, branch=BRANCH))
+    _ = claim.abandon(forge, OTHER, SESSION, None, dispatch='b')
+    _claim(forge, tmp_path, _front('builder', 'next', on=OTHER, branch='b-next'))
+
+    assert prcheck.dispatched(forge, OPEN, ended=True).opener.name.workspace == 'tl'
+
+
+def test_a_dispatch_amended_to_a_design_is_read_as_the_design(tmp_path: Path) -> None:
+    rounds = [
+        _front(role, 'one', branch=BRANCH, closes=closes) for role, closes in (('builder', 'false'), ('design', 'true'))
+    ]
+
+    assert prcheck.dispatched(_ledger(tmp_path, *rounds), OPEN).front.closes is True
+
+
+def test_a_design_that_opened_no_pull_request_is_matched_to_none(tmp_path: Path) -> None:
+    """The design is live on the issue the description closes, and its record says it closes it."""
+    with pytest.raises(prcheck.PullUnreadable, match=f'#{PULL}'):
+        _ = prcheck.dispatched(_ledger(tmp_path, _front('design', 'tl')), OPEN)
 
 
 def _findings(report: prcheck.Report, check: Check) -> list[str]:

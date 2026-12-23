@@ -17,9 +17,9 @@ and refuses one that is behind, where another merge moved `main` in the wait;
 the train then goes round again, at most `ATTEMPTS` times.
 
 **What stands for the run a member below the top does not have** is its review
-and its builder's gate, at its reported head, and the comparison that the head
-pushed is that change on the commit below it and nothing else
-(`merge.own_commits`). A member whose branch conflicts in its place is left
+and the gate of the agent that opened it, at its reported head, and the
+comparison that the head pushed is that change on the commit below it and
+nothing else (`merge.own_commits`). A member whose branch conflicts in its place is left
 out, with each member built on it, and one that does not compare stops the
 train.
 
@@ -379,7 +379,7 @@ class _Train:
         return True
 
     def _alone(self, member: _Member) -> bool:
-        """Whether the forge's head is as the builder left it, or stands on `main`, or on a lower one that stays."""
+        """Whether the forge's head is the reported one, or stands on `main`, or on a lower one that stays."""
         own = own_commits(self.repository, member.asked.reported, member.start, member.at)
         if member.at == member.asked.reported or own is None:
             return True
@@ -425,9 +425,9 @@ class _Train:
     def _place_alone(self, member: _Member) -> bool:
         """Rebase the member's own commits here onto `main`, or onto the member it is built on where that has not landed.
 
-        Where somebody moved that one, they go onto the commit of it the
-        builder had them on. False where they conflict, and then they stand
-        where the builder had them.
+        Where somebody moved that one, they go onto the commit of it that
+        they were built on. False where they conflict, and then they stand
+        where they were built.
         """
         lower = member.built_on
         built = member.start or self.repository.fork(member.asked.reported)
@@ -465,7 +465,9 @@ class _Train:
             elif self._place_alone(member):
                 self._leave_out(member, f'conflicts with {_numbers(stack)}')
             else:
-                self._leave_out(member, 'conflicts with main, and goes back to its builder as a fix cycle (§2 rule 4)')
+                self._leave_out(
+                    member, 'conflicts with main, and goes back to the agent that opened it as a fix cycle (§2 rule 4)'
+                )
         if not stack:
             raise Stopped('no pull request is left to land')
         top = stack[-1]
@@ -836,7 +838,7 @@ def land(
     wait: Wait | None = None,
     built: products.Products,
 ) -> None:
-    """Land each pull request at the head its builder reported, the first at the bottom, and end their dispatches.
+    """Land each pull request at the head the agent that opened it reported, the bottom one first, and end each dispatch.
 
     `built` is where the close-out finds the directory of each dispatch it
     ends.
