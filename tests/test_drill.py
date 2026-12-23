@@ -1848,7 +1848,31 @@ def test_a_plan_stepping_outside_the_scope_is_not_applied(drill: Drill) -> None:
     assert drill.run('5') == cli.STOPPED
 
     assert drill.stand.ran('pulumi', 'up') == []
-    assert drill.record().fact('scope checks') == [[beyond]]
+    assert drill.record().fact(steps.SCOPE_CHECKS) == [[beyond]]
+
+
+def test_a_plan_refused_and_not_applied_leaves_the_run_able_to_pass_and_is_named_at_the_close(drill: Drill) -> None:
+    _estate_to_the_close(drill)
+    drill.record().keep_fact(steps.SCOPE_CHECKS, [[PROTECTED_URN], []])
+
+    assert drill.run() == cli.DONE
+
+    assert drill.record().verdict(steps.PASS_READINGS_KEY) is Verdict.PASS
+    assert any(line.startswith('| Step |') and PROTECTED_URN in line for line in drill.said)
+
+
+def test_a_plan_outside_the_scope_applied_by_hand_ends_the_runs_claim_to_pass(drill: Drill) -> None:
+    _estate_to_the_close(drill)
+    drill.record().keep_fact(steps.SCOPE_CHECKS, [[PROTECTED_URN], []])
+    (volume,) = [each for each in drill.state.resources if each['urn'] == PROTECTED_URN]
+    volume['outputs'] = {**volume['outputs'], 'value': 'a volume made anew'}
+    # The program declares what was applied, so its preview is clean.
+    drill.stand.answer('pulumi', 'preview', '--stack', steps.PHYSICAL, reply=done())
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict(steps.STEP_9) is Verdict.PASS
+    assert drill.record().verdict(steps.PASS_READINGS_KEY) is Verdict.FAIL
 
 
 def _ephemeral_reads(drill: Drill, gib: float) -> None:
@@ -2423,6 +2447,12 @@ CAME_BACK: dict[str, tuple[Callable[[Drill], None], str, Verdict]] = {
     'a database of another history': (_recovered('1\t0/9000000\tx\n'), 'ledger/db', Verdict.FAIL),
     'a database that began afresh': (_recovered('', timeline='00000001'), 'ledger/db', Verdict.FAIL),
     'a metrics store from another backup': (_recent_restored(4802864568), 'recent', Verdict.FAIL),
+    'a metrics store from a larger backup': (_recent_restored(4900000000), 'recent', Verdict.FAIL),
+    'the history store from another backup': (
+        lambda drill: drill.stores.restored.update(history=4802864568),
+        'history',
+        Verdict.FAIL,
+    ),
 }
 
 
@@ -2474,6 +2504,183 @@ def test_a_short_recovery_stops_the_close_until_the_database_is_kept(drill: Dril
     assert drill.stand.ran('make-again')[-1].argv[-3:] == ('make-again', *keep)
     assert _watched(drill) == ['2']
     assert 'stopped SHORT' in (drill.directory / 'step-9.log').read_text()
+
+
+#: What the store is called that the operator may accept, by the case of `CAME_BACK`.
+SHORT_STORES: dict[str, str] = {
+    'a claim from an older copy': 'claim web/files',
+    'a claim that had a copy, empty': 'claim web/files',
+    'a database recovered short of its last write': 'database ledger/db',
+    'a database of another history': 'database ledger/db',
+    'a database that began afresh': 'database ledger/db',
+    'a metrics store from another backup': 'metrics store recent',
+}
+
+
+def _accepted(drill: Drill) -> dict[str, dict[str, Any]]:
+    return cast('dict[str, dict[str, Any]]', drill.record().fact(steps.ACCEPTED) or {})
+
+
+@pytest.mark.parametrize('case', [case for case, (_, _, verdict) in CAME_BACK.items() if verdict is not Verdict.PASS])
+def test_a_store_that_came_back_short_is_accepted_by_its_name_and_no_other_store_is(drill: Drill, case: str) -> None:
+    _step_9_estate(drill)
+    CAME_BACK[case][0](drill)
+    store = SHORT_STORES.get(case)
+    drill.person.answers['came back short'] = [f'accept {store}']
+
+    assert drill.run('9') == (cli.STOPPED if store is None else cli.DONE)
+
+    assert set(_accepted(drill)) == ({store} if store else set())
+    assert len(drill.person.asked) == (1 if store else 0)
+
+
+def test_a_history_short_of_its_baseline_stops_the_step_and_is_not_offered(drill: Drill) -> None:
+    _step_9_estate(drill)
+    drill.kept(readings.METRICS, readings.Metrics(rows=150, earliest='1700000000'))
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.person.asked == []
+
+
+#: A store that came back short, and the same one come back from something else or less far.
+ANOTHER_SHORTFALL: dict[str, tuple[str, Callable[[Drill], None], Callable[[Drill], None]]] = {
+    'a claim from another snapshot': (
+        'claim web/files',
+        _web_restored_from('restoring snapshot 40dc1520 of [/data] at 2026-12-01 by root@volsync to .'),
+        _web_restored_from('restoring snapshot 1b7e09aa of [/data] at 2026-11-01 by root@volsync to .'),
+    ),
+    'a claim that is empty now': (
+        'claim web/files',
+        _web_restored_from('restoring snapshot 40dc1520 of [/data] at 2026-12-01 by root@volsync to .'),
+        _web_restored_from('No eligible snapshots found'),
+    ),
+    'a database that came less far': (
+        'database ledger/db',
+        _recovered('2\t0/7000000\tx\n'),
+        _recovered('2\t0/6000000\tx\n'),
+    ),
+    'a metrics store from a larger backup': (
+        'metrics store recent',
+        _recent_restored(4802864568),
+        _recent_restored(4850000000),
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(ANOTHER_SHORTFALL))
+def test_an_acceptance_holds_for_its_own_shortfall_and_no_other(drill: Drill, case: str) -> None:
+    store, accepted, another = ANOTHER_SHORTFALL[case]
+    _step_9_estate(drill)
+    accepted(drill)
+    drill.person.answers['came back short'] = [f'accept {store}']
+
+    assert [drill.run('9') for _ in range(2)] == [cli.DONE, cli.DONE]
+    assert len(drill.person.asked) == 1
+
+    another(drill)
+    assert drill.run('9') == cli.STOPPED
+    assert len(drill.person.asked) == 2
+
+
+@pytest.mark.parametrize(
+    'answer', ['yes', 'accept database ledger/db', None], ids=['another word', 'another store', 'none']
+)
+def test_an_answer_that_does_not_name_the_store_stops_the_step_and_asks_of_no_other(
+    drill: Drill, answer: str | None
+) -> None:
+    _step_9_estate(drill)
+    _web_restored_from('No eligible snapshots found')(drill)
+    _recovered('2\t0/7000000\tx\n')(drill)
+    drill.person.answers['came back short'] = [] if answer is None else [answer]
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert len(drill.person.asked) == 1
+    assert _accepted(drill) == {}
+
+
+def test_a_space_after_the_stores_name_is_no_other_answer(drill: Drill) -> None:
+    _step_9_estate(drill)
+    _recovered('2\t0/7000000\tx\n')(drill)
+    drill.person.answers['came back short'] = ['accept database ledger/db ']
+
+    assert drill.run('9') == cli.DONE
+
+
+@pytest.mark.parametrize('case', ['the history store from another backup', 'a claim whose restore says nothing'])
+def test_a_short_store_is_named_and_not_asked_about_while_another_reading_stops_the_step(
+    drill: Drill, case: str
+) -> None:
+    _step_9_estate(drill)
+    CAME_BACK[case][0](drill)
+    _recovered('2\t0/7000000\tx\n')(drill)
+    drill.person.answers['came back short'] = ['accept database ledger/db']
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.person.asked == []
+    assert _accepted(drill) == {}
+    # The bytes from 0/7000000 to 0/7000100.
+    assert any('database ledger/db' in line and '256' in line for line in drill.said)
+
+
+def test_a_question_for_a_stores_bytes_left_unanswered_is_the_last(drill: Drill) -> None:
+    _step_9_estate(drill)
+    drill.stores.restored.clear()
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert len(drill.person.asked) == 1
+
+
+def test_a_store_that_came_back_whole_after_all_is_no_longer_recorded_as_short(drill: Drill) -> None:
+    _step_9_estate(drill)
+    _recovered('2\t0/7000000\tx\n')(drill)
+    drill.person.answers['came back short'] = ['accept database ledger/db']
+    assert drill.run('9') == cli.DONE
+
+    _recovered('2\t0/7000100\tx\n')(drill)
+
+    assert drill.run('9') == cli.DONE
+    assert _accepted(drill) == {}
+
+
+def _estate_to_the_close(drill: Drill) -> None:
+    """Step 9 and the pass readings ahead, over the baselines step 0 takes of the estate."""
+    assert drill.run('0') == cli.DONE
+    taken = drill.record().data['baselines']
+    _step_9_estate(drill)
+    for name, reading in taken.items():
+        drill.record().keep_baseline(name, reading)
+    drill.record().keep_fact(steps.SCOPE_CHECKS, [list[str]()])
+    drill.stand.answer(
+        *('gh', 'workflow', 'list'),
+        reply=done(
+            json.dumps([{'path': f'.github/workflows/{it}', 'state': 'active'} for it in steps.FROZEN_WORKFLOWS])
+        ),
+    )
+    drill.person.asked.clear()
+
+
+def test_a_run_with_a_kept_database_closes_and_says_what_the_database_lacks(drill: Drill) -> None:
+    _estate_to_the_close(drill)
+    _recovered('2\t0/7000000\tx\n')(drill)
+    keep = ('--keep', 'ledger/db@00000003')
+    drill.stand.answer('make-again', reply=done('db stopped SHORT of its archive', exit=1))
+    drill.stand.answer('make-again', *keep, reply=done())
+    drill.person.answers |= {
+        'make-again left': [' '.join(keep)],
+        'came back short': ['accept database ledger/db'],
+    }
+
+    assert drill.run() == cli.DONE
+
+    assert drill.record().verdict(steps.PASS_READINGS_KEY) is Verdict.PASS
+    lacks = _accepted(drill)['database ledger/db']['lacks']
+    # The bytes from 0/7000000 to 0/7000100.
+    assert '256' in lacks
+    assert any(line.startswith('| Step |') and lacks in line for line in drill.said)
 
 
 def test_a_recovery_that_gave_up_is_named_where_the_chain_failed(drill: Drill) -> None:

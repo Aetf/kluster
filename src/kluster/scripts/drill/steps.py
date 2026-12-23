@@ -38,7 +38,7 @@ import shlex
 import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any, cast
@@ -732,6 +732,10 @@ LAST_COPIES = 'last copies'
 LAST_TAG = 'last tag'
 #: The timeline each database is kept on, as the operator told `make-again`.
 KEPT = 'kept databases'
+#: What each store that came back short of its last copy lacks, as the operator accepted it.
+ACCEPTED = 'accepted shortfalls'
+#: What each plan read in step 5 planned outside the scope, by URN. One that planned any was not applied.
+SCOPE_CHECKS = 'scope checks'
 
 #: The step that terminates.
 LOSS = '3'
@@ -1413,8 +1417,8 @@ def _rebuild(ctx: Context) -> Verdict:
         ctx.note('what the preview printed is not a plan: the scope check is no reading')
         return NO_READING
     ctx.note('\n'.join([str(len(beyond)), *beyond]))
-    checks = cast('list[object]', ctx.record.fact('scope checks') or [])
-    ctx.record.keep_fact('scope checks', [*checks, beyond])
+    checks = cast('list[object]', ctx.record.fact(SCOPE_CHECKS) or [])
+    ctx.record.keep_fact(SCOPE_CHECKS, [*checks, beyond])
     if beyond:
         ctx.note('the plan steps outside the scope: nothing is applied until it has been read')
         return FAIL
@@ -2056,7 +2060,11 @@ def _stores(ctx: Context) -> Verdict:
 
 
 def _came_back(ctx: Context) -> Verdict:
-    """Every store held to its last copy: each claim's snapshot, how far each database's recovery came, each metrics store's bytes."""
+    """Every store held to its last copy, or accepted as short of it: each claim's snapshot, how far each database's recovery came, each metrics store's bytes.
+
+    The operator is asked about a short store only where no other reading
+    stops the step, and is asked nothing more once an answer stops it.
+    """
     last, cluster = _last(ctx), ctx.cluster()
     if not last:
         ctx.note('no last copy is recorded to hold the stores to')
@@ -2068,15 +2076,61 @@ def _came_back(ctx: Context) -> Verdict:
             stores.database_back(cluster, held, it, record.as_mapping(left))
             for it, left in last.get(stores.DATABASES, {}).items()
         ),
-        *(_metrics_back(ctx, cluster, it, left) for it, left in last.get(stores.METRICS, {}).items()),
     ]
-    for verdict, said in read:
-        ctx.note(f'{verdict}: {said}')
-    verdicts = {verdict for verdict, _ in read}
-    return FAIL if FAIL in verdicts else NO_READING if NO_READING in verdicts else PASS
+    for store, copied in last.get(stores.METRICS, {}).items():
+        read.append(back := _metrics_back(ctx, cluster, store, copied))
+        if back.verdict is NO_READING:
+            break
+    for back in read:
+        ctx.note(f'{back.verdict}: {back.said}')
+    verdicts = {back.verdict for back in read if back.shortfall is None}
+    if verdicts <= {PASS}:
+        return _verdict(all(_accepted(ctx, back) for back in read))
+    for back in read:
+        if back.shortfall is not None and not _covered(ctx, back.store, back.shortfall):
+            ctx.note(
+                f'not asked about: the {back.store}, which lacks {back.shortfall.lacks}. It is asked about once no '
+                'other reading stops the step'
+            )
+    return FAIL if FAIL in verdicts else NO_READING
 
 
-def _metrics_back(ctx: Context, cluster: stores.Kubectl, store: str, copied: object) -> tuple[Verdict, str]:
+def _acceptances(ctx: Context) -> dict[str, dict[str, Any]]:
+    return cast('dict[str, dict[str, Any]]', ctx.record.fact(ACCEPTED) or {})
+
+
+def _covered(ctx: Context, store: str, shortfall: stores.LastCopyShortfall) -> bool:
+    """Whether what the operator accepted of `store` covers `shortfall`."""
+    kept = _acceptances(ctx).get(store)
+    return kept is not None and shortfall.within(stores.LastCopyShortfall(**kept))
+
+
+def _accepted(ctx: Context, back: stores.Back) -> bool:
+    """Whether `back` is whole, or the operator accepts what it lacks, by the store's name.
+
+    The acceptance is recorded, and covers a later reading as
+    `stores.LastCopyShortfall.within` says. A store that is whole loses its own.
+    """
+    accepted = _acceptances(ctx)
+    if (shortfall := back.shortfall) is None:
+        if back.store in accepted:
+            ctx.record.keep_fact(ACCEPTED, {store: it for store, it in accepted.items() if store != back.store})
+        return True
+    if not _covered(ctx, back.store, shortfall):
+        accept = f'accept {back.store}'
+        got = ctx.answer(
+            f'The {back.store} came back short of its last copy. It lacks {shortfall.lacks}. Type `{accept}` to go on '
+            'without that, which the record then says; anything else stops the step:'
+        )
+        if got is None or got.strip() != accept:
+            ctx.note(f'not accepted: the {back.store}, which came back short; `drill rebuild` asks again')
+            return False
+    ctx.record.keep_fact(ACCEPTED, {**accepted, back.store: asdict(shortfall)})
+    ctx.note(f'accepted: the {back.store} lacks {shortfall.lacks}')
+    return True
+
+
+def _metrics_back(ctx: Context, cluster: stores.Kubectl, store: str, copied: object) -> stores.Back:
     """Whether the metrics store `store` restored the `copied` bytes, asked of the operator where its first pod is gone."""
     restored = stores.metrics_restored(cluster, store)
     if restored is None:
@@ -2085,9 +2139,10 @@ def _metrics_back(ctx: Context, cluster: stores.Kubectl, store: str, copied: obj
             'ran before, read its line `restored <n> bytes from backup` in the log store, and type <n>:'
         )
         if got is None or not got.strip().isdigit():
-            return NO_READING, f'the {store} store: no line names the bytes it restored'
+            said = f'the {store} store: no line names the bytes it restored'
+            return stores.Back(f'metrics store {store}', NO_READING, said)
         restored = int(got)
-    return _verdict(restored == copied), f'the {store} store restored {restored} bytes; its last copy is {copied}'
+    return stores.metrics_back(store, restored=restored, copied=cast('int', copied))
 
 
 def _history(ctx: Context) -> Verdict:
@@ -2137,9 +2192,22 @@ def _dns_unchanged(ctx: Context) -> Verdict:
 
 
 def _scoped(ctx: Context) -> Verdict:
-    checks = cast('list[list[str]]', ctx.record.fact('scope checks') or [])
-    ctx.note(f'{len(checks)} plan(s) read, {sum(1 for each in checks if each)} stepping outside the scope')
-    return _verdict(bool(checks) and not any(checks))
+    """The plans step 5 refused, named for whoever closes the run.
+
+    Nothing is judged: step 5 passes only behind a plan inside the scope, and
+    applies no other. A refused plan applied by hand fails
+    `_physical_unchanged` where it changed a resource that `readings.outside`
+    digests, and shows nowhere else.
+    """
+    refused = _refused_plans(ctx)
+    ctx.note('\n'.join([f'{len(refused)} plan(s) refused at step 5 as outside the scope', *refused]))
+    return PASS
+
+
+def _refused_plans(ctx: Context) -> list[str]:
+    """What each plan step 5 refused planned outside the scope, a line for each plan."""
+    checks = cast('list[list[str]]', ctx.record.fact(SCOPE_CHECKS) or [])
+    return [f'- {", ".join(each)}' for each in checks if each]
 
 
 def _enabled(ctx: Context) -> Verdict:
@@ -2160,7 +2228,7 @@ def _pressure_through(ctx: Context) -> Verdict:
 
 
 def summary(ctx: Context) -> str:
-    """The table of steps, verdicts and times that goes on the issue recording the run."""
+    """The table of steps, verdicts and times that goes on the issue recording the run, with what each store accepted as short lacks and each plan refused."""
     rows = ['| Step | Verdict | Started | Ended |', '| --- | --- | --- | --- |']
     for step in SEQUENCE:
         started, ended = ctx.record.times(step.key)
@@ -2169,6 +2237,11 @@ def summary(ctx: Context) -> str:
         )
     if (url := record.as_mapping(ctx.record.fact('dispatched')).get('url')) is not None:
         rows.append(f'\nThe dispatched run: {url}')
+    if accepted := _acceptances(ctx):
+        rows += ['\nCame back short of the last copy, and accepted:\n']
+        rows += [f'- the {store} lacks {it["lacks"]}' for store, it in sorted(accepted.items())]
+    if refused := _refused_plans(ctx):
+        rows += ['\nPlanned outside the scope at step 5, and refused:\n', *refused]
     return '\n'.join(rows)
 
 
@@ -2289,8 +2362,8 @@ STEPS: tuple[Step, ...] = (
             Part('stores', _stores),
             Part('history', _history),
             Part('peaks', _import_peaks),
-            # Last: a store that did not come back reads the same at each run,
-            # and the readings ahead of it are still wanted.
+            # Last: a store that came back short stops the step until it is
+            # accepted, and the readings ahead of it are wanted either way.
             Part('came back', _came_back),
         ),
     ),
