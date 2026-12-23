@@ -61,13 +61,28 @@ owns sequencing, data movement, and teardown.
         resource the land declared protected — a protected claim, a
         backed claim's restic password, a database's `Cluster` — then
         revert the land, which deletes the workload and those resources
-        and published nothing, then the stop, then hide what the land
-        wrote to the backup buckets, so that a land retried after it backs
+        and withdraws the record or rewrite of a row that landed
+        published, then the stop, then hide what the land wrote to the
+        backup buckets, so that a land retried after it backs
         up to the same paths (storage.md §3.3 for the release, storage.md
-        §5 for the hide); after the cut, revert the cut
-        in one merge, re-run the chain once its
-        first run has failed in `up-dns` (rule 2), then revert the stop.
-        hath's way back is its own, and so is Wave D's (§2).
+        §5 for the hide); after the cut, revert the cut in one merge,
+        re-run the chain once its first run has failed in `up-dns`
+        (rule 2), and then go back as after the land: the release, the
+        land's revert, the stop's, and the hide. The cut of a
+        `LEGACY_VHOSTS` row is reverted before the public names', behind
+        `physical`'s gate. **The stop is reverted only once the land's
+        revert has applied**, since two servers of one application would
+        otherwise run at once: immich's would hold one library
+        under two databases, and either can delete a file that the other
+        lists. Where one pull request moved several
+        applications and only some go back, each revert is cut down to
+        those, and the stop's also starts the legacy services they
+        depend on. An application that was not stopped has no
+        stop to revert, and after its cut the cut's revert is its way
+        back: its legacy side served beside the new one from the land
+        on, so the land may stay. hath's way back is its own, since its
+        new client is stopped by hand first, and Wave D's keeps this
+        order and adds a hold at no replicas (§2; rfc-008 §3.6).
         The portal has no way back: the step after a wave's soak spends
         it (§2), and Wave A1's retirement, which followed its soak,
         removed the legacy portal a revert would land on (rule 3). Data written to

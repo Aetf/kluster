@@ -596,6 +596,13 @@
     in a merge of its own, between its land and its cut, and a row whose
     legacy record is gone before its land lands published. In §4.2,
     seedwatch's row gives what it keeps on disk.
+*   **Updated:** 2026-12-23. §3.6's rollback after the cut reverts the
+    land between the cut and the stop, where it went from the cut's
+    revert to the stop's and left the new server running beside the
+    legacy one. §3.6 gives the reason, the ways back that differ, and
+    what the reverts hold where only some of a pull request's
+    applications go back; and §5 says that each application's **Rollback** is what it costs or
+    adds to that order (cluster/migration.md §0 rule 1).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -1033,12 +1040,43 @@ slices of §10 carry them.
 | Where it fails | The rollback |
 | --- | --- |
 | Before the land merges | Revert the stop in kluster-code; nothing here changed |
-| After the land, before the cut | Release in state every resource the land declared protected, which a revert's `up-apps` cannot delete: a protected claim, a backed claim's restic password and a database's CNPG `Cluster`, each with `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, its URN read from `mise x -- pulumi stack --stack apps --show-urns`, as the last step before the revert's apply, since an apply of `apps` in between sets the protection again. Then revert the land: `apps` deletes the workload and those resources, and no record or rewrite was ever published. Then revert the stop. Then hide what the land wrote to the backup bucket, each backed claim's repository and each database's archive, once the apply of the revert has deleted the namespace (cluster/storage.md §5) |
-| After the cut | Revert the cut in one merge, so that the row is held again, and its legacy records are back in the same commit, as §3.3's relation requires. Its first run fails in `up-dns`, on Cloudflare's refusal to recreate a record beside the application's, while `up-k8s-base` and `up-apps`, which run whatever that result, delete the application's record. A re-run of the chain then recreates the legacy record. Then revert the stop |
+| After the land, before the cut | Release in state every resource the land declared protected, which a revert's `up-apps` cannot delete: a protected claim, a backed claim's restic password and a database's CNPG `Cluster`, each with `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, its URN read from `mise x -- pulumi stack --stack apps --show-urns`, as the last step before the revert's apply, since an apply of `apps` in between sets the protection again. Then revert the land: `apps` deletes the workload and those resources, and the record or rewrite of a row that landed published goes with them. Then revert the stop. Then hide what the land wrote to the backup bucket, each backed claim's repository and each database's archive, once the apply of the revert has deleted the namespace (cluster/storage.md §5) |
+| After the cut | Revert the cut in one merge, so that the row is held again, and its legacy records are back in the same commit, as §3.3's relation requires. Its first run fails in `up-dns`, on Cloudflare's refusal to recreate a record beside the application's, while `up-k8s-base` and `up-apps`, which run whatever that result, delete the application's record. A re-run of the chain then recreates the legacy record, and the move stands where the row above has it. Then go back by that row, whole: release what the land declared protected, revert the land, then the stop, then hide what the land wrote. The cut of a `LEGACY_VHOSTS` row is a change of its own and is reverted before the public names' cut: its revert waits at `physical`'s gate, and Cloudflare refuses nothing |
 | After a growth of the worker | The window reversed (§6.4), before the legacy application can start |
 
 Between `apps` deleting its record and the re-run, the name resolves
-nowhere; the window re-runs the chain at once.
+nowhere; the window re-runs the chain at once. From the re-run until the
+stop's revert has applied, the name of a stopped application is at a
+legacy side that runs nothing.
+
+**The stop is reverted only once the land's revert has applied.**
+Two servers of one application would run at once otherwise, on whatever
+the move left in place or carried over whole. immich's two would hold one
+library under two databases, and either can delete a file that the other
+lists. The release comes after the cut's revert has applied, since every
+apply of `apps` until the land is reverted protects those resources
+again.
+
+**Where one pull request moved several applications and only some go
+back, each revert is cut down to those.** Whole, the cut's would send the
+others' names to a legacy side that is stopped, and the stop's would
+start their legacy servers beside the new ones. The stop's also starts
+the legacy services they depend on (§3.5): legacy immich sends through
+the legacy relay.
+
+**Where a way back differs from the table**:
+
+*   An application that was not stopped has no stop to revert. Its
+    legacy side served beside the new one from the land on, so reverting
+    the cut is its way back, authelia's after the checks' change
+    (below), and its land may stay.
+*   hath's is §5.4's. Its new client is stopped by hand first, since the
+    legacy one may start only once the network has acknowledged that
+    shutdown. Before its cut, the land's revert follows the legacy
+    client's start. After it, the cut is not reverted, and a change that
+    takes hath out of `apps` follows instead.
+*   Wave D's keeps this order, and holds qbittorrent and seedwatch at no
+    replicas until the land's revert has applied (§5.7).
 
 **authelia has no stop to revert**: its legacy server is stopped only
 for its copy, by the step that starts it again (§3.5). After its cut,
@@ -2325,8 +2363,9 @@ VLAN reaches it on 443.
 
 Each wave lists its applications in the order they land. For each:
 what the component declares beyond its shapes, how its data moves, how
-it is verified, what the cut deletes, and what its rollback costs. Each
-application's row is §4.1's, and its storage §4.2's.
+it is verified, what the cut deletes, and what its rollback costs or adds
+to §3.6's, whose order it otherwise follows. Each application's row is
+§4.1's, and its storage §4.2's.
 
 **A component's image is the legacy one**, pinned in `Pulumi.yaml`'s
 `versions:` block (§10, slices 2 and 48) — or, where the legacy image

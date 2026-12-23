@@ -640,9 +640,9 @@ Three related lessons, folded into policy:
     DNS zones, and the reserved public IP. Deleting a protected resource is a two-step,
     reviewed act: an unprotect diff, then the delete — the IaC
     equivalent of removing a safety catch, visible in preview both
-    times. A revert that deletes the declaration itself, such as an
-    application's land reverted before its cut, leaves no declaration
-    to unprotect, and its `up-apps` fails at each protected resource it
+    times. A revert that deletes the declaration itself, such as the
+    revert of an application's land, leaves no declaration to
+    unprotect, and its `up-apps` fails at each protected resource it
     would delete. So the rollback releases them in state first, one URN
     at a time, from the checkout root:
     `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, with
@@ -1236,7 +1236,7 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     operations.md §4.
 
 **A land's rollback hides what the land wrote to the backup buckets.** A land
-reverted before its cut (rfc-008 §3.6) leaves its backed claims'
+that is reverted (rfc-008 §3.6) leaves its backed claims'
 repositories and its databases' archives in their buckets, and nothing is
 restored from them: the rollback restarts the legacy application on its
 own data. A land retried after it writes the same paths (items 2 and 3),
