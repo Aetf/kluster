@@ -3980,7 +3980,7 @@ HATH_REQUEST_RATE = 1.0
 
 
 def _hath(group: Group) -> Iterator[Case]:
-    """hath's alerts: each crossing its threshold, and each counter with no series, while the exporter reports and while it does not.
+    """hath's alerts: each crossing its threshold, each counter with no series, while the exporter reports and while it does not, and a refused start beside a gap in the scrapes.
 
     The exporter creates a counter at its first line, so a series of one
     starts with it, and before it the counter has none. A restart of the
@@ -4066,6 +4066,43 @@ def _hath(group: Group) -> Iterator[Case]:
             Check(refused + hath.START_WINDOW - MARGIN, started['alert'], [refusal]),
             Check(refused + hath.START_WINDOW + MARGIN, started['alert']),
         ],
+    )
+    # Both gaps are longer than the window, and end with the same pod read again.
+    unread, read_again = _minutes(40), _minutes(70)
+    again = read_again + _minutes(10)
+    settled = read_again + hath.START_WINDOW + MARGIN
+    end = settled + MARGIN
+    yield Case(
+        'HathStartFailed: a start refused before vmagent stops for a while, and another after it is back',
+        [
+            series('up', HATH_TARGET, {zero: 1, unread: None, read_again: 1}, end),
+            series(HATH_STARTS, HATH_TARGET, {refused: 1, unread: None, read_again: 1, again: 2}, end),
+        ],
+        [
+            *(Check(at, started['alert']) for at in (read_again + MARGIN, again - MARGIN)),
+            # The window opens inside the gap, so its count holds the first too.
+            Check(again + MARGIN, started['alert'], [Alert(started, count=2)]),
+            Check(settled, started['alert'], [refusal]),
+        ],
+    )
+    yield Case(
+        'HathStartFailed: a start refused before the scrapes fail for a while, and another while they do',
+        [
+            series('up', HATH_TARGET, {zero: 1, unread: 0, read_again: 1}, end),
+            series(HATH_STARTS, HATH_TARGET, {refused: 1, unread: STALE, read_again: 2}, end),
+        ],
+        [
+            Check(read_again + MARGIN, started['alert'], [Alert(started, count=2)]),
+            Check(settled, started['alert']),
+        ],
+    )
+    yield Case(
+        "HathStartFailed: a start refused on each side of a restart of the exporter's container, which counts anew under the same labels",
+        [
+            series('up', HATH_TARGET, {zero: 1}, end),
+            series(HATH_STARTS, HATH_TARGET, {refused: 1, unread: STALE, again: 1}, end),
+        ],
+        [Check(again - MARGIN, started['alert']), Check(again + MARGIN, started['alert'], [refusal])],
     )
     unanswered = counter(HATH_FAILURES, HATH_UNANSWERED, {stop: HATH_CONTACT_RATE}, until)
     # Every call of the window unanswered, at the contact rate.

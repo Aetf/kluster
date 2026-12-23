@@ -226,6 +226,7 @@ __all__ = (
     'Over',
     'Reading',
     'Resource',
+    'answered',
     'series',
 )
 
@@ -435,6 +436,12 @@ def series(metric: str, *matchers: str, job: str | None) -> str:
     """A selector of this cluster's series of `metric`, from `job` where the series has one, under `matchers`."""
     named = (f'job="{job}"',) if job is not None else ()
     return f'{metric}{{{", ".join((*named, THIS_CLUSTER, *matchers))}}}'
+
+
+def answered(job: str, before: dt.timedelta | None = None) -> str:
+    """1 where a target of `job` answered its scrape, at the evaluation or `before` it, and no value where none did."""
+    shift = '' if before is None else f' offset {conventions.duration(before)}'
+    return f'max({series("up", job=job)}{shift}) == 1'
 
 
 def _quantile(metric: str, by: str, window: dt.timedelta, *matchers: str, job: str) -> str:
@@ -1763,8 +1770,7 @@ def _hath_lines(metric: str, by: str, window: dt.timedelta) -> str:
     does not move, reads as no growth, so a first block of that many lines is
     not counted.
     """
-    up = series('up', job=HATH_JOB)
-    read = f'(max({up}) == 1 and max({up} offset {conventions.duration(window)}) == 1)'
+    read = f'({answered(HATH_JOB)} and {answered(HATH_JOB, window)})'
     return f'({_increase(metric, by, window, job=HATH_JOB)} or (0 * {read})) and on () {read}'
 
 

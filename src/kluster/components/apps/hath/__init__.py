@@ -164,6 +164,13 @@ calls the network left unanswered:
 
 A counter with no series reads as 0 in each while the exporter reports, and
 gives the alert no value while it does not, which `ScrapeTargetDown` reports.
+
+**A counter that stands across a gap in the scrapes counts 0** (`_counted`). An
+outage of the home uplink is such a gap, since vmagent runs at the home site
+and the exporter on a control plane. Without it an old refused start would be
+reported again after each gap, and an old unanswered call would hold
+`HathOffline` back. One that moved across the gap is counted whole, so a start
+refused inside it is still reported, with the older ones in the reading.
 """
 
 from __future__ import annotations
@@ -181,6 +188,7 @@ from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.storage import NodeVolumeClaim, claim, node_volume_claim, off
 from kluster.components.monitoring.rules import TARGET_DOWN_PENDING, AlertRule
+from kluster.components.monitoring.stores import RECENT_RETENTION
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib import templates
@@ -201,6 +209,7 @@ from kluster.lib.k8s import (
     restricted_pod,
     sealed_value,
 )
+from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import HATH_JOB, SCRAPE_INTERVAL
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -345,9 +354,31 @@ _HATH = 'hath'
 
 
 def _counted(metric: str, *matchers: str, window: dt.timedelta) -> str:
-    """The lines a counter of the job counted within `window`; no value where it has no series."""
-    selector = ', '.join((f'job="{HATH_JOB}"', *matchers))
-    return f'sum(increase({metric}{{{selector}}}[{conventions.duration(window)}]))'
+    """The lines a counter of the job counted within `window`, those of a gap in its scrapes that ends in the window among them; no value where it has no series, or came out of such a gap as it went in.
+
+    `increase` reads a counter's first sample in a window that holds no
+    sample before it as growth from 0, one under 10 at VictoriaMetrics
+    v1.150.0, so a counter read again after a gap would count every line from
+    before the gap as one of the window. So where the exporter was not read at
+    the window's start, a counter whose newest value is its last one from
+    before the window, looked for as far back as the store keeps one, is left
+    out. The two values alone would not tell: a restart of the exporter's
+    container starts a counter anew under the same labels, and its first line
+    after one brings it back to a value it had.
+
+    A counter that moved across the gap stays, since nothing else may report
+    the line that moved it, and its count then holds the lines from before
+    the gap too. What the count gives up is a line inside the gap in two
+    cases: a counter at 10 or more that moves no further within the window,
+    which `increase` reads as no growth, and one a restart inside the gap
+    brought back to the value it had.
+    """
+    counter = readings.series(metric, *matchers, job=HATH_JOB)
+    over = conventions.duration(window)
+    newest = f'last_over_time({counter}[{over}])'
+    last_read = f'last_over_time({counter}[{conventions.duration(RECENT_RETENTION)}] offset {over})'
+    stands = f'({newest} == {last_read} unless on() {readings.answered(HATH_JOB, window)})'
+    return f'sum(increase({counter}[{over}]) unless {stands})'
 
 
 _CONTACTS = _counted('hath_server_contacts_total', window=CONTACT_WINDOW)
@@ -356,7 +387,7 @@ _ANSWERED = _counted('hath_requests_total', 'code="200"', window=TRAFFIC_WINDOW)
 
 #: The exporter reports: a counter with no series then counts 0 by `unless`,
 #: where otherwise the alert has no value.
-_REPORTS = f'max(up{{job="{HATH_JOB}"}}) == 1'
+_REPORTS = readings.answered(HATH_JOB)
 
 #: The exporter reported through `TRAFFIC_WINDOW` but for an absence that
 #: `ScrapeTargetDown` leaves unreported: the scrapes that answered within the
