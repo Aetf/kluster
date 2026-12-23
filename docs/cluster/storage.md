@@ -1324,6 +1324,18 @@ stores are not under it: the scheduled-job family watches them
         `<name>`, the namespace's writer key sealed; the seal above
         writes it again. The operator's log is
         `mise x -- kubectl -n cnpg-system logs -l app.kubernetes.io/name=cloudnative-pg`.
+    -   **A backup with no phase**: the operator cannot reach the
+        plugin, so it starts no base backup and reconciles no database,
+        while WAL archiving goes on. It makes no further backup while
+        this one stands. The `Cluster`'s `.status.phaseReason` and the
+        operator's log give the error. Where it is a TLS error, `mise x
+        -- cmctl status certificate barman-cloud-server -n cnpg-system`,
+        and the same for `barman-cloud-client`, say whether the pair is
+        overdue (operations.md §14.1). A pair that is current is one that
+        the running plugin did not take at its renewal: `mise x --
+        kubectl -n cnpg-system rollout restart deploy -l
+        app.kubernetes.io/name=plugin-barman-cloud` has it read the
+        files again.
     -   **No backup since**: the database's `ScheduledBackup` is not
         firing, `mise x -- kubectl -n <namespace> get scheduledbackup -o
         yaml`, its schedule and its last schedule time.

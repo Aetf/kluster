@@ -45,16 +45,19 @@ def barman_cloud_values() -> dict[str, object]:
     """The Barman Cloud plugin's chart values: a checksum of the chart's `ConfigMap` in the pod template.
 
     The plugin reads the image of the sidecar it puts into each database
-    instance's pod from its environment, once, at its container's start, and
-    reads no file. The chart fills that variable from a `ConfigMap` of its own
-    and puts nothing of the `ConfigMap` on the pod template, so a change to it
-    alone leaves the running plugin on the image it started with, giving every
-    instance pod it builds a sidecar of the old image until its own pod next
-    restarts. This entry is the checksum that rolls the plugin on such a
-    change (style/pulumi.md, "Resources and their contents"). The chart
-    renders `additionalEnv` as a template, so the variable holds the SHA-256
-    of the `ConfigMap` as rendered and changes whenever it does, whichever
-    value or default moved it; the plugin binds no variable of that name.
+    instance's pod from its environment, once, at its container's start. The
+    chart fills that variable from a `ConfigMap` of its own and puts nothing of
+    the `ConfigMap` on the pod template, so a change to it alone leaves the
+    running plugin on the image it started with, giving every instance pod it
+    builds a sidecar of the old image until its own pod next restarts. This
+    entry is the checksum that rolls the plugin on such a change
+    (style/pulumi.md, "Resources and their contents"). The chart renders
+    `additionalEnv` as a template, so the variable holds the SHA-256 of the
+    `ConfigMap` as rendered and changes whenever it does, whichever value or
+    default moved it; the plugin binds no variable of that name. The
+    certificates its pod mounts need no checksum: the plugin reads them from
+    their files at every handshake, so a renewal rolls nothing (credentials.md
+    §5.5).
 
     It goes when the chart rolls its pods on that `ConfigMap` itself, or stops
     passing the image through one. A release that renames or drops

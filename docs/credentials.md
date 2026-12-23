@@ -2833,8 +2833,15 @@ fail for that reaction time. The Intel operator's webhook overlaps the
 same way. CNPG writes its webhook's `caBundle` with the serving leaf
 itself, so the API server pins the leaf, and a renewal is a cut until
 the kubelet refreshes the mounted files. The two sides of the
-barman-cloud plugin's pair pin each other, which is a cut for the
-kubelet's delay at each renewal. A database's CA signs nothing a client
+barman-cloud plugin's pair pin each other, and neither keeps the pair it
+started with. CNPG's operator watches both Secrets, and as either is
+written it drops its connections and pins what the Secrets then hold.
+The plugin reads its mounted files at every handshake. So a renewal asks
+for no restart, and is a cut for the kubelet's delay. In the cut the
+operator reconciles no database and starts no base backup, and it tries
+both again. WAL archiving goes on, since it does not cross this
+connection: an instance hands its WAL to the plugin's sidecar in its own
+pod, over a Unix socket. A database's CA signs nothing a client
 verifies, so its renewal breaks nothing. The VictoriaMetrics operator's
 never rotates, and a rebuild, or deleting its Secret ahead of the next
 `k8s-base` apply, draws it again. **A chart's anchor has no compromise
