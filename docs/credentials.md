@@ -809,7 +809,7 @@ Consequences, all deliberate:
         `authelia`; the issuer key and the client pairs of
         `authelia-config`; the client halves in `matrix`,
         `immich-config` and `splitpro-auth`; splitpro's session secret;
-        and immich's Redis and database passwords.
+        and immich's Redis password.
     -   **A durable root**: a value whose loss loses stored data and
         that nothing upstream mints again. It passes the test above, so
         it is a register row (§1 rule 8) and not a ported ciphertext at

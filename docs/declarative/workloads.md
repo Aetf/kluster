@@ -82,6 +82,18 @@ relay admits a pod carrying it, from any namespace, to its SMTP port
 alone, and refuses a pod of another namespace without it
 (`kluster.components.apps.exim`).
 
+**A pod calls another application at that application's Service, by its
+name in the cluster**, and the called application's component declares
+the allow (Network policy, above). It calls by the public name where it
+checks the name it dials. Today that is a client of the portal, whose
+call goes through the Gateway and needs no allow (dns.md §3), and the
+syncthing instance, which announces to the discovery server's raw port.
+A home-only name does not resolve in a pod: it has no
+public record, and the cluster's DNS holds no rewrite. So a plugin of
+jellyfin's that reads shoko, as `Shokofin` does, is pointed at
+`shoko.shoko.svc` and takes an allow that shoko's component declares,
+for jellyfin's pods to its port (`kluster.components.apps.shoko.PORT`).
+
 **A workload's objective is named by who meets it**, and its class says
 what that user needs. A requirement on the control plane, etcd or a disk
 holds only as far as one of these needs it (cluster/nodes.md §1), and a
