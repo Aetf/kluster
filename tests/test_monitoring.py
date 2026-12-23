@@ -4318,17 +4318,14 @@ def _targets(volumes: dict[str, dict[str, str]], vnics: dict[str, str]) -> Any:
 
 def test_a_declared_volume_physical_published_no_ocid_for_is_refused_by_name() -> None:
     """A targeted `physical` apply that left a volume uncreated would otherwise leave it pulled by nothing, silently."""
-    from kluster.components.monitoring import oci_metrics
-
     (name, entry), *_ = conventions.NODE_VOLUMES.items()
     published = {
         node: {conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}'} for node in conventions.CLOUD_NODES
     }
 
-    with pytest.raises(oci_metrics.TargetUnpublished) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = _targets(published, _all_vnics())
 
-    assert refused.value.target == oci_metrics.Target(conventions.OCI_BLOCKSTORE_METRICS, entry.attached_node, name)
     assert repr(name) in str(refused.value)
     assert entry.attached_node in str(refused.value)
     assert repr(conventions.PHYSICAL_OUTPUTS.volume_ids) in str(refused.value)
@@ -4336,15 +4333,12 @@ def test_a_declared_volume_physical_published_no_ocid_for_is_refused_by_name() -
 
 def test_a_cloud_node_physical_published_no_vnic_for_is_refused_by_name() -> None:
     """A node whose VNIC the map lacks would otherwise have its network's series pulled by nothing, silently."""
-    from kluster.components.monitoring import oci_metrics
-
     unpublished, *_ = conventions.CLOUD_NODES
     vnics = {node: ocid for node, ocid in _all_vnics().items() if node != unpublished}
 
-    with pytest.raises(oci_metrics.TargetUnpublished) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = _targets(_all_volumes(), vnics)
 
-    assert refused.value.target == oci_metrics.Target(conventions.OCI_VCN_METRICS, unpublished)
     assert unpublished in str(refused.value)
     assert repr(conventions.PHYSICAL_OUTPUTS.vnic_ids) in str(refused.value)
 

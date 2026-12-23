@@ -95,19 +95,6 @@ OBJECT_STORAGE_GB = 250
 BUDGET_AMOUNT = 50
 
 
-class NoRecipient(ValueError):
-    """A budget whose alerts have nobody to notify; `budget` is the budget's display name.
-
-    One rule, so a program tells the refusal apart by the type alone, and a
-    `ValueError`, so a caller that catches one is unaffected. The message,
-    built from the field, is for a person.
-    """
-
-    def __init__(self, *, budget: str) -> None:
-        super().__init__(f'the budget {budget} has no alert recipient, so its alerts notify nobody')
-        self.budget: str = budget
-
-
 @dataclass(frozen=True)
 class AlertRule:
     """One budget alert: a threshold, and whether it looks at spend or trend."""
@@ -210,7 +197,7 @@ class Guardrails(Component, pulumi_type='kluster:cloud:Guardrails'):
     async def _audience(self, budget: str) -> str:
         recipients = await resolve(self._recipients)
         if not recipients:
-            raise NoRecipient(budget=budget)
+            raise ValueError(f'the budget {budget} has no alert recipient, so its alerts notify nobody')
         return ','.join(recipients)
 
 

@@ -20,7 +20,7 @@ import pytest_asyncio
 from mock_monitor import Recorder, root_of, run_with, the_run_failed_with_each
 from pulumi_oci.core.outputs import SecurityListEgressSecurityRule, SecurityListIngressSecurityRule
 
-from kluster.components.cloud import ICMPV6_FROM_ANYWHERE, CloudNetwork, NoObjectStorageService
+from kluster.components.cloud import ICMPV6_FROM_ANYWHERE, CloudNetwork
 
 VCN_IPV6_PREFIX = '2603:c020:8000:1200::/56'
 OBJECT_STORAGE_SERVICE_ID = 'ocid1.service.oc1.phx.objectstorage'
@@ -123,22 +123,19 @@ async def test_a_region_without_object_storage_is_refused() -> None:
     _ = await run_with(Oci(services=catalog), stack='physical')
     network = CloudNetwork('kluster', compartment_id='ocid1.compartment.test')
 
-    refusals: list[NoObjectStorageService] = []
+    refusals: list[ValueError] = []
     for read in (network.service_gateway.services, network.route_table.route_rules):
         with pytest.raises(ValueError) as failed:
             _ = await read.future()
-        # The output fails with the SDK's exception around the program's own,
-        # which names every service the region did offer.
-        refusal = root_of(failed.value, NoObjectStorageService)
-        assert refusal.services == tuple(service['name'] for service in catalog)
-        refusals.append(refusal)
+        # The output fails with the SDK's exception around the program's own.
+        refusals.append(root_of(failed.value, ValueError))
     # And the run fails on it, as the deployment would: the registrations of
     # the resources those inputs belong to meet it. Each input picks the
     # service for itself, so the program refuses once at each, and the run
     # fails on every refusal it made, read or not.
-    received = await the_run_failed_with_each(NoObjectStorageService)
+    received = await the_run_failed_with_each(ValueError)
     assert {id(it) for it in refusals} <= {id(it) for it in received}
-    assert {it.services for it in received} == {refusals[0].services}
+    assert {str(it) for it in received} == {str(refusals[0])}
 
 
 @pytest.mark.asyncio

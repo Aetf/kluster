@@ -69,7 +69,6 @@ __all__ = (
     'Container',
     'ContainerDeclaration',
     'InitialState',
-    'InterceptedSignals',
     'MountedFile',
     'OverlayDaemon',
     'ResolverService',
@@ -461,34 +460,23 @@ def mounted_path(service: str, mounted: MountedFile) -> str:
 # ---------------------------------------------------------------------------
 
 
-@final
-class InterceptedSignals(Exception):
-    """A machine's environment carries `S6_CMD_RECEIVE_SIGNALS`, which takes s6's signal handlers away from it.
-
-    The `SIGINT` handler it takes is the one `machinectl reboot` is expected to
-    bounce a machine through, and losing it would not announce itself
-    (physical/gateway.md §1).
-    """
-
-    def __init__(self, machine: str) -> None:
-        super().__init__(
-            f'refusing to render {machine}: its environment carries {S6_CMD_RECEIVE_SIGNALS}, which '
-            f"replaces s6's own SIGINT handler -- the one `machinectl reboot` is expected to bounce this machine through"
-        )
-        self.machine: str = machine
-
-
 def nspawn_file(declaration: ServiceDeclaration) -> str:
     """The settings that decide what one machine is when systemd starts it.
 
     `systemd-nspawn@.service`, systemd's own template, reads this file, so
     there is no unit to write (physical/gateway.md §1). `S6_KILL_GRACETIME` is
     the only s6 variable set here, and a declaration whose environment carries
-    `S6_CMD_RECEIVE_SIGNALS` is refused (`InterceptedSignals`).
+    `S6_CMD_RECEIVE_SIGNALS` is refused.
     """
     service = declaration.service.name
     if S6_CMD_RECEIVE_SIGNALS in declaration.environment:
-        raise InterceptedSignals(service)
+        # The `SIGINT` handler the variable takes from s6 is the one `machinectl
+        # reboot` is expected to bounce a machine through, and losing it would
+        # not announce itself (physical/gateway.md §1).
+        raise ValueError(
+            f'refusing to render {service}: its environment carries {S6_CMD_RECEIVE_SIGNALS}, which '
+            f"replaces s6's own SIGINT handler -- the one `machinectl reboot` is expected to bounce this machine through"
+        )
     bridge = declaration.bridge
     # Every conditional part is decided here, as the thing itself or as `None`,
     # and a bind is the whole argument rather than a pair the file assembles.

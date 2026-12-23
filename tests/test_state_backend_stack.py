@@ -934,7 +934,7 @@ def test_without_the_permission_the_create_and_delete_hooks_refuse_and_nothing_i
 ) -> None:
     replacement = _replacement(tmp_path, granted=False)
 
-    with pytest.raises(hooks.NoPermission) as refused:
+    with pytest.raises(RuntimeError) as refused:
         _ = getattr(replacement, hook)()
 
     assert permission.REMEDY in str(refused.value)
@@ -993,10 +993,9 @@ def test_without_a_plaintext_over_a_backend_that_holds_no_stack_the_restore_hook
 ) -> None:
     replacement = _replacement(tmp_path, granted=True)
 
-    with pytest.raises(hooks.NothingServed) as refused:
+    with pytest.raises(RuntimeError):
         _ = replacement.restore_now()
 
-    assert refused.value.dumped is None
     assert not [call for call in tools.calls if call.startswith('pg_restore')]
 
 
@@ -1005,10 +1004,10 @@ def test_a_restore_after_which_the_backend_lists_no_stack_refuses_naming_the_dum
     replacement = _replacement(tmp_path, granted=True)
     dumped = replacement.dump_now()
 
-    with pytest.raises(hooks.NothingServed) as refused:
+    with pytest.raises(RuntimeError) as refused:
         _ = replacement.restore_now()
 
-    assert refused.value.dumped == dumped
+    assert str(dumped) in str(refused.value)
     assert [call for call in tools.calls if call.startswith('pg_restore')]
 
 
@@ -1030,11 +1029,10 @@ def test_the_restore_hook_never_restores_over_a_backend_that_serves_a_stack(tool
     dumped = replacement.dump_now()
     tools.served.append('organization/kluster-py/dns')
 
-    with pytest.raises(hooks.AlreadyServing) as refused:
+    with pytest.raises(RuntimeError) as refused:
         _ = replacement.restore_now()
 
-    assert refused.value.dumped == dumped
-
+    assert str(dumped) in str(refused.value)
     assert not [call for call in tools.calls if call.startswith('pg_restore')]
 
 
@@ -1104,7 +1102,7 @@ async def _call(wired: Wired, hook: str, typ: str) -> None:
 async def test_without_the_permission_the_registered_instance_hooks_refuse_and_dump_nothing(
     wired: Wired, tools: Tools, hook: str
 ) -> None:
-    with pytest.raises(hooks.NoPermission):
+    with pytest.raises(RuntimeError):
         await _call(wired, hook, INSTANCE)
 
     assert tools.calls == []
@@ -1153,7 +1151,7 @@ async def test_the_hook_that_dumps_runs_before_the_instance_goes_and_the_one_tha
                 called = hook.callback(args)
                 if inspect.isawaitable(called):
                     await called
-            except (hooks.HookRefused, table.StateError):
+            except RuntimeError:
                 # A restore before any dump, or a second dump in the same second.
                 pass
             did[name] += tools.calls[before:]

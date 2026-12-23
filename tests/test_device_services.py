@@ -251,7 +251,7 @@ def test_a_machine_that_would_take_s6s_signals_away_fails_to_render(monkeypatch:
     declaration = declared_for('caddy')
     monkeypatch.setattr(type(declaration), 'environment', property(intercepting_signals))
 
-    with pytest.raises(container.InterceptedSignals) as raised:
+    with pytest.raises(ValueError) as raised:
         _ = container.nspawn_file(declaration)
 
     assert 'caddy' in str(raised.value)
