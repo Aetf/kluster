@@ -31,7 +31,7 @@ Documents:
     monitoring, playbook census.
 -   **[homelab-host.md](homelab-host.md)** — the homelab host & worker
     VM: disk shape (nodatacow raw + virtio-blk), the second host
-    bridge, two-phase GPU passthrough, the host-prep change-set.
+    bridge, GPU passthrough, the host-prep change-set.
 -   **[gateway-cutover.md](gateway-cutover.md)** — the maintenance
     window that hands the device from the retiring tracker to this
     program: what moves, the moves, verification, rollback, and the

@@ -532,6 +532,36 @@
     "derives from the row", §4.1's invariant that holds an `Apex` zone to
     its address record is gone, and with it the census's refusal that the
     line of 2026-12-13 on what Wave B's build overtook names.
+*   **Updated:** 2026-12-22. Wave C as the operator ruled on its design.
+    The legacy GPU consumers leave the A380 for the iGPU, the window
+    binds the card, and the stop follows the window; the land is two
+    pull requests and the cut two; and the host's boot-time bind of the
+    card is proven inside the soak. §5.6, §5.9's row of Wave C's soak and
+    §10.3's rows of slices 39 to 41 state it, and row 45k takes the
+    wave's retirement out of slice 45. In §5.6, too, the
+    configuration of jellyfin and shoko is streamed into their new
+    claims, and no rewrite rule of `photos` is deleted, since the
+    resolvers' declared list holds none; in §4.1's table, `photos` and
+    `tube` hold their requests open; and §4.3's reading of the legacy
+    archive by the plugin is taken. Wave D's head follows Wave C's soak,
+    its gate and its retirement (cluster/migration.md §0 rules 3 and 6),
+    so of §5.9 these do not hold: the schedule from day 7, the live
+    phase to the end of Wave D, "saves nothing on Wave D's end", "Wave D
+    need not", "D beside C's soak" and "D could land before C". And the
+    VPS is cancelled once Wave C's retirement has removed its legacy
+    applications, since immich's legacy database runs on it. §5.4 and
+    §5.8 say so, and of §5.9 these do not hold: day 12, the live phase to
+    the VPS's retirement, hath's soak gating the cancellation, and
+    "Hath's soak sets the VPS's date".
+*   **Updated:** 2026-12-22. §6.1's rows of immich, jellyfin and shoko
+    are the requests and limits their components declare, over the
+    legacy peaks those cite, and its sums and the paragraph under it
+    follow, read against the worker's 32 GiB.
+*   **Updated:** 2026-12-22. In §4.2 a backed claim has one form: it is
+    of `local`, copied from a clone, and restored from its own
+    repository each time it is made. So `claim` takes `storage_class`
+    and the arguments of a move or a seed beside `off` alone
+    ([cluster/storage.md](../cluster/storage.md) §3.1).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -1340,8 +1370,8 @@ it.
 | thread-dashboard | `Route('thread', lan=REWRITE)`, on `Device(HOST_LEG, 8480)` | |
 | the blog | `Apex(WEB_ZONES)`, `Route('www', internet=PROXIED, zones=WEB_ZONES)` | |
 | the doors | `Apex(('jiahui.love',))`, `Route('game', internet=PROXIED, zones=COHOST)`, `Route('games', internet=PROXIED, zones=COHOST)` | |
-| immich | `Route('photos', internet=Direct('uploads over the 100 MB proxy limit'), lan=REWRITE)` | |
-| jellyfin | `Route('tube', internet=PROXIED, media=REWRITE)` | `Port('jellyfin-discovery', 7359, UDP, media=Heard())` |
+| immich | `Route('photos', internet=Direct('uploads over the 100 MB proxy limit'), lan=REWRITE, answers=Answers.HELD_OPEN)` | |
+| jellyfin | `Route('tube', internet=PROXIED, media=REWRITE, answers=Answers.HELD_OPEN)` | `Port('jellyfin-discovery', 7359, UDP, media=Heard())` |
 | qbittorrent | `Route('bt', internet=Proxied(SESSION), lan=REWRITE)` | `Port('qbittorrent-peer', 53363, TCP_AND_UDP, internet=SiteForward())` |
 | syncthing | `Route('sync', internet=Proxied(SESSION))` | `Port('syncthing', 22000, TCP_AND_UDP, internet=Balancer(), lan=Vip('syncapi'))` |
 | the discovery server | `PortRedirect('syncapi', 8443, internet=Direct('raw ports'), lan=REWRITE)` | `Port('stdiscosrv', 8443, TCP, internet=Balancer(), lan=Vip('syncapi'))` |
@@ -1858,21 +1888,24 @@ canary cluster-infra.md §2 requires lands with Authelia's component
 **One claim on a node, one on the NAS, and a class for a node volume:**
 
 *   **`claim(name, size, retention, *, uid, constraints, generation=0,
-    moving_to=None, seeded_from=None, storage_class=local-path)`** is
+    moving_to=None, seeded_from=None, storage_class=local)`** is
     the one call for a claim on a node that outlives its pod.
     `constraints` are the workload's node constraints
-    (workloads.md §1), whose node affinity the claim's restic mover
-    carries, so that a mover reaching the claim before the pod binds it
-    on a node the workload may run on (storage.md §3.1).
+    (workloads.md §1), which the pod states from the claim, and whose
+    node affinity a move's destination carries, so that it binds the
+    claim on a node the workload may run on (storage.md §3.1).
     `retention` is required, and it is a retention class or
     `off('<reason>')`, so that an unbacked claim is a decision on
     record, as workloads.md §2's `backup=None` has it. A class is a row
     of `conventions.backup`, so a new retention is one row, and a claim
-    picks it rather than stating counts.
-*   **A class** emits, beside the claim, a VolSync `ReplicationSource`
-    with the restic mover and `copyMethod: Direct`, since `local-path`
-    has no snapshots, scheduled by the class, to the repository at
-    `conventions.volsync_repo_path`, which a land retried after a
+    picks it rather than stating counts. `storage_class` and the
+    arguments of a move or a seed are taken beside `off` alone.
+*   **A class** emits, beside the claim, which is of `local`, a VolSync
+    `ReplicationSource` with the restic mover and `copyMethod: Clone`,
+    scheduled by the class, and what fills the claim each time it is
+    made, from the copy of its repository its declaration names, the
+    newest by default (storage.md §3.1). The repository is at `conventions.volsync_repo_path`,
+    which a land retried after a
     revert initializes again once its rollback has hidden the first
     land's repository (§3.6). It generates the repository's
     password into state, as credentials.md §3 says it does, and its
@@ -1914,10 +1947,11 @@ bucket leaves a snapshot behind it. The `rsync-tls` mover needs no bucket,
 repository or credential: a source and a destination copy claim to claim
 over a Service on port 8000.
 
-So a claim's name and its restic source's carry a generation, the move
-generation, while the repository Secret, path and password stay
-keyed by the base name, and `claim` takes `moving_to=<node label>`,
-under any retention. A move is three steps:
+So a claim's name carries a generation, the move generation, and `claim`
+takes `moving_to=<node label>`, under `off`. A backed claim is made
+again where its pod is placed instead, from its own repository, whose
+Secret, path and password are keyed by the base name. A move is three
+steps:
 
 1.  **Copy.** A merge raises the generation, stops the workload, and
     adds the target claim and a `rsync-tls` source and destination, with
@@ -1929,9 +1963,7 @@ under any retention. A move is three steps:
     because reclaim `Delete` has no undo on an `off` claim.
 2.  **Protection off**, where the old claim is protected (storage.md §3.3).
 3.  **Finish.** A merge removes the old claim and the movers and scales
-    the workload up on the target. Under a class, the new source takes
-    its own cache on the target and syncs to the same repository on its
-    first reconcile, and the old source's removal takes its cache.
+    the workload up on the target.
 
 A mover states `moverSecurityContext`, without which `restricted`
 refuses it, as the identity `claim` takes for the pod, so that it can
@@ -2066,9 +2098,11 @@ name. From its cut on, once that archive holds a base backup, the
 database's origin is the archive itself: a `Cluster` made again recovers
 from it and goes on writing it. A land retried after a revert archives to
 the same path once its rollback has hidden the first land's archive
-(§3.6). The legacy store is read by nothing after the cut. Whether the
-plugin recovers a backup that the legacy in-tree archiver wrote is a live
-reading (immich's, §5.6).
+(§3.6). The legacy store is read by nothing once the origin is the
+database's own archive. The plugin recovers what the legacy archiver
+wrote: splitpro's database came by it at its land, and immich's, whose
+operand and extensions are its own, is rehearsed at Wave C's head
+(§5.6).
 
 **The restore drill ports with the shape.** The legacy cluster's drill
 recovers a throwaway cluster from the latest backup, checks that it has
@@ -2554,7 +2588,8 @@ operator ruled (§11.1). It is cloud-side and depends on nothing that
 Waves B to D move; the address it needs is exercised by nothing but
 hath, so no wave before it proves it; and the VPS, which hath's egress
 leaves through today, then holds no ingress after Wave C's cut, and is
-cancelled when hath's soak ends.
+cancelled once that wave's retirement has removed its legacy
+applications (§5.8).
 
 **hath leaves by the reserved address on its node's primary private
 address**, rfc-007 §15.3 (a), in place of the secondary private address
@@ -2803,13 +2838,27 @@ retirement at the end of its soak (§3.5, migration.md §0 rule 3).
 
 ### 5.6 Wave C
 
-**The head** removes Wave B's legacy applications and the legacy
-JuiceFS stack, whose last consumer was spoolman, with their claims kept;
-moves the legacy GPU plugin to the iGPU; and stops legacy immich,
-jellyfin, shoko, the legacy monitoring and the legacy mail relay, whose last
-senders those are (§3.5). **The window** then grows
-the worker and binds the A380 in one drained apply, since each replaces
-the domain (migration.md, Wave C).
+**The head** reads what the moves take from the legacy side, rehearses
+immich's recovery, and moves the legacy GPU plugin to the iGPU, its
+by-path mounts off (physical/homelab-host.md §3). Legacy immich and
+jellyfin are restarted onto the iGPU and serve there. **The window** then
+binds the A380 in one drained apply, since it replaces the worker's
+domain. The import of the legacy series follows (migration.md §2.1), and
+the head ends with **the stop**: legacy immich, jellyfin, shoko, the legacy monitoring
+and the legacy mail relay, whose last senders those are (§3.5). With the
+window first, the card is read in the guest while every legacy
+application still serves, and a bind that fails stops none of them. The
+legacy monitoring is also what alerts on the homelab host itself, so this
+cluster's own alerts on that host come ahead of the stop.
+
+**The land and the cut are two pull requests each** (§10.3). immich
+lands first: its recovery and the GPU's first consumers are the wave's
+risk, and its revert waits on neither jellyfin nor shoko, which land
+after it. The public names are cut first, and the `tube` row of
+`LEGACY_VHOSTS` after them, behind `physical`'s gate.
+
+**The stores of jellyfin and shoko are filled as §5.5 has it**, each
+streamed from its legacy claim's directory on the homelab host.
 
 *   **immich**: its server and its machine-learning service, each
     requesting the A380 through what `k8s-base` offers when the wave
@@ -2818,14 +2867,18 @@ the domain (migration.md, Wave C).
     recovery as legacy creates them; its configuration rendered as
     legacy renders it, its client from the census, its mail through
     exim; its queue watchdog ported. **Data**: the library stays in
-    place; the database by recovery after a final backup. **Verified**
-    by `curl --resolve` at the balancer and at the LAN VIP, a search
-    answered by the model, and a video transcoded on the A380; after the
-    cut, by an upload from a phone on each side of the split, one of
-    them a video past the proxy's limit through the balancer. **Cut**:
-    `photos`, and its LAN rewrite rule. **Rollback** loses the uploads
-    since the cut, which stay in the library on the NAS but outside the
-    restored database.
+    place; the database by recovery, after a base backup taken once the
+    legacy server has stopped. The legacy database itself keeps running,
+    as what a rollback starts the legacy server on. **The recovery is
+    rehearsed at the head**, before anything stops (migration.md §3).
+    **Verified** by `curl --resolve` at the balancer and at the LAN VIP,
+    a search answered by the model, and a video transcoded on the A380;
+    after the cut, by an upload from a phone on each side of the split,
+    one of them a video past the proxy's limit through the balancer.
+    **Cut**: `photos`; the resolvers' declared list holds no rule for
+    it, and the row's own `lan=REWRITE` publishes one. **Rollback** loses
+    the uploads since the cut, which stay in the library on the NAS but
+    outside the restored database.
 *   **jellyfin**, in a namespace of its own, with its claim on `Media`
     read-only, `JELLYFIN_PublishedServerUrl` the one name as an `https`
     URL, and any known proxies its configuration states restated for the
@@ -2850,18 +2903,28 @@ the domain (migration.md, Wave C).
     source, and a client then dials it on 443, which both VLANs reach at
     the media VIP. A saved address at the
     host's name and port is re-entered in the window as the row's name.
-    **Data**: the database and settings through the NAS, with any render
-    node path they name checked against the worker's one GPU; scrub
-    previews and metadata stay on the NAS. **Verified** by `curl
+    **Data**: the database and settings, streamed, with any render
+    node path they name checked against the worker's one GPU; the scrub
+    previews and metadata are copied on the host, from the legacy claim
+    onto the NAS paths the new pod mounts, which are made before the
+    land. **Verified** by `curl
     --resolve` at the balancer and at the media VIP, a client on each
     VLAN listing the server by discovery, and a transcode on the A380;
     after the cut, by a television on each VLAN playing a title through
-    the name. **Cut**: `tube`, and its vhost row. **Rollback** points
+    the name. **Cut**: `tube`, and then its vhost row. **Rollback** points
     the unit back at the legacy LoadBalancer.
 *   **shoko**, in a namespace of its own, with its claim on `Media`
-    read-only, kept for now as ruled (§11.4). **Data**: its configuration
-    through the NAS. **Verified** by its interface answering at the
+    read-only, kept for now as ruled (§11.4). **Data**: its
+    configuration, streamed. **Verified** by its interface answering at the
     name. **Cut**: none in DNS, since the name is new.
+
+**The soak proves the host's boot-time bind.** The window binds the card
+on the running host, and the change-set that binds it ahead of the host's
+`i915` acts only at a boot, so the host is restarted once inside the
+soak, on a day the operator picks, recorded as a planned stop
+(migration.md §0 rule 6). immich's recovery from the legacy store is
+deleted there too, once its database holds a completed base backup of its
+own and its restore drill has passed once by hand.
 
 The VPS's last legacy ingress name is cut here. Its cancellation is the
 decommission's (§5.8).
@@ -2893,8 +2956,10 @@ cluster, and what the waves leave is the decommission's:
     runs on the legacy cluster**, which no document of this repository
     accounts for and which need a home before the uninstall;
 *   the VPS cancelled: no application is served from it after Wave C's
-    cut, and hath has left its egress since §5.4; the records that
-    still name it are the parked zones' web origin and its anchor;
+    cut, and hath has left its egress since §5.4, but immich's legacy
+    database runs on it, which is that wave's way back until its
+    retirement removes it; the records that still name it are the
+    parked zones' web origin and its anchor;
 *   with those records gone, nothing in `dns` points at the VPS, and the
     `Held` wrapper of §3.3 and its relation test are deleted;
 *   the VPS's overlay roster entry removed;
@@ -2931,7 +2996,7 @@ wave cannot show on its first day:
 | A2 | 3 days | The first base backup and WAL archive to the backup bucket; roaming devices reaching syncthing through the balancer as they travel; the cloud pool under real load, as etcd's fsync with the applications' CPU limits; federation's backlog | A slow fault in the cloud pool, which hath would then land on, and a device that only roams days later |
 | hath | 7 days, from the land's `Startup completed successfully` | The network's quality score and the client's static ranges, which recover over days; the reserved address staying the egress | A demotion the network applies slowly. This soak gates nothing but the VPS's cancellation, and it runs beside Waves B to D |
 | B | 1 day | The first nightly backups; Home Assistant's integrations through a day | The first backups, and an integration that only polls daily |
-| C | 3 days | The first base backup of immich's database and a by-hand restore drill; the machine-learning queues; the A380 under real transcodes; the worker's memory at its peaks | The memory peak, which comes with a backlog of jobs and not at the cut; the VPS's way back goes when this ends |
+| C | 3 days | The first base backup of immich's database and a by-hand restore drill; the machine-learning queues; the A380 under real transcodes; the host's bind of the card at a boot, by a restart of the host; the worker's memory at its peaks | The memory peak, which comes with a backlog of jobs and not at the cut; the VPS's way back goes when this ends |
 | D | 2 days | Peers on both families; seedwatch's first full cycle, which has a day of grace built in | A reap that goes wrong after its grace period |
 
 **hath's soak runs from its land**, from the line its client logs once
@@ -3037,18 +3102,23 @@ where the rest of the table replaces what legacy releases.
 | Monitoring, from M2 | | 0.7 GiB | |
 | Monitoring's history store | | 0.15 GiB | |
 | exim, and Wave B's applications | | 0.3 GiB | |
-| immich's server | 1.0, 4.2 GiB | 2 GiB | 5 GiB |
-| immich's machine learning | 0.1, 4.1 GiB | 1 GiB | 5 GiB |
-| immich's database and Redis | 0.7 GiB | 1.1 GiB | 2 GiB |
-| jellyfin | 0.4, 3.3 GiB | 0.5 GiB | 4 GiB |
+| immich's server | 1.0, 4.1 GiB | 1.0 GiB | 12 GiB |
+| immich's machine learning | 0.3, 4.0 GiB | 0.3 GiB | 6 GiB |
+| immich's database and Redis | 1.0 GiB | 0.36 GiB | 2.1 GiB |
+| jellyfin | 0.7, 3.5 GiB | 0.66 GiB | 6 GiB |
 | syncthing, the WebDAV server, qbittorrent, seedwatch | 0.4 GiB | 0.4 GiB | |
-| shoko | 0.7 GiB | 0.3 GiB | 1 GiB |
-| **Total** | **every peak at once: about 15.2 GiB** | **about 6.6 GiB** | |
+| shoko | 0.8 GiB | 0.62 GiB | 1.5 GiB |
+| **Total** | **every peak at once: about 15.5 GiB** | **about 4.6 GiB** | |
 
-The requests take less than half of the allocatable, and every peak at
-once comes to about the allocatable itself, about 15.2 against 14.5 GiB,
-with shoko staying. Those peaks are 30-day maxima that do not fall
-together, and the limits bound each. The table is an estimate by an
+A row of two figures under "Today, peak" gives what the application runs
+at and then its peak, and a row with no peak counts in the total at its
+request. The requests take about a seventh of the worker's 32 GiB, and
+every peak at once about half of it. Those peaks do not fall together,
+and the limits bound each. **One peak is no reading**: immich's server
+was killed at 4 GiB, its legacy limit then, by a backlog of media jobs at
+full concurrency, so its limit is 12 GiB, and such a backlog could take
+up to 7.9 GiB more than the table's peak. Every peak at once would then
+come to about 23 GiB, which the worker holds. The table is an estimate by an
 assumed placement (nodes.md §1.1): a pod a fact or a declaration holds
 at home is counted there, and the scheduler may place a pod with no
 site constraint elsewhere. VolSync's movers stand outside the table:
@@ -3915,7 +3985,9 @@ its own slice, save authelia's two in slice 28 and matrix's two in slice
 31, and so is each step with
 none. Wave B's head, land and cut are each several slices, 36c and 36k
 beside the head's 36, 37a and 37b, and 38a, 38b and 38c, and a
-reference to slice 36, 37 or 38 names them together. The kluster-code change of
+reference to slice 36, 37 or 38 names them together. So are Wave C's,
+39g, 39h, 39i and 39k beside the head's 39, 40a and 40b, and 41a, 41b and
+41c, and its retirement's kluster-code change is 45k. The kluster-code change of
 authelia's forward-auth checks is
 written at the head, slice 27, and merged at the cut, slice 29, since
 it waits for the cut's run. A removal waits for its
@@ -3942,13 +4014,21 @@ has ended, and slice 45 carries the rest.
 | 38a | B | **Cut** of the public names: `haos`, `spool`, `mon`, `games` and `game` no longer held, their legacy blocks deleted, and `jiahui.love`'s apex on the balancer's addresses; `k8s-base` opens its Cloudflare provider and its reference to `dns` for `mon`'s record; the chain run to success; the printer and Home Assistant's integration pointed at `spool` | `src/kluster/conventions/routes.py`, `src/kluster/conventions/dns.py`, `src/kluster/components/dns/legacy.py`, `src/kluster/components/dns/base.py`, `src/kluster/components/apps/exposure.py`, `src/kluster/stacks/dns.py`, `src/kluster/scripts/credentials/slots.py`, `Pulumi.k8s-base.yaml`, `tests/k8s_base_installation.py`, `tests/test_conventions.py`, `tests/test_dns_records.py`, `tests/test_monitoring.py`, `tests/test_stack_programs.py`, `docs/sources-of-truth.md`, `docs/operations.md`, `docs/declarative/dns.md`, `docs/declarative/cluster-infra.md`, `docs/declarative/workloads.md`, `docs/cluster/security-audit.md` |
 | 38b | B | **Cut** of the retiring LAN zone's rows, behind `physical`'s gate: `LEGACY_VHOSTS` loses `spool`, `thread`, `go`, `ups`, `dns`, `dns-alice`, `dns-bob` and `gw`, and keeps `tube`, `bt` and `seedwatch`; golinks's row takes `lan=BARE`, which answers the bare `go` and `go.home.arpa`; R13 loses thread-dashboard | `src/kluster/conventions/gateway.py`, `src/kluster/conventions/routes.py`, `src/kluster/components/dns/rewrites.py`, `tests/test_device_services.py`, `tests/test_dns_rewrites.py`, `tests/test_front_door.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `docs/physical/gateway.md` |
 | 38c | B, at the soak's end | The portal's forward-auth layer deleted, once kluster-code's retirement change has dropped the legacy checks and their target | `src/kluster/components/apps/authelia/`, `tests/test_apps_authelia.py`; kluster-code |
-| 39 | C | The head: the library re-owned on the host; Home Assistant's configured addresses read; Wave B's legacy applications and the JuiceFS stack removed; the legacy GPU plugin onto the iGPU; kluster-code stops legacy immich, jellyfin, shoko, the legacy monitoring and the legacy mail relay; the host's unit for the `jellyfin-discovery` row pointed at the media VIP, with no `k3s` dependency, a task ceiling and a restart; then the window: growth and the A380's bind | `src/kluster/conventions/homelab.py`, `src/kluster/components/homelab/`, `tests/test_homelab.py`, `docs/physical/homelab-host.md`; aconfmgr; yadm; kluster-code |
-| 40 | C | **Land**: immich, jellyfin and shoko | as slice 28 |
-| 41 | C | **Cut**: `photos`, `tube`, their rewrite rules, and the `tube` vhost row; immich's recovery from the legacy store deleted and its database's origin made its own archive, once that holds a completed base backup | as slice 38, and `src/kluster/components/apps/immich/`, `tests/test_apps_immich.py` |
+| 39 | C | The head, and the wave's steps that no pull request carries: the addresses Home Assistant, the host's scripts and jellyfin's clients hold read; the legacy claims, immich's database and what each application holds read; the library re-owned on the host, and again once the stop is read; immich's recovery rehearsed (§5.6); the legacy series imported once, after the window (migration.md §2.1) | none |
+| 39i | C | The legacy GPU plugin onto the iGPU, its by-path mounts off; legacy immich and jellyfin restarted onto it and read there; its revert held | kluster-code |
+| 39h | C | The host's half of the bind, in its change-set: `vfio-pci` takes the A380 by its vendor and device, ahead of `i915`, in the early-boot image; applied at the window's start. And the host's unit for the `jellyfin-discovery` row pointed at the media VIP, with no `k3s` dependency, a task ceiling and a restart; applied once jellyfin has landed | aconfmgr; yadm |
+| 39g | C | **The window**: the worker drained, the card detached from the host's `i915`, and the A380 a hostdev of the worker's domain, whose apply waits at `physical`'s gate; the card, the plugin's offer and the worker's memory read | `src/kluster/conventions/__init__.py`, `src/kluster/conventions/homelab.py`, `src/kluster/components/homelab/`, `src/kluster/stacks/physical.py`, `tests/test_homelab.py`, `docs/physical/homelab-host.md`, `docs/declarative/physical.md`, `docs/cluster/nodes.md`, `docs/sources-of-truth.md` |
+| 39k | C | The stop, in kluster-code, after the window and the import: legacy immich, jellyfin, shoko, the legacy monitoring and the legacy mail relay at no replicas, every claim, Service, front and Secret kept, and immich's legacy database running; read as no pod of them running or terminating; its revert opened and held; then immich's last base backup in the legacy store | kluster-code |
+| 40a | C | **Land**: immich, `photos` held; its database recovered from the legacy store; the GPU canary with it, which `apps` declares once a component it wires uses the GPU | `src/kluster/stacks/apps.py`, `src/kluster/conventions/routes.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `docs/declarative/workloads.md`, `tests/test_apps.py`, `tests/apps_program.py`, `tests/test_stack_programs.py`, `tests/k8s_base_installation.py`, `tests/test_conventions.py`, `tests/test_monitoring.py`, `tests/test_route_readings.py`, `tests/test_gpu_canary.py` |
+| 40b | C | **Land**: jellyfin, `tube` held, and shoko, published; then the two fills and the copy of jellyfin's metadata and scrub previews onto the NAS (§5.6) | as slice 40a, and `src/kluster/components/apps/shoko/__init__.py` |
+| 41a | C | **Cut** of the public names: `photos` and `tube` no longer held, their legacy blocks deleted; the chain run to success | `src/kluster/conventions/routes.py`, `src/kluster/components/dns/legacy.py`, `tests/test_dns_records.py`, `tests/test_dns_stack.py`, `tests/test_conventions.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `docs/declarative/workloads.md` |
+| 41b | C | **Cut** of the retiring LAN zone's row, behind `physical`'s gate: `LEGACY_VHOSTS` loses `tube`, and keeps `bt` and `seedwatch`; each client that held a retiring name re-entered at `tube` | `src/kluster/conventions/gateway.py`, `docs/physical/gateway.md`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `tests/test_conventions.py`, `tests/test_dns_rewrites.py`, `tests/test_dns_stack.py`, `tests/test_device_services.py`, `tests/gateway_services.py`, `tests/test_gateway.py`, `tests/test_gateway_health.py` |
+| 41c | C, inside the soak | immich's recovery from the legacy store deleted and its database's origin made its own archive, once that holds a completed base backup and its restore drill has passed once by hand | `src/kluster/components/apps/immich/`, `tests/test_apps_immich.py`, `tests/apps_immich.py`, `src/kluster/stacks/apps.py` |
+| 45k | C, at the soak's end | Wave C's legacy pieces removed: immich with its database, jellyfin and shoko; the legacy monitoring, its Prometheus's claim kept cold (§5.5); the mail relay; the GPU plugin; `haos`'s Service and Endpoints; and the database operator, which has no database left. The VPS is cancelled only after it (§5.8) | kluster-code |
 | 42 | D | The head: Home Assistant's configured addresses read; the host units stopped | aconfmgr; yadm |
 | 43 | D | **Land**: qbittorrent and seedwatch, and `qbittorrentOnWorker`, whose apply waits at `physical`'s gate | as slice 28, and `Pulumi.physical.yaml` |
 | 44 | D | **Cut**: `bt`, and the `bt` and `seedwatch` vhost rows, the last of `LEGACY_VHOSTS` | as slice 38 |
-| 45 | D | After the soaks: legacy hath and Wave C's legacy applications removed, the host units removed from aconfmgr and yadm, and this document's status flipped to **Implemented**, naming where its content lives | `docs/rfc/rfc-008-workload-migration.md`, `docs/rfc/README.md`; aconfmgr; yadm; kluster-code |
+| 45 | D | After the soaks: legacy hath removed, the host units removed from aconfmgr and yadm, and this document's status flipped to **Implemented**, naming where its content lives | `docs/rfc/rfc-008-workload-migration.md`, `docs/rfc/README.md`; aconfmgr; yadm; kluster-code |
 
 A land's and a cut's owned paths also take the resolvers' declared rule
 list, where it names a moved name (sources-of-truth.md, row R2).
@@ -3971,10 +4051,10 @@ edits the rows of sources-of-truth.md its applications' flips change.
 
 The operator ruled on 2026-11-05 that hath moves directly after Wave A2
 has soaked (§5.4), rather than last of the applications. The VPS then
-holds no ingress after Wave C's cut, and is cancelled when hath's soak
-ends. What decided it: hath is cloud-side and depends on
-nothing Waves B to D move, and the address it needs is one that only
-hath exercises, so the waves between them would not have proven it.
+holds no ingress after Wave C's cut. What decided it: hath is cloud-side
+and depends on nothing Waves B to D move, and the address it needs is one
+that only hath exercises, so the waves between them would not have proven
+it.
 
 ### 11.2 Conditional: the worker's size
 
