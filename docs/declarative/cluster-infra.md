@@ -78,6 +78,16 @@ that speaks the k8s API, consumed by `apps`.
     does not (rfc-007 §8). Every such namespace is created through
     `kluster.lib.k8s.namespace`, which gives it `restricted` unless the
     declaration names a looser level with its reason (`LooserLevel`).
+-   **A pod that sees the host's processes and does not hold its node
+    runs as a user and group that no other pod and no process of the
+    host runs as, and can become no other.** `/proc` opens a process's
+    environment and its pod's files to a process of the same user and
+    group, whichever Kubernetes namespace each pod is in. So its
+    containers allow no privilege escalation and hold no capability, and
+    its user stays the one it starts as. Today that pod is the node
+    exporter, whose user, group and `fsGroup` are one number, stated
+    once (`NODE_EXPORTER_USER`, `components/monitoring`), in place of
+    its chart's default, `nobody`, which any pod is free to run as.
 
 ## 1. Install order
 
@@ -246,11 +256,14 @@ classes its objects fall into (§1.2):
     snapshot key from a file of its Secret. A process's arguments are
     readable by every process that sees its PID, the node exporter
     among them, which runs in the host's PID namespace
-    ([threat-model.md](../threat-model.md) §2.5); its environment and
-    the pod's files are its own user's. What the node exporter still
-    sees of these pods is their commands: the scripts' paths, the store's
-    address and the bucket's, and the name of the snapshot, none of them
-    secret.
+    ([threat-model.md](../threat-model.md) §2.5). A process's
+    environment and its pod's files are open through `/proc` to a
+    process of its own user and group, and to one that holds
+    `CAP_SYS_PTRACE`. The node exporter is neither: it runs as a user
+    and group of its own (§0), holds no capability and can gain none.
+    What the node exporter still sees of these pods is their commands:
+    the scripts' paths, the store's address and the bucket's, and the
+    name of the snapshot, none of them secret.
     Each backup job is a row of the scheduled-job family below: a failed run
     raises `MetricsBackupFailed`, and a backup older than an hour and a
     half `MetricsBackupStale` ([operations.md](../operations.md) §6.2),

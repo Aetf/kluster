@@ -313,6 +313,7 @@ __all__ = (
     'KUBELET_RELABELING',
     'KUBE_STATE_METRICS_ENDPOINT',
     'NODE_EXPORTER_ENDPOINT',
+    'NODE_EXPORTER_USER',
     'RECEIVER',
     'RECENT_DATASOURCE',
     'RECENT_SIZE',
@@ -409,6 +410,15 @@ NODE_EXPORTER_ENDPOINT: Mapping[str, Any] = {
         {'action': 'drop', 'sourceLabels': ['mountpoint'], 'regex': '/var/lib/kubelet/pods.+'},
     ],
 }
+
+#: The node exporter's user, its group and its pod's `fsGroup`: a number that
+#: is its own, since the exporter sees every process of its node, and `/proc`
+#: opens a process's environment and files to that process's user and group
+#: (declarative/cluster-infra.md §0). No other pod may state it, and no image,
+#: chart or service of the host assigns it, which is what a number that
+#: replaced it would have to meet. The chart's default is `nobody`, which any
+#: pod is free to run as.
+NODE_EXPORTER_USER = 29100
 
 #: The API server's histogram families whose buckets are dropped at scrape:
 #: the largest of its series, read by no reading the cluster keeps. Their
@@ -647,6 +657,17 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
             # placed first could otherwise leave it no room it can preempt
             # for; the class per-node agents run at, as Cilium's agent does.
             'priorityClassName': conventions.NODE_AGENT_PRIORITY_CLASS,
+            'securityContext': {
+                'runAsUser': NODE_EXPORTER_USER,
+                'runAsGroup': NODE_EXPORTER_USER,
+                'fsGroup': NODE_EXPORTER_USER,
+            },
+            # The other half of the exporter's rule (cluster-infra.md §0):
+            # its user stays the one it starts as.
+            'containerSecurityContext': {
+                'allowPrivilegeEscalation': False,
+                'capabilities': {'drop': ['ALL']},
+            },
         },
         'kubeApiServer': {
             'vmScrape': {

@@ -4354,6 +4354,7 @@
       "kubelet.vmScrapes.kubelet.spec",
       "prometheus-node-exporter.affinity",
       "prometheus-node-exporter.commonLabels",
+      "prometheus-node-exporter.containerSecurityContext",
       "prometheus-node-exporter.daemonsetAnnotations",
       "prometheus-node-exporter.dnsConfig",
       "prometheus-node-exporter.env",

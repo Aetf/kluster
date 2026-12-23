@@ -107,7 +107,9 @@ TEMPLATE_READ: Mapping[str, Mapping[tuple[str, ...], bool]] = {
     'metrics-server': {('resources', 'limits'): True},
     # The `prometheus-node-exporter` subchart at 4.55.1, which 0.91.2 carries:
     # `templates/daemonset.yaml` L38-39 renders `priorityClassName`, which
-    # `values.yaml` L486 comments. The `grafana` subchart at 12.7.3, which
+    # `values.yaml` L486 comments, and L115-118 render
+    # `containerSecurityContext` whole, of which `values.yaml` L366-367 sets
+    # `readOnlyRootFilesystem`. The `grafana` subchart at 12.7.3, which
     # 0.91.2 carries: `templates/_config.tpl` L11-12 and L25 render every
     # section and key of `grafana.ini` into Grafana's configuration, of which
     # `values.yaml` L955 sets a few sections; and twelve of its templates
@@ -116,6 +118,7 @@ TEMPLATE_READ: Mapping[str, Mapping[tuple[str, ...], bool]] = {
     # L241 comments.
     'victoria-metrics-k8s-stack': {
         ('prometheus-node-exporter', 'priorityClassName'): False,
+        ('prometheus-node-exporter', 'containerSecurityContext'): True,
         ('grafana', 'grafana.ini'): True,
         ('grafana', 'annotations'): True,
     },

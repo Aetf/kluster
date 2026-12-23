@@ -2,8 +2,9 @@
 
 One run declares every application component the installation defines, and
 beside it the `k8s-base` program as its stack file holds it, for the
-monitoring stores' values and the node check's pod. What the run declares is
-derived from the package tree: each package directly under `kluster.components.apps` that
+monitoring stores' values, the node exporter's and the node check's pod.
+What the run declares is derived from the package tree: each package
+directly under `kluster.components.apps` that
 defines an application component, or a function returning one, has a helper
 module `tests/apps_<package>.py`, whose `declared()` declares the package's
 components with the rows, pins and ciphertexts the package's test module
@@ -38,6 +39,10 @@ what its claim records for its pod, fails here whichever component it is:
     backed claim's volume into a pod by hand is the one way around the call;
 -   a pod that serves a client of the portal reaches the issuer's name at the
     issuer's addresses.
+
+No security context either run declares, a pod's, a container's, a mover's or
+one in a chart's values, states the user or a group the node exporter runs as
+(declarative/cluster-infra.md §0).
 
 Both runs are under the autonaming monitor, and a workload's pod in either
 names each ConfigMap it reads by the name the provider generates for one the
@@ -880,3 +885,58 @@ def test_each_configmap_a_workloads_pod_names_is_one_the_run_declares_immutable_
 
     assert all(named.values()), named
     assert unnamed == {label: [] for label in runs}
+
+
+#: The fields that give a pod's processes a user or a group: those of a pod's
+#: or a container's security context, Kubernetes' names, which VolSync's
+#: movers and the VictoriaMetrics operator's resources take too, and
+#: CloudNativePG's for a database's instances.
+IDENTITY_FIELDS = ('runAsUser', 'runAsGroup', 'fsGroup', 'supplementalGroups', 'postgresUID', 'postgresGID')
+
+#: Where the monitoring chart's values hold the node exporter's security context.
+EXPORTER_CONTEXT = ('values', 'prometheus-node-exporter', 'securityContext')
+
+
+def identities(inputs: object, at: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], int]]:
+    """Every user and group a declaration's inputs state at an `IDENTITY_FIELDS` field, each with the path of the mapping that states it."""
+    if isinstance(inputs, Mapping):
+        for key, value in cast('Mapping[str, object]', inputs).items():
+            if key in IDENTITY_FIELDS:
+                stated = cast('list[int]', value) if isinstance(value, list) else [cast('int', value)]
+                yield from ((at, int(it)) for it in stated)
+            else:
+                yield from identities(value, (*at, key))
+    elif isinstance(inputs, list):
+        for index, value in enumerate(cast('list[object]', inputs)):
+            yield from identities(value, (*at, str(index)))
+
+
+def test_no_security_context_either_run_declares_states_the_node_exporters_user(program: Program, applied: Run) -> None:
+    """The exporter sees every process of its node, and `/proc` opens a process's environment and files to its own user and group.
+
+    So the values state the exporter's user, group and `fsGroup` rather than
+    leave them to the chart, whose default any pod may run as, and nothing
+    else the two programs declare states any of them
+    (declarative/cluster-infra.md §0). A user an image or a chart assigns is
+    in no declaration, and is what the number was chosen clear of. A manifest
+    a declaration holds as text, such as the restore drill's cluster in its
+    ConfigMap, is not read.
+    """
+    exporter = applied.values(MONITORING_CHART)['prometheus-node-exporter'].get('securityContext', {})
+    runs = {'apps': program.monitor, 'k8s-base': applied.monitor}
+    others = {
+        label: [
+            (f'{it.typ} {it.name} {".".join(path)}', number)
+            for it in monitor.declared
+            for path, number in identities(it.inputs)
+            if (it.name, path) != (MONITORING_CHART, EXPORTER_CONTEXT)
+        ]
+        for label, monitor in runs.items()
+    }
+
+    assert {'runAsUser', 'runAsGroup', 'fsGroup'} <= exporter.keys()
+    assert all(others.values()), others
+    own = {number for _, number in identities({'securityContext': exporter})}
+    assert {label: [it for it in stated if it[1] in own] for label, stated in others.items()} == {
+        label: [] for label in runs
+    }
