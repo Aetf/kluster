@@ -7424,8 +7424,14 @@ last. Every other answer is read at once.
    run that `mise x -- kubectl -n auth-canary describe job <run>` shows
    as `DeadlineExceeded` was cut off, and its pod deleted with it. The log
    store keeps its lines (§8.7), and the steps below go by them. Where it
-   holds none, the pod never started, and
-   `mise x -- kubectl -n auth-canary get events` says why.
+   holds none, the pod never started, or no agent read its log, and
+   `mise x -- kubectl -n auth-canary get events` tells the two apart for
+   the hour the API server keeps an event. A `Started` event of the run's
+   pod is a run whose log no agent read, most often because its node's
+   log agent was not running (§8.7). Without one, the other events say
+   what held the pod back. A run cut off by a loss of the home uplink can
+   leave neither a log nor an event, its node being away from the API
+   servers too, and is step 7's.
 3. **`FAILED — answered 200` or `answered 404`: the gate is open.** The
    request reached the target, which is the canary's path served
    without a sign-in, and every gated route is to be taken as serving
@@ -7457,8 +7463,16 @@ last. Every other answer is read at once.
    - **No error counted, and the portal's log says
      `Access to '<url>' is forbidden`** of the canary's address, is the
      portal's own refusal: its access rules no longer match the path.
-   - **Neither** is Cloudflare's own `403`, which stopped the request at
-     its edge.
+   - **A cloud node's Envoy that vmagent could not read over that time**,
+     its `up{job="cilium-envoy"}` at 0, while the home uplink was up, is
+     the path between that node and home. vmagent reads the Envoys from
+     the home site, over the path the check takes, so the errors of that
+     node's checks go unread, which is not the same as none.
+     `ScrapeTargetDown` fires for the job once that has lasted five
+     minutes (§6.4), and the dashboard's `Network` row (§13.4 step 2) says
+     which nodes lost a path.
+   - **None of these** is Cloudflare's own `403`, which stopped the
+     request at its edge.
 
    One such run at the end of a loss of the home uplink, with the next
    run passing, is that loss: the way out was back before the cloud nodes
@@ -9060,7 +9074,9 @@ In an hour when nobody does, what reads the gate is the authentication
 canary (§10.2), whose request a cloud node's Envoy answers every five
 minutes. `AuthCanaryFailed` fires at its first failed run, whichever node
 the fault is on. The errors of its checks count here as well, so a fault
-on every cloud node also raises this alert.
+on every cloud node also raises this alert, unless it cuts the nodes off
+from vmagent at the home site too: their errors then go unread, and
+`ScrapeTargetDown` for the job `cilium-envoy` reports it (§6.4).
 
 **Gist**:
 
@@ -9080,7 +9096,9 @@ on every cloud node also raises this alert.
    policy that admits their checks,
    `mise x -- kubectl -n serving-system get ciliumnetworkpolicy gate-checks -o yaml`,
    which admits the entity `remote-node` on the portal's port. Errors on
-   one alone are its node's path to the portal. For either path, the
+   one alone are its node's path to the portal. An Envoy whose
+   `up{job="cilium-envoy"}` is 0 is one vmagent does not reach, whose
+   errors go unread (§10.2 step 4). For any of these paths, the
    dashboard's `Network` row, whose panel of every node's host reachable
    from each node reads the Cilium agent's probes, says whether a node
    reaches the others.
