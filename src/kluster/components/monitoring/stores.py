@@ -14,7 +14,7 @@ instant snapshot of hard links to the store's immutable parts, under
 different minutes, mounting the store's claim, so the job's pod lands on the
 store's node with it and, since it can run nowhere else, runs at the held
 priority as the store does (`CONSTRAINTS`). Each of its containers that reads
-the claim mounts it read-only, and the pod states the store's pod's `fsGroup`, `BUCKET_USER`:
+the claim mounts it read-only, and the pod states the store's pod's `fsGroup`, `STORE_GROUP`:
 the kubelet gives a claim's root to the group of whichever pod mounts it
 first, read-write, while no other pod has it mounted, so the claim's source
 is read-write and every pod of the claim states one group
@@ -29,6 +29,18 @@ rows than its last backup recorded beside the backup (`Store.record`):
 `shell/backup-check.sh` ahead of `vmbackup`, and `shell/backup-record.sh`
 after it.
 
+**The backup's pod meets `restricted`, so it reads the claim as the claim's
+group alone**: its containers run as `BACKUP_USER`, with no capability, and
+read what a file's mode gives that group. The store runs as root and writes
+the parts a snapshot holds open to every user, `0644` in directories of `0755`
+(`lib/fs/fs.go` at v1.150.0), but `vmrestore` writes `0600` in `0700`
+(`lib/backup/fslocal/fslocal.go`), and the store's snapshots link to those
+files for as long as it keeps them. So the restore ends by giving the claim's
+group read on what the claim holds (`shell/restore.sh`). A `vmbackup` that
+cannot read the store fails only after it has deleted the marker that the
+last backup is complete, and `vmrestore` refuses a backup without it
+(`lib/backup/actions/backup.go`).
+
 **Each store restores itself before it starts**: two init containers on its
 vmsingle, `shell/restore-check.sh` and then `shell/restore.sh` around
 `vmrestore`, restore the backup into an empty data directory, start an empty
@@ -39,10 +51,11 @@ persistent queue holds what is scraped meanwhile.
 **The bucket is reached through rclone** (`kluster.lib.bucket`) for the two
 things `vmbackup` and `vmrestore` do not do: whether a prefix holds a backup
 at all, and the history's row count kept beside its backup. Those calls run
-in rclone's image, as a user of no privilege (`BUCKET_USER`), each step
-taking the remote and the writer key's two halves in its environment
-(`components.backup.KEY_VARIABLES`). No credential is ever a process's
-argument, which every process on the node that sees the PID can read:
+in rclone's image, as a user of no privilege (`BUCKET_USER` ahead of a store,
+`BACKUP_USER` in its backup), each step taking the remote and the writer key's
+two halves in its environment (`components.backup.KEY_VARIABLES`). No
+credential is ever a process's argument, which every process on the node that
+sees the PID can read:
 rclone, `vmbackup` and `vmrestore` read the writer key from their
 environment, and the snapshot steps, in curl's image, read the store's
 snapshot key from its Secret, mounted as a file. The scripts are shell
@@ -65,11 +78,12 @@ from kluster.components.backup import KEY_VARIABLES
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
-from kluster.lib.k8s import Keeper, Resources, kept
+from kluster.lib.k8s import Keeper, Resources, kept, restricted_container, restricted_pod
 from kluster.lib.monitoring.jobs import APISERVER_JOB, AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB
 from kluster.lib.monitoring.vmsingle import METRICS_STORES, VMSINGLE_PORT, stack_fullname, vmsingle_workload
 
 __all__ = (
+    'BACKUP_USER',
     'BUCKET_USER',
     'CONSTRAINTS',
     'DATA_DIR',
@@ -84,6 +98,7 @@ __all__ = (
     'SHELL_VOLUME',
     'SNAPSHOT_KEY_DIR',
     'SNAPSHOT_KEY_VOLUME',
+    'STORE_GROUP',
     'VMAGENT_PORT',
     'WORK_DIR',
     'WORK_VOLUME',
@@ -144,14 +159,27 @@ SNAPSHOT_KEY_DIR = '/opt/kluster/snapshot-key'
 #: The scripts, by file name, as the ConfigMap carries them.
 SHELL: Mapping[str, str] = templates.render_tree('kluster.components.monitoring', 'shell')
 
-#: The user and group a step in rclone's image runs as, rather than the
-#: image's own, root: `nobody`, whose home the image's `/etc/passwd` gives as
-#: `/`, which rclone reads no file under, its configuration being its
-#: environment alone. A step writes to the work volume, which every user may,
-#: and reads the store's data directory as its group: the store's pod states
-#: this number as its `fsGroup`, which the claim's root opens to
-#: (cluster/storage.md §2).
+#: The user and group the restore's check, in rclone's image, runs as, rather
+#: than the image's own, root: `nobody`, whose home the image's `/etc/passwd`
+#: gives as `/`, which rclone reads no file under, its configuration being its
+#: environment alone. The check writes to the work volume, which every user
+#: may, and reads the store's data directory as its group, `STORE_GROUP`.
 BUCKET_USER = 65534
+
+#: The group a store's claim is read by: the restore's check's own. Every pod
+#: of the claim states it as its `fsGroup`, which the claim's root opens to
+#: (cluster/storage.md §2), and a backup's containers run in it.
+STORE_GROUP = BUCKET_USER
+
+#: The user every container of a backup's pod runs as, in the group
+#: `STORE_GROUP`: one user, since a step reads files the step before it left
+#: closed to others (`umask 077`). It is a number of its own rather than
+#: `nobody`, which any pod may run as. The node exporter, which sees these
+#: processes without being root, runs as neither (`NODE_EXPORTER_USER`,
+#: declarative/cluster-infra.md §0), so `/proc` opens to it neither their
+#: environment nor their files, where they hold the writer key and the
+#: store's snapshot key.
+BACKUP_USER = 65531
 
 #: The bucket the stores are backed up to, as rclone addresses it under the
 #: remote the steps' environment configures (`_bucket_env`).
@@ -389,7 +417,7 @@ def _mounts(*, data: bool, data_read_only: bool = True, snapshot_key: bool = Fal
 def _bucket_step(
     name: str, script: str, settings: Mapping[str, str], *, image: str, writer_secret: str, data: bool
 ) -> dict[str, Any]:
-    """A container in rclone's image, as `BUCKET_USER`, that runs `script` with `settings` beside the bucket's remote.
+    """A container in rclone's image that runs `script` with `settings` beside the bucket's remote.
 
     The writer key's two halves come from the Secret `writer_secret`. It
     mounts the scripts and the work volume, and the store's data, read-only,
@@ -402,7 +430,6 @@ def _bucket_step(
         'command': ['/bin/sh', f'{SHELL_DIR}/{script}'],
         'env': [*_settings({'BUCKET': _BUCKET, **settings, 'WORK': WORK_DIR}), *_bucket_env(writer_secret)],
         'volumeMounts': _mounts(data=data),
-        'securityContext': {'runAsUser': BUCKET_USER, 'runAsGroup': BUCKET_USER, 'runAsNonRoot': True},
         'resources': memory.BUCKET_STEP,
     }
 
@@ -417,18 +444,27 @@ def restore_containers(store: Store, *, images: Images, writer_secret: str) -> l
     that Secret exists, the kubelet starts neither, so the store waits for its
     key rather than starting empty. Each is spelled as the store's object
     takes it, its resources the rendered map.
+
+    The first runs as `BUCKET_USER`, and the second as its image's user,
+    root, which the store runs as too. The second ends by giving the claim's
+    group read on every file the claim holds, which the store's backup reads
+    them by. It does so at every start, whatever was decided, so files an
+    earlier start restored are given too.
     """
     steps: list[dict[str, Any]] = [
-        _bucket_step(
-            'restore-check',
-            'restore-check.sh',
-            # The prefix ends in its `/`: given none, rclone would send a HEAD
-            # for it as an object first (`kluster.lib.bucket`).
-            {'DATA': DATA_DIR, 'PREFIX': f'{store.repository}/'},
-            image=images.bucket,
-            writer_secret=writer_secret,
-            data=True,
-        ),
+        {
+            **_bucket_step(
+                'restore-check',
+                'restore-check.sh',
+                # The prefix ends in its `/`: given none, rclone would send a HEAD
+                # for it as an object first (`kluster.lib.bucket`).
+                {'DATA': DATA_DIR, 'PREFIX': f'{store.repository}/'},
+                image=images.bucket,
+                writer_secret=writer_secret,
+                data=True,
+            ),
+            'securityContext': {'runAsUser': BUCKET_USER, 'runAsGroup': BUCKET_USER, 'runAsNonRoot': True},
+        },
         {
             'name': 'restore',
             'image': images.restore,
@@ -440,7 +476,7 @@ def restore_containers(store: Store, *, images: Images, writer_secret: str) -> l
                 f'-storageDataPath={DATA_DIR}',
                 f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
             ],
-            'env': [*_settings({'WORK': WORK_DIR}), *_writer_env(writer_secret)],
+            'env': [*_settings({'DATA': DATA_DIR, 'WORK': WORK_DIR}), *_writer_env(writer_secret)],
             'volumeMounts': _mounts(data=True, data_read_only=False),
             'resources': memory.VMRESTORE,
         },
@@ -468,9 +504,8 @@ def _typed_env(env: list[dict[str, Any]]) -> list[k8s.core.v1.EnvVarArgs]:
 
 
 def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
-    """A container declared as a pod's object spells it, as the provider's type."""
+    """A backup's container declared as a pod's object spells it, as the provider's type, at `restricted`."""
     resources: Resources = container['resources']
-    context = container.get('securityContext')
     return k8s.core.v1.ContainerArgs(
         name=container['name'],
         image=container['image'],
@@ -480,13 +515,7 @@ def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
             k8s.core.v1.VolumeMountArgs(name=it['name'], mount_path=it['mountPath'], read_only=it.get('readOnly'))
             for it in container['volumeMounts']
         ],
-        security_context=k8s.core.v1.SecurityContextArgs(
-            run_as_user=context['runAsUser'],
-            run_as_group=context['runAsGroup'],
-            run_as_non_root=context['runAsNonRoot'],
-        )
-        if context is not None
-        else None,
+        security_context=restricted_container(),
         resources=resources.requirements(),
     )
 
@@ -503,7 +532,8 @@ def backup_pod(
     checked ahead of the backup and its rows recorded after it, by containers
     in the bucket client's image. The containers run one after another, the
     last as the pod's container and the rest as its init containers, so each
-    runs only once every one before it has succeeded.
+    runs only once every one before it has succeeded. The pod meets
+    `restricted`, and each container runs as `BACKUP_USER`.
     """
     key_secret, key = snapshot_key
     copy = [
@@ -547,9 +577,7 @@ def backup_pod(
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         **CONSTRAINTS.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            fs_group=BUCKET_USER, fs_group_change_policy='OnRootMismatch'
-        ),
+        security_context=restricted_pod(BACKUP_USER, group=STORE_GROUP, fs_group=STORE_GROUP),
         init_containers=[_typed_container(it) for it in steps[:-1]],
         containers=[_typed_container(it) for it in steps[-1:]],
         volumes=[volume for name, volume in volumes.items() if name in mounted],
