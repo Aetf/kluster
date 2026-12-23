@@ -10,7 +10,7 @@ the stack chart runs vmalert at -- evaluates each group over series the cases
 synthesize, at the evaluation interval the component gives vmalert and over
 series sampled at the scrape interval it gives vmagent, but for the families
 whose cases run for days: the backup-freshness family's run on a clock of its
-own (`BACKUP_CLOCK`), and each scheduled job's on one its period sets
+own (`BACKUP_CLOCK`), and each scheduled job's on one its row's times set
 (`_clock`).
 
 A check states which alerts of one name are firing at one time. Every alert it
@@ -141,18 +141,19 @@ STACK_CHART = 'victoria-metrics-k8s-stack'
 
 ROOT = Path(__file__).resolve().parents[1]
 
-#: The bound of each `vmalert-tool` run. The slowest run, one of a daily
-#: scheduled job's cases, which evaluates three days of the job at the
-#: evaluation interval, took about 50 s on a lightly loaded 24-core machine;
-#: this is over five times that. A family whose cases together would run near
-#: it is split into runs (`Family.parts`), and a job of a longer period has its
-#: cases evaluated on a coarser clock (`STEPS_PER_PERIOD`), rather than the
-#: bound raised. A stop-loss, which nothing asserts on.
+#: The bound of each `vmalert-tool` run. The slowest run, the monthly scheduled
+#: job's, which evaluates a month and a half at its row's clock, took 68 s on
+#: CI's hosted runner under the suite's four workers, and less on a shared
+#: four-core machine with eight busy processes beside them; this is over four
+#: times that. A family whose cases together would run near it is split into
+#: runs (`Family.parts`), and a case that runs for days is evaluated on a
+#: coarser clock (`BACKUP_CLOCK`, `_clock`), rather than the bound raised. A
+#: stop-loss, which nothing asserts on.
 COMMAND_TIMEOUT = 300
 
 #: The case bound, above the one run a case makes and the program's run under
-#: mocks, which the first case on a worker sets up and which took about 10 s
-#: on the same machine. A stop-loss, which nothing asserts on.
+#: mocks, which the first case on a worker sets up and which took up to 25 s
+#: on the busy machine. A stop-loss, which nothing asserts on.
 CASE_TIMEOUT = COMMAND_TIMEOUT + 120
 
 #: The step of the backup-freshness family's series and of its evaluation,
@@ -2029,19 +2030,18 @@ def log_store(group: Group) -> Iterator[Case]:
 #: program renders a row's.
 MONTHLY = drill_job('a-namespace', 'a-database')
 
-#: The family's rows, each with cases of its own.
+#: The family's rows, each with a case of its own.
 SCHEDULED_ROWS: Sequence[ScheduledJob] = (*schedule.SCHEDULED_JOBS, MONTHLY)
-
-#: The most steps of its clock a scheduled job's case takes per period of the
-#: job: a daily job's at the evaluation interval. A row's cases run for a few
-#: of its periods, so this holds the run of a case of any period to about a
-#: daily row's, the slowest `COMMAND_TIMEOUT` is measured on.
-STEPS_PER_PERIOD = dt.timedelta(days=1) // EVALUATION_INTERVAL
 
 #: How far to either side of a threshold a scheduled job's check looks, in
 #: steps of its row's clock: past the step at which a series changes and the
 #: one after it, at which the alert reading it may change instead.
 MARGIN_STEPS = 2
+
+#: The fewest steps of its clock a scheduled job's deadline is long: the check
+#: a margin ahead of the deadline is then more than a margin past the time the
+#: run is scheduled, and reads the run held rather than not yet read.
+DEADLINE_STEPS = 2 * MARGIN_STEPS + 1
 
 #: How long after its scheduled time a run of a scheduled job succeeds where
 #: it does, in steps of its row's clock: past a margin, so that the check a
@@ -2050,10 +2050,13 @@ RUN_STEPS = 3
 
 SECOND = dt.timedelta(seconds=1)
 
-#: The row whose cases restart kube-state-metrics (`RESTART_CASES`). Every
-#: row's rules read a gap the same way, and a restart takes minutes, which the
-#: clock of a row of a day or less spells and a monthly row's does not, so one
-#: such row holds the reading for every row.
+#: The row every scenario of the family runs on, kube-state-metrics' restarts
+#: among them (`SCHEDULED_JOB_CASES`, `RESTART_CASES`). Every row's rules are
+#: one template each, which reads a row's times and a gap in its series the
+#: same way whatever the row's numbers are, so one row holds that reading for
+#: every row. Its cases run at the evaluation interval, since a restart and
+#: the bridge the rules read across one (`SERIES_BRIDGE`) are minutes long
+#: whatever the row, and its period is an hour, which keeps them short there.
 RESTARTED_ROW = schedule.OCI_METRICS_PULL
 
 
@@ -2375,18 +2378,42 @@ def _host_units(group: Group) -> Case:
 
 
 def _clock(job: ScheduledJob) -> dt.timedelta:
-    """The step of a row's series and of their evaluation, which its period sets.
+    """The step of a row's series and of their evaluation, as coarse as the times its cases read.
 
-    The coarsest whole number of seconds that divides the row's period and
-    its deadline, which its cases' times are counted in, and is no longer
-    than the evaluation interval or the period over `STEPS_PER_PERIOD`,
-    whichever is longer. A row of a day or less whose deadline is whole
-    minutes runs at the evaluation interval, and a monthly row whose deadline
-    is an hour at ten minutes.
+    `RESTARTED_ROW`'s is the evaluation interval. Any other row's is the
+    coarsest whole number of seconds that divides every time its case names --
+    its period, its deadline, its `max_age`, and the period of each row that
+    runs healthily beside it -- and of which its deadline is `DEADLINE_STEPS`
+    or more. So the period of a row added to the family can make every row's
+    clock finer, and each run longer in proportion: at a period of seven
+    minutes every clock is a minute or less, and the monthly row's run would
+    pass `COMMAND_TIMEOUT`.
+
+    The rules change state at the evaluation their threshold falls on, or the
+    first after it, whatever the step, so a coarser one moves no edge. It
+    widens what a check can tell: a row's own case holds its deadline and its
+    `max_age` to within `MARGIN_STEPS` of its clock. `RESTARTED_ROW` holds the
+    templates to within that many evaluation intervals, and
+    `tests/test_monitoring.py` and `tests/test_apps_database.py` hold each
+    rule's `for` and threshold to its row.
+
+    A step finer than the evaluation interval is refused for the run it would
+    make: times that share no more than a second take over a hundred thousand
+    evaluations of a daily row.
     """
-    bound = max(EVALUATION_INTERVAL, job.period / STEPS_PER_PERIOD) // SECOND
-    whole = math.gcd(job.period // SECOND, job.deadline // SECOND)
-    return SECOND * max(step for step in range(1, bound + 1) if whole % step == 0)
+    if job == RESTARTED_ROW:
+        return EVALUATION_INTERVAL
+    times = (job.period, job.deadline, conventions.max_age(job.period), *(row.period for row in SCHEDULED_ROWS))
+    shared = math.gcd(*(time // SECOND for time in times))
+    finest, coarsest = EVALUATION_INTERVAL // SECOND, job.deadline // DEADLINE_STEPS // SECOND
+    steps = [step for step in range(finest, coarsest + 1) if shared % step == 0]
+    assert steps, (
+        f'{job.namespace}/{job.cronjob}: no step of {finest} s or more divides its period, its deadline of '
+        f"{job.deadline}, its max_age and the other rows' periods and is a {DEADLINE_STEPS}th of the deadline or less: "
+        f'give it a period of an even number of minutes and a deadline of whole minutes, '
+        f'{EVALUATION_INTERVAL * DEADLINE_STEPS} or longer, or a clock of its own here'
+    )
+    return SECOND * max(steps)
 
 
 def _job_alert(rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timedelta) -> Alert:
@@ -2410,148 +2437,214 @@ def _cronjob(
     until: dt.timedelta,
     interval: dt.timedelta,
     *,
+    created: dt.timedelta = dt.timedelta(0),
     scheduled: Sequence[dt.timedelta] = (),
     succeeded: Sequence[dt.timedelta] = (),
     restarts: Sequence[dt.timedelta] = (),
 ) -> list[Series]:
-    """kube-state-metrics' series for the row's CronJob, created at the case's start, one value per `interval`.
+    """kube-state-metrics' series for the row's CronJob, one value per `interval`.
 
-    Each scheduled run and each success is published at the time it names.
+    The CronJob's creation is published from the case's start, which it is at
+    or ahead of, and each scheduled run and each success at the time it names.
     kube-state-metrics restarts at each of `restarts`, for `RESTART`: each
     series that has a sample by then gets a stale marker there, and the value
     it holds at the restart's end from that end on.
     """
     labels = {'namespace': job.namespace, 'cronjob': job.cronjob, **KSM}
 
-    def times(at: Sequence[dt.timedelta]) -> dict[dt.timedelta, Point]:
-        published: dict[dt.timedelta, Point] = {time: timestamp(time) for time in at}
+    def times(at: Mapping[dt.timedelta, dt.timedelta]) -> dict[dt.timedelta, Point]:
+        """`at` as points: each time it holds, from the time it is keyed by."""
+        published: dict[dt.timedelta, Point] = {time: timestamp(named) for time, named in at.items()}
         for start in restarts:
             end = start + RESTART
             assert not [time for time in at if start <= time < end], f'{job.cronjob}: a value inside a restart'
             if any(time < start for time in at):
                 published[start] = STALE
-                published[end] = timestamp(max(time for time in at if time <= end))
+                published[end] = timestamp(at[max(time for time in at if time <= end)])
         return published
 
-    out = [series('kube_cronjob_created', labels, times([dt.timedelta(0)]), until, interval)]
-    if scheduled:
-        out.append(series('kube_cronjob_status_last_schedule_time', labels, times(scheduled), until, interval))
-    if succeeded:
-        out.append(series('kube_cronjob_status_last_successful_time', labels, times(succeeded), until, interval))
+    out = [series('kube_cronjob_created', labels, times({dt.timedelta(0): created}), until, interval)]
+    for metric, at in (
+        ('kube_cronjob_status_last_schedule_time', scheduled),
+        ('kube_cronjob_status_last_successful_time', succeeded),
+    ):
+        if at:
+            out.append(series(metric, labels, times({time: time for time in at}), until, interval))
     return out
 
 
-def scheduled_jobs(group: Group) -> Iterator[Case]:
-    """Each row's CronJob healthy, never scheduled, failing its first run, succeeding late, and failing after success.
+def _job_case(job: ScheduledJob, kind: str, inputs: Sequence[Series], checks: Sequence[Check]) -> Case:
+    """A case of the row's on its clock, which is a run of its own (`SCHEDULED_JOB_PARTS`)."""
+    name, clock = f'{job.namespace}/{job.cronjob}: {kind}', _clock(job)
+    return Case(name, inputs, checks, clock, part=name, evaluation=clock)
 
-    The last case fails the row's first run beside every other row's CronJob
-    running healthily, which tells the alerts of rows that share a name apart.
-    `RESTARTED_ROW` has kube-state-metrics restart besides (`_restarted`).
-    A row's cases run for a few of its periods, on its clock (`_clock`), and
-    each case is a run of its own (`SCHEDULED_JOB_PARTS`): a row's case takes
-    up to about `STEPS_PER_PERIOD` evaluations per period, so the family's
-    cases in one run would take a share of the run's bound that grows with
-    every row.
+
+def _healthy(
+    job: ScheduledJob,
+    until: dt.timedelta,
+    clock: dt.timedelta,
+    *,
+    first: dt.timedelta,
+    run: dt.timedelta,
+    created: dt.timedelta = dt.timedelta(0),
+) -> list[Series]:
+    """The row's CronJob, its runs scheduled from `first` on, a period apart, and each succeeding `run` after it."""
+    runs = [first + job.period * k for k in range((until - first) // job.period + 1)]
+    return _cronjob(job, until, clock, created=created, scheduled=runs, succeeded=[at + run for at in runs])
+
+
+def scheduled_jobs(group: Group) -> Iterator[Case]:
+    """Every scenario of a CronJob on one row, and on each other row the one that reads what the row gives the rules.
+
+    A row gives the family's templates, `stale` and `failed`, its CronJob, its
+    period and its deadline. Beside those only its alerts' name and their
+    playbook tell its rules from another row's.
+
+    - **Every row** fails its first run beside every other row's CronJob
+      running healthily (`_beside_the_others`), read to either side of its
+      deadline and of its `max_age`. That is the case a row's selector can
+      fail, and it fires both of the row's rules at the row's own times.
+    - **`RESTARTED_ROW` alone** has the scenarios that read the templates'
+      logic (`_scenarios`) -- healthy, never scheduled, failing its first
+      run, succeeding late, and failing after a success -- and
+      kube-state-metrics' restarts (`_restarted`). On another row each would
+      prove the same logic again at other numbers.
+
+    Each case is a run of its own, on its row's clock (`_clock`), so that the
+    workers share them and no run grows with the rows.
     """
 
-    def alerts(job: ScheduledJob) -> tuple[Rule, Rule]:
+    def rules(job: ScheduledJob) -> tuple[Rule, Rule]:
         selected = {'namespace': job.namespace, 'cronjob': job.cronjob}
         return group.rule(f'{job.alert}Stale', **selected), group.rule(f'{job.alert}Failed', **selected)
 
-    def fire(rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timedelta) -> list[Alert]:
+    for job in SCHEDULED_ROWS:
+        yield _beside_the_others(job, *rules(job))
+    yield from _scenarios(RESTARTED_ROW, *rules(RESTARTED_ROW))
+    yield from _restarted(RESTARTED_ROW, *rules(RESTARTED_ROW))
+
+
+def _beside_the_others(job: ScheduledJob, stale: Rule, failed: Rule) -> Case:
+    """The row's first run fails and no other follows, while every other row's CronJob runs healthily.
+
+    Each check reads every row's alerts of its kind, so that a rule reading
+    another row's CronJob is seen, also where the two rows share an alert's
+    name. Between the first threshold and the last a check reads the alerts of
+    that threshold's kind alone, since a deadline can end within a margin of
+    `max_age`.
+
+    Every other row's CronJob was created twice its `max_age` ahead of the
+    case, and its first run is scheduled a step into it. So at every check
+    its success alone keeps its alerts silent, and each of its rules is
+    held to read it, however long its period is. Each of its runs succeeds a
+    step after it is scheduled, the soonest its series spell, so that no
+    evaluation finds one late.
+    """
+    clock = _clock(job)
+    margin = clock * MARGIN_STEPS
+    due, old = job.period + job.deadline, conventions.max_age(job.period)
+    until = old + margin * 2
+    stales, faileds = (sorted({f'{row.alert}{kind}' for row in SCHEDULED_ROWS}) for kind in ('Stale', 'Failed'))
+
+    def reads(at: dt.timedelta, names: Sequence[str], *firing: Alert) -> list[Check]:
+        return [Check(at, name, [alert for alert in firing if alert.rule['alert'] == name]) for name in names]
+
+    return _job_case(
+        job,
+        EVERY_ROW_CASE,
+        [
+            *_cronjob(job, until, clock, scheduled=[job.period]),
+            *(
+                one
+                for row in SCHEDULED_ROWS
+                if row != job
+                for one in _healthy(
+                    row, until, clock, first=clock, run=clock, created=conventions.max_age(row.period) * -2
+                )
+            ),
+        ],
+        [
+            *reads(due - margin, [*stales, *faileds]),
+            *reads(due + margin, faileds, _job_alert(failed, job, due + margin, job.period)),
+            *reads(old - margin, stales),
+            *reads(
+                old + margin,
+                [*stales, *faileds],
+                _job_alert(stale, job, old + margin, dt.timedelta(0)),
+                _job_alert(failed, job, old + margin, job.period),
+            ),
+        ],
+    )
+
+
+def _scenarios(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
+    """The row's CronJob healthy, never scheduled, failing its first run, succeeding late, and failing after success."""
+
+    def fire(rule: Rule, at: dt.timedelta, since: dt.timedelta) -> list[Alert]:
         return [_job_alert(rule, job, at, since)]
 
-    def healthy(job: ScheduledJob, until: dt.timedelta, clock: dt.timedelta, run: dt.timedelta) -> list[Series]:
-        """The row's CronJob, each run scheduled at a period's end and succeeding `run` after it."""
-        runs = [job.period * k for k in range(1, until // job.period + 1)]
-        return _cronjob(job, until, clock, scheduled=runs, succeeded=[at + run for at in runs])
+    def quiet(*at: dt.timedelta) -> list[Check]:
+        return [Check(time, rule['alert']) for time in at for rule in (stale, failed)]
 
-    for job in SCHEDULED_ROWS:
-        stale, failed = alerts(job)
-        period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
-        clock = _clock(job)
-        margin, run = clock * MARGIN_STEPS, clock * RUN_STEPS
-        name = f'{job.namespace}/{job.cronjob}'
-
-        def of_row(
-            kind: str, inputs: Sequence[Series], checks: Sequence[Check], row: str = name, clock: dt.timedelta = clock
-        ) -> Case:
-            return Case(f'{row}: {kind}', inputs, checks, clock, part=f'{row}: {kind}', evaluation=clock)
-
-        def quiet(*at: dt.timedelta, stale: Rule = stale, failed: Rule = failed) -> list[Check]:
-            return [Check(time, rule['alert']) for time in at for rule in (stale, failed)]
-
-        until = period * 5
-        yield of_row(
-            'every run succeeds',
-            healthy(job, until, clock, run),
-            quiet(period / 2, period + deadline + margin, age + margin, period * 2 + deadline + margin),
-        )
-        yield of_row(
-            'never scheduled',
-            _cronjob(job, until, clock),
-            [
-                *quiet(age - margin),
-                Check(age + margin, stale['alert'], fire(stale, job, age + margin, dt.timedelta(0))),
-                Check(age + margin, failed['alert']),
-            ],
-        )
-        yield of_row(
-            'the first run fails',
-            _cronjob(job, until, clock, scheduled=[period]),
-            [
-                *quiet(period + deadline - margin),
-                Check(
-                    period + deadline + margin, failed['alert'], fire(failed, job, period + deadline + margin, period)
-                ),
-                Check(age + margin, stale['alert'], fire(stale, job, age + margin, dt.timedelta(0))),
-                Check(age + margin, failed['alert'], fire(failed, job, age + margin, period)),
-            ],
-        )
-        yield of_row(
-            'the first run succeeds just inside its deadline',
-            _cronjob(job, until, clock, scheduled=[period], succeeded=[period + deadline - margin]),
-            quiet(period + deadline - 2 * margin, period + deadline + margin, age + margin),
-        )
-        recovery = period * 3 + run
-        yield of_row(
-            'a run fails after one succeeds, and the next succeeds',
-            _cronjob(job, until, clock, scheduled=[period, period * 2, period * 3], succeeded=[period + run, recovery]),
-            [
-                *quiet(period * 2 + deadline - margin),
-                Check(
-                    period * 2 + deadline + margin,
-                    failed['alert'],
-                    fire(failed, job, period * 2 + deadline + margin, period * 2),
-                ),
-                Check(period + run + age - margin, stale['alert']),
-                Check(
-                    period + run + age + margin,
-                    stale['alert'],
-                    fire(stale, job, period + run + age + margin, period + run),
-                ),
-                Check(recovery - margin, failed['alert'], fire(failed, job, recovery - margin, period * 3)),
-                *quiet(recovery + margin),
-            ],
-        )
-        failing = period + deadline + margin
-        until = failing + margin
-        others = [other for other in SCHEDULED_ROWS if other != job]
-        names = sorted({rule['alert'] for other in SCHEDULED_ROWS for rule in alerts(other)})
-        # Each other row's runs succeed a step of this row's clock after they
-        # are scheduled, the soonest its series spell, inside every deadline.
-        yield of_row(
-            'the first run fails, every other CronJob healthy',
-            [
-                *_cronjob(job, until, clock, scheduled=[period]),
-                *(one for other in others for one in healthy(other, until, clock, clock)),
-            ],
-            [
-                Check(failing, alert, fire(failed, job, failing, period) if alert == failed['alert'] else [])
-                for alert in names
-            ],
-        )
-    yield from _restarted(RESTARTED_ROW, *alerts(RESTARTED_ROW))
+    period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
+    clock = _clock(job)
+    margin, run = clock * MARGIN_STEPS, clock * RUN_STEPS
+    until = period * 5
+    yield _job_case(
+        job,
+        'every run succeeds',
+        _healthy(job, until, clock, first=period, run=run),
+        quiet(period / 2, period + deadline + margin, age + margin, period * 2 + deadline + margin),
+    )
+    yield _job_case(
+        job,
+        'never scheduled',
+        _cronjob(job, until, clock),
+        [
+            *quiet(age - margin),
+            Check(age + margin, stale['alert'], fire(stale, age + margin, dt.timedelta(0))),
+            Check(age + margin, failed['alert']),
+        ],
+    )
+    yield _job_case(
+        job,
+        'the first run fails',
+        _cronjob(job, until, clock, scheduled=[period]),
+        [
+            *quiet(period + deadline - margin),
+            Check(period + deadline + margin, failed['alert'], fire(failed, period + deadline + margin, period)),
+            Check(age + margin, stale['alert'], fire(stale, age + margin, dt.timedelta(0))),
+            Check(age + margin, failed['alert'], fire(failed, age + margin, period)),
+        ],
+    )
+    yield _job_case(
+        job,
+        'the first run succeeds just inside its deadline',
+        _cronjob(job, until, clock, scheduled=[period], succeeded=[period + deadline - margin]),
+        quiet(period + deadline - 2 * margin, period + deadline + margin, age + margin),
+    )
+    recovery = period * 3 + run
+    yield _job_case(
+        job,
+        'a run fails after one succeeds, and the next succeeds',
+        _cronjob(job, until, clock, scheduled=[period, period * 2, period * 3], succeeded=[period + run, recovery]),
+        [
+            *quiet(period * 2 + deadline - margin),
+            Check(
+                period * 2 + deadline + margin,
+                failed['alert'],
+                fire(failed, period * 2 + deadline + margin, period * 2),
+            ),
+            Check(period + run + age - margin, stale['alert']),
+            Check(
+                period + run + age + margin,
+                stale['alert'],
+                fire(stale, period + run + age + margin, period + run),
+            ),
+            Check(recovery - margin, failed['alert'], fire(failed, recovery - margin, period * 3)),
+            *quiet(recovery + margin),
+        ],
+    )
 
 
 def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
@@ -2566,16 +2659,12 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
     period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
     clock = _clock(job)
     margin = clock * MARGIN_STEPS
-    row = f'{job.namespace}/{job.cronjob}'
-
-    def case(kind: str, inputs: Sequence[Series], checks: Sequence[Check]) -> Case:
-        return Case(f'{row}: {kind}', inputs, checks, clock, part=f'{row}: {kind}', evaluation=clock)
-
     inside = period + clock * (deadline / 2 // clock)
     after = age + margin * 2
     during = after + RESTART / 2
     until = after + RESTART + margin
-    yield case(
+    yield _job_case(
+        job,
         'kube-state-metrics restarts while the first run fails',
         _cronjob(job, until, clock, scheduled=[period], restarts=[inside, after]),
         [
@@ -2591,7 +2680,8 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
     )
     back = period * 2 + clock * (deadline / 2 // clock)
     until = back + margin * 2
-    yield case(
+    yield _job_case(
+        job,
         'a run fails, and the next succeeds as kube-state-metrics comes back from a restart',
         _cronjob(job, until, clock, scheduled=[period, period * 2], succeeded=[back], restarts=[back - RESTART]),
         [
@@ -4026,24 +4116,24 @@ def _hath(group: Group) -> Iterator[Case]:
 #: The scheduled-job family's group, by the name the program declares it under.
 SCHEDULED_JOBS_GROUP = 'scheduled-jobs'
 
-#: The cases `scheduled_jobs` gives each row, each a `vmalert-tool` run of its own.
+#: The case `scheduled_jobs` gives every row.
+EVERY_ROW_CASE = 'the first run fails, every other CronJob healthy'
+#: The cases it gives `RESTARTED_ROW` beside that one, and those that restart kube-state-metrics.
 SCHEDULED_JOB_CASES = (
     'every run succeeds',
     'never scheduled',
     'the first run fails',
     'the first run succeeds just inside its deadline',
     'a run fails after one succeeds, and the next succeeds',
-    'the first run fails, every other CronJob healthy',
 )
-#: The cases `scheduled_jobs` gives `RESTARTED_ROW` beside those, each a run of its own.
 RESTART_CASES = (
     'kube-state-metrics restarts while the first run fails',
     'a run fails, and the next succeeds as kube-state-metrics comes back from a restart',
 )
 #: The scheduled-job family's runs, one per case, named as the case is.
 SCHEDULED_JOB_PARTS = (
-    *(f'{job.namespace}/{job.cronjob}: {kind}' for job in SCHEDULED_ROWS for kind in SCHEDULED_JOB_CASES),
-    *(f'{RESTARTED_ROW.namespace}/{RESTARTED_ROW.cronjob}: {kind}' for kind in RESTART_CASES),
+    *(f'{job.namespace}/{job.cronjob}: {EVERY_ROW_CASE}' for job in SCHEDULED_ROWS),
+    *(f'{RESTARTED_ROW.namespace}/{RESTARTED_ROW.cronjob}: {kind}' for kind in (*SCHEDULED_JOB_CASES, *RESTART_CASES)),
 )
 
 
