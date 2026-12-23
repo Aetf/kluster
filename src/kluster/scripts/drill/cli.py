@@ -4,7 +4,9 @@
     drill rebuild <step>     run one step again from its first part: 0 to 9, or `pass`
 
 `--legacy-context` names the legacy cluster whose sealing keys step 8 carries,
-in the workstation's default kubeconfig, or `none` once that cluster is gone.
+in the workstation's default kubeconfig. Without it no legacy cluster is
+read and no key is carried, and the run says at its opening which values stay
+closed. No record keeps it, so a run gone on from later is given it again.
 
 Run as `mise x -- uv run drill rebuild` from the root of the checkout that
 holds `.credentials/`, as every command of operations.md §3.5 is. Before
@@ -39,6 +41,13 @@ STOPPED = 1
 REFUSED = 2
 
 
+def _legacy_context(value: str) -> str:
+    """The context `value` names; `none` is refused here, where it would otherwise be looked up as a context."""
+    if value == 'none':
+        raise argparse.ArgumentTypeError('it names a context; leave the option out to carry no legacy key')
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='drill',
@@ -59,11 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
     _ = rebuild.add_argument('step', nargs='?', choices=[step.key for step in steps.SEQUENCE])
     _ = rebuild.add_argument(
         '--legacy-context',
-        default=steps.LEGACY_CONTEXT,
+        type=_legacy_context,
         metavar='<context>',
         help=(
             "the legacy cluster's context in the workstation's default kubeconfig, whose sealing keys step 8 carries; "
-            f'`{steps.NO_LEGACY}` once that cluster is gone (default: %(default)s)'
+            'given to each run until it has. Without it no legacy cluster is read and no key of one is carried'
         ),
     )
     return parser

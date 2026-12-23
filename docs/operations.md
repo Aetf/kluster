@@ -1901,9 +1901,19 @@ replacement: §3.6, and §3.7 where no member is left.
     the backup bucket before they start (storage.md §5), under the
     monitoring namespace's writer key, and the readings below hold the
     history to its baseline and both stores to their last backups. A
-    ciphertext ported from the legacy cluster
-    opens under a legacy key, which step 8 carries again until the
-    decommission.
+    ciphertext ported from the legacy cluster is the exception until the
+    decommission seals it again: it opens under a legacy key alone,
+    which step 8 carries only where the run names that cluster.
+
+    **A rebuild assumes no other cluster.** Steps 0 to 3 read the
+    running cluster, because the drill makes the loss itself. Steps 4 to
+    9, and what a run gone on from later does ahead of its first part,
+    read nothing the loss took, and nor do the pass readings: the
+    stacks' states, `main`, the escrow and the kit, the cloud, the
+    forge, the hosts and this workstation's own files outlive it, and
+    the cluster they read is the rebuilt one. What steps 0 to 3 read of
+    the old cluster they take from the record. The legacy cluster is
+    read only where `--legacy-context` names it.
 
     **Every backed claim and every database starts from its own copy.**
     Step 8's chain makes each of them again. A backed claim of `local`
@@ -2030,8 +2040,7 @@ replacement: §3.6, and §3.7 where no member is left.
     -   **The kit's password**, for step 8's sealing key, unless
         `credentials kit password remember` keeps it. Opening the kit
         proves it, and the recovery key it gives stays in the drill's
-        memory, in no argument, environment, file or transcript. The
-        legacy cluster, whose keys step 8 carries, is read here as well.
+        memory, in no argument, environment, file or transcript.
     -   **The capacity reading**, pasted from Cloud Shell, where OCI
         refuses the drill its own report (§3.4).
     -   **The word, `go`**, which licenses the rest: the applications
@@ -2039,6 +2048,18 @@ replacement: §3.6, and §3.7 where no member is left.
         rewritten, and the cluster is rebuilt from its last copies. It
         is recorded with its time. Step 0 asks for it each time it runs,
         so a stand-down voids it.
+
+    **The opening also says what the rebuild leaves closed.** Where no
+    legacy cluster is named, it lists every value on `main` that was
+    ported from one, whose applications will not start (step 8). The
+    list is read off the stack files, so it asks no cluster, and it
+    stops nothing: where a file does not read, the drill says so in the
+    list's place and goes on. A run gone on from later prints it again.
+    Where one is named and step 8 is ahead of the run, its keys are read
+    here, and a legacy cluster that does not answer stops the run while
+    every application still runs. A run gone on from later reads them
+    again until step 8 has carried them, and goes on without the option
+    where that cluster answers no more.
 
     **After the opening, only what failed asks:** `stand down`, until an
     instance has ended; `again`, or the `--keep` that `make-again`
@@ -2414,11 +2435,12 @@ replacement: §3.6, and §3.7 where no member is left.
     **Step 8: the sealing keys, then `k8s-base` and `apps` from empty,
     by a dispatched chain.** `drill rebuild 8` does what `credentials
     derived sealing-key restore` does, over the recovery key the opening
-    took from the kit, carries the legacy keys, refreshes the states of
-    `k8s-base` and `apps`, then enables the two workflows and dispatches
-    `deploy.yml` on `main`. It lists the dispatched runs of `deploy.yml`
-    before a dispatch, so that the run the dispatch created is the one
-    listed after it and not before, comparing no clock.
+    took from the kit, carries the keys of a legacy cluster the run
+    names, refreshes the states of `k8s-base` and `apps`, then enables
+    the workflows step 0 disabled and dispatches `deploy.yml` on `main`.
+    It lists the dispatched runs of `deploy.yml` before a dispatch, so
+    that the run the dispatch created is the one listed after it and not
+    before, comparing no clock.
 
     The sealing key comes first because a controller reads its keys at
     its start: one that starts beside the generations opens every value
@@ -2431,23 +2453,39 @@ replacement: §3.6, and §3.7 where no member is left.
     (credentials.md §4). So the step started over is right however far
     the last one got.
 
-    **Until the legacy cluster's decommission, the carry of the legacy
-    sealing keys comes next**, beside `restore`, for the same reason:
-    the first controller then opens every ported ciphertext as well, and
-    no workload that reads one is waited for in vain. Each opens only
-    under a legacy key (the legacy sealing key's row in credentials.md
-    §3, and declarative/workloads.md §5), and the rebuild took the
-    carried copies with etcd. The drill makes the carry by the rule of
+    **Where the run names the legacy cluster, the carry of its sealing
+    keys comes next**, beside `restore`, for the same reason: the first
+    controller then opens every ported ciphertext as well, and no
+    workload that reads one is waited for in vain. Each opens only under
+    a legacy key (the legacy sealing key's row in credentials.md §3, and
+    declarative/workloads.md §5), and the rebuild took the carried
+    copies with etcd. `--legacy-context <context>` names the cluster, by
+    its context in the workstation's `$XDG_CONFIG_HOME/kube/config`. The
+    record does not keep it, so every run is given it until the carry
+    has passed. The drill makes the carry by the rule of
     cluster/migration.md §1 item 5: it reads the legacy cluster's active
     keys, writes each that starts before generation 1 of the escrowed
     key, and leaves the rest. The key material passes through its memory
     and a pipe, and the transcript holds the names and the start dates.
     Where no key is to be carried, it dispatches nothing. A key the
     cluster holds already is not written again, so the step started over
-    is right here too. The legacy cluster is the context
-    `--legacy-context` names in the workstation's
-    `$XDG_CONFIG_HOME/kube/config`, `default` unless given, and
-    **`--legacy-context none` says it is gone**, which carries nothing.
+    is right here too.
+
+    **A run that names no legacy cluster carries nothing, and goes on.**
+    Until the decommission has sealed the ported ciphertexts again
+    (cluster/migration.md §4), the rebuilt cluster opens none of them,
+    the applications that read one do not start, and `up-apps` fails on
+    them at step 9. The step prints the opening's list of them once
+    more. Where the legacy cluster still answers, `drill rebuild 8
+    --legacy-context <context>` puts it right for as long as the run's
+    record stands: it carries the keys, restarts the controller, which
+    reads them as it starts, and dispatches the chain again. Where it is
+    gone, each value is had again as credentials.md §2.2 says of its
+    class.
+
+    The carry, with its option and that list, is a layer that goes with
+    the legacy cluster: the decommission removes it once no value on
+    `main` opens under a legacy key alone.
 
     Each refresh runs under the committed kubeconfig copy, which
     authenticates, the PKI and the endpoint being kept, and drops every

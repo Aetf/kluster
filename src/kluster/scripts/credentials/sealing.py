@@ -671,6 +671,12 @@ def committed_ciphertexts(directory: Path) -> list[Ciphertext]:
     return found
 
 
+def ported(ciphertexts: Sequence[Ciphertext]) -> list[Ciphertext]:
+    """Those of `ciphertexts` that no census row places in the stack holding them: each was ported from the legacy cluster."""
+    rows = conventions.sealed.VALUES
+    return [each for each in ciphertexts if (row := rows.get(each.name)) is None or row.stack != each.stack]
+
+
 def refusal(
     ciphertext: Ciphertext, sealed: conventions.sealed.SealedValue, key_file: Path, *, run: Kubeseal = run_kubeseal
 ) -> str | None:
@@ -724,6 +730,7 @@ __all__ = (
     'draw_key',
     'key_secret_name',
     'not_before',
+    'ported',
     'private_file',
     'public_key',
     'refusal',

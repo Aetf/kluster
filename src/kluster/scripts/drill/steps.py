@@ -99,10 +99,6 @@ GATEWAY_HEALTH = (
     '--state',
 )
 
-#: The legacy cluster's context in the workstation's default kubeconfig, and
-#: the name that takes the carry of its sealing keys out once it is gone.
-LEGACY_CONTEXT, NO_LEGACY = 'default', 'none'
-
 #: The label Talos gives every control plane.
 CONTROL_PLANE_LABEL = 'node-role.kubernetes.io/control-plane'
 
@@ -126,8 +122,9 @@ def _restore_sealing_key(vault: escrow.Vault) -> sealing.Restore:
 class Sitting:
     """What one run of the drill holds across its steps, in memory alone."""
 
-    #: The context of the legacy cluster whose sealing keys step 8 carries, or `NO_LEGACY`.
-    legacy: str = LEGACY_CONTEXT
+    #: The context of the legacy cluster whose sealing keys step 8 carries, or
+    #: None, under which no legacy cluster is read and nothing is carried.
+    legacy: str | None = None
     #: The keys of the steps this run takes, unless one stops.
     ahead: tuple[str, ...] = ()
     #: The escrow, opened with the kit at the start of a run that restores the
@@ -284,19 +281,19 @@ class Context:
 
         return sealing.Cluster(kubeconfig, run=run)
 
-    def legacy_cluster(self) -> sealing.Cluster:
+    def legacy_cluster(self, context: str) -> sealing.Cluster:
         """The legacy cluster's, in the workstation's default kubeconfig, which stands beside the cluster's own."""
-        return self.sealing_cluster(self.legacy_kubeconfig, '--context', self.sitting.legacy)
+        return self.sealing_cluster(self.legacy_kubeconfig, '--context', context)
 
     @property
     def legacy_kubeconfig(self) -> Path:
         return self.kubeconfig.with_name('config')
 
-    def legacy_key(self, key: sealing.ClusterKey) -> sealing.SealingKey:
+    def legacy_key(self, context: str, key: sealing.ClusterKey) -> sealing.SealingKey:
         """A sealing key of the legacy cluster with its private half, which reaches this process's memory and nothing else."""
         done = self.session.run(
             [
-                *('kubectl', '--kubeconfig', str(self.legacy_kubeconfig), '--context', self.sitting.legacy),
+                *('kubectl', '--kubeconfig', str(self.legacy_kubeconfig), '--context', context),
                 *('--namespace', conventions.SEALING_NAMESPACE, 'get', 'secret', key.name),
                 *('--output', r'jsonpath={.data.tls\.key}'),
             ],
@@ -936,12 +933,10 @@ def _open_kit(ctx: Context) -> bool:
 
 
 def _ready_for_the_keys(ctx: Context) -> bool:
-    """What step 8 needs of this machine, had ahead of the first step where this run comes to it: the kit open, and the legacy cluster answering."""
+    """What step 8 needs of this machine, had ahead of the first step where this run comes to it: the kit open."""
     if KEYS not in ctx.sitting.ahead:
         return True
     passed = ctx.record.passed_parts(KEYS)
-    if 'carry' not in passed and ctx.sitting.legacy != NO_LEGACY:
-        ctx.note(f'the legacy cluster answers, and holds {len(ctx.legacy_cluster().keys())} sealing key(s)')
     return 'sealing' in passed or ctx.sitting.vault is not None or _open_kit(ctx)
 
 
@@ -982,6 +977,7 @@ def _go(ctx: Context) -> Verdict:
             f'`drill rebuild {STEPS[0].key}` takes them again'
         )
         return NO_READING
+    _legacy_at_the_opening(ctx)
     if not _ready_for_the_keys(ctx):
         return NO_READING
     if not _report_capacity(ctx):
@@ -998,6 +994,7 @@ def at_start(ctx: Context) -> Verdict:
     """What a run that goes on past the opening lacks of it, given ahead of its first part; a run still to come to the opening is given it there."""
     if 'go' not in ctx.record.passed_parts(STEPS[0].key):
         return PASS
+    _legacy_at_the_opening(ctx)
     if not _ready_for_the_keys(ctx):
         return NO_READING
     if 'stop' in ctx.record.passed_parts(LOSS):
@@ -1694,12 +1691,70 @@ def _restore_key(ctx: Context) -> Verdict:
     return PASS
 
 
+# The carry of the legacy sealing keys is a layer that goes with the legacy
+# cluster. It is everything from here to `_carry`, the part `carry`, each call
+# of `_legacy_at_the_opening`, `Context.sealing_cluster` with the `legacy_*`
+# members beside it, `Sitting.legacy`, and `--legacy-context`. It is removed
+# once no value on `main` opens under a legacy key alone: when the decommission
+# has sealed every ported one again under the escrowed key (cluster/migration.md
+# §4 item 4).
+
+#: The names of the legacy keys the last carry left in the cluster; none where no legacy cluster was named.
+CARRIED = 'legacy keys carried'
+
+
+def _say_left_closed(ctx: Context) -> None:
+    """The values a rebuild that carries no legacy key leaves closed, read off `main` with no cluster asked.
+
+    It stops no run: stack files that do not read are said to be so, in place of the list.
+    """
+    try:
+        ported = {f'{it.name} ({it.stack})' for it in sealing.ported(sealing.committed_ciphertexts(ctx.checkout))}
+    except Exception as exc:  # noqa: BLE001 -- the list is advice, and a file that does not read in any way costs the list alone
+        ctx.note(
+            'NO LEGACY SEALING KEY IS CARRIED, since no legacy cluster is named. Which values on `main` that leaves '
+            f'closed is not read ({type(exc).__name__}: {exc})'
+        )
+        return
+    if not ported:
+        ctx.note('no legacy cluster is named, and `main` holds no value ported from one: no legacy key is carried')
+        return
+    ctx.note(
+        'NO LEGACY SEALING KEY IS CARRIED, since no legacy cluster is named. The rebuilt cluster opens none of the '
+        f'values ported from one, and an application that reads one does not start: {", ".join(sorted(ported))}. Where '
+        'the legacy cluster still answers, `--legacy-context <context>` carries its keys: give it to every run until step '
+        f'{KEYS} has carried them, or run `drill rebuild {KEYS}` with it afterward. Where it is gone, credentials.md '
+        '§2.2 says how each value is had again'
+    )
+
+
+def _legacy_at_the_opening(ctx: Context) -> None:
+    """Ahead of anything that stops: the named legacy cluster answering, or what stays closed where none is named.
+
+    A run that names one only once the carry has passed with none named is
+    told that the step has to run again for it.
+    """
+    legacy = ctx.sitting.legacy
+    if 'carry' in ctx.record.passed_parts(KEYS):
+        if legacy is not None and ctx.record.fact(CARRIED) == []:
+            ctx.note(
+                f'the carry of step {KEYS} passed with no legacy cluster named, and this run makes none: `drill '
+                f'rebuild {KEYS} --legacy-context {legacy}` carries the keys'
+            )
+        return
+    if legacy is None:
+        _say_left_closed(ctx)
+    elif KEYS in ctx.sitting.ahead:
+        ctx.note(f'the legacy cluster answers, and holds {len(ctx.legacy_cluster(legacy).keys())} sealing key(s)')
+
+
 def _carry(ctx: Context) -> Verdict:
     """Each legacy sealing key that starts before generation 1 does, written into the cluster (cluster/migration.md §1 item 5)."""
-    if ctx.sitting.legacy == NO_LEGACY:
-        ctx.note('no sealing key is carried: the legacy cluster is named as gone')
+    if (context := ctx.sitting.legacy) is None:
+        _say_left_closed(ctx)
+        ctx.record.keep_fact(CARRIED, [])
         return PASS
-    legacy, cluster = ctx.legacy_cluster().keys(), ctx.sealing_cluster(ctx.kubeconfig)
+    legacy, cluster = ctx.legacy_cluster(context).keys(), ctx.sealing_cluster(ctx.kubeconfig)
     present = cluster.keys()
     held = {key.name: key for key in present}
     if (first := held.get(sealing.key_secret_name(1))) is None:
@@ -1709,18 +1764,20 @@ def _carry(ctx: Context) -> Verdict:
     early = [key for key, start in starts.items() if start < sealing.not_before(first.certificate)]
     missing = [key for key in early if key.name not in held]
     for key in missing:
-        cluster.write(key.name, ctx.legacy_key(key))
+        cluster.write(key.name, ctx.legacy_key(context, key))
     for key, start in starts.items():
         ctx.note(f'{"carried" if key in early else "left"} {record.stamp(start)} {key.name}')
     if missing and cluster.controller_runs():
         cluster.restart_controller()
     if not early:
         ctx.note(
-            f'no sealing key of the context {ctx.sitting.legacy} starts before generation 1. Either the context names '
-            'another cluster than the legacy one, the rebuilt one among them: `--legacy-context` names the right '
-            'one; or the legacy cluster holds no key any more: `--legacy-context none` says so'
+            f'no sealing key of the context {context} starts before generation 1. Either the context names another '
+            'cluster than the legacy one, the rebuilt one among them: `--legacy-context` names the right one; or the '
+            'legacy cluster holds no key any more: a run without `--legacy-context` carries none'
         )
-    return _verdict(bool(early))
+        return FAIL
+    ctx.record.keep_fact(CARRIED, sorted(key.name for key in early))
+    return PASS
 
 
 def _refresh_cluster_stacks(ctx: Context) -> Verdict:

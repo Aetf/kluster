@@ -916,10 +916,8 @@ def sealing_key_check(
     held = _nothing_escrowed(registry)
     ciphertexts = sealing.committed_ciphertexts(directory)
     rows = conventions.sealed.VALUES
-    placed = [
-        ciphertext for ciphertext in ciphertexts if (row := rows.get(ciphertext.name)) and row.stack == ciphertext.stack
-    ]
-    ported = tuple(ciphertext for ciphertext in ciphertexts if ciphertext not in placed)
+    ported = tuple(sealing.ported(ciphertexts))
+    placed = [ciphertext for ciphertext in ciphertexts if ciphertext not in ported]
     keys = _sealing_keys(open_vault(), held)
     opened: dict[sealing.Ciphertext, tuple[int, ...]] = {}
     refused: dict[sealing.Ciphertext, tuple[str, ...]] = {}

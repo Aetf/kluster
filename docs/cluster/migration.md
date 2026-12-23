@@ -497,8 +497,11 @@ platform's values are [credentials.md](../credentials.md) §4.1, stages
               | mise x -- jq .spec.encryptedData
 
         A rebuild of the cluster before the decommission takes the
-        carried keys with etcd, and the rebuild drill carries them
-        again, by the rule above, before the controller is installed
+        carried keys with etcd. The rebuild drill carries them again, by
+        the rule above, before the controller is installed, where its
+        `--legacy-context` names the legacy cluster. Without it the
+        drill reads no legacy cluster and carries none, and every ported
+        ciphertext stays closed on the rebuilt cluster
         ([operations.md](../operations.md) §3.5, step 8). The legacy
         keys have no channel of their own: their last use is the
         decommission's re-sealing, which deletes them (§4).
@@ -935,7 +938,10 @@ waves leave it:
     the carried legacy key (rule 0.5) is deleted from the cluster.
     The legacy key exists in years of backups; leaving it valid would
     let any old backup copy decrypt future secrets
-    (cluster/security-audit.md).
+    (cluster/security-audit.md). The rebuild drill's carry of the legacy
+    keys, with its `--legacy-context`, is removed with it
+    ([operations.md](../operations.md) §3.5, step 8), since every value
+    then opens under the escrowed key.
 5.  Success criteria: every app serving from the new cluster with green
     backup-freshness alerts; orphan audit reports zero; legacy spend
     $0; the legacy sealing key retired; the only homelab standing

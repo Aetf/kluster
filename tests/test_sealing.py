@@ -2423,6 +2423,16 @@ def _stack_files(directory: Path, files: Mapping[str, Mapping[str, Mapping[str, 
         _ = (directory / f'Pulumi.{stack}.yaml').write_text(json.dumps({'config': config}))
 
 
+def test_a_ciphertext_is_ported_unless_a_census_row_places_it_in_the_stack_that_holds_it() -> None:
+    row = conventions.sealed.DKIM_EXIM
+    placed, no_row, elsewhere = (
+        sealing.Ciphertext(stack=stack, name=name, key='key', value='AgCiphertext')
+        for stack, name in ((row.stack, row.name), (row.stack, 'a-name-no-row-has'), ('a-stack-of-no-row', row.name))
+    )
+
+    assert sealing.ported([placed, no_row, elsewhere]) == [no_row, elsewhere]
+
+
 def test_check_says_which_generations_open_each_ciphertext_and_lists_a_ported_one_apart(
     vault: escrow.Vault, tmp_path: Path
 ) -> None:

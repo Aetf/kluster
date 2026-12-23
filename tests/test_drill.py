@@ -33,6 +33,7 @@ from typing import Any, cast
 import process_sessions
 import pytest
 import pytest_asyncio
+from committed_stack_files import StackFiles
 from engine_urns import engine_urns
 from mock_monitor import declaring
 from physical_installation import install
@@ -748,8 +749,9 @@ class Drill:
         *,
         require_main: Callable[[Path], None] = lambda _: None,
         base: dict[str, str] = BASE,
-        legacy: str = steps.LEGACY_CONTEXT,
+        legacy: str | None = None,
     ) -> int:
+        named = [] if legacy is None else ['--legacy-context', legacy]
         return cli.rebuild(
             self.checkout,
             step,
@@ -762,7 +764,7 @@ class Drill:
             require_main=require_main,
             configure=self.configure,
             sitting=steps.Sitting(
-                legacy=legacy,
+                legacy=cli.build_parser().parse_args(['rebuild', *named]).legacy_context,
                 # A kit nobody has opened, as each process finds it.
                 kit=lambda: KdbxStore(path=self.kit.path),
                 restore=self._restore,
@@ -807,10 +809,11 @@ def drill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Drill:
     kit.put(escrow.RECOVERY_ENTRY, '', RECOVERY)
     drill = Drill(checkout=checkout, stand=stand, person=operator(), stores=held, state=state, cloud=cloud, kit=kit)
     monkeypatch.setattr('getpass.getpass', drill.password)
-    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY})
     return drill
 
 
+#: The legacy cluster's context, for a case that names one.
+LEGACY = 'legacy'
 #: When the rebuilt cluster's generation 1 starts, a legacy key that starts ahead of it, and one that starts after.
 FIRST_START = dt.datetime(2026, 9, 15, tzinfo=dt.UTC)
 with pytest.MonkeyPatch.context() as _patch:
@@ -837,7 +840,7 @@ def _legacy_keys(drill: Drill, keys: Mapping[str, sealing.SealingKey]) -> None:
     )
     stand.answer('kubectl', 'apply', '--server-side', reply=done())
     stand.answer('kubectl', 'get', 'deployment', conventions.SEALING_CONTROLLER, '--ignore-not-found', reply=done())
-    legacy = ('kubectl', '--context', steps.LEGACY_CONTEXT, 'get')
+    legacy = ('kubectl', '--context', LEGACY, 'get')
     stand.answer(*legacy, 'secrets', '--selector', reply=done(_key_rows(keys)))
     for name, key in keys.items():
         stand.answer(*legacy, 'secret', name, reply=done(_encoded(key.key)))
@@ -2152,10 +2155,10 @@ def test_only_a_legacy_key_that_starts_ahead_of_generation_1_is_carried_and_no_p
     _step_8_estate(drill)
     _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY, 'sealed-secrets-new': LEFT_KEY})
 
-    assert drill.run('8') == cli.DONE
+    assert drill.run('8', legacy=LEGACY) == cli.DONE
 
     (applied,) = drill.stand.ran('kubectl', 'apply', '--server-side')
-    assert steps.LEGACY_CONTEXT not in applied.argv
+    assert LEGACY not in applied.argv
     manifest = json.loads(applied.stdin or '')
     assert manifest['metadata']['name'] == 'sealed-secrets-old'
     assert base64.b64decode(manifest['data']['tls.key']).decode() == CARRIED_KEY.key
@@ -2169,28 +2172,90 @@ def test_a_carry_with_no_key_to_carry_dispatches_nothing(drill: Drill) -> None:
     _step_8_estate(drill)
     _legacy_keys(drill, {'sealed-secrets-new': LEFT_KEY})
 
-    assert drill.run('8') == cli.STOPPED
+    assert drill.run('8', legacy=LEGACY) == cli.STOPPED
 
     assert drill.record().verdict('8') is Verdict.FAIL
     assert drill.stand.ran('gh', 'workflow') == []
 
 
 def test_a_legacy_cluster_that_does_not_answer_stops_the_run_ahead_of_any_stop(drill: Drill) -> None:
-    drill.stand.answer('kubectl', '--context', steps.LEGACY_CONTEXT, reply=done(exit=1, err='connection refused'))
+    drill.stand.answer('kubectl', '--context', LEGACY, reply=done(exit=1, err='connection refused'))
 
-    assert drill.run() == cli.STOPPED
+    assert drill.run(legacy=LEGACY) == cli.STOPPED
 
     assert drill.record().verdict('0') is Verdict.NO_READING
     assert drill.stand.ran('kubectl', 'scale') == []
 
 
-def test_a_legacy_cluster_named_as_gone_is_asked_for_nothing(drill: Drill) -> None:
+def test_a_run_that_names_no_legacy_cluster_reads_none_and_dispatches(drill: Drill) -> None:
     _step_8_estate(drill)
 
-    assert drill.run('8', legacy=steps.NO_LEGACY) == cli.DONE
+    assert drill.run('8') == cli.DONE
 
     assert drill.stand.ran('kubectl', '--context') == []
     assert drill.stand.ran('kubectl', 'apply') == []
+
+
+@pytest.mark.parametrize(
+    ('step', 'ahead_of'),
+    [('0', f'? Type `{steps.GO}`'), ('3', 'stopping ')],
+    ids=['the word at the opening', 'the stop of step 3 by name'],
+)
+def test_a_run_that_names_no_legacy_cluster_says_what_it_leaves_closed_ahead_of_the_word_and_the_stop(
+    drill: Drill, committed_stack_files: StackFiles, step: str, ahead_of: str
+) -> None:
+    ported = {'relay': {'password': 'AgCiphertext'}}
+    row = conventions.sealed.DKIM_EXIM
+    sealed_here = {row.name: dict.fromkeys(row.keys, 'AgCiphertext')}
+    held = {f'{committed_stack_files.project}:{conventions.sealed.CONFIG_KEY}': ported | sealed_here}
+    _ = (drill.checkout / f'Pulumi.{row.stack}.yaml').write_text(json.dumps({'config': held}))
+    if step == '3':
+        _instances(drill)
+
+    assert drill.run(step) == cli.DONE
+
+    transcript = (drill.directory / f'step-{step}.log').read_text()
+    assert f'relay ({row.stack})' in transcript[: transcript.index(ahead_of)]
+    assert f'{row.name} (' not in transcript
+    assert drill.stand.ran('kubectl', '--context') == []
+
+
+@pytest.mark.parametrize(
+    'content',
+    ['config: {{"{key}": a scalar}}', 'config: [a, list]', 'config: {{unclosed'],
+    ids=['a value of another shape', 'a configuration that is no mapping', 'no YAML'],
+)
+@pytest.mark.parametrize('step', ['0', '8'])
+def test_a_stack_file_that_does_not_read_stops_no_run_that_names_no_legacy_cluster(
+    drill: Drill, committed_stack_files: StackFiles, step: str, content: str
+) -> None:
+    if step == '8':
+        _step_8_estate(drill)
+    key = f'{committed_stack_files.project}:{conventions.sealed.CONFIG_KEY}'
+    _ = (drill.checkout / 'Pulumi.apps.yaml').write_text(content.format(key=key))
+
+    assert drill.run(step) == cli.DONE
+
+
+def test_none_is_refused_as_a_legacy_context_before_any_command_runs(drill: Drill) -> None:
+    with pytest.raises(SystemExit):
+        _ = drill.run('0', legacy='none')
+
+    assert drill.stand.calls == []
+
+
+@pytest.mark.parametrize(('carried_from', 'told'), [(None, True), (LEGACY, False)], ids=['none named', 'keys carried'])
+def test_a_legacy_cluster_named_after_the_carry_is_answered_with_step_8_only_where_that_carried_nothing(
+    drill: Drill, carried_from: str | None, told: bool
+) -> None:
+    _step_8_estate(drill)
+    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY})
+    assert drill.run('8', legacy=carried_from) == cli.DONE
+    drill.said.clear()
+
+    _ = drill.run('9', legacy=LEGACY)
+
+    assert (f'`drill rebuild 8 --legacy-context {LEGACY}`' in '\n'.join(drill.said)) is told
 
 
 def _watched(drill: Drill) -> list[str]:
