@@ -500,11 +500,14 @@ machine_secrets
         runner's default `GracefulShutdownTimeout`). So every runbook
         that reboots or replaces a control plane that answers moves
         etcd's leadership off it first (operations.md §2.1, §2.7, §3.1,
-        §3.4). The others have no leader to hand over: a reset of a
-        machine that does not answer (operations.md §3, step 5) cannot
-        reach it, and the rebuilds (operations.md §3.5, §3.6, §3.7) take
-        every member down together or start where quorum is already
-        gone, so no member is left to take the lead.
+        §3.4, §12.3, and the reboot in step 3 of §3). The others have no
+        leader to hand over: a reset of a machine that does not answer
+        (operations.md §3, step 5) cannot reach it, a control plane
+        whose member is not healthy is reset behind a reading that
+        another member leads (operations.md §3.1), and the rebuilds
+        (operations.md §3.5, §3.6, §3.7) take every member down together
+        or start where quorum is already gone, so no member is left to
+        take the lead.
 
     **A change to `cluster.etcd` reaches a member only when its etcd
     starts again.** `cluster` is among the fields Talos applies

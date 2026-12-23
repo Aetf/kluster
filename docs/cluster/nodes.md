@@ -1220,7 +1220,9 @@ by construction; Tier 0 remains the foundation everything else sits on:
     failure domains: A1 capacity is per-AD, so a fleet packed into one
     AD draws its replacements from a single pool — and "replace at
     leisure" below assumes that pool has something in it. Degradation
-    ladder: lose
+    ladder: a node that still answers, with a fault in what EPHEMERAL
+    holds → quorum holds, and its EPHEMERAL is made again in place, in
+    minutes and with no capacity to hunt (operations.md §3.1); lose
     1 node → quorum holds, replace at leisure (the capacity hold, §3.2);
     lose 2 → etcd disaster recovery from the surviving member
     (re-bootstrap single-member, scale back to 3 — minutes-to-an-hour of

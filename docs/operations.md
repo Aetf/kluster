@@ -452,9 +452,9 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 
     1.  **Read the members.**
         `mise x -- talosctl -n <cp1>,<cp2>,<cp3> etcd status` lists
-        three rows, each naming the same `LEADER` and no `ERRORS`, and
-        the leader is the row whose `MEMBER` and `LEADER` match.
-        Anything else stops the run.
+        three rows, each naming the same `LEADER`, `false` under
+        `LEARNER` and no `ERRORS`, and the leader is the row whose
+        `MEMBER` and `LEADER` match. Anything else stops the run.
     2.  **Reboot each control plane that does not lead, in turn**:
         `mise x -- talosctl -n <cp> reboot --drain`, which cordons the
         node, evicts its pods, reboots it and lifts the cordon. It returns
@@ -825,10 +825,10 @@ starts the hold over nor resolves the alert (§6.4). Most nodes that stop being 
 replacement: a reboot, a kubelet that restarts, the node's network or
 its KubeSpan link coming back. The runbooks below are for a machine that is
 gone, so the readings come first, from the root of the checkout that
-holds `.credentials/`, with `tal`, `ip_of` and `WORKER` the setup of
-physical/gateway-cutover.md §8.1, `kub`, `physical` and `ocid` as §3.1
-defines them, and `<address>` the node's, `ip_of <node>` for a control
-plane and `$WORKER` for the worker:
+holds `.credentials/`, with `tal`, `ip_of`, `CPS` and `WORKER` the setup
+of physical/gateway-cutover.md §8.1, `kub`, `physical` and `ocid` as
+§3.1 defines them, and `<address>` the node's, `ip_of <node>` for a
+control plane and `$WORKER` for the worker:
 
 1.  **What the API server last heard.** `kub describe node <node>`:
     the `Ready` condition's reason and message. `NodeStatusUnknown`,
@@ -850,6 +850,22 @@ plane and `$WORKER` for the worker:
     a `kubelet` that is not running is read in
     `tal -n <address> logs kubelet`. A node that runs every service and
     stays not ready is a node the API server cannot reach, step 4.
+
+    A control plane whose `etcd`, `cri` or `kubelet` does not stay
+    `Running` and `OK`, for a cause its log puts in what EPHEMERAL
+    holds, or whose EPHEMERAL does not mount (reading 2 of §3.1's "A
+    fault in what EPHEMERAL holds"), is rebooted, by
+    `tal -n <address> reboot`, once `tal -n "$CPS" etcd status` shows
+    the other two control planes on one leader, `false` under `LEARNER`,
+    with no error, or with none but the alarm that reading 1 there
+    passes, and after `tal -n <address> etcd forfeit-leadership` where
+    its `etcd` reads `Running` and `OK`. Where the other two do not read
+    so, nothing is rebooted, and quorum is read first, §3.6. After a
+    reboot the stage stays `booting` until every service is up, `etcd`
+    among them, so one that stays there is a node the reboot did not
+    cure, and Talos reboots it by itself after 70 minutes
+    (`BootTimeout`, Talos v1.13.9). A node that the reboot does not cure
+    has its EPHEMERAL made again in place, by §3.1.
 4.  **KubeSpan.** `tal -n <a control plane> get kubespanpeerstatuses`
     lists each peer and whether its link is up, and the `Control
     planes` dashboard's Network row (§8) shows each node's connected
@@ -886,15 +902,20 @@ plane and `$WORKER` for the worker:
         imported (physical/homelab-host.md §7.3).
 
 **Where §3.1 takes over**: a control plane whose instance reads
-`TERMINATED` is §3.1's lost node, and one that is up and does not come
-back from a reset is given up there, by its deliberate replacement.
+`TERMINATED` is §3.1's lost node. One that answers the machine API with
+a fault in what EPHEMERAL holds, which a reboot did not cure, has its
+EPHEMERAL made again in place there, and keeps its instance. One that
+is up and comes back from neither a reset at its console nor that
+sitting is given up there, by its deliberate replacement.
 The worker's domain or disk gone, or a worker given up, is §3.2. Two
 control planes not ready at once is quorum to read before any
 replacement: §3.6, and §3.7 where no member is left.
 
 -   **§3.1 Cloud CP node.** Trigger: hardware loss, A1 reclamation,
-    or deliberate rebuild; or a volume configuration that Talos reads
-    only when it makes EPHEMERAL, which is made again in place (below).
+    or deliberate rebuild; or, on a node that keeps its instance, a
+    fault in what EPHEMERAL holds, or a volume configuration that Talos
+    reads only when it makes EPHEMERAL. Either of these two has
+    EPHEMERAL made again in place (below).
     **Rule: no instance is destroyed through the
     program.** Each node's instance is protected, so the engine refuses
     to delete it and refuses its replacement, planned or targeted,
@@ -1241,8 +1262,9 @@ replacement: §3.6, and §3.7 where no member is left.
         machine once its Node object is deleted.
 
     **EPHEMERAL made again in place.** **Rule: a control plane whose
-    EPHEMERAL must be made again, to take a volume configuration, is
-    reset in place with `--system-labels-to-wipe EPHEMERAL`, one node per
+    EPHEMERAL must be made again, to take a volume configuration or to
+    be rid of a fault in what it holds, is reset in place with
+    `--system-labels-to-wipe EPHEMERAL` and `--reboot`, one node per
     sitting; a replacement is for a node that does not come back.** A
     control plane takes its thin pool this way: its configuration caps
     EPHEMERAL and declares the raw volume `local` beside it, which finds
@@ -1262,6 +1284,24 @@ replacement: §3.6, and §3.7 where no member is left.
     its length, which is a drain, a reboot and the node's images pulled
     again one at a time, inside the 25 minutes after which `HathOffline`
     fires (§10.4).
+
+    **No reset of a control plane names STATE, and none is asked without
+    a label or without `--reboot`.** Each names the one partition its
+    sitting makes again, EPHEMERAL here and in §3.6, and `r-local` in
+    §12.3. With STATE among its labels, a node boots by itself on the
+    configuration its instance launched with: Talos reads `user_data`
+    wherever STATE holds no configuration, the program does not keep
+    `user_data` current, and it plans an apply only for a node whose
+    rendering changed (declarative/physical.md §1, §2). That node also
+    draws a new identity at its old addresses, which the other nodes can
+    leave out of KubeSpan for up to half an hour (§3.2, "A worker on a
+    new disk"), and etcd's members reach one another over KubeSpan. With
+    no label the reset wipes the whole boot volume, its boot partitions
+    and the raw volume among it, and an instance has nothing else to
+    boot from. Without `--reboot` the node powers off when the wipe
+    ends. Neither wider wipe cures what EPHEMERAL alone does not: a node
+    that takes a reset serves the machine API under a configuration it
+    has read, and one that is wrong is an apply's to cure.
 
     **No `physical` run happens inside a sitting**, the deploy chain's
     included. `physical`'s health gate, `TalosDay1.health`, fails while
@@ -1358,7 +1398,12 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **A node that does not come back.** One the wait ran out on is read by
     §3's steps 2 to 5. One that still answers with `$B` never rebooted,
-    and `tal -n "$N" dmesg` says where its reset stopped. One that stays
+    and `tal -n "$N" dmesg` says where its reset stopped. A graceful
+    reset that fails where it takes the member out of etcd wipes nothing,
+    and Talos reboots the node by itself on the failure (`runEntrypoint`
+    in `machined/main.go`, Talos v1.13.9): the node comes back under a
+    new boot id on the EPHEMERAL it had, and which reset it takes next is
+    read as in "A fault in what EPHEMERAL holds" (below). One that stays
     down is given up by the deliberate replacement above, from its
     termination step on, its etcd steps left out: its member has already
     left, so there is no leadership to forfeit and no member for the new
@@ -1397,6 +1442,150 @@ replacement: §3.6, and §3.7 where no member is left.
     5.  The etcd fsync item of declarative/physical.md §6, for the
         node's member, recorded on the issue beside its baseline as a
         diagnostic that holds nothing up.
+
+    **A fault in what EPHEMERAL holds** takes the same sitting, one node
+    per sitting, after a reboot and ahead of a replacement. Such a fault
+    is an etcd member that does not start, on data it cannot read or as
+    a member the cluster has removed; the state of the kubelet or of
+    `cri`, the containerd that runs the pods; or an EPHEMERAL that is
+    full or does not mount. The reboot comes first because it gives
+    nothing up, and a member that still has its data joins again with
+    it. The sitting keeps what a replacement gives up, the node's place
+    in the AD, its addresses and its claims of `local`, and etcd stands
+    on two voters for the minutes of a reboot and a join, where a
+    replacement's window lasts as long as its hunt. It does not cure a
+    release that misbehaves, which no label removes; a boot volume that
+    fails under its filesystems; or a node that does not answer the
+    machine API. The last two are given up, by the deliberate
+    replacement above.
+
+    The sitting is the one above, with these differences.
+
+    1.  *Reading 1 is of the other two control planes.* With their two
+        addresses in `O`,
+
+            O="$(ip_of <one>),$(ip_of <the other>)"
+            a=$(tal -n "$O" etcd alarm list) && echo "read: ${a:-no alarm}"
+
+        `tal -n "$O" etcd members` lists both as voters, `kub get nodes`
+        shows both `Ready`, `tal -n "$O" etcd status` shows one leader,
+        the same on both rows and one of the two, and no error, and the
+        alarms print `read: no alarm`. One alarm passes beside them: a
+        `CORRUPT` one whose `MEMBER` is the ID that `etcd members` lists
+        for `<node>`, which `etcd status` repeats under `ERRORS` on both
+        rows, in decimal. A `NOSPACE` alarm is the store's size and no
+        member's fault: this sitting does not cure it, since the new
+        member takes the store over whole, and does not go on. Anything
+        else is a second member at fault, and quorum is read before any
+        reset (§3.6). Where `<node>` itself leads, its leadership is
+        forfeited first and the reading taken again. The ID listed for
+        `<node>`, or that none is, is kept for the closing readings.
+    2.  *Reading 2 is of the fault.*
+        `tal -n "$(ip_of <node>)" version --short` answers.
+        `tal -n "$(ip_of <node>)" get volumestatus EPHEMERAL` names a
+        location, without which Talos refuses the reset.
+        `tal -n "$(ip_of <node>)" services` names the service that does
+        not stay `Running` and `OK`, and its log,
+        `tal -n "$(ip_of <node>)" logs etcd` for a member, puts the
+        cause in what EPHEMERAL holds. A member that runs and has no
+        leader is cut off and not at fault, which is §8.2's step 3.
+
+        An EPHEMERAL that does not mount stops the boot ahead of these
+        services: the stage stays `booting`, `services` lists neither
+        `etcd` nor `cri`, and
+        `tal -n "$(ip_of <node>)" logs controller-runtime` names the
+        mount that fails.
+
+        An EPHEMERAL that is full has a writer, which fills the new one
+        too, so it is named and stopped before the reset.
+        `tal -n "$(ip_of <node>)" usage -H -d 2 /var` prints the size of
+        each directory: `/var/mnt/storage` holds the `local-path`
+        volumes, whose claims' sizes nothing enforces
+        (cluster/storage.md §2). A directory's size counts what is
+        mounted under it from another disk or partition, which is not
+        EPHEMERAL's.
+
+        Reading 3 stands as it is.
+    3.  *Which reset the node takes is read, before either is asked.*
+
+            tal -n "$(ip_of <node>)" get etcdmembers
+
+        is run twice, a minute apart, and an error is no reading.
+        **Where both list `local`**, the node's own member is healthy,
+        and the step-down and the graceful reset are the ones above.
+        **Where either lists nothing**, it is not, and these take their
+        place: the node is emptied by hand, and the reset is not
+        graceful. An alarm that passed reading 1 has etcd refuse the
+        cluster's writes, whichever member it names, so under one the
+        `cordon` and the `drain` are refused and are left out.
+
+            kub cordon <node>
+            kub drain <node> --ignore-daemonsets --delete-emptydir-data --timeout=5m
+            (umask 077; tal -n "$(ip_of <another node>)" etcd snapshot ~/.talos/kluster-etcd-before-<node>.snapshot)
+            N=$(ip_of <node>); B=$(tal -n "$N" read /proc/sys/kernel/random/boot_id); echo "$B"
+            [ -n "$B" ] && tal -n "$N" reset --graceful=false --reboot --system-labels-to-wipe EPHEMERAL --wait=false
+
+        Talos lists `local` only while the node's etcd runs and answers
+        a read that needs the quorum, and a graceful reset takes the
+        member out of etcd by the ID held there. Where there is none, it
+        waits three minutes for it, fails, and reboots the node with
+        nothing wiped, or, where it finds etcd between two starts, goes
+        on to the wipe with the member still listed (`MemberController`
+        in `controllers/etcd/member.go`, `LeaveEtcd` in
+        `v1alpha1_sequencer_tasks.go`, `GetLocalMemberID` in
+        `internal/pkg/etcd/local.go`, Talos v1.13.9).
+
+        A drain that runs out its five minutes is left as it is: what it
+        did not move stops with the node. The reset that is not graceful
+        takes no member out of etcd. The node's member stays listed and
+        down, as a lost node's does, and the node's own join removes it
+        ("Facts that shape both paths" above). So `etcd members` on the
+        other two lists three members with two of them live until that
+        join, or those two alone where the cluster had removed the third
+        already, and two voters and a learner from the join until the
+        promotion. Quorum is two throughout, as it has been since the
+        member failed, and no second node is touched until closing
+        reading 2 passes.
+    4.  *The wait* is the one above. It asks the node's own etcd, which
+        lists no members until its new one is promoted, so the member
+        left behind is never counted. Talos lifts only a cordon of its
+        own, and makes none on a node already cordoned. So after a
+        cordon by hand the third reading stays at
+        `Ready,SchedulingDisabled`: the wait is ended with Ctrl-C at the
+        first pass that prints it beside a changed boot id and 3 voters,
+        and `kub uncordon <node>` undoes the cordon. Left running, it
+        ends on `not back within 30 minutes`, which is then no finding.
+        A node that stays down is given up as above, and a member it
+        left listed is removed by the new instance's join.
+    5.  *An alarm that passed reading 1* outlives the member it names:
+        `tal -n "$(ip_of <another node>)" etcd alarm disarm` lifts it
+        once the wait prints a changed boot id and 3 voters, and not
+        before.
+    6.  *The closing readings* are the same, and two more. On a node
+        whose EPHEMERAL was at its cap already, the first of them passes
+        with nothing wiped, so the wipe is read off the member:
+        `tal -n "$O" etcd members` lists `<node>` under an ID other than
+        reading 1's. The same ID is a reset that wiped nothing, and says
+        nothing of the fault. `tal -n "$N" services` shows the service
+        that was at fault `Running` and `OK`. An EPHEMERAL that fills
+        again has a writer, and no replacement cures that. Any other
+        fault that is back after the sitting was not in EPHEMERAL, and
+        the node is given up, by the deliberate replacement above.
+
+    **Not established, and read by the first run that meets it:**
+
+    -   a reset that is not graceful, on a control plane: the member it
+        leaves listed removed by the node's own join, and the new one a
+        learner and then promoted, with two members live throughout,
+        which is the etcd half of the lost node's second item, read
+        without a termination;
+    -   `get etcdmembers` listing nothing for a member that is not
+        healthy;
+    -   a control plane whose EPHEMERAL does not mount reading as
+        reading 2 says, answering the machine API and taking the reset;
+    -   a graceful reset that fails where the node's member is not
+        healthy, and the reboot Talos ends it with;
+    -   an alarm that names the failed member disarmed after the join.
 
     Each sitting is recorded on its issue as a run, with the readings
     before and after.
@@ -1827,15 +2016,16 @@ replacement: §3.6, and §3.7 where no member is left.
         U=($(urns '\$oci:Core/instance:Instance::kluster-<node>$')); printf '%s\n' "${U[@]}"
         [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack physical preview --diff "${U[@]/#/--target=}"    # one update: shapeConfig
         mise x uv -- uv run ci-stack physical up "${U[@]/#/--target=}"
-        tal -n "$CPS" etcd status                # every member listed, none reporting an error
+        tal -n "$CPS" etcd status                # every member listed, none a learner, none reporting an error
 
     Each list is printed, and its first command runs only at the count
     the step knows, as in §3.1. Any plan
     other than the one in the comment is a diff nobody expected, and
     nothing is applied until it has been read. The next node waits
     until `etcd status` answers from every control plane, lists every
-    member and reports no error; a member still joining shows as an
-    error or a missing row, and the reading is taken again.
+    member with `false` under `LEARNER`, and reports no error; a member
+    still joining shows as `true` there, an error or a missing row, and
+    the reading is taken again.
 
     **A node that does not come back** — the `up` fails, the instance
     is not `RUNNING`, or `etcd status` keeps missing its member — stops
@@ -5554,7 +5744,11 @@ member's, and steps 1 and 2 read them.
     whether each node reaches every node's host, and
     `mise x -- talosctl -n <node> get kubespanpeerstatuses` lists each
     peer and whether it is up. Two members down is quorum lost, which
-    is §3.6's.
+    is §3.6's. A member that does not stay up is neither:
+    `mise x -- talosctl -n <node> services` shows `etcd` not `Running`
+    and `OK`, and its log says why. Where that is in the member's data,
+    §3's step 3 reboots the node, behind its reading of the other two,
+    and sends one the reboot does not cure to §3.1.
 4.  **Confirm**: `mise x -- talosctl -n <node> etcd status` names
     one leader on every control plane, and the alert resolves.
 
