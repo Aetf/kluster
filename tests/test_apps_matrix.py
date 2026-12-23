@@ -523,7 +523,8 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
     run = uuid.uuid4().hex[:12]
     stub, server = (f'kluster-test-matrix-{role}-{run}' for role in ('issuer', 'server'))
     # The stub's `curl` asks, from the network the server shares: retried
-    # while the server is not yet listening, a stop-loss on its start.
+    # while what it asks is not yet listening, a stop-loss on its start. An
+    # empty reply is not retried.
     ask = ('exec', stub, 'curl', '--retry', '20', '--retry-connrefused', '--retry-delay', '1', '--silent', '--fail')
 
     with process_sessions.removing(server, stub, timeout=COMMAND_TIMEOUT):
@@ -533,6 +534,12 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
         )  # fmt: skip
         _ = podman('cp', '--archive=false', '-', f'{stub}:/', input=archive(issuer_files()))
         _ = podman('start', stub)
+        # The server fetches this document once, at its start, and exits where
+        # the fetch fails. It listens before it exits, so it can answer the
+        # version request and then close the login page's connection with no
+        # reply. With the issuer up, it holds the login page until it has the
+        # document, so its listener is all that is left to wait for.
+        _ = podman(*ask, f'{ISSUER}/.well-known/openid-configuration')
         _ = podman(*as_the_pod(homeserver, server, server_image, network=f'container:{stub}'))
         _ = podman('cp', '--archive=false', '-', f'{server}:/', input=archive(server_files(homeserver)))
         _ = podman('start', server)
