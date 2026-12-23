@@ -9,26 +9,29 @@ is not in this repository.
     escrow/RECIPIENTS              the age recipients every file is written to
     escrow/<label>/<n>.age         generation n of the credential called <label>
 
-The labels are listed in
-[`docs/credentials.md`](../docs/credentials.md) and enumerated in code in
-`src/kluster/scripts/credentials/escrow.py`. They cover the secrets no
-provider mints — the Pulumi stack passphrase, `physical`'s own
-passphrase, which only that stack's CI Environments hold, the operator
-passphrase that encrypts the stacks no CI job runs, the state-backend CA key, the
-identities the state-backend's database dumps are encrypted to, the
-private key of each single-purpose GitHub App, the model gates' Claude
-Console API key, the sealed-secrets controller's sealing key,
-`sealing/key`, which opens every Secret `credentials` seals, and
-Authelia's storage encryption key, `authelia/storage-key`, without which
-no backup of Authelia's database opens. A database opens
-only with the generation it was encrypted under, so a new generation,
-drawn by `credentials derived authelia-storage-key generate`, serves
-only an Authelia with no database yet.
-`credentials derived authelia-storage-key seal` seals the newest
-generation from here into the Secret the server reads.
-Certificates issued under that CA
-are not here: they are re-issued from it on demand, so keeping a copy
-would store a secret whose loss costs nothing.
+The escrow covers every row of the credential register,
+[`docs/credentials.md`](../docs/credentials.md) §3, whose Slot column
+names the escrow. Those are secrets that a `credentials` command draws,
+or takes in as they stand, and keys made in a provider's console, which
+are kept here so that a lost slot costs no visit to that console. The
+register's §2.2 gives the test a row passes to be here and lists the
+labels, which `src/kluster/scripts/credentials/escrow.py` enumerates in
+code.
+
+A row that is absent here is not always one that can be lost for free.
+What a Pulumi program generates is kept in that program's state instead.
+The password of each restic repository is, and a new one opens no
+snapshot taken under the old; so are the Talos machine secrets, the roots
+of the cluster's certificates. The certificates issued under the
+state-backend CA are absent because they are re-issued from it on demand.
+
+The newest generation of a label is the current one, except for
+`authelia/storage-key`. Authelia's database opens only with the
+generation of that key it is encrypted under, which need not be the
+newest here: a later one serves it only once the database has been
+re-keyed to it. `credentials derived authelia-storage-key seal` seals the
+generation from here into the Secret the server reads, and where there is
+more than one it seals the one `--generation` names.
 
 ## What the shape buys
 

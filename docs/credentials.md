@@ -608,9 +608,9 @@ The escrow registry is a directory of ciphertexts —
 `escrow/<label>/<gen>.age`, one file per generation of one label, with
 the recipients they are encrypted to in `escrow/RECIPIENTS`. A
 *generation* is one rotation of that label's value: the highest is
-current, and the older ones stay for as long as anything still answers
-to them — a dump encrypted to a superseded age identity, a certificate
-issued under a superseded CA.
+current, except for Authelia's storage key (below), and the older ones
+stay for as long as anything still answers to them — a dump encrypted to
+a superseded age identity, a certificate issued under a superseded CA.
 
 | Escrowed secret | Label | Origin |
 | --- | --- | --- |
@@ -668,11 +668,21 @@ a Secret of its own, which is the one the application reads. Authelia's
 storage encryption key is the instance. A backup of Authelia's database
 opens with it and with nothing else, since the second factors and the
 OIDC data in that database are encrypted under it, and nothing upstream
-mints it again. It is drawn by `generate` only for an Authelia with no
-database yet, since a database opens only with the key it was
-encrypted under, and its generations are the key's history, so
-`recover --generation` opens a backup taken under an earlier one. A
-per-application secret that fails the test is escrowed nowhere. One
+mints it again. Its generations are the key's history, so
+`recover --generation` opens a backup taken under an earlier one.
+
+**Being the newest does not make a generation of that key the current
+one.** The database opens only with the generation it is encrypted
+under, and a new one is of use only once the operator has re-keyed the
+database to it, which no command here does. What `generate` and `seal`
+do about it is in their rows of §4, and the order in which the key is
+replaced is in §4.2. `recover` does nothing about it: it hands out the
+newest unless `--generation` names another, whichever the database is
+under. A generation nothing is under, left by a replacement that went no
+further or filed by hand, may stay where it is. Where it is the newest,
+its file may be removed by hand.
+
+A per-application secret that fails the test is escrowed nowhere. One
 `credentials` seals afresh is a row with a command and no escrow (§1
 rule 8); a ported one is no row, and the bullet on ported ciphertexts
 below says what each kind of those costs when it is lost.
@@ -900,7 +910,7 @@ column to the map lists it as one the map does not carry.
 | Alertmanager webhook ID | Home Assistant (`credentials derived alert-webhook record`) | One notify endpoint, the automation that reads alertmanager's own body — the tier, the summary and the playbook off each alert — and pushes an `urgent` one (operations.md §4). Only the id is sealed: the SealedSecret renders the URL from `conventions.HOME_ASSISTANT`'s address, Home Assistant's port and webhook path, and the id, a direct post to Home Assistant's own address, never its name or a relay (operations.md §4), so a moved address is a change to the convention and no new seal | SealedSecret (`k8s-base`, `sealedSecrets.alert-webhook`, in the monitoring namespace) | alertmanager, through the VictoriaMetrics operator's `url_secret` |
 | Sealing key | The escrow, as `sealing/key`. Generation 1 is the cluster's own key, which its controller drew, taken in by `credentials derived sealing-key import`; a later generation is drawn by `generate`, of the kind the controller draws for itself | Opens every SealedSecret `credentials` seals, at whatever scope it was sealed, and every ported one once the decommission re-seals it (§2.2). Its certificate, the public half, is committed as `src/kluster/conventions/sealing-certificate.pem`: it expires ten years after its generation was drawn, and nothing is sealed to it after that | escrow as `sealing/key`, the certificate and the key as one value · controller key Secret (one per generation, in the controller's namespace, written by `credentials derived sealing-key restore`) | the sealed-secrets controller, which reads each generation at its start; and `credentials derived sealing-key check`, which opens with it every ciphertext a census row places on `main` |
 | Legacy sealing key | The legacy cluster's sealed-secrets controller, which draws one every 30 days and keeps them all. Each whose certificate starts before generation 1 of `sealing/key` is carried by hand, at the hand-over to the first wave ([cluster/migration.md](cluster/migration.md) §1 item 5) and again at a rebuild of the cluster before the decommission, whose loss of etcd takes them, where the run names the legacy cluster ([operations.md](operations.md) §3.5 step 8), each time by a pipe between the two clusters' API servers that writes it to no file | Opens every ciphertext ported from the legacy cluster ([declarative/workloads.md](declarative/workloads.md) §5); a controller holding it can seal to it, so the certificate the controller serves is confirmed as the cluster's own after the carry | none (the controller's own namespace, beside the cluster's own key; deleted by the decommission's re-sealing) | the sealed-secrets controller |
-| Authelia storage encryption key | The escrow, as `authelia/storage-key`; a new generation is drawn by `generate` only for an Authelia with no database yet | Encrypts the second factors and the OIDC data in Authelia's database, so a backup of that database opens with it and nothing else | escrow as `authelia/storage-key` · SealedSecret (`apps`, `sealedSecrets.authelia-storage-key`, in the serving-system namespace, sealed from the escrow) | the Authelia server |
+| Authelia storage encryption key | The escrow, as `authelia/storage-key`; drawn by `generate` for an Authelia with no database yet, and by `generate --rotate` as the first step of replacing it (§4.2) | Encrypts the second factors and the OIDC data in Authelia's database, so a backup of that database opens with it and nothing else | escrow as `authelia/storage-key` · SealedSecret (`apps`, `sealedSecrets.authelia-storage-key`, in the serving-system namespace, sealed from the escrow) | the Authelia server |
 | DKIM private key (exim) | The legacy cluster's `cert-dkim-exim` Secret, carried rather than minted (`credentials derived dkim-exim record`) | Signs mail as every mail zone's `k8s` selector, whose published public half is `conventions.DKIM_K8S` | SealedSecret (`apps`, `sealedSecrets.dkim-exim`, in the mail-system namespace) | exim |
 | Grafana OIDC client | The legacy cluster's `prometheus-grafana-oauth` Secret, carried rather than minted (`credentials derived grafana-client record`) | Proves Grafana to the portal as its client, `grafana` in `conventions.sso.CLIENTS`, whose groups decide who signs in through it; the pair opens nothing else | SealedSecret (`k8s-base`, `sealedSecrets.grafana-client`, in the `monitoring` namespace) | Grafana, which the monitoring component signs in through the portal with it, from the client `k8s-base` hands it |
 | qbittorrent API key | drawn by `credentials derived qbittorrent-api-key generate` and never read back: `qbt_` and 28 characters of the alphabet the server draws its own keys from, the form the server takes | Admits a request to the qbittorrent server's Web API without a sign-in, from anywhere its interface is served; the API runs a program as the server's user, over the whole NAS export | SealedSecret (`apps`, `sealedSecrets.qbittorrent-api-key`, in the qbittorrent namespace) | the qbittorrent server, whose settings merge writes it into the profile before the server starts, so the server holds it in the clear in its profile, and so in the profile's backups; and seedwatch, which sends it as `Authorization: Bearer` |
@@ -941,9 +951,8 @@ The DKIM private key rotates by none of these: it is carried from the
 legacy cluster once and never rotated in place, and a new key goes under
 a new selector (§2.2). Authelia's storage encryption key does not rotate
 by a generation alone either: the server opens its database with a new
-generation only once `authelia storage encryption change-key` has
-re-keyed that database to it, which nothing here runs, so a generation
-is sealed only as the key the database is already under.
+generation only once the operator has re-keyed that database to it, in
+the order §4.2 gives.
 
 **An ops-repo Environment secret's name carries its Environment as a
 prefix** (`DRILL_AGE_IDENTITY`, and the five the drill-credentials row
@@ -1409,7 +1418,8 @@ name.
 | `credentials derived qbittorrent-api-key generate` | Once, ahead of the merge that wires qbittorrent into `apps` (Wave D, [cluster/migration.md](cluster/migration.md) §1). Holds the `apps` stack to exist, then draws the key (§3) with Python's `secrets` and seals it with `kubeseal` strict for the Secret the qbittorrent server and seedwatch read in the qbittorrent namespace, writing the ciphertext in the clear at `sealedSecrets["qbittorrent-api-key"]["api-key"]` in the `apps` stack's config and reading it back; `Pulumi.apps.yaml` is then committed. The key exists in the process, on `kubeseal`'s standard input and as ciphertext the cluster alone opens. The server holds it in the clear in its profile, and so in the profile's backups. Re-running it is the rotation: the key cannot be read back, so each run draws a fresh one. The next `apps` apply changes the Secret, and `reloader` rolls the server and seedwatch, which read the key at their start alone. |
 | `credentials derived b2-writer seal [--only <value>]` | Once, at the hand-over to the first wave (§4.1 stage 12); and again after a `physical` apply that mints a writer key for a newly backed namespace. `--only writer-etcd` and `--only writer-vm-monitoring` earlier, at the sitting that seals the cluster's own values (§4.1 stage 11). Reads every writer key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, or the one `--only` names: the etcd snapshots', and one per family of each namespace in `conventions.backup.BACKED_NAMESPACES`. It seals a backed namespace's key with `kubeseal` namespace-wide and the etcd snapshots' strict, and writes the ciphertexts in the clear at their rows' paths in the config of the stack each row names, `apps`'s or, for `monitoring` and the etcd snapshots, `k8s-base`'s, reading each back; `Pulumi.apps.yaml` and `Pulumi.k8s-base.yaml` are then committed. A declaring stack that does not exist, or a key `physical` does not export yet refuses the run before anything is written, and a `--only` that names no writer key refuses it before anything is read. |
 | `credentials derived b2-reader seal [--only <value>]` | At the sitting that seals the cluster's own values (§4.1 stage 11); and once, ahead of its reader's merge, on an installation past that stage when the read-only key is first declared (§1 rule 6). Reads every read-only key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, or the one `--only` names: today the etcd snapshots' reader, `listFiles + readFiles` on `etcd/`. It seals each strict, for the one Secret that reads it, and writes the ciphertext in the clear at its row's path in `k8s-base`'s config, reading it back; `Pulumi.k8s-base.yaml` is then committed. A declaring stack that does not exist, or a key `physical` does not export yet, refuses the run before anything is written, and a `--only` that names no read-only key refuses it before anything is read. |
-| `credentials derived authelia-storage-key seal` | At the hand-over to the first wave (§4.1 stage 12), after a `generate` on an installation whose Authelia has no database yet, and where `apps`'s config holds no ciphertext of it that the cluster can open. Opens the newest escrowed generation with the kit, seals it with `kubeseal` strict for the Secret the server reads, and writes the ciphertext into `apps`'s config, reading it back; `Pulumi.apps.yaml` is then committed. While the escrow holds no generation it refuses, naming `generate`, and writes nothing. |
+| `credentials derived authelia-storage-key generate [--rotate]` | Once per installation, ahead of the `seal` below, while Authelia has no database yet (§4.1 stage 12). Draws the key and commits its ciphertext as the row's first generation (§2.2). It answers from the checkout, before the kit is opened: while `apps`'s config holds a ciphertext of the key it refuses, since an Authelia may already have a database under it; while the config holds none and the escrow holds a generation, it draws nothing and names `seal`, so a run after an interrupted install goes on with the key already drawn. `--rotate` is the first step of replacing the key on purpose (§4.2): it files the next generation beside the earlier ones, changes nothing the server reads, and refuses while the escrow holds none. |
+| `credentials derived authelia-storage-key seal [--generation <n>]` | At the hand-over to the first wave (§4.1 stage 12), after a `generate` on an installation whose Authelia has no database yet; where `apps`'s config holds no ciphertext of it that the cluster can open; and as the step of replacing the key that stops the server for the re-key (§4.2). Opens the escrowed generation with the kit, seals it with `kubeseal` strict for the Secret the server reads, and writes the ciphertext into `apps`'s config, reading it back; `Pulumi.apps.yaml` is then committed. With more than one generation escrowed, `--generation` names the one the server is to be given, and without it nothing is sealed (§2.2). It refuses, writing nothing and before the kit is opened, a generation the escrow does not hold, and an escrow that holds none, naming `generate`. |
 | `credentials derived sealing-key import` | Once per installation that predates the row: generation 1 is the key the cluster's controller already seals with, piped in from the Secret it keeps it in — its `tls.crt` and then its `tls.key` — by a pipe that writes no file, so nothing sealed to it is sealed again. Refuses, before the kit is opened, a value that is not one certificate and the RSA key it certifies; refuses a key whose certificate starts no later than the newest generation's, since the controller seals to the key whose certificate starts latest; and files a key the escrow already holds no second time. Writes the newest generation's certificate into `src/kluster/conventions/sealing-certificate.pem`, which is committed with the ciphertext under `escrow/sealing/key/`. |
 | `credentials derived sealing-key generate` | Once on a first install, before the first command that seals, which is stage 8's `bgp record` (§4.1); and first in the response to a disclosed key (§4.2). Draws a key of the kind the controller draws for itself — RSA of 4096 bits under a self-signed certificate valid for ten years — escrows it as the next generation, and writes its certificate as `import` does. No cluster holds it until `restore` runs. |
 | `credentials derived sealing-key restore [--bundle-dir <path>]` | On a first install once `physical` has brought the cluster up and before `k8s-base`'s first `up`, and on a rebuild of the cluster before its chain, which `drill rebuild` does itself (operations.md §3.5, step 8); a run after the controller has started is right where nothing was sealed to the key that controller drew. Opens every generation with the kit and, with the kubeconfig in `physical`'s state, through the API server, writes each one the controller's namespace lacks as a Secret named for its generation, labelled `active`; labels `retired` every active key whose certificate starts later than the newest generation's, which a controller that started without the escrowed key drew for itself; and leaves a key that starts earlier, the legacy cluster's, as it is. A Secret named for a generation that holds its certificate is left as it is whatever its label, so a generation retired by hand stays retired. A Secret named for a generation the escrow in this checkout lacks refuses the run, since the checkout is behind the escrow the cluster was restored from. A running controller is restarted where the run changed anything or where it does not serve the committed certificate, since it reads its keys at its start, so a run that stopped before its restart is finished by the next; the certificate it serves is then held to the committed one. Refuses, before the kit is opened, while nothing is escrowed, while the checkout holds no committed certificate, and while there is no cluster; and refuses a committed certificate that is not the newest generation's. On a cluster that already holds the generations and serves the newest, it changes nothing. The key reaches the cluster by this command and by no stack, since a stack would hold it in configuration or state that every pull request's preview opens (§1 rule 6). |
@@ -1423,7 +1433,7 @@ name.
 | `credentials derived sync [--only <row>] [--bundle-dir <path>]` | During bring-up, one `--only` row per run (§4.1, stage 10), and again whenever one of those values moves or a slot is lost. Copies into their GitHub secrets the rows whose value lives somewhere else — recovered from the escrow; issued under the escrowed CA, as the `ci` client bundle is, afresh on every run; read back out of a stack's state; or taken from `conventions`, as the overlay network's id is, which a workflow can only be handed as a secret — resolve, push, verify, per row. A row read out of a stack whose secrets another stack cannot open is copied into that stack's configuration too: the kubeconfig, out of `physical`'s state into the `k8s-base` and `apps` stacks' config, each of which must already exist, and which is left alone where it already holds the value; the stack files it writes are then committed. The same run writes the workstation's kubeconfig, its slot at `$XDG_CONFIG_HOME/kube/kluster` (`~/.config/kube/kluster` where the variable is unset or empty), mode `0600`, once both stacks are written or found holding the value, and leaves a file that already holds it untouched. A row born into its slot is out of scope and is passed over; naming one is refused, pointing at the `mint` that owns it. `--only` addresses one row. The bare form fills every row it can obtain, which once `physical` has run includes the kubeconfig, so the first milestone's bring-up names its rows instead. `--only kubeconfig` reads no GitHub admin token, since that row has no GitHub secret; it is run when `KubeconfigCopyExpiring` asks for it: a `physical` apply within the renewal window of the client certificate's expiry issues a new kubeconfig, and the copies do not follow it by themselves ([operations.md](operations.md) §2.5). |
 | `credentials derived <row> recover [--generation <n>] [--stdout]` | Reading an escrowed secret back out. `derived pulumi-passphrase recover` is the common one: it fills the passphrase slot (§4.4) so `mise.toml` finds it and a local preview needs no offline database; `--stdout` prints instead of writing, for a pipe into another machine. `--generation` opens an older one — the certificate issued under a superseded CA, the dump written under a superseded age identity — where the default is the newest. |
 | `state-backend bundle operator --address <ip> [--directory <path>]` | Once per workstation, or after a certificate reissue. Writes the client bundle into its slot, which the `state-backend` stack's hooks and the `operator-stack` driver connect with. `--directory` writes it somewhere else instead — a second checkout, or a directory being staged for another machine — and the default is the slot. |
-| `credentials derived <row> generate` | Rotating one escrowed credential (§4.2). Generates a new value, commits its ciphertext as the row's next generation and writes it into a workstation slot where the row has one — the passphrases do, and a row without one reaches its consumer through that consumer's own procedure (§4.2). One act, no other row touched. Unlocks the kit and refuses, before a value is drawn, an `escrow/RECIPIENTS` that does not name the kit's recovery recipient or holds a line `age` does not parse (§2.2). |
+| `credentials derived <row> generate` | Rotating one escrowed credential (§4.2), except for the rows whose `generate` has a line of its own above that says otherwise. Generates a new value, commits its ciphertext as the row's next generation and writes it into a workstation slot where the row has one — the passphrases do, and a row without one reaches its consumer through that consumer's own procedure (§4.2). One act, no other row touched. Unlocks the kit and refuses, before a value is drawn, an `escrow/RECIPIENTS` that does not name the kit's recovery recipient or holds a line `age` does not parse (§2.2). |
 | `credentials derived <row> import [--from-slot]` | Escrows a value that already exists as the row's next generation, changing nothing a consumer holds (§4.2). The value comes from standard input, or from the row's workstation slot with `--from-slot` — which is how a passphrase already sitting in `.credentials/` is escrowed without being copied through a shell. Refuses an empty or wrong-shaped value: a pipe whose producer failed dies here, not at the recovery that trusted the ciphertext. Unlocks the kit and refuses the same recipients file `generate` does (§2.2). |
 | `credentials kit rotate --into <new kit>` | Rotation (§4.2). Writes a new database and re-wraps the escrow to the successor recovery key in the same run; the retired one stays. A run that stopped part way is resumed by running it again with the same `--into`: the successor is opened rather than created, and each row it holds is finished rather than rotated twice. |
 | `credentials kit rewrap` | The re-wrap on its own, for a recipients file edited by hand: it takes no recipients, re-encrypts every generation to whatever `escrow/RECIPIENTS` already names, names in a warning each recipient beyond the kit's, and refuses a run that no identity in hand could open afterward. It opens with the one key the kit holds, so a rotation interrupted part way is not its case (§4.2: that is `kit rotate --into` the same file, again); an ordinary kit rotation never calls it. |
@@ -1999,8 +2009,8 @@ passphrase's two and the model gates' key's `recover`.
     sealed again among them and stage 11's etcd snapshots' writer key beside
     them. `Pulumi.apps.yaml` and
     `Pulumi.k8s-base.yaml` are then committed. At the same sitting,
-    `credentials derived authelia-storage-key seal` seals the newest
-    escrowed generation of Authelia's storage encryption key into
+    `credentials derived authelia-storage-key seal` seals Authelia's
+    storage encryption key from the escrow into
     `apps`'s configuration, after
     `credentials derived authelia-storage-key generate` on an
     installation whose Authelia has no database yet, and
@@ -2244,7 +2254,61 @@ row's next generation; adopting it is that one consumer's business — a
 reissue of the server certificate and a replacement of the box for the
 state-backend CA, the recipient swap that state-backend.md §5
 describes for an age generation. The recovery key is only read, to
-hold the new ciphertext to it (§2.2), and no other row moves.
+hold the new ciphertext to it (§2.2), and no other row moves. Two kinds
+of row do not take a next generation from that command as it stands. A
+backup identity is replaced by a new label, not a generation (§2.2).
+And Authelia's storage key is drawn again only with `--rotate`, in the
+order below.
+
+**Authelia's storage encryption key is replaced in one order**, because
+its consumer is a database, which the operator re-keys by hand with
+Authelia's own command. The server starts only on the generation the
+database is under and refuses any other (`StartupCheck` in
+`internal/storage/sql_provider.go`, at Authelia v4.39.4), so a wrong one
+is an outage and costs no data. `authelia storage encryption check` says
+whether a key is the database's.
+
+1.  `credentials derived authelia-storage-key generate --rotate` files
+    the next generation. *The server is still given the earlier one*, and
+    if the next step is not taken, nothing it reads has changed.
+2.  `credentials derived authelia-storage-key seal --generation <n>`,
+    with the new number, writes that generation into `apps`'s
+    configuration. `Pulumi.apps.yaml` and the new file under
+    `escrow/authelia/storage-key/` are merged together, so the database
+    is never under a key `main` does not hold. *The server is given the
+    new generation from here on, and the portal goes down on purpose*:
+    the server restarts on the changed Secret, its `Recreate` Deployment
+    leaves no pod holding the earlier key, and no pod starts on the new
+    one until the database is under it. So nothing has to be kept stopped
+    by hand while the database is re-keyed. The run that applies the
+    merge ends green all the same, since it waits for the server only
+    where it changes the Deployment, and this merge changes the
+    SealedSecret alone. A run that does change the Deployment meanwhile,
+    or that of an application whose pod starts after the portal
+    ([declarative/workloads.md](declarative/workloads.md) §1), waits its
+    ten minutes and fails, with its change applied, and is run again
+    after step 3. Such an application, matrix today, is down from that
+    run until step 3 brings the portal back: its earlier pod is gone, and
+    the new one waits. If the next step is not taken, the portal stays
+    down: sealing the earlier generation again by its number, and merging
+    that, brings it back.
+3.  Once the server's log says `the configured encryption key does not
+    appear to be valid for this database`, and not before, the database
+    is re-keyed with `authelia storage encryption change-key`, in a copy
+    of the server's pod that sleeps (operations.md §10.3 makes one). The
+    copy is configured with the new generation already, so the command is
+    given the earlier one as `--encryption-key`, and `credentials derived
+    authelia-storage-key recover --generation <n>` hands out each. It is
+    one transaction (`SchemaEncryptionChangeKey` in
+    `internal/storage/sql_provider_encryption.go`, at v4.39.4), so one
+    that fails leaves the database under the earlier generation and is
+    run again. Once it has succeeded, the server's next restart brings
+    the portal back, within minutes, or at once where its pod is deleted.
+
+The earlier generation stays escrowed. A backup of the database taken
+before step 3 opens with it alone, and a database restored from one is
+under it again: the server then refuses to start until step 3 is taken
+again, or until the earlier generation is sealed for it.
 
 **A passphrase is the row whose consumer is a file in this repository**,
 and adopting a new generation of one is a re-encryption rather than a
@@ -2346,11 +2410,12 @@ and a recovery of each imported row prove the registry holds them.
 registry is public, so an attacker who holds that key holds every
 escrowed value; re-wrapping is no answer, because it changes none of
 them. The order is a new kit first — so that what comes next is wrapped
-to a key the attacker does not have — and then a new generation of every
-row, adopted consumer by consumer. No design escapes this: one offline
-secret able to reproduce every generated credential is what buys the
-ability to recover them at all, and the derivation seed concentrated
-exposure the same way.
+to a key the attacker does not have — and then a new value for every
+row, adopted consumer by consumer: a next generation, a new label for a
+backup identity, and for Authelia's storage key the order above. No
+design escapes this: one offline secret able to reproduce every
+generated credential is what buys the ability to recover them at all,
+and the derivation seed concentrated exposure the same way.
 
 **A leaked passphrase is a rotation of what it encrypted, not a
 re-encryption.** Every `Pulumi.<stack>.yaml` is committed to a public
@@ -2384,16 +2449,17 @@ resource that owns it.
 re-seal.** Every sealed value is a ciphertext committed in the clear to
 a public repository (§1 rule 6), so whoever holds the cluster's sealing
 key opens each ciphertext the history holds under it, and sealing a
-value again protects what is committed after it and nothing before.
-The order is the leaked passphrase's: a new sealing key first, made as
-§5.5 says, so that what is sealed next is sealed to a key the holder
-lacks; then every value sealed under the disclosed key issued again at
-its source and sealed by its own row's command: a minted row by its
-`mint`, a console-made row by a new value and its `record`, an escrowed
-row by a new generation and its `seal`. A ported ciphertext is no row,
-and its value is its owner's to replace. Sealing the old values again
-rescues none of them. The sealing keys' routine rotation, and what a
-rebuild does with them, are §5.5.
+value again protects what is committed after it and nothing before. The
+order is the leaked passphrase's: a new sealing key first, made as §5.5
+says, so that what is sealed next is sealed to a key the holder lacks;
+then every value sealed under the disclosed key issued again at its
+source and sealed by its own row's command: a minted row by its `mint`,
+a console-made row by a new value and its `record`, and Authelia's
+storage key by a new generation, its `seal` and the re-key of its
+database, in the order above. A ported ciphertext is no row, and its
+value is its owner's to replace. Sealing the old values again rescues
+none of them. The sealing keys' routine rotation, and what a rebuild
+does with them, are §5.5.
 
 A disclosed generation of `sealing/key` stays in the cluster until
 `credentials derived sealing-key check` shows that no ciphertext on

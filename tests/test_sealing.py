@@ -1391,25 +1391,27 @@ def _storage_key(n: int) -> str:
     return f'storage-key-{n}-'.ljust(32, 'x')
 
 
-def test_seal_hands_the_sealer_the_newest_generation_for_the_rows_secret_at_its_path(
+def _no_kit() -> escrow.Vault:
+    raise AssertionError('the run opened the kit')
+
+
+def test_seal_hands_the_sealer_the_escrowed_key_for_the_rows_secret_at_its_path(
     stacks: Stacks, sealer: sealing.Sealer, kubeseal: str, key_pair: KeyPair, apps: PathPulumi, vault: escrow.Vault
 ) -> None:
-    """What lands is the newest escrowed key, bound to the Secret the server reads.
+    """What lands is the escrowed key, bound to the Secret the server reads.
 
-    Two generations, so a seal of the first is caught: the second is the key
-    the database is under. Opened as the controller opens the row's
-    SealedSecret, and under no other name, since the row is strict.
+    Opened as the controller opens the row's SealedSecret, and under no other
+    name, since the row is strict.
     """
-    for n in (1, 2):
-        _ = escrow.adopt(vault, STORAGE_LABEL, _storage_key(n))
+    _ = escrow.adopt(vault, STORAGE_LABEL, _storage_key(1))
 
-    assert derived.authelia_storage_key_seal(vault, sealer=sealer) == 2
+    assert derived.authelia_storage_key_seal(lambda: vault, registry=vault.registry, sealer=sealer) == 1
 
     (key,) = STORAGE_KEY.keys
     assert set(apps.plain) == {STORAGE_KEY.path(key)}
     assert not apps.config
     ciphertexts = written(stacks, STORAGE_KEY)
-    assert unseal(kubeseal, key_pair, STORAGE_KEY, ciphertexts) == {key: _storage_key(2)}
+    assert unseal(kubeseal, key_pair, STORAGE_KEY, ciphertexts) == {key: _storage_key(1)}
     with pytest.raises(Unopened):
         _ = unseal(kubeseal, key_pair, STORAGE_KEY, ciphertexts, name='authelia')
 
@@ -1420,12 +1422,181 @@ def test_seal_with_nothing_escrowed_refuses_naming_generate_and_writes_nothing(
     sealer, run = recorded
 
     with pytest.raises(escrow.EscrowError) as refused:
-        _ = derived.authelia_storage_key_seal(vault, sealer=sealer)
+        _ = derived.authelia_storage_key_seal(_no_kit, registry=vault.registry, sealer=sealer)
 
     assert named_leaves(str(refused.value)) == [('derived', STORAGE_ROW, 'generate')]
     assert not run.seals()
     assert written(stacks, STORAGE_KEY) == {}
     assert not apps.plain and not apps.config
+
+
+@pytest.mark.parametrize('named', [None, 3], ids=['none-named', 'one-not-held'])
+def test_seal_with_two_generations_escrowed_takes_neither_unless_one_of_them_is_named(
+    recorded: tuple[sealing.Sealer, RecordedKubeseal], apps: PathPulumi, vault: escrow.Vault, named: int | None
+) -> None:
+    """The newest can be a key the database is not under, so nothing is taken for the operator's word."""
+    sealer, run = recorded
+    for n in (1, 2):
+        _ = escrow.adopt(vault, STORAGE_LABEL, _storage_key(n))
+
+    with pytest.raises(escrow.EscrowError):
+        _ = derived.authelia_storage_key_seal(_no_kit, registry=vault.registry, sealer=sealer, generation=named)
+
+    assert not run.seals()
+    assert not apps.plain and not apps.config
+
+
+@pytest.mark.usefixtures('apps')
+@pytest.mark.parametrize('named', [1, 2])
+def test_seal_seals_the_generation_it_is_given(
+    stacks: Stacks, sealer: sealing.Sealer, kubeseal: str, key_pair: KeyPair, vault: escrow.Vault, named: int
+) -> None:
+    """The newest as the step that replaces the key, and the earlier one to go back, or over a backup from before."""
+    for n in (1, 2):
+        _ = escrow.adopt(vault, STORAGE_LABEL, _storage_key(n))
+
+    assert (
+        derived.authelia_storage_key_seal(lambda: vault, registry=vault.registry, sealer=sealer, generation=named)
+        == named
+    )
+
+    (key,) = STORAGE_KEY.keys
+    assert unseal(kubeseal, key_pair, STORAGE_KEY, written(stacks, STORAGE_KEY)) == {key: _storage_key(named)}
+
+
+def test_seal_into_an_apps_stack_that_does_not_exist_refuses_before_the_kit_is_opened(
+    recorded: tuple[sealing.Sealer, RecordedKubeseal], vault: escrow.Vault
+) -> None:
+    sealer, _ = recorded
+    _ = escrow.adopt(vault, STORAGE_LABEL, _storage_key(1))
+
+    with pytest.raises(SlotRefused):
+        _ = derived.authelia_storage_key_seal(_no_kit, registry=vault.registry, sealer=sealer)
+
+
+@dataclass(frozen=True)
+class StorageKeyCheckout:
+    """A checkout, its escrow and a kit, for the row's commands run through the command line."""
+
+    project: Path
+    vault: escrow.Vault
+    kit: Path
+    monkeypatch: pytest.MonkeyPatch
+
+    def configured(self, *, sealed: bool) -> None:
+        """`apps`'s configuration, which holds another row's sealed value, with one of this key where `sealed`."""
+        values = [conventions.sealed.QBITTORRENT_API_KEY, *([STORAGE_KEY] if sealed else [])]
+        _stack_files(
+            self.project, {STORAGE_KEY.stack: {value.name: dict.fromkeys(value.keys, 'AgB-sealed') for value in values}}
+        )
+
+    def generate(self, *options: str, opens_kit: bool = False) -> int:
+        """`generate`'s exit status; a run that opens the kit where `opens_kit` does not say so fails the case."""
+        return self._run('generate', *options, opens_kit=opens_kit)
+
+    def seal(self, sealer: sealing.Sealer, *options: str) -> int:
+        """`seal`'s exit status, with `sealer` in place of the one a run makes for itself."""
+
+        def given(**_kwargs: object) -> sealing.Sealer:
+            return sealer
+
+        self.monkeypatch.setattr(sealing, 'Sealer', given)
+        return self._run('seal', *options, opens_kit=True)
+
+    def _run(self, *command: str, opens_kit: bool) -> int:
+        def opened(_cls: type[escrow.Vault], _kit: KdbxStore, _registry: escrow.Registry | None = None) -> escrow.Vault:
+            return self.vault if opens_kit else _no_kit()
+
+        self.monkeypatch.setattr(escrow.Vault, 'open', classmethod(opened))
+        self.monkeypatch.setattr(pulumi_config, 'project_dir', lambda: self.project)
+        argv = ['--kdbx', str(self.kit), '--escrow', str(self.vault.registry.root)]
+        return cli.main([*argv, 'derived', STORAGE_ROW, *command])
+
+    def generations(self) -> list[int]:
+        return self.vault.registry.generations(STORAGE_LABEL)
+
+
+@pytest.fixture
+def storage_checkout(
+    vault: escrow.Vault, locked_kit: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> StorageKeyCheckout:
+    return StorageKeyCheckout(project=tmp_path, vault=vault, kit=locked_kit, monkeypatch=monkeypatch)
+
+
+def test_generate_draws_the_first_storage_key_beside_other_rows_sealed_values(
+    storage_checkout: StorageKeyCheckout,
+) -> None:
+    """A first install: `apps`'s configuration holds what other rows sealed by then, and none of it is this key."""
+    storage_checkout.configured(sealed=False)
+
+    assert storage_checkout.generate(opens_kit=True) == 0
+
+    assert storage_checkout.generations() == [escrow.FIRST]
+
+
+def test_generate_leaves_a_storage_key_drawn_before_an_install_stopped(storage_checkout: StorageKeyCheckout) -> None:
+    storage_checkout.configured(sealed=False)
+    _ = escrow.adopt(storage_checkout.vault, STORAGE_LABEL, _storage_key(1))
+
+    assert storage_checkout.generate() == 0
+
+    assert storage_checkout.generations() == [escrow.FIRST]
+
+
+@pytest.mark.parametrize('escrowed', [True, False], ids=['escrowed', 'escrow-lost'])
+def test_generate_draws_no_storage_key_while_the_configuration_holds_one_sealed(
+    storage_checkout: StorageKeyCheckout, caplog: pytest.LogCaptureFixture, *, escrowed: bool
+) -> None:
+    """A database may stand under the sealed key, so none is drawn, and the refusal names what is there to go on with."""
+    storage_checkout.configured(sealed=True)
+    if escrowed:
+        _ = escrow.adopt(storage_checkout.vault, STORAGE_LABEL, _storage_key(1))
+    before = storage_checkout.generations()
+
+    assert storage_checkout.generate() == 1
+
+    assert storage_checkout.generations() == before
+    if escrowed:
+        assert named_leaves(caplog.text) == [('derived', STORAGE_ROW, 'seal'), ('derived', STORAGE_ROW, 'generate')]
+    else:
+        assert str(storage_checkout.vault.registry.path(STORAGE_LABEL, escrow.FIRST)) in caplog.text
+
+
+def test_generate_asked_to_rotate_files_the_next_storage_key_and_keeps_the_earlier_one(
+    storage_checkout: StorageKeyCheckout,
+) -> None:
+    """The one way to a second generation; the first stays, for the backups taken under it."""
+    storage_checkout.configured(sealed=True)
+    _ = escrow.adopt(storage_checkout.vault, STORAGE_LABEL, _storage_key(1))
+
+    assert storage_checkout.generate('--rotate', opens_kit=True) == 0
+
+    assert storage_checkout.generations() == [1, 2]
+    assert storage_checkout.vault.recover(STORAGE_LABEL, 1) == _storage_key(1)
+
+
+def test_generate_asked_to_rotate_a_storage_key_the_escrow_lacks_draws_none(
+    storage_checkout: StorageKeyCheckout,
+) -> None:
+    storage_checkout.configured(sealed=True)
+
+    assert storage_checkout.generate('--rotate') == 1
+
+    assert storage_checkout.generations() == []
+
+
+@pytest.mark.usefixtures('apps')
+def test_the_seal_command_seals_the_generation_its_option_names(
+    storage_checkout: StorageKeyCheckout, stacks: Stacks, sealer: sealing.Sealer, kubeseal: str, key_pair: KeyPair
+) -> None:
+    """Typed in the middle of a replacement, with the portal down until the named one is sealed."""
+    for n in (1, 2):
+        _ = escrow.adopt(storage_checkout.vault, STORAGE_LABEL, _storage_key(n))
+
+    assert storage_checkout.seal(sealer, '--generation', '1') == 0
+
+    (key,) = STORAGE_KEY.keys
+    assert unseal(kubeseal, key_pair, STORAGE_KEY, written(stacks, STORAGE_KEY)) == {key: _storage_key(1)}
 
 
 # -- the writer keys ----------------------------------------------------------

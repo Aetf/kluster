@@ -649,26 +649,114 @@ def b2_reader_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
     return _seal_bucket_keys(conventions.sealed.READER_KEYS_BY_SCOPE, row=B2_READER_ROW, sealer=sealer, only=only)
 
 
-def authelia_storage_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer) -> int:
-    """Seal the newest escrowed generation of Authelia's storage key into `apps`; returns that generation.
+def authelia_storage_key_generate(
+    open_vault: Callable[[], escrow.Vault], *, registry: escrow.Registry, directory: Path, rotate: bool
+) -> int:
+    """Draw Authelia's storage key where the installation has none, or its successor where `rotate` asks; returns the generation to go on with.
 
-    The whole of the recovery where `apps`'s config holds no ciphertext of it
-    that the cluster can open, since the escrow holds the key. It is also the
-    adoption of a generation `generate` drew, on an installation whose Authelia
-    has no database yet; a generation drawn over a database already encrypted
-    is one Authelia opens only after the database is re-keyed to it, which
-    nothing here does. Refused by name, with nothing written, while the escrow
-    holds no generation.
+    A database is never re-keyed here, so a new generation is of use to an
+    installation that has one only as a step of a rotation made on purpose
+    (credentials.md §2.2, §4.2). Whether there is a database is a fact of the
+    cluster, which this does not reach, so without `rotate` it goes by what
+    the checkout holds, before the kit is opened:
+
+    - a ciphertext of the key in the stack files of `directory`: refused,
+      whatever the escrow holds, since a server may have run on that key;
+    - no ciphertext and an escrowed generation: nothing is drawn, and `seal`
+      is the next step, as much for an install that stopped after this
+      command as for a configuration that lost its ciphertext;
+    - neither: the first generation is drawn and escrowed.
+
+    `rotate` files the next generation and is refused where the escrow holds
+    none, since a database is re-keyed from the generation it is under. It
+    changes nothing the server reads: `seal` takes the new one only when it
+    is named (`authelia_storage_key_seal`).
+    """
+    label, value = escrow.AUTHELIA_STORAGE_KEY, conventions.sealed.AUTHELIA_STORAGE_KEY
+    held = registry.generations(label)
+    if rotate:
+        if not held:
+            raise escrow.EscrowError(
+                f'--rotate, but the escrow holds no generation of {label} to rotate from; the first is drawn without it'
+            )
+        _ = escrow.generate(
+            open_vault(),
+            label,
+            adoption=(
+                'the server goes on with the generation it has until this one is sealed, which stops it until the '
+                'database is re-keyed; take the steps of credentials.md §4.2'
+            ),
+        )
+        return registry.latest(label)
+    seal = f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} seal`'
+    if any(
+        (found.stack, found.name) == (value.stack, value.name) for found in sealing.committed_ciphertexts(directory)
+    ):
+        remedy = (
+            f'{seal} seals it again from the escrow, and `credentials derived {AUTHELIA_STORAGE_KEY_ROW} generate '
+            '--rotate` is the first step of replacing it on purpose (credentials.md §4.2)'
+            if held
+            else f'The escrow holds no generation of {label}: where its file was committed, bring '
+            f"{registry.path(label, escrow.FIRST)} back from the repository's history; on an installation whose "
+            f"Authelia has no database, take the sealed value out of the `{value.stack}` stack's config and run this "
+            'again'
+        )
+        raise escrow.EscrowError(
+            f"the `{value.stack}` stack's config holds a sealed {value.name}, so an Authelia may already have a "
+            f'database encrypted under that key, and nothing was drawn. {remedy}'
+        )
+    if held:
+        log.info('the escrow already holds %s, so nothing was drawn; %s is the next step', label, seal)
+        return held[-1]
+    _ = escrow.generate(open_vault(), label, adoption=f'{seal} is the next step')
+    return escrow.FIRST
+
+
+def authelia_storage_key_seal(
+    open_vault: Callable[[], escrow.Vault],
+    *,
+    registry: escrow.Registry,
+    sealer: sealing.Sealer,
+    generation: int | None = None,
+) -> int:
+    """Seal one escrowed generation of Authelia's storage key into `apps`; returns that generation.
+
+    Which generation the server is to be given turns on the one its database
+    is under, which nothing in a checkout says (credentials.md §2.2). So the
+    newest is never taken for it: the escrow's only generation is sealed, and
+    where it holds more than one, the one the operator names as `generation`.
+
+    It is the whole of the recovery where `apps`'s config holds no ciphertext
+    of the key that the cluster can open, the adoption of the first
+    generation on an installation whose Authelia has no database yet, and the
+    step of a rotation that stops the server for the re-key (credentials.md
+    §4.2).
+
+    Refused by name, with nothing written and before the kit is opened: an
+    escrow that holds no generation; one that holds several, with none named;
+    a named one it does not hold; and an `apps` stack that does not exist.
     """
     label = escrow.AUTHELIA_STORAGE_KEY
-    if not vault.registry.generations(label):
+    held = registry.generations(label)
+    if not held:
         raise escrow.EscrowError(
             f'nothing escrowed for {label}, so there is nothing to seal: '
             f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} generate` draws one for an Authelia with no database yet'
         )
+    listed = ', '.join(map(str, held))
+    if generation is None:
+        if len(held) > 1:
+            raise escrow.EscrowError(
+                f'the escrow holds generations {listed} of {label}, and nothing here can say which one the database '
+                'is under, so none was sealed: name the one to seal with --generation (credentials.md §4.2 says how '
+                'to tell, and which one the server is given at each step of a rotation)'
+            )
+        (generation,) = held
+    elif generation not in held:
+        raise escrow.EscrowError(f'the escrow holds no generation {generation} of {label}; it holds {listed}')
     value = conventions.sealed.AUTHELIA_STORAGE_KEY
     _ = sealer.stack(value)
-    return _seal_escrowed(vault, label, vault.registry.latest(label), value, sealer=sealer)
+    return _seal_escrowed(open_vault(), label, generation, value, sealer=sealer)
 
 
 def github_alerts_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer, recorded: str | None = None) -> int:

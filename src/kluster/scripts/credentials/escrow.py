@@ -579,10 +579,11 @@ def register() -> dict[str, Label]:
             ),
         ),
         Label(CA, "the state-backend CA's private key", Generated(pki.generate_ca_key), shape=PRIVATE_KEY),
-        # Drawn by `generate` on an installation with no database yet, and
-        # sealed from the escrow by `seal` (§2.2). Its generations are the
-        # key's history: a backup taken under an earlier one opens with
-        # `recover --generation`.
+        # Drawn by a `generate` of its own, on an installation with no database
+        # yet or as a rotation asked for by name, and sealed from the escrow by
+        # `seal`, which never takes the newest for the current one (§2.2). Its
+        # generations are the key's history: a backup taken under an earlier
+        # one opens with `recover --generation`.
         Label(
             AUTHELIA_STORAGE_KEY,
             "Authelia's storage encryption key, which encrypts the second factors and OIDC data in its database",
@@ -955,7 +956,7 @@ def init(kit: KdbxStore, registry: Registry, *, entry: str = RECOVERY_ENTRY) -> 
     return identity
 
 
-def generate(vault: Vault, label: str) -> str:
+def generate(vault: Vault, label: str, *, adoption: str | None = None) -> str:
     """Mint a fresh random secret as the label's next generation, and return it.
 
     The ciphertext is on disk before this returns, which is the safety
@@ -970,6 +971,9 @@ def generate(vault: Vault, label: str) -> str:
     per-credential rotation a decision rather than a side effect. A label
     that holds one value for its lifetime has no next generation to mint
     once it holds one, and is refused by name (`_next_generation`).
+
+    `adoption` is what the run says is left to do, for a row whose consumer is
+    not simply re-run.
     """
     row = _row(label)
     if not isinstance(row.origin, Generated):
@@ -986,7 +990,7 @@ def generate(vault: Vault, label: str) -> str:
     row.validate(secret)
     path = _file(vault, label, secret, generation=generation, recipients=recipients)
     log.info('escrow: %s generation %d written to %s (%s)', label, generation, path, row.what)
-    log.warning('nothing has adopted it yet: re-run what consumes %s, and commit %s', label, path)
+    log.warning('nothing has adopted it yet: %s, and commit %s', adoption or f're-run what consumes {label}', path)
     return secret
 
 

@@ -167,6 +167,7 @@ class Dispatch:
             (cli.derived, 'backup_age_recipient', 'age1recipient'),
             (cli.derived, 'b2_writer_seal', []),
             (cli.derived, 'b2_reader_seal', []),
+            (cli.derived, 'authelia_storage_key_generate', 1),
             (cli.derived, 'authelia_storage_key_seal', 1),
             (cli.derived, 'github_alerts_key_seal', 1),
             (cli.devices, 'deliver', ()),

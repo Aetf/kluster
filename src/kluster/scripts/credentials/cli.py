@@ -1883,12 +1883,24 @@ def build_parser() -> argparse.ArgumentParser:
         value = _imported(args)
         _ = escrow.adopt(context.vault, args.label, value)
 
+    # What it refuses by is in the checkout, so it is handed the vault to open
+    # rather than one already opened, and refuses before the kit's password is
+    # asked for; `seal_storage_key` below, the same.
+    def generate_storage_key(args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.authelia_storage_key_generate(
+            lambda: context.vault,
+            registry=context.registry,
+            directory=pulumi_config.project_dir(),
+            rotate=args.rotate,
+        )
+
     # The escrowed rows the cluster consumes, sealed from the escrow. The
     # sealer comes before the vault, so a checkout with no certificate to seal
     # to is refused before the kit's password is asked for.
-    def seal_storage_key(_args: argparse.Namespace, context: _Context) -> None:
-        sealer = context.sealer
-        _ = derived.authelia_storage_key_seal(context.vault, sealer=sealer)
+    def seal_storage_key(args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.authelia_storage_key_seal(
+            lambda: context.vault, registry=context.registry, sealer=context.sealer, generation=args.generation
+        )
 
     def seal_alerts_key(_args: argparse.Namespace, context: _Context) -> None:
         sealer = context.sealer
@@ -1978,19 +1990,34 @@ def build_parser() -> argparse.ArgumentParser:
         escrowed.set_defaults(label=label.name)
         escrow_verbs = escrowed.add_subparsers(required=True, metavar='<verb>')
         if drawn:
-            _ = _leaf(
+            drawing = _leaf(
                 escrow_verbs,
                 'generate',
                 (
                     generate_sealing_key
                     if label.name == escrow.SEALING_KEY
+                    else generate_storage_key
+                    if label.name == escrow.AUTHELIA_STORAGE_KEY
                     else generate_backup_generation
                     if label.single
                     else generate_escrowed
                 ),
-                help="draw this row's next generation and escrow it",
+                help=(
+                    'draw the key of an Authelia with no database yet and escrow it'
+                    if label.name == escrow.AUTHELIA_STORAGE_KEY
+                    else "draw this row's next generation and escrow it"
+                ),
                 description=(
-                    'Draw a fresh random secret, check it against the shape this row is supposed to hold, and '
+                    "Draw Authelia's storage key where the installation has none, and write its ciphertext under "
+                    "escrow/, a file to commit; `seal` is the next step. While the apps stack's config holds a sealed "
+                    'copy of the key it is refused, since an Authelia may already have a database encrypted under it. '
+                    'While the config holds none and the escrow already holds a generation, nothing is drawn, and '
+                    '`seal` seals that one. Both are read in the checkout, before the kit is opened. With --rotate it '
+                    'files the next generation instead, the first step of replacing the key on purpose; the server '
+                    'goes on with the earlier one until `seal` is given the new one by its number, which stops the '
+                    'server until the operator has re-keyed the database.'
+                    if label.name == escrow.AUTHELIA_STORAGE_KEY
+                    else 'Draw a fresh random secret, check it against the shape this row is supposed to hold, and '
                     'write its ciphertext before handing it to anything -- so no run can leave a generated '
                     'secret the escrow does not carry. It becomes the next generation; the previous one is '
                     'still what production holds until whatever consumes this row is re-run against the new '
@@ -2007,9 +2034,14 @@ def build_parser() -> argparse.ArgumentParser:
                     )
                 ),
             )
-            # Authelia's storage key takes no `import`: its generations are drawn
-            # by `generate`, and its database opens only with the key it was
-            # encrypted under, which the escrow holds.
+            if label.name == escrow.AUTHELIA_STORAGE_KEY:
+                _ = drawing.add_argument(
+                    '--rotate',
+                    action='store_true',
+                    help='file the next generation, for a database that is then re-keyed to it',
+                )
+            # Authelia's storage key takes no `import`: `generate` draws every
+            # generation of it (docs/credentials.md §2.2).
             if label.name == escrow.SEALING_KEY:
                 _ = _leaf(
                     escrow_verbs,
@@ -2152,16 +2184,25 @@ def build_parser() -> argparse.ArgumentParser:
                 escrow_verbs,
                 'seal',
                 seal_storage_key,
-                help="seal the newest escrowed generation into the apps stack's config",
+                help="seal an escrowed generation into the apps stack's config",
                 description=(
-                    "Open the newest generation of this row with the kit's recovery key, seal the key with "
+                    "Open this row's escrowed generation with the kit's recovery key, seal the key with "
                     'kubeseal for the Secret the Authelia server reads, bound to '
                     "its name and namespace, and write the ciphertext in the clear into the apps stack's config, "
                     'reading it back. This is the step after a `generate` on an installation whose Authelia has no '
                     'database yet, and wherever that config holds no ciphertext of it that the cluster can open. '
-                    'Refused, writing nothing, while nothing is escrowed. '
+                    'With more than one generation escrowed, --generation names the one the server is to be given, and '
+                    'without it nothing is sealed: the newest is never taken for it. Refused, writing nothing, while '
+                    'nothing is escrowed. '
                     'Every run writes fresh ciphertext. Then commit the config.'
                 ),
+            )
+            _ = storage_seal.add_argument(
+                '--generation',
+                type=int,
+                default=None,
+                metavar='<n>',
+                help='the generation the server is to be given (needed once more than one is escrowed)',
             )
             _add_bundle_dir(storage_seal)
         if label.name == escrow.ALERTS_KEY:
