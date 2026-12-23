@@ -12,14 +12,23 @@ Postgres's socket, which is an anonymous volume of the Postgres container's
 that the pooler mounts from it (`_unit_container`), and a data directory on
 a tmpfs, which starts empty and goes away with the container. So what is exercised is the image's own initialization mechanism
 (`/docker-entrypoint-initdb.d`), the pooler's own authentication and cap, the
-server's own authorization, and real clients: `pulumi` from this
-workstation, and the Postgres client tools from the same image, which are the
-server's own release. The workstation's client, `mise.toml`'s `postgres` pin,
-is held only to the server's major (`tests/test_postgres_client.py`).
+server's own authorization, and the workstation's own clients, run on the
+host against the box's published port: `pulumi`, and the Postgres client
+tools of `mise.toml`'s `postgres` pin, which `state-backend dump` and
+`restore` run and which is held to the server's major
+(`tests/test_postgres_client.py`).
+
+A client tool runs under the test user's account and takes nothing from it
+but the program: `clients` drops the environment's libpq variables, and each
+connection a case makes names a home directory of the case's own
+(`_client_env`), so no `~/.pgpass`, `~/.postgresql` or service file is read.
 
 Nothing here mounts a host path. A remote `podman` -- one whose service runs
 in another mount namespace than this process -- sees none of this process's
 temporary files, and `podman cp` is the channel that reaches it either way.
+
+A box a case starts for itself goes when the case ends (`start`), and only
+the box the module's cases share stays for the module (`box`).
 
 Every container here ends by itself once it has started (`_bounded`); one
 left `Created` goes only when something removes it, so each is named for a
@@ -73,7 +82,7 @@ import tarfile
 import time
 import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
-from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager, suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -113,21 +122,20 @@ CLIENT_ROLES = (settings.CI_ROLE, settings.OPERATOR_ROLE)
 #: bound sits so far above it. A stop-loss; nothing asserts on elapsed time.
 COMMAND_TIMEOUT = 60
 
-#: The bound on a case, its share of the module's set-up included: above
-#: every command bound, so a stalled command fails naming it rather than as
-#: the case's bound (framework/testing.md §8) -- one the case starts as a
-#: `TimeoutExpired`, a `pulumi` the code under test starts as the refusal
-#: `pulumi_cli.run_pulumi` raises at its bound, and a client tool `state`
-#: runs as a `StateError`. The
-#: largest command bound is not this module's: `render` gives `butane` 120 s
-#: of its own, in `ignition`'s set-up. A stop-loss; nothing asserts on
-#: elapsed time.
+#: The bound on a case, its share of the module's set-up and the removal of
+#: its own boxes included: above every command bound, so a stalled command
+#: fails naming it rather than as the case's bound (framework/testing.md §8)
+#: -- one the case starts as a `TimeoutExpired`, a `pulumi` the code under
+#: test starts as the refusal `pulumi_cli.run_pulumi` raises at its bound, and
+#: a client tool `state` runs as a `StateError`. The largest command bound is
+#: not this module's: `render` gives `butane` 120 s of its own, in
+#: `ignition`'s set-up. A stop-loss; nothing asserts on elapsed time.
 CASE_TIMEOUT = 240
 
 #: How long a container these cases start may run: the run's outer bound
-#: (framework/testing.md §1). One worker's cases share the module's
-#: containers for as long as that worker runs them, and none is wanted past
-#: the longest run the gate admits.
+#: (framework/testing.md §1). One worker's cases share the module's box for
+#: as long as that worker runs them, and no container is wanted past the
+#: longest run the gate admits.
 CONTAINER_TIMEOUT = 3600
 
 #: The label every container these cases start carries, and so the census of
@@ -147,29 +155,6 @@ IMAGE_VOLUMES = {
 #: that podman meets the volume with something in it and leaves its owners
 #: alone.
 OWNED = '.kluster-test-owned'
-
-#: The variables a client tool is handed from the case's environment, where it
-#: has them: the bundle's three files, which every connection reads, and the
-#: two `state` adds to a connection of its own -- the bound on opening it, and
-#: the settings a census session is opened with.
-TOOL_ENV = (CA_ENV, CERT_ENV, KEY_ENV, table.CONNECT_TIMEOUT_ENV, table.SESSION_OPTIONS_ENV)
-
-#: What a client-tool call runs in the tools container ahead of the tool:
-#: each file of the call's staging directory, `$1`, moved to the same place
-#: under the directory the tools see, `$2`, the staging directory removed,
-#: and the rest of the arguments run. The two directories are siblings, so
-#: each move is a rename within one filesystem, which replaces the file
-#: whole: a reader opens the old file or the new one, never none.
-PLACE = """set -e
-cd "$1"
-find . | while IFS= read -r path; do
-    if [ -d "$path" ]; then mkdir -p "$2/$path"; else mv -f "$path" "$2/$path"; fi
-done
-cd /
-rm -rf "$1"
-shift 2
-exec "$@"
-"""
 
 #: The units whose `podman run` this repeats: Postgres, and the pooler in
 #: front of it.
@@ -221,6 +206,10 @@ PAST_THE_END = 1 << 20
 pytestmark = [
     pytest.mark.skipif(shutil.which('butane') is None, reason='butane is not on PATH (mise x -- ...)'),
     pytest.mark.skipif(shutil.which('pulumi') is None, reason='pulumi is not on PATH (mise x -- ...)'),
+    *(
+        pytest.mark.skipif(shutil.which(tool) is None, reason=f'{tool} is not on PATH (mise x -- ...)')
+        for tool in (table.PSQL, state.PG_DUMP, state.PG_RESTORE)
+    ),
     pytest.mark.timeout(CASE_TIMEOUT),
 ]
 
@@ -628,11 +617,6 @@ def _network_name(box: str) -> str:
     return f'{box}-network'
 
 
-def _client(name: str) -> list[str]:
-    """The `podman run` of the container that serves the image's client tools."""
-    return _bounded('run', '--detach', '--network', 'host', '--name', name, '--entrypoint', 'sleep', IMAGE, 'infinity')
-
-
 def _superusers() -> list[str]:
     """The `podman create` of a box whose image superuser is `ci`, which is a client role's name."""
     return _bounded(
@@ -694,7 +678,7 @@ def _own(ignition: dict[str, Any], box: str) -> None:
 
 
 class Launcher:
-    """Create, fill and start boxes, each in a network of its own, and remove every one when the module is done.
+    """Create, fill and start boxes, each in a network of its own, and remove every one at `close`.
 
     Called, it starts one container as a box of its own. `appliance` starts
     the two the appliance's Ignition defines: Postgres, which has no
@@ -764,11 +748,11 @@ class Launcher:
 Start = Launcher
 
 
-@pytest.fixture(scope='module')
+@pytest.fixture
 def start() -> Iterator[Start]:
-    launcher = Launcher()
-    yield launcher
-    launcher.close()
+    """What a case starts boxes of its own with, each removed when the case ends, however it ends."""
+    with closing(Launcher()) as launcher:
+        yield launcher
 
 
 @pytest.fixture(scope='module')
@@ -801,79 +785,52 @@ def _appliance(start: Start, ignition: dict[str, Any]) -> Box:
 
 
 @pytest.fixture(scope='module')
-def box(start: Start, ignition: dict[str, Any]) -> Box:
-    """One appliance for every case that does not restore into it.
+def box(ignition: dict[str, Any]) -> Iterator[Box]:
+    """One appliance for every case that does not restore into it, removed when the module is done.
 
     Shared because a start is most of what a case here costs. The one case
     that writes to it checks first that nothing has, so a second writer
     added later fails that case by name rather than weakening it.
     """
-    return _appliance(start, ignition)
-
-
-@pytest.fixture(scope='module')
-def tools(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """The Postgres client tools, as commands, and the directory they see.
-
-    The tools are the image's, run in a container of their own on the host's
-    network. Before each call the tool is handed a fresh copy of this
-    directory at the same path, so every path a caller names means the same
-    inside as out; and the file `pg_dump` writes, the one its `--file=`
-    names, is copied back out once it has written it. Each call copies into
-    a staging directory of its own, which `mktemp` names, and its files are
-    then renamed into place (`PLACE`), so calls may overlap: one still
-    reading its bundle while another's copy lands opens each file whole.
-    """
-    directory = tmp_path_factory.mktemp('clients')
-    name = f'kluster-test-pgclient-{uuid.uuid4().hex[:12]}'
-    with _removing(name):
-        _ = _podman(*_client(name))
-        _ = _podman('exec', name, 'mkdir', '-p', str(directory))
-        for tool in (table.PSQL, state.PG_RESTORE, state.PG_DUMP):
-            script = directory / tool
-            run = (
-                f'podman exec --interactive {" ".join(f"--env {variable}" for variable in TOOL_ENV)} {name} '
-                f'sh -c {shlex.quote(PLACE)} sh "$staging" {shlex.quote(str(directory))} {tool} "$@"'
-            )
-            _ = script.write_text(
-                '#!/bin/sh\n'
-                f'staging=$(podman exec {name} mktemp -d {shlex.quote(f"{directory}.XXXXXXXX")}) || exit 1\n'
-                f'podman cp {shlex.quote(f"{directory}/.")} "{name}:$staging" || exit 1\n'
-                + (
-                    f'{run} || exit $?\n'
-                    'for arg; do case $arg in --file=*) '
-                    f'podman cp "{name}:${{arg#--file=}}" "${{arg#--file=}}" || exit 1;; esac; done\n'
-                    if tool == state.PG_DUMP
-                    else f'exec {run}\n'
-                )
-            )
-            script.chmod(0o755)
-        yield directory
+    with closing(Launcher()) as launcher:
+        yield _appliance(launcher, ignition)
 
 
 @pytest.fixture
-def clients(tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Where a case keeps its bundles and archives, with `state` and `pulumi` pointed there.
+def clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The directory a case keeps its bundles and archives in, which is its client tools' home as well (`_client_env`).
 
-    `state` runs the image's `pg_dump`, `pg_restore` and `psql`. `pulumi` gets a home of its own,
-    and none of the operator's `PGSSL*` variables: a case names its bundle's
-    files or connects without TLS, never through what the operator's shell
-    happened to hold. Each command either one starts is bounded by
-    `COMMAND_TIMEOUT` rather than by its runner's own bound, which is set for
-    a transfer over the network and, for `state`'s, sits above the run's.
+    The environment the case's clients inherit names no connection setting:
+    every `PG*` variable is dropped, so a case names its bundle's files or
+    connects without TLS, never through what the operator's shell happened to
+    hold. `pulumi` gets a home of its own. Each command `state` and `pulumi`
+    start is bounded by `COMMAND_TIMEOUT` rather than by its runner's own
+    bound, which is set for a transfer over the network and, for `state`'s,
+    sits above the run's.
     """
-    monkeypatch.setattr(state, 'PG_RESTORE', str(tools / state.PG_RESTORE))
-    monkeypatch.setattr(state, 'PG_DUMP', str(tools / state.PG_DUMP))
-    monkeypatch.setattr(table, 'PSQL', str(tools / table.PSQL))
     monkeypatch.setattr(pulumi_cli, 'TIMEOUT', COMMAND_TIMEOUT)
     monkeypatch.setattr(table, 'LISTING_TIMEOUT', COMMAND_TIMEOUT)
     monkeypatch.setattr(state, 'TRANSFER_TIMEOUT', COMMAND_TIMEOUT)
+    for variable in [name for name in os.environ if name.startswith('PG')]:
+        monkeypatch.delenv(variable)
     for variable, directory in cli_directories(tmp_path).items():
         monkeypatch.setenv(variable, directory)
     monkeypatch.setenv('PULUMI_SKIP_UPDATE_CHECK', 'true')
-    for variable in (CA_ENV, CERT_ENV, KEY_ENV):
-        monkeypatch.delenv(variable, raising=False)
-    return tools
+    directory = tmp_path / 'clients'
+    directory.mkdir()
+    return directory
+
+
+def _client_env(clients: Path) -> dict[str, str]:
+    """The home directory of a client tool a case runs: the case's own, not the test user's.
+
+    libpq looks there for `.pgpass`, for a service file, and under
+    `.postgresql` for each file no variable names, a revocation list among
+    them, which makes it refuse a server whose authority the list does not
+    cover. The variable is the client's alone and never the case's: a
+    rootless `podman` finds its containers under the user's.
+    """
+    return {'HOME': str(clients)}
 
 
 def _bundle(roots: config.Roots, box: Box, clients: Path, role: str) -> table.Connection:
@@ -882,12 +839,12 @@ def _bundle(roots: config.Roots, box: Box, clients: Path, role: str) -> table.Co
     directory = clients / role
     config.write_client_bundle(bundle, directory)
     url = bundle.url().replace(f'@{ADDRESS}:{settings.PORT}/', f'@{ADDRESS}:{box.port}/')
-    return table.Connection(url=url, env=ssl_env(directory))
+    return table.Connection(url=url, env=ssl_env(directory) | _client_env(clients))
 
 
-def _psql(clients: Path, target: table.Connection, sql: str) -> str:
+def _psql(target: table.Connection, sql: str) -> str:
     done = process_sessions.run(
-        [str(clients / 'psql'), '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-At', f'--dbname={target.url}', '-c', sql],
+        [table.PSQL, '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-At', f'--dbname={target.url}', '-c', sql],
         env={**os.environ, **target.env},
         text=True,
         timeout=COMMAND_TIMEOUT,
@@ -935,7 +892,7 @@ def _exists(kind: str, name: str) -> bool:
     return process_sessions.run(['podman', kind, 'exists', name], timeout=COMMAND_TIMEOUT).returncode == 0
 
 
-@pytest.mark.parametrize('container', ['appliance', 'pooler', 'superusers', 'network', 'client'])
+@pytest.mark.parametrize('container', ['appliance', 'pooler', 'superusers', 'network'])
 def test_every_container_ends_by_itself_and_mounts_no_named_volume(ignition: dict[str, Any], container: str) -> None:
     """Each container these cases start is bounded, removed when it ends, labelled, and mounts no named volume.
 
@@ -953,7 +910,6 @@ def test_every_container_ends_by_itself_and_mounts_no_named_volume(ignition: dic
         'pooler': lambda: _podman(*_named(_unit_container(ignition, POOLER_UNIT, source)[0], name)),
         'superusers': lambda: _podman(*_named(_superusers(), name)),
         'network': lambda: _network(name),
-        'client': lambda: _podman(*_client(name)),
     }[container]
     image = {'pooler': POOLER_IMAGE}.get(container, IMAGE)
     with _removing(name, source):
@@ -1203,12 +1159,12 @@ def _runners_verdict(found: str, remove: str) -> NoReturn:
 def test_a_box_silent_before_it_serves_fails_the_wait_naming_the_follower() -> None:
     """A container that stays up and prints nothing ends the readiness wait at the follower's bound.
 
-    The client container is that container: it sleeps and never writes its
-    log. The bound is the event here, since nothing else ends the follow.
+    A box's network container is that container: it sleeps and never writes
+    its log. The bound is the event here, since nothing else ends the follow.
     """
     name = f'kluster-test-silent-{uuid.uuid4().hex[:12]}'
     with _removing(name):
-        _ = _podman(*_client(name))
+        _ = _network(name)
         with pytest.raises(sp.TimeoutExpired) as stalled:
             _await_ready(name, timeout=1)
 
@@ -1244,7 +1200,7 @@ def test_a_certificate_naming_the_superuser_is_refused(
     target = _bundle(roots, box, clients, box.superuser)
 
     with pytest.raises(table.StateError, match=re.escape('no authentication method is found')):
-        _ = _psql(clients, target, 'SELECT 1')
+        _ = _psql(target, 'SELECT 1')
 
 
 def test_a_client_role_cannot_run_a_program_on_the_box(box: Box, roots: config.Roots, clients: Path) -> None:
@@ -1253,7 +1209,7 @@ def test_a_client_role_cannot_run_a_program_on_the_box(box: Box, roots: config.R
     target = _bundle(roots, box, clients, settings.CI_ROLE)
 
     with pytest.raises(table.StateError, match='permission denied to COPY to or from an external program'):
-        _ = _psql(clients, target, "COPY (SELECT 1) TO PROGRAM 'true'")
+        _ = _psql(target, "COPY (SELECT 1) TO PROGRAM 'true'")
 
 
 def test_pulumi_writes_as_one_client_role_and_reads_as_the_other(
@@ -2000,11 +1956,10 @@ def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
 
     Its exit status, what it prints and the table it leaves are those of
     `census --prune-expired --yes --ceiling` with the same lengths and
-    ceiling, run over the table filled the same way again. The client it
-    runs is found on `PATH`, where these cases' `psql` is put first. That
-    the program needs nothing beyond the standard library is held by its
-    imports (`tests/test_state_table.py`), not here: `-I` leaves out the
-    user's site directory, and the environment's packages stay reachable.
+    ceiling, run over the table filled the same way again. That the program
+    needs nothing beyond the standard library is held by its imports
+    (`tests/test_state_table.py`), not here: `-I` leaves out the user's site
+    directory, and the environment's packages stay reachable.
     """
     box = _appliance(start, ignition)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
@@ -2019,7 +1974,7 @@ def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
         _age(box, set(aged))
         return _keys(box)
 
-    program = clients / f'program-{uuid.uuid4().hex[:12]}'
+    program = clients / 'program'
     shutil.copytree(clients / settings.OPERATOR_ROLE, program)
     _ = (program / bundle.URL_FILE).write_text(f'{operator.url}\n')
     configured = tmp_path / 'settings.json'
@@ -2030,7 +1985,7 @@ def test_the_program_does_what_the_census_with_its_prune_and_its_ceiling_does(
     filled = fill()
     ran = process_sessions.run(
         [sys.executable, '-I', '-B', table.__file__, str(configured), str(program)],
-        env={**os.environ, 'PATH': f'{clients}{os.pathsep}{os.environ["PATH"]}'},
+        env={**os.environ, **_client_env(clients)},
         text=True,
         timeout=COMMAND_TIMEOUT,
     )
@@ -2067,7 +2022,7 @@ def test_upkeep_runs_the_census_the_prune_and_the_ceiling_as_itself(
     _age(box, {copy})
     upkeep = _bundle(roots, box, clients, settings.UPKEEP_ROLE)
 
-    assert _psql(clients, upkeep, 'SELECT current_user') == settings.UPKEEP_ROLE
+    assert _psql(upkeep, 'SELECT current_user') == settings.UPKEEP_ROLE
     printed = io.StringIO()
     assert (
         census.run(upkeep, prune=False, expire=True, yes=True, ceiling=True, out=printed, age=EXPIRY, bound=CEILING)
@@ -2114,13 +2069,13 @@ def test_upkeep_is_refused_every_write_but_a_delete_and_the_session_entry(
 
     for what, (sql, answer) in UPKEEP_REFUSED.items():
         with pytest.raises(table.StateError, match=re.escape(answer)):
-            _ = _psql(clients, upkeep, sql)
+            _ = _psql(upkeep, sql)
         assert _keys(box) == keys, what
     assert box.local("SELECT to_regclass('upkeep_wrote') IS NULL") == 't'
     assert box.local('SELECT count(*) FROM pg_largeobject_metadata') == '0'
     dumping = table.Connection(url=bundle.form(upkeep.url, bundle.Purpose.DUMP), env=upkeep.env)
     with pytest.raises(table.StateError, match=re.escape('no authentication method is found')):
-        _ = _psql(clients, dumping, 'SELECT 1')
+        _ = _psql(dumping, 'SELECT 1')
 
     _upkeep_reads_and_deletes(box, roots, clients)
 
@@ -2132,9 +2087,9 @@ def _upkeep_reads_and_deletes(box: Box, roots: config.Roots, clients: Path) -> N
     _put(box, {doomed: 15})
     keys = _keys(box)
 
-    assert set(_psql(clients, upkeep, f'SELECT key FROM {BACKEND_TABLE}').splitlines()) == keys
+    assert set(_psql(upkeep, f'SELECT key FROM {BACKEND_TABLE}').splitlines()) == keys
     deleted = f"WITH gone AS (DELETE FROM {BACKEND_TABLE} WHERE key = '{doomed}' RETURNING key) SELECT key FROM gone"
-    assert _psql(clients, upkeep, deleted) == doomed
+    assert _psql(upkeep, deleted) == doomed
     assert _keys(box) == keys - {doomed}
 
 
@@ -2247,10 +2202,11 @@ def test_the_bundle_the_seal_issues_authenticates_as_upkeep(box: Box, roots: con
     url = bundle.read(directory, bundle.Purpose.QUERY)
     assert url is not None
     target = table.Connection(
-        url=url.replace(f'@{ADDRESS}:{settings.PORT}/', f'@{ADDRESS}:{box.port}/'), env=ssl_env(directory)
+        url=url.replace(f'@{ADDRESS}:{settings.PORT}/', f'@{ADDRESS}:{box.port}/'),
+        env=ssl_env(directory) | _client_env(clients),
     )
 
-    assert _psql(clients, target, 'SELECT current_user') == settings.UPKEEP_ROLE
+    assert _psql(target, 'SELECT current_user') == settings.UPKEEP_ROLE
 
 
 def _status(text: str) -> dict[str, int]:
@@ -2434,7 +2390,7 @@ def test_the_census_reads_in_a_session_that_cannot_write(
         _ = READS[statement](target)
     assert box.local("SELECT to_regclass('census_wrote') IS NULL") == 't'
     after = f'census_after_{role}_{statement.lower()}'
-    _ = _psql(clients, target, f'CREATE TABLE {after} (x int)')
+    _ = _psql(target, f'CREATE TABLE {after} (x int)')
     assert box.local(f'DROP TABLE {after}') == 'DROP TABLE'
 
 
@@ -2475,11 +2431,11 @@ def _waiting(box: Box) -> int:
     return sum(int(pool['cl_waiting']) for pool in box.pools())
 
 
-def _session(stack: ExitStack, clients: Path, target: table.Connection) -> process_sessions.Command:
+def _session(stack: ExitStack, target: table.Connection) -> process_sessions.Command:
     """A `psql` session over the bundle, reading its statements from a pipe this case writes, ended with `stack`."""
     return stack.enter_context(
         process_sessions.started(
-            [str(clients / 'psql'), '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-At', f'--dbname={target.url}'],
+            [table.PSQL, '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-At', f'--dbname={target.url}'],
             env={**os.environ, **target.env},
             stdin=process_sessions.PIPE,
             stdout=process_sessions.PIPE,
@@ -2556,15 +2512,14 @@ def _cap_view(box: Box, sessions: list[process_sessions.Command]) -> str:
     return '\n'.join(lines)
 
 
-def _hold(stack: ExitStack, box: Box, clients: Path, targets: list[table.Connection]) -> list[process_sessions.Command]:
+def _hold(stack: ExitStack, box: Box, targets: list[table.Connection]) -> list[process_sessions.Command]:
     """A session for each of `targets`, each in a transaction that holds its server process, ended with `stack`.
 
-    The sessions start together. Every call of a client tool first copies
-    the bundles in again, and a session still connecting reads its bundle
-    while the others' copies land, which `tools` makes safe: each file is
-    replaced whole.
+    The sessions start together, and each reads its bundle's files as it
+    connects. The files are in place before the first session starts
+    (`_bundle`), and nothing writes them again while one connects.
     """
-    holders = [_session(stack, clients, target) for target in targets]
+    holders = [_session(stack, target) for target in targets]
     for holder in holders:
         _say(holder, 'BEGIN; SELECT 1;')
     _ = _until(
@@ -2594,11 +2549,11 @@ def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     roles = [operator] * (cap // 2) + [ci] * (cap - cap // 2)
     with ExitStack() as stack:
-        holders = _hold(stack, box, clients, roles)
+        holders = _hold(stack, box, roles)
 
         waiter = stack.enter_context(
             process_sessions.started(
-                [str(clients / 'psql'), '--no-psqlrc', '-At', f'--dbname={ci.url}', '-c', 'SELECT 42'],
+                [table.PSQL, '--no-psqlrc', '-At', f'--dbname={ci.url}', '-c', 'SELECT 42'],
                 env={**os.environ, **ci.env},
                 stdout=process_sessions.PIPE,
                 stderr=process_sessions.PIPE,
@@ -2634,7 +2589,7 @@ def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     with ExitStack() as stack:
-        holders = _hold(stack, box, clients, [ci] * cap)
+        holders = _hold(stack, box, [ci] * cap)
         for holder in holders:
             _say(holder, 'COMMIT;')
         _ = _until(
@@ -2644,7 +2599,7 @@ def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
             partial(_cap_view, box, holders),
         )
 
-    assert _psql(clients, operator, 'SELECT current_user') == 'state_owner'
+    assert _psql(operator, 'SELECT current_user') == 'state_owner'
 
 
 def test_a_dump_through_the_pooler_restores_through_the_pooler(
@@ -2889,7 +2844,7 @@ def test_a_pulumi_session_after_a_dump_and_a_restore_meets_the_default_search_pa
     state.pg_dump(operator, archive)
     state.pg_restore(operator, archive)
 
-    assert _psql(clients, operator, 'SHOW search_path') == '"$user", public'
+    assert _psql(operator, 'SHOW search_path') == '"$user", public'
     assert _names(state.stacks(operator)) == [STACK]
 
 
@@ -2899,12 +2854,9 @@ def test_the_session_entry_admits_operator_alone(box: Box, roots: config.Roots, 
     dumping = table.Connection(url=bundle.form(ci.url, bundle.Purpose.DUMP), env=ci.env)
 
     with pytest.raises(table.StateError, match=re.escape('no authentication method is found')):
-        _ = _psql(clients, dumping, 'SELECT 1')
+        _ = _psql(dumping, 'SELECT 1')
     assert (
-        _psql(
-            clients, table.Connection(url=bundle.form(operator.url, bundle.Purpose.DUMP), env=operator.env), 'SELECT 1'
-        )
-        == '1'
+        _psql(table.Connection(url=bundle.form(operator.url, bundle.Purpose.DUMP), env=operator.env), 'SELECT 1') == '1'
     )
 
 
@@ -2921,10 +2873,10 @@ def test_a_certificate_names_the_one_role_it_logs_in_as_on_both_entries(
     posing = table.Connection(url=ci.url.replace(f'{settings.CI_ROLE}@', f'{settings.OPERATOR_ROLE}@', 1), env=ci.env)
     assert urllib_parse.urlsplit(posing.url).username == settings.OPERATOR_ROLE
 
-    assert _psql(clients, ci, 'SELECT current_user') == 'state_owner'
+    assert _psql(ci, 'SELECT current_user') == 'state_owner'
     for purpose in (bundle.Purpose.QUERY, bundle.Purpose.DUMP):
         with pytest.raises(table.StateError, match='certificate authentication failed'):
-            _ = _psql(clients, table.Connection(url=bundle.form(posing.url, purpose), env=posing.env), 'SELECT 1')
+            _ = _psql(table.Connection(url=bundle.form(posing.url, purpose), env=posing.env), 'SELECT 1')
 
 
 # -- workaround: pasta drops the data a reset follows ------------------------------
@@ -2966,8 +2918,7 @@ def _psql_in_namespace(box: Box, directory: Path, url: str, env: Mapping[str, st
     The network container runs the box's image, so its `psql` is the
     server's own release, and it shares the pooler's network namespace, so
     `url` is a bundle's own, naming `settings.PORT` on `ADDRESS`. The bundle
-    is copied in at the same path, the way `tools` hands its tools a
-    directory, so `env`'s paths mean the same inside.
+    is copied in at the same path, so `env`'s paths mean the same inside.
     """
     network = _network_name(box.name)
     _ = _podman('exec', network, 'mkdir', '-p', str(directory))
@@ -3271,7 +3222,7 @@ def test_a_client_that_presents_no_certificate_is_refused(box: Box, roots: confi
     unsigned = table.Connection(url=target.url, env={**target.env, CERT_ENV: '/nonexistent', KEY_ENV: '/nonexistent'})
 
     with pytest.raises(table.StateError, match='certificate authentication failed'):
-        _ = _psql(clients, unsigned, 'SELECT 1')
+        _ = _psql(unsigned, 'SELECT 1')
 
 
 def test_the_certificate_check_reads_the_pooler_certificate_with_no_credential(box: Box, tmp_path: Path) -> None:
