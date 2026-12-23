@@ -5,19 +5,19 @@ the image, so a move of the pin moves what the suite runs with it. An image
 nothing deploys is pinned in the helper module the suites that run it share,
 beside what keeps the pin on the fleet's: today the control plane's, in
 `tests/control_plane.py`, the Kubernetes components' at the release
-`versions:kubernetes` pins and `etcd`'s held to the Talos release's listing. An image the
-deployment pulls through a chart's default, with no pin of its own in
-`Pulumi.yaml`, is pinned here, beside the census: today the VictoriaMetrics
-operator's (`VICTORIA_METRICS_OPERATOR`), which
-`tests/test_operator_updates.py` runs and which nothing yet holds to the
-chart's release (Aetf/kluster-ops#909). An image the state-backend box
-pulls is pinned in its settings, and the census reads it there: today
-rclone's (`APPLIANCE_RCLONE`), whose binary the box's suite runs. None is
-pinned in a test module,
-since the census reads every pin and no module imports a test module
-(framework/testing.md §2). The image is pulled from Google's mirror where its
-repository is Docker Hub's, by digest (`source`, `pulled`), and only where it
-is not already local.
+`versions:kubernetes` pins and `etcd`'s held to the Talos release's listing.
+An image the deployment pulls through a chart's default, with no pin of its
+own in `Pulumi.yaml`, is pinned here, beside the census: today the
+VictoriaMetrics operator's (`VICTORIA_METRICS_OPERATOR`), which
+`tests/test_operator_updates.py` runs, and whose tag, and the release the
+image itself declares, it holds to the release `update_crds` records of the
+chart (`packages/crds/app-versions.json`). An image the state-backend box
+pulls is pinned in its settings, and the census reads it there: today rclone's
+(`APPLIANCE_RCLONE`), whose binary the box's suite runs. None is pinned in a
+test module, since the census reads every pin and no module imports a test
+module (framework/testing.md §2). The image is pulled from Google's mirror
+where its repository is Docker Hub's, by digest (`source`, `pulled`), and only
+where it is not already local.
 
 **Every image a case pulls is in one census** (`census`), and `pulled`
 refuses an image the census does not hold, by its name, so a pull added

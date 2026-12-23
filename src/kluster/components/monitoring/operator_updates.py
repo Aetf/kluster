@@ -52,16 +52,32 @@ the tripwire alone runs beside the server. Today that is:
 -   the paragraph of that package's docstring that points here, and the
     sentence of `stack_values`' docstring that names this step;
 -   `tests/test_operator_updates.py`, which holds the layer's own cases, the
-    tripwire, and the operator image the tripwire runs;
+    tripwire, and the cases that hold the operator image the tripwire runs to
+    the release the chart installs;
+-   what records a subchart's version, for those cases alone: in
+    `kluster.scripts.update_crds`, `pins.RECORDED_SUBCHARTS`, the reason
+    `record.read_charts` takes from it and the refusal `cli.collect_documents`
+    makes of it, `sources.subchart_app_versions`, `sources.AppVersions`, which
+    is then the chart's `appVersion` alone, the branch of
+    `record.app_versions` that writes `subcharts`, and the sentences of the
+    docstrings that name any of these; in `tests/test_update_crds.py`, the
+    cases on a subchart; `subcharts` in `packages/crds/app-versions.json`; and
+    in docs/framework/pulumi.md §4, the paragraph on it and the clause that
+    counts it among the charts read (a reader that comes to hold something to
+    another subchart keeps them, and the operator's entry alone goes);
 -   in `tests/control_plane.py`, `kube-controller-manager` in
     `_KUBERNETES_IMAGES` and its digests in `_KUBERNETES_DIGESTS`,
     `running`'s `controllers`, `ApiServer.alongside`, and the docstring
     paragraph that names them, all of which no other suite uses (a suite
     that comes to use them keeps them, and the pin with them);
--   the sentence of `tests/pinned_image.py`'s docstring that names the
-    operator's pin;
+-   in `tests/pinned_image.py`, the operator's pin, its place in the census,
+    and the sentence of the docstring that names it;
 -   the controller manager in the Kubernetes-version row of
     docs/operations.md and in the Talos rule's note in `renovate.json5`;
+-   the operator's pin in the k8s-base charts row of docs/operations.md, in
+    the note and the comment of the `victoriametrics` rule in
+    `renovate.json5`, and in the docstring of the case of
+    `tests/test_monitoring.py` on that rule;
 -   the layer's entries in docs/style/README.md and
     docs/framework/testing.md.
 

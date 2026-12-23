@@ -26,7 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any, TextIO, cast
@@ -342,10 +342,10 @@ def test_the_record_is_the_pins_the_bundle_was_rendered_from() -> None:
     )
 
 
-def app_versions_written() -> dict[str, dict[str, str]]:
+def app_versions_written() -> dict[str, dict[str, Any]]:
     """`packages/crds/app-versions.json` as `update_crds` last wrote it."""
     path = sources.bundle_path(ROOT / 'Pulumi.yaml').parent / record.APP_VERSIONS_FILE_NAME
-    return cast('dict[str, dict[str, str]]', json.loads(path.read_text()))
+    return cast('dict[str, dict[str, Any]]', json.loads(path.read_text()))
 
 
 def test_the_operator_versions_are_of_the_charts_the_script_reads_at_the_pinned_versions() -> None:
@@ -362,6 +362,31 @@ def test_the_operator_versions_are_of_the_charts_the_script_reads_at_the_pinned_
     assert {key: entry['version'] for key, entry in app_versions_written().items()} == {
         f'versions:{CHART}-{name}': versions.chart[name].version for name in record.read_charts(project)
     }, 'packages/crds records operator versions of other chart pins than Pulumi.yaml holds; run update_crds'
+
+
+def test_the_recorded_subcharts_are_the_ones_the_script_names() -> None:
+    """A subchart named in `pins.RECORDED_SUBCHARTS` is read by the next run alone, so the record is red until then."""
+    assert {key: set(entry['subcharts']) for key, entry in app_versions_written().items() if 'subcharts' in entry} == {
+        f'versions:{CHART}-{name}': set(names) for name, names in pins.RECORDED_SUBCHARTS.items()
+    }, 'packages/crds records the versions of other subcharts than update_crds names; run update_crds'
+
+
+def test_a_charts_entry_holds_its_recorded_subcharts_and_no_key_for_a_chart_with_none() -> None:
+    config = {
+        f'versions:{CHART}-{name}': {
+            'value': {'repository': 'https://charts.example.invalid/', 'version': version, 'definitions': True}
+        }
+        for name, version in (('alone', '1.0.0'), ('stack', '2.0.0'))
+    }
+    declared = {
+        'alone': sources.AppVersions('v1.1.0', {}),
+        'stack': sources.AppVersions('v2.2.0', {'engine': 'v4.5.6'}),
+    }
+
+    assert record.app_versions(ProjectFile(config), declared) == {
+        f'versions:{CHART}-alone': {'version': '1.0.0', 'appVersion': 'v1.1.0'},
+        f'versions:{CHART}-stack': {'version': '2.0.0', 'appVersion': 'v2.2.0', 'subcharts': {'engine': 'v4.5.6'}},
+    }
 
 
 def chart_values_written() -> dict[str, dict[str, object]]:
@@ -714,9 +739,9 @@ def test_renovate_moves_kubeseal_with_the_sealed_secrets_chart() -> None:
 def test_the_record_holds_what_the_script_reads_and_nothing_else() -> None:
     """A bump of a chart the script reads moves the record; a bump of one it reads nothing from does not.
 
-    A chart that renders no definitions, has no floor and names no source tree
-    is installed by the stack and nothing more, so its bump needs no
-    regeneration and must not be held red waiting for one.
+    A chart that renders no definitions, has no floor, names no source tree and
+    has no subchart recorded is installed by the stack and nothing more, so its
+    bump needs no regeneration and must not be held red waiting for one.
     """
     config = project_config()
     project = ProjectFile(config)
@@ -768,6 +793,9 @@ def test_a_source_pin_is_read_by_the_programs_alone(tmp_path: Path, monkeypatch:
     def app_version(*_: object, **__: object) -> str:
         return '99.0.0'
 
+    def subchart_app_versions(*_: object, **__: object) -> dict[str, str]:
+        return {}
+
     def value_paths(*_: object, **__: object) -> ValuePaths:
         return ValuePaths(paths=frozenset(), free_form=frozenset())
 
@@ -779,6 +807,7 @@ def test_a_source_pin_is_read_by_the_programs_alone(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(sources, 'find_helm', find_helm)
     monkeypatch.setattr(sources, 'chart_value_paths', value_paths)
     monkeypatch.setattr(sources, 'chart_app_version', app_version)
+    monkeypatch.setattr(sources, 'subchart_app_versions', subchart_app_versions)
     monkeypatch.setattr(sources, 'fetch_source_tree', nothing)
     monkeypatch.setattr(cli, 'fetch_manifest', app_version)
     monkeypatch.setattr(sources, 'render_chart', app_version)
@@ -823,6 +852,39 @@ def test_a_chart_the_script_reads_only_for_its_source_tree_is_recorded() -> None
     }
 
     assert record.read_charts(ProjectFile(tree_only)) == [tree.chart]
+
+
+def test_a_chart_the_script_reads_only_for_a_subchart_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A chart named in `pins.RECORDED_SUBCHARTS` is read even when it renders nothing, has no floor and names no tree.
+
+    The stack chart renders definitions, which would hide a record that
+    forgot the table: an entry under a chart with none would be read by no
+    run.
+    """
+    monkeypatch.setattr(pins, 'RECORDED_SUBCHARTS', {'stack': ('engine',)})
+    config = {
+        f'versions:{CHART}-{name}': {
+            'value': {'repository': 'https://charts.example.invalid/', 'version': '1.0.0', 'definitions': False}
+        }
+        for name in ('alone', 'stack')
+    }
+
+    assert record.read_charts(ProjectFile(config)) == ['stack']
+
+
+def test_a_subchart_recorded_under_a_chart_no_pin_names_stops_the_run_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No chart the run reads would carry it, so the run could only leave it out of the record without a word."""
+    monkeypatch.setattr(pins, 'RECORDED_SUBCHARTS', {**pins.RECORDED_SUBCHARTS, 'unpinned-stack': ('engine',)})
+
+    def find_helm() -> Path:
+        raise AssertionError('the run went on to the charts')
+
+    monkeypatch.setattr(sources, 'find_helm', find_helm)
+
+    with pytest.raises(Refused, match='unpinned-stack'):
+        _ = cli.collect_documents(tmp_path, ProjectFile(project_config()))
 
 
 def test_the_cilium_source_tree_is_read_at_the_cilium_chart_version() -> None:
@@ -880,10 +942,12 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
 
     The operator version of every chart the script reads is read, and the
     floors checked against it, before anything is rendered, and is handed back
-    by chart; the source tree is fetched at the ref its chart's pin names, the
-    manifest through the digest-checked fetch, exactly the charts that render
-    definitions are rendered, each from its pin and for the Kubernetes release
-    the block pins, and the value paths of every chart pin are read, each from its pin, and handed back by chart.
+    by chart, with that of each subchart the script records; the source tree
+    is fetched at the ref its chart's pin names, the manifest through the
+    digest-checked fetch, exactly the charts that render definitions are
+    rendered, each from its pin and for the Kubernetes release the block pins,
+    and the value paths of every chart pin are read, each from its pin, and
+    handed back by chart.
     """
     config = with_version(project_config(), 'versions:chart-cilium', '9.9.9')
     project = ProjectFile(config | {'versions:kubernetes': 'v1.35.9'})
@@ -894,6 +958,9 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     def app_version(_: Path, pin: ChartPin, *, workdir: Path) -> str:
         calls.append(f'app-version {pin.name}')
         return f'99.0.{len(calls)}'
+
+    def subchart_app_versions(_: Path, pin: ChartPin, names: Sequence[str], *, workdir: Path) -> dict[str, str]:
+        return {name: f'{pin.name} {pin.version} {name}' for name in names}
 
     def tree(source: pins.SourceTree, ref: str) -> list[str]:
         calls.append(f'tree {source.repo}@{ref}')
@@ -917,6 +984,7 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(sources, 'find_helm', find_helm)
     monkeypatch.setattr(sources, 'chart_value_paths', value_paths)
     monkeypatch.setattr(sources, 'chart_app_version', app_version)
+    monkeypatch.setattr(sources, 'subchart_app_versions', subchart_app_versions)
     monkeypatch.setattr(sources, 'fetch_source_tree', tree)
     monkeypatch.setattr(cli, 'fetch_manifest', manifest)
     monkeypatch.setattr(sources, 'render_chart', render)
@@ -926,7 +994,16 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     charts = [versions.chart[name] for name in project.names(CHART)]
     read = record.read_charts(project)
     assert calls[: len(read)] == [f'app-version {name}' for name in read]
-    assert declared == {name: f'99.0.{position}' for position, name in enumerate(read, start=1)}
+    assert declared == {
+        name: sources.AppVersions(
+            f'99.0.{position}',
+            {
+                subchart: f'{name} {versions.chart[name].version} {subchart}'
+                for subchart in pins.RECORDED_SUBCHARTS.get(name, ())
+            },
+        )
+        for position, name in enumerate(read, start=1)
+    }
     assert 'tree cilium/cilium@v9.9.9' in calls
     assert [call for call in calls if call.startswith('manifest')] == [
         f'manifest {versions.manifest[name]}' for name in project.names(MANIFEST)
@@ -1393,6 +1470,8 @@ def test_the_helm_pin_is_the_release_the_kubernetes_provider_renders_with(tmp_pa
 PROBE_CHART = {
     'Chart.yaml': 'apiVersion: v2\nname: probe\nversion: 0.1.0\nappVersion: 1.2.3\nkubeVersion: ">=1.29.0-0"\n',
     'values.yaml': 'widgets:\n  enabled: true\n',
+    'charts/engine/Chart.yaml': 'apiVersion: v2\nname: engine\nversion: 0.2.0\nappVersion: v4.5.6\n',
+    'charts/shared/Chart.yaml': 'apiVersion: v2\nname: shared\nversion: 0.3.0\ntype: library\n',
     'templates/crd.yaml': """\
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -1439,6 +1518,26 @@ def test_the_pinned_helm_pulls_a_chart_and_reads_it(probe: ChartPin, tmp_path: P
 
     assert sources.chart_app_version(helm, probe, workdir=tmp_path / 'app-version') == '1.2.3'
     assert sources.chart_value_paths(helm, probe, workdir=tmp_path / 'values').accepts(('widgets', 'enabled'))
+
+
+def test_a_subcharts_version_is_read_out_of_the_chart_that_carries_it(probe: ChartPin, tmp_path: Path) -> None:
+    """The subchart's own, not its chart's, whatever other subcharts the chart ships."""
+    _ = pinned_tools.located(sources.HELM)
+
+    read = sources.subchart_app_versions(sources.find_helm(), probe, ('engine',), workdir=tmp_path / 'run')
+
+    assert read == {'engine': 'v4.5.6'}
+
+
+@pytest.mark.parametrize('name', ['dropped', 'shared'])
+def test_a_recorded_subchart_with_no_version_to_record_is_refused_by_name(
+    probe: ChartPin, tmp_path: Path, name: str
+) -> None:
+    """One the chart no longer ships, and one that declares no `appVersion`: each stops the run rather than leaving the record without it."""
+    _ = pinned_tools.located(sources.HELM)
+
+    with pytest.raises(Refused, match=name):
+        _ = sources.subchart_app_versions(sources.find_helm(), probe, (name,), workdir=tmp_path / 'run')
 
 
 def test_a_chart_renders_for_the_release_it_is_given(probe: ChartPin, tmp_path: Path) -> None:

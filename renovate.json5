@@ -501,20 +501,25 @@
       ],
     },
     {
-      // The VictoriaMetrics stack chart and every pin held to its release,
-      // out of the groups that would otherwise take them and into one of
-      // their own: the three images the monitoring component runs at the
-      // chart's release, from `Pulumi.yaml`, and the `vmutils` archive that
-      // puts `vmalert-tool` on the suite's path, from `mise.toml`, whose key
-      // under `[tools]` is the mise manager's name for it. A test holds each
-      // to the release the chart records, so apart from the chart each would
-      // be red on its own, and the chart red without them. VictoriaMetrics
-      // publishes a release before the chart takes it, so this group's pull
-      // request is red until a chart release records it; apart from the
-      // in-cluster and toolchain groups, it holds back these pins alone. The
-      // chart's dependency is its pin's key, as Cilium's is. A dependency
-      // matches when its file and its name are both listed, and no name here
-      // is pinned in both files.
+      // The VictoriaMetrics stack chart and every pin at its release that a
+      // manager here reads, out of the groups that would otherwise take them
+      // and into one of their own: the three images the monitoring component
+      // runs at the chart's release, from `Pulumi.yaml`, and the `vmutils`
+      // archive that puts `vmalert-tool` on the suite's path, from
+      // `mise.toml`, whose key under `[tools]` is the mise manager's name for
+      // it. A test holds each to the release the chart records, so apart from
+      // the chart each would be red on its own, and the chart red without
+      // them. VictoriaMetrics publishes a release before the chart takes it,
+      // so this group's pull request is red until a chart release records it;
+      // apart from the in-cluster and toolchain groups, it holds back these
+      // pins alone. The chart's dependency is its pin's key, as Cilium's is. A
+      // dependency matches when its file and its name are both listed, and no
+      // name here is pinned in both files.
+      //
+      // The operator the chart installs through a dependency has a release of
+      // its own. The image of it the suite runs is pinned in
+      // `tests/pinned_image.py`, which no manager reads, so a person moves
+      // that pin in this group's pull request, and the note says so.
       //
       // Position is load-bearing, as for the Cilium rule: this sits *after*
       // the in-cluster rule and the rule grouping the whole mise manager as
@@ -532,6 +537,9 @@
       ],
       groupName: 'victoriametrics',
       groupSlug: 'victoriametrics',
+      prBodyNotes: [
+        'A release of the stack chart may move the operator its `victoria-metrics-operator` dependency installs. If it does, move `VICTORIA_METRICS_OPERATOR` in `tests/pinned_image.py` in this pull request to the tag `packages/crds/app-versions.json` holds under `subcharts` once `update_crds` has run on the branch, and to the digest the registry serves for it; `test_the_operators_pin_names_the_release_the_stack_chart_installs` and `test_the_operator_image_the_tripwire_runs_is_the_release_the_stack_chart_installs` are red until then.',
+      ],
     },
     {
       // The log store's VictoriaLogs and its agents' vlagent, out of the

@@ -23,7 +23,7 @@ import re
 import shutil
 import subprocess as sp
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -199,6 +199,14 @@ def bundle_path(path: Path) -> Path:
 # --- Charts ---------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class AppVersions:
+    """The `appVersion` a pinned chart declares, and the one each of its recorded subcharts does, by name."""
+
+    chart: str
+    subcharts: Mapping[str, str]
+
+
 def _chart_location(pin: ChartPin) -> list[str]:
     """The arguments that make Helm fetch exactly the pinned chart.
 
@@ -254,23 +262,51 @@ def render_chart(helm: Path, pin: ChartPin, *, workdir: Path, kube_version: str)
 def chart_app_version(helm: Path, pin: ChartPin, *, workdir: Path) -> str:
     """The operator version a pinned chart declares, its `Chart.yaml`'s `appVersion`."""
     log.info(f'Reading the operator version chart {pin.name} {pin.version} declares (downloads the chart)')
-    metadata = _yaml().load(_helm(helm, ['show', 'chart', *_chart_location(pin)], workdir=workdir))
+    printed = _helm(helm, ['show', 'chart', *_chart_location(pin)], workdir=workdir)
+    return _app_version(printed, what=f'chart {pin.name} {pin.version}')
+
+
+def _app_version(chart_yaml: str, *, what: str) -> str:
+    """The `appVersion` of a `Chart.yaml`'s text, refused by `what` it is the metadata of when it declares none."""
+    metadata = _yaml().load(chart_yaml)
     app_version = metadata.get('appVersion') if isinstance(metadata, dict) else None
     if not isinstance(app_version, str) or not app_version:
-        raise Refused(f'chart {pin.name} {pin.version} declares no appVersion')
+        raise Refused(f'{what} declares no appVersion')
     return app_version
 
 
-def chart_value_paths(helm: Path, pin: ChartPin, *, workdir: Path) -> ValuePaths:
-    """The value paths a pinned chart has, read off the chart unpacked at its pinned version (`values`)."""
-    log.info(f'Reading the value paths chart {pin.name} {pin.version} has (downloads the chart)')
-    destination = workdir / 'values' / pin.name
+def _unpacked(helm: Path, pin: ChartPin, destination: Path, *, workdir: Path) -> Path:
+    """The pinned chart, unpacked into `destination`: the one directory there that is a chart."""
     destination.mkdir(parents=True)
     _ = _helm(helm, ['pull', *_chart_location(pin), '--untar', '--untardir', str(destination)], workdir=workdir)
     unpacked = [path for path in destination.iterdir() if (path / 'Chart.yaml').is_file()]
     if len(unpacked) != 1:
         raise Refused(f'chart {pin.name} {pin.version} unpacked into {len(unpacked)} charts, not one')
-    return read_chart(unpacked[0])
+    return unpacked[0]
+
+
+def subchart_app_versions(helm: Path, pin: ChartPin, names: Sequence[str], *, workdir: Path) -> dict[str, str]:
+    """The `appVersion` each subchart in `names` declares, read off the pinned chart, which carries them.
+
+    `helm show chart` prints the pinned chart's own metadata and names a
+    dependency by a version range, so the subchart's `Chart.yaml` is read out
+    of the chart unpacked. A name the chart does not ship is refused.
+    """
+    log.info(f'Reading the versions subcharts of {pin.name} {pin.version} declare (downloads the chart)')
+    chart = _unpacked(helm, pin, workdir / 'subcharts' / pin.name, workdir=workdir)
+    declared: dict[str, str] = {}
+    for name in names:
+        metadata = chart / 'charts' / name / 'Chart.yaml'
+        if not metadata.is_file():
+            raise Refused(f'chart {pin.name} {pin.version} ships no subchart {name}')
+        declared[name] = _app_version(metadata.read_text(), what=f'subchart {name} of chart {pin.name} {pin.version}')
+    return declared
+
+
+def chart_value_paths(helm: Path, pin: ChartPin, *, workdir: Path) -> ValuePaths:
+    """The value paths a pinned chart has, read off the chart unpacked at its pinned version (`values`)."""
+    log.info(f'Reading the value paths chart {pin.name} {pin.version} has (downloads the chart)')
+    return read_chart(_unpacked(helm, pin, workdir / 'values' / pin.name, workdir=workdir))
 
 
 def version_tuple(version: str) -> tuple[int, ...]:

@@ -56,19 +56,27 @@ DATE_FORMAT = '%Y-%m-%d - %H:%M:%S'
 log = logging.getLogger(f'{LOG_NAME}.cli')
 
 
-def collect_documents(workdir: Path, project: ProjectFile) -> tuple[list[str], dict[str, str], dict[str, ValuePaths]]:
+def collect_documents(
+    workdir: Path, project: ProjectFile
+) -> tuple[list[str], dict[str, sources.AppVersions], dict[str, ValuePaths]]:
     """Every YAML document the pinned sources produce, unfiltered, the operator version each chart declares,
     and the value paths every pinned chart has.
 
     The operator version is the `appVersion` of every chart the script reads
-    (`record.read_charts`), keyed by the chart's name. It is read first, and
+    (`record.read_charts`), keyed by the chart's name, with that of each of
+    its subcharts `pins.RECORDED_SUBCHARTS` names. It is read first, and
     each chart's floor checked against it, before anything is rendered, so a
     pin below one stops the run before it has fetched the rest. The value
     paths are read off every chart pin, keyed by name, whether or not the
     script renders anything from it (`record.chart_values`). Fetching is
     announced step by step because all of it is network: a chart set this size
-    takes a couple of minutes, and a silent one looks hung.
+    takes a couple of minutes, and a silent one looks hung. A name in
+    `pins.RECORDED_SUBCHARTS` that is no chart pin's is refused before that,
+    since no chart the run reads would carry its subcharts.
     """
+    unpinned = sorted(pins.RECORDED_SUBCHARTS.keys() - set(project.names(CHART)))
+    if unpinned:
+        raise Refused(f'pins.RECORDED_SUBCHARTS names charts no versions:{CHART}- pin does: {", ".join(unpinned)}')
     versions = Versions(project)
     charts = [versions.chart[name] for name in project.names(CHART)]
     manifests = [versions.manifest[name] for name in project.names(MANIFEST)]
@@ -81,10 +89,13 @@ def collect_documents(workdir: Path, project: ProjectFile) -> tuple[list[str], d
 
     helm = sources.find_helm()
     log.info(f'Reading the operator versions of {len(read)} charts and checking their floors')
-    declared: dict[str, str] = {}
+    declared: dict[str, sources.AppVersions] = {}
     for chart in read:
-        declared[chart.name] = sources.chart_app_version(helm, chart, workdir=workdir)
-        sources.check_floor(chart, declared[chart.name])
+        app_version = sources.chart_app_version(helm, chart, workdir=workdir)
+        sources.check_floor(chart, app_version)
+        names = pins.RECORDED_SUBCHARTS.get(chart.name, ())
+        subcharts = sources.subchart_app_versions(helm, chart, names, workdir=workdir) if names else {}
+        declared[chart.name] = sources.AppVersions(app_version, subcharts)
     log.info(f'Reading the value paths of {len(charts)} charts')
     value_paths = {chart.name: sources.chart_value_paths(helm, chart, workdir=workdir) for chart in charts}
 
@@ -260,7 +271,7 @@ def _run(argv: list[str] | None) -> int:
         # The record is written from the block as it was read here, not as it
         # stands when the run ends a few minutes later.
         project: ProjectFile | None = None
-        declared: dict[str, str] = {}
+        declared: dict[str, sources.AppVersions] = {}
         value_paths: dict[str, ValuePaths] = {}
         if from_bundle is not None:
             log.info(f'Reading the rendered bundle from {from_bundle}')

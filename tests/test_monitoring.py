@@ -2587,8 +2587,8 @@ def test_the_stores_images_are_the_release_the_chart_runs_the_recent_store_at(pi
     assert pinned.tag == recorded
 
 
-def test_renovate_moves_every_pin_held_to_the_charts_release_with_the_chart_in_a_group_of_its_own() -> None:
-    """The chart and every pin held to its release are one group, apart from every other, so a lagging chart holds back those pins alone.
+def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_their_own() -> None:
+    """The chart and every pin held to its release that a manager reads are one group, apart from every other, so a lagging chart holds back those pins alone.
 
     The pins are the image pins `AT_THE_CHARTS_RELEASE` names and the
     `vmutils` archive that puts `vmalert-tool` on the suite's path, which
@@ -2597,8 +2597,11 @@ def test_renovate_moves_every_pin_held_to_the_charts_release_with_the_chart_in_a
     request could pass. For each, presented as its manager extracts it, the
     rule renovate takes its group from -- the last rule that sets one and can
     match the update -- is the chart's, and no other rule names that group's
-    slug. Renovate reads its configuration from the default branch, so
-    nothing goes red there when this breaks.
+    slug. The operator's pin in `tests/pinned_image.py`, which
+    `tests/test_operator_updates.py` holds to a release the chart installs, is
+    read by no manager and moves by hand in the group's pull request. Renovate
+    reads its configuration from the default branch, so nothing goes red there
+    when this breaks.
     """
     import tomllib
 

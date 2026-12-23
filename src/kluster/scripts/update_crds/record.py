@@ -13,7 +13,8 @@ reads nothing else from leaves this record as it is.
 The chart and manifest pins are the kinds that carry what the bundle is
 rendered from (`READ_KINDS`): the chart pins it renders definitions from, the
 chart pins whose version names a source tree's ref, the chart pins carrying a
-floor it checks, and every manifest pin. A source pin
+floor it checks, the chart pins it records a subchart of
+(`pins.RECORDED_SUBCHARTS`), and every manifest pin. A source pin
 (`versions:source-<name>`) is not among them: what one installs is applied as
 its upstream wrote it, and no program declares an object of it, so nothing is
 generated from it and its bump leaves the record as it is.
@@ -29,7 +30,10 @@ version the pin names. That is a fact of the chart rather than of the block,
 so it cannot live in the pin record, which a test rebuilds from the block
 alone; it is what a pin elsewhere that has to agree with a chart's operator is
 held to -- `kubeseal` in `mise.toml`, which seals for the sealed-secrets
-controller the chart installs.
+controller the chart installs. A chart's entry also holds the `appVersion` of
+each of its subcharts that something here is held to, which
+`pins.RECORDED_SUBCHARTS` names: the chart's own `appVersion` says nothing of
+an operator a subchart installs.
 
 In a third file, the value paths every chart pin's chart has at the pinned
 version (`values`). Helm ignores a value a chart does not have, so a component
@@ -77,7 +81,7 @@ def read_charts(project: ProjectFile) -> list[str]:
     read: list[str] = []
     for name in project.names(CHART):
         pin = versions.chart[name]
-        if pin.definitions or pin.floor is not None or name in trees:
+        if pin.definitions or pin.floor is not None or name in trees or name in pins.RECORDED_SUBCHARTS:
             read.append(name)
     return read
 
@@ -99,19 +103,23 @@ def record(project: ProjectFile) -> dict[str, object]:
     return entries
 
 
-def app_versions(project: ProjectFile, declared: Mapping[str, str]) -> dict[str, object]:
+def app_versions(project: ProjectFile, declared: Mapping[str, sources.AppVersions]) -> dict[str, object]:
     """Each chart the script reads, keyed as the pin record keys it, with the `appVersion` it declares.
 
-    `declared` is chart name to `appVersion`, as the run read it off each
-    chart's `Chart.yaml`. Each entry carries the chart version it was read at,
-    so a test can hold the file to the block's versions and a bump leaves it
-    visibly stale, as it does the pin record.
+    `declared` is chart name to what the run read off that chart's
+    `Chart.yaml` and its recorded subcharts', which an entry holds under
+    `subcharts` where the chart has any. Each entry carries the chart version
+    it was read at, so a test can hold the file to the block's versions and a
+    bump leaves it visibly stale, as it does the pin record.
     """
     versions = Versions(project)
-    return {
-        f'{NAMESPACE}:{CHART}-{name}': {'version': versions.chart[name].version, 'appVersion': declared[name]}
-        for name in read_charts(project)
-    }
+    entries: dict[str, object] = {}
+    for name in read_charts(project):
+        entry: dict[str, object] = {'version': versions.chart[name].version, 'appVersion': declared[name].chart}
+        if declared[name].subcharts:
+            entry['subcharts'] = dict(declared[name].subcharts)
+        entries[f'{NAMESPACE}:{CHART}-{name}'] = entry
+    return entries
 
 
 def chart_values(project: ProjectFile, read: Mapping[str, ValuePaths]) -> dict[str, object]:
@@ -138,7 +146,7 @@ def write(project: ProjectFile, directory: Path) -> Path:
     return path
 
 
-def write_app_versions(project: ProjectFile, declared: Mapping[str, str], directory: Path) -> Path:
+def write_app_versions(project: ProjectFile, declared: Mapping[str, sources.AppVersions], directory: Path) -> Path:
     """Write the operator versions the charts declare into `directory`, beside the pin record."""
     path = directory / APP_VERSIONS_FILE_NAME
     _ = path.write_text(render(app_versions(project, declared)), encoding='utf-8')

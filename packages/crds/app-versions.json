@@ -33,6 +33,9 @@
   },
   "versions:chart-victoria-metrics-k8s-stack": {
     "appVersion": "v1.150.0",
+    "subcharts": {
+      "victoria-metrics-operator": "v0.74.0"
+    },
     "version": "0.91.2"
   },
   "versions:chart-volsync": {

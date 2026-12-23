@@ -1302,7 +1302,8 @@ renders the definitions. Beside the bundle it writes
 `packages/crds/rendered-from.json`: every chart and manifest pin it read,
 as the file holds it — a chart that renders definitions, the chart whose
 version is the ref of the Cilium source tree the script reads Cilium's
-definitions from, a chart carrying a floor, and every manifest. A test
+definitions from, a chart carrying a floor, a chart the script records a
+dependency's version of, and every manifest. A test
 holds that record to the block. Renovate moves those pins and cannot run
 the script, so a bump of one is red in `checks` until someone runs
 `update_crds` on the branch; a bump of a chart the script reads nothing
@@ -1335,6 +1336,21 @@ and a chart bump to a new controller once `update_crds` has rewritten
 the record on its branch; a renovate rule moves `kubeseal` into the
 in-cluster group the chart's bump travels in, so the two arrive in one
 pull request.
+
+An operator that comes from a chart the pinned one depends on is of that
+dependency's release, not of the pinned chart's. So a chart's entry
+holds, under `subcharts`, the `appVersion` of each dependency that
+something here is held to, and `RECORDED_SUBCHARTS` in
+`update_crds/pins.py` is the census of those. Today that is the
+VictoriaMetrics operator, in the entry of the stack chart.
+`tests/test_operator_updates.py` holds the operator image it runs to
+that version twice: the tag of its pin in `tests/pinned_image.py`, and
+the release the image at the pin's digest names in its own label, so a
+tag moved without its digest is red. No Renovate manager reads that pin,
+so a chart bump that moves the operator is finished by moving both by
+hand, on its branch. The run stops at a name in the census that is no
+chart pin's, and at a dependency the chart does not ship or that
+declares no `appVersion`.
 
 **And the value paths every pinned chart has.** Helm ignores a value a
 chart does not have, so a component handing its chart a key that a bump

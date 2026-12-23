@@ -38,6 +38,13 @@ once the workload is ready and in one patch with the generation
     reaches the workload, so a case that reads a field kept has a reconcile
     of its second generation behind it.
 
+The image is held to the release the stack chart installs, the `appVersion`
+of its operator subchart, by the record `update_crds` keeps of it
+(`packages/crds/app-versions.json`): the pin's tag, and the release the image
+at the pin's digest, which is what the tripwire runs, declares in its label.
+So a chart bump that moves the operator is red here until both halves of the
+pin have moved with it, by hand.
+
 The layer's own cases need no container: each digest moves with what the
 resource is rendered from and with nothing else, and every resource of a
 kind that carries `spec.managedMetadata` is marked, the chart's by the
@@ -81,6 +88,8 @@ TRIPWIRE_VERSION = f'{GROUP}/v1beta1'
 
 #: The controllers a workload of the tripwire's needs to be reported ready.
 CONTROLLERS = ('deployment', 'replicaset', 'statefulset')
+#: The label an image's build names its release in (the OCI image specification's annotations).
+RELEASE_LABEL = 'org.opencontainers.image.version'
 #: The label a container started here carries, the census of what a run left.
 LABEL = 'kluster-test=test_operator_updates'
 #: The namespace the operator watches, and every resource here is in.
@@ -339,6 +348,57 @@ def test_a_field_its_resource_changes_reaches_the_workload(driven: Driven, kind:
     _, second = generations()[CONTROL]
 
     assert pod_fields(driven.rendered(CONTROL, kind)) == second
+
+
+def installed_operator() -> str:
+    """The release of the operator the stack chart installs: its operator subchart's `appVersion`, as `update_crds` recorded it."""
+    path = BUNDLE.parent / record.APP_VERSIONS_FILE_NAME
+    entry = json.loads(path.read_text())[f'{PIN_NAMESPACE}:{CHART_PIN}-{STACK_CHART}']
+    return cast('str', entry['subcharts']['victoria-metrics-operator'])
+
+
+def move_the_pin(release: str) -> str:
+    """What a pin that is not at `release` is told: where it is and what it moves to."""
+    return (
+        'move VICTORIA_METRICS_OPERATOR, in tests/pinned_image.py, to '
+        f'{pinned_image.VICTORIA_METRICS_OPERATOR.repository}:{release} and the digest the registry serves for it'
+    )
+
+
+def test_the_values_leave_the_operator_and_its_image_to_the_chart() -> None:
+    """The premise of the two cases below: the subchart is installed, at its default tag, which is its own `appVersion`."""
+    operator = cast('dict[str, Any]', stack_values(RELEASE, stack_chart(), restore=[])['victoria-metrics-operator'])
+
+    assert operator.get('enabled', True) is True
+    assert 'image' not in operator
+
+
+def test_the_operators_pin_names_the_release_the_stack_chart_installs() -> None:
+    """The pin's tag, which needs no podman; the next case holds the image itself."""
+    release = installed_operator()
+
+    assert pinned_image.VICTORIA_METRICS_OPERATOR.tag == release, move_the_pin(release)
+
+
+def test_the_operator_image_the_tripwire_runs_is_the_release_the_stack_chart_installs() -> None:
+    """The image at the pin's digest, which is what the tripwire pulls, whatever the tag beside it says.
+
+    A tripwire on an older operator would hold the defect, and so the layer,
+    past the release that fixes it. The image's own label names its release,
+    so a tag moved without its digest is red here.
+    """
+    pinned_image.require_podman('the operator image names its release in its own label')
+    release = installed_operator()
+    image = pinned_image.pulled(pinned_image.VICTORIA_METRICS_OPERATOR)
+
+    inspected = process_sessions.run(
+        ['podman', 'image', 'inspect', '--format', f'{{{{index .Config.Labels "{RELEASE_LABEL}"}}}}', image],
+        text=True,
+        timeout=COMMAND_TIMEOUT,
+        check=True,
+    )
+
+    assert inspected.stdout.strip() == release, move_the_pin(release)
 
 
 # The layer's own cases.
