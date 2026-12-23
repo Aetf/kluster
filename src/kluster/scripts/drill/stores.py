@@ -119,6 +119,14 @@ class Kubectl(live.Kubectl):
             'logs', '-n', ref.namespace, f'{KINDS[ref.kind]}/{ref.name}', *named, '--tail=-1', what=f'the log of {ref}'
         )
 
+    def secret_owners(self) -> Mapping[tuple[str, str], tuple[str, ...]]:
+        """The uids of what owns each Secret, by its namespace and name; its values are not printed."""
+        form = '{range .items[*]}{.metadata.namespace} {.metadata.name} {.metadata.ownerReferences[*].uid}{"\\n"}{end}'
+        printed = self._run('get', 'secrets', '-A', '-o', f'jsonpath={form}', what="the reading of the Secrets' owners")
+        return {
+            (namespace, name): tuple(uids) for namespace, name, *uids in (line.split() for line in printed.splitlines())
+        }
+
     def query(self, database: Ref, primary: str, statement: str) -> str:
         """What `statement` answers in `database`."""
         return self._in_pod(

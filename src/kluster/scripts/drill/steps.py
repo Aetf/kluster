@@ -1900,13 +1900,21 @@ def _listed(ctx: Context) -> list[chain.Run] | None:
         return None
 
 
-def _run_workflow(ctx: Context) -> Verdict:
-    """Dispatch `deploy.yml`, and keep the runs listed before it, which is what tells the new one."""
+#: The databases the chain was dispatched for since the operator last spoke:
+#: each explains no further run (`chain.held`). It is in the record because a
+#: step run again by another process goes on with the same run, and is no word.
+DISPATCHED_FOR = 'dispatched for'
+
+
+def _run_workflow(ctx: Context, databases: Sequence[Ref] = ()) -> Verdict:
+    """Dispatch `deploy.yml`, and keep the runs listed before it, which is what tells the new one, and the `databases` it is dispatched for."""
     before = _listed(ctx)
     if before is None:
         return NO_READING
     if not ctx.gh('workflow', 'run', chain.WORKFLOW, '--repo', chain.REPOSITORY, '--ref', 'main').ok:
         return FAIL
+    # First, so that a stop between the two leaves the old run to be read as one dispatched for already.
+    ctx.record.keep_fact(DISPATCHED_FOR, sorted({stores.key(it) for it in databases}))
     ctx.record.keep_fact('dispatched before', [run.id for run in before])
     return PASS
 
@@ -1985,8 +1993,12 @@ def _controller(ctx: Context) -> Verdict:
 SELECTED_NODE = 'volume.kubernetes.io/selected-node'
 
 
-def _held_claims(ctx: Context, run: chain.Run, view: dict[str, Any]) -> list[chain.Claim] | Verdict:
-    """The claims `run`'s failed `up-apps` waited for, each one restoring itself; FAIL, said, for any other cause."""
+def _dispatched_for(ctx: Context) -> list[Ref]:
+    return [stores.named(DATABASE, it) for it in cast('list[str]', ctx.record.fact(DISPATCHED_FOR) or [])]
+
+
+def _held(ctx: Context, run: chain.Run, view: dict[str, Any]) -> chain.Held | Verdict:
+    """What `run`'s failed `up-apps` waited for, each claim restoring itself and each database recovering; FAIL, said, for any other cause."""
     log = ctx.gh('run', 'view', str(run.id), '--repo', chain.REPOSITORY, '--log-failed', quiet=True)
     state = ctx.pulumi(APPS, 'stack', 'export', quiet=True)
     listing = ctx.kubectl('get', 'persistentvolumeclaims', '-A', '-o', 'json', quiet=True)
@@ -1994,6 +2006,12 @@ def _held_claims(ctx: Context, run: chain.Run, view: dict[str, Any]) -> list[cha
     claims = _items(ctx, listing, 'the claims')
     if not (log.ok and state.ok) or resources is None or claims is None:
         ctx.note(f'what {chain.APPS_JOB} failed on is not read; `drill rebuild` reads it again')
+        return NO_READING
+    kubectl = ctx.cluster()
+    try:
+        live, owners = kubectl.read(), kubectl.secret_owners()
+    except Refused as exc:
+        ctx.note(f'what {chain.APPS_JOB} waited for is not read: {exc}; `drill rebuild` reads it again')
         return NO_READING
     restoring = {
         chain.Claim(str(claim['metadata']['namespace']), _name(claim))
@@ -2004,20 +2022,25 @@ def _held_claims(ctx: Context, run: chain.Run, view: dict[str, Any]) -> list[cha
         and cast('dict[str, Any]', claim['metadata'].get('annotations') or {}).get(SELECTED_NODE)
     }
     try:
-        held = chain.held(log.out, resources, since=chain.started(view, chain.APPS_JOB))
+        held = chain.held(
+            log.out, resources, live, owners, since=chain.started(view, chain.APPS_JOB), spent=_dispatched_for(ctx)
+        )
     except chain.AnotherCause as exc:
         ctx.note(f'{chain.APPS_JOB}: {exc}')
         return FAIL
-    if strangers := [str(claim) for claim in held if claim not in restoring]:
+    if strangers := [str(claim) for claim in held.claims if claim not in restoring]:
         ctx.note(
             f'{chain.APPS_JOB} waited for a claim that is not restoring: {", ".join(strangers)}. It has no restore to '
             'wait for, or no pod of it is placed (operations.md §12.2)'
         )
         return FAIL
+    if not held.claims and not held.coming:
+        ctx.note(f'{chain.APPS_JOB} waited for databases alone, and each answers by now')
     return held
 
 
-#: The wait for the claims a run failed on, in turns, each `kubectl`'s own `--timeout`: an hour in all.
+#: The wait for the claims a run failed on, and the one for its databases: an
+#: hour each, in turns, each turn `kubectl`'s own `--timeout`.
 BOUND_TURNS, BOUND_TURN = 30, '2m'
 
 
@@ -2067,6 +2090,55 @@ def _bound(ctx: Context, claims: Sequence[chain.Claim]) -> Verdict:
     return NO_READING
 
 
+def _recovered(ctx: Context, databases: Sequence[Ref]) -> Verdict:
+    """Wait for each of `databases` to answer, the end of its recovery; FAIL where the recovery of one gave up.
+
+    After each turn that ends with a database not answering, every one still
+    waited for is read.
+    """
+    waiting = list(databases)
+    ctx.note(
+        f'waiting an hour at most for {", ".join(map(str, waiting))} to answer: a recovery takes as long as its base '
+        'backup and the WAL after it are large'
+    )
+    kubectl = ctx.cluster()
+    for _ in range(BOUND_TURNS):
+        database = waiting[0]
+        waited = ctx.kubectl(
+            *('-n', database.namespace, 'wait', f'{KINDS[DATABASE]}/{database.name}', '--for=condition=Ready'),
+            f'--timeout={BOUND_TURN}',
+        )
+        if waited.ok:
+            ctx.note(f'{database} answers')
+            _ = waiting.pop(0)
+            if not waiting:
+                return PASS
+            continue
+        if 'timed out' not in waited.err:
+            ctx.note(readings.failed(waited, f'the wait for {database}').why)
+            return NO_READING
+        try:
+            live = kubectl.read()
+        except Refused as exc:
+            ctx.note(f'how the recoveries stand is not read: {exc}')
+            return NO_READING
+        if any(not live.ready(it) and live.gave_up(it) for it in waiting):
+            _say_recoveries(ctx)
+            ctx.note('Once that Job is deleted, `drill rebuild` waits for the recovery that follows it')
+            return FAIL
+    ctx.note(
+        f'{", ".join(map(str, waiting))} did not answer in the hour: operations.md §3.8 reads whether a recovery is '
+        'long or stuck, and `drill rebuild` waits again'
+    )
+    return NO_READING
+
+
+def _awaited(ctx: Context, held: chain.Held) -> Verdict:
+    """Wait for all that `held` names: the claims, then the databases."""
+    ended = _bound(ctx, held.claims) if held.claims else PASS
+    return _recovered(ctx, held.coming) if ended is PASS and held.coming else ended
+
+
 #: The operator's answer once the cause of a failure is gone.
 AGAIN = 'again'
 
@@ -2090,8 +2162,10 @@ def _say_recoveries(ctx: Context) -> None:
 def _chain(ctx: Context) -> Verdict:
     """The dispatched chain to its end, dispatched again after a run that did not converge.
 
-    Where all that failed is a claim still restoring, the further run comes by
-    itself once every such claim is bound, so those runs end with the claims.
+    Where all that failed waited for a claim still restoring or a database
+    still recovering, the further run comes by itself once each claim is bound
+    and each database answers. A claim that is bound and a database the chain
+    was dispatched for explain no later run, so those runs end with them.
     After any other failure it comes on the operator's word. Each turn starts
     by naming the run the last dispatch created, so a step resumed here goes on
     with that one.
@@ -2110,16 +2184,19 @@ def _chain(ctx: Context) -> Verdict:
             ctx.note(f'{run.url}: {" and ".join(chain.APPLYING_JOBS)} converged in one run')
             return PASS
         ctx.note(f'{run.url}: {"; ".join(f"{job} {ended}" for job, ended in failing.items())}')
-        held = _held_claims(ctx, run, view) if failing == {chain.APPS_JOB: 'failure'} else FAIL
+        dispatched_for: list[Ref] = []
+        held = _held(ctx, run, view) if failing == {chain.APPS_JOB: 'failure'} else FAIL
         if held is FAIL:
             _say_recoveries(ctx)
             if ctx.answer(f'Once the cause is gone, type `{AGAIN}` to dispatch the chain again:') != AGAIN:
                 return FAIL
         elif isinstance(held, Verdict):
             return held
-        elif (bound := _bound(ctx, held)) is not PASS:
-            return bound
-        if (again := _run_workflow(ctx)) is not PASS:
+        elif (ended := _awaited(ctx, held)) is not PASS:
+            return ended
+        else:
+            dispatched_for = [*_dispatched_for(ctx), *held.databases]
+        if (again := _run_workflow(ctx, dispatched_for)) is not PASS:
             return again
 
 

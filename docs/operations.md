@@ -1958,7 +1958,7 @@ replacement: §3.6, and §3.7 where no member is left.
     the step passes once it ends with nothing left to do.
 
     What differs at a rebuild is that nothing waits for the reading. The
-    chain starts the application once its database answers, and the new
+    application writes as soon as its database answers, and the new
     `ScheduledBackup` takes a base backup at once, so both can have
     written before the reading is made.
 
@@ -2586,14 +2586,16 @@ replacement: §3.6, and §3.7 where no member is left.
     `up-k8s-base` and `up-apps` each did, in one attempt. `up-apps`
     waits for a workload for ten minutes and ends non-zero where the
     restore of its claim takes longer, with nothing to undo
-    (cluster/storage.md §3.1). That end is the restore's, so the drill
-    answers it by itself: it waits until each claim that run waited for
-    is `Bound`, dispatches the chain again, and judges that run as it
-    judged the one before. Only the claims that run waited for are
-    waited for, since a claim whose workload it never came to has no pod
-    to be bound by: the apply makes a few resources at a time
-    (cluster/nodes.md §1.2) and starts none after a failure, which is
-    also why more than one further run can be needed.
+    (cluster/storage.md §3.1), or where the recovery of its database
+    does, since the application is made beside its database and is ready
+    only once that answers. That end is the restore's or the recovery's,
+    so the drill answers it by itself: it waits until each claim that run
+    waited for is `Bound` and each database `Ready`, dispatches the chain
+    again, and judges that run as it judged the one before. Only what
+    that run waited for is waited for, since a claim whose workload it
+    never came to has no pod to be bound by: the apply makes a few
+    resources at a time (cluster/nodes.md §1.2) and starts none after a
+    failure, which is also why more than one further run can be needed.
 
     **The wait is an hour at most, and a restore that failed ends it.**
     The drill reads the destination of each claim every two minutes, and
@@ -2606,15 +2608,42 @@ replacement: §3.6, and §3.7 where no member is left.
     once the claim is `Bound`, since the destination reads `Failed`
     until the next mover ends, and the step stops at that reading.
 
+    The databases are waited for after the claims, for an hour of their
+    own, and are read every two minutes. A recovery that gave up ends
+    the wait, with the end of its log and the command that has it tried
+    again: once that has run, the step run again waits for the recovery
+    that follows. An hour that runs out says nothing of the recovery,
+    which §3.8 reads as long or stuck, and the step run again waits for
+    another.
+
     **An `up-apps` that failed on anything else is not passed over.**
     The drill reads what it failed on: each object `apps`'s state holds
-    as made and not come up, with the provider's reasons. Each must be a
-    workload the provider names an unbound claim for, and that claim one
-    that restores itself and whose `volume.kubernetes.io/selected-node`
-    names a node, since a claim whose pod is refused or not placed names
-    none and restores nothing. And they must be as many as the failed
-    resources the job's log counts, since an object the API refused
-    leaves nothing in the state.
+    as made and not come up, with the provider's reasons. Each must have
+    waited for a claim or for a database, and they must be as many as
+    the failed resources the job's log counts, since an object the API
+    refused leaves nothing in the state.
+
+    -   One that waited for a claim is a workload the provider names an
+        unbound claim for. The claim restores itself, and its
+        `volume.kubernetes.io/selected-node` names a node, since a claim
+        whose pod is refused or not placed names none and restores
+        nothing.
+    -   One that waited for a database is a workload whose pods read a
+        Secret that the database's `Cluster` owns, or the Service in
+        front of it, which the provider waits for as long as a pod
+        behind it is not ready. The database does not answer yet, or came
+        to answer only after the ten minutes had begun. And every
+        container of the pods has run, but for those Kubernetes starts
+        only once one that runs has ended: a pod that is not placed, or
+        whose image is not pulled, waits for something else.
+
+    A database whose recovery gave up is waited for by neither rule, and
+    **a database accounts for one run**. The drill records each one it
+    dispatches the chain for, and an object that waited for none but
+    those is another failure, also where the step was stopped and run
+    again in between. So an application that has a fault of its own
+    beside its database's recovery, or that takes its database down, is
+    found by the further run. The word `again` empties that record.
 
     **After any other failure, the drill says what it was and asks for
     `again`**, as it does for a failed `up-k8s-base`. A database whose

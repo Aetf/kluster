@@ -2564,6 +2564,244 @@ def test_a_step_stopped_after_the_second_dispatch_resumes_on_the_run_it_created(
     assert runs.dispatched() == 1
 
 
+# --------------------------------------------------------------------------
+# A chain that ended while a database still recovered.
+# --------------------------------------------------------------------------
+
+#: While a workload was waited for in a run that ended at `LATER`, and before that wait began.
+DURING_THE_WAIT, BEFORE_THE_WAIT = '2026-01-02T04:14:00Z', '2026-01-02T04:04:00Z'
+
+RAN: dict[str, Any] = {'state': {'running': {'startedAt': STARTED}}}
+NOT_READY = 'Minimum number of live Pods was not attained'
+
+
+def _waits(reason: str) -> dict[str, Any]:
+    return {'state': {'waiting': {'reason': reason}}}
+
+
+def _answers_since(moment: str | None) -> list[dict[str, Any]]:
+    """The database's conditions as CloudNativePG writes them: answering since `moment`, or not yet."""
+    return [{'type': 'Ready', 'status': str(moment is not None), 'lastTransitionTime': moment or STARTED}]
+
+
+def _failed_ledger(*, selector: str = 'ledger') -> list[dict[str, Any]]:
+    """The ledger's Deployment and the Service in front of it, neither of which came up."""
+    service = {'spec': {'selector': {'app': selector}, 'ports': [{'port': 80}]}}
+    return [
+        _failed_on('ledger', NOT_READY) | {'id': 'ledger/ledger'},
+        _failed_on('ledger', 'Service does not target any Pods. Selected Pods may not be ready')
+        | {'type': 'kubernetes:core/v1:Service', 'id': 'ledger/ledger', 'inputs': service},
+    ]
+
+
+def _recovering(
+    drill: Drill,
+    *,
+    answers: str | None = None,
+    secret: str = 'db-owner',
+    init: Sequence[dict[str, Any]] = (),
+    containers: Sequence[dict[str, Any]] = (RAN,),
+) -> None:
+    """The ledger reads `secret`, and its database, which owns `db-owner`, has answered since `answers`."""
+    held = drill.stores.objects
+    held[DB]['metadata']['uid'] = 'the-database'
+    held[DB]['status']['conditions'] = _answers_since(answers)
+    env = [{'name': 'DB', 'valueFrom': {'secretKeyRef': {'name': secret, 'key': 'uri'}}}]
+    held[LEDGER]['spec']['template'] = {
+        'metadata': {'labels': {'app': 'ledger', 'tier': 'server'}},
+        'spec': {'containers': [{'name': 'server', 'env': env}]},
+    }
+    held[LEDGER._replace(kind=POD)]['status'] = {
+        'initContainerStatuses': list(init),
+        'containerStatuses': list(containers),
+    }
+    owned = 'web the-session \nledger db-owner the-database\nledger another somebody-else\n'
+    drill.stand.answer('kubectl', 'get', 'secrets', reply=done(owned))
+
+
+def _gives_up(drill: Drill) -> None:
+    recovery = Ref(DB.namespace, JOB, 'db-1-full-recovery')
+    drill.stores.put(recovery, status={'conditions': FAILED})
+    drill.stores.objects[recovery]['metadata']['ownerReferences'] = [
+        {'kind': DATABASE, 'name': 'db', 'uid': 'the-database'}
+    ]
+
+
+def _waits_for_the_database(drill: Drill, *, then: Callable[[Drill], None], timed_out: bool = False) -> None:
+    """The wait for the database, during which `then` happens to it."""
+
+    def wait(_: tuple[str, ...]) -> Completed:
+        then(drill)
+        return done(exit=1, err='error: timed out waiting for the condition on clusters/db') if timed_out else done()
+
+    drill.stand.answer('kubectl', 'wait', f'{KINDS[DATABASE]}/db', '--for=condition=Ready', reply=wait)
+
+
+def _goes_on(_: Drill) -> None:
+    """The recovery neither ends nor gives up."""
+
+
+def _comes_to_answer(drill: Drill) -> None:
+    drill.stores.objects[DB]['status']['conditions'] = _answers_since('2026-01-02T04:20:00Z')
+
+
+def test_a_chain_that_outran_a_recovery_is_dispatched_again_once_the_database_answers(drill: Drill) -> None:
+    """The Service in front of the application failed with it, and a claim another workload waited for is waited for too."""
+    _step_9_estate(drill)
+    _recovering(drill, init=[RAN], containers=[_waits('PodInitializing')])
+    _waits_for_the_database(drill, then=_comes_to_answer)
+    runs = Chain(
+        drill.stand, ['failure', 'success'], [*_failed_ledger(), _failed_on('web', _unbound('one'))], errored=3
+    )
+    runs.install()
+
+    assert drill.run('9') == cli.DONE
+
+    assert _watched(drill) == ['2', '3']
+    waited, bound, again = (
+        next(index for index, call in enumerate(drill.stand.calls) if _holds(call.argv, words))
+        for words in (('wait', f'{KINDS[DATABASE]}/db'), ('wait', 'pvc/one'), ('gh', 'workflow', 'run'))
+    )
+    assert max(waited, bound) < again
+
+
+def test_a_database_that_came_to_answer_as_its_application_was_waited_for_is_not_waited_for_again(
+    drill: Drill,
+) -> None:
+    _step_9_estate(drill)
+    _recovering(drill, answers=DURING_THE_WAIT)
+    runs = Chain(drill.stand, ['failure', 'success'], _failed_ledger(), errored=2)
+    runs.install()
+
+    assert drill.run('9') == cli.DONE
+
+    assert _watched(drill) == ['2', '3']
+    assert drill.stand.ran('kubectl', 'wait', f'{KINDS[DATABASE]}/db') == []
+
+
+def test_a_database_explains_one_run_until_the_operator_speaks(drill: Drill) -> None:
+    """It came to answer anew within every run's wait, as one does that its own application takes down."""
+    _step_9_estate(drill)
+    _recovering(drill, answers=DURING_THE_WAIT)
+    runs = Chain(drill.stand, ['failure'] * 4, _failed_ledger(), errored=2)
+    runs.install()
+    drill.person.answers[f'`{steps.AGAIN}`'] = ['', steps.AGAIN, '']
+
+    assert drill.run('9') == cli.STOPPED
+    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
+    assert runs.dispatched() == 1
+    # The step run again is no word: the same run is read as it was, and the word is asked for.
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
+    # One more on the word, and one by itself after it.
+    assert runs.dispatched() == 3
+    assert drill.person.answers[f'`{steps.AGAIN}`'] == []
+
+
+UNEXPLAINED: dict[str, tuple[Callable[[Drill], None], list[dict[str, Any]]]] = {
+    'a database that answered before the wait began': (
+        lambda drill: _recovering(drill, answers=BEFORE_THE_WAIT),
+        _failed_ledger(),
+    ),
+    'an image that is not pulled': (
+        lambda drill: _recovering(drill, containers=[_waits('ImagePullBackOff')]),
+        _failed_ledger(),
+    ),
+    'an image not pulled beside a container that runs': (
+        lambda drill: _recovering(drill, containers=[RAN, _waits('ImagePullBackOff')]),
+        _failed_ledger(),
+    ),
+    'a pod that is not placed': (lambda drill: _recovering(drill, containers=[]), _failed_ledger()),
+    'a Secret its database did not make': (
+        lambda drill: _recovering(drill, secret='another'),
+        _failed_ledger(),
+    ),
+    'a Service of other pods': (_recovering, _failed_ledger(selector='nothing')),
+    'a workload with no database, beside one that waited': (
+        _recovering,
+        [*_failed_ledger(), _failed_on('web', NOT_READY)],
+    ),
+}
+
+
+@pytest.mark.parametrize('cause', list(UNEXPLAINED))
+def test_a_database_still_recovering_explains_no_failure_but_its_applications_wait(drill: Drill, cause: str) -> None:
+    _step_9_estate(drill)
+    arrange, resources = UNEXPLAINED[cause]
+    arrange(drill)
+    runs = Chain(drill.stand, ['failure'], resources, errored=len(resources))
+    runs.install()
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
+    assert drill.stand.ran('kubectl', 'wait', f'{KINDS[DATABASE]}/db') == []
+    assert runs.dispatched() == 0
+
+
+def _ledger_waits_for_a_claim(drill: Drill, ends: list[str]) -> Chain:
+    """A run whose ledger ended waiting for a claim of its own, which restores itself."""
+    runs = Chain(drill.stand, ends, [_failed_on('ledger', _unbound('uploads')) | {'id': 'ledger/ledger'}])
+    runs.install()
+    claim = {
+        'metadata': {'namespace': 'ledger', 'name': 'uploads', 'annotations': {steps.SELECTED_NODE: 'cp1'}},
+        'spec': {'dataSourceRef': {'kind': DESTINATION, 'name': 'uploads'}},
+    }
+    drill.stand.answer('kubectl', 'get', 'persistentvolumeclaims', reply=done(json.dumps({'items': [claim]})))
+    return runs
+
+
+def test_an_application_with_its_claim_and_its_database_still_to_come_has_both_waited_for(drill: Drill) -> None:
+    _step_9_estate(drill)
+    _recovering(drill, containers=[])
+    _waits_for_the_database(drill, then=_comes_to_answer)
+    runs = _ledger_waits_for_a_claim(drill, ['failure', 'success'])
+
+    assert drill.run('9') == cli.DONE
+
+    assert len(drill.stand.ran('kubectl', 'wait', 'pvc/uploads')) == 1
+    assert len(drill.stand.ran('kubectl', 'wait', f'{KINDS[DATABASE]}/db')) == 1
+    assert runs.dispatched() == 1
+
+
+def test_an_application_whose_databases_recovery_gave_up_is_not_waited_for(drill: Drill) -> None:
+    """Nor is the claim it also waited for: the next run would end at its database."""
+    _step_9_estate(drill)
+    _recovering(drill, containers=[])
+    _gives_up(drill)
+    runs = _ledger_waits_for_a_claim(drill, ['failure'])
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
+    assert any('delete job db-1-full-recovery' in line for line in drill.said)
+    assert drill.stand.ran('kubectl', 'wait', 'pvc/uploads') == []
+    assert runs.dispatched() == 0
+
+
+@pytest.mark.parametrize(
+    ('then', 'turns', 'verdict'),
+    [(_gives_up, 1, Verdict.FAIL), (_goes_on, steps.BOUND_TURNS, Verdict.NO_READING)],
+    ids=['gives up', 'never ends'],
+)
+def test_a_recovery_that_does_not_end_stops_the_step(
+    drill: Drill, then: Callable[[Drill], None], turns: int, verdict: Verdict
+) -> None:
+    _step_9_estate(drill)
+    _recovering(drill)
+    _waits_for_the_database(drill, then=then, timed_out=True)
+    runs = Chain(drill.stand, ['failure'], _failed_ledger(), errored=2)
+    runs.install()
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.record().verdict(steps.STEP_9) is verdict
+    assert len(drill.stand.ran('kubectl', 'wait', f'{KINDS[DATABASE]}/db')) == turns
+    assert runs.dispatched() == 0
+    assert any('delete job db-1-full-recovery' in line for line in drill.said) == (verdict is Verdict.FAIL)
+
+
 def _web_restored_from(logs: str) -> Callable[[Drill], None]:
     return lambda drill: _restore(drill.stores, FILES, logs)
 
