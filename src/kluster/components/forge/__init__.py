@@ -47,7 +47,7 @@ import pulumi_github as github
 from kluster import conventions
 from putils import Component
 
-__all__ = ('ALLOWED', 'LABEL_COLOR', 'Allowance', 'ManagedRepository', 'UnenforceableChecks')
+__all__ = ('ALLOWED', 'LABEL_COLOR', 'Allowance', 'ManagedRepository')
 
 #: One color for every declared label. These are switches a workflow reads
 #: rather than a taxonomy a reader browses, so a hue per label would be
@@ -109,14 +109,6 @@ ALLOWED: Mapping[Allowance, str] = {
 }
 
 
-class UnenforceableChecks(ValueError):
-    """Required checks named on a repository whose plan offers no branch protection to enforce them."""
-
-    def __init__(self, message: str, *, repository: str) -> None:
-        super().__init__(message)
-        self.repository: str = repository
-
-
 class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'):
     """One repository of this installation, with everything that hangs off it."""
 
@@ -154,10 +146,9 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             # Branch protection is public-repository-or-paid on this account
             # (framework/github.md §2), so declaring checks that can never be
             # enforced would leave a repository looking guarded and not be.
-            raise UnenforceableChecks(
+            raise ValueError(
                 f"{entry.name}: required checks are named, but this account's plan offers no branch "
-                f'protection on a private repository',
-                repository=entry.name,
+                f'protection on a private repository'
             )
 
         self.repository = github.Repository(

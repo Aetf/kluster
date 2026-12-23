@@ -43,7 +43,7 @@ from kluster.components.gateway import (
     routing,
     unifi,
 )
-from kluster.components.gateway.prefix import WAN_INTERFACE, SubnetNotHeld, network_subnets
+from kluster.components.gateway.prefix import WAN_INTERFACE, network_subnets
 from kluster.lib.versions import ImagePin
 from kluster.providers import pd_lease
 
@@ -553,7 +553,9 @@ def test_a_declared_network_whose_bridge_the_read_does_not_name_is_refused_namin
     bridge = NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
     held = {other: str(subnet) for other, subnet in LEASE.subnets.items() if other != bridge}
 
-    with pytest.raises(SubnetNotHeld, match=f'names no /64 on {bridge} .* the {conventions.CLUSTER_VLAN.name} network'):
+    with pytest.raises(ValueError) as refused:
         _ = network_subnets(held, NETWORK_BRIDGES)
+    assert bridge in str(refused.value)
+    assert conventions.CLUSTER_VLAN.name in str(refused.value)
     whole = {other: str(subnet) for other, subnet in LEASE.subnets.items()}
     assert network_subnets(whole, NETWORK_BRIDGES) == {bridge: LEASE.subnets[bridge]}

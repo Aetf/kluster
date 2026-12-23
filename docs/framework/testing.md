@@ -748,8 +748,8 @@ several places on its own receives every one with
 `the_run_failed_with_each(<type>)`, and holds the list it hands back to the
 refusals it caught, as a set by identity, or, where a refusal reaches only
 outputs the case does not read, holds what it caught to be among them and the
-rest by a structured field: a bare receipt of a wide type receives every such
-refusal, related or not. The SDK wraps a component's
+rest to carry the sentence of the one it caught: a bare receipt of a wide
+type receives every such refusal, related or not. The SDK wraps a component's
 `ValueError` refusal in a `ValueError` of its own, so a case holds what comes
 back to the refusal it caught, by identity: a bare receipt of a type that wide
 receives whichever such refusal's RPC began first, or any such refusal that

@@ -86,8 +86,6 @@ __all__ = (
     'WATCHDOG_UNIT',
     'WATCHDOG_WORKER',
     'NspawnRuntime',
-    'ReservedName',
-    'UnstampedName',
     'foreign_management_settings',
     'initial_state_path',
     'interface_device_unit',
@@ -290,14 +288,6 @@ def interface_device_unit(interface: str) -> str:
     return f'{_NET_DEVICE_UNIT_PREFIX}-{escaped}.device'
 
 
-class ReservedName(ValueError):
-    """A machine file named like a piece the runtime keeps in the machine's directory."""
-
-
-class UnstampedName(ValueError):
-    """A machine file whose leading dot hides it from the content stamp."""
-
-
 def machine_file(machine: str, name: str) -> str:
     """One file of the machine's own, beside the pieces the runtime keeps.
 
@@ -307,18 +297,18 @@ def machine_file(machine: str, name: str) -> str:
         share a path with that piece. Any settings-file name is refused, since
         the mirror keys the live directory by machine name, and so is
         `initial-state`, which the converger reads as a kind of content;
-    -   **a leading dot** (`UnstampedName`): the content stamp covers the
-        directory as the shell globs it, and a glob skips such a name, so the
-        file would never restart the machine that reads it.
+    -   **a leading dot**: the content stamp covers the directory as the shell
+        globs it, and a glob skips such a name, so the file would never restart
+        the machine that reads it.
     """
     if name.startswith('.'):
-        raise UnstampedName(
+        raise ValueError(
             f'{name!r} would sit in {machine_path(machine)} where the content stamp cannot see it: '
             f'the converger walks that directory with a glob, which skips leading-dot names, so the file '
             f'would be delivered and would never restart the machine that reads it'
         )
     if any(fnmatch.fnmatchcase(name, pattern) for pattern in RESERVED_NAMES):
-        raise ReservedName(
+        raise ValueError(
             f'{name!r} is a name the nspawn runtime keeps under {machine_path(machine)}: '
             f'{", ".join(RESERVED_NAMES)} are the machine itself, not files it reads'
         )

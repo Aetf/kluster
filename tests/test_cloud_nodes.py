@@ -33,14 +33,9 @@ from mock_monitor import (
 
 from kluster import conventions
 from kluster.components.cloud.nodes import (
-    FAMILY_SEPARATOR,
     CloudNodes,
-    DedicatedVipStranger,
     Forwarded,
     NodeLoadBalancer,
-    NoPublicAddress,
-    NotOneIpv6Address,
-    NotOnePrimaryPrivateIp,
     management_ports,
     user_data,
 )
@@ -416,23 +411,16 @@ async def test_a_vnic_without_exactly_one_primary_private_ip_is_refused(marked: 
 
     with pytest.raises(ValueError) as failed:
         _ = await nodes.reserved_ip.private_ip_id.future()
-    # The output fails with the SDK's exception around the program's own,
-    # which names the dedicated VIP's node's VNIC and what it marks primary.
-    refusal = root_of(failed.value, NotOnePrimaryPrivateIp)
-    assert refusal.vnic_id == vnic_of(VIP_NODE_ID)
-    assert len(refusal.primary) == marked
-    # And the run fails on it, as the deployment would.
-    assert await the_run_failed_with(NotOnePrimaryPrivateIp) is refusal
+    # The output fails with the SDK's exception around the program's own, and
+    # the run fails on that one, as the deployment would.
+    assert await the_run_failed_with(ValueError) is root_of(failed.value, ValueError)
 
 
 @pytest.mark.asyncio
 async def test_a_dedicated_vip_on_a_node_without_a_machine_config_is_refused() -> None:
     """There is no instance to map it onto, so no address a workload could be scheduled beside."""
-    with pytest.raises(DedicatedVipStranger) as refused:
+    with pytest.raises(ValueError):
         _ = build_nodes(await placements(), dedicated_vip_node='cp4')
-    # It names the node it was declared on, and the nodes there are.
-    assert refused.value.node == 'cp4'
-    assert set(refused.value.nodes) == set(MACHINE_CONFIGS)
 
 
 @pytest.mark.asyncio
@@ -533,23 +521,24 @@ async def test_a_node_without_exactly_one_ipv6_address_is_refused(held: list[str
     nodes = build_nodes(await placements())
 
     # A backend the refusal reaches fails whole, its every output with it, so
-    # each is read and the refusals counted: one per port on each node's IPv6
-    # side, and none on the IPv4 side, which is told the instance instead.
-    # Each says what the VNIC holds, and names a node: every node once per
-    # port, so a refusal naming one node for another's backend is caught.
-    refusals: list[NotOneIpv6Address] = []
+    # each is read: every backend of an IPv6 set refuses, on every node, and
+    # none of an IPv4 set, which is told the instance instead.
+    refusals: dict[str, ValueError] = {}
     for backend in nodes.backends:
         try:
             _ = await backend.ip_address.future()
         except ValueError as error:
             # The output fails with the SDK's exception around the program's own.
-            refusals.append(root_of(error, NotOneIpv6Address))
-    assert all(refusal.addresses == tuple(held) for refusal in refusals), refusals
-    assert Counter(refusal.node for refusal in refusals) == dict.fromkeys(nodes.instances, len(forwarded_names()))
+            refusals[backend.pulumi_resource_name] = root_of(error, ValueError)
+    of_ipv6_sets = [
+        backend.pulumi_resource_name for backend in nodes.backends if '-ipv6-' in backend.pulumi_resource_name
+    ]
+    assert len(of_ipv6_sets) == len(forwarded_names()) * len(nodes.instances)
+    assert sorted(refusals) == sorted(of_ipv6_sets)
     # And the run fails on each, as the deployment would: every backend's own
     # registration meets the refusal its output carries, and nothing else.
-    failed_with = await the_run_failed_with_each(NotOneIpv6Address)
-    assert {id(it) for it in failed_with} == {id(it) for it in refusals}
+    failed_with = await the_run_failed_with_each(ValueError)
+    assert {id(it) for it in failed_with} == {id(it) for it in refusals.values()}
 
 
 @pytest.mark.asyncio
@@ -582,12 +571,10 @@ async def test_a_family_the_provider_never_handed_out_is_refused(monitor: Oci) -
     balancer = build_balancer(SINGLE_STACK)
 
     assert await balancer.address.future() == LB_ADDRESS
-    with pytest.raises(NoPublicAddress) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = await balancer.address_v6.future()
-    # It names the family of the address this balancer was never handed.
-    assert FAMILY_SEPARATOR[refused.value.family] in LB_ADDRESS_V6
     # And the run fails on it, as a deployment would at its end.
-    assert await the_run_failed_with(NoPublicAddress) is refused.value
+    assert await the_run_failed_with(ValueError) is refused.value
 
 
 #: The types everything declared per forwarded port is registered under.

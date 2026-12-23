@@ -54,7 +54,7 @@ from kluster.components.gateway.persistence import (
     DevicePersistence,
     on_boot_path,
 )
-from kluster.components.gateway.prefix import WAN_INTERFACE, SubnetNotHeld, held_prefix
+from kluster.components.gateway.prefix import WAN_INTERFACE, held_prefix
 from kluster.components.gateway.routing import RoutingSession, SiteRouting
 from kluster.components.gateway.unifi import SiteFirewall, port_mapping
 from kluster.lib import templates
@@ -84,7 +84,6 @@ __all__ = (
     'PublicKey',
     'ResolverService',
     'RoutingSession',
-    'SubnetNotHeld',
     'gateway_address',
     'health_program',
 )
@@ -402,7 +401,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         firewall's pinhole names and the stack exports, so a /64 that moved
         re-declares both in the run that reads it (physical/gateway.md §4.2
         rule 5). A lease with no line for a declared network's bridge refuses
-        the run, naming both (`SubnetNotHeld`).
+        the run, naming both.
 
         `peer_on_worker` says the bulk-transfer application runs on the worker,
         and declares the IPv4 forward of its peer port; `False`, the default,

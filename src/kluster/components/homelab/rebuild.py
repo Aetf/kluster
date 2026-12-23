@@ -1,9 +1,8 @@
 """The guard that keeps the worker's disk when its replacement has no file to be created from.
 
 `SourceGuard` declares the disk's `source` and binds a `before_delete` hook on
-the disk that raises `ImageMissing` while no file is at the path this run
-declares (declarative/physical.md §3, "Rebuilding the worker"; operations.md
-§3.2). What a refusal keeps is the disk: the seed and the domain are deleted
+the disk that refuses while no file is at the path this run declares
+(declarative/physical.md §3, "Rebuilding the worker"; operations.md §3.2). What a refusal keeps is the disk: the seed and the domain are deleted
 before it, and a plain `up` creates them again on it. It covers a missing
 file only; a create that fails for another reason still fails after the
 delete.
@@ -18,19 +17,7 @@ import pulumi
 
 from putils import async_output, resolve
 
-__all__ = ('ImageMissing', 'SourceGuard')
-
-
-class ImageMissing(RuntimeError):
-    """The disk's `before_delete` hook refused: no file is at the path its replacement would be created from.
-
-    `path` is that path as this run declared it, or `None` where the run
-    declared none. The refusal names the run that puts the file there.
-    """
-
-    def __init__(self, message: str, *, path: str | None) -> None:
-        super().__init__(message)
-        self.path: str | None = path
+__all__ = ('SourceGuard',)
 
 
 @dataclass
@@ -74,16 +61,14 @@ class SourceGuard:
         """
         path = self._declared
         if path is None:
-            raise ImageMissing(
+            raise RuntimeError(
                 f'this run declared no source for {args.urn}, so nothing shows its replacement could be created, '
-                'and the disk is kept',
-                path=None,
+                'and the disk is kept'
             )
         if not Path(path).is_file():
-            raise ImageMissing(
+            raise RuntimeError(
                 f'no file is at {path}, which {args.urn} would be created from again, so the disk is kept rather '
                 "than deleted ahead of a create that cannot open it: `physical up --replace '<image URN>' "
                 f"--replace '{args.urn}'` puts the file there before the disk is deleted, the image being the "
-                'resource that writes it (operations.md §3.2)',
-                path=path,
+                'resource that writes it (operations.md §3.2)'
             )

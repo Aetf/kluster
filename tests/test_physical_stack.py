@@ -79,7 +79,6 @@ from kluster.components.gateway import Gateway, nspawn, persistence
 from kluster.components.gateway.container import CaddyService, Container
 from kluster.components.gateway.routing import SiteRouting
 from kluster.components.gateway.unifi import SiteFirewall
-from kluster.components.homelab.rebuild import ImageMissing
 from kluster.components.overlay import Overlay, flow_rules
 from kluster.components.talos import TalosCluster
 from kluster.components.talos import image as talos_image
@@ -358,9 +357,8 @@ async def test_the_workers_disk_is_not_deleted_while_no_file_is_at_its_source(
     )
 
     assert run_before_delete
-    with pytest.raises(ImageMissing) as refused:
+    with pytest.raises(RuntimeError):
         await _ran_before_delete(run_before_delete, args)
-    assert refused.value.path == str(source)
 
     source.parent.mkdir(parents=True)
     _ = source.write_bytes(b'')

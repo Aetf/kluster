@@ -94,7 +94,6 @@ __all__ = (
     'SHARING_KEY',
     'Gateways',
     'InternetPoolMembers',
-    'PassthroughRefused',
     'apex_listener',
     'bare_labels',
     'bare_listener',
@@ -147,10 +146,6 @@ def passthroughs(exposures: Iterable[Exposure]) -> tuple[Passthrough, ...]:
     return tuple(row for row in _rows(exposures) if isinstance(row, Passthrough))
 
 
-class PassthroughRefused(ValueError):
-    """A `Passthrough` row, which no Gateway can carry at the pinned Cilium."""
-
-
 def refuse_passthrough(host: str) -> NoReturn:
     """Refuse a `Passthrough` row by its host, naming why and what reaches such a pod instead.
 
@@ -160,7 +155,7 @@ def refuse_passthrough(host: str) -> NoReturn:
     that zone's wildcard listener, and every name in the zone, off the
     Gateway with it (`listenerPairConflict`, v1.20.1 to `main`).
     """
-    raise PassthroughRefused(
+    raise ValueError(
         f'the passthrough {host!r} cannot be served: Cilium drops a TLS passthrough listener together with the '
         "zone's wildcard HTTPS listener on the same port, and every name of the zone with it. A pod that "
         'terminates its own TLS is reached at a raw port instead, and a client that names it with no port at a '

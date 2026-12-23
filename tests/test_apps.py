@@ -42,7 +42,6 @@ from kluster.components.cilium import InternetPoolMembers
 from kluster.components.cilium.gateways import (
     SHARING_KEY,
     Gateways,
-    PassthroughRefused,
     apex_listener,
     bare_listener,
     gateway_addresses,
@@ -371,7 +370,7 @@ def test_a_passthrough_is_refused_naming_its_host_and_where_its_reach_is_decided
     """No Gateway can carry it: Cilium drops a passthrough listener with the zone's wildcard on the same port."""
     exposure = Exposure(routes=(Passthrough('peer', internet=Direct('clients present a certificate'), lan=REWRITE),))
 
-    with pytest.raises(PassthroughRefused, match=r"'peer'.*kluster-ops#723"):
+    with pytest.raises(ValueError, match=r"'peer'.*kluster-ops#723"):
         expose(
             'peer',
             exposure,

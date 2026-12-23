@@ -23,16 +23,12 @@ from kluster import conventions
 from kluster.providers.device_files.provider import Connection
 from kluster.providers.pd_lease import LEASES, DelegatedPrefixLease
 
-__all__ = ('WAN_INTERFACE', 'HeldPrefix', 'SubnetNotHeld', 'held_prefix', 'network_subnets')
+__all__ = ('WAN_INTERFACE', 'HeldPrefix', 'held_prefix', 'network_subnets')
 
 #: The device's interface the ISP delegates the prefix on: the WAN every
 #: network on the prefix takes its /64 from (`ipv6_pd_interface='wan'` on the
 #: controller), as the device names it.
 WAN_INTERFACE = 'eth8'
-
-
-class SubnetNotHeld(ValueError):
-    """The read names no /64 on the bridge a declared network is carried on."""
 
 
 def network_subnets(held: Mapping[str, str], bridges: Mapping[conventions.SiteNetwork, str]) -> dict[str, IPv6Network]:
@@ -44,7 +40,7 @@ def network_subnets(held: Mapping[str, str], bridges: Mapping[conventions.SiteNe
     subnets: dict[str, IPv6Network] = {}
     for network, bridge in bridges.items():
         if bridge not in held:
-            raise SubnetNotHeld(
+            raise ValueError(
                 f'{LEASES} names no /64 on {bridge} for {WAN_INTERFACE}, '
                 f'and {bridge} is the bridge the {network.name} network is carried on'
             )

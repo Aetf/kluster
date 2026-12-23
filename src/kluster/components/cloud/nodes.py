@@ -93,47 +93,6 @@ FAMILIES: tuple[str, ...] = ('IPV4', 'IPV6')
 ENDPOINT_FAMILY = 'IPV4'
 
 
-# The refusals below are each one rule, so a program tells them apart by type
-# alone. Each is a `ValueError`, so a caller that catches one is unaffected;
-# the fields say what broke the rule, and the message, built from them, is for
-# a person.
-
-
-class NoPublicAddress(ValueError):
-    """The balancer read back holding no public address of `family`."""
-
-    def __init__(self, *, family: str) -> None:
-        super().__init__(f'the load balancer has no public {family} address')
-        self.family: str = family
-
-
-class NotOneIpv6Address(ValueError):
-    """A node's primary VNIC read back holding other than one IPv6 address; `addresses` are the ones it holds."""
-
-    def __init__(self, *, node: str, addresses: Sequence[str]) -> None:
-        super().__init__(f'{node} holds {len(addresses)} IPv6 addresses on its primary VNIC, not one')
-        self.node: str = node
-        self.addresses: tuple[str, ...] = tuple(addresses)
-
-
-class NotOnePrimaryPrivateIp(ValueError):
-    """A VNIC read back marking other than one private IP primary; `primary` are the ones it marks."""
-
-    def __init__(self, *, vnic_id: str, primary: Sequence[str]) -> None:
-        super().__init__(f'{vnic_id} marks {len(primary)} private IPs primary, not one')
-        self.vnic_id: str = vnic_id
-        self.primary: tuple[str, ...] = tuple(primary)
-
-
-class DedicatedVipStranger(ValueError):
-    """The dedicated VIP is declared on a node that has no machine configuration; `nodes` are the ones that do."""
-
-    def __init__(self, *, node: str, nodes: Sequence[str]) -> None:
-        super().__init__(f'the dedicated VIP is declared on {node!r}, which is not among {sorted(nodes)}')
-        self.node: str = node
-        self.nodes: tuple[str, ...] = tuple(sorted(nodes))
-
-
 def management_ports() -> list[tuple[str, int]]:
     """Each management port as its field in `conventions.ManagementPorts` and its number.
 
@@ -359,7 +318,7 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
                 text = str(address.ip_address or '')
                 if address.is_public and separator in text:
                     return text
-            raise NoPublicAddress(family=family)
+            raise ValueError(f'the load balancer has no public {family} address')
 
         return self.load_balancer.ip_addresses.apply(public)
 
@@ -385,7 +344,9 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
     ) -> None:
         super().__init__(name, opts=opts)
         if dedicated_vip_node not in machine_configs:
-            raise DedicatedVipStranger(node=dedicated_vip_node, nodes=list(machine_configs))
+            raise ValueError(
+                f'the dedicated VIP is declared on {dedicated_vip_node!r}, which is not among {sorted(machine_configs)}'
+            )
 
         self._placements = placements
         self.instances: dict[str, oci.core.Instance] = {}
@@ -553,7 +514,7 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
         )
         primary = [str(address.id) for address in found.private_ips if address.is_primary]
         if len(primary) != 1:
-            raise NotOnePrimaryPrivateIp(vnic_id=vnic_id, primary=primary)
+            raise ValueError(f'{vnic_id} marks {len(primary)} private IPs primary, not one')
         return primary[0]
 
     async def _ipv6_address(self, node: str) -> str:
@@ -573,7 +534,7 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
         )
         addresses = [str(address) for address in vnic.ipv6addresses or []]
         if len(addresses) != 1:
-            raise NotOneIpv6Address(node=node, addresses=addresses)
+            raise ValueError(f'{node} holds {len(addresses)} IPv6 addresses on its primary VNIC, not one')
         return addresses[0]
 
     async def _primary_vnic_id(self, instance: oci.core.Instance) -> str:

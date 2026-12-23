@@ -331,8 +331,8 @@ async def test_an_asker_that_is_not_a_component_is_refused_before_anything_is_re
 
     Both shapes: no parent at all, and a custom resource as the parent -- a
     file parented on another file has a URN under a type and no component's
-    name to carry. The refusal is the rule's, by name, and it is before the
-    registration: the run has no such file afterwards.
+    name to carry. The refusal is before the registration: the run has no such
+    file afterwards.
     """
     before = set(monitor.registrations)
     # The refused calls inside the barrier, which drains only what its own
@@ -340,7 +340,7 @@ async def test_an_asker_that_is_not_a_component_is_refused_before_anything_is_re
     # landed by the time the record is read below.
     async with declaring():
         for opts in (pulumi.ResourceOptions(), pulumi.ResourceOptions(parent=mechanism.units)):
-            with pytest.raises(persistence.ParentNotAComponent):
+            with pytest.raises(ValueError):
                 _ = mechanism.executable('orphan.sh', '#!/bin/sh\nexit 0\n', opts=opts)
     assert set(monitor.registrations) == before
 
@@ -2612,7 +2612,7 @@ async def test_a_mechanism_with_no_packages_is_refused() -> None:
     the device has nothing.
     """
     async with declaring():
-        with pytest.raises(persistence.NoPackages):
+        with pytest.raises(ValueError):
             _ = DevicePersistence(
                 'empty',
                 connection=Connection(host=HOST, host_key=HOST_KEY, username=conventions.gateway.SSH_USER),

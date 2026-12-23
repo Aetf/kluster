@@ -37,7 +37,6 @@ from k8s_base_installation import (
 )
 
 from kluster import conventions
-from kluster.components.cilium.gateways import PassthroughRefused
 from kluster.conventions.routes import bare_names
 
 GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
@@ -462,7 +461,7 @@ async def test_a_census_holding_a_passthrough_is_refused_naming_it() -> None:
     }
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(conventions.routes, 'EXPOSURES', census)
-        with pytest.raises(PassthroughRefused, match=r"'tunnel'.*kluster-ops#723"):
+        with pytest.raises(ValueError, match=r"'tunnel'.*kluster-ops#723"):
             _ = await applied()
 
 

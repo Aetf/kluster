@@ -26,9 +26,9 @@ argument carries it.
 node's boot volume and every node volume under the node it is attached to is
 looked up in the `volume_ids` output by its node and its name, and every cloud
 node's primary VNIC in the `vnic_ids` output by its node. A declared target a
-map lacks is refused by name (`TargetUnpublished`): a targeted apply of
-`physical` that leaves a resource uncreated writes no OCID for it, and a pull
-built from the maps alone would then have no target for it and say nothing.
+map lacks is refused by name: a targeted apply of `physical` that leaves a
+resource uncreated writes no OCID for it, and a pull built from the maps alone
+would then have no target for it and say nothing.
 An entry a map holds and the census does not declare is not pulled.
 
 **It is a row of the scheduled-job family**
@@ -66,7 +66,6 @@ __all__ = (
     'PULL_USER',
     'SETTINGS_FILE',
     'Target',
-    'TargetUnpublished',
     'cronjob_spec',
     'settings',
     'targets',
@@ -111,17 +110,6 @@ class Target:
         return f'the {self.volume!r} volume of {self.node}' if self.volume is not None else f'the VNIC of {self.node}'
 
 
-class TargetUnpublished(LookupError):
-    """A resource the census declares, which the `physical` output its OCID is read from holds no OCID for."""
-
-    def __init__(self, target: Target, output: str) -> None:
-        super().__init__(
-            f'{target} is declared, and the {output!r} output of `physical` holds no OCID for it, so its series '
-            'would be pulled by nothing: apply `physical`, whose apply publishes it, and then this stack'
-        )
-        self.target: Target = target
-
-
 def targets(
     volume_ids: Mapping[str, Mapping[str, str]],
     vnic_ids: Mapping[str, str],
@@ -133,9 +121,8 @@ def targets(
     """Each resource the census declares, by its OCID: the volumes' in `volume_ids`, the VNICs' in `vnic_ids`.
 
     Every node's boot volume, each node volume on its node, and every node's
-    primary VNIC. A declared resource a map lacks is refused by name
-    (`TargetUnpublished`); an entry of a map the census does not declare is
-    left out.
+    primary VNIC. A declared resource a map lacks is refused by name;
+    an entry of a map the census does not declare is left out.
     """
     outputs = conventions.PHYSICAL_OUTPUTS
     found: dict[str, Target] = {}
@@ -155,7 +142,10 @@ def targets(
 def _published(ocid: str | None, target: Target, output: str) -> str:
     """`ocid`, the one `output` holds for `target`, or the refusal naming both where it holds none."""
     if ocid is None:
-        raise TargetUnpublished(target, output)
+        raise ValueError(
+            f'{target} is declared, and the {output!r} output of `physical` holds no OCID for it, so its series '
+            'would be pulled by nothing: apply `physical`, whose apply publishes it, and then this stack'
+        )
     return ocid
 
 

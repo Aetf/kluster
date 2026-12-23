@@ -25,7 +25,6 @@ from kluster.components.cloud.guardrails import (
     OBJECT_STORAGE_GB,
     AlertRule,
     Guardrails,
-    NoRecipient,
     quota_statements,
 )
 from kluster.lib.state_backend import settings as state_backend
@@ -250,15 +249,12 @@ async def test_a_budget_nobody_hears_is_refused() -> None:
     # refusal is: in the audience every rule receives.
     guardrails = build((), name='kluster-silent')
     assert guardrails.alerts
-    budget = await guardrails.budget.display_name.future()
-    refusals: list[NoRecipient] = []
+    refusals: list[ValueError] = []
     for rule in guardrails.alerts.values():
         with pytest.raises(ValueError) as failed:
             await rule.recipients.future()
         # The output fails with the SDK's exception around the program's own.
-        refusal = root_of(failed.value, NoRecipient)
-        assert refusal.budget == budget
-        refusals.append(refusal)
+        refusals.append(root_of(failed.value, ValueError))
     # And the run fails on it, as the deployment would: the rule's own
     # registration meets the same refusal.
-    assert await the_run_failed_with(NoRecipient) in refusals
+    assert await the_run_failed_with(ValueError) in refusals
