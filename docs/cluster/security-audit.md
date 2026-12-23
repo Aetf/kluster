@@ -615,3 +615,15 @@ rather than pull. *Lives in* ci.md §4.
     standing-rent rule** — these are the traits that made the findings
     above cheap to fix (one policy, one filter, one lifecycle setting);
     left intact and leaned on.
+-   **A control plane's boot menu at its console connection** — whoever
+    holds an instance's console connection can boot either release the
+    node holds (operations.md §2.1), with any kernel arguments:
+    `systemd-boot`'s editor is on, since Talos's `loader.conf` sets a
+    timeout alone, and the cloud image declares Secure Boot off. Opening
+    one takes `manage instance-console-connection` and `read instance`.
+    The operator's own sign-in has them, and so does the `physical` key,
+    whose grant on its compartment already terminates the instance,
+    replaces its boot volume and reads its `user_data`, the machine
+    configuration whole (H1). Accepted: it answers to the operator and
+    to what holds that key (threat-model.md §2.1, §2.3, §2.5), and fails
+    clause 2 of threat-model.md §4.

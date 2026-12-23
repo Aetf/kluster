@@ -357,7 +357,8 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 
         -   *It has rebooted since `upgrade` was asked.* Talos went back
             by itself, from a boot of the new release that failed or a
-            shutdown of the old one that did. The node stays there, its
+            shutdown of the old one that did, or was picked at its boot
+            menu, whose step 4 comes first. The node stays there, its
             cordon lifted once the other readings pass, and the pin is
             settled (below). Where they do not pass, §3 reads it.
         -   *It has not, and `upgrade` printed `upgrade completed`.* The
@@ -430,9 +431,56 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     3.  **It does not answer.** It is read again until 80 minutes after
         `upgrade` rebooted it, by when it may have gone back by itself,
         and a reset starts those 70 again. Then §3's steps 2 to 5 read
-        it, and step 5's reset boots the new release once more. A node
-        that answers is read again from the first reading. One that does
-        not within 90 minutes of its last reset is given up.
+        it, and step 5's reset boots the new release once more, or on a
+        control plane the old one, picked at its boot menu (below). A
+        node that answers is read again from the first reading. One that
+        does not within 90 minutes of its last reset is given up.
+
+    **A control plane that does not answer can go back at its boot
+    menu**, where item 2 lets it go back. **That the menu shows at OCI's
+    console is not established**: where two resets show none, item 3 goes
+    on with its wait.
+
+    1.  *The connection is opened* in OCI's Console, on the page of the
+        instance `kluster-<node>`: *Console connection*, on its *OS
+        Management* tab or under *Resources*, then *Launch Cloud Shell
+        connection*.
+    2.  *The instance is reset*, behind the reading of §3's step 5:
+        *Reboot* in its *Actions* menu in the list of instances, with
+        *Force reboot* selected.
+    3.  *The old release is picked.* **It is picked by its whole name. An
+        entry that says `Reset to maintenance mode` is never picked: it
+        wipes STATE and EPHEMERAL.** Each release has two entries:
+        `Talos (v1.13.9)` boots that release, and
+        `Talos (v1.13.9) (Reset to maintenance mode)` wipes the node. The
+        menu opens on the release that boots by default, beside an arrow
+        that stays there, and boots it after five seconds. That is the
+        new one, listed first: its wiping entry is the next one down, and
+        the old release's two are below that. **Where the menu opens on
+        the old release, Talos has gone back by itself**: Enter boots it,
+        and step 4 is left out. `j` stops the count and moves down one
+        entry, and `k` moves up; no other key is pressed, since some
+        change what boots by default. Enter is pressed once the
+        highlighted name has been read to its end: the old release, and
+        nothing after its version. Where no entry reads so, `k` goes back
+        to the first, and Enter boots the new release. A menu missed is
+        asked for once more, by another reset.
+    4.  *`rollback` makes it stay*, since the pick holds for that boot
+        alone: the node takes steps 2 and 3 of item 2 as soon as it
+        answers, and is read as after any `rollback`. One that came back
+        with nothing picked went back by itself, and takes none.
+    5.  *The connection is deleted*, from its own *Actions* menu.
+
+    **A wiping entry started by mistake** is answered by another reset at
+    once: the wipe comes after the kernel and the first services, and a
+    reset ahead of it loses nothing. The menu is taken again from step 3,
+    and before the node answers, `etcd members` on the other two gives
+    the ID they list for it. A node whose own row of `etcd status` then
+    carries that ID under `MEMBER` was not wiped, and step 4 is next. With
+    no row yet, step 4 waits: a wiped node can take half an hour to join.
+    One under another ID, or with no row 90 minutes after its last reset,
+    is given up whatever it answers: a wiped node runs the configuration
+    it was launched with, under a new identity (§3.1).
 
     **A node given up**, here or because §3 did not cure it: a control
     plane is replaced by §3.1, as a node that is up but given up, once
@@ -454,13 +502,16 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     upgraded once its cause is cured or at the next release.
 
     What Talos does here is read at v1.13.9 (`talos/upgrade.go`,
-    `lifecycle/container.go`, `machined/main.go` and `revert.go`), and
-    what etcd does at v3.6.12 (`schema.Validate`, `MustDetectDowngrade`).
-    **Not established, and
+    `lifecycle/container.go`, `machined/main.go` and `revert.go`), its
+    boot menu in `sdboot/sdboot.go`, `imager.go` and the `boot.c` of
+    `systemd-boot` v259.5 and v261.2, and what etcd does at v3.6.12
+    (`schema.Validate`, `MustDetectDowngrade`). **Not established, and
     read by the first run that meets it:** Talos going back by itself;
     `rollback`, through `systemd-boot` on a cloud node and through GRUB
     on the worker; a member starting under the old release's etcd on data
-    the new one's wrote; and a revert of the pin, with its chain.
+    the new one's wrote; the boot menu at a control plane's console, its
+    keys, and the names and order of its entries; and a revert of the
+    pin, with its chain.
 
     **After the Talos upgrade, and again after `upgrade-k8s`, each
     control plane's CPU weights are read** (cluster/nodes.md §1.1): by
@@ -1699,7 +1750,13 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
     `credentials derived oci-physical read "$(ocid
     oci:Core/instance:Instance kluster-<node>)"`. `RUNNING` with no
     answer is a machine that is hung or cut off, which its console in
-    OCI shows, and a reset there is its reboot. The worker: its domain
+    OCI shows, and a reset there is its reboot. A reset can take the
+    quorum as a reboot can, and `etcd status` prints no row for a node
+    that does not answer, whatever its member does. So it is asked where
+    the other two control planes read as step 3 wants them, or where the
+    rows that are printed name no leader, on two reads a minute apart:
+    quorum is then gone already, and the reset can bring a member back.
+    Anywhere else the other two are cured first. The worker: its domain
     on the homelab host,
     `virsh -c qemu:///system domstate kluster-worker`, run there as a
     member of the `libvirt` group; `running` with no answer is a hung
