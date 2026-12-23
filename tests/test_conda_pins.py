@@ -21,7 +21,7 @@ from typing import Any
 
 import pinned_tools
 import process_sessions
-from renovate_text import Json5Object, allowed_versions, next_line, renovate_config
+from renovate_config import Json5Object, allowed_versions, next_line, renovate_config
 
 ROOT = Path(__file__).parent.parent
 

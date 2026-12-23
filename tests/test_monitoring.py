@@ -56,7 +56,7 @@ from mock_monitor import Recorder, declaring, run_under_backstop
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.s3.models import s3_backends
 from node_selection import schedulable
-from renovate_text import effective, renovate_config
+from renovate_config import effective, renovate_config
 
 from kluster import conventions
 from kluster.components.apps.database import Drill, Empty, database, drill_job

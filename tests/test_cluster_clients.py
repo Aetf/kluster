@@ -13,7 +13,8 @@ against the cert-manager line of the cluster's chart (its comment in
 `mise.toml`); no offline source names that line, so only its bound is held
 here.
 
-The bound is read by `renovate_text`, as `test_conda_pins.py` reads gawk's.
+The bound is read by `allowed_versions` of `renovate_config.py`, as
+`test_conda_pins.py` reads gawk's.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from renovate_text import allowed_versions, next_line, renovate_config
+from renovate_config import allowed_versions, next_line, renovate_config
 
 from kluster.lib.versions import Versions, read_project
 

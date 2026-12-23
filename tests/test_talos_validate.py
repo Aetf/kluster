@@ -46,7 +46,7 @@ import pinned_tools
 import process_sessions
 import pytest
 import yaml
-from renovate_text import matchers, reaches, renovate_config
+from renovate_config import matchers, reaches, renovate_config
 from ruamel.yaml import YAML
 
 from kluster import conventions

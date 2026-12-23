@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from renovate_text import as_python_spells_it, custom_manager, effective, group, renovate_config
+from renovate_config import as_python_spells_it, custom_manager, effective, group, renovate_config
 
 from kluster.lib.state_backend import settings
 

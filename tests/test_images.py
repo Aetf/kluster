@@ -44,7 +44,7 @@ import pytest
 import yaml
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-from renovate_text import Json5Object, allowed_versions, as_python_spells_it, custom_manager, renovate_config
+from renovate_config import Json5Object, allowed_versions, as_python_spells_it, custom_manager, renovate_config
 from workflow_files import Condition, mapping, read_workflow, workflow_on
 
 from kluster.lib import Refused

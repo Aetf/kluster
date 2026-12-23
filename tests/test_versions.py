@@ -19,7 +19,7 @@ from typing import cast
 
 import pulumi
 import pytest
-from renovate_text import Json5Object, as_python_spells_it, custom_manager, enabled, renovate_config
+from renovate_config import Json5Object, as_python_spells_it, custom_manager, enabled, renovate_config
 
 from kluster.lib.versions import (
     CHART,
@@ -517,7 +517,8 @@ def _offered(config: Json5Object, dependency: str, update: str) -> bool:
     """Whether renovate proposes an update of this type of a `Pulumi.yaml` image pin: one it keeps enabled.
 
     A major is proposed on the dashboard, and the global `patch` block
-    drops a patch unless a rule turns it back on (`renovate_text.enabled`).
+    drops a patch unless a rule turns it back on (`enabled` in
+    `renovate_config.py`).
     """
     return enabled(
         config,

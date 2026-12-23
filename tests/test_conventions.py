@@ -49,7 +49,7 @@ from credentials_command_tree import tree
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from gateway_services import caddy, served
-from renovate_text import Json5Object, as_python_spells_it, custom_manager, renovate_config
+from renovate_config import Json5Object, as_python_spells_it, custom_manager, renovate_config
 from workflow_files import (
     GITHUB,
     github_name,

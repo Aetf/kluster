@@ -14,7 +14,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from renovate_text import group, renovate_config
+from renovate_config import group, renovate_config
 
 ROOT = Path(__file__).parent.parent
 

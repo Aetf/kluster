@@ -18,7 +18,7 @@ from pathlib import Path
 import pinned_tools
 import process_sessions
 import pytest
-from renovate_text import effective, group, matchers, renovate_config
+from renovate_config import effective, group, matchers, renovate_config
 
 from kluster.scripts.credentials import age
 

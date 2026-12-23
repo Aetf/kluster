@@ -30,7 +30,7 @@ import pytest_asyncio
 import yaml
 from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
 from mock_monitor import Recorder, declaring, run_with
-from renovate_text import as_python_spells_it, custom_manager, renovate_config
+from renovate_config import as_python_spells_it, custom_manager, renovate_config
 
 from kluster import conventions
 from kluster.components import talos

@@ -1,4 +1,4 @@
-"""`renovate_text` reads `renovate.json5` as renovate parses it, and its match patterns as renovate reads them.
+"""`renovate_config.py` reads `renovate.json5` as renovate parses it, and its match patterns as renovate reads them.
 
 Renovate's reading of a pattern is `lib/util/string-match.ts`, cited here at
 renovate 44.249.1
@@ -23,7 +23,7 @@ as its value, the string renovate reads once the file is parsed.
 from __future__ import annotations
 
 import pytest
-from renovate_text import (
+from renovate_config import (
     Json5Object,
     allowed_versions,
     effective,

@@ -27,7 +27,7 @@ import tomllib
 from pathlib import Path
 from typing import cast
 
-from renovate_text import (
+from renovate_config import (
     Json5Object,
     Presents,
     as_python_spells_it,
@@ -180,7 +180,7 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
 #: own; a type a rule disables is listed all the same, since an update listed
 #: in excess only adds to what is checked. A value an update would present
 #: that is not settled here is left out, and a matcher with nothing presented
-#: to it is taken as matching (`renovate_text.reaches`).
+#: to it is taken as matching (`reaches` in `renovate_config.py`).
 _RELEASES = ('major', 'minor', 'patch')
 _IN_SETTINGS = {'matchManagers': ('custom.regex', 'regex'), 'matchFileNames': (APPLIANCE,)}
 _IN_MISE = {'matchManagers': ('mise',), 'matchFileNames': ('mise.toml',)}
@@ -311,8 +311,8 @@ def test_a_pin_of_the_appliances_dependencies_in_another_file_joins_neither_bran
     holds the updates listed. So no rule naming either branch can reach an
     update of a pin the custom managers read off the settings, presented
     from a file the appliance rule does not match and by any manager. That
-    is a miss `renovate_text.reaches` proves, whichever rule renovate would
-    take the update's group from.
+    is a miss `reaches` in `renovate_config.py` proves, whichever rule
+    renovate would take the update's group from.
     """
     config = renovate_config()
     patterns = _appliance_rule(config)['matchFileNames']

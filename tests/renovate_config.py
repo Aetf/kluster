@@ -17,7 +17,7 @@ rule and `effective` for the rule a key is taken from. The reading fails
 closed. A pattern whose answer it cannot settle is taken as matching, so a
 rule is cleared only by a matcher that provably misses, and a reading that
 says no rule after another can reach an update holds in renovate too.
-`tests/test_renovate_text.py` holds `matches` to renovate's own rules.
+`tests/test_renovate_config.py` holds `matches` to renovate's own rules.
 
 Whether renovate keeps an update at all is `enabled`, which reads the
 matching rules and the top-level object named for the update's type the
@@ -43,7 +43,12 @@ type Presents = dict[str, tuple[str, ...]]
 
 @functools.cache
 def renovate_config() -> Json5Object:
-    """`renovate.json5` at the repository's root, parsed."""
+    """`renovate.json5` at the repository's root, parsed.
+
+    Every case a process runs shares the value this returns, a worker's
+    cases or all of a run that has no workers, so a case that needs a
+    variant copies it first, with `copy.deepcopy`.
+    """
     return json5.loads((Path(__file__).parent.parent / 'renovate.json5').read_text())
 
 

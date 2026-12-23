@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from renovate_text import Json5Object, as_python_spells_it, custom_manager, effective, renovate_config
+from renovate_config import Json5Object, as_python_spells_it, custom_manager, effective, renovate_config
 
 from kluster.lib.state_backend import settings
 

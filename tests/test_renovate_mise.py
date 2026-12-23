@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from renovate_text import Json5Object, as_python_spells_it, group, matchers, renovate_config
+from renovate_config import Json5Object, as_python_spells_it, group, matchers, renovate_config
 from workflow_files import mise_action_versions
 
 ROOT = Path(__file__).parent.parent

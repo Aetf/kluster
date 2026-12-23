@@ -39,7 +39,7 @@ import requests
 import ruamel.yaml.main as ruamel_yaml_main
 import scratch_projects
 from committed_stack_files import StackFiles
-from renovate_text import (
+from renovate_config import (
     Json5Object,
     as_python_spells_it,
     custom_manager,

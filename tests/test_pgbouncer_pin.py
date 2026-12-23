@@ -16,7 +16,7 @@ from typing import cast
 from urllib import request as urllib_request
 
 import pytest
-from renovate_text import (
+from renovate_config import (
     Json5Object,
     as_python_spells_it,
     custom_manager,
@@ -123,8 +123,8 @@ def test_a_patch_release_of_the_pooler_is_offered() -> None:
     """Renovate proposes a PgBouncer patch release, which is where PgBouncer ships its security fixes.
 
     The top-level `patch` block disables every patch update, and a matching
-    rule setting `enabled` overrides it (`renovate_text.enabled`), so a
-    patch of the pooler is offered only where such a rule turns it back on.
+    rule setting `enabled` overrides it (`enabled` in `renovate_config.py`),
+    so a patch of the pooler is offered only where such a rule turns it back on.
     The pooler is the box's one listener on the network, and a patch left
     for the next minor leaves a fix of its pre-authentication code off the
     box. The rule is the box's: a pin of the same image in another file is

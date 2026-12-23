@@ -21,7 +21,7 @@ from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import NormalizedName, canonicalize_name
-from renovate_text import as_python_spells_it, custom_manager, renovate_config
+from renovate_config import as_python_spells_it, custom_manager, renovate_config
 
 ROOT = Path(__file__).parent.parent
 

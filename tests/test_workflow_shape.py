@@ -81,7 +81,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import process_sessions
 import pytest
-from renovate_text import Json5Object, as_python_spells_it, renovate_config
+from renovate_config import Json5Object, as_python_spells_it, renovate_config
 from scratch_projects import scratch_project
 from workflow_files import (
     GITHUB,
