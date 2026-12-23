@@ -52,7 +52,8 @@ namespaces whose routes the gate guards, those whose rows carry a gate, which
 the portal's grant names. **The GPU
 canary goes with the GPU's consumers**: the program declares it once, when a
 component it wires uses the GPU, and not while none does
-(`kluster.components.gpu.canary`). The
+(`kluster.components.gpu.canary`). It runs in immich's images, immich being
+the consumer that goes on serving without the GPU. The
 Kubernetes provider is opened with the
 cluster-admin kubeconfig, which `credentials derived sync --only kubeconfig`
 copies there out of the `physical` stack's state, a StackReference being unable
@@ -156,7 +157,7 @@ NAMESPACES: Mapping[str, str] = {
 #: identifier and no secret.
 RETIRED_DEVICES = ('D7JNTDE-HPOQNUH-E6634MO-L6CIYFS-KT2DK4C-FD7XA3M-S575FBE-H7RKYQT',)
 
-#: The GPU canary's name, and the key of the image pin its run is a script in.
+#: The GPU canary's name.
 GPU_CANARY = 'gpu-canary'
 
 
@@ -330,7 +331,14 @@ async def main() -> None:
         ),
     ]
     if any(uses_gpu(component) for component in wired):
-        _ = GpuCanary(GPU_CANARY, image=versions.image[GPU_CANARY], opts=opts)
+        _ = GpuCanary(
+            GPU_CANARY,
+            video_image=versions.image['immich-server'],
+            compute_image=versions.image['immich-machine-learning'],
+            # No workload wired above runs in these images.
+            after=[],
+            opts=opts,
+        )
 
 
 def _writer_key(

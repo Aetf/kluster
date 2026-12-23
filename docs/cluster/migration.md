@@ -675,6 +675,15 @@ spends its way back (rfc-008 §5.9).
     and recorded as a planned stop (§0 rule 6): the GPU window binds the
     card on a running host, and only a boot shows that the host binds it
     ahead of its own driver.
+
+    **The soak reads that the GPU does the work** (operations.md §11.2),
+    because immich serves on without it and fails nothing. It is read at
+    the cut's verification and at the soak's end, each time from the
+    wave's first land: videos immich transcoded and none it made again
+    in software, every model's graph prepared for the GPU, and a
+    transcode of jellyfin's that encoded on the GPU and ended cleanly. A
+    transcode made in software, or a graph prepared for the CPU, is
+    explained or fixed as a line of §0 rule 6's logs is.
 -   **Wave D — host-native onboarding**: qbittorrent-nox
     (`/var/lib/qBittorrent` profile copy; verify seedwatch category
     paths and hardlink counts survive; outbound-v6 via masquerade

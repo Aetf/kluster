@@ -193,8 +193,6 @@ config:
   # `auth-canary`.
   versions:image-auth-canary: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
   versions:image-auth-canary-target: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
-  # The GPU canary's run, a shell script, in the smallest image here with a shell.
-  versions:image-gpu-canary: docker.io/library/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
 
   # Wave A2, and the static sites of Waves A2 and B: the stock static server,
   # and the sidecar that pulls a git source's built branch.
@@ -238,8 +236,8 @@ config:
   # Wave C. immich's server and its machine-learning service are one release
   # in two flavours, and move in one pull request, the in-cluster group's; the
   # machine-learning flavour is OpenVINO, for the worker's Intel GPU, and may
-  # publish amd64 alone. Its queue store is a Redis of its own, with its
-  # metrics exporter beside it.
+  # publish amd64 alone. The GPU canary runs in both. Its queue store is a
+  # Redis of its own, with its metrics exporter beside it.
   versions:image-immich-server: ghcr.io/immich-app/immich-server:v3.3.3@sha256:bae7664ff3aa4c2c1fcbdcdd86b40b105643c5f861f3e6a770fc760089f25862
   versions:image-immich-machine-learning: ghcr.io/immich-app/immich-machine-learning:v3.3.3-openvino@sha256:43b6b964c6cc458b624ec9b7ed2af0231e19e3bcfaaa68fba8a2668353c48251
   versions:image-immich-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47

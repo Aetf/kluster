@@ -4584,7 +4584,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The authentication canary (a run the gate did not refuse, or a canary gone stale) | §10.2 here |
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
-| The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
+| The GPU canary (a run that was not handed the GPU, or could not do its work on it, or a canary gone stale), and whether an application's work ran on the GPU | §11 here |
 | The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
@@ -6677,7 +6677,8 @@ whether it wrote anything.
 ## 11. The GPU's playbooks
 
 What to do when the GPU canary reports that a pod which starts now would
-not get the GPU. The canary is `components.gpu`'s
+not get the GPU, or could not do its work on it, and how to read whether
+an application's own work ran there. The canary is `components.gpu`'s
 (`kluster.components.gpu.canary`), and the `apps` program declares it
 once a component it wires uses the GPU. The GPU is offered by the Intel
 device plugin, whose DaemonSet, `intel-gpu-plugin-gpu`, runs in the
@@ -6695,15 +6696,26 @@ beside it from its `ScheduledJob`,
 `kluster.components.gpu.canary.GPU_CANARY`. `GpuCanaryFailed`: its last
 run, scheduled after its last success, has not succeeded within the
 three minutes a run is cut off at. `GpuCanaryStale`: it has not
-succeeded for one and a half of its ten-minute periods. A run is a pod
-that requests the GPU through the request every pod that uses the GPU
-states it through, at the held priority, and passes when it opens a
-render node, `/dev/dri/renderD*`, for reading as the user and group
-65534, which own no render node, so the node's mode for other users
-decides. A pod that already runs on the GPU keeps its
-device, so a failed run is the GPU a consumer's next pod would wait for:
-a rollout, or a node's restart, leaves that pod Pending or failing to
-start until this is answered.
+succeeded for one and a half of its ten-minute periods.
+
+A run is a pod of two containers, each of which requests the GPU through
+the request every pod that uses the GPU states it through, at the held
+priority, and it passes when both exit 0. `video`, in the image of
+immich's server, opens a render node, `/dev/dri/renderD*`, for reading
+and encodes a second of video on it with `ffmpeg`. `compute`, in the
+image of immich's machine learning, multiplies two matrices on the GPU
+through `onnxruntime`, which runs immich's models. Both run as the user
+and group 65534, which own no render node, so the node's mode for other
+users decides whether they open it, and neither does its work on the CPU
+instead.
+
+A pod that already runs on the GPU keeps its device, so a run that was
+not handed the GPU is the GPU a consumer's next pod would wait for: a
+rollout, or a node's restart, leaves that pod Pending or failing to
+start until this is answered. A run that was handed it and failed is a
+GPU that immich does not use either: it makes its videos and runs its
+models on the CPU meanwhile, slower and with no error of its own, while
+a transcode of jellyfin's fails in front of its viewer.
 
 **Gist**:
 
@@ -6717,16 +6729,29 @@ start until this is answered.
 2. **Read the last run.**
    `mise x -- kubectl -n gpu-canary get jobs --sort-by=.metadata.creationTimestamp`
    lists the runs from the oldest, and
-   `mise x -- kubectl -n gpu-canary get pods -o wide` the state its pod
-   was left in. A run cut off while its pod was still `Pending` is
-   step 3; one whose pod never started its container is step 4; one
-   whose container ran ends its log,
-   `mise x -- kubectl -n gpu-canary logs job/<run>`, in a
-   `gpu-canary: FAILED` line, steps 5 and 6, or, for a run that passed,
-   in `gpu-canary: ok`.
+   `mise x -- kubectl -n gpu-canary describe job <run>` says why one
+   failed.
+   - **`BackoffLimitExceeded`** is a run whose containers ended by
+     themselves. Its log,
+     `mise x -- kubectl -n gpu-canary logs job/<run> --all-containers --prefix`,
+     holds one line from each that opens `gpu-canary:`, and goes on
+     `ok` or `FAILED`. A `FAILED` line is steps 5 to 8, and a container
+     with neither is step 9.
+   - **`DeadlineExceeded`** is a run cut off at its three minutes, and
+     its pod is deleted with it. What its containers printed is in the
+     log store, which `vl`, of §8.7, reads over the last hour:
+
+         vl '_time:1h kubernetes.pod_namespace:="gpu-canary" | sort by (_time) | fields _time, kubernetes.pod_name, kubernetes.container_name, _msg'
+
+     The check with no line there is the one that held the run, and a
+     manual run, the last step's, tells how while it waits:
+     `mise x -- kubectl -n gpu-canary get pods -o wide` has its pod
+     `Pending`, step 3; with a container that never started, step 4; or
+     `Running`, a GPU that hangs, step 10.
 3. **`Pending`, with `Insufficient gpu.intel.com/i915`** among the
    events of `mise x -- kubectl -n gpu-canary describe pod <pod>`: no
-   node has a share of the GPU to hand. Read what the worker offers,
+   node has a share of the GPU to hand to each of the run's two
+   containers. Read what the worker offers,
    `mise x -- kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.gpu\.intel\.com/i915'`,
    and the plugin's pod,
    `mise x -- kubectl -n inteldeviceplugins-system get pods -o wide`:
@@ -6748,7 +6773,7 @@ start until this is answered.
      `i915` ([physical/homelab-host.md](physical/homelab-host.md) §3),
      or one NFD's worker is not running on:
      `mise x -- kubectl -n node-feature-discovery get pods -o wide`.
-   - **An offer with every share held**, which
+   - **An offer with fewer than two shares free**, which
      `mise x -- kubectl describe node <worker>` shows under
      `Allocated resources`, is more containers requesting the GPU at
      once than the plugin's share cap admits. The cap and its reason
@@ -6760,7 +6785,19 @@ start until this is answered.
    waited on. A device the plugin mapped that is missing on the host
    fails the container: the dangling `simpledrm` link of
    [physical/homelab-host.md](physical/homelab-host.md) §3 is the known
-   one. An image that does not pull is the pin of the image the canary runs.
+   one. An image still being pulled is a run on a node that does not
+   hold the images yet: the canary's first, or the first on a new worker.
+   A release of immich is no such run, since the canary moves to its
+   images only once immich's own pods run on them. The deadline ends the
+   pull under way with the run, so the next run finds the images whose
+   pull had finished, and pulls the rest. Runs that keep ending here are
+   a node that cannot pull an image inside the deadline, and each image
+   that `mise x -- kubectl -n gpu-canary get cronjob gpu-canary -o jsonpath='{range .spec.jobTemplate.spec.template.spec.containers[*]}{.image}{"\n"}{end}'`
+   names is then pulled outside a run,
+   `mise x -- talosctl -n <worker> image pull <image>`, for the next run
+   to find. An image that does not pull there either is the pin of
+   immich's image that container runs, or the worker's way out to the
+   registry, as the error says.
 5. **`FAILED — no render node under /dev/dri`.** The container was
    handed no render node, and the `ls -ln /dev/dri` printed above the
    line shows what it was handed instead: the plugin offered a GPU it
@@ -6775,11 +6812,123 @@ start until this is answered.
    refuses this user refuses every consumer that runs as a user outside
    the node's group, and the remedy is the worker's: its Talos
    configuration, in the `physical` stack.
-7. **Done when** a run's log ends in `gpu-canary: ok`, and both alerts
-   resolve at the next evaluation after the CronJob records a success.
-   A manual run,
-   `mise x -- kubectl -n gpu-canary create job --from=cronjob/gpu-canary gpu-canary-manual-<stamp>`,
-   reads it without waiting for the next period.
+7. **`FAILED — ffmpeg could not encode on /dev/dri/renderD<n>`**, from
+   `video`. The render node opened, and the driver in the image could
+   not encode on it; `ffmpeg`'s own error is above the line. Step 10
+   finds the cause.
+8. **A `FAILED` line from `compute`**, by what follows it:
+   - **`ONNX Runtime could not multiply on the GPU`** gives the error of
+     `onnxruntime`, with its log above it. `Device GPU is not available`
+     there is a GPU not found through the driver in the image, and the
+     error at the end of the line is then the refusal to run on the CPU
+     instead. Step 10 finds the cause. An error that names an option of
+     the session, `session.…`, as one to set is a release of
+     `onnxruntime` that renamed it, and the program is repaired.
+   - **`the GPU multiplied wrong`** is a GPU or a driver that answers
+     and cannot be trusted: step 10.
+   - **`ONNX Runtime multiplied on [...], not on the GPU`** is a release
+     of `onnxruntime` that no longer takes the option the program
+     forbids the CPU with, `session.disable_cpu_ep_fallback`, on top of a
+     GPU that was not found or did not take the model. The option is
+     repaired in `src/kluster/components/gpu/templates/compute.py`, and
+     step 10 finds the cause of the rest.
+9. **A container that ended with neither line** was killed, and the
+   exit code in `mise x -- kubectl -n gpu-canary describe pod <pod>`
+   says by what: 139 is a driver that crashed the program, step 10, and
+   137 beside `OOMKilled` is the memory limit the canary declares.
+10. **What the GPU failed on is in the worker's kernel log**, the lines
+    of the GPU's driver, `i915`, and of `mei`, which its media firmware
+    loads through:
+
+        log=$(mise x -- talosctl -n <worker> dmesg) && head -n 1 <<<"$log" && grep -E 'i915|mei' <<<"$log"
+
+    The first line it prints is the oldest the log holds, with its time.
+    The log is a ring that Talos writes its services' lines into as well,
+    so on a worker long up the boot's lines are overwritten. The log
+    holds what broke the GPU in either of two cases:
+
+    - the first line holds `Linux version`: the log reaches back to the
+      boot, and the driver's start is in it. No line of `i915` or `mei`
+      is then a worker without the GPU or its driver
+      ([physical/homelab-host.md](physical/homelab-host.md) §3), and not
+      a driver without errors;
+    - the canary's last success is later than the first line: the GPU
+      worked since that line, so what broke it came after it, and no line
+      of `i915` or `mei` is a driver that reported no error. The success
+      is the time
+      `mise x -- kubectl -n gpu-canary get cronjob gpu-canary -o jsonpath='{.status.lastSuccessfulTime}'`
+      prints.
+
+    In neither case, an error can be among the lines overwritten, and a
+    log with none is no reading. Restart the worker then, as the table's
+    row on a hung GPU says, and where the next run still fails, read the
+    log again, which reaches back to that boot.
+
+    | The lines show | Cause | Answer |
+    | --- | --- | --- |
+    | a `dg2_*` firmware blob that did not load | the Talos image, or the extensions in it ([physical/homelab-host.md](physical/homelab-host.md) §3) | revert the release that moved them (§2) |
+    | a `GPU HANG`, or a reset that failed | a hung GPU | restart the worker, its pods drained as §3.2's window drains them, and where the next run still fails, the homelab host |
+    | no error of the driver's | the driver inside the image of the check that failed | revert the release of immich that moved the image, unless it migrated immich's database, which the release before it may not read: immich then serves on its CPU until a release that repairs the driver |
+
+    **Not established, and read by the first hang**: whether a restart
+    of the worker clears a hung GPU, or only one of the host does.
+11. **Done when** both lines of a run open `gpu-canary: ok`, and both
+    alerts resolve at the next evaluation after the CronJob records a
+    success. A manual run,
+    `mise x -- kubectl -n gpu-canary create job --from=cronjob/gpu-canary gpu-canary-manual-<stamp>`,
+    reads it without waiting for the next period.
+
+### 11.2 Whether an application's work ran on the GPU
+
+**When**: in Wave C's soak ([cluster/migration.md](cluster/migration.md)
+§2), and whenever an application's use of the GPU is in question.
+immich serves on without the GPU and fails nothing, so its own lines are
+what tells; jellyfin fails the playback. `vl` and `kub` are the
+functions of §8.7, and `<a>` and `<b>` the span's ends, in the form it
+gives them. Each reading prints counts or lines, and one that prints
+neither is no reading. The lines quoted are those of the pinned images,
+immich v3.3.3 and jellyfin 10.11.4, so a release of either that rewords
+one is read here first.
+
+**immich's transcodes**:
+
+    vl '_time:[<a>, <b>) kubernetes.pod_namespace:="immich" kubernetes.container_name:="server" | stats count() if (*"with QSV-accelerated encoding"*) started_on_the_gpu, count() if (*"QSV acceleration disabled"*) made_again_in_software, count() if (*"Successfully encoded"*) finished, count() if (*"No /dev/dri devices found"*) no_device'
+
+It passes with `started_on_the_gpu` above 0, `made_again_in_software`
+and `no_device` at 0, and `finished` equal to the first, less what is
+still running. A `Transcoding video` line, which the first count is of,
+proves nothing alone: it is written before the encoder opens, and is the
+same for a video whose picture is copied and only its sound transcoded.
+So the span holds at least one video that is not H.264, the one codec
+immich leaves alone; an HEVC video from a phone is one. The filters
+match inside a word on purpose. immich colors its lines, the color code
+runs into a message's first word, and a phrase filter that opens with
+that word finds nothing.
+
+**immich's machine learning**, from the graphs it keeps in its cache,
+one directory for each kind of device, and from its log:
+
+    kub -n immich exec deploy/immich-machine-learning -- find /cache -path '*/openvino/*' -name manifest.json -printf '%TY-%Tm-%TdT%TH:%TM %p\n'
+    vl '_time:[<a>, <b>) kubernetes.pod_namespace:="immich" kubernetes.container_name:="machine-learning" | stats count() lines, count() if (*"Falling back to"*) fell_back'
+
+It passes when the first lists at least one graph, every one of them
+under a directory named for a GPU, `openvino/<version>-<units>eu/`, and
+the second counts `lines` above 0 and `fell_back` at 0. A graph directly
+under `openvino/<shape>/` was prepared by a process that saw no GPU, and
+the graph's own time says when. The cache starts empty at immich's land,
+so the list covers everything since. The log's line `Setting execution
+providers to` names `OpenVINOExecutionProvider` whether there is a GPU or
+not, and is no evidence of one.
+
+**jellyfin's transcodes**:
+
+    vl '_time:[<a>, <b>) kubernetes.pod_namespace:="jellyfin" (*"-codec:v:0 "* OR *"FFmpeg exited with code"* OR *"Killing FFmpeg process"*) | extract "-codec:v:0 <encoder> " | sort by (_time) | fields _time, encoder, _msg'
+
+It passes when a transcode played on purpose shows an encoder ending
+`_qsv` or `_vaapi`, and an exit code of 0 after it. `copy` is no
+transcode, and `libx264` is one its settings kept off the GPU. An error
+code right after `Killing FFmpeg process` is jellyfin stopping a
+transcode nobody watches anymore.
 
 ## 12. The volumes' playbooks
 
