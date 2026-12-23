@@ -14,9 +14,6 @@ name before anything is touched.
   on a link of this host.
 * `wait` waits for the targets the run dials to accept a TCP connection.
 
-Everything a wait does to the host -- a command, a connect, the clock -- goes
-through one `Runner`, so each is a function a caller can stand in for.
-
 **The reading.** `reading` runs once a join has reached its targets or given
 up, passing or failing, and prints one `zt-reading:` line, so a run that could
 not reach the home and one that could are read side by side. A job that joined
@@ -51,6 +48,10 @@ project's at those steps. Run that way it puts the checkout's `src/` on
 `sys.path` itself and needs nothing past the standard library, `kluster.lib`
 and `kluster.conventions`, so it reads the members' node ids and the
 identities' addresses from the roster rather than from literals of its own.
+
+Everything the waits and the reading do to the host -- a command, a connect,
+the clock -- goes through one `Runner`, so each is a function a caller can
+stand in for, and no command runs without a bound.
 """
 
 from __future__ import annotations
@@ -98,6 +99,70 @@ ADDRESS = re.compile(
 STEP_SECONDS = 3.0
 #: The longest a listing a wait prints on its way to an error waits.
 LISTING_SECONDS = 5.0
+
+
+##
+## The host
+##
+
+
+class Run(Protocol):
+    """Runs `argv` with `stdin` as its input, and returns its exit and both its outputs.
+
+    `bound` ends the command after that many seconds, whatever privilege it
+    runs with. Its exit is then one of `ENDED`, and its error output says so.
+    """
+
+    def __call__(self, argv: Sequence[str], *, bound: float, stdin: str = '') -> subprocess.CompletedProcess[str]: ...
+
+
+@dataclass(frozen=True)
+class Runner:
+    """Everything this module does to the host it runs on."""
+
+    run: Run
+    #: Whether a TCP connection to a `host:port` target opens within the given seconds.
+    connects: Callable[[str, float], bool]
+    #: The wall clock, in seconds since the epoch, which the deadline is written in.
+    now: Callable[[], float]
+    sleep: Callable[[float], None]
+
+
+#: The exit of a command its bound ended. uutils' `timeout` reports 124, or 128
+#: plus the signal, by its release. GNU's sends the signal to its own process
+#: group as well, so a KILL ends it too.
+ENDED = (124, 128 + signal.SIGKILL, -signal.SIGKILL)
+
+
+def _run(argv: Sequence[str], *, bound: float, stdin: str = '') -> subprocess.CompletedProcess[str]:
+    # `timeout` goes on the command's side of `sudo`, where it has the
+    # privilege to kill the command itself. From outside, a KILL ends `sudo`
+    # alone and leaves the command running, and `sudo` hands on only a signal
+    # the command may ignore. KILL comes first, with nothing gentler before
+    # it, since no command here has anything to clean up. What KILL cannot
+    # end, a command the kernel holds in an uninterruptible wait, is left to
+    # the cap of the step this runs in.
+    privilege = 1 if argv[0] == 'sudo' else 0
+    bounded = [*argv[:privilege], 'timeout', '--verbose', '--signal=KILL', f'{bound:g}', *argv[privilege:]]
+    return subprocess.run(bounded, input=stdin, capture_output=True, text=True, check=False)
+
+
+def _connects(target: str, bound: float) -> bool:
+    host, _, port = target.rpartition(':')
+    try:
+        with socket.create_connection((host, int(port)), timeout=bound):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+#: The host this runs on.
+RUNNER = Runner(run=_run, connects=_connects, now=time.time, sleep=time.sleep)
+
+
+##
+## The reading
+##
 
 
 def redact(text: str) -> str:
@@ -180,11 +245,13 @@ class Inputs:
         return members
 
 
-def _zerotier(command: str) -> object:
-    done = subprocess.run(
-        ['sudo', 'zerotier-cli', '-j', command], capture_output=True, text=True, timeout=STEP_SECONDS, check=True
-    )
-    return cast('object', json.loads(done.stdout))
+def _answer(runner: Runner, argv: Sequence[str]) -> object:
+    """The JSON a command of the reading prints; one that fails, or that its bound ended, raises."""
+    ran = runner.run(argv, bound=STEP_SECONDS)
+    if ran.returncode in ENDED:
+        raise subprocess.TimeoutExpired(argv, STEP_SECONDS)
+    ran.check_returncode()
+    return cast('object', json.loads(ran.stdout))
 
 
 def path(peer: dict[str, object] | None) -> str:
@@ -208,9 +275,9 @@ def key(name: str) -> str:
     return '-'.join(name.split())
 
 
-def _peers(members: Iterable[overlay.RosterEntry]) -> tuple[dict[str, str], str]:
+def _peers(runner: Runner, members: Iterable[overlay.RosterEntry]) -> tuple[dict[str, str], str]:
     """Each member's path, found by its node id in the roster, and the roots'."""
-    peers = cast('list[dict[str, object]]', _zerotier('peers'))
+    peers = cast('list[dict[str, object]]', _answer(runner, ['sudo', 'zerotier-cli', '-j', 'peers']))
     by_node = {peer.get('address'): peer for peer in peers}
     paths = {
         key(entry.name): path(by_node.get(entry.node_id)) if isinstance(entry, overlay.EnrolledMember) else 'unknown'
@@ -220,9 +287,9 @@ def _peers(members: Iterable[overlay.RosterEntry]) -> tuple[dict[str, str], str]
     return paths, ','.join(roots) or 'none'
 
 
-def _network(network_id: str) -> tuple[IPv4Address | None, int | None, int | None]:
+def _network(runner: Runner, network_id: str) -> tuple[IPv4Address | None, int | None, int | None]:
     """The member's overlay address, the interface's MTU as `ip link` reads it, and the configured MTU."""
-    networks = cast('list[dict[str, object]]', _zerotier('listnetworks'))
+    networks = cast('list[dict[str, object]]', _answer(runner, ['sudo', 'zerotier-cli', '-j', 'listnetworks']))
     network = next((n for n in networks if n.get('nwid') == network_id), None)
     if network is None:
         return None, None, None
@@ -236,10 +303,8 @@ def _network(network_id: str) -> tuple[IPv4Address | None, int | None, int | Non
     )
     configured = network.get('mtu')
     device = str(network.get('portDeviceName'))
-    links = subprocess.run(
-        ['ip', '-j', 'link', 'show', 'dev', device], capture_output=True, text=True, timeout=STEP_SECONDS, check=True
-    )
-    (link,) = cast('list[dict[str, object]]', json.loads(links.stdout))
+    links = _answer(runner, ['ip', '-j', 'link', 'show', 'dev', device])
+    (link,) = cast('list[dict[str, object]]', links)
     mtu = link.get('mtu')
     return member, mtu if isinstance(mtu, int) else None, configured if isinstance(configured, int) else None
 
@@ -264,19 +329,19 @@ class Reading:
         return redact(' '.join([f'{self.label}:', *fields, *(['cut=timeout'] if cut else [])]))
 
 
-def reading(inputs: Inputs, taken: Reading) -> None:
+def reading(runner: Runner, inputs: Inputs, taken: Reading) -> None:
     """Take the whole reading into `taken`."""
     fields = taken.fields
     members = inputs.dialed()
     try:
-        paths, fields['roots'] = _peers(members)
+        paths, fields['roots'] = _peers(runner, members)
         fields.update(paths)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         fields['roots'] = outcome(error)
         fields.update(dict.fromkeys((key(entry.name) for entry in members), outcome(error)))
     member: IPv4Address | None = None
     try:
-        member, mtu, configured = _network(inputs.network_id)
+        member, mtu, configured = _network(runner, inputs.network_id)
         fields['mtu'] = str(mtu)
         fields['netconf'] = str(configured)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -284,19 +349,19 @@ def reading(inputs: Inputs, taken: Reading) -> None:
     fields['member'] = next((e.name for e in overlay.ROSTER if e.address == member), 'none')
 
 
-def take(inputs: Callable[[], Inputs], taken: Reading) -> int:
+def take(runner: Runner, inputs: Callable[[], Inputs], taken: Reading) -> int:
     """Take a reading and print its line, which the step's `timeout` cutting it short does not stop."""
 
     def cut(_signal: int, _frame: FrameType | None) -> None:
-        # Each command the reading runs has a timeout of its own, so the
-        # step's `timeout` is a guard for whatever those do not reach; the
+        # Each command the reading runs has a bound of its own, so the
+        # step's `timeout` is a guard for whatever those cannot end; the
         # fields taken so far go out before it ends the reading.
         print(taken.line(cut=True), flush=True)
         os._exit(0)
 
     signal.signal(signal.SIGTERM, cut)
     try:
-        reading(inputs(), taken)
+        reading(runner, inputs(), taken)
     except Exception as error:  # noqa: BLE001 -- a reading that breaks says so in one word, with no traceback to leak a value
         taken.fields['error'] = type(error).__name__.lower()
     print(taken.line(), flush=True)
@@ -306,49 +371,6 @@ def take(inputs: Callable[[], Inputs], taken: Reading) -> int:
 ##
 ## The waits
 ##
-
-
-class Run(Protocol):
-    """Runs `argv` to its end with `stdin` as its input, and returns its exit and both its outputs.
-
-    `bound` ends the command after that many seconds, as a failure.
-    """
-
-    def __call__(
-        self, argv: Sequence[str], *, bound: float | None = None, stdin: str = ''
-    ) -> subprocess.CompletedProcess[str]: ...
-
-
-@dataclass(frozen=True)
-class Runner:
-    """Everything a wait does to the host it runs on."""
-
-    run: Run
-    #: Whether a TCP connection to a `host:port` target opens within the given seconds.
-    connects: Callable[[str, float], bool]
-    #: The wall clock, in seconds since the epoch, which the deadline is written in.
-    now: Callable[[], float]
-    sleep: Callable[[float], None]
-
-
-def _run(argv: Sequence[str], *, bound: float | None = None, stdin: str = '') -> subprocess.CompletedProcess[str]:
-    # `timeout` rather than the call's own: it ends the command with a signal
-    # `sudo` hands on to what it runs, where the call's would kill `sudo` alone.
-    command = [*argv] if bound is None else ['timeout', f'{bound:g}', *argv]
-    return subprocess.run(command, input=stdin, capture_output=True, text=True, check=False)
-
-
-def _connects(target: str, bound: float) -> bool:
-    host, _, port = target.rpartition(':')
-    try:
-        with socket.create_connection((host, int(port)), timeout=bound):
-            return True
-    except (OSError, ValueError):
-        return False
-
-
-#: The host this runs on.
-RUNNER = Runner(run=_run, connects=_connects, now=time.time, sleep=time.sleep)
 
 
 def deadline(text: str) -> float:
@@ -363,9 +385,14 @@ def deadline(text: str) -> float:
     return float(text)
 
 
+def _left(runner: Runner, until: float) -> float:
+    """The seconds left until the deadline, and at least one, so a spent deadline still tries once."""
+    return max(1.0, until - runner.now())
+
+
 def _attempt(runner: Runner, until: float) -> float:
-    """The seconds one attempt may take: at most a step's, and at least one, so a spent deadline still tries once."""
-    return min(STEP_SECONDS, max(1.0, until - runner.now()))
+    """The seconds one attempt may take: a step's, or what is left until the deadline if that is less."""
+    return min(STEP_SECONDS, _left(runner, until))
 
 
 def _since(runner: Runner, started: float) -> int:
@@ -378,13 +405,24 @@ def _shown(runner: Runner, argv: Sequence[str]) -> None:
     print(ran.stdout + ran.stderr, end='', flush=True)
 
 
-def _done(runner: Runner, argv: Sequence[str], *, stdin: str = '') -> str:
+def _by_deadline(
+    runner: Runner, argv: Sequence[str], until: float, *, stdin: str = ''
+) -> subprocess.CompletedProcess[str]:
+    """Run a command to its own exit, or refuse by name one the deadline ended first."""
+    bound = _left(runner, until)
+    ran = runner.run(argv, bound=bound, stdin=stdin)
+    if ran.returncode in ENDED:
+        raise Refused(f"{shlex.join(argv)} had not ended after {bound:.0f} s; the join's deadline has passed")
+    return ran
+
+
+def _done(runner: Runner, argv: Sequence[str], until: float, *, stdin: str = '') -> str:
     """Run a command the join cannot go on without, and return its standard output.
 
     A failure names the command and its error output alone: `tee`, handed the
     member's secret identity, echoes it to its standard output.
     """
-    ran = runner.run(argv, stdin=stdin)
+    ran = _by_deadline(runner, argv, until, stdin=stdin)
     if ran.returncode != 0:
         raise Refused(f'{shlex.join(argv)} exited {ran.returncode}: {ran.stderr.strip() or "no error output"}')
     return ran.stdout
@@ -405,12 +443,12 @@ def join(runner: Runner, network_id: str, identity: str, until: float) -> None:
     control API. A service that has not answered by `until` is never joined.
     """
     secret = str(ZEROTIER_HOME / 'identity.secret')
-    _done(runner, ['sudo', 'systemctl', 'stop', 'zerotier-one'])
-    _done(runner, ['sudo', 'tee', secret], stdin=identity)
-    _done(runner, ['sudo', 'chmod', '600', secret])
-    public = _done(runner, ['sudo', 'zerotier-idtool', 'getpublic', secret])
-    _done(runner, ['sudo', 'tee', str(ZEROTIER_HOME / 'identity.public')], stdin=public)
-    _done(runner, ['sudo', 'systemctl', 'start', 'zerotier-one'])
+    _done(runner, ['sudo', 'systemctl', 'stop', 'zerotier-one'], until)
+    _done(runner, ['sudo', 'tee', secret], until, stdin=identity)
+    _done(runner, ['sudo', 'chmod', '600', secret], until)
+    public = _done(runner, ['sudo', 'zerotier-idtool', 'getpublic', secret], until)
+    _done(runner, ['sudo', 'tee', str(ZEROTIER_HOME / 'identity.public')], until, stdin=public)
+    _done(runner, ['sudo', 'systemctl', 'start', 'zerotier-one'], until)
 
     print(
         'waiting for the ZeroTier service to answer on its local control port (zerotier-cli info) before it joins',
@@ -436,7 +474,7 @@ def join(runner: Runner, network_id: str, identity: str, until: float) -> None:
         f'{attempts} attempts, {_since(runner, started)} s: {answer}',
         flush=True,
     )
-    joined = runner.run(['sudo', 'zerotier-cli', 'join', network_id])
+    joined = _by_deadline(runner, ['sudo', 'zerotier-cli', 'join', network_id], until)
     answer = (joined.stdout + joined.stderr).strip()
     if joined.returncode != 0:
         raise Refused(f'the ZeroTier service refused the join: {answer or "no answer"}')
@@ -473,7 +511,7 @@ def install_routes(runner: Runner, routes: str, until: float) -> None:
                     "cannot be routed through it; the join's deadline has passed"
                 )
             runner.sleep(1)
-        _done(runner, ['sudo', 'ip', 'route', 'replace', target, 'via', hop])
+        _done(runner, ['sudo', 'ip', 'route', 'replace', target, 'via', hop], until)
         print(f'{target} via {hop} installed', flush=True)
 
 
@@ -570,7 +608,6 @@ def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
     waiting.add_argument('--any', default='', help='targets the first of which to answer meets them all')
     for waits in (joining, routing, waiting):
         waits.add_argument('--deadline', required=True, help="the join's deadline, in seconds since the epoch")
-    commands.add_parser('redact', help='filter standard input to standard output')
     taking = commands.add_parser('reading', help="take the join's reading")
     taking.add_argument('network_id')
     taking.add_argument('--every', default='', help='the targets every one of which the join waited for')
@@ -593,9 +630,6 @@ def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
         case 'wait':
             every, any_of = cast('str', arguments.every), cast('str', arguments.any)
             return _waited(arguments.deadline, lambda until: wait(runner, every, any_of, until))
-        case 'redact':
-            sys.stdout.write(redact(sys.stdin.read()))
-            return 0
         case 'reading':
             inputs = Inputs(
                 network_id=cast('str', arguments.network_id),
@@ -607,10 +641,10 @@ def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
             if kept is not None:
                 with contextlib.suppress(OSError):
                     kept.write_text(json.dumps(asdict(inputs)))
-            return take(lambda: inputs, Reading())
+            return take(runner, lambda: inputs, Reading())
         case _:
             kept = cast('Path', arguments.kept)
-            return take(lambda: _kept(kept), Reading('zt-reading(at-failure)'))
+            return take(runner, lambda: _kept(kept), Reading('zt-reading(at-failure)'))
 
 
 if __name__ == '__main__':

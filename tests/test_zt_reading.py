@@ -1,8 +1,8 @@
 """The join's reading: the filter that keeps physical paths out of a public log, and the members it reads.
 
-The filter and the reading run as the action runs them, by path under
-`python3 -I -S`, so the cases also hold that the script needs nothing past the
-standard library, `kluster.lib` and `kluster.conventions`.
+The reading runs as the action runs it, by path under `python3 -I -S`, so the
+cases also hold that the script needs nothing past the standard library,
+`kluster.lib` and `kluster.conventions`.
 """
 
 from __future__ import annotations
@@ -30,25 +30,15 @@ from kluster.scripts import zt_reading
 READING = Path(zt_reading.__file__)
 
 
-def _redact(text: str) -> str:
-    """`text` through the filter, run as the action runs it: the standard library alone."""
-    done = process_sessions.run(
-        [sys.executable, '-I', '-S', str(READING), 'redact'], input=text, text=True, timeout=30, check=True
-    )
-    return cast('str', done.stdout)
-
-
 def test_the_peer_listing_keeps_each_paths_kind_and_latency_and_no_address() -> None:
     """The repository is public, so a listing in its log may say how a peer is reached and never where.
 
     The finder is shown to see every address in the listing first, so its
-    finding none afterwards is a finding. Under `-I -S` the script imports
-    the conventions it reads the roster from with no installed package, as
-    the runner has none.
+    finding none afterwards is a finding.
     """
     assert len(addresses(PEERS)) == 6, addresses(PEERS)
 
-    redacted = _redact(PEERS)
+    redacted = zt_reading.redact(PEERS)
 
     assert addresses(redacted) == [], redacted
     assert [port for port in PEER_PORTS if port in redacted] == [], redacted
@@ -162,14 +152,14 @@ def test_each_line_the_reading_prints_carries_no_address(
 
     monkeypatch.setattr(zt_reading.os, '_exit', exit_)
 
-    def leaking(_inputs: zt_reading.Inputs, taken: zt_reading.Reading) -> None:
+    def leaking(_runner: zt_reading.Runner, _inputs: zt_reading.Inputs, taken: zt_reading.Reading) -> None:
         taken.fields.update({'member': 'ci-dns', 'peer': '192.0.2.1:9993', 'path': '[2001:db8::1]:9993'})
         if cut:
             handlers[signal.SIGTERM](signal.SIGTERM, None)
 
     monkeypatch.setattr(zt_reading, 'reading', leaking)
     with pytest.raises(_Exited) if cut else contextlib.nullcontext():
-        _ = zt_reading.take(lambda: zt_reading.Inputs('n'), zt_reading.Reading())
+        _ = zt_reading.take(zt_reading.RUNNER, lambda: zt_reading.Inputs('n'), zt_reading.Reading())
 
     (line,) = capsys.readouterr().out.splitlines()
     assert line.startswith('zt-reading: member=ci-dns '), line
@@ -182,8 +172,9 @@ def test_a_reading_ended_by_the_steps_timeout_prints_what_it_had(tmp_path: Path,
     """The step's `timeout` ends a reading wedged in a wait, and the line still prints, marked as cut, under its own label.
 
     The stand-in for `sudo` answers the peer listing and then never answers
-    the network listing; the case signals the reading once the stand-in has
-    been asked for it, as `timeout` would. The join's reading keeps its inputs
+    the network listing, nor runs what would bound it, as with a command its
+    bound cannot end; the case signals the reading once the stand-in has been
+    asked for it, as `timeout` would. The join's reading keeps its inputs
     in a file, and the one a failing job takes again reads them back from it.
     """
     asked = tmp_path / 'asked'
@@ -191,7 +182,7 @@ def test_a_reading_ended_by_the_steps_timeout_prints_what_it_had(tmp_path: Path,
     bin_dir.mkdir()
     peers = [peer('778cde7190', 'PLANET', 84, '192.0.2.66/9993')]
     (bin_dir / 'sudo').write_text(
-        f'#!/bin/sh\n[ "$3" = peers ] && exec printf %s \'{json.dumps(peers)}\'\ntouch {asked}\nexec sleep 30\n'
+        f'#!/bin/sh\ncase "$*" in *" peers") exec printf %s \'{json.dumps(peers)}\';; esac\ntouch {asked}\nexec sleep 30\n'
     )
     (bin_dir / 'sudo').chmod(0o755)
     kept = tmp_path / 'kept.json'

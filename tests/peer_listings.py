@@ -54,12 +54,13 @@ DEVICE = 'ztprobe0'
 def zerotier_stand_ins(
     directory: Path, *, peers: list[dict[str, object]], network: Mapping[str, object], mtu: int | None
 ) -> Path:
-    """A directory of stand-ins for `sudo zerotier-cli -j` and `ip -j link`, answering as the daemon and the kernel do.
+    """A directory of stand-ins for `zerotier-cli -j` and `ip -j link`, answering as the daemon and the kernel do.
 
     `peers` is the `peers` listing and `network` the one network `listnetworks`
     lists, whose interface is `DEVICE` with an MTU of `mtu`, or one `ip` does not
     report with `None`. Anything else
-    either is asked fails, as a command it does not know would.
+    either is asked fails, as a command it does not know would. `sudo` runs
+    what it is given, with no privilege of its own.
     """
     answers = directory / 'answers'
     answers.mkdir()
@@ -69,7 +70,8 @@ def zerotier_stand_ins(
     bin_dir = directory / 'bin'
     bin_dir.mkdir()
     for name, script in {
-        'sudo': f'#!/bin/sh\n[ "$1 $2" = "zerotier-cli -j" ] && exec cat {answers}/"$3"\nexit 64\n',
+        'sudo': '#!/bin/sh\nexec "$@"\n',
+        'zerotier-cli': f'#!/bin/sh\n[ "$1" = -j ] && exec cat {answers}/"$2"\nexit 64\n',
         'ip': f'#!/bin/sh\n[ "$*" = "-j link show dev {DEVICE}" ] && exec cat {answers}/link\nexit 64\n',
     }.items():
         (bin_dir / name).write_text(script)

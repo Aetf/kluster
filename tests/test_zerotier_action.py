@@ -20,6 +20,7 @@ after the action's own reading, as the runner would.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -149,7 +150,7 @@ SILENT = (0, '')
 
 @dataclass
 class Host:
-    """The runner the waits run on: a clock that moves only when they sleep, and every command and connect they made.
+    """The runner the script runs on: a clock that moves only when a wait sleeps, and every command and connect made.
 
     `answer` answers each command, given as its words joined by spaces, with
     its exit and output, and `complaints` names the error output of any that
@@ -169,9 +170,7 @@ class Host:
     tried: Counter[str] = field(default_factory=Counter[str])
 
     def runner(self) -> zt_reading.Runner:
-        def run(
-            argv: Sequence[str], *, bound: float | None = None, stdin: str = ''
-        ) -> subprocess.CompletedProcess[str]:
+        def run(argv: Sequence[str], *, bound: float, stdin: str = '') -> subprocess.CompletedProcess[str]:
             command = ' '.join(argv)
             self.commands.append(command)
             code, output = self.answer(command)
@@ -315,6 +314,19 @@ def test_a_join_the_service_refuses_fails_with_its_answer() -> None:
         zt_reading.join(host.runner(), NETWORK_ID, 'an identity', AHEAD)
 
     assert refusal in _error(unmet), _error(unmet)
+
+
+@pytest.mark.parametrize('hung', ['sudo systemctl stop zerotier-one', f'sudo zerotier-cli join {NETWORK_ID}'])
+def test_a_step_of_the_join_the_deadline_ended_is_named_with_the_deadline_and_its_seconds(hung: str) -> None:
+    """A command that hangs is told from one that failed, and a service that never answered from one that refused."""
+    service = _service(answers_from=1)
+    host = Host(answer=lambda command: (zt_reading.ENDED[0], '') if command == hung else service(command))
+
+    with pytest.raises(Refused) as unmet:
+        zt_reading.join(host.runner(), NETWORK_ID, 'an identity', AHEAD)
+
+    assert hung in _error(unmet), _error(unmet)
+    assert re.search(r'\b240 s\b.*\bdeadline\b', _error(unmet)), _error(unmet)
 
 
 ##
@@ -564,6 +576,34 @@ def test_the_reading_ends_inside_the_headroom_and_leaves_the_wait_half_of_it() -
     assert bound, script
 
     assert int(bound.group(1)) <= HEADROOM_SECONDS // 2
+
+
+@pytest.mark.parametrize('ended', zt_reading.ENDED)
+def test_a_listing_its_bound_ended_reads_as_one_that_ran_out_of_time_and_the_rest_is_read(ended: int) -> None:
+    """A `zerotier-cli` that hangs says so in its own fields, apart from one that refuses, and costs the line no other."""
+    network = {
+        'nwid': NETWORK_ID,
+        'mtu': 2800,
+        'portDeviceName': 'zt0',
+        'assignedAddresses': [f'{conventions.overlay.CI_DNS}/16'],
+    }
+    answers = {
+        'sudo zerotier-cli -j peers': (ended, ''),
+        'sudo zerotier-cli -j listnetworks': (0, json.dumps([network])),
+        'ip -j link show dev zt0': (0, json.dumps([{'mtu': 1280}])),
+    }
+    host = Host(answer=answers.__getitem__)
+    taken = zt_reading.Reading()
+
+    zt_reading.reading(host.runner(), zt_reading.Inputs(NETWORK_ID, every=f'{conventions.overlay.UDM}:22'), taken)
+
+    assert taken.fields == {
+        'member': conventions.overlay.MEMBER_CI_DNS,
+        'roots': 'timeoutexpired',
+        conventions.overlay.MEMBER_UDM: 'timeoutexpired',
+        'mtu': '1280',
+        'netconf': '2800',
+    }
 
 
 #: The checkout the action and the workflows run from.
