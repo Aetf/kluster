@@ -825,9 +825,11 @@ plane and `$WORKER` for the worker:
 4.  **KubeSpan.** `tal -n <a control plane> get kubespanpeerstatuses`
     lists each peer and whether its link is up, and the `Control
     planes` dashboard's Network row (§8) shows each node's connected
-    peers over time. A peer down on every control plane is that node's
-    network: for the worker, the home site's uplink or the gateway
-    (physical/gateway.md §3). From the home LAN,
+    peers over time. Two peers labeled `worker` are a rebuilt worker's
+    (§3.2, "A worker on a new disk"). Any other peer down on every
+    control plane is that node's network: for the worker, the home
+    site's uplink or the gateway (physical/gateway.md §3). From the home
+    LAN,
     `tal -e "$WORKER" -n "$WORKER" version --short` dials the worker
     directly rather than through the balancer, so an answer there is a
     worker that is up behind a link that is down. A control plane's
@@ -902,7 +904,11 @@ replacement: §3.6, and §3.7 where no member is left.
         quorum holds the capacity of the other two while one create
         hunts, so a lost node is re-created promptly; a create that is
         refused fails that instance alone, and the same `up` again
-        retries it.
+        retries it. The quotas hold the fleet and no node more
+        (cluster/nodes.md §3.2), and OCI stops counting a terminated
+        instance against them within ten minutes of its reading
+        `TERMINATED`. A create refused on the quota rather than on
+        capacity is retried the same way.
     -   **What follows the node is the program's.** The balancer's
         backends name the instance or its GUA. A node carrying a
         **block volume** has it attached again by the program
@@ -1192,11 +1198,7 @@ replacement: §3.6, and §3.7 where no member is left.
         name: the join removing the old member, the new one listed as a
         learner and then promoted, with two members live throughout;
     -   what the new kubelet, Cilium and Talos discovery keep of the old
-        machine once its Node object is deleted;
-    -   whether OCI's quota accounting releases a terminated instance
-        before the create that follows it. A create refused on the
-        quota rather than on capacity is that case, and the same `up`,
-        run again later, retries it.
+        machine once its Node object is deleted.
 
     **EPHEMERAL made again in place.** **Rule: a control plane whose
     EPHEMERAL must be made again, to take a volume configuration, is
@@ -1507,13 +1509,36 @@ replacement: §3.6, and §3.7 where no member is left.
     and the domain were made. Where the run's output shows the new disk
     created, a plain `physical up` makes them.
 
+    **A worker on a new disk can be out of reach for up to half an
+    hour.** It draws a new KubeSpan identity, and the discovery service
+    keeps the old one until 30 minutes after the old worker last renewed
+    it
+    ([`discovery_service.go` L40](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/controllers/cluster/discovery_service.go#L40)).
+    Until then, a control plane holds two peers with the worker's
+    address, and sends what is addressed there to one of them alone
+    ([`peer_spec.go` L139–165](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/controllers/kubespan/peer_spec.go#L139-L165)).
+    Where that is the old one, the new worker's `apid` answers no call
+    made through the balancer, since a control plane forwards each, and
+    the `up` fails, its output showing the new domain created: at the
+    worker's `ConfigurationApply` where the plan holds it, on
+    `dial tcp 192.168.70.10:50000: i/o timeout`, and at the gate
+    otherwise. `tal -n "$(ip_of cp1)" get kubespanpeerstatuses` then
+    lists two peers labeled `worker`; where the failed `up` made the
+    control planes too, `ip_of` is the one §3.7's setup reads off the
+    state. Nothing is reset or rebuilt for it: another new disk would
+    draw another identity, and the wait would start again. Once
+    `tal -n "$WORKER" version --short` answers, a plain `physical up`
+    goes on. One peer labeled `worker` and still no answer is another
+    failure, which §3's steps 4 and 5 read.
+
     **Not established, and read by the first run that meets it:**
 
-    -   whether a worker on a rebuilt disk is `Ready` inside the gate's
-        ten minutes, counted from its domain's start;
+    -   whether a worker on a rebuilt disk, where its old peer does not
+        hold its address, is `Ready` inside the gate's ten minutes,
+        counted from its domain's start;
     -   what the provider and the disk's hook do in an `up` that
-        continues a rebuild stopped at that apply before the new disk
-        was created;
+        continues a rebuild stopped at the worker's `ConfigurationApply`
+        before the new disk was created;
     -   the refresh of a domain the host no longer defines, which is
         read from the provider's source;
     -   a lost pool disk: its readings, how it leaves `physical`'s state to
@@ -1602,9 +1627,11 @@ replacement: §3.6, and §3.7 where no member is left.
         comes second because the `Node` can still read `Ready` from the
         old domain for a short while after the delete.
 
-    A worker that does not answer is read by §3's steps 2 to 5, and an
-    `r-local` that is not `ready` with `-o yaml`, recorded on the issue
-    before anything else. The taint stays on meanwhile.
+    A worker that does not answer after a rebuild may be waiting on its
+    old peer ("A worker on a new disk", above), which is read first. Any
+    other is read by §3's steps 2 to 5, and an `r-local` that is not
+    `ready` with `-o yaml`, recorded on the issue before anything else.
+    The taint stays on meanwhile.
 
     The run's exit is not one of them: the `up` reads the gate once the
     new domain is created, and where the worker is not `Ready` inside
@@ -1923,7 +1950,7 @@ replacement: §3.6, and §3.7 where no member is left.
     as long as the hunt takes, which may be days (cluster/nodes.md
     §3.1). The quotas admit the whole fleet at once, since they hold
     exactly the fleet (cluster/nodes.md §3.2), once OCI has released the
-    terminated instances, which §3.1 lists as not established. A hunt
+    terminated instances, within ten minutes of the last (§3.1). A hunt
     costs calendar time and no money, the half-built fleet billing what
     the fleet bills. So a deliberate run goes only on a day when §3.4's
     capacity reading, for every AD of the region at the declared size,
@@ -2595,12 +2622,15 @@ replacement: §3.6, and §3.7 where no member is left.
     is bootstrapped; the launched nodes reboot on Talos's 70-minute
     timer. `drill rebuild` is run again, at intervals, until the
     instance launches, and the same way after a health gate that timed
-    out. Step 5 then replaces only what the failed run did not: a disk
-    made since step 3 is protected again, as the program declares it,
-    and stays. The image goes with the system disk, whose new one is
-    made from the file the image fetches (§3.2). With nothing left to
-    replace, the step is a plain preview, the scope check and a plain
-    `up`. §3.2 covers a worker left half-built.
+    out. Where the `up` failed applying the worker's configuration, its
+    `apid` out of reach behind the old worker's peer, `drill rebuild` is
+    run again once the worker answers (§3.2). Step 5 then replaces only
+    what the failed run did not: a disk made since step 3 is protected
+    again, as the program declares it, and stays. The image goes with
+    the system disk, whose new one is made from the file the image
+    fetches (§3.2). With nothing left to replace, the step is a plain
+    preview, the scope check and a plain `up`. §3.2 covers a worker left
+    half-built.
 
     From step 8 on, `deploy.yml` is enabled. A dispatched chain that
     fails leaves what its jobs applied, which the stacks' states record.
@@ -3158,12 +3188,13 @@ replacement: §3.6, and §3.7 where no member is left.
         etcd drill's part B wipes every control plane's `EPHEMERAL` in
         one command and runs it from there, with a marker written before
         the snapshot and one after it (`kluster-ops#792`);
-    -   step 3's re-creation of every control plane at once: whether a
-        `physical up` with no control plane in existence gets through
-        its creates and fails only at the health gate; and whether a
-        re-created node's kubelet takes over the Node object the
-        snapshot restored under its name, cordon and status included, which §3.1 deletes before its create. The closing reading
-        of step 10, that the node is `Ready` and not cordoned, settles it.
+    -   step 3's re-creation of every control plane at once: whether its
+        `up`, which keeps the day-1 chain in state, fails only at the
+        health gate; and whether a re-created node's kubelet takes over
+        the Node object the snapshot restored under its name, cordon and
+        status included, which §3.1 deletes before its create. The
+        closing reading of step 10, that the node is `Ready` and not
+        cordoned, settles it.
         A node that reads cordoned has the cordon lifted with
         `kub uncordon <node>`; one that is not `Ready` loses the restored
         object to `kub delete node <node>` and is rebooted with
@@ -3594,8 +3625,7 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **Not established, and read by the first run that meets it:**
 
-    -   `make-again` from `main`, with its own reading of the types, and its
-        preview of `apps` with a node gone;
+    -   `make-again`'s preview of `apps` with a node gone;
     -   whether an apply of `apps` leaves a held source held, which the read
         above settles;
     -   a copy brought back from the bucket's hidden versions, past the
