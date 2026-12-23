@@ -37,7 +37,9 @@ log = logging.getLogger(__name__)
 #: `#` comments allowed. Written by `credentials derived drill-age-identity
 #: generate` and committed; the private half is in the ops repository's
 #: `drill` Environment and nowhere on disk. Absent until that generator has
-#: run: the appliance then encrypts to the escrowed generations alone.
+#: run: a scratch box and an operator's dump then encrypt to the escrowed
+#: generations alone (`age_recipients`), and the `state-backend` stack
+#: refuses to plan (`committed.drill_recipient`).
 DRILL_RECIPIENT = 'drill-recipient.txt'
 #: Where the drill recipient is read: beside the Butane template, in the
 #: package this runs from. In a checkout that is the committed file; its
@@ -54,12 +56,12 @@ def drill_recipient(path: Path) -> str | None:
     """The drill key's public half as `path` holds it, or None while no such file exists.
 
     Absent is a state rather than a refusal: the file appears when the
-    generator first runs, and every render before that would otherwise
-    refuse. A file that is there is held to what the generator writes -- one
-    recipient, because the drill key has one slot and no generational pair
-    (physical/state-backend.md §5) -- and an empty one is refused the way
-    `operator-keys.txt` is, since a blank where a recipient should be is a
-    dump the drill cannot open.
+    generator first runs, and every scratch box rendered and every dump an
+    operator takes before that would otherwise refuse. A file that is there
+    is held to what the generator writes -- one recipient, because the drill
+    key has one slot and no generational pair (physical/state-backend.md §5)
+    -- and an empty one is refused the way `operator-keys.txt` is, since a
+    blank where a recipient should be is a dump the drill cannot open.
 
     **The recipient is what the pinned `age` parses as one**
     (`age.check_recipient`), the check `escrow/RECIPIENTS` is held to: a

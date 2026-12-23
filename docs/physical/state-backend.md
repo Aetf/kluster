@@ -1032,11 +1032,18 @@ step 8).
         natively multi-recipient, and the public keys sit in the Butane
         file. The recipients the stack renders are the generations the
         committed recipients file names followed by the drill recipient
-        where `src/kluster/lib/state_backend/machine/drill-recipient.txt`
-        is on file (`committed.age_recipients`); the drill file is written by
+        in `src/kluster/lib/state_backend/machine/drill-recipient.txt`
+        (`committed.age_recipients`). A line of the
+        recipients file for a generation outside the pair stops the
+        plan, because the box would encrypt no dump to it: the file and
+        the generation pin were moved apart, and the refusal says how to
+        bring them together. The drill file is written by
         `credentials derived drill-age-identity generate`, which pushes
         the private half into the ops repository's `drill` Environment
-        first, and it is absent until that generator has run. Every
+        first. Until that generator has run, the file is absent, and the
+        stack refuses to plan; a scratch box and an operator's
+        `state-backend dump` go on without it, encrypting to the
+        escrowed generations alone (`config.age_recipients`). Every
         object still opens with an escrowed identity, and a drill with
         no Environment to read needs the kit (§7.3.1). The
         generational pair makes per-object key attribution
@@ -1069,10 +1076,13 @@ step 8).
         and between the overwrite and that dump the drill cannot open
         the newest object, a gap bounded by one nightly.
     -   **Rotate at least yearly** (and on compromise or custody
-        change): `credentials derived backup-age-<N+1> generate`, then
-        bump the appliance's generation pin, which swaps the Butane
-        recipients `[N, N−1] → [N+1, N]`, then the replacement that
-        carries them — playbook §7.4. The pin and the escrow's
+        change): bump the appliance's generation pin, which moves the
+        pair the box encrypts to from `[N, N−1]` to `[N+1, N]` and
+        brings the row `backup-age-<N+1>` into the register, then
+        `credentials derived backup-age-<N+1> generate`, which writes
+        that pair into the recipients file and without which the stack
+        refuses to plan, then the replacement that carries the pair —
+        playbook §7.4. The pin and the escrow's
         expectations come from the same constant, so `credentials
         derived check` fails until the new generation exists, and until
         the recipients file names it. The path stays warm because the apply
@@ -1504,11 +1514,12 @@ is the moment nobody can afford to find out later:
     workflow's.
 -   **§7.4 age identity rotation.** Trigger: yearly cadence, key
     compromise, custody change. Outline: bump the generation pin
-    (`settings.AGE_GENERATION`) to N+1, which brings the row
-    `backup-age-<N+1>` into the register and swaps the Butane recipients
-    `[N, N−1] → [N+1, N]` →
-    `credentials derived backup-age-<N+1> generate` → commit the
-    recipients file it wrote → `operator-stack state-backend up --force --issue N`,
+    (`settings.AGE_GENERATION`) to N+1, which moves the pair the box
+    encrypts to from `[N, N−1]` to `[N+1, N]` and brings the row
+    `backup-age-<N+1>` into the register →
+    `credentials derived backup-age-<N+1> generate` → commit the pin,
+    the new generation's ciphertext under `escrow/` and the recipients
+    file together → `operator-stack state-backend up --force --issue N`,
     which dumps the box, replaces it and restores into the new one, and
     the `k8s-base` apply the merge carries, from which the etcd
     snapshots are encrypted to the new pair → note the rotation date and
@@ -1797,7 +1808,7 @@ its design. The machine is the files in
 | `operator-keys.txt` | SSH keys for diagnosis (`state-backend ssh`). The box is never configured by hand, and a key absent here means no access until the next replacement. |
 | `host-key.txt` | The box's SSH host key, public half. Written by `credentials derived state-backend-host-key generate` beside the private half it puts in the stack's configuration, and committed; `state-backend ssh` pins the box to it, and the stack refuses to plan while it is absent or names another key. |
 | `backup-recipients.txt` | The backup generations' public halves, one line per generation the box encrypts to. Written by `credentials derived backup-age-<N> generate` and committed; `credentials derived check` holds it to the escrow, and the stack refuses to plan without it. |
-| `drill-recipient.txt` | The public half of the drill age identity, one recipient. Written by `credentials derived drill-age-identity generate` — which pushes the private half into the ops repository's `drill` Environment first — and committed; absent until that generator has run, and the appliance then encrypts to the escrowed generations alone. |
+| `drill-recipient.txt` | The public half of the drill age identity, one recipient. Written by `credentials derived drill-age-identity generate` — which pushes the private half into the ops repository's `drill` Environment first — and committed; absent until that generator has run, and the stack refuses to plan without it. |
 
 The code that renders them, dumps and restores the state, reads and
 prunes the state table and reads the committed files is

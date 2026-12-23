@@ -208,12 +208,17 @@ def age_recipients(
 
     The window's current generation must be on file; the one before it is
     taken where the file names it, since the escrow holds no predecessor
-    until a rotation has happened. A line for a generation outside the
-    window is refused, because the box would encrypt to a key the escrow's
-    restore does not try. Both are refused as a `ValueError`, since only a
-    declaration calls this (style/python.md, "The receiver of a refusal
-    decides its type"); what `backup_recipients` refuses, which a script calls
-    too, stays `Refused`.
+    until a rotation has happened. A line for a generation outside the window
+    is refused: the box encrypts to the window alone, so a rotation whose pin
+    bump is missing would pass for one that is done, with every dump still on
+    the old key. A rotation taken in order never meets this refusal. The pin
+    (`settings.AGE_GENERATION`) moves first, and until the new generation's
+    row has run, the current generation is what is missing, which is refused
+    ahead of this; that row then drops the generation the window has left.
+
+    Both are refused as a `ValueError`, since only a declaration calls this
+    (style/python.md, "The receiver of a refusal decides its type"); what
+    `backup_recipients` refuses, which a script calls too, stays `Refused`.
     """
     backup = BACKUP_RECIPIENTS if backup is None else backup
     on_file = backup_recipients(backup, check=check)
@@ -226,5 +231,9 @@ def age_recipients(
         )
     outside = sorted(set(on_file) - set(window))
     if outside:
-        raise ValueError(f'{backup} names {", ".join(outside)}, outside the window the box encrypts to')
+        raise ValueError(
+            f'{backup} names {", ".join(outside)}, and the box encrypts to {", ".join(window)} alone: '
+            'where it is the line of a rotation whose pin bump is missing, bump `settings.AGE_GENERATION`; '
+            f'otherwise `credentials derived {backup_row(current)} generate` drops it'
+        )
     return (*(on_file[label] for label in window if label in on_file), drill_recipient(drill, check=check))

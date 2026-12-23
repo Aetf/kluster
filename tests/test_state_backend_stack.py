@@ -86,6 +86,7 @@ DUMP_BUCKET_ID = 'a-fake-dump-bucket-id'
 #: Recipients in the form `age-keygen` draws, which is all a program reader
 #: holds one to.
 CURRENT = 'age1currentcurrentcurrentcurrentcurrentcurrentcurrentcurrentzz'
+AHEAD = 'age1aheadaheadaheadaheadaheadaheadaheadaheadaheadaheadaheadzz'
 DRILL = 'age1drilldrilldrilldrilldrilldrilldrilldrilldrilldrilldrillzzzz'
 
 #: The availability domain that offers the shape, among two that are listed.
@@ -605,6 +606,22 @@ def test_the_current_generation_absent_from_the_recipients_file_is_refused(tmp_p
     with pytest.raises(ValueError) as refused:
         _ = committed.age_recipients(backup=backup, drill=drill)
 
+    assert _commands_named(refused.value) == _generating([escrow.row_name(current)])
+
+
+def test_a_generation_outside_the_window_in_the_recipients_file_is_refused(tmp_path: Path) -> None:
+    # The file of a rotation whose pin bump is missing: every line the box
+    # needs is there, and only the new generation's would go unused.
+    (current, *_) = committed.backup_window()
+    ahead = f'{escrow.BACKUP}/{settings.AGE_GENERATION + 1}'
+    backup, drill = tmp_path / 'backup', tmp_path / 'drill'
+    _ = backup.write_text(f'{current} {CURRENT}\n{ahead} {AHEAD}\n')
+    _ = drill.write_text(f'{DRILL}\n')
+
+    with pytest.raises(ValueError) as refused:
+        _ = committed.age_recipients(backup=backup, drill=drill)
+
+    assert ahead in str(refused.value)
     assert _commands_named(refused.value) == _generating([escrow.row_name(current)])
 
 

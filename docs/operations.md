@@ -4166,9 +4166,9 @@ in that repository's `drill` Environment. The key is drawn by
 `credentials derived drill-age-identity generate`, which pushes the
 private half into that Environment and writes the public half to
 `src/kluster/lib/state_backend/machine/drill-recipient.txt`; the
-appliance encrypts to it from the converge that adopts the committed
-file (state-backend.md §5), and a dump written before that converge
-carries the escrowed generations alone. The key's reader is the
+appliance encrypts to it from the replacement that carries the committed
+file (state-backend.md §5), and a dump the box wrote before that
+replacement opens with the escrowed generations alone. The key's reader is the
 state-backend rebuild drill's workflow (the census below), since an
 Environment's secret reaches only a job whose workflow names that
 Environment; which workflows the ops repository holds is read as the
