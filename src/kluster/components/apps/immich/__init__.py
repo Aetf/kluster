@@ -131,7 +131,7 @@ from kluster.components.apps import (
 from kluster.components.apps.database import Database, Drill, LegacyStore, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
-from kluster.components.apps.startup import service_port, starts_after
+from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure
@@ -605,7 +605,7 @@ def _server(
     image: ImagePin,
     *,
     database: Database,
-    redis: k8s.core.v1.Service,
+    redis: Store,
     library: NasClaim,
     config: pulumi.Input[str],
     constraints: Constraints,
@@ -626,8 +626,8 @@ def _server(
             _env('DB_DATABASE_NAME', DBNAME),
             _secret_env('DB_USERNAME', k8s.core.v1.SecretKeySelectorArgs(name=database.owner_secret, key='username')),
             _secret_env('DB_PASSWORD', k8s.core.v1.SecretKeySelectorArgs(name=database.owner_secret, key='password')),
-            _env('REDIS_HOSTNAME', redis.metadata.name),
-            _env('REDIS_PORT', service_port(redis)),
+            _env('REDIS_HOSTNAME', redis.host),
+            _env('REDIS_PORT', redis.port),
             _secret_env('REDIS_PASSWORD', REDIS_SECRET),
             *(_env(variable, value) for variable, value in watchdog.SERVER_ENV.items()),
         ],
@@ -922,6 +922,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             reload=True,
         )
         self.redis_service = self._service(f'{name}-redis', REDIS_SERVICE, REDIS_LABELS, REDIS_PORT, 'redis', namespace)
+        queues = Store(service=self.redis_service, workload=self.redis)
         self.machine_learning = self._deployment(
             f'{name}-machine-learning',
             ML_SERVICE,
@@ -940,7 +941,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             _server(
                 server_image,
                 database=self.database,
-                redis=self.redis_service,
+                redis=queues,
                 library=self.library,
                 config=self.config.metadata.name,
                 constraints=self.constraints,
@@ -958,7 +959,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             namespace=NAMESPACE,
             image=server_image,
             server_labels=SERVER_LABELS,
-            redis=self.redis_service,
+            redis=queues,
             redis_password=REDIS_SECRET,
             user=USER,
             constraints=self.constraints,

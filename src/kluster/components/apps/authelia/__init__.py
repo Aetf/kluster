@@ -168,7 +168,7 @@ from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
 from kluster.components.apps.metrics import Metrics, scraped
-from kluster.components.apps.startup import service_port, starts_after
+from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec, scheduled_job_rules
@@ -726,6 +726,12 @@ _READ_OVER = '2026-12-03 21:42Z to 2026-12-05 00:59Z'
 # -- the server ------------------------------------------------------------------
 
 
+async def _configuration(exposure: Exposure, redis: Store) -> str:
+    """The server's configuration, its Redis the `Store` its pod waits for."""
+    host, port = await resolve(redis.host, redis.port)
+    return portal_configuration(exposure, redis_host=host, redis_port=port)
+
+
 def _secret_volume(name: str, secret: pulumi.Input[str]) -> k8s.core.v1.VolumeArgs:
     # Each file is the pod's group's to read alone.
     return k8s.core.v1.VolumeArgs(
@@ -739,7 +745,7 @@ def _server(
     secrets: pulumi.Input[str],
     config_secrets: pulumi.Input[str],
     storage: Claim,
-    redis: k8s.core.v1.Service,
+    redis: Store,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod, started after its sessions' Redis: Authelia, reading its configuration, its Secrets and its claim, placed where the claim is.
 
@@ -1114,12 +1120,13 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             ),
             opts=self.child_opts(),
         )
+        sessions = Store(service=self.redis_service, workload=self.redis)
 
         # The server reads its configuration at its start.
         self.config = immutable_config_map(
             name,
             namespace=namespace,
-            data={_CONFIG_FILE: async_output(lambda: self._configuration(exposure))},
+            data={_CONFIG_FILE: async_output(lambda: _configuration(exposure, sessions))},
             opts=self.child_opts(),
         )
         self.data = claim(
@@ -1155,7 +1162,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                     self.secrets.metadata.name,
                     self.config_secrets.metadata.name,
                     self.data,
-                    self.redis_service,
+                    sessions,
                 ),
             ),
             opts=self.child_opts(depends_on=[self.storage_key]),
@@ -1284,8 +1291,3 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         )
 
         self.register_outputs({})
-
-    async def _configuration(self, exposure: Exposure) -> str:
-        """The server's configuration, its Redis read off the Service its pod waits for."""
-        host, port = await resolve(self.redis_service.metadata.name, service_port(self.redis_service))
-        return portal_configuration(exposure, redis_host=host, redis_port=port)

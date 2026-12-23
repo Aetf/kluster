@@ -35,14 +35,14 @@ WRITER_KEY = Ciphertext(conventions.sealed.writer_key(NAMESPACE, conventions.Bac
 def declared() -> Sequence[Component]:
     """The homeserver, for the run that declares every application component (`test_apps_placement.py`).
 
-    Handed the portal's issuer, so the run reads it as a client of the portal it declares.
+    Handed the portal at the issuer the run's portal derives, so the run reads it as a client of the portal it declares.
     """
     return (
         Matrix(
             'matrix',
             exposure=EXPOSURE,
             client=CLIENT,
-            issuer=sso_portal.ISSUER,
+            portal=sso_portal.portal(),
             image=IMAGE,
             oidc=CIPHERTEXT,
             writer_key=WRITER_KEY,

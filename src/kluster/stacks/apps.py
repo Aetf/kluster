@@ -38,7 +38,9 @@ relay for each row of the census that names a device (`DEVICES`); the doors;
 and the three with a store of their own, golinks, emailproxy and spoolman. An
 application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
-`conventions.routes.EXPOSURES` is, and the portal's issuer; the blog is
+`conventions.routes.EXPOSURES` is, and the portal's issuer, which the
+homeserver takes with the portal's workload, since its pod starts after the
+portal (`kluster.components.apps.startup.SignInPortal`); the blog is
 handed the homeserver's client, which the Matrix delegation it serves
 names. A sealed value is a plain value of this
 stack's configuration, under the one key `conventions.sealed.CONFIG_KEY`, read out
@@ -99,6 +101,7 @@ from kluster.components.apps.hath import Hath
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.spoolman import Spoolman
+from kluster.components.apps.startup import SignInPortal
 from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.syncthing import Syncthing, webdav
 from kluster.components.apps.syncthing.webdav import WebDav
@@ -195,6 +198,25 @@ async def main() -> None:
     exposures = {application: conventions.routes.EXPOSURES[application] for application in NAMESPACES}
     published_once(exposures.values())
     issuer = conventions.sso.issuer(exposures[AUTHELIA])
+    portal = Authelia(
+        AUTHELIA,
+        exposure=exposures[AUTHELIA],
+        image=versions.image['authelia'],
+        redis_image=versions.image['authelia-redis'],
+        canary_image=versions.image['auth-canary'],
+        target_image=versions.image['auth-canary-target'],
+        secrets=sealed_ciphertext(authelia.SECRETS, sealed),
+        config_secrets=sealed_ciphertext(authelia.CONFIG_SECRETS, sealed),
+        storage_key=sealed_ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, sealed),
+        writer_key=_writer_key(authelia.NAMESPACE, sealed),
+        gated=[
+            NAMESPACES[application]
+            for application, exposure in exposures.items()
+            if any(authelia.gated_routes(exposure))
+        ],
+        fronts=fronts,
+        opts=opts,
+    )
     (discovery,) = exposures[STDISCOSRV].ports
     wired = [
         Exim(
@@ -205,25 +227,7 @@ async def main() -> None:
             dkim=sealed_ciphertext(conventions.sealed.DKIM_EXIM, sealed),
             opts=opts,
         ),
-        Authelia(
-            AUTHELIA,
-            exposure=exposures[AUTHELIA],
-            image=versions.image['authelia'],
-            redis_image=versions.image['authelia-redis'],
-            canary_image=versions.image['auth-canary'],
-            target_image=versions.image['auth-canary-target'],
-            secrets=sealed_ciphertext(authelia.SECRETS, sealed),
-            config_secrets=sealed_ciphertext(authelia.CONFIG_SECRETS, sealed),
-            storage_key=sealed_ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, sealed),
-            writer_key=_writer_key(authelia.NAMESPACE, sealed),
-            gated=[
-                NAMESPACES[application]
-                for application, exposure in exposures.items()
-                if any(authelia.gated_routes(exposure))
-            ],
-            fronts=fronts,
-            opts=opts,
-        ),
+        portal,
         blog.blog(
             exposure=exposures[BLOG],
             matrix=conventions.sso.client_of(MATRIX),
@@ -250,7 +254,7 @@ async def main() -> None:
             MATRIX,
             exposure=exposures[MATRIX],
             client=conventions.sso.client_of(MATRIX),
-            issuer=issuer,
+            portal=SignInPortal(issuer=issuer, workload=portal.deployment),
             image=versions.image['matrix'],
             oidc=sealed_ciphertext(matrix.OIDC, sealed),
             writer_key=_writer_key(matrix.NAMESPACE, sealed),

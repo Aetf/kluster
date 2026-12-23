@@ -32,6 +32,12 @@ session secret, are the legacy Secret's ciphertext, ported as it is (`AUTH`),
 sealed namespace-wide to `NAMESPACE`, which is why the namespace is the legacy
 one.
 
+**The server starts after its database** (`kluster.components.apps.startup`).
+By its source, at the pinned v2.1.5, it queries the database once, for its
+migrations (`src/instrumentation.ts`). Where that fails, it neither exits nor
+tries again, and answers every request with an error until its startup probe
+ends it.
+
 The image names no user, so the pod states a numeric one, as `restricted`
 requires (rfc-008 §10.2): the image's own `node`. Its root filesystem is
 read-only, and the server writes to its receipts' claim and to two empty
@@ -49,8 +55,9 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
-from kluster.components.apps.database import API_CLIENTS, Drill, OwnArchive, database
+from kluster.components.apps.database import API_CLIENTS, Database, Drill, OwnArchive, database
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
+from kluster.components.apps.startup import starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
@@ -263,10 +270,10 @@ def _server(
     *,
     issuer: conventions.sso.Issuer,
     auth_secret: pulumi.Input[str],
-    database_secret: str,
+    database: Database,
     receipts: Claim,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
-    """The server's pod: SplitPro, reading the ported Secret and the database owner's, on its receipts and empty directories, reaching the issuer at its alias."""
+    """The server's pod: SplitPro, started after its database, reading the ported Secret and the database owner's, on its receipts and empty directories, reaching the issuer at its alias."""
     plain = {
         # The runtime sets `HOSTNAME` to the pod's name, which Next.js binds
         # otherwise, and a port-forward reaches the pod on its loopback.
@@ -301,7 +308,7 @@ def _server(
             *(k8s.core.v1.EnvVarArgs(name=key, value=value) for key, value in plain.items()),
             # CloudNativePG's Secret for the owner carries a ready connection
             # string, its password escaped.
-            _from_secret('DATABASE_URL', database_secret, 'uri'),
+            _from_secret('DATABASE_URL', database.owner_secret, 'uri'),
             _from_secret('NEXTAUTH_SECRET', auth_secret, _SESSION_SECRET),
             _from_secret('OIDC_CLIENT_ID', auth_secret, _CLIENT_ID),
             _from_secret('OIDC_CLIENT_SECRET', auth_secret, _CLIENT_SECRET),
@@ -362,6 +369,7 @@ def _server(
         # Service in the namespace is nothing it reads.
         enable_service_links=False,
         host_aliases=issuer_aliases(issuer),
+        init_containers=starts_after(database),
         containers=[container],
         volumes=[
             receipts,
@@ -396,6 +404,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
 
     namespace: ApplicationNamespace
     auth: crds.bitnami.v1alpha1.SealedSecret
+    database: Database
     receipts: Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
@@ -430,7 +439,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         behind = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.auth = sealed_value(f'{name}-auth', AUTH, ciphertext=auth, opts=behind)
-        database(
+        self.database = database(
             f'{name}-database',
             DATABASE,
             _DATABASE_GIB,
@@ -489,9 +498,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
                     client,
                     issuer=issuer,
                     auth_secret=self.auth.metadata.name,
-                    # CloudNativePG names the owner's Secret after the
-                    # cluster: `<cluster>-app`.
-                    database_secret=f'{DATABASE}-app',
+                    database=self.database,
                     receipts=self.receipts,
                 ),
             ),

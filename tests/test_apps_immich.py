@@ -354,6 +354,20 @@ def test_the_server_starts_after_the_database_and_the_redis_it_dials(declared: R
     }
 
 
+def test_what_dials_redis_is_declared_behind_the_deployment_its_service_selects(declared: Recorder) -> None:
+    """The server and the watchdog's run alike, so an apply that rolls either beside Redis rolls Redis first."""
+    selector = named(declared, SERVICE, server_env(declared)['REDIS_HOSTNAME'])['spec']['selector']
+    (redis,) = [
+        it.name
+        for it in declared.of_type(DEPLOYMENT)
+        if selector.items() <= it.inputs['spec']['template']['metadata']['labels'].items()
+    ]
+
+    for name, typ in (('immich-server', DEPLOYMENT), ('immich-watchdog', CRONJOB)):
+        behind = declared.depends_on(name, typ)
+        assert [urn for urn in behind if urn.endswith(f'{DEPLOYMENT}::{redis}')], (name, behind)
+
+
 def test_redis_keeps_nothing_across_a_restart(declared: Recorder) -> None:
     """A lost queue re-runs, so Redis writes no snapshot and no append-only file, on no claim."""
     pod = pod_of(declared, immich_app.REDIS_SERVICE)

@@ -54,7 +54,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
-from kluster.components.apps.startup import starts_after
+from kluster.components.apps.startup import SignInPortal, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
@@ -242,7 +242,7 @@ def _server(
     config: pulumi.Input[str],
     oidc_secret: pulumi.Input[str],
     data: Claim,
-    issuer: conventions.sso.Issuer,
+    portal: SignInPortal,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod, started after the portal: continuwuity, reading its configuration, the client's secret and its claim, placed as the claim records, reaching the issuer at its alias.
 
@@ -323,8 +323,8 @@ def _server(
         # It speaks Matrix and OpenID Connect, and never Kubernetes.
         automount_service_account_token=False,
         enable_service_links=False,
-        host_aliases=issuer_aliases(issuer),
-        init_containers=starts_after(issuer),
+        host_aliases=issuer_aliases(portal.issuer),
+        init_containers=starts_after(portal),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
@@ -349,9 +349,10 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
     """The homeserver's namespace, its client Secret, its configuration and claim, its Deployment and Service, and what its exposure derives.
 
     `exposure` is its row of the route census and `client` its row of the
-    single sign-on census; `issuer` is the portal's issuer, whose URL the
-    server discovers the portal's endpoints from and whose name its pod
-    reaches at the issuer's addresses (`issuer_aliases`). `image` is the pin it runs.
+    single sign-on census; `portal` is the portal its pod starts after, whose
+    issuer's URL the server discovers the portal's endpoints from and whose
+    issuer's name the pod reaches at the issuer's addresses
+    (`issuer_aliases`). `image` is the pin it runs.
     `oidc` is the ciphertext `kluster.lib.k8s.sealed_ciphertext` reads for the
     ported client Secret, `OIDC`, and `writer_key` the ciphertext of the
     namespace's sealed writer key, which the claim's backups carry. `fronts` is
@@ -373,14 +374,14 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         *,
         exposure: Exposure,
         client: conventions.sso.Client,
-        issuer: conventions.sso.Issuer,
+        portal: SignInPortal,
         image: ImagePin,
         oidc: Ciphertext,
         writer_key: Ciphertext,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        configuration = server_configuration(client, issuer=issuer.url)
+        configuration = server_configuration(client, issuer=portal.issuer.url)
         super().__init__(name, opts=opts)
 
         self.namespace = application_namespace(f'{name}-namespace', name=NAMESPACE, opts=self.child_opts())
@@ -423,7 +424,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
                 # one would open it too.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=_server(image, self.config.metadata.name, self.oidc.metadata.name, self.data, issuer),
+                template=_server(image, self.config.metadata.name, self.oidc.metadata.name, self.data, portal),
             ),
             opts=self.child_opts(),
         )

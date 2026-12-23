@@ -335,10 +335,22 @@ is.
 desired state; what happens after the apply is the target system's job,
 expressed in that system's own mechanism — not reconstructed in Pulumi
 declaration order, resource `depends_on`, or glue scripts. Pulumi's
-dependency graph orders *declaration*, nothing else. The canonical
+dependency graph orders the steps of one apply, nothing else. The canonical
 case: dependencies and start order between systemd units are declared
 in the units (`After=`/`Requires=`/`BindsTo=`), never in the order
 resources happen to be created or in boot scripts.
+
+**What one apply rolls, the program orders as well.** A wait at a
+workload's start asks whether a thing answers now, and one that the same
+apply is about to replace still does. So where a workload waits at its
+start for another that the same program rolls, it depends on that one in
+the program too. The edge is derived from the declaration the wait reads,
+never written beside it (`kluster.components.apps.startup`). It is worth
+what the provider waits for, since a step begins once the steps it
+depends on have ended: a Deployment's ends when its new pods are ready,
+and a `Cluster`'s as soon as it is written, so a `Cluster` gives no edge.
+Nor does a need that is ready only once its dependent has moved, since
+the two would hold each other until the provider gives up.
 
 **A logical name is chosen, never derived from a value that can
 move.** A resource's logical name is half of the URN its state is keyed

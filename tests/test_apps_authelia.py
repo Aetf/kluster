@@ -533,6 +533,20 @@ def test_the_server_starts_after_the_redis_its_configuration_names(portal: Recor
     assert wait['command'][-2:] == [session['host'], str(session['port'])]
 
 
+def test_the_server_is_declared_behind_the_deployment_its_redis_service_selects(portal: Recorder) -> None:
+    """So an apply that rolls both rolls Redis first."""
+    session = configuration(portal)['session']['redis']
+    selector = service(portal, session['host'])['spec']['selector']
+    (redis,) = [
+        it.name
+        for it in portal.of_type(DEPLOYMENT)
+        if selector.items() <= it.inputs['spec']['template']['metadata']['labels'].items()
+    ]
+
+    behind = portal.depends_on('authelia', DEPLOYMENT)
+    assert [urn for urn in behind if urn.endswith(f'{DEPLOYMENT}::{redis}')], behind
+
+
 # -- the clients -----------------------------------------------------------------
 
 

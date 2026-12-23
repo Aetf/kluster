@@ -10,7 +10,8 @@ environment variables and the path NextAuth sends a browser back to, which
 NextAuth derives from the provider's name; the directory SplitPro writes
 receipts to, `uploads` under its working directory; Next.js's response header
 for its image cache; CloudNativePG's name for the Secret it generates for a
-database's owner and that Secret's `uri` key; the Kubernetes, Cilium and
+database's owner and that Secret's `uri` key, and its read-write Service's name
+and port; the Kubernetes, Cilium and
 CloudNativePG fields; the sealed-secrets controller's scope annotation; and the
 label Pod Security Admission reads.
 """
@@ -271,6 +272,14 @@ def test_the_server_connects_with_the_secret_the_operator_generates_for_the_data
     cluster = database(declared)
 
     assert secret_of(declared, 'DATABASE_URL') == {'name': f'{cluster["metadata"]["name"]}-app', 'key': 'uri'}
+
+
+def test_the_server_starts_after_the_database_its_connection_string_is_the_owners_of(declared: Recorder) -> None:
+    """It asks its database once at its start. CloudNativePG names the Secret and the read-write Service after one cluster."""
+    cluster = secret_of(declared, 'DATABASE_URL')['name'].removesuffix('-app')
+    (wait,) = pod_of(declared)['spec']['initContainers']
+
+    assert wait['command'][-2:] == [f'{cluster}-rw', '5432']
 
 
 def test_pg_cron_is_preloaded_into_the_database_the_server_uses_and_drilled_for(declared: Recorder) -> None:

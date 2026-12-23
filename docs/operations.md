@@ -9287,11 +9287,12 @@ sample of the workload at full.
        own sizing.
    -   **`ErrImagePull` or `ImagePullBackOff`**: the image or its tag
        does not exist at its registry, or the registry refused the pull.
-   -   **`Init:<done>/<all>`, with a container `wait-<service>`
+   -   **`Init:<done>/<all>`, with a container `wait-<need>`
        running**: the pod waits for what its start needs, and the
-       Service the container is named for is what does not answer
+       workload the container is named for, or for a database its
+       Service, is what does not answer
        ([declarative/workloads.md](declarative/workloads.md) §1, Start).
-       `mise x -- kubectl -n <namespace> logs <pod> -c wait-<service>` says
+       `mise x -- kubectl -n <namespace> logs <pod> -c wait-<need>` says
        whether its name does not resolve, its port refuses, or nothing
        answers. That workload is the one to repair, and the pod starts by
        itself once it is ready. `wait-authelia` asks for the portal's

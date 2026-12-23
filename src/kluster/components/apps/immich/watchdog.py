@@ -64,7 +64,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps.startup import service_port, starts_after
+from kluster.components.apps.startup import Store, starts_after
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Citation
@@ -171,7 +171,7 @@ def job_slot_watchdog(
     namespace: str,
     image: ImagePin,
     server_labels: Mapping[str, str],
-    redis: k8s.core.v1.Service,
+    redis: Store,
     redis_password: k8s.core.v1.SecretKeySelectorArgs,
     user: int,
     constraints: Constraints,
@@ -186,8 +186,7 @@ def job_slot_watchdog(
         plain name.
     :param image: The server's pin, which the watchdog runs in.
     :param server_labels: The labels of the server's pods, which it deletes.
-    :param redis: The Service of the queues' Redis, which a run reads and
-        starts after.
+    :param redis: The queues' Redis, which a run reads and starts after.
     :param redis_password: The Secret's key the Redis password is in.
     :param user: The user the pod runs as, the server's.
     :param constraints: What the pod states: its component's constraints,
@@ -233,8 +232,8 @@ def job_slot_watchdog(
                 ),
             ),
             k8s.core.v1.EnvVarArgs(name='SERVER_SELECTOR', value=selector),
-            k8s.core.v1.EnvVarArgs(name='REDIS_HOSTNAME', value=redis.metadata.name),
-            k8s.core.v1.EnvVarArgs(name='REDIS_PORT', value=service_port(redis)),
+            k8s.core.v1.EnvVarArgs(name='REDIS_HOSTNAME', value=redis.host),
+            k8s.core.v1.EnvVarArgs(name='REDIS_PORT', value=redis.port),
             k8s.core.v1.EnvVarArgs(
                 name='REDIS_PASSWORD', value_from=k8s.core.v1.EnvVarSourceArgs(secret_key_ref=redis_password)
             ),

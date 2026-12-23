@@ -34,6 +34,7 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
+import sso_portal
 from apps_matrix import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPOSURE, IMAGE, WRITER_KEY, WRITER_KEY_DATA
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
@@ -81,7 +82,7 @@ def declare(*, exposure: Exposure = EXPOSURE, client: conventions.sso.Client = C
         'matrix',
         exposure=exposure,
         client=client,
-        issuer=conventions.sso.Issuer(ISSUER),
+        portal=sso_portal.portal(conventions.sso.Issuer(ISSUER)),
         image=IMAGE,
         oidc=CIPHERTEXT,
         writer_key=WRITER_KEY,
@@ -111,7 +112,7 @@ def generated(monitor: Recorder, typ: str, name: str) -> dict[str, Any]:
 
 
 def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return the_one(monitor, DEPLOYMENT)['spec']['template']
+    return monitor.inputs_of('matrix', DEPLOYMENT)['spec']['template']
 
 
 def container_of(monitor: Recorder) -> dict[str, Any]:
@@ -182,7 +183,7 @@ def test_the_server_carries_cpu_and_memory_limits(homeserver: Recorder) -> None:
 
 def test_one_server_holds_the_database_at_a_time(homeserver: Recorder) -> None:
     """The old pod stops before the new one starts, so two servers never open the one database."""
-    spec = the_one(homeserver, DEPLOYMENT)['spec']
+    spec = homeserver.inputs_of('matrix', DEPLOYMENT)['spec']
 
     assert spec['replicas'] == 1
     assert spec['strategy'] == {'type': 'Recreate'}
@@ -318,14 +319,17 @@ def test_the_server_starts_after_the_document_it_discovers_the_portal_from(homes
     assert wait['command'][-1] == f'{oidc_config(homeserver)["discovery_url"]}/.well-known/openid-configuration'
 
 
-def test_a_client_whose_id_token_lacks_the_localpart_is_refused() -> None:
+@pytest.mark.asyncio
+async def test_a_client_whose_id_token_lacks_the_localpart_is_refused() -> None:
     """Without the claim, continuwuity fails every sign-in, since it asks for no localpart."""
     client = dataclasses.replace(
         CLIENT, id_token=tuple(it for it in CLIENT.id_token if it is not conventions.sso.Claim.PREFERRED_USERNAME)
     )
 
-    with pytest.raises(ValueError):
-        _ = declare(client=client)
+    _ = await run_with(Generating(), stack='apps')
+    async with declaring():
+        with pytest.raises(ValueError):
+            _ = declare(client=client)
 
 
 def test_a_client_whose_id_token_lacks_the_email_is_accepted() -> None:

@@ -2328,7 +2328,9 @@ whether a key is the database's.
     ten minutes and fails, with its change applied, and is run again
     after step 3. Such an application, matrix today, is down from that
     run until step 3 brings the portal back: its earlier pod is gone, and
-    the new one waits. If the next step is not taken, the portal stays
+    the new one waits. A run that changes both, or that follows one that
+    failed on the portal, stops at the portal, and the application keeps
+    running as it was. If the next step is not taken, the portal stays
     down: sealing the earlier generation again by its number, and merging
     that, brings it back.
 3.  Once the server's log says `the configured encryption key does not
