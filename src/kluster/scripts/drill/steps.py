@@ -203,7 +203,10 @@ class Context:
         """The cluster as `make_again` reads it; each command is in the transcript, what it printed by its size."""
 
         def start(argv: Sequence[str], *, stdin: str | None) -> Completed:
-            return self.session.run(argv, stdin=stdin, quiet=True)
+            # The one document `make_again` hands `kubectl` is a database's
+            # `Backup`, which holds no secret, and `make-again` run alone
+            # prints the error of its create.
+            return self.session.run(argv, stdin=stdin, quiet=True, public_stdin=True)
 
         return stores.Kubectl(self.kubeconfig, start)
 
@@ -266,10 +269,7 @@ class Context:
 
         def run(args: Sequence[str], *, stdin: str | None, timeout: float) -> str:
             del timeout
-            # A document on the input is a key, which an error may quote.
-            done = self.session.run(
-                ['kubectl', *context, *args], stdin=stdin, quiet=stdin is None, secret=stdin is not None
-            )
+            done = self.session.run(['kubectl', *context, *args], stdin=stdin, quiet=True)
             if not done.ok:
                 raise Refused(readings.failed(done, f'`kubectl` under {kubeconfig}').why)
             return done.out

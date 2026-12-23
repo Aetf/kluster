@@ -21,6 +21,7 @@ import dataclasses
 import datetime as dt
 import itertools
 import json
+import logging
 import os
 import re
 import sys
@@ -1249,6 +1250,7 @@ def test_a_cluster_that_stops_answering_during_the_last_copies_is_no_reading_and
 
     assert drill.run('3') == cli.STOPPED
     assert drill.record().verdict('3') is Verdict.NO_READING
+    assert 'connection refused' in '\n'.join(drill.said)
     _ = drill.run()
 
     assert drill.record().verdict('3') is Verdict.PASS
@@ -2252,6 +2254,28 @@ def test_only_a_legacy_key_that_starts_ahead_of_generation_1_is_carried_and_no_p
     assert not any(_encoded(key.key) in written or key.key in written for key in (CARRIED_KEY, LEFT_KEY))
     assert re.search(r'carried \S+ sealed-secrets-old', written)
     assert re.search(r'left \S+ sealed-secrets-new', written)
+
+
+def test_a_failed_write_of_a_sealing_key_that_quotes_it_reaches_neither_the_transcript_nor_the_screen(
+    drill: Drill, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    def quoting(_: tuple[str, ...]) -> Completed:
+        given = f'{CARRIED_KEY.key}{drill.stand.calls[-1].stdin}'
+        return done(given, exit=7, err=f'error: cannot take {given}')
+
+    _step_8_estate(drill)
+    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY})
+    drill.stand.answer('kubectl', 'apply', '--server-side', reply=quoting)
+
+    with caplog.at_level(logging.DEBUG):
+        assert drill.run('8', legacy=LEGACY) == cli.STOPPED
+
+    assert drill.record().verdict('8') is Verdict.NO_READING
+    said = '\n'.join(drill.said)
+    written = '\n'.join([drill.transcripts(), said, caplog.text, *capsys.readouterr()])
+    # A line of the PEM as it stands, since a transcript stamps each line.
+    assert not any(quoted in written for quoted in (_encoded(CARRIED_KEY.key), CARRIED_KEY.key.splitlines()[1]))
+    assert 'exit 7' in said
 
 
 def test_a_carry_with_no_key_to_carry_dispatches_nothing(drill: Drill) -> None:

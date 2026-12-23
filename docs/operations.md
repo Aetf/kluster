@@ -2048,7 +2048,9 @@ replacement: §3.6, and §3.7 where no member is left.
     later step reads back, and `step-<n>.log`, the transcript of each
     step, every line stamped in UTC and every command with its exit and
     what it printed. Nothing a command prints under `--show-secrets`
-    reaches either. Beside them, from step 1 until a stand-down has
+    reaches either, and nothing printed by a command that is handed a
+    sealing key on its input, which is recorded with its exit alone.
+    Beside them, from step 1 until a stand-down has
     imported it, is `physical-before.json`, `physical`'s state as step 1
     found it, at mode `0600`: its secrets are the ciphertexts the state
     itself holds, and nothing of it is printed. The drill ends with a

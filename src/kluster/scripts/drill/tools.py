@@ -14,7 +14,8 @@ keeps what that mode lets it keep:
 -   `CAPTURED`: read for its output, which goes to the transcript unless the
     step marks it secret, when the transcript says it withheld it. Bounded,
     since such a read answers in seconds. One that reads a document from its
-    standard input is handed it.
+    standard input is handed it, and is secret unless its caller states that
+    the document holds none.
 -   `SHOWN`: what the operator reads as it happens, a preview's diff, a wait;
     standard error is merged into standard output, which is echoed line by
     line and kept.
@@ -235,14 +236,19 @@ class Session:
         secret: bool = False,
         quiet: bool = False,
         stdin: str | None = None,
+        public_stdin: bool = False,
     ) -> Completed:
         """Start `argv` from the checkout and write it to the transcript; `stack` picks a `pulumi` environment.
 
         A `secret` command is `CAPTURED`, and its transcript keeps its exit and
         none of what it printed. Its standard error is not handed back either,
-        so a refusal built from it names the exit alone. A `quiet` one keeps
-        the size of what it printed in place of an export too long to read.
+        so a refusal built from it names the exit alone. A command given a
+        document on `stdin` is one too, since what it prints may quote the
+        document, unless `public_stdin` states that the document holds no
+        secret. A `quiet` one keeps the size of what it printed in place of an
+        export too long to read.
         """
+        secret = secret or (stdin is not None and not public_stdin)
         env = self.environments.pulumi(stack) if stack is not None else self.environments.tool()
         if secret:
             mode = Mode.CAPTURED

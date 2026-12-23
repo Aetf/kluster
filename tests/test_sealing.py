@@ -22,14 +22,18 @@ sees it; the OCI mint, against the fake tenancy the OCI rows use
 from __future__ import annotations
 
 import base64
+import contextlib
 import dataclasses
 import datetime as dt
 import functools
+import http.server
 import io
 import json
 import logging
 import os
-from collections.abc import Mapping, Sequence
+import threading
+import traceback
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -2413,6 +2417,104 @@ def test_a_restore_before_the_controller_is_installed_writes_the_keys_and_restar
     assert controller.labels() == {sealing.key_secret_name(1): sealing.ACTIVE}
     assert (controller.restarts, controller.served) == (0, None)
     assert sealing.same_certificate(controller.secrets[sealing.key_secret_name(1)][1], first)
+
+
+def test_a_failed_write_of_a_sealing_key_quotes_none_of_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    kubectl = tmp_path / sealing.KUBECTL
+    _ = kubectl.write_text('#!/bin/sh\ntee /dev/stderr\nexit 7\n')
+    kubectl.chmod(0o755)
+    monkeypatch.setenv('PATH', str(tmp_path), prepend=os.pathsep)
+    key = sealing.SealingKey.parse(_sealing_value(START))
+
+    with pytest.raises(SlotRefused) as refused:
+        sealing.Cluster(tmp_path / 'kubeconfig').write(sealing.key_secret_name(1), key)
+
+    # The whole traceback, the exceptions the refusal was raised from included.
+    printed = ''.join(traceback.format_exception(refused.value))
+    assert base64.b64encode(key.key.encode()).decode() not in printed
+    assert 'exit 7' in printed
+
+
+@contextlib.contextmanager
+def _serving(directory: Path, secrets: Sequence[Mapping[str, object]]) -> Generator[Path]:
+    """The kubeconfig of an API server on loopback that lists `secrets` in the controller's namespace."""
+    resource = {'name': 'secrets', 'singularName': 'secret', 'namespaced': True, 'kind': 'Secret', 'verbs': ['list']}
+    answers: dict[str, dict[str, object]] = {
+        '/api': {'kind': 'APIVersions', 'versions': ['v1']},
+        '/apis': {'kind': 'APIGroupList', 'apiVersion': 'v1', 'groups': []},
+        '/api/v1': {'kind': 'APIResourceList', 'groupVersion': 'v1', 'resources': [resource]},
+        f'/api/v1/namespaces/{conventions.SEALING_NAMESPACE}/secrets': {
+            'kind': 'SecretList',
+            'apiVersion': 'v1',
+            'metadata': {},
+            'items': [{'kind': 'Secret', 'apiVersion': 'v1', **secret} for secret in secrets],
+        },
+    }
+
+    class Api(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            answer = answers.get(self.path.partition('?')[0])
+            body = json.dumps(answer or {}).encode()
+            self.send_response(404 if answer is None else 200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            _ = self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's own name
+            pass
+
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Api) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        kubeconfig = directory / 'kubeconfig'
+        cluster = {'name': 'it', 'cluster': {'server': f'http://127.0.0.1:{server.server_port}'}}
+        context = {'name': 'it', 'context': {'cluster': 'it', 'user': ''}}
+        _ = kubeconfig.write_text(
+            json.dumps(
+                {
+                    'apiVersion': 'v1',
+                    'kind': 'Config',
+                    'clusters': [cluster],
+                    'contexts': [context],
+                    'current-context': 'it',
+                }
+            )
+        )
+        try:
+            yield kubeconfig
+        finally:
+            server.shutdown()
+
+
+def test_a_listing_with_a_secret_that_holds_no_data_prints_no_other_secrets_private_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kubectl = pinned_tools.located(sealing.KUBECTL)
+    monkeypatch.setenv('KUBECACHEDIR', str(tmp_path / 'cache'))
+    key = sealing.SealingKey.parse(_sealing_value(START))
+    data = {
+        name: base64.b64encode(text.encode()).decode()
+        for name, text in (('tls.crt', key.certificate), ('tls.key', key.key))
+    }
+    labels = {sealing.KEY_LABEL: sealing.ACTIVE}
+    printed: list[str] = []
+
+    def run(args: Sequence[str], *, stdin: str | None, timeout: float) -> str:
+        ran = process_sessions.run([kubectl, *args], input=stdin, text=True, timeout=timeout)
+        printed.extend((ran.stdout, ran.stderr))
+        return ran.stdout
+
+    secrets = [
+        {'metadata': {'name': 'whole', 'labels': labels}, 'data': data},
+        {'metadata': {'name': 'bare', 'labels': labels}},
+    ]
+    with _serving(tmp_path, secrets) as kubeconfig, pytest.raises(SlotRefused) as refused:
+        _ = sealing.Cluster(kubeconfig, run=run).keys()
+
+    assert 'bare' in str(refused.value), 'the refusal does not name the Secret'
+    everything = ''.join(printed)
+    assert data['tls.crt'] in everything, 'the listing never reached the whole Secret'
+    assert data['tls.key'] not in everything
 
 
 def _stack_files(directory: Path, files: Mapping[str, Mapping[str, Mapping[str, str]]]) -> None:

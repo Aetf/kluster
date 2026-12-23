@@ -71,6 +71,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from pulumi.runtime import rpc
 from ruamel.yaml import YAML
 
+from kluster.lib import Refused
+from kluster.lib import workstation as lib_workstation
 from kluster.lib.secret import Secret
 
 from ... import conventions
@@ -141,7 +143,8 @@ class ToolRefused(SlotRefused):
     """
 
 
-def _run(tool: str, args: Sequence[str], *, stdin: str | None, timeout: float) -> str:
+def _run(tool: str, args: Sequence[str], *, stdin: str | None, timeout: float, withheld: bool = False) -> str:
+    """Run `tool`, refusing with its error, or with its exit status alone where `withheld`."""
     try:
         proc = sp.run([tool, *args], input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
     except FileNotFoundError as exc:
@@ -149,7 +152,8 @@ def _run(tool: str, args: Sequence[str], *, stdin: str | None, timeout: float) -
     except sp.TimeoutExpired as exc:
         raise SlotRefused(f'{tool} did not finish within {timeout:g} seconds') from exc
     if proc.returncode != 0:
-        raise ToolRefused(f'{tool} refused: {proc.stderr.strip() or f"exit {proc.returncode}"}')
+        said = '' if withheld else proc.stderr.strip()
+        raise ToolRefused(f'{tool} refused: {said or f"exit {proc.returncode}"}')
     return proc.stdout
 
 
@@ -159,8 +163,12 @@ def run_kubeseal(args: Sequence[str], *, stdin: str | None) -> str:
 
 
 def run_kubectl(args: Sequence[str], *, stdin: str | None, timeout: float = TIMEOUT) -> str:
-    """Run the pinned `kubectl`; a failure is a cluster that would not take the change."""
-    return _run(KUBECTL, args, stdin=stdin, timeout=timeout)
+    """Run the pinned `kubectl`; a failure is a cluster that would not take the change.
+
+    A document on `stdin` holds a sealing key, which an error may quote, so
+    such a failure names its exit status alone.
+    """
+    return _run(KUBECTL, args, stdin=stdin, timeout=timeout, withheld=stdin is not None)
 
 
 def cluster_kubeconfig(physical: pulumi_config.Stack) -> str:
@@ -541,11 +549,14 @@ def restore_plan(generations: Mapping[int, str], cluster: Sequence[ClusterKey]) 
 
 
 #: What `Cluster.keys` asks `kubectl` to print of each key's Secret: its name,
-#: its label's value and its certificate, and nothing of its private key.
+#: its label's value and its certificate, and nothing of its private key. A
+#: template that fails has `kubectl` print the whole list, every private key
+#: in it included, so a Secret with no `data` prints a row without a
+#: certificate rather than failing it.
 _KEYS_TEMPLATE = (
     '{{range .items}}{{.metadata.name}} '
     f'{{{{index .metadata.labels "{KEY_LABEL}"}}}} '
-    '{{index .data "tls.crt"}}{{"\\n"}}{{end}}'
+    '{{with .data}}{{index . "tls.crt"}}{{end}}{{"\\n"}}{{end}}'
 )
 
 #: The field manager a key's server-side apply records, so the cluster says
@@ -573,10 +584,8 @@ class Cluster:
         printed = self._kubectl('get', 'secrets', '--selector', KEY_LABEL, '--output', f'go-template={_KEYS_TEMPLATE}')
         found: list[ClusterKey] = []
         for line in printed.splitlines():
-            fields = line.split()
-            if len(fields) != 3:
-                raise SlotRefused(f'a sealing key in {conventions.SEALING_NAMESPACE} lists as {len(fields)} field(s)')
-            name, state, encoded = fields
+            # A Secret without a certificate, or a label without a value, leaves its field empty.
+            name, state, encoded = line.split(' ', 2)
             try:
                 certificate = base64.b64decode(encoded, validate=True).decode()
                 _ = not_before(certificate)
@@ -598,9 +607,16 @@ class Cluster:
                 'tls.key': base64.b64encode(key.key.encode()).decode(),
             },
         }
-        _ = self._kubectl(
-            'apply', '--server-side', '--field-manager', FIELD_MANAGER, '--filename', '-', stdin=json.dumps(manifest)
-        )
+        apply = ('apply', '--server-side', '--field-manager', FIELD_MANAGER, '--filename', '-')
+        try:
+            _ = self._kubectl(*apply, stdin=json.dumps(manifest))
+        except Refused as exc:
+            raise SlotRefused(
+                f'writing {name} into {conventions.SEALING_NAMESPACE} failed: {exc}. Anything `{KUBECTL}` printed '
+                f'is withheld, since it may quote the key. `{KUBECTL} --kubeconfig {lib_workstation.kubeconfig()} '
+                f'--namespace {conventions.SEALING_NAMESPACE} get secrets` says whether the cluster answers; once it '
+                'does, run this again, which writes what is missing'
+            ) from exc
 
     def retire(self, name: str) -> None:
         """Label the key `name` `RETIRED`: it stays in the namespace, out of the set the controller reads."""
