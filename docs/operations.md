@@ -6429,9 +6429,9 @@ is the module's docstring.
    pull request, as the line and the module's docstring say.
 4. **`<variable> is not set`, an error from Redis, or `GET …: <status>`
    or `DELETE …: <status>` from the API.** The run could not read the
-   queues or could not delete a pod. A Redis error is the queues' Redis,
-   `immich-redis`, down or refusing the password its pod and the
-   watchdog read from the Secret `immich`:
+   queues or could not delete a pod. A Redis error is `immich-redis`
+   refusing the password its pod and the watchdog read from the Secret
+   `immich`, or going away under the run:
    `mise x -- kubectl -n immich get pods -l app.kubernetes.io/name=immich-redis`.
    A `403` is the watchdog's role, `immich-job-slot-watchdog`, which
    lists and deletes pods and does nothing else:
@@ -6442,16 +6442,22 @@ is the module's docstring.
    layer's `POSTGRES_PACKAGE` follows the image.
 5. **A pod that never started**, `ImmichJobSlotWatchdogStale` with no
    run behind it. It waits on its `ConfigMap`,
-   `immich-job-slot-watchdog`, or on the server's image, which it runs;
+   `immich-job-slot-watchdog`, or on an image it runs, the server's or
+   the one `wait-immich-redis` runs;
    `mise x -- kubectl -n immich describe pod` names which.
    `mise x -- kubectl -n immich get cronjob immich-job-slot-watchdog`
    shows whether the CronJob is suspended, and its last schedule; a run
    the controller could not start within a minute of its time is
    skipped and leaves no Job.
 6. **A run cut off at its deadline**, `DeadlineExceeded` in
-   `mise x -- kubectl -n immich describe job <run>`: a scan of the
-   queues, or a call to the API, that did not return in three minutes,
-   which the run's last line says it was waiting on.
+   `mise x -- kubectl -n immich describe job <run>`. Most often the run
+   was held: it starts after `immich-redis` (declarative/workloads.md
+   §1, Start), and
+   `mise x -- kubectl -n immich get pods -l app.kubernetes.io/name=immich-redis`
+   shows whether that is ready. The deadline deletes the run's pod, so
+   its lines, `wait-immich-redis`'s or the watchdog's, are read from the
+   log store. Where Redis is ready, it is a scan of the queues, or a
+   call to the API, that did not return.
 7. **Confirm**: a manual run,
    `mise x -- kubectl -n immich create job --from=cronjob/immich-job-slot-watchdog immich-job-slot-watchdog-manual-<stamp>`,
    reads `Complete`, its log ends in the `checked …` line with none
@@ -8020,6 +8026,14 @@ sample of the workload at full.
        own sizing.
    -   **`ErrImagePull` or `ImagePullBackOff`**: the image or its tag
        does not exist at its registry, or the registry refused the pull.
+   -   **`Init:<done>/<all>`, with a container `wait-<service>`
+       running**: the pod waits for what its start needs, and the
+       Service the container is named for is what does not answer
+       ([declarative/workloads.md](declarative/workloads.md) §1, Start).
+       `mise x -- kubectl -n <namespace> logs <pod> -c wait-<service>` says
+       whether its name does not resolve, its port refuses, or nothing
+       answers. That workload is the one to repair, and the pod starts by
+       itself once it is ready.
    -   **Running but not ready**: its readiness probe fails, and the
        events say how. A container that restarts as well raises
        `ContainerRestartLoop` beside this alert, whose reason is §13.1's.

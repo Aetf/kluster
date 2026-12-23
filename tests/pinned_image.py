@@ -143,6 +143,7 @@ DEPLOYED = (
     'splitpro',
     'splitpro-database',
     'spoolman',
+    'start-wait',
     'static-site',
     'static-site-git-sync',
     'syncthing-config',

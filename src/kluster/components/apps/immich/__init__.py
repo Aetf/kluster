@@ -50,9 +50,16 @@ operand, creating `vchord`, with pgvector's `vector` it depends on, and
 owner; every other extension it creates is one the owner may. The instance
 preloads VectorChord's library and pgvecto.rs's, as the legacy instance does.
 Its restore drill checks the assets' table and the two vector extensions immich
-searches with, `vchord` and `vector`. The server reaches the database at the
-`Cluster`'s read-write Service, as the owner whose credential the operator
-generates in `<cluster>-app`.
+searches with, `vchord` and `vector`. The server reaches the database as its
+owner, by the `Database` the call returns.
+
+**The server starts after its database and its Redis**
+(`kluster.components.apps.startup`). By its source, at the pinned v3.3.3, it
+exits at its start without either: its first query is awaited by nothing that
+catches its failure (`server/src/main.ts`), and neither are the subscriptions
+of its websocket adapter (`server/src/middleware/websocket.adapter.ts`). Its
+machine-learning service is no need of its start: it polls that service's
+health and logs a change.
 
 **The configuration is the component's, whole**, a file the server reads at
 `CONFIG_FILE` (`IMMICH_CONFIG_FILE`), which makes the admin interface's
@@ -123,9 +130,10 @@ from kluster.components.apps import (
     expose,
     issuer_aliases,
 )
-from kluster.components.apps.database import Drill, LegacyStore, database
+from kluster.components.apps.database import Database, Drill, LegacyStore, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
+from kluster.components.apps.startup import service_port, starts_after
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure
@@ -587,7 +595,7 @@ def _claim_volume(name: str, claim_name: pulumi.Input[str]) -> k8s.core.v1.Volum
     )
 
 
-def _env(name: str, value: str) -> k8s.core.v1.EnvVarArgs:
+def _env(name: str, value: pulumi.Input[str]) -> k8s.core.v1.EnvVarArgs:
     return k8s.core.v1.EnvVarArgs(name=name, value=value)
 
 
@@ -598,16 +606,15 @@ def _secret_env(name: str, selector: k8s.core.v1.SecretKeySelectorArgs) -> k8s.c
 def _server(
     image: ImagePin,
     *,
+    database: Database,
+    redis: k8s.core.v1.Service,
     library: NasClaim,
     config: pulumi.Input[str],
     constraints: Constraints,
     issuer: Issuer,
     gpu: GpuRequest,
 ) -> k8s.core.v1.PodSpecArgs:
-    """The server's pod: the library at `MEDIA`, the configuration at `CONFIG_FILE`, the database, Redis and the service by name, the issuer at its alias, the GPU."""
-    # The operator's Secret of the owner's credential (CloudNativePG's
-    # `<cluster>-app`).
-    owner = f'{DATABASE}-app'
+    """The server's pod, started after the database and Redis: the library at `MEDIA`, the configuration at `CONFIG_FILE`, the service by name, the issuer at its alias, the GPU."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/api/server/ping', port='http')
     container = k8s.core.v1.ContainerArgs(
         name='server',
@@ -616,13 +623,13 @@ def _server(
             _env('IMMICH_CONFIG_FILE', CONFIG_FILE),
             _env('IMMICH_MEDIA_LOCATION', MEDIA),
             _env('IMMICH_MACHINE_LEARNING_URL', f'http://{ML_SERVICE}:{ML_PORT}'),
-            _env('DB_HOSTNAME', f'{DATABASE}-rw'),
-            _env('DB_PORT', '5432'),
+            _env('DB_HOSTNAME', database.host),
+            _env('DB_PORT', str(database.port)),
             _env('DB_DATABASE_NAME', DBNAME),
-            _secret_env('DB_USERNAME', k8s.core.v1.SecretKeySelectorArgs(name=owner, key='username')),
-            _secret_env('DB_PASSWORD', k8s.core.v1.SecretKeySelectorArgs(name=owner, key='password')),
-            _env('REDIS_HOSTNAME', REDIS_SERVICE),
-            _env('REDIS_PORT', str(REDIS_PORT)),
+            _secret_env('DB_USERNAME', k8s.core.v1.SecretKeySelectorArgs(name=database.owner_secret, key='username')),
+            _secret_env('DB_PASSWORD', k8s.core.v1.SecretKeySelectorArgs(name=database.owner_secret, key='password')),
+            _env('REDIS_HOSTNAME', redis.metadata.name),
+            _env('REDIS_PORT', service_port(redis)),
             _secret_env('REDIS_PASSWORD', REDIS_SECRET),
             *(_env(variable, value) for variable, value in watchdog.SERVER_ENV.items()),
         ],
@@ -647,6 +654,7 @@ def _server(
         **gpu.pod_fields(),
         host_aliases=issuer_aliases(issuer),
         security_context=restricted_pod(USER, fs_group=USER),
+        init_containers=starts_after(database, redis),
         containers=[container],
         volumes=[
             _claim_volume('library', library.claim.metadata.name),
@@ -818,6 +826,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     gpu: GpuRequest
     library: NasClaim
     cache: Claim
+    database: Database
     redis: k8s.apps.v1.Deployment
     redis_service: k8s.core.v1.Service
     machine_learning: k8s.apps.v1.Deployment
@@ -884,7 +893,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             constraints=self.constraints & GPU_HOLD,
             opts=behind,
         )
-        database(
+        self.database = database(
             f'{name}-database',
             DATABASE,
             _DATABASE_GIB,
@@ -932,6 +941,8 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             {**SERVER_LABELS, **conventions.MAIL_SENDER_LABEL},
             _server(
                 server_image,
+                database=self.database,
+                redis=self.redis_service,
                 library=self.library,
                 config=self.config.metadata.name,
                 constraints=self.constraints,
@@ -949,8 +960,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             namespace=NAMESPACE,
             image=server_image,
             server_labels=SERVER_LABELS,
-            redis_host=REDIS_SERVICE,
-            redis_port=REDIS_PORT,
+            redis=self.redis_service,
             redis_password=REDIS_SECRET,
             user=USER,
             constraints=self.constraints,

@@ -24,7 +24,9 @@ The layer has two parts:
     with and the dependency versions it reads its own obsolescence from.
     Deleting the server's pods is a call to the API, so its pod carries
     `conventions.API_CLIENT_LABEL`, under a role that lists and deletes pods
-    in the namespace and does nothing else.
+    in the namespace and does nothing else. Each run starts after the queues'
+    Redis (`kluster.components.apps.startup`), and one still held at its
+    deadline fails.
 
 **Its runs are watched by the scheduled-job family.** `watchdog_job` is its
 `ScheduledJob`, which names the CronJob, sets its deadlines and gives the
@@ -62,6 +64,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
+from kluster.components.apps.startup import service_port, starts_after
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook
@@ -101,9 +104,10 @@ SERVER_ENV: Mapping[str, str] = {'PGMAX_LIFETIME': '0'}
 
 #: Every ten minutes, so a leaked slot is released within ten minutes of
 #: crossing `MAX_JOB_AGE`. A run is one Redis scan and a few calls to the API,
-#: seconds long, so it is cut off at three minutes, and a run the controller
-#: could not start within a minute is left to the next one: together inside
-#: the slack the period leaves (`ScheduledJob.slack`).
+#: seconds long once Redis is ready, which its pod waits for. It is cut off at
+#: three minutes, the wait included, and a run the controller could not start
+#: within a minute is left to the next one: together inside the slack the
+#: period leaves (`ScheduledJob.slack`).
 SCHEDULE = '*/10 * * * *'
 _PERIOD = dt.timedelta(minutes=10)
 _DEADLINE = dt.timedelta(minutes=3)
@@ -167,8 +171,7 @@ def job_slot_watchdog(
     namespace: str,
     image: ImagePin,
     server_labels: Mapping[str, str],
-    redis_host: str,
-    redis_port: int,
+    redis: k8s.core.v1.Service,
     redis_password: k8s.core.v1.SecretKeySelectorArgs,
     user: int,
     constraints: Constraints,
@@ -183,7 +186,8 @@ def job_slot_watchdog(
         plain name.
     :param image: The server's pin, which the watchdog runs in.
     :param server_labels: The labels of the server's pods, which it deletes.
-    :param redis_host: The name the queues' Redis is reached at, and its port.
+    :param redis: The Service of the queues' Redis, which a run reads and
+        starts after.
     :param redis_password: The Secret's key the Redis password is in.
     :param user: The user the pod runs as, the server's.
     :param constraints: What the pod states: its component's constraints,
@@ -229,8 +233,8 @@ def job_slot_watchdog(
                 ),
             ),
             k8s.core.v1.EnvVarArgs(name='SERVER_SELECTOR', value=selector),
-            k8s.core.v1.EnvVarArgs(name='REDIS_HOSTNAME', value=redis_host),
-            k8s.core.v1.EnvVarArgs(name='REDIS_PORT', value=str(redis_port)),
+            k8s.core.v1.EnvVarArgs(name='REDIS_HOSTNAME', value=redis.metadata.name),
+            k8s.core.v1.EnvVarArgs(name='REDIS_PORT', value=service_port(redis)),
             k8s.core.v1.EnvVarArgs(
                 name='REDIS_PASSWORD', value_from=k8s.core.v1.EnvVarSourceArgs(secret_key_ref=redis_password)
             ),
@@ -250,6 +254,7 @@ def job_slot_watchdog(
         restart_policy='Never',
         **constraints.pod_fields(),
         security_context=restricted_pod(user),
+        init_containers=starts_after(redis),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='script', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)),

@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import process_sessions
+import pulumi
 import pytest
 import pytest_asyncio
 from apps_immich import (
@@ -46,6 +47,7 @@ from apps_immich import (
     SERVER_IMAGE,
     arguments,
 )
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import (
     COMMAND_TIMEOUT,
@@ -109,6 +111,7 @@ KUBELET_SET = frozenset({'KUBERNETES_SERVICE_HOST', 'KUBERNETES_SERVICE_PORT'})
 async def declared() -> Recorder:
     """immich, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Immich('immich', **arguments())
     return monitor
@@ -145,6 +148,12 @@ def only(pod: dict[str, Any], name: str | None = None) -> dict[str, Any]:
 def environment(container: dict[str, Any]) -> dict[str, Any]:
     """Each variable a container states, by name: its value, or the source it is read from."""
     return {it['name']: it.get('value', it.get('valueFrom')) for it in container['env']}
+
+
+def waited_for(pod: dict[str, Any]) -> set[tuple[str, str]]:
+    """The host and the port each of the pod's waits dials: the last two arguments of `nc`."""
+    commands = [it['command'] for it in pod['spec'].get('initContainers', [])]
+    return {(command[-2], command[-1]) for command in commands if 'nc' in command}
 
 
 def mounts(pod: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -243,7 +252,7 @@ def test_every_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing
         # The mock hands numbers back as floats, so the user is held to a whole one.
         assert context['runAsUser'] == int(context['runAsUser']) > 0
         assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-        for each in pod['spec']['containers']:
+        for each in [*pod['spec'].get('initContainers', []), *pod['spec']['containers']]:
             assert each['securityContext']['allowPrivilegeEscalation'] is False, each['name']
             assert each['securityContext']['capabilities'] == {'drop': ['ALL']}, each['name']
 
@@ -333,6 +342,16 @@ def test_the_server_reaches_redis_with_the_password_redis_requires(declared: Rec
     assert environment(redis)['REDIS_PASSWORD'] == env['REDIS_PASSWORD']
     assert redis['args'][redis['args'].index('--requirepass') + 1] == '$(REDIS_PASSWORD)'
     assert sealed['spec']['encryptedData'] == {secret['key']: REDIS_DATA[secret['key']]}
+
+
+def test_the_server_starts_after_the_database_and_the_redis_it_dials(declared: Recorder) -> None:
+    """It exits at its start without either."""
+    env = server_env(declared)
+
+    assert waited_for(server(declared)) == {
+        (env['DB_HOSTNAME'], env['DB_PORT']),
+        (env['REDIS_HOSTNAME'], env['REDIS_PORT']),
+    }
 
 
 def test_redis_keeps_nothing_across_a_restart(declared: Recorder) -> None:
@@ -531,6 +550,14 @@ def test_the_watchdog_reads_the_queues_the_server_writes(declared: Recorder) -> 
 
     for variable in ('REDIS_HOSTNAME', 'REDIS_PORT', 'REDIS_PASSWORD'):
         assert watched[variable] == env[variable], variable
+
+
+def test_a_run_of_the_watchdog_starts_after_the_redis_it_reads(declared: Recorder) -> None:
+    """A run that cannot reach Redis fails, and is reported as a leak is."""
+    pod = watchdog_pod(declared)
+    env = environment(only(pod))
+
+    assert waited_for(pod) == {(env['REDIS_HOSTNAME'], env['REDIS_PORT'])}
 
 
 def test_the_watchdogs_script_is_given_every_setting_it_reads(declared: Recorder) -> None:

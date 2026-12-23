@@ -1,6 +1,7 @@
 """The application base's database: one CNPG instance, its archive in the databases' bucket, and its restore drill.
 
-One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
+One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which returns
+a `Database`, how the application reaches it, and emits:
 
 -   **The `Cluster`**, `instances: 1` and no standby: a second instance would
     cost the database's whole memory request again and add a writer to the
@@ -139,6 +140,7 @@ __all__ = (
     'PLUGIN',
     'SIDECAR_RESOURCES',
     'STATUS_PORT',
+    'Database',
     'DatabaseRefused',
     'Drill',
     'Empty',
@@ -177,6 +179,9 @@ DRILL_ADMISSION_LABEL = f'{conventions.LABEL_DOMAIN}/restore-drill'
 #: 8000" (CloudNativePG's `docs/src/security.md`, "Network Policies", at
 #: v1.30.0).
 STATUS_PORT = 8000
+
+#: The port the operator's Services of a database serve it on.
+_PORT = 5432
 
 #: The namespace's declaration of its API clients: the instance manager in
 #: each instance keeps its `Cluster`'s status, and the drill drives a cluster
@@ -501,6 +506,17 @@ class Drill:
     """The extensions the application needs, each present once recovered."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class Database:
+    """How an application reaches a database: what CloudNativePG names after its `Cluster`."""
+
+    host: str
+    """Its read-write Service, whose endpoint is the ready primary alone."""
+    port: int
+    owner_secret: str
+    """The Secret of the owner's credential, which the operator writes."""
+
+
 def database(
     resource_name: str,
     name: str,
@@ -520,7 +536,7 @@ def database(
     shared_preload_libraries: Sequence[str] = (),
     parameters: Mapping[str, str] | None = None,
     opts: pulumi.ResourceOptions | None = None,
-) -> None:
+) -> Database:
     """One database instance, started from its origin, archived to the databases' bucket by its class, and drilled.
 
     :param resource_name: The logical name, which carries the declaring
@@ -682,6 +698,7 @@ def database(
         spec={'groups': [rule_group_spec(RuleGroup(job.cronjob, scheduled_job_rules(job)))]},
         opts=opts,
     )
+    return Database(host=f'{name}-rw', port=_PORT, owner_secret=f'{name}-app')
 
 
 @dataclass(frozen=True, kw_only=True)
