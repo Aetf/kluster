@@ -87,14 +87,16 @@ from the records:
     no pin invented for it.** jiahui.id's mail is forwarded by its
     registrar, so what serves the zone's names, and which authority a
     service there uses, is decided outside this installation, and the
-    operator keeps the zone unpinned (`kluster-ops#703`). In the crt.sh
-    reads of 2026-10-29 (§1.2), what was issued for it after 2026-08-08
-    is the edge's alone: the pair — apex and `*.jiahui.id` in one
-    certificate — from `pki.goog` and `sectigo.com`, since the edge mints
-    one for every zone it hosts, proxied or not. A pin of the edge's set
-    would admit that, and refuse any other authority, which a service the
-    zone's names point at might use. It carries no CAA, so it keeps none,
-    and no CAA is not a regression from no CAA.
+    operator keeps the zone unpinned (`kluster-ops#703`). Two askers this
+    installation knows of obtain certificates for it. The edge mints the
+    pair — apex and `*.jiahui.id` in one certificate — from a member of
+    its set, as it does for every zone it hosts, proxied or not. The
+    legacy cluster, until it stops, obtains one for the apex alone from
+    `letsencrypt.org` (§1.2). A pin of the edge's set would admit both,
+    and refuse any other authority, which a service the zone's names point
+    at might use; that reason stands with the legacy cluster or without
+    it. The zone carries no CAA, so it keeps none, and no CAA is not a
+    regression from no CAA.
 
 Both tags are written out: `issuewild` does not inherit from `issue`,
 and the LAN-only names are covered by per-zone wildcards (§4).
@@ -116,12 +118,14 @@ installation holds — is this read, run by hand at each milestone's
 review checkpoint beside the documentation audit
 ([dispatch.md](../framework/dispatch.md) §3.1). **Nothing in the
 repository automates it**: no test, script or workflow queries a log, so
-the checkpoint issue is its only moment. The read's outcome and the date
-it ran go on that issue in one line, because the next read's window is
-set from it: the window starts a week before the previous read's date,
-since crt.sh ingests with a lag and a certificate issued before a read
-but logged after it would otherwise fall between two windows (the ids
-make the overlap harmless). A first read has no previous date and takes
+the checkpoint issue is its only moment. The read's outcome, the date it
+ran and the date its coverage ends (below) go on that issue in one line,
+because the next read's window is set from it: the window starts a week
+before the date the previous read's coverage ends, whatever day that
+read ran. The week is there because a certificate's not-before date can
+precede its entry in a log, and one logged just after the coverage ended
+would otherwise fall between two windows (the ids make the overlap
+harmless). A first read has no previous date and takes
 the certificates valid on the day it runs — `&exclude=expired` goes on
 the URL for that read alone, which crt.sh filters on
 `not_after >= now()`, and `since` is the empty string, which the window
@@ -133,6 +137,70 @@ of each query with the ids compared, and the union is the answer: the
 endpoint sometimes returns a strict subset of its own rows, with nothing
 in the response saying so.
 
+**How far the read saw is read before any row or count is believed.**
+crt.sh copies each log separately and can stand months behind in one, and
+its answer then ends on a count line like any other. The newest row does
+not show it, and neither does finding a certificate known to have been
+issued: each speaks only for the logs that hold it, and another
+authority's certificate is in others. What shows it is crt.sh's page of
+the logs it monitors, which says of each how far crt.sh has read it. The
+log furthest behind bounds the read, for every zone and every issuer
+alike. From the root of the checkout:
+
+    for i in 1 2 3 4 5; do
+      page=$(curl -fsS -m 90 --retry 5 --retry-all-errors --retry-delay 20 https://crt.sh/monitored-logs) \
+        && mise x -- jq -Rrs '[split("no longer monitored")[0] | split("<TR>")[]
+            | split("</TD>") | map(gsub("<[^>]*>?|^\\s+|\\s+$"; ""))
+            | "\(.[10])/\(.[12])" as $status
+            | ($status | test("Usable|Qualified|ReadOnly")) as $accepted
+            | select($accepted or (.[5] != "0" and ($status | test("Rejected|Retired"))))
+            | [if .[5] == "0" then .[7][:10]
+                elif .[6] == "00:00:00" then "0000-00-00"
+                else .[6] | capture("^((?<d>\\d+) days? )?(?<h>\\d+):") // error("an age it cannot read")
+                  | now - 86400 * (.d // 0 | tonumber) - 3600 * (.h | tonumber) | todate[:10] end,
+                .[1], $status, $accepted]]
+            | sort | (.[0], (.[1:][] | select(.[3] | not)) | .[:3] | join(" ")), "\(length) logs"' <<<"$page"
+      sleep 20
+    done
+
+Each run prints first the date up to which crt.sh had read every log,
+with the log that sets it and that log's status under Chrome and Apple,
+and last how many logs the filter counted. A log with no backlog is read
+up to crt.sh's last call to it, and any other up to the newest entry
+crt.sh holds from it. The date `0000-00-00` is a log with a backlog of
+which crt.sh has read nothing: a read it bounds has no date it surely
+covers, and the next window starts from that date itself, which lets
+every row through. crt.sh answers from more than one copy of its
+database, the copies stand at different dates, and no answer names its
+copy: hence five runs, and **the read's coverage ends at the earliest
+date they print**. A run that does not end on its `<n> logs` line is no
+reading and is taken again. crt.sh refuses many requests with a 502, a
+404 or a 429, which the loop retries, so it can run for ten minutes and
+more.
+
+**The logs that count** are those Chrome or Apple accepts, and one they
+have since retired or rejected for as long as it has a backlog and crt.sh
+lists it as monitored, since what is left in it may be from when they
+accepted it. A run prints each of the second kind on a line of its own,
+and the read's line on the checkpoint's issue names it with its date and
+status, because its coverage may never move: a log its operator has
+turned off cannot be read further. Such a log stops counting when crt.sh
+has read the rest of it, or when crt.sh moves it to the page's table of
+logs no longer monitored. So one that the previous read's line names and
+no run prints is looked up in that table, and one that stands there with
+a backlog is named on the read's line as never read to its end.
+
+**A read is complete when its coverage ends no earlier than the day
+before it ran.** Any other read is incomplete, whatever its rows say, and
+its line on the checkpoint's issue opens
+`CT read <date>: incomplete, coverage ends <date>`. The next window then
+starts from that coverage date, by the rule above, so what this read did
+not see is asked for again. The read is taken once and recorded with its
+line, complete or not, and accepting a checkpoint whose read is
+incomplete is the operator's, as accepting any checkpoint is
+([dispatch.md](../framework/dispatch.md) §3.1). An incomplete read also
+asks Cert Spotter, below.
+
 **What is read.** For every zone in `conventions.ALL_ZONES`, every
 certificate a public log holds for the apex or any name under it, from
 crt.sh's JSON endpoint — which caps an identity search at 10,000
@@ -141,7 +209,7 @@ its JSON when it does, so a count in the thousands is itself a finding.
 From the root of the checkout:
 
     Z=<zone>; out=$(curl -fsS "https://crt.sh/?q=$Z&match=ILIKE&output=json&deduplicate=Y") \
-      && mise x -- jq -r --arg z "$Z" --arg since <previous read> '[.[]
+      && mise x -- jq -r --arg z "$Z" --arg since <window start> '[.[]
           | select(.not_before >= $since)
           | .name_value |= (split("\n") | map(select(. == $z or endswith("." + $z))) | join(" "))
           | select(.name_value != "")]
@@ -162,6 +230,48 @@ identity search. The columns are the crt.sh id, the issuer's name, the
 certificate's names under the zone — crt.sh lists the identities the
 search matched, not the whole subject alternative name set, which is why
 the guard runs over what it lists — and the not-before date.
+
+**An incomplete read asks Cert Spotter for the certificates still
+valid.** Its [issuance API](https://sslmate.com/help/reference/ct_search_api_v1)
+answers without an account, for a zone and every name under it, with
+every unexpired certificate it has found, however long ago that was
+issued. It never returns an expired one, so it does not complete the
+read: a certificate logged after the coverage ends and expired by the day
+of the read is in neither answer, and only a later crt.sh read can show
+it. Cert Spotter monitors every log that Chrome, Apple or Android
+accepts, by [its own account](https://sslmate.com/resources/certspotter_stats),
+and publishes how far it has read each, which is read first:
+
+    out=$(curl -fsS https://feeds.sslmate.com/ct_logs.csv) \
+      && mise x -- jq -nRr 'def row: rtrimstr("\r") | split(",");
+          (input | row) as $names
+          | [inputs | [$names, row] | transpose | map({(.[0]): .[1]}) | add
+            | select(.enabled == "true")
+            | .to = (.verified_max_timestamp | if . == "" then 0 else tonumber / 1000 | floor end)]
+          | (.[] | select(.num_sth_attempts_1 == .num_sth_errors_1
+                or (.verified_position != .max_sth_size and .to < now - 86400))
+              | [.name, (.to | todate)] | @tsv),
+            "\(length) logs, newest entry \(map(.to) | max | todate)"' <<<"$out"
+
+The passing answer is the last line alone, dated the day of the read. A
+row above it is a log that Cert Spotter stands more than a day behind in,
+or got no answer from in the past day, with the date of the newest entry
+it holds. Such a log and its date go on the issue's line too, because
+Cert Spotter does not speak for that log after that date. A run that does
+not end on its `<n> logs` line, with that newest entry after it, is no
+reading. Then, for each zone:
+
+    Z=<zone>; out=$(curl -fsS "https://api.certspotter.com/v1/issuances?domain=$Z&include_subdomains=true&expand=dns_names&expand=issuer") \
+      && mise x -- jq -r --arg since <window start> 'length as $all | map(select(.not_before >= $since))
+          | (.[] | [.id, .issuer.name, (.dns_names | join(" ")), .not_before] | @tsv),
+            "\($all) unexpired, \(length) rows"' <<<"$out"
+
+The columns are the ones above, except that the id is Cert Spotter's and
+the names are the whole certificate's, and the rows are judged the same
+way. The hourly allowance is the `x-ratelimit-limit` header of the
+answer, ten today, and one query a zone stays inside it. An answer that
+is full, 100 certificates today, is continued by the same query with
+`&after=<its last id>`, until one comes back empty.
 
 **A run that does not end on its `<n> rows` line is no reading.** An
 empty answer passes, and it is also what a failed fetch would hand
@@ -201,9 +311,10 @@ in the `certificates` list of `src/index.ts`, rather than here. The
 shape retires when that cluster stops (item 2 of
 [cluster/migration.md](../cluster/migration.md) §4): one issued after
 the stop is a finding, and the first read whose window starts after the
-stop deletes this paragraph. The certificate that cluster asks for over
-the apex of jiahui.id alone, from the same list, needs no shape of its
-own: it is a single name a record block declares.
+stop deletes this paragraph, and with it what §1.1 says of that cluster
+and jiahui.id. The certificate that cluster asks for over the apex of
+jiahui.id alone, from the same list, needs no shape of its own: it is a
+single name a record block declares.
 
 The log shows issuance, not use: a permitted issuer's certificate for a
 declared name is expected even when nothing serves it, and the read
@@ -211,7 +322,7 @@ draws no conclusion from one. The issuer column is a distinguished name
 and the set holds CAA identities, so the comparison is to the domain the
 authority publishes as its CAA identity, and membership is by the domain
 before any parameter (`pki.goog; cansignhttpexchanges=yes` is
-`pki.goog`). The set's members, as crt.sh prints them:
+`pki.goog`). The set's members, as both sources print them:
 
 -   `O=Let's Encrypt` is `letsencrypt.org`.
 -   `O=Google Trust Services` and `O=Google Trust Services LLC` are
@@ -240,9 +351,10 @@ and, where the shape names an issuer, by its issuer. Findings are filed
 as issues in the ops repository (dispatch.md §4), one per distinct
 issuer-and-names pair rather than per row, since a renewal repeats the
 row every cycle: the issue names the issuer and the names and lists its
-rows' crt.sh ids and not-before dates. It is never resolved by widening
-the set to fit: whether the set is behind who legitimately issues, or
-the certificate is one nobody here asked for, is the issue's question.
+rows' ids, each with its source, and not-before dates. It is never
+resolved by widening the set to fit: whether the set is behind who
+legitimately issues, or the certificate is one nobody here asked for, is
+the issue's question.
 
 ### 1.3 A zone's DS, and taking it away
 
