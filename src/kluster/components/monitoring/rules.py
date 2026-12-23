@@ -189,7 +189,7 @@ from types import MappingProxyType
 from kluster import conventions
 from kluster.components.monitoring import backup_size_reader, homelab_host, issues, logs
 from kluster.conventions import schedule
-from kluster.conventions.alert import Playbook, Tier
+from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
@@ -295,7 +295,7 @@ PLAYBOOK_URL_ANNOTATION = 'playbook_url'
 _PLAYBOOK_BRANCH = 'main'
 
 
-def playbook_url(playbook: Playbook) -> str:
+def playbook_url(playbook: Citation) -> str:
     """The address of the playbook's document on the forge, where a reader of an alert opens it.
 
     The document alone, since an anchor GitHub gives a section is derived from
@@ -424,7 +424,12 @@ class AlertRule:
     """How much: a count against what is wanted, or a value against its
     bound, as a template over `$value`, a `query` and the program's own
     constants; `None` where the alert counts nothing."""
-    playbook: Playbook
+    playbook: Citation
+    """Where the response is written. For an alert of either delivered tier,
+    `URGENT` or `ROUTINE`, whether the cluster raises it or a workflow does,
+    the section holds an entry named for the alert (operations.md §5), so the
+    alert's name and its playbook together lead to the response. A workflow's
+    alert is named by its `key` (`conventions.alert.FIELDS`)."""
     pending: dt.timedelta | None = None
     """How long the expression holds before the alert fires; `None` fires on the first evaluation."""
     labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
@@ -480,7 +485,7 @@ HEARTBEAT = AlertRule(
     subject='the cluster',
     state='evaluating its alerts and delivering them',
     reading=None,
-    playbook=Playbook('docs/operations.md', '4'),
+    playbook=Citation('docs/operations.md', '4'),
 )
 
 #: The issue leg's check-in: a rule that always fires, which alertmanager
@@ -497,7 +502,7 @@ ISSUE_LEG_CHECK_IN = AlertRule(
     subject="the cluster's issue leg",
     state="writing the ops repository's alert issues",
     reading=None,
-    playbook=Playbook('docs/operations.md', '4'),
+    playbook=Citation('docs/operations.md', '4'),
 )
 
 
@@ -543,7 +548,7 @@ def slo(
         subject=subject,
         state=state,
         reading=reading,
-        playbook=Playbook(_SLO_PLAYBOOKS, section),
+        playbook=Citation(_SLO_PLAYBOOKS, section),
         pending=pending,
     )
 
@@ -655,7 +660,7 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 subject='etcd on {{ $labels.node }}',
                 state='a WAL fsync took over a second',
                 reading=_count('fsyncs over a second', _FIVE),
-                playbook=Playbook(_SLO_PLAYBOOKS, '8.1'),
+                playbook=Citation(_SLO_PLAYBOOKS, '8.1'),
             ),
             # Quorum lost is the control plane's objective breached (nodes.md
             # §1); one member without a leader fails the requests its own API
@@ -670,7 +675,7 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 subject='etcd',
                 state='no quorum of its members has a leader',
                 reading=_LEADERS_READING,
-                playbook=Playbook(_SLO_PLAYBOOKS, '8.2'),
+                playbook=Citation(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
             ),
             AlertRule(
@@ -680,7 +685,7 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 subject='etcd on {{ $labels.node }}',
                 state='no leader',
                 reading=None,
-                playbook=Playbook(_SLO_PLAYBOOKS, '8.2'),
+                playbook=Citation(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
             ),
         ),
@@ -797,7 +802,7 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
         subject=f'{{{{ $labels.namespace }}}}/{{{{ $labels.name }}}} ({{{{ $labels.{KIND_LABEL} }}}})',
         state=f'older than its {retention.name} class allows',
         reading=f'no success for {_AGE}, allowed {_humanized(conventions.max_age(retention.period))}',
-        playbook=Playbook('docs/cluster/storage.md', '5'),
+        playbook=Citation('docs/cluster/storage.md', '5'),
         labels={CLASS_LABEL: retention.name},
     )
 
@@ -813,7 +818,7 @@ CLAIM_UNREAD = backup_size_reader.UNREAD
 BACKUP_SIZE_GROUP = 'backup-sizes'
 
 #: The family's playbook.
-_COPY_PLAYBOOK = Playbook('docs/operations.md', '12.1')
+_COPY_PLAYBOOK = Citation('docs/operations.md', '12.1')
 
 #: A claim, by the labels its alerts keep.
 _CLAIM_SUBJECT = '{{ $labels.namespace }}/{{ $labels.repository }}'
@@ -984,7 +989,7 @@ CERTIFICATE_RENEWAL_OVERDUE = AlertRule(
     subject='{{ $labels.namespace }}/{{ $labels.name }}',
     state='overdue for renewal, or not ready',
     reading=f'for {_AGE}',
-    playbook=Playbook('docs/operations.md', '14.1'),
+    playbook=Citation('docs/operations.md', '14.1'),
 )
 
 
@@ -1035,7 +1040,7 @@ LOGS_DROPPED = AlertRule(
     subject=f'{{{{ $labels.{JOB_LABEL} }}}}{{{{ with $labels.node }}}} on {{{{ . }}}}{{{{ end }}}} ({{{{ $labels.{_CAUSE_LABEL} }}}})',
     state='losing lines on their way into the log store',
     reading=_count('lines lost', _LOGS_DROPPED_WINDOW),
-    playbook=Playbook('docs/operations.md', '15.1'),
+    playbook=Citation('docs/operations.md', '15.1'),
 )
 
 
@@ -1154,7 +1159,7 @@ def _claim_filling() -> str:
     return f'{used} / {capacity} > {CLAIM_FILLING_SHARE} and on ({_PVC}) {local}'
 
 
-_POOL_PLAYBOOK = Playbook('docs/operations.md', '12.3')
+_POOL_PLAYBOOK = Citation('docs/operations.md', '12.3')
 
 
 def _pool_filling(space: str, percent: str, bound: int) -> AlertRule:
@@ -1183,7 +1188,7 @@ VOLUME_RULES: tuple[AlertRule, ...] = (
         subject=_PVC_SUBJECT,
         state='still pending, with a pod waiting to mount it',
         reading=None,
-        playbook=Playbook('docs/operations.md', '12.2'),
+        playbook=Citation('docs/operations.md', '12.2'),
         pending=dt.timedelta(minutes=30),
     ),
     AlertRule(
@@ -1193,7 +1198,7 @@ VOLUME_RULES: tuple[AlertRule, ...] = (
         subject=_PVC_SUBJECT,
         state='its volume is filling',
         reading='{{ $value | humanizePercentage }} of its size in use',
-        playbook=Playbook('docs/operations.md', '12.4'),
+        playbook=Citation('docs/operations.md', '12.4'),
         pending=dt.timedelta(minutes=15),
     ),
     # Admission counts every volume at its declared size and refuses one the
@@ -1256,8 +1261,8 @@ HOST_FAULT_WINDOW = dt.timedelta(hours=1)
 _HOST = 'the homelab host'
 
 
-def _host_playbook(section: str) -> Playbook:
-    return Playbook('docs/physical/homelab-host.md', section)
+def _host_playbook(section: str) -> Citation:
+    return Citation('docs/physical/homelab-host.md', section)
 
 
 def _of_host(metric: str, *matchers: str) -> str:
@@ -1498,7 +1503,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 subject="alertmanager's {{ $labels.integration }} ({{ $labels.reason }})",
                 state='failing to deliver notifications',
                 reading=_count('failed notifications', _NOTIFICATIONS_WINDOW),
-                playbook=Playbook('docs/operations.md', '4'),
+                playbook=Citation('docs/operations.md', '4'),
             ),
             HEARTBEAT,
             ISSUE_LEG_CHECK_IN,
@@ -1521,7 +1526,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 subject='{{ $labels.node }}',
                 state='not ready',
                 reading=None,
-                playbook=Playbook('docs/operations.md', '3'),
+                playbook=Citation('docs/operations.md', '3'),
                 pending=dt.timedelta(minutes=10),
             ),
         ),
@@ -1547,7 +1552,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 subject='{{ $labels.job }} ({{ $labels.reason }})',
                 state='ignoring rows it is sent',
                 reading=_count('rows ignored', _ROWS_WINDOW),
-                playbook=Playbook('docs/operations.md', '6.1'),
+                playbook=Citation('docs/operations.md', '6.1'),
             ),
         ),
     ),
@@ -1586,7 +1591,7 @@ def kubeconfig_copy(expiry: dt.datetime) -> RuleGroup:
                 subject="the cluster-admin kubeconfig's copies",
                 state='their client certificate is near its expiry',
                 reading=f'it expires at {expiry.astimezone(dt.UTC):%Y-%m-%d %H:%M} UTC',
-                playbook=Playbook('docs/operations.md', '2.5'),
+                playbook=Citation('docs/operations.md', '2.5'),
             ),
         ),
     )
@@ -1607,7 +1612,7 @@ class ScrapeJob:
 
 
 #: The scrape-target family's playbook.
-_TARGETS_PLAYBOOK = Playbook('docs/operations.md', '6.4')
+_TARGETS_PLAYBOOK = Citation('docs/operations.md', '6.4')
 
 #: No target reports at all: vmagent is down, or none of what it scrapes
 #: reaches the store. vmagent writes `up` for every target it scrapes, so a

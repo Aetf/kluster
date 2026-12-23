@@ -64,7 +64,7 @@ log = logging.getLogger('state-backend-check')
 CERTIFICATE = 'certificate'
 
 #: The playbooks a finding sends the reader to, in the form an alert's
-#: `playbook` field takes (`conventions.alert.Playbook`): an expiring or wrong
+#: `playbook` field takes (`conventions.alert.Citation`): an expiring or wrong
 #: certificate is a re-issue, and a box that does not answer starts from the
 #: rebuild path, which doubles as the diagnosis.
 REISSUE_PLAYBOOK = 'docs/physical/state-backend.md §7.1'

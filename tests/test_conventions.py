@@ -284,13 +284,13 @@ def test_a_site_host_off_its_network_or_without_a_mac_is_refused_where_it_is_dec
 # rendered from it.
 #
 # What no artifact reaches -- a service's address, the build it runs, a vhost's
-# label, a legacy row's retirement wave -- is not restated here either. Each is
+# label -- is not restated here either. Each is
 # typed at its own declaration, so a copy would fail for nobody but the person
 # editing it, and what it is coupled to is stated on the row instead.
 # `BridgedService.address` states that the LAN's leases already point at it;
 # `artifact` names the build as its registry repository names it, which is what
-# refuses a pin published somewhere else; `LegacyVhost` states what its wave is
-# coupled to; `BridgedService.vhost` states what the name is for -- a
+# refuses a pin published somewhere else; `LegacyVhost` states which change
+# deletes a row; `BridgedService.vhost` states what the name is for -- a
 # public-zone name public resolvers do not answer, reached by the split-horizon
 # rewrite (dns.md §4) -- and not what changing one costs the clients already
 # using it, which is the constraint that belongs on that row.
@@ -1509,11 +1509,12 @@ def _vhost(label: str) -> conventions.gateway.LegacyVhost:
     return conventions.gateway.LegacyVhost(
         label=label,
         upstream=conventions.gateway.PlainUpstream(host='upstream.home.arpa', port=8096),
-        wave=conventions.gateway.RetirementWave.C,
     )
 
 
-def test_a_clients_redirect_addresses_are_its_paths_under_each_name_it_is_served_at_then_its_native_ones() -> None:
+def test_a_clients_redirect_addresses_are_its_paths_under_each_name_it_is_served_at_then_its_native_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The derivation the portal registers, against literals, over a vhost census of the case's own.
 
     A legacy application signs in through the portal from Wave A1's cut, on
@@ -1531,19 +1532,22 @@ def test_a_clients_redirect_addresses_are_its_paths_under_each_name_it_is_served
         native=('app.jellyfin:///callback',),
     )
 
-    assert sso.redirect_uris(client, (_vhost('bt'), _vhost('tube'))) == (
+    monkeypatch.setattr(sso, 'LEGACY_VHOSTS', (_vhost('bt'), _vhost('tube')))
+    assert sso.redirect_uris(client) == (
         'https://tube.unlimited-code.works/sso/a',
         'https://tube.unlimited-code.works/sso/b',
         'https://tube.lan.ucw.phd/sso/a',
         'https://tube.lan.ucw.phd/sso/b',
         'app.jellyfin:///callback',
     )
-    assert sso.redirect_uris(client, (_vhost('bt'),)) == (
+    monkeypatch.setattr(sso, 'LEGACY_VHOSTS', (_vhost('bt'),))
+    assert sso.redirect_uris(client) == (
         'https://tube.unlimited-code.works/sso/a',
         'https://tube.unlimited-code.works/sso/b',
         'app.jellyfin:///callback',
     )
-    assert sso.redirect_uris(_client(), ()) == ('https://photos.unlimited-code.works/auth/login',)
+    monkeypatch.setattr(sso, 'LEGACY_VHOSTS', ())
+    assert sso.redirect_uris(_client()) == ('https://photos.unlimited-code.works/auth/login',)
 
 
 def _built(**fields: Any) -> Callable[[], sso.Client]:
@@ -1693,17 +1697,6 @@ VARIABLE_IN_A_WORKFLOW = re.compile(r"""\bvars\.([A-Za-z_][A-Za-z0-9_]*)|\bvars\
 #: Environment spelled in the file, which is how the deploy chain and the drift
 #: runs spell every one of theirs.
 ENVIRONMENT_IN_A_JOB = re.compile(r'^[ \t]*environment:[ \t]*([a-z0-9-]+)[ \t]*$', re.MULTILINE)
-
-#: The other way GitHub spells the same identity. `conventions.forge.Author`
-#: carries a login and no id and says why, so a workflow reaching for the id
-#: form is outside what the census covers -- and this is what makes that a red
-#: check rather than a workflow that slipped past the scan above. It matches
-#: the id wherever it is written, read as a value as readily as compared in a
-#: condition, so a workflow that only ever *printed* one -- a bot's git
-#: identity, say -- would fail this census too. That is deliberate: the
-#: refusal fails closed and its message names the file, and whoever needs the
-#: id form then extends the census on purpose rather than around it.
-AUTHOR_BY_ID = re.compile(r'\.(?:user|sender)\.id\b|\.actor_id\b')
 
 
 def test_every_environment_a_workflow_deploys_into_is_one_the_census_carries() -> None:
@@ -1871,40 +1864,35 @@ def test_a_client_id_variable_names_an_app_the_census_installs() -> None:
         assert variable.value in installed, f'{repository} hands {variable.name} for an App installed nowhere'
 
 
-def test_every_login_a_workflow_compares_against_is_one_the_census_names() -> None:
-    """A login a workflow compares against and nothing names is a route that never fires.
+def test_every_login_a_workflow_compares_against_is_renovates() -> None:
+    """A workflow that misspells the login it compares against has a route that never fires.
 
     Which is indistinguishable from a route nobody has needed yet, so nothing
-    reports it. `renovate[bot]` is the hosted app's own login; a self-hosted
-    instance, a different app slug or a personal-access-token user arrives
-    under another one, and the difference is invisible until a pull request
-    that should have taken the route quietly does not. Naming the login is what
-    makes a wrong literal a red check instead.
+    reports it. The condition this guards is `sdk-regenerate.yml`'s: a wrong
+    login there skips the regeneration of the SDKs on renovate's recipe bump
+    in silence. `conventions.forge.RENOVATE` is the login
+    `kluster.scripts.noop_automerge` admits that same bump by, so the two
+    routes one bump takes are held to one spelling.
 
     **What this reaches is a login written as a literal beside a comparison**,
-    which is how every workflow here spells it and what the case below holds
-    still. It is not a proof that no workflow can consult an identity any other
-    way: a `startsWith`, a login inside a `fromJSON` list, and a literal parked
-    in `env:` and compared in the shell all read as ordinary text to it. The id
-    spelling is the one exception, refused by name in the case after this,
-    because that is the substitution a workflow is most likely to make on
-    purpose.
+    which is how every workflow here spells it. It is not a proof that no
+    workflow can consult an identity any other way: an account's id, a
+    `startsWith`, a login inside a `fromJSON` list, and a literal parked in
+    `env:` and compared in the shell all read as ordinary text to it.
     """
-    named = {author.login for repository in conventions.forge.REPOSITORIES for author in repository.authors}
     read = {
-        login
+        (github_name(path), login)
         for path in workflows_and_actions()
         for match in AUTHOR_IN_A_CONDITION.findall(path.read_text())
         for login in match
         if login
     }
 
-    # The login this scan reaches is sdk-regenerate's, which spells it in a
-    # step; noop-automerge's admission compares against the census by import
-    # and spells it nowhere. What this holds still is that a workflow naming
-    # the login names one the census carries.
-    assert 'renovate[bot]' in read
-    assert read <= named, f'compared against by a workflow and named nowhere: {sorted(read - named)}'
+    # A condition rewritten into a form the scan does not reach would leave
+    # the case below with nothing to compare.
+    assert 'workflows/sdk-regenerate.yml' in {file for file, _ in read}
+    strange = sorted(f'{file} compares against {login}' for file, login in read if login != conventions.forge.RENOVATE)
+    assert strange == [], f"a login that is not renovate's: {strange}"
 
 
 #: How a workflow step sets the author its commits carry: one literal in a
@@ -2026,20 +2014,6 @@ def test_every_route_ci_executes_waits_out_one_release_age_and_no_image_does() -
     assert uv.get('exclude-newer') == age, (
         "pyproject.toml's [tool.uv] exclude-newer is not renovate's minimumReleaseAge"
     )
-
-
-def test_no_workflow_identifies_an_account_by_id() -> None:
-    """`conventions.forge.Author` carries a login and no id, and says why.
-
-    A workflow that switches to the id form is reaching for a spelling the
-    census does not carry -- and one the case above cannot see, since it reads
-    logins written as literals. Refusing it by name is what keeps that a red
-    check with a reason on it, instead of a census that silently stopped
-    covering the condition it exists for.
-    """
-    reached = {github_name(path) for path in workflows_and_actions() if AUTHOR_BY_ID.search(path.read_text())}
-
-    assert not reached, f'identifies an account by id, which conventions.forge.Author does not carry: {sorted(reached)}'
 
 
 #: How a step points a `pulumi` command at one stack: the flag in both of its
@@ -2176,7 +2150,7 @@ def test_no_workflow_points_a_command_at_an_operator_stack() -> None:
 # The alert census and its producer.
 # --------------------------------------------------------------------------
 # `conventions.alert` is the census every alert is spelled from. The cluster's
-# rules read `Tier` and `Playbook` from it at run time
+# rules read `Tier` and `Citation` from it at run time
 # (`components.monitoring.rules`), and the producer's step builds the alert's
 # issue from it (`kluster.scripts.alert`). What no import reaches is the
 # workflow around that step. So what holds the convention on this side is the

@@ -1,4 +1,4 @@
-"""The alert census: the tiers, the playbook, and the fields every alert a workflow raises carries.
+"""The alert census: the tiers, the citation a playbook is, and the fields every alert a workflow raises carries.
 
 An alert raised outside the cluster is written by the workflow that raised it
 (cluster/architecture.md §4.3): one issue in the ops repository per `key`,
@@ -9,15 +9,17 @@ calls rather than writing for itself, and whose step builds the issue from
 caller passes, and the variable each arrives in -- is held in
 `tests/test_conventions.py`.
 
-**The cluster's alerts read `Tier` and `Playbook` as definitions**, so that an
+**The cluster's alerts read `Tier` and `Citation` as definitions**, so that an
 alert alertmanager posts carries the fields a workflow's alert does, spelled
 the same way (cluster/architecture.md §4.3): `components.monitoring.rules`
 labels and annotates every rule it declares with them, and each row of the
-scheduled-job family in `conventions.schedule` names its playbook by one.
+scheduled-job family in `conventions.schedule` gives its playbook as a
+`Citation`.
 
 Read qualified -- `conventions.alert.Tier`, `conventions.alert.FIELDS` --
-because the names are common nouns that mean this one thing only while the
-alert stands beside them.
+because those names are common nouns that mean this one thing only while the
+alert stands beside them. `Citation` means the same wherever it is read, and
+is here because its `__str__` is the form of an alert's `playbook` field.
 """
 
 from __future__ import annotations
@@ -49,21 +51,15 @@ class Tier(StrEnum):
 
 
 @dataclass(frozen=True)
-class Playbook:
-    """Where an alert's response procedure is written: a document, from the repository's root, and a section.
-
-    For an alert of either delivered tier, `URGENT` or `ROUTINE`, whether the
-    cluster raises it or a workflow does, the section holds an entry named for
-    the alert (operations.md §5), so the alert's name and its playbook
-    together lead to the response. A workflow's alert is named by its `key`
-    (`FIELDS`).
-    """
+class Citation:
+    """A numbered section of a document of this repository."""
 
     document: str
+    """The document, from the repository's root."""
     section: str
 
     def __str__(self) -> str:
-        """The form an alert's `playbook` field takes (`FIELDS`)."""
+        """`<document> §<section>`, the form an alert's `playbook` field takes (`FIELDS`)."""
         return f'{self.document} §{self.section}'
 
 
@@ -78,7 +74,7 @@ class Playbook:
 #: - `summary`: one line, static, authored with the alert.
 #: - `playbook`: where the response procedure is written, as a document and
 #:   a section -- `docs/framework/ci.md §3.1` -- which holds an entry named
-#:   for the `key` (`Playbook`). An alert without one is not shipped
+#:   for the `key` (operations.md §5). An alert without one is not shipped
 #:   (cluster/architecture.md §4.3).
 #: - `run`: the URL of the run that raised it.
 #: - `details`: free text, possibly empty -- a commit subject, a probe's

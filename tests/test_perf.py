@@ -53,6 +53,7 @@ import pytest
 
 from kluster import conventions
 from kluster.components.monitoring import stores
+from kluster.conventions.alert import Citation
 from kluster.lib import Refused, pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.jobs import (
     APISERVER_JOB,
@@ -68,7 +69,6 @@ from kluster.lib.monitoring.readings import (
     READINGS,
     Bound,
     Budget,
-    Citation,
     Glitch,
     Over,
     Reading,

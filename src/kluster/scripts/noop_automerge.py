@@ -175,7 +175,7 @@ def unchanged_but_for_the_block(base: object, head: object) -> bool:
 
 def _is_the_bump(runner: Runner, event: Event, changes: list[Change]) -> bool:
     """Whether the pull request is renovate's bump of the recipe's block, reading the recipe only when it may be."""
-    if event.author != conventions.forge.RENOVATE.login:
+    if event.author != conventions.forge.RENOVATE:
         return False
     if all(change.path != RECIPE for change in changes):
         return False

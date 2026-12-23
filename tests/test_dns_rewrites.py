@@ -221,7 +221,6 @@ LEGACY_GO = RuleBlock(
             conventions.gateway.LegacyVhost(
                 label='go',
                 upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8080),
-                wave=conventions.gateway.RetirementWave.C,
                 bare_name=True,
             ),
         ),
@@ -250,13 +249,11 @@ def test_a_legacy_row_renders_its_name_at_the_proxy_and_a_bare_row_two_more() ->
         conventions.gateway.LegacyVhost(
             label='tube',
             upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8096),
-            wave=conventions.gateway.RetirementWave.C,
             bare_name=True,
         ),
         conventions.gateway.LegacyVhost(
             label='seedwatch',
             upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8490),
-            wave=conventions.gateway.RetirementWave.D,
         ),
     )
 

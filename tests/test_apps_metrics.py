@@ -17,7 +17,7 @@ import pytest
 
 from kluster.components.apps.metrics import Metrics, kept_names
 from kluster.components.monitoring.rules import AlertRule
-from kluster.conventions.alert import Playbook, Tier
+from kluster.conventions.alert import Citation, Tier
 from kluster.lib.monitoring.readings import Reading, Resource
 
 JOB = 'an-application'
@@ -36,7 +36,7 @@ def _alert(name: str, expr: str) -> AlertRule:
         subject='an application',
         state=f'{name} fired',
         reading=None,
-        playbook=Playbook('docs/operations.md', '6.4'),
+        playbook=Citation('docs/operations.md', '6.4'),
     )
 
 

@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 
-from kluster.conventions.alert import Playbook
+from kluster.conventions.alert import Citation
 from kluster.conventions.backup import max_age
 from kluster.conventions.cluster import (
     ETCD_BACKUP_NAMESPACE,
@@ -64,7 +64,7 @@ class ScheduledJob:
     """How long a run may take before it is cut off, which the component
     sets as the Job's `activeDeadlineSeconds`; with `starting_deadline`,
     inside `slack`, and refused otherwise."""
-    playbook: Playbook
+    playbook: Citation
     """Where the response to either alert is written: the section holding an entry that names both (operations.md §5)."""
     starting_deadline: dt.timedelta | None = None
     """How late after its scheduled time a run may still start, which the
@@ -115,7 +115,7 @@ METRICS_BACKUPS: Mapping[str, ScheduledJob] = MappingProxyType(
             cronjob=f'vmbackup-{store}',
             period=dt.timedelta(hours=1),
             deadline=dt.timedelta(minutes=25),
-            playbook=Playbook('docs/operations.md', '6.2'),
+            playbook=Citation('docs/operations.md', '6.2'),
         )
         for store in (RECENT_STORE, HISTORY_STORE)
     }
@@ -130,7 +130,7 @@ OCI_METRICS_PULL = ScheduledJob(
     cronjob='oci-metrics-pull',
     period=dt.timedelta(hours=1),
     deadline=dt.timedelta(minutes=25),
-    playbook=Playbook('docs/operations.md', '6.3'),
+    playbook=Citation('docs/operations.md', '6.3'),
 )
 
 #: The hourly etcd snapshot (`components.backup.etcd`), the period storage.md
@@ -144,7 +144,7 @@ ETCD_SNAPSHOT = ScheduledJob(
     period=dt.timedelta(hours=1),
     deadline=dt.timedelta(minutes=15),
     starting_deadline=dt.timedelta(minutes=10),
-    playbook=Playbook('docs/operations.md', '7.1'),
+    playbook=Citation('docs/operations.md', '7.1'),
 )
 
 #: The etcd snapshots' daily restore-verify (`components.backup.etcd`): the
@@ -159,7 +159,7 @@ ETCD_RESTORE_VERIFY = ScheduledJob(
     period=dt.timedelta(days=1),
     deadline=dt.timedelta(minutes=20),
     starting_deadline=dt.timedelta(hours=1),
-    playbook=Playbook('docs/operations.md', '7.2'),
+    playbook=Citation('docs/operations.md', '7.2'),
 )
 
 #: The state table's daily upkeep (`components.state_upkeep`): the census,
@@ -175,7 +175,7 @@ STATE_UPKEEP = ScheduledJob(
     period=dt.timedelta(days=1),
     deadline=dt.timedelta(minutes=15),
     starting_deadline=dt.timedelta(hours=1),
-    playbook=Playbook('docs/physical/state-backend.md', '7.6'),
+    playbook=Citation('docs/physical/state-backend.md', '7.6'),
 )
 
 #: The state backend's checks from the cluster
@@ -193,7 +193,7 @@ STATE_BACKEND_DUMPS = ScheduledJob(
     cronjob='state-backend-dumps',
     period=dt.timedelta(hours=1),
     deadline=dt.timedelta(minutes=15),
-    playbook=Playbook('docs/physical/state-backend.md', '6'),
+    playbook=Citation('docs/physical/state-backend.md', '6'),
 )
 STATE_BACKEND_CERTIFICATE = ScheduledJob(
     alert='StateBackendCertificate',
@@ -201,7 +201,7 @@ STATE_BACKEND_CERTIFICATE = ScheduledJob(
     cronjob='state-backend-certificate',
     period=dt.timedelta(hours=1),
     deadline=dt.timedelta(minutes=15),
-    playbook=Playbook('docs/physical/state-backend.md', '6'),
+    playbook=Citation('docs/physical/state-backend.md', '6'),
 )
 STATE_BACKEND_CHECKPOINT = ScheduledJob(
     alert='StateBackendCheckpoint',
@@ -209,7 +209,7 @@ STATE_BACKEND_CHECKPOINT = ScheduledJob(
     cronjob='state-backend-checkpoint',
     period=dt.timedelta(hours=1),
     deadline=dt.timedelta(minutes=15),
-    playbook=Playbook('docs/physical/state-backend.md', '6'),
+    playbook=Citation('docs/physical/state-backend.md', '6'),
 )
 
 

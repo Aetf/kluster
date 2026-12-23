@@ -111,8 +111,7 @@ def _passed(budget: Budget | None) -> str:
     """What glitch past a budget's line the per-wave gate lets pass, for its panel's description."""
     if budget is None or budget.glitch is None:
         return ''
-    source = budget.source
-    return f"Rule 6's per-wave gate lets it past the line {budget.glitch.stated} ({source.document} §{source.section})."
+    return f"Rule 6's per-wave gate lets it past the line {budget.glitch.stated} ({budget.source})."
 
 
 def _description(reading: Reading) -> str:

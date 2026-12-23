@@ -1256,12 +1256,12 @@ their own — and stops being served at the next apply rather than on the
 day its application moves.
 
 **The census is `conventions.gateway.LEGACY_VHOSTS`**, one row per
-name, carrying where the proxy sends it and the wave that deletes the
-row. **A row is deleted at its wave's cut, once its application answers
-at its name under the primary zone**, in a change of its own behind
-`physical`'s gate, and the last wave any row may name is D — so the
-census is empty from Wave D's cut, and an empty census renders no block
-at all (declarative/dns.md §4.3).
+name, carrying where the proxy sends it. **A row is deleted at its
+wave's cut, once its application answers at its name under the primary
+zone**, in a change of its own behind `physical`'s gate
+(cluster/migration.md §2). Wave D's cut deletes the last of them, so the
+census is empty from then, and an empty census renders no block at all
+(declarative/dns.md §4.3).
 
 **The block is a second wildcard certificate**, on the same DNS-01
 challenge and the same device credential. The zone is a name inside

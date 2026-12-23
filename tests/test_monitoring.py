@@ -89,7 +89,7 @@ from kluster.components.monitoring.rules import (
     target_down,
 )
 from kluster.conventions import schedule
-from kluster.conventions.alert import Playbook, Tier
+from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import PROXIED, REWRITE, Held, Route
 from kluster.lib.k8s import (
     KUBECONFIG_KEY,
@@ -1262,7 +1262,7 @@ def test_an_alert_rule_names_somebody_and_states_what_is_wrong_in_plain_words(su
             subject=subject,
             state=state,
             reading=None,
-            playbook=Playbook('docs/operations.md', '3'),
+            playbook=Citation('docs/operations.md', '3'),
         )
 
 
@@ -4145,7 +4145,7 @@ def _row(
         period=period,
         deadline=deadline,
         starting_deadline=starting_deadline,
-        playbook=conventions.alert.Playbook('docs/operations.md', '4'),
+        playbook=conventions.alert.Citation('docs/operations.md', '4'),
     )
 
 

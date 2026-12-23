@@ -198,7 +198,7 @@ gates are one table there rather than constants in the stack program,
 because a second program reads the same table: the `credentials`
 command pushes a secret into every Environment the register names
 (credentials.md §3), and a script may import `conventions` but nothing
-a stack declares from. It also carries the switches a workflow
+a stack declares from. The module also carries the switches a workflow
 branches on: the labels it reads — `expect-changes` on this
 repository (ci.md §3), `alert` on the ops repository (operations.md
 §4) — with the label `dispatch` reads on this repository, `merge-turn`
@@ -211,9 +211,10 @@ dispatch App's and the alerts App's on this one
 trigger App's on the ops repository (`TRIGGER_APP_CLIENT_ID`,
 credentials.md §3). Each is held no shorter than what this
 repository's workflows actually read by a test. A label and a
-variable are declared as resources like everything else below; an
-author is named to nothing, because the only thing that reads one is a
-workflow comparing a login against a string. The Apps themselves are
+variable are declared as resources like everything else below;
+renovate's login is not, since it is only compared against: the
+admission of `noop-automerge` imports it, and `sdk-regenerate.yml`
+spells it in its condition (ci.md §3). The Apps themselves are
 console-made (§4), and what the table holds of one is its public
 identity — slug and client id, `conventions.forge.App`, with the App id
 and its installation's id for the alerts App, whose token is also minted

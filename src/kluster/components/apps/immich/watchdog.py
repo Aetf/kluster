@@ -67,7 +67,7 @@ from kluster import conventions
 from kluster.components.apps.startup import service_port, starts_after
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
-from kluster.conventions.alert import Playbook
+from kluster.conventions.alert import Citation
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -114,7 +114,7 @@ _DEADLINE = dt.timedelta(minutes=3)
 _STARTING_DEADLINE = dt.timedelta(minutes=1)
 
 #: Where the response to the watchdog's alerts is written.
-PLAYBOOK = Playbook('docs/operations.md', '10.1')
+PLAYBOOK = Citation('docs/operations.md', '10.1')
 
 #: How long an active job may hold its lock before its slot counts as leaked:
 #: twelve hours, against the 4.2 hours the longest-busy queue stayed busy over

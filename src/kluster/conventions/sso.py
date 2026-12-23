@@ -72,7 +72,7 @@ portal stands beside them.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address, ip_address
@@ -82,7 +82,7 @@ from urllib.parse import urlsplit
 
 from kluster.conventions.cluster import MONITORING_NAMESPACE
 from kluster.conventions.dns import ZONE_PRIMARY
-from kluster.conventions.gateway import LEGACY_VHOSTS, LegacyVhost
+from kluster.conventions.gateway import LEGACY_VHOSTS
 from kluster.conventions.routes import Exposure, Held, Proxied, Route
 from kluster.conventions.site import LAN_POOL
 
@@ -236,15 +236,13 @@ class Client:
         return f'https://{self.host}.{self.zone}'
 
 
-def redirect_uris(client: Client, vhosts: Iterable[LegacyVhost] | None = None) -> tuple[str, ...]:
+def redirect_uris(client: Client) -> tuple[str, ...]:
     """Every redirect address the portal registers for `client`: its paths under each name it is served at, then its native ones.
 
     The names are its host in its zone, then the legacy LAN name of each row
-    of `vhosts` under the same label. `vhosts` is the gateway's census
-    unless given.
+    of `conventions.gateway.LEGACY_VHOSTS` under the same label.
     """
-    legacy = LEGACY_VHOSTS if vhosts is None else vhosts
-    served = [client.served, *(f'https://{vhost.host}' for vhost in legacy if vhost.label == client.host)]
+    served = [client.served, *(f'https://{vhost.host}' for vhost in LEGACY_VHOSTS if vhost.label == client.host)]
     return (*(f'{url}{path}' for url in served for path in client.paths), *client.native)
 
 

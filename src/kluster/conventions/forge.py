@@ -11,22 +11,12 @@ ci.md §3 defines the credential partition in exactly the terms below — which
 branches may deploy into a cell, and whether a reviewer stands in front of it —
 and the switches a workflow branches on are the same kind of fact about what a
 repository *is* here: the labels it reads, and those `dispatch` reads beside
-them, the identities it tests the author of a pull request against, the
-variables it reads, the Apps whose tokens may act on it, and whether a workflow
-merges its pull requests with no human on them. What stays in the `github`
-stack is the upstream object's own settings, which are no part of any entry:
-the required check names, the repository descriptions, and the posture every
-repository shares, merge methods included (`components.forge.ALLOWED`,
+them, the variables it reads, the Apps whose tokens may act on it, and whether
+a workflow merges its pull requests with no human on them. What stays in the
+`github` stack is the upstream object's own settings, which are no part of any
+entry: the required check names, the repository descriptions, and the posture
+every repository shares, merge methods included (`components.forge.ALLOWED`,
 framework/github.md §3).
-
-**`authors` creates nothing, and that is not what decides where it lives.**
-style/pulumi.md places a census by counting the programs that read it,
-"regardless of whether each declares a resource from the table" — "which
-program turns the table into resources does not enter into it". This table has
-the readers the first paragraph names, so the row belongs in `conventions`, and
-a field of the row travels with it. What holds that field honest is elsewhere:
-a workflow spells the login as a literal, and a test holds that literal to this
-file. Without the entry the two drift with nothing to notice.
 
 **The Apps are here rather than in `conventions.providers`** because they are
 not accounts this program declares into: an App is an actor on the forge, its
@@ -122,29 +112,6 @@ class Label:
 
 @final
 @dataclass(frozen=True)
-class Author:
-    """One account a workflow of this repository tests the author of a pull request against.
-
-    **A login and no user id, which is the opposite of `Account` above, and the
-    difference is what each is for.** `Account` is named to GitHub — its
-    reviewer and assignee lists take the id — so holding one spelling without
-    the other is how the two come to disagree. An author here is named to
-    nothing: no call in this tree passes it, and the only thing that reads it
-    is a workflow comparing `…user.login` to a string. Recording an id beside
-    it would add a second spelling that nothing checks and nothing uses, and on
-    this installation it could not even be read off a pull request, because the
-    account it describes has never opened one.
-
-    So the entry covers the login form, and the census test refuses the id form
-    by name rather than pretending to cover it: a workflow that switches to
-    `…user.id` gets a red check telling it this file has to grow first.
-    """
-
-    login: str
-
-
-@final
-@dataclass(frozen=True)
 class App:
     """One GitHub App this installation runs, under the facts that are public.
 
@@ -228,12 +195,6 @@ class Repository:
     #: condition is simply never true — so the set is written down here rather
     #: than made by hand in a console.
     labels: tuple[Label, ...] = ()
-    #: The accounts a workflow tests the author of a pull request against. Held
-    #: beside the labels because it fails the same way and is caught the same
-    #: way — a workflow comparing against a login nothing here names is a
-    #: comparison that is never true — and on the row rather than in a table of
-    #: its own, because these are this repository's workflows and no other's.
-    authors: tuple[Author, ...] = ()
     #: The Apps installed on this repository, which is what decides whose
     #: installation token can act on it (credentials.md §3). Console state
     #: recorded rather than declared (framework/github.md §4), and on the row
@@ -290,16 +251,16 @@ EXPECT_CHANGES = Label('expect-changes', 'Opts a PR out of the noop-automerge ze
 #: that creates it is what turns the queue on.
 MERGE_TURN = Label('merge-turn', "A dispatch merge's turn at main, put on by the command (dispatch.md §2)")
 
-#: Renovate as the API reports it: the hosted app's own login is what arrives
-#: as the author of a pull request it opened, and a self-hosted instance, a
-#: different app slug or a personal-access-token user would arrive as something
-#: else. What branching on it buys is `noop-automerge.yml`'s admission of a
-#: `Pulumi.yaml` bump to its allow-list (ci.md §3), and `sdk-regenerate.yml`'s
-#: regeneration onto the branch that bump opened. The literal is recorded
-#: here rather than left in the workflow alone because a workflow cannot notice
-#: that it guessed wrong: the comparison is simply never true, and the route it
-#: guards is never taken.
-RENOVATE = Author('renovate[bot]')
+#: Renovate's login, as the API reports it: the hosted app's own login is what
+#: arrives as the author of a pull request it opened, and a self-hosted
+#: instance, a different app slug or a personal-access-token user would arrive
+#: as something else. `kluster.scripts.noop_automerge` compares an author to it
+#: to admit a `Pulumi.yaml` bump to its allow-list (ci.md §3).
+#: `sdk-regenerate.yml` spells the same login as a literal in the condition
+#: that regenerates onto the branch that bump opened, and a wrong one there is
+#: never true and reports nothing, so a test holds the workflow's literal to
+#: this one.
+RENOVATE = 'renovate[bot]'
 
 #: The App whose installation token pushes where `GITHUB_TOKEN` must not: onto
 #: a renovate branch from `sdk-regenerate.yml`, so that the pushed head's runs
@@ -388,7 +349,6 @@ DEPLOYMENT = Repository(
         Environment('apps', BranchPolicy.ANY_BRANCH),
     ),
     labels=(EXPECT_CHANGES, MERGE_TURN),
-    authors=(RENOVATE,),
     apps=(DISPATCH_APP, TRIGGER_APP),
     variables=(DISPATCH_APP_CLIENT_ID, ALERTS_APP_CLIENT_ID),
     unattended_merges='noop-automerge merges dependency bumps into this repository without a human (ci.md §3)',

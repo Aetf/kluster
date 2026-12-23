@@ -50,7 +50,7 @@ RECIPE = 'versions:\n  pulumi: 1.0.0\npackages:\n  b2:\n    version: 1.0.0\n'
 BUMPED = 'versions:\n  pulumi: 1.0.0\npackages:\n  b2:\n    version: 1.1.0\n'
 PINNED = 'versions:\n  pulumi: 1.1.0\npackages:\n  b2:\n    version: 1.0.0\n'
 
-RENOVATE = conventions.forge.RENOVATE.login
+RENOVATE = conventions.forge.RENOVATE
 
 
 @dataclass(frozen=True)

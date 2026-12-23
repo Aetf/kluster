@@ -172,7 +172,7 @@ from kluster.components.apps.startup import service_port, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec, scheduled_job_rules
-from kluster.conventions.alert import Playbook, Tier
+from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Exposure, Gate, Proxied, Route
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sso import Factor
@@ -444,7 +444,7 @@ EVENT_WINDOW = dt.timedelta(minutes=15)
 #: the port its Service publishes.
 _METRICS_PORT = 9959
 
-_METRICS_PLAYBOOK = Playbook('docs/operations.md', '10.3')
+_METRICS_PLAYBOOK = Citation('docs/operations.md', '10.3')
 
 _EVENTS = conventions.duration(EVENT_WINDOW)
 
@@ -512,7 +512,7 @@ AUTH_CANARY = ScheduledJob(
     period=dt.timedelta(minutes=5),
     deadline=dt.timedelta(minutes=1),
     starting_deadline=dt.timedelta(seconds=30),
-    playbook=Playbook('docs/operations.md', '10.2'),
+    playbook=Citation('docs/operations.md', '10.2'),
 )
 _CANARY_SCHEDULE = '*/5 * * * *'
 

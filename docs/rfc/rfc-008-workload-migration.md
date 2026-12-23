@@ -603,6 +603,10 @@
     what the reverts hold where only some of a pull request's
     applications go back; and §5 says that each application's **Rollback** is what it costs or
     adds to that order (cluster/migration.md §0 rule 1).
+*   **Updated:** 2026-12-23. A row of `conventions.gateway.LEGACY_VHOSTS`
+    no longer gives the wave that deletes it, where §7 has it doing so:
+    no program read it. [cluster/migration.md](../cluster/migration.md)
+    §2 says which wave moves each application.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

@@ -211,7 +211,6 @@ __all__ = (
     'WAL_FSYNC_SECOND',
     'Bound',
     'Budget',
-    'Citation',
     'Glitch',
     'LoadClass',
     'Over',
@@ -302,15 +301,6 @@ class Bound(StrEnum):
     AT_LEAST = '<'
 
 
-@dataclass(frozen=True)
-class Citation:
-    """A numbered section of a document of this repository: where the canon states something."""
-
-    document: str
-    """The document, from the repository's root."""
-    section: str
-
-
 class Over(StrEnum):
     """How a budget holds over a wave's window."""
 
@@ -349,7 +339,7 @@ class Budget:
     stated: str
     """The canon's own phrase, in the section `source` names, with the window
     it states the limit over where it states one beside the number."""
-    source: Citation
+    source: conventions.alert.Citation
     scope: str = CONTROL_PLANE
     """A matcher selecting the reading's series the limit binds."""
     over: Over = Over.EVERY
@@ -478,7 +468,7 @@ _HOUR = dt.timedelta(hours=1)
 _GLITCHES_APART = dt.timedelta(hours=2)
 
 #: Where migration.md states the budgets.
-_GATE = Citation('docs/cluster/migration.md', '0')
+_GATE = conventions.alert.Citation('docs/cluster/migration.md', '0')
 
 # -- etcd ---------------------------------------------------------------------------
 

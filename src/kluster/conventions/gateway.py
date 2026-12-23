@@ -14,7 +14,6 @@ which machine they belong to (rfc-002 §3.1).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
 from ipaddress import IPv4Address
 from typing import ClassVar
 
@@ -337,18 +336,6 @@ ZONE_LEGACY = f'lan.{ZONE_SHORT}'
 LEGACY_UPSTREAM_HOST = HOMELAB_HOST_NAME
 
 
-class RetirementWave(Enum):
-    """When a legacy vhost goes, named as `cluster/migration.md` §2 numbers the waves.
-
-    Only the waves that retire one are spelled, which is the whole point
-    of the type: a row cannot be scheduled for a wave that lands after the zone
-    it is in has retired.
-    """
-
-    C = 'C'
-    D = 'D'
-
-
 @dataclass(frozen=True)
 class LegacyVhost:
     """One name under the retiring LAN zone that the proxy answers for meanwhile.
@@ -357,16 +344,15 @@ class LegacyVhost:
     the retiring zone the proxy serves the names this census holds and refuses
     every other, so a name missing from it stops answering at the next apply.
 
-    Every row carries the wave that deletes it, and the census is empty from
-    Wave D on — the same statement as the zone retiring (dns.md §4.3,
-    migration.md §2). A row whose wave has landed is deleted here in the same
-    change that gives its application a public name.
+    A row is deleted at the cut of the wave that migrates its application, in
+    a change of its own once the application answers at its name under the
+    primary zone, and the census is empty from Wave D's cut on — the same
+    statement as the zone retiring (dns.md §4.3, migration.md §2).
     """
 
     #: The one label under `ZONE_LEGACY`; a wildcard certificate covers one.
     label: str
     upstream: PlainUpstream | SelfSignedUpstream
-    wave: RetirementWave
     #: Whether the proxy also answers the bare label and redirects it here.
     #: Carried by the names that are typed rather than followed from a link.
     bare_name: bool = False
@@ -377,26 +363,23 @@ class LegacyVhost:
         return f'{self.label}.{ZONE_LEGACY}'
 
 
-#: What the proxy still answers for under the retiring zone. The wave against
-#: each row is the wave that migrates the row's application, which deletes the
-#: row.
+#: What the proxy still answers for under the retiring zone. Wave D's cut
+#: deletes each row whose comment names no earlier wave (migration.md §2).
 LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
-    # Jellyfin, on the homelab host.
+    # Jellyfin, on the homelab host; Wave C's cut deletes the row.
     LegacyVhost(
         label='tube',
         upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8096),
-        wave=RetirementWave.C,
         bare_name=True,
     ),
     # qBittorrent's interface, host-native and onboarded with seedwatch.
     LegacyVhost(
         label='bt',
         upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=9876),
-        wave=RetirementWave.D,
         bare_name=True,
     ),
     # seedwatch, onboarded with the qBittorrent it reconciles.
-    LegacyVhost(label='seedwatch', upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8490), wave=RetirementWave.D),
+    LegacyVhost(label='seedwatch', upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8490)),
 )
 
 #: Where the container root filesystems are published: one registry repository

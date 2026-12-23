@@ -92,7 +92,7 @@ log = logging.getLogger('state-backend-checkpoint')
 CHECKPOINT = 'checkpoint'
 
 #: The playbooks a finding sends the reader to, in the form an alert's
-#: `playbook` field takes (`conventions.alert.Playbook`): a box `main` does not
+#: `playbook` field takes (`conventions.alert.Citation`): a box `main` does not
 #: record is §7.7, an address assigned to nothing starts from the rebuild path,
 #: a forge or an OCI that did not answer points back to the check's own
 #: section, and a refused key is the mint's.

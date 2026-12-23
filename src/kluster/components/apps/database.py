@@ -103,7 +103,7 @@ from kluster import conventions
 from kluster.components.apps.storage import claim_hold
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
-from kluster.conventions.alert import Playbook
+from kluster.conventions.alert import Citation
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sealed import SealingScope
 from kluster.lib import templates
@@ -206,7 +206,7 @@ _DRILL_PERIOD = dt.timedelta(days=31)
 _DRILL_DEADLINE = dt.timedelta(hours=1)
 _DRILL_STARTING_DEADLINE = dt.timedelta(hours=1)
 #: Where the response to a drill's alerts is written.
-DRILL_PLAYBOOK = Playbook('docs/operations.md', '9.1')
+DRILL_PLAYBOOK = Citation('docs/operations.md', '9.1')
 #: What the drill keeps of its deadline for its checks and its teardown, past
 #: the wait for the recovered cluster.
 _DRILL_CHECKS = dt.timedelta(minutes=10)

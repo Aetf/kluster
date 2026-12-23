@@ -179,7 +179,7 @@ from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.storage import Claim, claim, off
 from kluster.components.monitoring.rules import TARGET_DOWN_PENDING, AlertRule
-from kluster.conventions.alert import Playbook, Tier
+from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -340,7 +340,7 @@ START_WINDOW = dt.timedelta(minutes=15)
 #: hours, and above the 30 minutes between a peer's tests of the port.
 TRAFFIC_WINDOW = dt.timedelta(minutes=40)
 
-_PLAYBOOK = Playbook('docs/operations.md', '10.4')
+_PLAYBOOK = Citation('docs/operations.md', '10.4')
 
 #: Who hath's alerts are about.
 _HATH = 'hath'

@@ -39,7 +39,8 @@ network a name belongs to is never a thing to guess.
 names are common nouns — `Repository`, `Environment`, `Account`; `Route`,
 `Port`, `Host`; `EVENT`, `Tier`, `FIELDS`; `Client`, `Grant`, `Scope` — that
 mean one particular thing only while the forge, the census, the alert or the
-portal stands beside them.
+portal stands beside them. `alert.Citation` is qualified by its module alone,
+which says why it is there.
 
 Glossary
 --------

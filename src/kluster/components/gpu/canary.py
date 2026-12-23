@@ -56,7 +56,7 @@ from kluster.components.apps import GPU_HOLD
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
-from kluster.conventions.alert import Playbook
+from kluster.conventions.alert import Citation
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -102,7 +102,7 @@ GPU_CANARY = ScheduledJob(
     period=dt.timedelta(minutes=10),
     deadline=dt.timedelta(minutes=3),
     starting_deadline=dt.timedelta(minutes=1),
-    playbook=Playbook('docs/operations.md', '11.1'),
+    playbook=Citation('docs/operations.md', '11.1'),
 )
 
 #: The cron line, written from the period, so the two cannot disagree.

@@ -436,17 +436,14 @@ CENSUS = (
     conventions.gateway.LegacyVhost(
         label='plain',
         upstream=conventions.gateway.PlainUpstream(host='plain.home.arpa', port=8096),
-        wave=conventions.gateway.RetirementWave.D,
     ),
     conventions.gateway.LegacyVhost(
         label='card',
         upstream=conventions.gateway.SelfSignedUpstream(host='card.home.arpa'),
-        wave=conventions.gateway.RetirementWave.D,
     ),
     conventions.gateway.LegacyVhost(
         label='console',
         upstream=conventions.gateway.SelfSignedUpstream(host='console.home.arpa', pass_host_header=True),
-        wave=conventions.gateway.RetirementWave.D,
         bare_name=True,
     ),
 )
