@@ -107,11 +107,6 @@ GATEWAY_BOOTSTRAP_HOST = 'gatewayBootstrapHost'
 #: (declarative/physical.md §2, "Roots are adopted from a bundle").
 TALOS_SECRETS_IMPORT = 'talosSecretsImport'
 
-
-class BootstrapHostRefused(ValueError):
-    """`GATEWAY_BOOTSTRAP_HOST` holds something other than a literal IP address."""
-
-
 #: Static host entries on the gateway's own resolver. Empty, and that is the
 #: design: the device name plane is DHCP-derived and served by that resolver,
 #: while every service is named by its public hostname and steered by the
@@ -418,9 +413,7 @@ async def main() -> None:
     try:
         recipients = config.require_secret_object(BUDGET_ALERT_RECIPIENTS)
     except pulumi.ConfigTypeError:
-        raise lib_config.ShapeRefused(
-            f'{BUDGET_ALERT_RECIPIENTS} must be a JSON list of addresses, and is not JSON'
-        ) from None
+        raise ValueError(f'{BUDGET_ALERT_RECIPIENTS} must be a JSON list of addresses, and is not JSON') from None
     _ = Guardrails(
         conventions.CLUSTER_NAME,
         tenancy_id=tenancy_id,
@@ -648,7 +641,7 @@ def _gateway(config: pulumi.Config) -> Gateway:
         try:
             _ = ip_address(bootstrap_host)
         except ValueError:
-            raise BootstrapHostRefused(
+            raise ValueError(
                 f'{GATEWAY_BOOTSTRAP_HOST} is {bootstrap_host!r}, which is not a literal IP '
                 'address. The apply this key exists for runs inside the cutover window, which '
                 'stops both home resolvers, so nothing on the LAN answers for a name at the '

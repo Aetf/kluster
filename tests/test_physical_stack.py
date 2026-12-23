@@ -584,8 +584,9 @@ async def test_a_bootstrap_host_that_is_a_name_is_refused_before_the_window_open
     """
     pulumi.runtime.set_all_config(dict(STACK_CONFIG) | {f'kluster:{physical.GATEWAY_BOOTSTRAP_HOST}': BOOTSTRAP_NAME})
 
-    with pytest.raises(physical.BootstrapHostRefused):
+    with pytest.raises(ValueError) as refused:
         await physical.main()
+    assert str(refused.value).startswith(f'{physical.GATEWAY_BOOTSTRAP_HOST} ')
 
 
 def test_the_pin_a_preview_shows_is_the_constant_the_repository_holds(ran: Run) -> None:
@@ -1710,7 +1711,7 @@ async def test_a_recipient_list_that_is_not_json_is_refused_without_its_value() 
         dict(STACK_CONFIG) | {'kluster:budgetAlertRecipients': 'one@example.invalid,two@example.invalid'}
     )
 
-    with pytest.raises(lib_config.ShapeRefused) as refused:
+    with pytest.raises(ValueError) as refused:
         await physical.main()
     assert str(refused.value).startswith(f'{physical.BUDGET_ALERT_RECIPIENTS} ')
     printed = ''.join(traceback.format_exception(refused.value))
