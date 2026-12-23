@@ -4893,7 +4893,21 @@ one-minute data for seven days.
    open never creates, as step 4 of §6.2 says; or the `ConfigMap`,
    `oci-metrics-pull`.
    `mise x -- kubectl -n monitoring describe pod` names which.
-5. **OCI refused the key** (`NotAuthenticated`, a 401). The key the
+5. **A store did not answer.** The log reads `<series> stopped reading
+   the newest <series> the history store holds` or `<series> stopped
+   writing the samples of <window>`, and the error it ends in is one of
+   reaching the store, such as `URLError(ConnectionRefusedError(111,
+   'Connection refused'))`, a `TimeoutError`, or an `HTTPError` naming
+   the status. The first is the history store, whose pod is
+   `vmsingle-history-<id>`: it is read before anything of a metric is
+   asked of OCI, so a run that stopped there on every metric asked OCI
+   for nothing. The second is vmagent's import endpoint.
+   `mise x -- kubectl -n monitoring get pods` says which is down. A
+   store whose pod sits in `Init` is its restore, step 7 of §6.2;
+   vmagent is step 4 of §6.4. The pull needs no repair: every run fails
+   until both answer, and the first run after that fills the gap, up to
+   seven days back.
+6. **OCI refused the key** (`NotAuthenticated`, a 401). The key the
    cluster holds is not one the reader's user carries. A mint leaves
    that behind until its ciphertext is applied:
    `credentials derived oci-metrics mint` retires the old key once the
@@ -4907,7 +4921,7 @@ one-minute data for seven days.
    neither holds it, re-run the mint and commit the file it writes.
    In every case, apply `k8s-base` through the merge chain: every run
    fails until that apply, and the next run after it fills the gap.
-6. **OCI refused the request** (`NotAuthorizedOrNotFound`). The
+7. **OCI refused the request** (`NotAuthorizedOrNotFound`). The
    reader's policy reads the metric namespaces `oci_blockstore` and
    `oci_vcn` of `physical`'s compartment and nothing else
    (credentials.md §3). A request that names neither is refused by the
@@ -4920,23 +4934,54 @@ one-minute data for seven days.
    `credentials derived oci-metrics mint` from one whose `conventions`
    name the namespace corrects the statement, and rotates the key with
    it: the key the cluster holds is retired once the new ciphertext is
-   written into the stack file. So go on as step 5 does: commit the
+   written into the stack file. So go on as step 6 does: commit the
    stack file and apply `k8s-base` through the merge chain. Until then
    every run fails, in both namespaces.
-7. **A target with no sample.** The log ends with `no sample of
-   <target> in the window`, after every other target was written, the
-   target written as a selector of its series, such as
-   `oci_blockstore{node="cp1",volume="boot"}` or
-   `oci_vcn{node="cp1"}`: OCI returned no series under that volume's or
-   that VNIC's OCID. The OCID is the one `physical` published for it
-   when `k8s-base` was last applied, so a volume replaced since, from
-   the workstation, or a node rebuilt since, whose VNIC is new, is one:
-   apply `k8s-base` again, which reads the new OCID. A series the log
-   reports `skipping` is the replaced resource's old one, which needs
-   nothing. Where the OCID is current, OCI has no series for it, and the
-   console's metrics page of the volume or of the VNIC says whether it
-   has any.
-8. **A series that names no resource.** The log reads `a series of
+8. **A target with no sample.** The log ends with a line for each
+   target the run wrote no sample of, after every other target was
+   written: `no sample of <target> in the window: <why>; <stored>`. The
+   target is written as a selector of its series, such as
+   `oci_blockstore{node="cp1",volume="boot"}` or `oci_vcn{node="cp1"}`.
+   `<why>` is one of:
+
+   -   `OCI returned no series of its OCID`: OCI answered every metric of
+       that namespace, and returned no series of that volume or that
+       VNIC in any;
+   -   `the run read nothing newer than the history store holds`: no
+       metric failed, and OCI either returned a series of the target
+       that ends at or before the newest sample stored, or was not
+       asked, the store holding samples up to the run;
+   -   `<n> of the <m> metrics of <namespace> stopped or named no
+       resource, each logged above`: those errors come first, and the
+       other steps answer them. The line goes on `and OCI answered <k>
+       with no series of its OCID` where the rest lack the target.
+
+   `<stored>` is `its newest stored sample is of <time>`, or `the run
+   read no stored sample of it` where the history store holds none of
+   the last seven days or did not answer, step 5.
+
+   **Either of the first two, with a sample stored less than an hour
+   before the line's own time**, is a run that came too soon after
+   another, such as one made by hand minutes after a good one: OCI has
+   not posted the minutes since. It needs nothing: the next hourly run
+   has newer samples to read, or names the target again.
+
+   **Either of them with an older sample, or none**, is a series that
+   ended under that OCID, or never began. One that ended is still
+   returned while another target's older window reaches it. The third
+   reads the same where it says that OCI answered some metrics without
+   the target and the log leaves another target of that namespace
+   unnamed, since the metrics that ran wrote that one. Where every
+   target of the namespace is named, the failed metrics are why.
+
+   The OCID is the one `physical` published for it when `k8s-base` was
+   last applied, so a volume replaced since, from the workstation, or a
+   node rebuilt since, whose VNIC is new, is one: apply `k8s-base`
+   again, which reads the new OCID. A series the log reports `skipping`
+   is the replaced resource's old one, which needs nothing. Where the
+   OCID is current, OCI has no series for it, and the console's metrics
+   page of the volume or of the VNIC says whether it has any.
+9. **A series that names no resource.** The log reads `a series of
    <series> carries no resourceId, only the dimensions <names>`: OCI
    answered with series of another shape than the query asks for,
    which groups each metric's series by the volume's or the VNIC's
@@ -4945,11 +4990,11 @@ one-minute data for seven days.
    dimensions the log names are what the new query reads. The runs
    between keep failing for that metric, and the first one after the
    fix merges fills the gap, up to seven days of it.
-9. **A plan of `k8s-base` refuses a map**: `physical`'s `volume_ids`
+10. **A plan of `k8s-base` refuses a map**: `physical`'s `volume_ids`
    or `vnic_ids` output holds no OCID for a volume or a node the census
    declares, the state a targeted `physical` apply leaves a resource it
    did not create in. Apply `physical`, then `k8s-base`.
-10. **Confirm**: the next run logs every target written and exits 0,
+11. **Confirm**: the next run logs every target written and exits 0,
    and both alerts resolve at the next evaluation after it. The history
    store answers `oci_blockstore_VolumeReadOps` for each volume, and
    `oci_vcn_VnicFromNetworkBytes` for each cloud node, up to the run.

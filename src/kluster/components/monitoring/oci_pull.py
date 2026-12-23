@@ -46,7 +46,11 @@ stopped, where a series named no resource, or where a target got no new
 sample, so the CronJob's last success stops moving: `OciMetricsPullFailed`
 reports the run once its deadline has passed, and `OciMetricsPullStale` the
 pull once its last success is older than its period allows. Both read the
-run as a whole, whichever namespace it failed in.
+run as a whole, whichever namespace it failed in. The run's log says of
+each target without a sample what the run knows of why (`Pulled.why`), and
+lays the gap on OCI only where OCI was asked and answered without the target.
+Beside it stands the time of the target's newest stored sample, which tells a
+run made too soon after another from a series that has ended.
 
 **Every request to OCI names the metric namespace** of the metric it asks
 for, which is what the reader's policy is conditioned on: a request that does
@@ -316,6 +320,12 @@ class Pulled:
     """Each series that stopped on an error, by its name in the stores, and where and why."""
     shapeless: dict[str, list[str]] = field(default_factory=dict)
     """Each series whose answer named no resource, by its name in the stores, and the dimensions it carried."""
+    answered: dict[str, set[Target]] = field(default_factory=dict)
+    """Each series OCI answered for the whole window, every series of it naming its resource, by its name in the
+    stores, and the targets the answer held a series of. A series that stopped, named no resource, or was not asked
+    for is not here."""
+    stored: dict[Target, dt.datetime] = field(default_factory=dict)
+    """The newest sample the history store holds per target, of any metric the run read there, within `BACKFILL`."""
 
     def missing(self, job: Job) -> list[Target]:
         """The targets the run wrote no sample of, in the settings' order."""
@@ -324,6 +334,24 @@ class Pulled:
     def failed(self, job: Job) -> bool:
         """Whether the run failed: a metric stopped, a series named no resource, or a target got nothing."""
         return bool(self.stopped or self.shapeless or self.missing(job))
+
+    def why(self, target: Target) -> str:
+        """What the run knows of why it wrote no sample of `target`, one of `missing`.
+
+        The gap is laid on OCI only where OCI answered every metric of the
+        target's namespace and returned a series of the target in none.
+        """
+        series = [f'{target.namespace}_{metric}' for metric in METRICS[target.namespace]]
+        without = [name for name in series if name in self.answered and target not in self.answered[name]]
+        if len(without) == len(series):
+            return 'OCI returned no series of its OCID'
+        failed = [name for name in series if name in self.stopped or name in self.shapeless]
+        if failed:
+            return (
+                f'{len(failed)} of the {len(series)} metrics of {target.namespace} stopped or named no resource, '
+                'each logged above'
+            ) + (f', and OCI answered {len(without)} with no series of its OCID' if without else '')
+        return 'the run read nothing newer than the history store holds'
 
 
 def _spans(start: dt.datetime, end: dt.datetime) -> Iterator[tuple[dt.datetime, dt.datetime]]:
@@ -389,10 +417,14 @@ def _pull_metric(
     except IO_ERRORS as exc:
         _stop(pulled, series, f'reading the newest {series} the history store holds', exc)
         return
+    for target, at in newest.items():
+        pulled.stored[target] = max(at, pulled.stored.get(target, at))
     # Per target, the newest sample already stored: what a sample has to be
     # newer than to be written.
     since = {target: max(newest.get(target, floor - _STEP), floor - _STEP) for target in targets.values()}
-    for span_start, span_end in _spans(min(since.values()) + _STEP, end):
+    returned: set[Target] = set()
+    spans = list(_spans(min(since.values()) + _STEP, end))
+    for span_start, span_end in spans:
         where = f'{span_start.isoformat()} to {span_end.isoformat()}'
         log.info('asking OCI for %s from %s', series, where)
         try:
@@ -422,6 +454,7 @@ def _pull_metric(
                     log.warning('skipping the series of %s, a resource the census does not declare', ocid)
                 pulled.skipped.add(ocid)
                 continue
+            returned.add(target)
             for point in stream.aggregated_datapoints or ():
                 stamp = cast('dt.datetime', point.timestamp)
                 if stamp > since[target]:
@@ -435,6 +468,8 @@ def _pull_metric(
                 return
         for target, points in samples.items():
             pulled.written[target] = pulled.written.get(target, 0) + len(points)
+    if spans and series not in pulled.shapeless:
+        pulled.answered[series] = returned
 
 
 def _stop(pulled: Pulled, series: str, step: str, exc: Exception) -> None:
@@ -465,7 +500,15 @@ def main(argv: Sequence[str] | None = None, *, now: dt.datetime | None = None) -
     log.info('pulling %d targets in %s', len(job.targets), job.compartment)
     pulled = pull(job, client=client_for(job), stores=Stores(job), now=now or dt.datetime.now(dt.UTC))
     for target in pulled.missing(job):
-        log.error('no sample of %s in the window: OCI returned no series of its OCID', target)
+        stored = pulled.stored.get(target)
+        log.error(
+            'no sample of %s in the window: %s; %s',
+            target,
+            pulled.why(target),
+            'the run read no stored sample of it'
+            if stored is None
+            else f'its newest stored sample is of {stored.isoformat()}',
+        )
     log.info(
         'wrote %d samples; skipped %d series of undeclared resources', sum(pulled.written.values()), len(pulled.skipped)
     )

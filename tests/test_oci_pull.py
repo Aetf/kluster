@@ -170,6 +170,9 @@ class History:
     #: The answer's `resultType`: `vector`, an instant query's, each row
     #: carrying one `value`; or `matrix`, a range query's, each carrying `values`.
     shape: Literal['vector', 'matrix'] = 'vector'
+    #: The requests answered 503, an error of reaching the store as any of
+    #: `IO_ERRORS` is: `GET` the history store's reads, `POST` vmagent's imports.
+    unavailable: set[Literal['GET', 'POST']] = field(default_factory=set)
     queries: list[str] = field(default_factory=list)
     imported: list[dict[str, Any]] = field(default_factory=list)
 
@@ -223,11 +226,17 @@ def history() -> Generator[tuple[History, str]]:
             assert url.path == '/api/v1/query', url.path
             (query,) = urllib.parse.parse_qs(url.query)['query']
             held.queries.append(query)
+            if 'GET' in held.unavailable:
+                self.send_error(503)
+                return
             self._reply({'status': 'success', 'data': {'resultType': held.shape, 'result': held.answer(query)}})
 
         def do_POST(self) -> None:
             assert self.path == '/api/v1/import', self.path
             body = self.rfile.read(int(self.headers['Content-Length'])).decode()
+            if 'POST' in held.unavailable:
+                self.send_error(503)
+                return
             held.imported.extend(json.loads(line) for line in body.splitlines() if line)
             self.send_response(204)
             self.end_headers()
@@ -273,10 +282,11 @@ def _settings(address: str, targets: Mapping[str, Target]) -> dict[str, Any]:
 
 @dataclass
 class Run:
-    """One run of the program's `main`, and what it asked of OCI."""
+    """One run of the program's `main`, what it asked of OCI, and what its pull recorded."""
 
     status: int
     telemetry: Telemetry
+    pulled: oci_pull.Pulled
 
 
 def _run(
@@ -301,16 +311,24 @@ def _run(
     settings = tmp_path / 'settings.json'
     settings.write_text(json.dumps(_settings(address, targets)))
     answering = Telemetry() if telemetry is None else telemetry
-    built = oci_pull.client_for
+    built, pull = oci_pull.client_for, oci_pull.pull
+    results: list[oci_pull.Pulled] = []
 
     def client_for(job: oci_pull.Job) -> Any:
         client = built(job)
         client.base_client.session.mount('https://', answering)
         return client
 
-    monkeypatch.setattr(oci_pull, 'client_for', client_for)
-    status = oci_pull.main([str(settings), str(credentials)], now=NOW)
-    return Run(status, answering)
+    def recorded(job: oci_pull.Job, *, client: Any, stores: oci_pull.Stores, now: dt.datetime) -> oci_pull.Pulled:
+        results.append(pull(job, client=client, stores=stores, now=now))
+        return results[-1]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(oci_pull, 'client_for', client_for)
+        patched.setattr(oci_pull, 'pull', recorded)
+        status = oci_pull.main([str(settings), str(credentials)], now=NOW)
+    (pulled,) = results
+    return Run(status, answering, pulled)
 
 
 def _recorded(ocid: str, metric: str) -> dict[int, float]:
@@ -699,3 +717,164 @@ def test_an_answer_of_a_shape_the_program_does_not_read_ends_the_run_with_its_tr
 
     assert len(held.queries) == 1
     assert held.imported == []
+
+
+def _all_but_drops() -> dict[str, list[dict[str, Any]]]:
+    """The responses of a fleet whose VNICs dropped nothing: no drop counter has a series."""
+    return {metric: streams for metric, streams in RESPONSES['responses'].items() if metric not in DROPS}
+
+
+def _history_store_down(held: History) -> Telemetry:
+    held.unavailable.add('GET')
+    return Telemetry()
+
+
+def _vmagent_down(held: History) -> Telemetry:
+    """The drop counters have nothing to write, so they alone run to their end, with no series of any VNIC."""
+    held.unavailable.add('POST')
+    return Telemetry(_all_but_drops())
+
+
+def _nothing_left_to_ask(held: History) -> Telemetry:
+    for namespace, metric in SERIES:
+        held.newest[f'{namespace}_{metric}'] = [(it.labels(), NOW.timestamp()) for it in _of(namespace).values()]
+    return Telemetry()
+
+
+def _one_target_stored_to_oci_s_newest(held: History) -> Telemetry:
+    """OCI is asked from the other targets' samples, and returns series of `BOOT1` with nothing new in them."""
+    newest = dt.datetime(2026, 11, 17, 9, 3, tzinfo=dt.UTC)
+    for metric in oci_pull.METRICS[BLOCKSTORE]:
+        held.newest[f'{BLOCKSTORE}_{metric}'] = [(TARGETS[BOOT1].labels(), newest.timestamp())]
+    return Telemetry()
+
+
+def _no_series_names_its_resource(held: History) -> Telemetry:
+    del held
+    return Telemetry(
+        {
+            metric: [stream | {'dimensions': {}} for stream in streams]
+            for metric, streams in RESPONSES['responses'].items()
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    'arrange',
+    [
+        _history_store_down,
+        _vmagent_down,
+        _nothing_left_to_ask,
+        _one_target_stored_to_oci_s_newest,
+        _no_series_names_its_resource,
+    ],
+)
+def test_a_gap_is_laid_on_oci_only_where_oci_answered_without_the_target(
+    tmp_path: Path,
+    key: tuple[str, str],
+    history: tuple[History, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    arrange: Callable[[History], Telemetry],
+) -> None:
+    """A run that fails for another reason gives no target the reason a run gives whose every request OCI answered with nothing."""
+    held, address = history
+
+    def reasons(name: str, telemetry: Telemetry) -> set[str]:
+        """The reason of each target the run wrote no sample of, each held to be in the line that names the target."""
+        caplog.clear()
+        (tmp_path / name).mkdir()
+        run = _run(tmp_path / name, key, address, monkeypatch, telemetry=telemetry)
+        assert run.status == 1
+        found = {target: run.pulled.why(target) for target in TARGETS.values() if not run.pulled.written.get(target)}
+        for target, why in found.items():
+            assert [line for line in _errors(caplog) if str(target) in line and why in line], target
+        return set(found.values())
+
+    laid_on_oci = reasons('oci-has-nothing', Telemetry({}))
+    assert laid_on_oci
+
+    given = reasons('another-reason', arrange(held))
+
+    assert given
+    assert not given & laid_on_oci
+
+
+#: A volume the census declares and OCI holds no series of, as one replaced since the settings were rendered is.
+UNSEEN = Target(BLOCKSTORE, node='cp3', volume='boot')
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_a_target_oci_lacks_is_laid_on_oci_whatever_the_rest_of_the_fleet_got(
+    tmp_path: Path,
+    key: tuple[str, str],
+    history: tuple[History, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The one replaced volume of a healthy fleet reads as it does where OCI answers with nothing of anybody."""
+    _, address = history
+
+    def errors(name: str, telemetry: Telemetry) -> list[str]:
+        caplog.clear()
+        (tmp_path / name).mkdir()
+        targets = {**TARGETS, 'ocid1.unseen': UNSEEN}
+        _ = _run(tmp_path / name, key, address, monkeypatch, targets=targets, telemetry=telemetry)
+        return _errors(caplog)
+
+    of_nobody = errors('oci-has-nothing', Telemetry({}))
+    of_the_rest = errors('oci-has-the-rest', Telemetry())
+
+    assert of_the_rest
+    assert of_the_rest == [line for line in of_nobody if str(UNSEEN) in line]
+
+
+def test_a_metric_that_stops_does_not_hide_that_the_others_lack_a_target(
+    tmp_path: Path, key: tuple[str, str], history: tuple[History, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two volumes without a sample beside one refused metric: OCI returned series of the one and none of the other.
+
+    The reasons differ, so the replaced volume shows before the refusal is repaired.
+    """
+    held, address = history
+    _ = _one_target_stored_to_oci_s_newest(held)
+    telemetry = Telemetry(refused=lambda metric, _: metric == 'VolumeThrottledIOs')
+
+    run = _run(tmp_path, key, address, monkeypatch, targets={**TARGETS, 'ocid1.unseen': UNSEEN}, telemetry=telemetry)
+
+    assert not {TARGETS[BOOT1], UNSEEN} & set(run.pulled.written)
+    assert run.pulled.why(UNSEEN) != run.pulled.why(TARGETS[BOOT1])
+
+
+def test_the_line_of_a_target_without_a_sample_gives_its_newest_stored_sample_of_any_metric(
+    tmp_path: Path,
+    key: tuple[str, str],
+    history: tuple[History, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A rebuilt node's old VNIC, one drop counter of which the other VNIC's older window still reaches.
+
+    Its series ended at different minutes, all stored, and the last of them is
+    what tells the operator that it ended rather than that the run came too soon.
+    """
+    held, address = history
+    ended = dt.datetime(2026, 11, 17, 9, 3, tzinfo=dt.UTC)
+    reached = 'VnicIngressDropsThrottle'
+    for metric in oci_pull.METRICS[VCN]:
+        at = ended if metric == reached else ended - dt.timedelta(hours=1)
+        held.newest[f'{VCN}_{metric}'] = [(TARGETS[VNIC2].labels(), at.timestamp())]
+    responses = {
+        metric: [stream for stream in streams if stream['dimensions']['resourceId'] != VNIC2 or metric == reached]
+        for metric, streams in RESPONSES['responses'].items()
+    }
+
+    run = _run(tmp_path, key, address, monkeypatch, telemetry=Telemetry(responses))
+
+    assert run.status == 1
+    (line,) = _errors(caplog)
+    assert str(TARGETS[VNIC2]) in line
+    assert ended.isoformat() in line
