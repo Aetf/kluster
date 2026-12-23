@@ -613,6 +613,13 @@
     §5.8 and §10.3's rows 42v and 45k say so, and
     [cluster/migration.md](../cluster/migration.md) §4 gives the reading
     of the zones that the cancellation starts with.
+*   **Updated:** 2026-12-23. §6.1's row of syncthing, the WebDAV server,
+    qbittorrent and seedwatch is the requests and limits their
+    components declare, over the peaks those cite: this cluster's own
+    readings for the first two, and for the last two the homelab host's,
+    where both are units outside the legacy cluster. Its sums, the
+    paragraphs around the table and §6.2's figure for Wave D follow. The
+    worker's 32 GiB holds them, and Wave D needs no window.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -3196,10 +3203,13 @@ legacy releases, less a margin of 1 GiB.
 
 **The applications fit under the transitional ceiling.** Requests are
 sized from what each runs at, as workloads.md §1 asks, and the peaks
-below are the legacy reference for each limit (cluster/migration.md §0
-rule 7); the legacy requests, immich's 4 GiB among them, were not. The
-database of immich is on the VPS today, so its move adds to the host,
-where the rest of the table replaces what legacy releases.
+below are the reference for each limit (cluster/migration.md §0 rule 7):
+the legacy cluster's, save in the row of syncthing, where the peaks of
+syncthing and the WebDAV server were read on this cluster, and those of
+qbittorrent and seedwatch on the homelab host. The legacy requests,
+immich's 4 GiB among them, were not sized so. The database of immich is
+on the VPS today, so its move adds to the host, where the rest of the
+table replaces what legacy releases.
 
 | At the home site, assumed | Today, peak | Request | Limit |
 | --- | --- | --- | --- |
@@ -3211,26 +3221,28 @@ where the rest of the table replaces what legacy releases.
 | immich's machine learning | 0.3, 4.0 GiB | 0.3 GiB | 6 GiB |
 | immich's database and Redis | 1.0 GiB | 0.36 GiB | 2.1 GiB |
 | jellyfin | 0.7, 3.5 GiB | 0.66 GiB | 6 GiB |
-| syncthing, the WebDAV server, qbittorrent, seedwatch | 0.4 GiB | 0.4 GiB | |
+| syncthing, the WebDAV server, qbittorrent, seedwatch | 0.7, 1.2 GiB | 0.68 GiB | 3.4 GiB |
 | shoko | 0.8 GiB | 0.62 GiB | 1.5 GiB |
-| **Total** | **every peak at once: about 15.5 GiB** | **about 4.6 GiB** | |
+| **Total** | **every peak at once: about 16.2 GiB** | **about 4.9 GiB** | |
 
 A row of two figures under "Today, peak" gives what the application runs
 at and then its peak, and a row with no peak counts in the total at its
-request. The requests take about a seventh of the worker's 32 GiB, and
+request. The requests take under a sixth of the worker's 32 GiB, and
 every peak at once about half of it. Those peaks do not fall together,
-and the limits bound each. **One peak is no reading**: immich's server
-was killed at 4 GiB, its legacy limit then, by a backlog of media jobs at
-full concurrency, so its limit is 12 GiB, and such a backlog could take
-up to 7.9 GiB more than the table's peak. Every peak at once would then
-come to about 23 GiB, which the worker holds. The table is an estimate by an
-assumed placement (nodes.md §1.1): a pod a fact or a declaration holds
-at home is counted there, and the scheduler may place a pod with no
-site constraint elsewhere. VolSync's movers stand outside the table:
-about a dozen run at 03:00 for minutes, a few hundred MB each by
-estimate, which the first week reads. **So the per-app sizing does not
-trigger the conditional ruling of §11.2**, on these numbers; Wave C's
-reading decides it (§6.3).
+and the limits bound each. **Two of the peaks are no ceiling.** The
+server of immich was killed at 4 GiB, its legacy limit then, by a
+backlog of media jobs at full concurrency, so its limit is 12 GiB, and
+such a backlog could take up to 7.9 GiB more than the table's peak. And
+no reading shows where the growth of qbittorrent's memory ends: it could
+take up to 1.4 GiB more, to its limit of 2 GiB. Every peak at once would
+then come to about 25 GiB, which the worker holds. The table is an
+estimate by an assumed placement (nodes.md §1.1): a pod a fact or a
+declaration holds at home is counted there, and the scheduler may place
+a pod with no site constraint elsewhere. VolSync's movers stand outside
+the table: about a dozen run at 03:00 for minutes, a few hundred MB each
+by estimate, which the first week reads. **So the per-app sizing does
+not trigger the conditional ruling of §11.2**, on these numbers; Wave
+C's reading decides it (§6.3).
 
 ### 6.2 Growing to fit, in windows
 
@@ -3251,7 +3263,7 @@ of its own. **One window is enough.**
 *   **Wave C's window** grows the worker from 10 GiB to about 16, for
     Wave C and Wave D together, and it is also the A380's bind, which
     replaces the domain anyway.
-*   **Wave D** needs none: qbittorrent and seedwatch take 0.25 GiB.
+*   **Wave D** needs none: qbittorrent and seedwatch take 0.6 GiB.
 
 ### 6.3 What is verified before the window grows the worker
 

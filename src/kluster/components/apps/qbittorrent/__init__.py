@@ -104,6 +104,10 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Estimate,
+    Memory,
+    Resources,
     application_namespace,
     immutable_config_map,
     restricted_container,
@@ -169,11 +173,68 @@ _OWNED = 'owned.json'
 #: each torrent added.
 _PROFILE_SIZE = 2
 
-#: What the init container asks for and is held to: one interpreter reading a
-#: file of a few dozen lines.
-_INIT_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
-    requests={'cpu': '10m', 'memory': '32Mi'},
-    limits={'cpu': '200m', 'memory': '64Mi'},
+#: What the server asks for and is held to on the worker, where its peer port
+#: and the NAS hold it. The memory request is what the host's server held
+#: resident at the reading, 499 MiB, rounded up to 8 MiB. That is above the 451
+#: MiB of anonymous memory cluster/nodes.md §4.4 sizes a request by, since that
+#: memory grew over the window. The CPU request is about twice the mean of the
+#: window, 0.052 cores, since the unit's counter gives a total and no 99th
+#: percentile of a rate, which that section takes.
+#:
+#: Its anonymous memory grew by 122 MiB over the window's last eighteen hours
+#: and was flat over the forty minutes after it. No reading says what grew, or
+#: that it has levelled off, so the memory limit is a judgment: four times what
+#: the server held, and three times the peak of its cgroup.
+#:
+#: What traffic fills is bounded, and no bound is read off the machine's
+#: memory. Among the bounds, at the defaults of release 5.3.1 under libtorrent
+#: 2.1.3, are the blocks waiting for the disk, 100 MiB
+#: (`Session\DiskQueueSize`); the peers a torrent remembers, 3000 (libtorrent's
+#: `max_peerlist_size`), under 100 MiB over 500 torrents; a copy of the torrent
+#: list for each of 15 sessions of the interface
+#: (`WebUI\SessionsCountLimit`); and, for each of 500 connections
+#: (`Session\MaxConnections`), 500 KiB waiting to be sent
+#: (`Session\SendBufferWatermark`) and 2 MiB received (libtorrent's
+#: `max_peer_recv_buffer_size`). The host's profile sets none of those keys. It
+#: does lift the session's limit on upload slots, 20 by default
+#: (`Session\MaxUploads=-1`), so what bounds how many send buffers fill is the
+#: 500 connections.
+#:
+#: All of them full would pass the limit. They do not fill together: a send
+#: buffer is filled to half of what its peer took in the last second, and a
+#: receive buffer grows only while what a peer sends fills it. The limit stops a
+#: leak, or a heap that fragments without end, which nothing in the server does:
+#: its own memory limit, `MemoryWorkingSetLimit`, is not compiled in on Linux.
+#: The payloads it reads from the NAS fill the page cache under the limit too,
+#: and the kernel reclaims that first.
+#:
+#: The CPU limit is an eighth of the worker's cores, above the one core a
+#: recheck hashes on (`Session\HashingThreadsCount`), and stops the server's
+#: other threads from spinning over the rest.
+_RESOURCES = Resources(
+    Memory(request=504, limit=2048),
+    Cpu(request=100, limit=2000),
+    Estimate(
+        "no reading on this cluster covers it. The homelab host's own unit, `qbittorrent-nox@aetf.service`, at the "
+        'same releases of the server and of libtorrent, read over the 24 hours to 2026-12-23 21:01Z: 499 MiB resident, '
+        '513 MiB at its highest, 451 MiB of it anonymous and up from 329 MiB eighteen hours before; 661 MiB at the '
+        "peak of its cgroup; and 4,509 CPU-seconds, of the host's i9. Those are another kernel's and another C "
+        "library's, and the host reads the payloads from ZFS, whose cache no cgroup is charged for"
+    ),
+)
+
+#: What the init container asks for and is held to. It ends before the server
+#: starts and asks for less than it, so it adds nothing to what the pod
+#: reserves. The limits stop a merge that loops over a file it cannot read from
+#: growing, or spinning, on the worker.
+_INIT_RESOURCES = Resources(
+    Memory(request=16, limit=64),
+    Cpu(request=10, limit=200),
+    Estimate(
+        'no reading covers it, on this cluster or on the host, which runs no merge: it is one interpreter reading a '
+        'file of a few dozen lines, and ends sooner than the two 30-second scrapes a rate needs (cluster/nodes.md '
+        "§4.4). In the pinned image, on a workstation, the merge's interpreter held 11 MiB at its highest"
+    ),
 )
 
 #: The prefix an older release kept the interface's settings under, which the
@@ -406,7 +467,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                             value_from=k8s.core.v1.EnvVarSourceArgs(secret_key_ref=_API_KEY),
                         )
                     ],
-                    resources=_INIT_RESOURCES,
+                    resources=_INIT_RESOURCES.requirements(),
                     security_context=restricted_container(),
                     volume_mounts=[
                         profile,
@@ -445,12 +506,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                     startup_probe=k8s.core.v1.ProbeArgs(http_get=interface, period_seconds=10, failure_threshold=30),
                     readiness_probe=k8s.core.v1.ProbeArgs(http_get=interface, period_seconds=10, timeout_seconds=5),
                     liveness_probe=k8s.core.v1.ProbeArgs(http_get=interface, period_seconds=30, timeout_seconds=10),
-                    # The memory is the host process's running size, with room
-                    # for the disk cache the limit bounds.
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '100m', 'memory': '192Mi'},
-                        limits={'cpu': '2', 'memory': '1Gi'},
-                    ),
+                    resources=_RESOURCES.requirements(),
                     security_context=restricted_container(),
                     volume_mounts=[
                         profile,

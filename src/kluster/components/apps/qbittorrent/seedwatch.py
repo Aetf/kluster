@@ -58,6 +58,10 @@ from kluster.conventions.routes import Exposure, Proxied, Route
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Estimate,
+    Memory,
+    Resources,
     immutable_config_map,
     restricted_container,
 )
@@ -111,6 +115,28 @@ DOWNLOADS = 'Downloads'
 #: The claim of its data directory, in GiB: two append-only logs of a few
 #: megabytes.
 _DATA_SIZE = 1
+
+#: What it asks for and is held to on the worker, where the NAS holds it. The
+#: memory request is what the host's process held resident at the reading, 119
+#: MiB, rounded up to 8 MiB. It stands in for the anonymous memory
+#: cluster/nodes.md §4.4 sizes a request by, 102 MiB, and errs high by the
+#: pages of its binary. Its high-water mark moved by 2 MiB over the window's
+#: last eighteen hours, so it does not grow with its passes, and the memory
+#: limit is over twice the peak of its cgroup: it stops a pass, whose size is
+#: the torrents' file lists, from growing without end. The host's CPU use
+#: averaged 0.003 cores, so the CPU request is the least that section gives a
+#: container. The CPU limit is half a core, and stops a pass that spins from
+#: taking a whole one.
+_RESOURCES = Resources(
+    Memory(request=120, limit=512),
+    Cpu(request=10, limit=500),
+    Estimate(
+        "no reading on this cluster covers it. The homelab host's own container of it, `seedwatch.service`, read over "
+        'the 24 hours to 2026-12-23 21:01Z: 119 MiB resident, 181 MiB at its highest; 218 MiB at the peak of its '
+        "cgroup, page cache included; and 223 CPU-seconds, of the host's i9. Those are another kernel's, and the host "
+        'stats the seeding tree on its own ZFS, where the pod stats it over NFS'
+    ),
+)
 
 #: What answers once the web server listens: the report, which is in memory.
 _REPORT = '/api/report'
@@ -328,12 +354,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
                     ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
                     readiness_probe=k8s.core.v1.ProbeArgs(http_get=report, period_seconds=10),
                     liveness_probe=k8s.core.v1.ProbeArgs(http_get=report, period_seconds=60, timeout_seconds=10),
-                    # The memory is the host process's running size with room
-                    # for a pass over every torrent's file list.
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '10m', 'memory': '64Mi'},
-                        limits={'cpu': '500m', 'memory': '256Mi'},
-                    ),
+                    resources=_RESOURCES.requirements(),
                     security_context=restricted_container(),
                     volume_mounts=[
                         k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA_DIR),
