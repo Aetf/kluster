@@ -10,13 +10,13 @@ certificate's expiry:
     what moved and `--force`; `--force` sets the replacement permission the
     instance's hooks read (`kluster.lib.state_backend.permission`), and
     `--replace` sets it and replaces the box whether or not anything moved.
--   **A create beside a held address**: a create of the instance while the
-    reserved address -- as the refresh reads it, or the import that adopts
-    it -- is assigned to something and the refreshed state holds no instance
-    is refused, with `--force` or without (`creates_beside_held_address`).
-    That is a box another workstation's run launched and has not landed the
-    checkpoint of, or one the stack does not know: a second box beside it
-    would take the address from it.
+-   **A create beside a held address**: a create of the instance, the
+    refreshed state holding none, is refused, with `--force` or without,
+    unless OCI answers the reserved address `AVAILABLE`, which is assigned
+    to nothing (`creates_beside_held_address`). An assigned address is a box
+    another workstation's run launched and has not landed the checkpoint of,
+    or one the stack does not know: a second box beside it would take the
+    address from it.
 -   **A replacement of an adopted resource**: the engine refuses to replace a
     resource whose declaration still carries an import id, and fails the
     `up` at that step, after every step before it has run
@@ -81,8 +81,23 @@ BOX_STEPS = frozenset({'create', 'replace', 'create-replacement', 'delete-replac
 #: clear (`kluster.lib.state_backend.render.bill_of_materials`).
 BILL_OF_MATERIALS = 'extendedMetadata'
 
-#: The outputs of the reserved address that say it is pointed at something.
-ASSIGNMENT = ('assignedEntityId', 'privateIpId')
+#: The output of the reserved address that says whether it is assigned: OCI's
+#: `lifecycleState`. The provider writes it on every read, and each of
+#: `assignedEntityId` and `privateIpId` only where OCI answers one, so the two
+#: ids still name a lost box once the address is assigned to nothing (`SetData`
+#: in `core_public_ip_resource.go` of `terraform-provider-oci` v9.12.0, which
+#: `pulumi-oci` 5.6.0 bridges).
+ADDRESS_STATE = 'state'
+
+#: The state of a reserved address assigned to nothing, the one a box is
+#: launched under: what OCI documents an address left unassigned to settle in
+#: (`UpdatePublicIp`).
+ADDRESS_AVAILABLE = 'AVAILABLE'
+
+#: The states of a reserved address on something, or being moved onto it: in
+#: both OCI answers `assignedEntityId`, in the second naming the target
+#: (`GetPublicIpByPrivateIpId`).
+ADDRESS_ASSIGNED = ('ASSIGNED', 'ASSIGNING')
 
 #: The step operations that replace a resource: under `delete_before_replace`
 #: the engine emits `delete-replaced` first, carrying only the old state, then
@@ -217,7 +232,10 @@ def _address_outputs(preview: Preview) -> Mapping[str, object] | None:
     """The reserved address's outputs as the provider answers them now.
 
     What a refresh or an import read (`Preview.read`), else the state a step
-    of the address starts from. An import's own `resourcePreEvent` carries no
+    of the address starts from, and None where the state holds no address and
+    the run reserves one. An address the refresh dropped reads as no outputs:
+    the provider takes one OCI answers `UNASSIGNED` or `TERMINATED`, or does
+    not find, out of the state. An import's own `resourcePreEvent` carries no
     such state -- its read comes after it, on its `resOutputsEvent` -- and an
     `update` that follows the import starts from what the import read.
     """
@@ -231,36 +249,43 @@ def _address_outputs(preview: Preview) -> Mapping[str, object] | None:
     return None
 
 
-def held_address(preview: Preview) -> str | None:
-    """What the reserved address, as the provider answers it now, is assigned to, or None while it is assigned to nothing."""
-    outputs = _address_outputs(preview)
-    if outputs is None:
-        return None
-    for key in ASSIGNMENT:
-        if isinstance(value := outputs.get(key), str) and value:
-            return value
-    return None
-
-
 def creates_beside_held_address(preview: Preview) -> str | None:
-    """Why the preview would launch a box beside the one the address points at, or None where it would not.
+    """Why the preview would launch a box beside one the address may be on, or None where it would not.
 
     A create of the instance -- not a replacement, so the refreshed state
-    holds no instance -- while the address, refreshed or imported, is
-    assigned. On a first launch, or after the box is lost, the address is
-    assigned to nothing: the instance's termination deletes the private
-    address it pointed at.
+    holds no instance -- while the address, refreshed or imported, is in any
+    state but `ADDRESS_AVAILABLE`. A state that settles nothing, one in
+    passing or none at all, refuses like an assigned one: a second box beside
+    a live one costs more than another plan. So does an address the refresh
+    dropped, since OCI answers one that is gone and one the key may not read
+    alike. On a first launch the state holds no address, and after the box is
+    lost the address is assigned to nothing: the instance's termination
+    deletes the private address it was on.
     """
     if not any(step.op == 'create' for step in box_steps(preview)):
         return None
-    held = held_address(preview)
-    if held is None:
+    outputs = _address_outputs(preview)
+    if outputs is None or (state := outputs.get(ADDRESS_STATE)) == ADDRESS_AVAILABLE:
         return None
-    return (
-        f'this run would launch a box while the reserved address {settings.ADDRESS} is assigned to {held} and '
-        "the stack's state holds no box: that is a box another workstation launched and has not landed the "
-        'checkpoint of, or one the stack never declared. Land that checkpoint, or terminate that box by hand '
-        '(never import it), and plan again'
+    launch = (
+        f"this run would launch a box, the stack's state holding none, while the reserved address {settings.ADDRESS} "
+    )
+    if state in ADDRESS_ASSIGNED:
+        return launch + (
+            f'is {state} to {outputs.get("assignedEntityId")}: that is a box another workstation launched and has '
+            'not landed the checkpoint of, or one the stack never declared. Land that checkpoint, or terminate that '
+            'box by hand (never import it), and plan again'
+        )
+    if not outputs:
+        return launch + (
+            "is in that state and the refresh found no such address in OCI: it is deleted, or this run's key may not "
+            'read it. Read it in the OCI console. Once it is gone there, '
+            f'`operator-stack {STACK} pulumi --issue N refresh` takes it out of the state. The checkpoint that '
+            f'run writes lands and merges first, and `{permission.REMEDY}` then reserves another address'
+        )
+    return launch + (
+        f'reads as {state or "no state at all"}, which does not say that no box holds it. Read the address in OCI, '
+        'and plan again once it settles'
     )
 
 

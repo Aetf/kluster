@@ -2726,9 +2726,30 @@ def _replacement(*, before: dict[str, str] = BEFORE, after: dict[str, str] = AFT
     ]
 
 
-def _address(assigned: str) -> list[dict[str, Any]]:
-    """The reserved address, refreshed: assigned to `assigned`, or to nothing where that is empty."""
-    outputs = {'ipAddress': settings.ADDRESS, 'assignedEntityId': assigned, 'privateIpId': assigned}
+def _address_outputs(state: str | None, assigned: str | None) -> dict[str, Any]:
+    """The reserved address's outputs as a read of the provider leaves them, OCI answering `state`.
+
+    `SetData` (`core_public_ip_resource.go`, terraform-provider-oci v9.12.0)
+    writes `state` and `assignedEntityType` on every read, and each of the two
+    ids only where OCI answers one. So `assigned` is what the address was last
+    on wherever a state was read before, whether it is on it still or not, and
+    None on an import of an address on nothing, which reads into no state.
+    """
+    outputs = {
+        'ipAddress': settings.ADDRESS,
+        'lifetime': 'RESERVED',
+        'assignedEntityType': 'PRIVATE_IP' if state in ('ASSIGNED', 'ASSIGNING') else '',
+    }
+    if state is not None:
+        outputs['state'] = state
+    if assigned is not None:
+        outputs |= {'assignedEntityId': assigned, 'privateIpId': assigned}
+    return outputs
+
+
+def _address(assigned: str, state: str | None = 'ASSIGNED') -> list[dict[str, Any]]:
+    """The reserved address, refreshed: in `state`, its ids naming `assigned`."""
+    outputs = _address_outputs(state, assigned)
     refreshed = {'op': 'refresh', 'urn': ADDRESS_URN, 'type': ADDRESS_TYPE, 'new': {'outputs': outputs}}
     same = {'op': 'same', 'urn': ADDRESS_URN, 'type': ADDRESS_TYPE, 'old': {'outputs': outputs}}
     return [{'resOutputsEvent': {'metadata': refreshed}}, {'resourcePreEvent': {'metadata': same}}]
@@ -2899,14 +2920,73 @@ def test_a_create_beside_a_held_address_is_refused_whatever_the_flags(repository
     assert fake.ups() == []
 
 
-def test_a_create_while_the_address_points_at_nothing_is_a_launch(repository: Repository) -> None:
-    # A first launch, or one after the box is lost: the termination deleted the
-    # private address the reservation pointed at.
-    fake = FakePulumi(printed=_planned(_box('create', before=None), *_address('')))
+#: The address as a first launch plans it: no state holds it, so nothing is
+#: read of it and the run reserves it.
+RESERVING = {
+    'resourcePreEvent': {
+        'metadata': {
+            'op': 'create',
+            'urn': ADDRESS_URN,
+            'type': ADDRESS_TYPE,
+            'old': None,
+            'new': {'inputs': {'lifetime': 'RESERVED'}},
+        }
+    }
+}
+#: The address as the refresh drops it from the state, and the run reserving
+#: another: the refresh's `resOutputsEvent` carries no new side
+#: (`RefreshStep.New`, pkg/resource/deploy/step.go at 3.274.1).
+DROPPED = [
+    {'resOutputsEvent': {'metadata': {'op': 'refresh', 'urn': ADDRESS_URN, 'type': ADDRESS_TYPE, 'new': None}}},
+    RESERVING,
+]
 
-    assert _appliance(repository, fake).up(yes=True, force=True) == driver.NOTHING_PLANNED
 
+@pytest.mark.parametrize(
+    'address',
+    # The lost box's address is on nothing, and its ids still name the box.
+    [_address('ocid1.privateip.lost', 'AVAILABLE'), [RESERVING]],
+    ids=['lost-box', 'first-launch'],
+)
+def test_a_create_while_the_address_is_on_nothing_waits_for_force_and_goes_ahead_with_it(
+    repository: Repository, address: list[dict[str, Any]]
+) -> None:
+    fake = FakePulumi(printed=_planned(_box('create', before=None), *address))
+    run = _appliance(repository, fake)
+
+    assert run.up(yes=True) == driver.PLANNED
+    assert fake.ups() == []
+
+    assert run.up(yes=True, force=True) == driver.NOTHING_PLANNED
     assert len(fake.ups()) == 1
+
+
+@pytest.mark.parametrize(
+    ('address', 'said'),
+    [
+        # Being moved onto a box: OCI names the one it is moved to.
+        (_address('ocid1.privateip.target', 'ASSIGNING'), 'ocid1.privateip.target'),
+        (_address('ocid1.privateip.box', 'PROVISIONING'), 'PROVISIONING'),
+        (_address('ocid1.privateip.box', 'UNASSIGNING'), 'UNASSIGNING'),
+        (_address('ocid1.privateip.box', 'TERMINATING'), 'TERMINATING'),
+        # OCI answered no state, which the provider writes as an empty one.
+        (_address('ocid1.privateip.box', ''), None),
+        (_address('ocid1.privateip.box', None), None),
+        (DROPPED, None),
+    ],
+    ids=['assigning', 'provisioning', 'unassigning', 'terminating', 'empty', 'missing', 'dropped-by-the-refresh'],
+)
+def test_a_create_while_the_address_does_not_read_as_on_nothing_is_refused_with_force(
+    repository: Repository, address: list[dict[str, Any]], said: str | None
+) -> None:
+    fake = FakePulumi(printed=_planned(_box('create', before=None), *address))
+
+    with pytest.raises(Refused) as refused:
+        _ = _appliance(repository, fake).up(yes=True, force=True)
+    if said is not None:
+        assert said in str(refused.value)
+
+    assert fake.ups() == []
 
 
 def test_plan_names_a_create_beside_a_held_address_and_applies_nothing(
@@ -2925,7 +3005,7 @@ def test_plan_names_a_create_beside_a_held_address_and_applies_nothing(
 UNKNOWN = '04da6b54-80e4-46f7-96ec-b56ff0331ba9'
 
 
-def _imported_address(assigned: str, *, repointed: bool) -> list[dict[str, Any]]:
+def _imported_address(state: str, assigned: str | None, *, repointed: bool) -> list[dict[str, Any]]:
     """The reserved address imported rather than refreshed, in the events the pinned engine emits for it.
 
     The state holds no address, so the refresh reads none, and the preview
@@ -2944,7 +3024,7 @@ def _imported_address(assigned: str, *, repointed: bool) -> list[dict[str, Any]]
         (`continueResourceImportEvent`, pkg/resource/deploy/step_generator.go):
         re-pointing `privateIpId` at a box being created, which is unknown.
     """
-    outputs = {'ipAddress': settings.ADDRESS, 'assignedEntityId': assigned, 'privateIpId': assigned}
+    outputs = _address_outputs(state, assigned)
     inputs = {'lifetime': 'RESERVED', 'privateIpId': assigned}
     goal = {'lifetime': 'RESERVED', 'privateIpId': UNKNOWN if repointed else assigned}
     imported = {'inputs': inputs, 'outputs': outputs}
@@ -2985,7 +3065,10 @@ def test_a_create_beside_an_imported_held_address_is_named_by_plan_and_refused_b
 ) -> None:
     # The address is adopted on the run that creates the box: what the import
     # read is all that says the old box still holds it.
-    events = (_box('create', before=None), *_imported_address('ocid1.privateip.elsewhere', repointed=repointed))
+    events = (
+        _box('create', before=None),
+        *_imported_address('ASSIGNED', 'ocid1.privateip.elsewhere', repointed=repointed),
+    )
     fake = FakePulumi(printed=_planned(*events))
     run = _appliance(repository, fake)
 
@@ -3004,7 +3087,9 @@ def _moved(printed: str) -> list[appliance.Moved]:
 
 
 def test_a_create_beside_an_imported_address_assigned_to_nothing_is_a_launch(repository: Repository) -> None:
-    fake = FakePulumi(printed=_planned(_box('create', before=None), *_imported_address('', repointed=True)))
+    fake = FakePulumi(
+        printed=_planned(_box('create', before=None), *_imported_address('AVAILABLE', None, repointed=True))
+    )
 
     assert _appliance(repository, fake).up(yes=True, force=True) == driver.NOTHING_PLANNED
 
@@ -3356,7 +3441,7 @@ def test_a_replacement_of_an_adopted_resource_is_refused_before_up_naming_it(
 ) -> None:
     # The engine would fail the `up` at that step, after every step before it
     # -- the terminate of the box among them on the cutover's run.
-    fake = FakePulumi(printed=_planned(*events, *_address('')))
+    fake = FakePulumi(printed=_planned(*events, *_address('ocid1.privateip.box')))
 
     with pytest.raises(Refused) as refused:
         _ = _appliance(repository, fake).up(yes=True, force=True)
@@ -3388,7 +3473,7 @@ def unanswered(monkeypatch: pytest.MonkeyPatch) -> list[Mapping[str, str]]:
 def test_a_backend_whose_traffic_is_dropped_does_not_answer(
     repository: Repository, unanswered: list[Mapping[str, str]]
 ) -> None:
-    fake = FakePulumi(printed=_planned(*_address('')))
+    fake = FakePulumi(printed=_planned(*_address('ocid1.privateip.box')))
     run = _open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.BACKEND_SILENT
@@ -3406,7 +3491,7 @@ def test_a_checkout_with_no_bundle_is_refused_before_anything_runs(repository: R
     # The run's hooks connect with the bundle and the driver reads the backend
     # through it, so a run without one would fail only after it had written.
     shutil.rmtree(workstation.slots(repository.checkout) / stack_environment.BUNDLE_SLOT)
-    fake = FakePulumi(printed=_planned(*_address('')))
+    fake = FakePulumi(printed=_planned(*_address('ocid1.privateip.box')))
     run = _open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT)
 
     for act in (run.plan, lambda: run.up(yes=True)):
