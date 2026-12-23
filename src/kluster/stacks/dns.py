@@ -67,9 +67,9 @@ async def main() -> None:
     physical = stacks.reference(conventions.STACK_NAMES.physical)
 
     # The whole declaration, as blocks: what belongs to no application, and
-    # what the legacy VPS still serves until each application migrates. Which
-    # zones a block appears in is the block's own first column, so this loop
-    # has no zone in it but the one it is building.
+    # what still points at the legacy VPS. Which zones a block appears in is
+    # the block's own first column, so this loop has no zone in it but the one
+    # it is building.
     blocks = (*base.blocks(anchors=_anchor_addresses(physical)), *LEGACY)
     zones = {
         zone: ManagedZone(

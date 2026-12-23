@@ -36,11 +36,11 @@ which serves from the cluster (rfc-008 §5.4). Of Wave B, every
 application is wired but Grafana, which `k8s-base` declares (rfc-008 §5.5): a
 relay for each row of the census that names a device (`DEVICES`); the doors;
 and the three with a store of their own, golinks, emailproxy and spoolman. Of
-Wave C, immich and jellyfin are wired, the route row of each held, and shoko,
-at home alone (rfc-008 §5.6). Of no wave is the memory service, which the
-legacy cluster does not run: it signs nobody in, and takes a call that carries
-a token of the portal's, whose issuer it is handed with the pods that serve
-it. An application that signs in through the portal is handed its client of
+Wave C, immich, jellyfin and shoko are wired (rfc-008 §5.6). Of no wave is the
+memory service, which the legacy cluster does not run: it signs nobody in, and
+takes a call that carries a token of the portal's, whose issuer it is handed
+with the pods that serve it. An
+application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer, which the
 homeserver takes with the portal's workload, since its pod starts after the

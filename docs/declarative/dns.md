@@ -11,16 +11,15 @@ DNS controller (architecture.md §6.4); the standalone DNSControl repo
 > dnsconfig.js (6 zones; roughly half the records are not
 > cluster-related). Declared since 2026-08-25:
 > `src/kluster/components/dns/` holds the record model and the block
-> (`record.py`), the base records (`base.py`), the app records the
-> legacy VPS still serves (`legacy.py`, transitional — §6), the
-> resolvers' rule list with the derivations that produce its rows
-> (`rewrites.py`), the rest of what the resolvers are configured with
-> (`resolver_settings.py`, `aliases.py`, `blocklists.py`), and the two
-> components that turn data into resources (`zone.py`, and `resolver.py`
-> over the custom provider in `src/kluster/providers/adguard/`). The
-> route rows themselves are a convention,
-> `src/kluster/conventions/routes.py`, because `apps` and `dns` both
-> read them (README.md §2). **A merge applies this stack**, the zones
+> (`record.py`), the base records (`base.py`), the legacy VPS's own
+> anchor (`legacy.py`, transitional — §6), the resolvers' rule list
+> with the derivations that produce its rows (`rewrites.py`), the rest
+> of what the resolvers are configured with (`resolver_settings.py`,
+> `aliases.py`, `blocklists.py`), and the two components that turn data
+> into resources (`zone.py`, and `resolver.py` over the custom provider
+> in `src/kluster/providers/adguard/`). The route rows themselves are a
+> convention, `src/kluster/conventions/routes.py`, because `apps` and
+> `dns` both read them (README.md §2). **A merge applies this stack**, the zones
 > and the resolvers' configuration alike, through the deploy chain
 > ([framework/ci.md](../framework/ci.md) §3). Rows R1 and R2 of
 > [sources-of-truth.md](../sources-of-truth.md) hold the readings, and
@@ -302,8 +301,7 @@ which is the zone the scope sheds at the end of Wave D), since the
 gateway asks for the wildcard and never the apex (§4,
 `gateway/container.py`); and a single name a record block
 (`dns/base.py`, `dns/legacy.py`) or a route row
-(`conventions/routes.py`) declares, which is what the legacy VPS obtains
-for a name it serves off the proxy; and, for a raw port of the route
+(`conventions/routes.py`) declares; and, for a raw port of the route
 census that serves its own TLS, the names it is dialed at, together in
 one certificate from the cluster's issuer (§4 item 2). A lone `*.<zone>`
 from a permitted issuer for a zone outside that scope is as much a
@@ -504,8 +502,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     private address, and that mechanism has no IPv6 counterpart. Dropped at
     import: `abacus.hosts` (the machine no longer exists — its
     dependents, the Abacus overlay entry and the jupyter/mc records, went
-    with it). `archvps.hosts` is **not** dropped: every app record that
-    has not migrated targets it, and it is deleted in Wave F, before the
+    with it). `archvps.hosts` is **not** dropped: every CNAME that still
+    names the VPS targets it, and it is deleted in Wave F, before the
     VPS is cancelled (§6). The state-backend micro deliberately gets
     **no anchor**: clients pin its IP (`verify-full`, SAN = IP literal)
     so the state backend's hot path never depends on this stack
@@ -597,9 +595,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
 -   **Zone sets, not copy-paste**: `conventions` names the zone sets a
     route row is declared against and a record block names in its header.
     `PRIMARY_ONLY` is the primary alone — every route's default, both
-    anchor blocks, the overlay block, and every application name the
-    legacy VPS still serves. `WEB_ZONES` is the zones whose apex and
-    `www` are served: the primary and the website co-host.
+    anchor blocks, and the overlay block. `WEB_ZONES` is the zones whose
+    apex and `www` are served: the primary and the website co-host.
     `PARKED_ZONES` is the pair held and not served (below).
     `ZONE_FAMILY` is the family pair, taxonomy only, so that
     `ALL_ZONES` — every zone the stack declares, which is what the
@@ -945,10 +942,11 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > `jiahui.love` publishes no record: it is that zone's apex record,
 > which `dns` holds at the balancer's addresses (§2, §6). Of Wave C,
 > the program wires immich and jellyfin, whose `photos` and `tube` rows
-> are held, so nothing publishes a record or a rewrite of either until
-> their cut; and shoko, on `lan` alone, whose name `dns` rewrites to the
-> `lan` VIP and which publishes no record. Jellyfin's discovery port is
-> heard, so it has no name.
+> are cut, so `apps` publishes both records, `photos` direct and `tube`
+> through the proxy, and `dns` rewrites `photos` to the `lan` VIP and
+> `tube` to the `media` VIP; and shoko, on `lan` alone, whose name `dns`
+> rewrites to the `lan` VIP and which publishes no record. Jellyfin's
+> discovery port is heard, so it has no name.
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers
@@ -1187,13 +1185,10 @@ deploy the application and give it the name.
     creates (§1). A window's applications cut together, in one pull
     request.
 
-**`legacy.py` is one block per application**, because the unit of every
-remaining edit to it is a cut: each block is deleted whole when the
-application named in its header is cut, and the module empties block by
-block through Wave F, with no row of a shared tuple to pick out. A block whose
-header names no application is a block no migration will ever delete,
-publishing a name no component will ever claim, so it is dropped rather
-than carried.
+**`legacy.py` holds the VPS's own anchor, and no application's name.** An
+application that has not moved has no block there to delete and no row to
+hold, so it lands published (cluster/migration.md §0 rule 1). The module
+goes with the anchor in Wave F.
 
 Base records import wholesale into the `dns` stack early. **The web
 origin is two blocks, split by what answers.** In the zones whose apex

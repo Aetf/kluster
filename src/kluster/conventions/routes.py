@@ -692,13 +692,11 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # their request open for as long as their content lasts.
         'immich': Exposure(
             routes=(
-                Held(
-                    Route(
-                        'photos',
-                        internet=Direct('uploads larger than the proxy accepts'),
-                        lan=REWRITE,
-                        answers=Answers.HELD_OPEN,
-                    )
+                Route(
+                    'photos',
+                    internet=Direct('uploads larger than the proxy accepts'),
+                    lan=REWRITE,
+                    answers=Answers.HELD_OPEN,
                 ),
             )
         ),
@@ -709,7 +707,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # discovery is a broadcast to a port fixed in the server's code, heard
         # on the home segments.
         'jellyfin': Exposure(
-            routes=(Held(Route('tube', internet=PROXIED, media=REWRITE, answers=Answers.HELD_OPEN)),),
+            routes=(Route('tube', internet=PROXIED, media=REWRITE, answers=Answers.HELD_OPEN),),
             ports=(Port('jellyfin-discovery', 7359, Transports.UDP, media=Heard()),),
         ),
         # The anime library's metadata server (rfc-008 §5.6), at home on `lan`

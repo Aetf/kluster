@@ -560,29 +560,37 @@ def test_the_website_co_host_carries_no_name_of_the_primarys_applications() -> N
     """It answers for the website and for names of its own, never for a name of the primary's applications.
 
     Every application here holds one SSO cookie domain and one registered
-    redirect URI, so a second hostname for one is a login that loops. An
-    application's name in this census is a CNAME to an anchor in the
-    primary. The co-host's names of its own are not that, and neither is
-    anything shared with the primary by block. The anchor and the overlay
-    block, the other names a copy would bring, are held to the primary by the
-    case below. The website's `www`, which both zones carry, is a row's, and
-    the route-side case holds it.
+    redirect URI, so a second hostname for one is a login that loops. The
+    co-host's names of its own are no application's, and neither is anything
+    shared with the primary by block. The anchor and the overlay block, the
+    other names a copy would bring, are held to the primary by the case below.
+    The website's `www`, which both zones carry, is a row's, and the
+    route-side case holds it.
     """
     (cohost,) = (zone for zone in conventions.WEB_ZONES if zone != conventions.ZONE_PRIMARY)
-    primary = [block for block in _blocks() if conventions.ZONE_PRIMARY in block.zones]
-    applications = {record.label for record in _anchor_aliases(primary)}
+    applications = _primary_application_names(routes.EXPOSURES.values())
 
     assert applications
     assert _labels(cohost)
     assert _labels(cohost) & applications == set()
 
 
+def _primary_application_names(exposures: Iterable[routes.Exposure]) -> set[str]:
+    """Every application's name in the primary: a CNAME to an anchor there, or a row's host published there."""
+    primary = [block for block in _blocks() if conventions.ZONE_PRIMARY in block.zones]
+    return {record.label for record in _anchor_aliases(primary)} | {
+        row.host
+        for exposure in exposures
+        for row in map(routes.unwrapped, exposure.routes)
+        if not isinstance(row, routes.Apex) and conventions.ZONE_PRIMARY in row.zones
+    }
+
+
 def _cohost_names_of_primary_applications(exposures: Iterable[routes.Exposure]) -> set[str]:
     """Every name a row puts in the website co-host that is an application's name in the primary.
 
-    An application's name in the primary is a CNAME to an anchor there, or a
-    row's host published there; the website's own names, the rows of the
-    exposure that holds the co-host's apex, are no application's.
+    The website's own names, the rows of the exposure that holds the co-host's
+    apex, are no application's.
     """
     (cohost,) = (zone for zone in conventions.WEB_ZONES if zone != conventions.ZONE_PRIMARY)
     census = tuple(exposures)
@@ -600,11 +608,7 @@ def _cohost_names_of_primary_applications(exposures: Iterable[routes.Exposure]) 
         if not isinstance(row, routes.Apex)
     }
     named = [row for row in rows if isinstance(row, routes.Route)]
-    primary = [block for block in _blocks() if conventions.ZONE_PRIMARY in block.zones]
-    applications = {record.label for record in _anchor_aliases(primary)} | {
-        row.host for row in rows if conventions.ZONE_PRIMARY in row.zones
-    }
-    return {row.host for row in named if cohost in row.zones} & (applications - website)
+    return {row.host for row in named if cohost in row.zones} & (_primary_application_names(census) - website)
 
 
 def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applications() -> None:
@@ -628,6 +632,7 @@ def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applicatio
     # An apex in another zone does not make its exposure's rows the website's.
     assert _cohost_names_of_primary_applications(
         (
+            routes.Exposure(routes=(routes.Route('photos', internet=routes.PROXIED),)),
             routes.Exposure(
                 routes=(routes.Apex(('jiahui.love',)), routes.Route('photos', internet=routes.PROXIED, zones=cohost))
             ),

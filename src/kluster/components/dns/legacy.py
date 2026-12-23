@@ -1,56 +1,30 @@
-"""The names the legacy VPS still serves, one block per application.
+"""What still points at the legacy VPS in the primary zone: its own anchor, and no application's name.
 
-Every row here names a service the retiring VPS answers for, and every row
-here is a row the co-location principle says should live beside its
-application (dns.md §1). They live in the `dns` stack for exactly as long as
-the VPS answers the name: the application's land wires its component with its
-row held (`conventions.routes.Held`), and its cut deletes the block and takes
-the wrapper off, so the component declares the same name against
-`kluster.hosts` (dns.md §6). A row on `internet` is held exactly while a
-record here, or the web origin's, points its name at the VPS, which the
-census tests hold. The VPS is cancelled only once no zone holds a record of
-its address (migration.md §4), so this module is empty by then.
+The VPS serves no application. What it still answers are the parked zones'
+apex and `www`, whose records are the web origin's in `base.py`. That module
+reads the machine's address and its anchor name from here, so both retire with
+this module rather than outliving it. The VPS is cancelled only once no zone
+holds a record of its address (migration.md §4), so this module is empty by
+then.
 
-**The unit is the application, because the unit of every remaining edit here
-is a cut.** migration.md's waves are enumerated by application, so a cut
-deletes one block whole beside the row it releases, with no row of a shared
-tuple to pick out. Each block header names the owner that will delete it and
-the wave it goes in.
-
-The VPS's own address and anchor name are here too, and `base.py` reads them
-from here: they retire with this module rather than outliving it, so the
-module that empties at Wave F is the one that holds them.
-
-Every block is in the primary zone alone. The parked zones carry no
-application name: what answered one there was the VPS's catch-all and never
-the application, so the name was dead however it resolved (dns.md §2).
+**A route row on `internet` is held (`conventions.routes.Held`) exactly while
+a record here, or that web origin, points its name at the VPS**, which the
+census tests hold.
 """
 
 from __future__ import annotations
 
 from kluster import conventions
-from kluster.components.dns.record import Block, a, cname
+from kluster.components.dns.record import Block, a
 
 __all__ = ('ANCHOR_ARCHVPS', 'IP_ARCHVPS', 'LEGACY')
 
-#: The legacy VPS, still the origin of every record that has not migrated.
+#: The legacy VPS's address, and the name of the one record that holds it for
+#: every CNAME that points at the machine.
 IP_ARCHVPS = '45.77.144.92'
 ANCHOR_ARCHVPS = f'archvps.{conventions.ANCHOR_LABEL}.{conventions.ZONE_PRIMARY}'
 
-
-def _vps(label: str, comment: str, *, unproxied: str = '') -> Block:
-    """One name the VPS serves, in the primary zone alone, proxied unless it says why not.
-
-    Proxy off is never an oversight: it is either a protocol the proxy does
-    not carry on the name or a body size the proxy would cap, and the reason
-    is what turns the proxy off.
-    """
-    return Block(conventions.PRIMARY_ONLY, (cname(label, ANCHOR_ARCHVPS, unproxied=unproxied, comment=comment),))
-
-
-#: The blocks the VPS still serves. Each is deleted whole when the application
-#: named in its header migrates and declares the same name against the cluster
-#: anchor.
+#: The blocks that still point at the VPS.
 LEGACY: tuple[Block, ...] = (
     # The VPS itself -- Wave F. Every CNAME that names the machine targets this
     # one record, in the primary zone alone, so the machine is addressed in one
@@ -63,14 +37,8 @@ LEGACY: tuple[Block, ...] = (
                 IP_ARCHVPS,
                 ttl=conventions.ANCHOR_TTL,
                 comment='legacy VPS anchor; retires with the VPS',
-                unproxied=(
-                    'names published direct alias it, and a name is proxied when any record on its CNAME chain is'
-                ),
+                unproxied="it hands out the machine's address, which SSH dials, and the proxy does not carry SSH",
             ),
         ),
     ),
-    # immich -- Wave C
-    _vps('photos', 'immich; unproxied for large uploads', unproxied='uploads larger than the proxy accepts'),
-    # jellyfin -- Wave C
-    _vps('tube', 'jellyfin'),
 )
