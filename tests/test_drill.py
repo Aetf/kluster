@@ -1218,7 +1218,7 @@ def test_a_copy_that_fails_stops_the_rebuild_by_name_and_the_applications_come_b
 def test_a_claim_found_empty_is_no_copy_while_its_repository_holds_one_with_files(drill: Drill) -> None:
     """A rebuild would fill it from that one, so the run stops until the repository is hidden, however often it resumes."""
     _before_the_loss(drill)
-    path = f'{conventions.volsync_repo_path("web", "files-base")}/'
+    path = f'{conventions.repo_path(conventions.BackupFamily.VOLSYNC, "web", "files-base")}/'
     drill.stores.repositories[path] = ['0ff74383']
     drill.stores.files.clear()
 

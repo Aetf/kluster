@@ -1,9 +1,8 @@
 """A claim's restic repository or a database's barman archive hidden in its backup bucket, by name.
 
-**What is hidden** is every name under one prefix: a claim's
-`conventions.volsync_repo_path` or a database's
-`conventions.barman_repo_path` in its namespace, each in its family's bucket
-(`conventions.BackupFamily.bucket`) and addressed with its trailing `/`
+**What is hidden** is every name under one prefix: the
+`conventions.repo_path` of a claim or of a database in its namespace, each in
+its family's bucket (`conventions.BackupFamily.bucket`) and addressed with its trailing `/`
 (`kluster.lib.bucket`), so a name that is the prefix without its `/` is never
 taken for it; rclone lists the prefix as a directory, which leaves out a name
 that extends its last part. Claims and databases are taken by name, never a
@@ -91,19 +90,14 @@ class Prefix:
 def prefixes(namespace: str, *, claims: Sequence[str], databases: Sequence[str]) -> tuple[Prefix, ...]:
     """The repository of each claim, by its base name, and the archive of each database, by its name, in `namespace`."""
 
-    def prefix(what: str, path: str, family: conventions.BackupFamily) -> Prefix:
+    def prefix(what: str, family: conventions.BackupFamily, name: str) -> Prefix:
+        path = conventions.repo_path(family, namespace, name)
         return Prefix(what, family.bucket, f'{path}/', conventions.writer_scope(namespace, family))
 
     volsync, barman = conventions.BackupFamily.VOLSYNC, conventions.BackupFamily.BARMAN
     return (
-        *(
-            prefix(f'the repository of the claim {name}', conventions.volsync_repo_path(namespace, name), volsync)
-            for name in claims
-        ),
-        *(
-            prefix(f'the archive of the database {name}', conventions.barman_repo_path(namespace, name), barman)
-            for name in databases
-        ),
+        *(prefix(f'the repository of the claim {name}', volsync, name) for name in claims),
+        *(prefix(f'the archive of the database {name}', barman, name) for name in databases),
     )
 
 

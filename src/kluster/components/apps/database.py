@@ -22,7 +22,7 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     protects nothing the archive does not.
 -   **Its archive**: the Barman Cloud plugin as its WAL archiver, to the
     databases' bucket (`conventions.BackupFamily.bucket`) at
-    `conventions.barman_repo_path` of its namespace and its server name,
+    `conventions.repo_path` of its namespace and its server name,
     through an `ObjectStore` whose credential is the namespace's sealed writer
     key of the barman family (`conventions.sealed.writer_key`), and a
     `ScheduledBackup` on its retention class's schedule. **The
@@ -856,7 +856,7 @@ def _store(
     The label is what the backup-freshness family reads the class of the
     store's last base backup from (`components.monitoring.custom_resources`).
     The destination is the namespace's directory, and each server name is a
-    directory under it, so a server's archive is `barman_repo_path` of the
+    directory under it, so a server's archive is the `repo_path` of the
     namespace and the server name. The server name is the plugin's parameter
     on the `Cluster`, not the store's: the store's field is kept for its
     API's compatibility and "must always be left empty" (the plugin's
@@ -864,7 +864,7 @@ def _store(
     """
     b = crds.barmancloud.v1
     secret = _store_name(name)
-    namespace_path = conventions.barman_repo_path(namespace, '').rstrip('/')
+    namespace_path = conventions.repo_path(conventions.BackupFamily.BARMAN, namespace).rstrip('/')
     return b.ObjectStore(
         f'{resource_name}-store',
         metadata=k8s.meta.v1.ObjectMetaArgs(

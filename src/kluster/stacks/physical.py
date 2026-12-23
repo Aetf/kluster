@@ -33,7 +33,7 @@ one block at the end, because they are this stack's whole contract with `dns`,
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv6Address, ip_address
 
 import pulumi
@@ -45,11 +45,9 @@ from kluster import conventions
 from kluster.components.backup import (
     BackupBucket,
     Scope,
-    barman_scope,
     etcd_reader_scope,
     etcd_scope,
-    metrics_scope,
-    volsync_scope,
+    family_scope,
 )
 from kluster.components.cloud import CloudNetwork
 from kluster.components.cloud.guardrails import AlertRule, Guardrails
@@ -135,15 +133,6 @@ BUDGET_ALERT_RULES: tuple[AlertRule, ...] = (
 FIXED_SCOPES: tuple[Scope, ...] = (etcd_scope(), etcd_reader_scope())
 
 
-#: The scope each backup family's writer key reaches, by the namespace it
-#: backs up.
-FAMILY_SCOPES: Mapping[conventions.BackupFamily, Callable[[str], Scope]] = {
-    conventions.BackupFamily.VOLSYNC: volsync_scope,
-    conventions.BackupFamily.BARMAN: barman_scope,
-    conventions.BackupFamily.VM: metrics_scope,
-}
-
-
 def writer_scopes(backed: Mapping[str, frozenset[conventions.BackupFamily]], bucket: str) -> tuple[Scope, ...]:
     """The writer keys `bucket` carries: one per backed namespace and family whose bucket it is (`BackupFamily.bucket`).
 
@@ -152,7 +141,7 @@ def writer_scopes(backed: Mapping[str, frozenset[conventions.BackupFamily]], buc
     is one row there and a key here on the next apply.
     """
     return tuple(
-        FAMILY_SCOPES[family](namespace)
+        family_scope(namespace, family)
         for namespace, families in backed.items()
         for family in sorted(families)
         if family.bucket == bucket

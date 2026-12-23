@@ -27,10 +27,9 @@ from kluster.components.backup import (
     OverlappingHide,
     Scope,
     UnseparatedPrefix,
-    barman_scope,
     etcd_reader_scope,
     etcd_scope,
-    volsync_scope,
+    family_scope,
 )
 from kluster.stacks import physical
 
@@ -72,7 +71,12 @@ def build(scopes: Sequence[Scope] = SCOPES) -> BackupBucket:
 
 @pytest.mark.asyncio
 async def test_no_key_can_delete_a_file() -> None:
-    scopes = [etcd_scope(), etcd_reader_scope(), volsync_scope('immich'), barman_scope('immich')]
+    scopes = [
+        etcd_scope(),
+        etcd_reader_scope(),
+        family_scope('immich', conventions.BackupFamily.VOLSYNC),
+        family_scope('immich', conventions.BackupFamily.BARMAN),
+    ]
     bucket = build(scopes)
     # The rule is about every key there is, so which keys there are is pinned
     # before the loop: a bucket that minted none would satisfy the loop below
@@ -100,7 +104,7 @@ async def test_a_store_keeping_writer_key_can_still_read_its_own_index() -> None
     below. B2's names for the three, so the requirement is held against what a
     mover does rather than against the component's own tuple.
     """
-    scopes = [scope('a-namespace') for scope in physical.FAMILY_SCOPES.values()]
+    scopes = [family_scope('a-namespace', family) for family in conventions.BackupFamily]
     bucket = build(scopes)
     assert set(bucket.keys) == {scope.name for scope in scopes}
     assert scopes
@@ -113,7 +117,9 @@ async def test_a_store_keeping_writer_key_can_still_read_its_own_index() -> None
 
 #: A snapshot already in the bucket, and a file of another consumer beside it.
 STORED_SNAPSHOT = f'{conventions.ETCD_SNAPSHOT_PREFIX}/kluster-2026-11-17T06:05:00Z.snap.age'
-STORED_ELSEWHERE = conventions.metrics_repo_path('monitoring', 'recent') + '/backup_complete.ignore'
+STORED_ELSEWHERE = (
+    conventions.repo_path(conventions.BackupFamily.VM, 'monitoring', 'recent') + '/backup_complete.ignore'
+)
 
 #: One call as a key: the API's name and the body, answered with the status.
 Call = Callable[[str, dict[str, Any]], int]
@@ -216,7 +222,7 @@ async def test_a_store_keeping_writer_can_learn_that_a_name_is_missing() -> None
     first backup then fails. Written in B2's spelling, and over every family
     `physical` mints a key for, so a family added later is held to it too.
     """
-    scopes = [scope('a-namespace') for scope in physical.FAMILY_SCOPES.values()]
+    scopes = [family_scope('a-namespace', family) for family in conventions.BackupFamily]
     bucket = build(scopes)
     assert set(bucket.keys) == {scope.name for scope in scopes}
     assert scopes
@@ -229,7 +235,11 @@ async def test_a_store_keeping_writer_can_learn_that_a_name_is_missing() -> None
 
 @pytest.mark.asyncio
 async def test_each_key_reaches_one_prefix_and_one_bucket() -> None:
-    etcd, volsync, barman = etcd_scope(), volsync_scope('immich'), barman_scope('immich')
+    etcd, volsync, barman = (
+        etcd_scope(),
+        family_scope('immich', conventions.BackupFamily.VOLSYNC),
+        family_scope('immich', conventions.BackupFamily.BARMAN),
+    )
     bucket = build([etcd, volsync, barman])
 
     # Each key guards the prefix its own scope names, and no two keys share one.
@@ -276,15 +286,9 @@ def applied(rules: Sequence[BucketLifecycleRule], name: str) -> Applied:
     )
 
 
-def written(namespace: str) -> dict[conventions.BackupFamily, str]:
-    """A file each family writes for `namespace`, at the path its own consumer writes it."""
-    return {
-        conventions.BackupFamily.VOLSYNC: conventions.volsync_repo_path(namespace, 'a-claim') + '/data/00/a-pack',
-        conventions.BackupFamily.BARMAN: conventions.barman_repo_path(namespace, 'a-database')
-        + '/base/a-backup/data.tar',
-        conventions.BackupFamily.VM: conventions.metrics_repo_path(namespace, 'a-store')
-        + '/data/small/a-part/values.bin',
-    }
+def written(namespace: str, family: conventions.BackupFamily) -> str:
+    """A file the family writes for `namespace`, in one of its stores there."""
+    return f'{conventions.repo_path(family, namespace, "a-store")}/a-file'
 
 
 #: A file under the etcd snapshots' prefix.
@@ -319,7 +323,7 @@ async def test_a_pruning_consumers_files_are_never_hidden_on_a_timer_and_age_out
     assert VERSION_RETENTION_DAYS != conventions.BACKUP_VERSION_RETENTION_DAYS
     rules = await fleet_rules()
     files = [
-        written(namespace)[family]
+        written(namespace, family)
         for namespace, families in conventions.BACKED_NAMESPACES.items()
         for family in families
     ]
@@ -357,13 +361,13 @@ async def test_an_etcd_snapshot_is_hidden_at_its_retention_and_then_purged_on_th
 @pytest.mark.asyncio
 async def test_a_scope_that_leaves_retention_to_the_bucket_is_hidden_on_its_own_timer() -> None:
     whole = Scope(name='whole', prefix='whole/', hide_after_days=3)
-    bucket = build([whole, volsync_scope('immich')])
+    bucket = build([whole, family_scope('immich', conventions.BackupFamily.VOLSYNC)])
     rules = await bucket.bucket.lifecycle_rules.future()
     assert rules is not None
 
     retired = applied(rules, 'whole/a-file')
     assert (retired.hide, retired.purge) == (3, VERSION_RETENTION_DAYS)
-    assert applied(rules, written('immich')[conventions.BackupFamily.VOLSYNC]).hide is None
+    assert applied(rules, written('immich', conventions.BackupFamily.VOLSYNC)).hide is None
 
 
 @pytest.mark.parametrize('days', [0, -1])
@@ -378,7 +382,7 @@ def test_a_hide_age_of_no_days_is_refused(days: int) -> None:
 #: A scope whose files the bucket retires, and a pruning one whose prefix lies
 #: inside it: a hide on the outer prefix reaches the inner consumer's files.
 OUTER_HIDING = Scope(name='outer', prefix='volsync/', hide_after_days=3)
-INNER_PRUNING = volsync_scope('immich')
+INNER_PRUNING = family_scope('immich', conventions.BackupFamily.VOLSYNC)
 
 
 @pytest.mark.parametrize(
@@ -450,7 +454,7 @@ async def test_abandoned_multipart_uploads_are_canceled() -> None:
     # scheduled at all, for every file, a positive number of days after the
     # upload started. Whole days, compared by value: the mock monitor hands
     # numbers back as floats.
-    for name in (ETCD_SNAPSHOT, written('immich')[conventions.BackupFamily.BARMAN], 'a-prefix-nobody-declared/a-file'):
+    for name in (ETCD_SNAPSHOT, written('immich', conventions.BackupFamily.BARMAN), 'a-prefix-nobody-declared/a-file'):
         days = applied(rules, name).cancel
         assert days is not None
         assert days > 0
@@ -510,10 +514,12 @@ def test_a_familys_scope_reaches_where_that_family_writes_and_nothing_beside_it(
     written, so the key reaches what it backs up and nothing beside it.
     """
     namespace = 'a-namespace'
-    scope = physical.FAMILY_SCOPES[family](namespace)
+    scope = family_scope(namespace, family)
 
-    assert written(namespace)[family].startswith(scope.prefix)
+    assert written(namespace, family).startswith(scope.prefix)
     # Neither the other family's prefix nor a namespace whose name extends
     # this one's.
-    assert not any(path.startswith(scope.prefix) for other, path in written(namespace).items() if other is not family)
-    assert not written(f'{namespace}-other')[family].startswith(scope.prefix)
+    assert not any(
+        written(namespace, other).startswith(scope.prefix) for other in conventions.BackupFamily if other is not family
+    )
+    assert not written(f'{namespace}-other', family).startswith(scope.prefix)

@@ -1104,7 +1104,7 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         backup that copies nothing is told from one that works
         (operations.md §12.1). A claim that may be empty is declared as one
         (declarative/workloads.md §3).
-    -   **The repository** is at `conventions.volsync_repo_path` of the
+    -   **The repository** is at `conventions.repo_path` of the
         namespace and the claim's base name, `volsync/<namespace>/<name>`.
         A land retried after a revert initializes the path again once its
         rollback has hidden the first land's repository (below).
@@ -1115,7 +1115,7 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     -   **The archive**: the Barman Cloud plugin archives WAL
         continuously and takes base backups on the database's retention
         class's schedule, kept for the class's reach, to
-        `conventions.barman_repo_path` of the namespace and the
+        `conventions.repo_path` of the namespace and the
         database's name, its server name, `cnpg/<namespace>/<name>/`,
         under the namespace's writer key of the barman family, sealed.
         Barman archives a new cluster only into a server's path that
@@ -1185,7 +1185,7 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         playbook is operations.md §9.1.
 4.  **Metrics history**: the monitoring stack's VictoriaMetrics stores,
     each copied hourly and incrementally by `vmbackup` to
-    `b2://…/vm/monitoring/<store>/` (`conventions.backup.metrics_repo_path`)
+    `b2://…/vm/monitoring/<store>/` (`conventions.repo_path`)
     under the `vm` family's writer key, which `credentials` seals into
     `k8s-base`, the stack that declares the monitoring stack, with the
     backup jobs and the restore. `vmbackup` copies from an
@@ -1251,9 +1251,8 @@ the checkout root:
 
 `backup-bucket hide` reads the namespace's writer key of each family
 out of `physical`'s state, as `etcd-snapshot fetch` reads the snapshots'
-reader key. It hides every name under each claim's
-`conventions.volsync_repo_path` and each database's
-`conventions.barman_repo_path`, each in its family's bucket
+reader key. It hides every name under the `conventions.repo_path` of each
+claim and of each database, each in its family's bucket
 (`BackupFamily.bucket`), with `rclone delete`: a deletion by name,
 which B2 makes a hide and which the key's `writeFiles` allows (§4). A
 hidden name is missing from the listings restic's `init` and barman's

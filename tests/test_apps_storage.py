@@ -336,7 +336,7 @@ def test_a_backed_claims_source_writes_to_the_repository_of_its_namespace_and_na
         assert repository['metadata']['name'] == base
         endpoint = conventions.B2_ACCOUNT.s3_endpoint
         assert repository['spec']['template']['data']['RESTIC_REPOSITORY'] == (
-            f's3:{endpoint}/{conventions.BUCKET_BACKUP}/{conventions.volsync_repo_path("notes", base)}'
+            f's3:{endpoint}/{conventions.BUCKET_BACKUP}/{conventions.repo_path(conventions.BackupFamily.VOLSYNC, "notes", base)}'
         )
 
 

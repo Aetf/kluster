@@ -234,33 +234,16 @@ def etcd_reader_scope() -> Scope:
     )
 
 
-def volsync_scope(namespace: str) -> Scope:
-    """One namespace's restic repositories — every backed-up PVC it owns.
+def family_scope(namespace: str, family: conventions.BackupFamily) -> Scope:
+    """What one family's writer key reaches in one namespace: every store of the family there, and nothing beside them.
 
-    Named as `conventions` names the family's scope, which is the name
-    `credentials` reads the key by when it seals it.
+    Named as `conventions` names the family's scope (`writer_scope`), which is
+    the name `credentials` reads the key by when it seals it. It hides
+    nothing: every family's tool prunes its own store.
     """
     return Scope(
-        name=conventions.writer_scope(namespace, conventions.BackupFamily.VOLSYNC),
-        prefix=conventions.volsync_repo_path(namespace, ''),
-        capabilities=STORE_WRITER_CAPABILITIES,
-    )
-
-
-def barman_scope(namespace: str) -> Scope:
-    """One namespace's database archives, base backups and WAL alike, under its family's scope (`writer_scope`)."""
-    return Scope(
-        name=conventions.writer_scope(namespace, conventions.BackupFamily.BARMAN),
-        prefix=conventions.barman_repo_path(namespace, ''),
-        capabilities=STORE_WRITER_CAPABILITIES,
-    )
-
-
-def metrics_scope(namespace: str) -> Scope:
-    """One namespace's `vmbackup` copies, every VictoriaMetrics store it holds, under its family's scope."""
-    return Scope(
-        name=conventions.writer_scope(namespace, conventions.BackupFamily.VM),
-        prefix=conventions.metrics_repo_path(namespace, ''),
+        name=conventions.writer_scope(namespace, family),
+        prefix=conventions.repo_path(family, namespace),
         capabilities=STORE_WRITER_CAPABILITIES,
     )
 
