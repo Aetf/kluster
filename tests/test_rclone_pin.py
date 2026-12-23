@@ -4,19 +4,16 @@ The pin -- the repository, the release's tag and the digest the box pulls
 and uploads its dumps with -- is read by one renovate manager as the settings
 hold it, a move of its digest replaces the box, so the rule for those moves
 gives them the window the other images' refreshes have, apart from the
-appliance's releases, and `state-backend pins` asks Docker Hub, the registry
-the image lives in, whether it serves the pinned digest.
+appliance's releases.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from renovate_text import Json5Object, as_python_spells_it, custom_manager, effective, renovate_config
 
 from kluster.lib.state_backend import settings
-from kluster.scripts.state_backend import provision
 
 ROOT = Path(__file__).parent.parent
 
@@ -80,27 +77,3 @@ def test_the_images_digest_moves_with_the_other_images_refreshes_apart_from_the_
     assert window is not None, 'no rule gives the digest a window, so each rebuild opens a pull request'
     assert postgres_window is not None
     assert window['schedule'] == postgres_window['schedule']
-
-
-@pytest.mark.parametrize(
-    ('served', 'passes'),
-    [(settings.RCLONE_DIGEST, True), ('sha256:' + 'f' * 64, False)],
-    ids=['the-pin', 'another-digest'],
-)
-def test_the_pins_check_holds_the_image_to_the_digest_the_registry_serves(
-    monkeypatch: pytest.MonkeyPatch, served: str, *, passes: bool
-) -> None:
-    """`pins` asks for the image's own pin, its digest and its tag, and fails on a digest the registry does not serve."""
-    asked: list[tuple[str, str]] = []
-
-    def image_digest(repository: str, reference: str) -> str:
-        asked.append((repository, reference))
-        return served
-
-    monkeypatch.setattr(provision, '_image_digest', image_digest)
-
-    assert provision._rclone_pin_ok() is passes  # pyright: ignore[reportPrivateUsage]
-    assert set(asked) == {
-        (settings.RCLONE_REPOSITORY, settings.RCLONE_DIGEST),
-        (settings.RCLONE_REPOSITORY, settings.RCLONE_TAG),
-    }

@@ -286,21 +286,6 @@ def _image_pin_ok(repository: str, tag: str, digest: str) -> bool:
     return True
 
 
-def _postgres_pin_ok() -> bool:
-    """The Postgres image's pin, through `_image_pin_ok`."""
-    return _image_pin_ok(settings.POSTGRES_REPOSITORY, settings.POSTGRES_TAG, settings.POSTGRES_DIGEST)
-
-
-def _pgbouncer_pin_ok() -> bool:
-    """The pooler image's pin, through `_image_pin_ok`."""
-    return _image_pin_ok(settings.PGBOUNCER_REPOSITORY, settings.PGBOUNCER_TAG, settings.PGBOUNCER_DIGEST)
-
-
-def _rclone_pin_ok() -> bool:
-    """The rclone image's pin, through `_image_pin_ok`."""
-    return _image_pin_ok(settings.RCLONE_REPOSITORY, settings.RCLONE_TAG, settings.RCLONE_DIGEST)
-
-
 #: The status GitHub answers a release download with when the redirect it has
 #: just signed carries an already-expired token (`HTTP Error 618:
 #: jwt:expired`), and how many times `_open_release_download` asks again.
@@ -359,10 +344,9 @@ def verify_pins() -> bool:
     a digest written by hand can name an image nobody published, so CI runs
     this on every push to `main` and every pull request: a bump that leaves
     AGE_SHA256 stale, or an image pin whose digest the registry does not
-    serve, fails here rather than at first
-    boot -- where the first strands the appliance without an encryptor, a bad
-    Postgres pin leaves it without a database, and a bad PgBouncer pin
-    leaves the database out of every client's reach.
+    serve, fails here rather than at first boot -- where the first strands
+    the appliance without an encryptor, and the second leaves it without the
+    program the image holds.
     """
     ok = True
 
@@ -378,9 +362,8 @@ def verify_pins() -> bool:
     else:
         log.info('age %s matches its pin', settings.AGE_VERSION)
 
-    ok = _postgres_pin_ok() and ok
-    ok = _pgbouncer_pin_ok() and ok
-    ok = _rclone_pin_ok() and ok
+    for repository, tag, digest in settings.IMAGES.values():
+        ok = _image_pin_ok(repository, tag, digest) and ok
 
     # The stream publishes its current release alone, so the pinned digest is
     # checked against it while the pin is that release; an older pin is held

@@ -121,7 +121,7 @@ def test_a_pinned_digest_the_registry_serves_passes_though_the_tag_has_moved(mon
         monkeypatch, {settings.POSTGRES_DIGEST: settings.POSTGRES_DIGEST, settings.POSTGRES_TAG: 'sha256:' + 'e' * 64}
     )
 
-    assert provision._postgres_pin_ok()  # pyright: ignore[reportPrivateUsage]
+    assert provision._image_pin_ok(*settings.IMAGES['postgres'])  # pyright: ignore[reportPrivateUsage]
     assert set(asked) == {settings.POSTGRES_DIGEST, settings.POSTGRES_TAG}
 
 
@@ -129,7 +129,7 @@ def test_a_pinned_digest_the_registry_does_not_serve_fails(monkeypatch: pytest.M
     missing = urllib_error.HTTPError('https://registry-1.docker.io', 404, 'manifest unknown', Message(), None)
     _ = _resolving(monkeypatch, {settings.POSTGRES_DIGEST: missing, settings.POSTGRES_TAG: settings.POSTGRES_DIGEST})
 
-    assert not provision._postgres_pin_ok()  # pyright: ignore[reportPrivateUsage]
+    assert not provision._image_pin_ok(*settings.IMAGES['postgres'])  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize(
@@ -146,14 +146,14 @@ def test_a_registry_answer_that_resolves_nothing_fails_the_pin(
     """`pins` reports the pin as failed and goes on to the others, rather than ending the run there."""
     _ = _resolving(monkeypatch, {settings.POSTGRES_DIGEST: refusal, settings.POSTGRES_TAG: settings.POSTGRES_DIGEST})
 
-    assert not provision._postgres_pin_ok()  # pyright: ignore[reportPrivateUsage]
+    assert not provision._image_pin_ok(*settings.IMAGES['postgres'])  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_pin_the_registry_serves_as_another_digest_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     other = 'sha256:' + 'f' * 64
     _ = _resolving(monkeypatch, {settings.POSTGRES_DIGEST: other, settings.POSTGRES_TAG: other})
 
-    assert not provision._postgres_pin_ok()  # pyright: ignore[reportPrivateUsage]
+    assert not provision._image_pin_ok(*settings.IMAGES['postgres'])  # pyright: ignore[reportPrivateUsage]
 
 
 def test_the_digest_a_reference_is_asked_by_is_the_manifest_requested(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,9 +212,7 @@ def test_a_618_from_githubs_signed_redirect_is_asked_again_from_github_and_nothi
 
     monkeypatch.setattr(provision.urllib_request, 'urlopen', urlopen)
     monkeypatch.setattr(settings, 'AGE_SHA256', hashlib.sha256(_TARBALL).hexdigest())
-    monkeypatch.setattr(provision, '_postgres_pin_ok', lambda: True)
-    monkeypatch.setattr(provision, '_pgbouncer_pin_ok', lambda: True)
-    monkeypatch.setattr(provision, '_rclone_pin_ok', lambda: True)
+    monkeypatch.setattr(settings, 'IMAGES', {})
     monkeypatch.setattr(
         provision,
         'fcos_artifact',

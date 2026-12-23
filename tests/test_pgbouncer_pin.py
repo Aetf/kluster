@@ -188,27 +188,3 @@ def test_the_pins_check_asks_the_registry_the_image_lives_in(monkeypatch: pytest
         f'https://ghcr.io/token?scope=repository:{name}:pull',
         f'https://ghcr.io/v2/{name}/manifests/{settings.PGBOUNCER_DIGEST}',
     ]
-
-
-@pytest.mark.parametrize(
-    ('served', 'passes'),
-    [(settings.PGBOUNCER_DIGEST, True), ('sha256:' + 'f' * 64, False)],
-    ids=['the-pin', 'another-digest'],
-)
-def test_the_pins_check_holds_the_pooler_to_the_digest_the_registry_serves(
-    monkeypatch: pytest.MonkeyPatch, served: str, passes: bool
-) -> None:
-    """`pins` asks for the pooler's own pin, its digest and its tag, and fails on a digest the registry does not serve."""
-    asked: list[tuple[str, str]] = []
-
-    def image_digest(repository: str, reference: str) -> str:
-        asked.append((repository, reference))
-        return served
-
-    monkeypatch.setattr(provision, '_image_digest', image_digest)
-
-    assert provision._pgbouncer_pin_ok() is passes  # pyright: ignore[reportPrivateUsage]
-    assert set(asked) == {
-        (settings.PGBOUNCER_REPOSITORY, settings.PGBOUNCER_DIGEST),
-        (settings.PGBOUNCER_REPOSITORY, settings.PGBOUNCER_TAG),
-    }
