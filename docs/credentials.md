@@ -744,14 +744,10 @@ Consequences, all deliberate:
     its dumps and the B2 backups survive with nothing to open them —
     which is why the recovery chain (kit → recovery key →
     `escrow/backup/age/<generation>` → the dump in B2 → state) is
-    designed to be drilled rather than assumed (operations.md §4).
-    As of 2026-11-21 no drill has run, and every link of that chain
-    has run by hand (physical/state-backend.md §7.3.1): a dump opened
-    with an escrowed generation and restored, into a scratch box on
-    2026-09-18 and into the production appliance on its first
-    replace-and-restore on 2026-09-25; and on 2026-11-21 the newest
-    dump the appliance had uploaded, downloaded from B2 and opened
-    whole with the kit (`kluster-ops#281`).
+    designed to be drilled rather than assumed (operations.md §4,
+    which says how to read whether a drill runs). By hand, the
+    rehearsal of physical/state-backend.md §7.3.1 takes the chain with
+    the kit, and holds the record of its runs.
 -   **Escrow constrains no algorithm.** An escrowed key is generated
     the way its consumer wants it and stored as the bytes it is, so the
     state-backend PKI's curve and age's X25519 are each their own
@@ -893,8 +889,8 @@ column to the map lists it as one the map does not carry.
 | Operator passphrase | generated, escrowed as `operator/passphrase` | Decrypts the configuration and the state secrets of every operator stack, since a stack's state is encrypted under its configuration's salt — `github`'s configuration and its state in the backend, and `state-backend`'s configuration and committed state, today — and nothing else | escrow · desktop secret store · workstation slot (a machine with no store) | every run of an operator stack, through the `operator-stack` driver, and the `credentials` commands that reach an operator stack's config |
 | State-backend CA | generated, escrowed as `state-backend/ca` | Issues every certificate below | escrow (private half) · on-box and every bundle (the certificate) | certificate issuance |
 | State-backend certificates (server, `ci`, `operator`, `upkeep`) | issued from the CA, keys generated at issuance and never escrowed; the `upkeep` leaf by `credentials derived state-backend-upkeep seal` | The server's: TLS for the appliance's reserved address. A `ci` or `operator` client's: logs in over TLS as the role its CN names, into `pulumi_state` alone — a `NOSUPERUSER` member of the role that owns the state, holding `CONNECT` on that database and `USAGE` and `CREATE` on its `public` schema, which the box's own initialization grants, and ownership of the table Pulumi's backend keeps its objects in (physical/state-backend.md §2). The excess, which the platform cannot scope away: the backend refuses to open without owning its table, so either of those certificates can drop or rewrite any stack's state, `github`'s included, and `CREATE` lets it add tables beside it. The `upkeep` client's: logs in over TLS as `upkeep`, into the pooler's transaction entry of `pulumi_state` alone — a `NOSUPERUSER` role that is no member of the owning role, holding `CONNECT` on that database, `USAGE` on its `public` schema, and `SELECT` and `DELETE` on the state table by a default privilege of the owning role, so it inserts, updates, truncates, drops and creates nothing, large objects included, whose creation the box revokes from every role (§2 there). Its excess: it can delete any row, a checkpoint included, and read every value, and since `DELETE` carries the right to lock the table, it can hold a lock on the table that stalls every stack's run until its transaction ends. Every secret in a value is ciphertext under a passphrase the cluster does not hold; a deleted checkpoint stops its stack's next run by name, and the nightly dump still holds it. Bounding the delete by row would take a row-level policy on a table the backend creates at its first open and a restore creates again, so the box would declare the backend's schema. Every leaf stays valid until it expires, with nothing short of a new CA to revoke it (§3 there) | on-box (server) · CI env · workstation slot (the `operator` bundle) · SealedSecret (`k8s-base`, `sealedSecrets.state-backend-upkeep`, in the `state-upkeep` namespace: the `upkeep` bundle) | Pulumi state access; for `upkeep`, the state table's daily upkeep in the cluster, which lands after the ciphertext (§1 rule 6) |
-| State-backend server key (`state-backend` stack) | issued from the CA by `credentials derived state-backend-server issue`, never escrowed | TLS for the appliance's reserved address, the same key across the box's replacements; the certificate and the CA's certificate sit beside it in the configuration in the clear | Pulumi config secret (`state-backend`) | the `state-backend` stack, which renders it into the box's Ignition (rfc-006 §4); the box serving is the stack's since the replacement of 2026-10-09 (rfc-006 §14, slice 6; `kluster-ops#462`) |
-| State-backend SSH host key | drawn by `credentials derived state-backend-host-key generate` and escrowed nowhere: a lost one costs a fresh draw and a replacement | The appliance's sshd identity, the same key across the box's replacements; its public half is committed as `src/kluster/lib/state_backend/machine/host-key.txt` | Pulumi config secret (`state-backend`) | the `state-backend` stack, which renders it into the box's Ignition and refuses to plan while its public half is not the committed one (rfc-006 §4); `state-backend ssh` pins the box to that public half, which the box serving has carried since the replacement of 2026-10-09 (`kluster-ops#462`) |
+| State-backend server key (`state-backend` stack) | issued from the CA by `credentials derived state-backend-server issue`, never escrowed | TLS for the appliance's reserved address, the same key across the box's replacements; the certificate and the CA's certificate sit beside it in the configuration in the clear | Pulumi config secret (`state-backend`) | the `state-backend` stack, which renders it into the box's Ignition (rfc-006 §4) |
+| State-backend SSH host key | drawn by `credentials derived state-backend-host-key generate` and escrowed nowhere: a lost one costs a fresh draw and a replacement | The appliance's sshd identity, the same key across the box's replacements; its public half is committed as `src/kluster/lib/state_backend/machine/host-key.txt` | Pulumi config secret (`state-backend`) | the `state-backend` stack, which renders it into the box's Ignition and refuses to plan while its public half is not the committed one (rfc-006 §4); `state-backend ssh` pins the box to that public half |
 | age backup identity | generated, escrowed as `backup/age/<generation>` | Decrypts state-backend pg_dumps | escrow · on-box (public half, a Butane recipient) | micro cron, a restore run from the kit |
 | Drill age identity | generated by `credentials derived drill-age-identity generate` and escrowed nowhere: the same generator as the backup identities (`age-keygen`), outside the generations | Its contract is the newest dump alone, with retention coverage left to the escrowed generations; what it *opens* is every dump written since it became a recipient and still in retention, whose payload secrets stay under the stack passphrase | ops-repo Environment (`drill`, the private half, as `DRILL_AGE_IDENTITY`) · on-box (the public half, the Butane recipient after the backup generations, read from `src/kluster/lib/state_backend/machine/drill-recipient.txt`) | Quarterly rebuild drill (state-backend.md §7.3) |
 | etcd drill age identity | generated by `credentials derived etcd-drill-age-identity generate` and escrowed nowhere: the same generator as the backup identities (`age-keygen`), outside the generations, and a key of its own rather than the drill age identity, whose contract is the newest dump alone (rule 4) | Decrypts the etcd snapshots written since it became their recipient and still in retention, each of which also opens with an escrowed generation; its contract is the newest snapshot alone. Its public half is committed as `src/kluster/conventions/etcd-drill-recipient.txt` | SealedSecret (`k8s-base`, `sealedSecrets.etcd-drill`, in the etcd backup's namespace) | the daily etcd restore-verify in the cluster (cluster/storage.md §5), which decrypts the newest snapshot with it |
@@ -1437,7 +1433,7 @@ name.
 | `credentials derived <row> import [--from-slot]` | Escrows a value that already exists as the row's next generation, changing nothing a consumer holds (§4.2). The value comes from standard input, or from the row's workstation slot with `--from-slot` — which is how a passphrase already sitting in `.credentials/` is escrowed without being copied through a shell. Refuses an empty or wrong-shaped value: a pipe whose producer failed dies here, not at the recovery that trusted the ciphertext. Unlocks the kit and refuses the same recipients file `generate` does (§2.2). |
 | `credentials kit rotate --into <new kit>` | Rotation (§4.2). Writes a new database and re-wraps the escrow to the successor recovery key in the same run; the retired one stays. A run that stopped part way is resumed by running it again with the same `--into`: the successor is opened rather than created, and each row it holds is finished rather than rotated twice. |
 | `credentials kit rewrap` | The re-wrap on its own, for a recipients file edited by hand: it takes no recipients, re-encrypts every generation to whatever `escrow/RECIPIENTS` already names, names in a warning each recipient beyond the kit's, and refuses a run that no identity in hand could open afterward. It opens with the one key the kit holds, so a rotation interrupted part way is not its case (§4.2: that is `kit rotate --into` the same file, again); an ordinary kit rotation never calls it. |
-| `credentials derived check` | Any time, kit or no kit: every escrowed row the register names is present, generations run from 1 with no gap, every ciphertext is an ASCII-armored age file, every line of `escrow/RECIPIENTS` is a recipient the pinned `age` parses — a line it refuses is named by its number and its content is never printed, and a line holding a private key, in any case and whatever quotes surround it, is refused before `age` sees it — nothing is escrowed under a label the register does not name, no stray file sits in the directory, the backup recipients file names each escrowed generation of the appliance's window once and nothing else, each a native recipient the pinned `age` parses, a refused line named by its number alone, and the host key's public half is one `ssh-ed25519` line. Either file absent is a failure: the `state-backend` stack renders the box from both and refuses to plan without them, so on a checkout before they are committed, `check` names the command that writes each. It opens nothing, so a clone and `age` on `PATH` are enough to run it — which is what would let CI run it, though as of 2026-09-25 no workflow does. Having no kit, it cannot tell whether one of those recipients belongs to the kit in hand, nor whether a backup recipient is the public half of the identity escrowed under its label; each writer checks that (§2.2), and `backup-age-<N> generate` computes the line from that identity. |
+| `credentials derived check` | Any time, kit or no kit: every escrowed row the register names is present, generations run from 1 with no gap, every ciphertext is an ASCII-armored age file, every line of `escrow/RECIPIENTS` is a recipient the pinned `age` parses — a line it refuses is named by its number and its content is never printed, and a line holding a private key, in any case and whatever quotes surround it, is refused before `age` sees it — nothing is escrowed under a label the register does not name, no stray file sits in the directory, the backup recipients file names each escrowed generation of the appliance's window once and nothing else, each a native recipient the pinned `age` parses, a refused line named by its number alone, and the host key's public half is one `ssh-ed25519` line. Either file absent is a failure: the `state-backend` stack renders the box from both and refuses to plan without them, so on a checkout before they are committed, `check` names the command that writes each. It opens nothing, so a clone and `age` on `PATH` are enough to run it. It is run by hand: no workflow of this repository runs it. Having no kit, it cannot tell whether one of those recipients belongs to the kit in hand, nor whether a backup recipient is the public half of the identity escrowed under its label; each writer checks that (§2.2), and `backup-age-<N> generate` computes the line from that identity. |
 | `credentials kit ls [<group>]` / `show <entry>` | Looking without changing. `ls` prints entry paths and reads no field, so it can disclose nothing; a group narrows it to one branch of the kit (`seeds`), where the default is the whole of it. `show` prints one entry's non-secret fields. |
 | `credentials kit password remember` | Once per machine, so a run that lasts minutes is not guarded by a password typed into it. The password is proven against the kit before it is stored, keyed by the kit's file name, so the kit opens without the prompt from whichever directory it sits in, after a move as well, and two kits of one name share the entry. |
 | `credentials kit password forget` | Drops that remembered password again, for a machine that should stop holding it. |
@@ -1703,8 +1699,8 @@ qualifier there and the reason here name one slot rather than two.
 
 **The GitHub secrets are filled by `credentials` commands run from the
 workstation** — `derived sync`, and the commands that push their own
-carriers; which other channels a command writes today, and which none
-does yet, is §4.1's list. Deliberately not the `github` stack: that stack
+carriers; which other channels a command writes, and what none
+writes, is §4.1's list. Deliberately not the `github` stack: that stack
 declares the *structure* — which repositories exist, which Environments,
 which of them a reviewer gates — and is applied by hand a few times a
 year, while these values rotate on their own cadence and some are
@@ -1723,16 +1719,18 @@ and its timestamp moved. That distinguishes a delivered secret from a
 refused one, which is the failure worth guarding against; nothing on this
 channel can distinguish a correct value from a corrupted one.
 
-As of 2026-09-25 one piece is designed and not built (`kluster-ops#1`),
-and is described here because the rest of the register is written
-against it:
-
--   **Slot-drift probe**: an ops-repo scheduled workflow comparing the
-    slot map against reality in both directions — `gh` secret listings
-    and `pulumi config` keys. A live slot with no map entry, or a map
-    entry with no live slot, would raise a `routine` alert. This
-    (plus the expiry/destroy-date tripwires, operations.md §4) is what
-    replaces the calendar register-review.
+**No command here compares the slot map with the live slots.** A live
+slot with no map entry, or a map entry with no live slot, is found by
+reading both: `credentials derived ls` prints the map, `gh secret list`
+names the GitHub secrets of a repository or an Environment, and
+`pulumi config` names a stack's keys, through `ci-stack` for a stack CI
+deploys (§4.4). The comparison on a clock is the **slot-drift probe**'s,
+designed as a scheduled workflow of the ops repository, and
+operations.md §4 says how to read which workflows that repository holds
+and whether they run. Where the probe runs, a slot in one and not the
+other raises a `routine` alert, and the probe and the expiry tripwires
+(operations.md §4) are what stand in for a calendar review of the
+register. Where it is not among them, the reading above is the only one.
 
 ### 4.1 Bring-up
 
@@ -2021,8 +2019,8 @@ passphrase's two and the model gates' key's `recover`.
 A stage that fails is re-run; nothing is parked. Once the last one is
 done, the kit goes back in its envelope.
 
-**What is not built yet**: the §3 rows below. Each channel has a writer
-in this repository. `credentials kit` and
+**What the commands write, and what they leave to a paste.** Each
+channel has a writer in this repository. `credentials kit` and
 `seed` write the offline store; `credentials` writes the Pulumi config
 secrets, the escrow, the GitHub secrets and the sealed values;
 `credentials` and `state-backend` both write workstation slots; the
@@ -2040,14 +2038,11 @@ writes its own Pulumi state and, for `physical`, the device secrets.
     generator pushes, and the drill's OCI and B2 keys, which their mint
     pushes as five carriers, both in the `drill` Environment; and, as a repository secret, the
     trigger App's key, which stage 10 pushes.
-    Of the workflows reading those secrets, one exists as of
-    2026-11-19: the weekly drift trigger. Nothing there reads the drill
-    Environment (state-backend.md §7.3).
--   The **slot-drift probe** (§4, `kluster-ops#1`). The map it would
-    read is checked in; the scheduled workflow that compares it against
-    reality is not.
+    Which workflows that repository holds is read there, as
+    operations.md §4 says, and an Environment's secret reaches only a
+    job whose workflow names that Environment.
 
-Restic passwords will not join that list: `claim` under a retention
+Restic passwords have no command either: `claim` under a retention
 class (declarative/workloads.md §3) generates its repository's password
 into state and puts it in the repository's SealedSecret, so a new volume
 in a namespace that already backs up needs no `credentials` run (rule
@@ -2056,8 +2051,9 @@ in a namespace that already backs up needs no `credentials` run (rule
 `conventions.sealed.WRITER_KEY_STACKS` when `k8s-base` rather than `apps`
 declares what reads its key; the `physical` apply that mints the key;
 `credentials derived b2-writer seal`, and the stack file committed; and
-only then the claim that reads the key. Until the commands
-above exist, a bring-up delivers the seed kit; the operator passphrase;
+only then the claim that reads the key.
+
+A bring-up delivers the seed kit; the operator passphrase;
 the `state-backend` stack's configuration and the state backend it
 declares; the stack passphrase and `physical`'s; the zones token, the gateway's ACME token, the
 `physical` OCI key and the B2 management key; the credentials made by
@@ -2074,9 +2070,11 @@ freshness key, the etcd restore-verify's
 age identity, and the writer keys of the etcd snapshots and of
 `monitoring`; and, at the hand-over to the first
 wave, every writer key, sealed into `apps`'s and, for `monitoring` and
-the etcd snapshots, into `k8s-base`'s. The commands outside that
-sequence deliver the drill's keys. The rest of §3 is design rather
-than procedure.
+the etcd snapshots, into `k8s-base`'s. The rows of §3 outside
+that sequence, the drill's keys among them, are delivered as
+`credentials derived ls` names for each, by a command of §4, by the
+program that draws it, or by a paste, and it marks `unbuilt` a row whose
+producer is not built.
 
 **Resumable by probing, not by bookkeeping.** `kit bootstrap` asks whether
 each row is already in the kit and skips it if so, so an interrupted run

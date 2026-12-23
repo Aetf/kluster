@@ -624,21 +624,17 @@ and merges only the head it pushed (framework/dispatch.md §2.1), and the
 unattended route, which merges a Renovate bump behind its allow-list and
 its zero-diff proof with nobody reading it (framework/ci.md §3).
 
-**The operator's ruling closes this half with a clearance check**, which
-is not built yet and has a design of its own (Aetf/kluster-ops#488). The
-check is one more status check `main` requires, accepted from one App
-alone, whose token writes checks and commit statuses and nothing else, so
-it clears a head and merges none. The App's key is held on the
-workstation and in an Environment only `main` deploys to, and no run of
-an unmerged ref reads either. The dispatcher clears the head it compared
-and then pushed; the unattended route's merge moves into a job of
-`main`'s own code, which applies the route's admission again and clears
-the head the proof ran on. A check run belongs to a commit, so a push
-after the clearance leaves the new head blocked until it is cleared in
-turn, and nothing, the account included, merges a head nobody cleared.
-Under the check, the dispatch App and a workflow token each still merge,
-but only a head the dispatcher or the route has cleared, and the
-unattended route's residual stays:
+**What closes this half, once it is built, is the clearance check of
+rfc-005 §5.2**, whose design is Aetf/kluster-ops#488's: one more status
+check `main` requires, accepted from one App alone, whose token writes
+checks and commit statuses and nothing else and whose key is held only
+on the workstation and where `main`'s own code runs, so no run of an
+unmerged ref reads it (§2.7). Nothing, the account included, then merges
+a head that neither the dispatcher nor the unattended route has cleared.
+The `github` stack declares what `main` requires, and it declares no such
+check, so the residual above stands whole. Under the check, the
+dispatch App and a workflow token each still merge, but only a cleared
+head, and the unattended route's residual stays:
 
 > The unattended route clears, with nobody reading it, every head its
 > admission takes, so whatever can push such a head reaches `main` by

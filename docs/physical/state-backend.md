@@ -23,13 +23,13 @@ shape nor the domain, which reads like a permissions problem.
 > (which keeps the *decision* — what the backend is and why it lives
 > here — and points at this document for everything about the box).
 > Why-it-moved-off-the-homelab and the OCI-Container-Instances
-> rejection live there. **The appliance serving state is the
-> `state-backend` stack's**, since the replacement of 2026-10-09 that
-> cut it over (rfc-006 §14, slice 6; the drill's record is
-> `kluster-ops#462`). The stack declares it whole (rfc-006 §4), and the
-> box serves the stack's stable server certificate and SSH host key
-> (§1), the ones `state-backend ssh` pins. Every resource it declares
-> is its own: none carries an import.
+> rejection live there. **The `state-backend` stack declares the
+> appliance that serves state**, whole (rfc-006 §4): the checkpoint on
+> `main` records its box, and the check of §6 that reads the reserved
+> address alerts where the address serves another. The box serves the
+> stack's stable server certificate and SSH host key (§1), the ones
+> `state-backend ssh` pins. Every resource it declares is its own: none
+> carries an import.
 > `src/kluster/lib/state_backend/machine/`
 > holds the Butane file, the operator keys, the dump script and the
 > files the `credentials derived` rows commit beside them; the
@@ -50,18 +50,12 @@ shape nor the domain, which reads like a permissions problem.
 > generation bump in configuration for the dump key (§1), and the
 > commands the §7.1 and §7.4 playbooks name for the CA and the age
 > identity; the one step no command takes is deleting a compromised
-> generation's objects from the bucket early. The box runs the Postgres
-> image `POSTGRES_IMAGE` pins by digest (§2), which every replacement
-> since 2026-11-05 has launched (`kluster-ops#665`). As of 2026-11-21
-> the scheduled drill of §7.3 is not written (`kluster-ops#57`), so no
-> drill runs. §7.3.1 is the restore rehearsal an operator runs in its
-> place, and every link of the restore path has run by hand: steps 2
-> to 9 against a scratch box on 2026-09-18, on a dump taken from a
-> workstation; `state-backend restore` against the appliance itself in
-> its first replace-and-restore on 2026-09-25; and, on 2026-11-21,
-> step 1 as written and the decrypt with the kit of a nightly the box
-> uploaded (`kluster-ops#281`). §7.3.1 says which steps each run
-> proved.
+> generation's objects from the bucket early. The stack launches the
+> box with the Postgres image `POSTGRES_IMAGE` pins by digest (§2). The
+> restore path is designed to be proven on a clock by the drill of §7.3,
+> which says how to read whether it runs and what stands unproven
+> without a green run of it, and it is proven by hand by the rehearsal
+> of §7.3.1, which holds the record of its runs.
 
 ## 1. OS & configuration management
 
@@ -885,9 +879,6 @@ traffic through a network security group and the VCN's default list;
 the stack declares a list of its own instead, because a rule added to a
 group by hand is a resource of its own that no state holds, while one
 added to a list is part of the list's refreshed state (rfc-006 §4.1).
-The group the script made is gone: the replacement launched its box
-outside it, and the group was deleted by hand (`kluster-ops#462`,
-step 8).
 
 ## 5. Backup
 
@@ -1283,11 +1274,11 @@ shell on it:
     expiry at the first run after it (above).
 -   **Deliberately unmonitored, with rationale**: Zincati/update
     failures and disk fill. The DB is ~4 orders of magnitude under
-    the disk, and OS staleness is to be bounded by the quarterly
-    rebuild drill (§7.3), whose scratch box boots the pinned image and
-    is updated by Zincati like the appliance — until that drill is
-    scheduled the bound is Zincati alone. If either ever bites first, that is the signal to
-    add the probe — not before.
+    the disk, and OS staleness is bounded by Zincati. Where the
+    quarterly rebuild drill runs (§7.3), it bounds the staleness too,
+    since its scratch box boots the pinned image and is updated by
+    Zincati like the appliance. If either ever bites first, that is the
+    signal to add the probe — not before.
 
 So between scheduled runs of the checks, what observes this box is the
 first bullet alone: something needed the backend, and either reached
@@ -1388,11 +1379,10 @@ fetches once at first boot from `settings.AGE_URL` and verifies against
 `settings.AGE_SHA256`; and a workstation's `dump` and `restore` run the
 `age` that `mise.toml` pins, which
 `tests/test_age.py::test_local_age_matches_the_appliance_pin` holds
-equal to `settings.AGE_VERSION`. The drill workflow of §7.3, not
-written (`kluster-ops#57`), takes the workstation's: it is to install
-`age` from the `mise.toml` pin of the commit of this repository it
-checks out. Their `pg_dump` and `pg_restore`
-are `mise.toml`'s `postgres` pin, whose major
+equal to `settings.AGE_VERSION`. The drill workflow of §7.3 is designed
+to take the workstation's: it installs `age` from the `mise.toml` pin of
+the commit of this repository it checks out. Their `pg_dump` and
+`pg_restore` are `mise.toml`'s `postgres` pin, whose major
 `tests/test_postgres_client.py::test_the_local_client_is_on_the_appliance_major`
 holds equal to the one `settings.POSTGRES_IMAGE` names. Both commands connect over the
 `operator` client bundle (§3), which is the same connection string
@@ -1502,16 +1492,15 @@ is the moment nobody can afford to find out later:
     (operations.md §4). One pass exercises B2 download, decryption,
     a launch from the Butane file, restore, and cert delivery. The *offline*
     age identity is proven separately by the yearly rotation (§7.4),
-    which inherently decrypts with it. **As of 2026-11-12 the workflow is
-    not built**:
-    the drill key is generated into the ops repository's `drill`
-    Environment (§5) and the drill's OCI and B2 keys are minted beside
-    it (credentials.md §3), but the workflow that would read them is not
-    written (`kluster-ops#57`), so nothing runs this on a schedule and
-    no pass of it has happened. Until a pass does run, the
-    same ground is covered by hand — §7.3.1, which
-    opens the object with the kit, the `--identity-file` form being the
-    workflow's.
+    which inherently decrypts with it. The workflow is designed to read
+    the drill key from the ops repository's `drill` Environment (§5),
+    and the drill's OCI and B2 keys beside it (credentials.md §3).
+    **Whether it runs is read in that repository**, by the commands
+    operations.md §4 gives for its workflows and their runs. Without a
+    green run of it, the `--identity-file` form is assumed broken, since
+    nothing else opens an uploaded dump with it, and the rest of the
+    ground is covered by hand: §7.3.1, which opens the object with the
+    kit.
 -   **§7.4 age identity rotation.** Trigger: yearly cadence, key
     compromise, custody change. Outline: bump the generation pin
     (`settings.AGE_GENERATION`) to N+1, which moves the pair the box
@@ -1543,14 +1532,13 @@ is the moment nobody can afford to find out later:
 
 ### 7.3.1 Restore rehearsal
 
-**Status: every step has run by hand, across three runs, except step
-5's refusal readings, which no run has taken (`kluster-ops#937`).** The
-rehearsal of 2026-09-18 (`kluster-ops#281`) ran steps 2 to 9 against a
-scratch box, on a dump an operator took with `state-backend dump` from
-a workstation, because the bucket held no object to take
-(`kluster-ops#385`). The dump opened with the escrowed generation in
-the kit, the restore landed rows, a client with the scratch bundle
-selected a stack, and the times were recorded. The appliance's first
+**The record of its runs.** The rehearsal of 2026-09-18
+(`kluster-ops#281`) ran steps 2 to 9 against a scratch box, on a dump an
+operator took with `state-backend dump` from a workstation, because the
+bucket held no object to take (`kluster-ops#385`). The dump opened with
+the escrowed generation in the kit, the restore landed rows, a client
+with the scratch bundle selected a stack, and the times were recorded.
+The appliance's first
 replace-and-restore, on 2026-09-25 (`kluster-ops#385`), ran
 `state-backend restore` against production, on the dump the
 appliance's earlier script took of the box it replaced: the dump
@@ -1561,9 +1549,10 @@ backend served `dns`, `github` and `physical`. Step 1 ran as written on
 the download, listed the prefix and downloaded its newest object,
 `pulumi-state/20261121T023112Z.dump.age`, which the box serving the
 state had uploaded that night. The escrowed backup identity in the kit
-opened it whole, and `pg_restore --list` read its entries. Beside
-those readings, no run has exercised the drill key's `--identity-file`
-restore, the form the §7.3 workflow is to run (`kluster-ops#57`).
+opened it whole, and `pg_restore --list` read its entries. None of the
+three took step 5's refusal readings (`kluster-ops#937`), nor the drill
+key's `--identity-file` restore, which is the form of the §7.3 workflow;
+together they cover the rest of the steps by hand.
 
 The rest of §7 is outline because a command carries the detail; this
 one is written out because it proves `state-backend restore` against a
@@ -2017,15 +2006,8 @@ box is an `up --force`, which launches a new one and exits 3 on an empty
 backend, followed by `state-backend restore` of the newest object — the
 path the drill is designed to exercise (§7.3),
 and the operator form of it, run by hand against a scratch box with the kit, is
-§7.3.1. As of 2026-11-21 the drill workflow is not written
-(`kluster-ops#57`). The operator form has run, each link of it: the §7.3.1
-rehearsal on 2026-09-18 opened a workstation dump with the kit, restored it
-into a scratch box with its rows, and selected a stack against it
-(`kluster-ops#281`); the first production replace-and-restore followed on
-2026-09-25 (`kluster-ops#385`); and on 2026-11-21 a key minted for the purpose
-downloaded the newest object the box had uploaded, which the kit opened whole
-(`kluster-ops#281`). The drill key's `--identity-file` restore has not run, and
-so is assumed broken rather than known to work.
+§7.3.1, which holds the record of its runs. How to read whether the drill
+runs, and what stands unproven without it, is §7.3's.
 
 **A lost stack state** — only with every clone of the repository, since
 every checkpoint that ever landed is in `main`'s history — costs one

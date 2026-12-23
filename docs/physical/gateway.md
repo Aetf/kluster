@@ -387,9 +387,9 @@ declarative/physical.md §4.
 -   **Zone firewall**: UBIOS zone-based firewall, declared through the
     bridged filipowm/unifi provider (architecture.md §5.1), each pair's
     order aside (§4.2). Target state: §4.
--   **ZeroTier router**: the home side's overlay terminator (§2) — a
-    net-new role; today the overlay and the home LANs are not connected at
-    all (no member routes anything).
+-   **ZeroTier router**: the home side's overlay terminator (§2), and
+    the one member declared to route between the overlay and the home
+    LANs (`conventions.overlay.MANAGED_ROUTES`).
 -   **Its own TLS issuer**: caddy serves the box's vhosts (the UniFi
     console, both AdGuard UIs) under public-zone names and issues their
     certificates itself over ACME DNS-01, rather than consuming

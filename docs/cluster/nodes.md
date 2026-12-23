@@ -13,8 +13,9 @@ baseline to beat is the legacy Vultr VPS at $30/mo all-in.
 > re-verified in the provider calculators before commit. Both pools are declared in code — the node names and
 > OCPU/RAM/boot-volume numbers of §3.1 live in `kluster.conventions` and
 > the `physical` stack builds instances from them, and the same stack
-> declares the homelab VM of §4 (`HomelabHost`, `components/homelab`),
-> and every node of both pools runs.
+> declares the homelab VM of §4 (`HomelabHost`, `components/homelab`).
+> The nodes that run are read from the root of the checkout, with
+> `mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" get nodes`.
 > (Decision history: AWS →
 > GCP (2026-04) → tentatively Hetzner (2026-08-21, voided by its
 > 2026-06-15 US price hike) → OCI.)
@@ -1039,8 +1040,8 @@ the initial build — one big VM, not N small ones — and it also sets the
 terms on which a second one could ever join, which is the question a
 reader arrives here with.
 
-**The second worker VM is deferred as of 2026-08-22**, at the §4.2
-sizing (2–4 vCPU / 8 GB):
+**The second worker VM is deferred**, at the §4.2 sizing
+(2–4 vCPU / 8 GB):
 
 -   **Trigger**: one of the two use cases below is real. Memory does
     not stand in the way: the 8 GB comes out of the share the host
@@ -1174,29 +1175,29 @@ by construction; Tier 0 remains the foundation everything else sits on:
 
 -   **Tier 0 — declarative rebuild + backups (the foundation)**: the
     cluster *is* the Pulumi program plus Talos machine configs. Survival
-    of permanent loss is designed to come from three legs, and the etcd
-    snapshots are the one that runs. Their destination — the bucket,
-    with the etcd leg's keys — is declared by the `physical` stack
-    (declarative/physical.md §5, storage.md §4). The legs: hourly etcd
+    of permanent loss is designed to come from three legs. Their
+    destination — the buckets, with the backups' keys — is declared by
+    the `physical` stack (declarative/physical.md §5, storage.md §4).
+    The legs: hourly etcd
     snapshots shipped to B2 (off-provider by the storage.md §4
     placement rule) — a CronJob in the cluster, a free pod
     (storage.md §5), which `k8s-base` declares; VolSync volume
     backups to the same bucket and CNPG barman to the databases' own
     (storage.md §4, §5) —
-    whose operators the `k8s-base` stack declares, with no backup
-    declared against either until the first database and the first
-    `claim` under a retention class, so neither runs; and periodically
-    *drilled* restores — the drill program of operations.md §4, of
-    which the etcd restore-verify runs, daily, restoring the newest
-    snapshot into a scratch etcd in a pod of its own, and none of the others
-    has run.
+    whose operators the `k8s-base` stack declares, each `claim` under a
+    retention class and each database declaring its own backup; and
+    periodically *drilled* restores — the drill program of
+    operations.md §4, which says how to read whether a job or a drill
+    runs, and what, if anything, reports one that stops.
     Target: RPO ≤ 1 h, RTO ~1–2 h hands-on. The **cold-standby drill**
     covers total-cloud-loss (tenancy termination included): bootstrap a
     temporary single-node CP on the homelab host (libvirt) from the
     latest etcd snapshot in ~30–60 min, then rebuild the cloud pool at
     leisure. (The scratch CP VM's ~4 GiB comes out of the share the
     host keeps beside the worker, §4.2, so the worker keeps its size
-    through the drill; the drill script is unwritten today.)
+    through the drill. No command here runs the drill: it is designed
+    for a person, by hand, on the yearly offline day of operations.md
+    §4.)
 -   **Tier 1 — workload HA, by rescheduling rather than replication**:
     every application's workload runs one replica (`components.apps`),
     and every database one instance with no standby
