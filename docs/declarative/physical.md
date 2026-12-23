@@ -1721,13 +1721,8 @@ apply (§2) lands without one, but Talos fixes etcd's arguments when it
 starts the service, and nothing short of a reboot starts it again: no
 controller restarts etcd when its configuration changes, and the
 machine API refuses to restart the service. So reboot each such control
-plane, one at a time, and go on to the next only once the rebooted
-member is back in a healthy quorum:
-
-```sh
-mise x -- talosctl -n <node> reboot
-mise x -- talosctl -n <node> etcd status      # every member listed, none reporting an error
-```
+plane by operations.md §2.7, whose step 4 reads the listener's flag,
+`--listen-metrics-urls`.
 
 The local-path volume (§2) is first exercised there as well:
 

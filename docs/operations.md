@@ -295,6 +295,13 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 
         mise x -- talosctl -n <node> upgrade --image "$installer"
 
+    **It is asked once, and the readings below come next, whatever it
+    printed.** It installs the release before it drains the node, so an
+    `upgrade` that ended in an error can have installed it already, and
+    a second one then can remove the release the node still runs, the
+    only one it can go back to. On a control plane §2.7 step 1 passes
+    first, since the reboot takes its member out of the quorum.
+
     The first command reads the `persistent` configuration where the
     node has one, and the active `v1alpha1` otherwise. An apply that
     needs a reboot is staged rather than applied (`apply_mode:
@@ -317,6 +324,143 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 
     Each node's reboot raises `NodeBooted` (§3): an issue per node, closed
     once it reads `resolved`.
+
+    **Each node is read before the next is upgraded, and a reading that
+    fails stops the rollout**, the nodes not yet upgraded staying on the
+    old release. An `upgrade` that has not printed `upgrade completed` in
+    30 minutes is stopped with Ctrl-C, since its pull and its install
+    have no bound. From that line it ends by itself within 65 minutes,
+    and it checks no release: it can exit zero on a node that is back on
+    the old one. The node is read once `upgrade` has returned, or 30
+    minutes after it was cut off, with `<name>` the node's name in
+    Kubernetes:
+
+        mise x -- talosctl -n <node> version --short
+        mise x -- talosctl -n <node> read /proc/uptime
+        mise x -- talosctl -n <node> get machinestatus -o yaml
+        mise x -- kubectl get node <name>
+
+    They pass where the server's `Tag` is the new pin, `stage` is
+    `running` with `ready: true`, and the `Node` is `Ready`; the second
+    opens with the seconds since the node booted. After a control plane,
+    §2.7 step 1 passes as well, and
+    `mise x -- talosctl -n <cp1>,<cp2>,<cp3> etcd members` lists three
+    members from each, none a learner; after the worker, it still has
+    both extensions, as above. A reading that fails is taken again for
+    five minutes before it counts. Where all pass and the `Node` still
+    reads `SchedulingDisabled`, `mise x -- kubectl uncordon <name>` lifts
+    the cordon. Where one fails, the first says which of three the node
+    is. A boot of the new release that does not bring every service up
+    goes back to the old one by itself after 70 minutes (`BootTimeout`).
+
+    1.  **It answers on the old release.**
+
+        -   *It has rebooted since `upgrade` was asked.* Talos went back
+            by itself, from a boot of the new release that failed or a
+            shutdown of the old one that did. The node stays there, its
+            cordon lifted once the other readings pass, and the pin is
+            settled (below). Where they do not pass, §3 reads it.
+        -   *It has not, and `upgrade` printed `upgrade completed`.* The
+            release is installed, and the node boots it at its next
+            reboot, whatever causes that. Once what stopped `upgrade` is
+            cured, such as a pod that held up the drain, the node takes
+            step 2 below, then
+            `mise x -- talosctl -n <node> reboot --drain`, and is read
+            again. A node that is to stay on the old release takes steps
+            2 and 3 instead, which undo the install.
+        -   *It has not, and that line is missing.* The installer runs to
+            its end without the command, and the node's log says whether
+            it did:
+
+                log=$(mise x -- talosctl -n <node> logs machined) && { grep -E 'starting upgrade|upgrade (completed|failed)|upgrade via' <<<"$log"; grep -cE 'starting upgrade|upgrade via .* started' <<<"$log"; }
+
+            The last line is a count, and an output without it is no
+            reading. At `0` no install started, and `upgrade` is asked
+            again once the cause is cured. Where the last install
+            ends in `upgrade completed successfully`, or from Talos v1.14
+            in `succeeded`, this is the case above. Any other stopped
+            partway, with either release the one the node boots next:
+            nothing more is asked of the node, no `rollback` either, and
+            the log goes to the operator.
+    2.  **It answers on the new release and a reading fails.** The node
+        goes back by one `rollback`, unless a row of `etcd status` reads
+        another etcd minor under `STORAGE` than the old release's,
+        `3.6.0` for Talos v1.13, or `versions:kubernetes` is on a minor
+        the old release does not accept (declarative/physical.md §2).
+        A node that may not go back is §3's, on the new release.
+
+        1.  What it shows goes on an issue, since the reboot discards
+            it: the readings, `mise x -- talosctl -n <node> dmesg`,
+            `mise x -- talosctl -n <node> services`, and
+            `mise x -- talosctl -n <node> logs <service>` for each that
+            is not healthy.
+        2.  For a control plane, §2.7 step 1's `etcd status` is read. It
+            goes on where the other two rows name one leader, `false`
+            under `LEARNER` and no `ERRORS`, or none but the alarm that
+            names the node's own member (§3.1, reading 1 of "A fault in
+            what EPHEMERAL holds"), once a node that leads has handed the
+            lead over (§2.7 step 3). It goes on too where the node's own
+            row is missing, or names no leader, all zeros under `LEADER`,
+            on two reads a minute apart: its reboot costs no quorum, and
+            can bring its member back. Anywhere else its member is one
+            that holds quorum, and the node stays as it is until §3 has
+            cured what the other rows show.
+        3.  The node is drained. A drain that fails or runs out does not
+            hold up what follows.
+
+                mise x -- kubectl drain <name> --ignore-daemonsets --delete-emptydir-data --timeout=5m
+                mise x -- talosctl -n <node> version --short
+                mise x -- talosctl -n <node> rollback
+
+            The third is asked at once, and only where the second still
+            names the release the node answered on. Where the `Tag` has
+            moved, the node went back by itself meanwhile, a `rollback`
+            would boot the release that failed, and the node is read
+            again.
+
+        `rollback` returns before the node reboots. For 30 minutes at
+        most, the readings are taken until they pass with the old release
+        as the `Tag` and an uptime that began again, and the cordon is
+        lifted. `rollback` is asked once more, from step 2 on, where it
+        erred and the uptime runs on, or where the node rebooted onto the
+        new release. Any other node that does not pass in that time is
+        §3's, and is not asked again: from the old release, `rollback`
+        boots the one that failed, and so can Talos by itself, 70 minutes
+        into a boot that does not end.
+    3.  **It does not answer.** It is read again until 80 minutes after
+        `upgrade` rebooted it, by when it may have gone back by itself,
+        and a reset starts those 70 again. Then §3's steps 2 to 5 read
+        it, and step 5's reset boots the new release once more. A node
+        that answers is read again from the first reading. One that does
+        not within 90 minutes of its last reset is given up.
+
+    **A node given up**, here or because §3 did not cure it: a control
+    plane is replaced by §3.1, as a node that is up but given up, once
+    the pin is settled. The worker comes last, so a rebuild (§3.2) would
+    boot the release that failed on it, and it goes to the operator
+    instead, with what §3 read.
+
+    **The pin, once a node has gone back or been given up. Rule: where
+    no other node runs the new release, the pull request that moved the
+    pin is reverted before any node is replaced or rebuilt; where
+    another runs it, the pin stays.** The pin names the image a replaced
+    control plane or a rebuilt worker boots (declarative/physical.md §1,
+    §3). The revert upgrades nothing. With a node down its chain fails
+    at `physical`'s health gate, and §3.1's `up`, from a checkout that
+    holds the revert, applies both. A pull request that moved
+    `versions:kubernetes` as well has no revert that applies (§2.9,
+    `tests/test_kubernetes_pin.py`), and its pin stays. Where the pin
+    stays, a node that went back is recorded on an issue of its own, and
+    upgraded once its cause is cured or at the next release.
+
+    What Talos does here is read at v1.13.9 (`talos/upgrade.go`,
+    `lifecycle/container.go`, `machined/main.go` and `revert.go`), and
+    what etcd does at v3.6.12 (`schema.Validate`, `MustDetectDowngrade`).
+    **Not established, and
+    read by the first run that meets it:** Talos going back by itself;
+    `rollback`, through `systemd-boot` on a cloud node and through GRUB
+    on the worker; a member starting under the old release's etcd on data
+    the new one's wrote; and a revert of the pin, with its chain.
 
     **After the Talos upgrade, and again after `upgrade-k8s`, each
     control plane's CPU weights are read** (cluster/nodes.md §1.1): by
@@ -1497,7 +1641,9 @@ gone, so the readings come first, from the root of the checkout that
 holds `.credentials/`, with `tal`, `ip_of`, `CPS` and `WORKER` the setup
 of physical/gateway-cutover.md §8.1, `kub`, `physical` and `ocid` as
 §3.1 defines them, and `<address>` the node's, `ip_of <node>` for a
-control plane and `$WORKER` for the worker:
+control plane and `$WORKER` for the worker. **A node whose fault began
+with its Talos upgrade is §2.1's first**: the release may be the fault,
+and `rollback` wipes nothing. One that §2.1 sends here goes on below.
 
 1.  **What the API server last heard.** `kub describe node <node>`:
     the `Ready` condition's reason and message. `NodeStatusUnknown`,
@@ -1520,10 +1666,11 @@ control plane and `$WORKER` for the worker:
     `tal -n <address> logs kubelet`. A node that runs every service and
     stays not ready is a node the API server cannot reach, step 4.
 
-    A control plane whose `etcd`, `cri` or `kubelet` does not stay
-    `Running` and `OK`, for a cause its log puts in what EPHEMERAL
-    holds, or whose EPHEMERAL does not mount (reading 2 of §3.1's "A
-    fault in what EPHEMERAL holds"), is rebooted, by
+    After a Talos upgrade, §2.1 comes first, unless it sent the node
+    here. A control plane whose `etcd`, `cri` or `kubelet` does not stay
+    `Running` and `OK`, for a cause its log puts in what EPHEMERAL holds,
+    or whose EPHEMERAL does not mount (reading 2 of §3.1's "A fault in
+    what EPHEMERAL holds"), is rebooted, by
     `tal -n <address> reboot`, once `tal -n "$CPS" etcd status` shows
     the other two control planes on one leader, `false` under `LEARNER`,
     with no error, or with none but the alarm that reading 1 there
@@ -1552,7 +1699,8 @@ control plane and `$WORKER` for the worker:
     `credentials derived oci-physical read "$(ocid
     oci:Core/instance:Instance kluster-<node>)"`. `RUNNING` with no
     answer is a machine that is hung or cut off, which its console in
-    OCI shows, and a reset there is its reboot. The worker: its domain on the homelab host,
+    OCI shows, and a reset there is its reboot. The worker: its domain
+    on the homelab host,
     `virsh -c qemu:///system domstate kluster-worker`, run there as a
     member of the `libvirt` group; `running` with no answer is a hung
     machine, and `virsh -c qemu:///system reset kluster-worker` is its
@@ -1576,9 +1724,11 @@ a fault in what EPHEMERAL holds, which a reboot did not cure, has its
 EPHEMERAL made again in place there, and keeps its instance. One that
 is up and comes back from neither a reset at its console nor that
 sitting is given up there, by its deliberate replacement.
-The worker's domain or disk gone, or a worker given up, is §3.2. Two
-control planes not ready at once is quorum to read before any
-replacement: §3.6, and §3.7 where no member is left.
+The worker's domain or disk gone, or a worker given up, is §3.2, but
+for one given up in a Talos rollout: a rebuild would boot the release
+that failed on it, so it goes to the operator (§2.1). Two control planes
+not ready at once is quorum to read before any replacement: §3.6, and
+§3.7 where no member is left.
 
 **`NodeBooted`**, `routine`: the node the alert's `node` label names
 booted, at the time its reading gives. Every boot raises it, whatever
@@ -2226,7 +2376,8 @@ With the setup above:
     replacement's window lasts as long as its hunt. It does not cure a
     release that misbehaves, which no label removes; a boot volume that
     fails under its filesystems; or a node that does not answer the
-    machine API. The last two are given up, by the deliberate
+    machine API. The first is §2.1's, whose `rollback` comes ahead of
+    this sitting. The last two are given up, by the deliberate
     replacement above.
 
     The sitting is the one above, with these differences.
