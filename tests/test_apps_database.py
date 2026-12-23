@@ -16,9 +16,11 @@ server refuses a request in.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import re
+import shlex
 import subprocess
 import time
 import uuid
@@ -28,7 +30,6 @@ from pathlib import Path
 from typing import Any, cast
 
 import control_plane
-import image_busybox
 import pinned_image
 import process_sessions
 import pytest
@@ -37,6 +38,7 @@ import yaml
 from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, typed, until
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
+from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT
 from talos_images import default_images
 
 from kluster import conventions
@@ -80,7 +82,7 @@ WEEKDAY = conventions.RetentionClass(
 OPERAND = ImagePin('registry.example.invalid/postgres', '17.9', f'sha256:{"a" * 64}')
 #: The pin the drill's image is configured from, whose `python3` runs its script.
 DRILL_PIN = 'database-restore-drill'
-DRILL_IMAGE = image_busybox.pinned(DRILL_PIN)
+DRILL_IMAGE = pinned_image.pinned(DRILL_PIN)
 
 RESOURCES = Resources(Memory(request=256, limit=512), Cpu(request=100, limit=1000), Estimate("a test's figures"))
 #: The application's constraints, which its database is handed.
@@ -684,15 +686,16 @@ def test_a_database_handed_another_row_than_its_namespaces_barman_writer_key_is_
 # -- The drill, run ---------------------------------------------------------------------
 
 #: The fake `kubectl`, run by the image's own `python3`: it logs each command
-#: line, as JSON after `CALL`, on the container's stderr, and answers what the drill asks as `$FAKE_*`
-#: says the recovered cluster is. `FAKE_EXEC_FAIL` names the queries that fail
-#: as `psql` does: `all` of them, as a database that does not exist, or the
-#: `table`'s, as a relation that does not. `FAKE_WAIT_HANG` holds the wait for
-#: the cluster until the process is killed.
+#: line, as JSON after `CALL`, on the stderr of the drill that called it, its
+#: parent, and answers what the drill asks as `$FAKE_*` says the recovered
+#: cluster is. `FAKE_EXEC_FAIL` names the queries that fail as `psql` does:
+#: `all` of them, as a database that does not exist, or the `table`'s, as a
+#: relation that does not. `FAKE_WAIT_HANG` holds the wait for the cluster
+#: until the process is killed.
 FAKE_KUBECTL = r"""#!/usr/bin/python3
 import json, os, sys, time
 args = sys.argv[1:]
-with open('/proc/1/fd/2', 'a') as log:
+with open(f'/proc/{os.getppid()}/fd/2', 'a') as log:
     log.write('kubectl-call: ' + json.dumps(args) + '\n')
 verb = args[0]
 if verb == 'wait':
@@ -730,20 +733,51 @@ RECOVERED = {
     'FAKE_EXTENSIONS': 'plpgsql pg_cron cube',
 }
 
+#: The recovery that is as `RECOVERED` says.
+WHOLE = 'a whole recovery'
+#: Each recovery the drill finds wanting: how it differs from `RECOVERED`, and
+#: what the drill says of it.
+WANTING: Mapping[str, tuple[Mapping[str, str], str]] = {
+    'never ready': ({'FAKE_READY': '0'}, 'ledger-drill did not become ready'),
+    'no primary': ({'FAKE_POD': ''}, 'ledger-drill has no primary'),
+    'still in recovery': ({'FAKE_IN_RECOVERY': 't'}, 'ledger-drill is still in recovery'),
+    'no rows': ({'FAKE_ROWS': '0'}, 'Expense holds no rows'),
+    'an extension missing': ({'FAKE_EXTENSIONS': 'plpgsql pg_cron'}, 'the extension cube is missing'),
+    'a table that cannot be read': ({'FAKE_EXEC_FAIL': 'table'}, 'Expense could not be read in app'),
+    'a database that does not answer': ({'FAKE_EXEC_FAIL': 'all'}, 'app does not answer in ledger-drill-1'),
+}
+#: A recovery wanting in three things at once.
+TABLE_AND_EXTENSIONS = 'a table that cannot be read and no extension'
+#: Every recovery the drill is run against to its own end, by name.
+RECOVERIES: Mapping[str, Mapping[str, str]] = {
+    WHOLE: {},
+    **{name: recovered for name, (recovered, _) in WANTING.items()},
+    TABLE_AND_EXTENSIONS: {'FAKE_EXEC_FAIL': 'table', 'FAKE_EXTENSIONS': 'plpgsql'},
+}
+
 #: The label a container started here carries, the census of what a run left.
 LABEL = f'kluster-test={Path(__file__).stem}'
 #: Stop-losses, which nothing asserts on: one run of the drill against the
-#: fake, a container's own bound, and the wait for the drill's first wait.
+#: fake, the wait for the drill's first wait, and a case that reads one of
+#: `RECOVERIES`, any of which can be the one that runs them all. That case
+#: checks for the image, pulls it, runs the container and removes it.
+DRILL_TIMEOUT = 30
 RUN_TIMEOUT = 60
-CONTAINER_TIMEOUT = 300
-COMMAND_TIMEOUT = 30
+DRILLS_TIMEOUT = COMMAND_TIMEOUT + len(RECOVERIES) * DRILL_TIMEOUT
+DRILLS_CASE_TIMEOUT = COMMAND_TIMEOUT + PULL_TIMEOUT + DRILLS_TIMEOUT + COMMAND_TIMEOUT
 
 
 @pytest.fixture(scope='module', name='drill_image')
 def drill_image_fixture() -> str:
-    """The drill's image, pulled by its digest, by a first container of it."""
-    _ = image_busybox.in_image(DRILL_IMAGE, 'true')
-    return image_busybox.source(DRILL_IMAGE)
+    """The drill's image, pulled by its digest."""
+    pinned_image.require_podman("the restore drill runs under its own image's `python3`")
+    return pinned_image.pulled(DRILL_IMAGE)
+
+
+#: What the fake writes ahead of each command line it logs, on the drill's own
+#: stderr, which is the one place both the drill's lines and its own reach the
+#: case: the drill captures every `kubectl`'s output.
+CALL = 'kubectl-call: '
 
 
 @dataclass(frozen=True)
@@ -755,11 +789,41 @@ class Drilled:
     stderr: str
     calls: list[list[str]]
 
+    @classmethod
+    def read(cls, status: int, stdout: str, stderr: str) -> Drilled:
+        """The run whose two streams are given, the fake's log taken out of its stderr."""
+        lines = stderr.splitlines()
+        calls = [json.loads(line.removeprefix(CALL)) for line in lines if line.startswith(CALL)]
+        return cls(status, stdout, '\n'.join(line for line in lines if not line.startswith(CALL)), calls)
 
-#: What the fake writes ahead of each command line it logs, on the container's
-#: own stderr, which is the one place both the drill's lines and its own reach
-#: the case: the drill captures every `kubectl`'s output.
-CALL = 'kubectl-call: '
+
+@dataclass(frozen=True)
+class Drills:
+    """The drill's runs against `RECOVERIES`: the line of each that ended, by the recovery's name, and the container's stderr."""
+
+    ended: Mapping[str, tuple[str, str, str]]
+    said: str
+
+    def of(self, recovery: str) -> Drilled:
+        """The run against `recovery`, which fails the case where the container ended before the run did."""
+        assert recovery in self.ended, f'the container ended before the drill against {recovery!r} did: {self.said}'
+        status, *streams = self.ended[recovery]
+        stdout, stderr = (base64.b64decode(it).decode() for it in streams)
+        return Drilled.read(int(status), stdout, stderr)
+
+
+#: The directory of the fake, which is the suite's own: the pod has none.
+FAKE = '/fake'
+
+#: Prints every directory the container's user can write in.
+WRITABLE = r"""
+import os
+for path, below, _ in os.walk('/'):
+    if path in ('/proc', '/sys'):
+        below.clear()
+    elif os.access(path, os.W_OK):
+        print(path)
+"""
 
 
 class DrillContainer:
@@ -767,71 +831,116 @@ class DrillContainer:
 
     The ConfigMap's files and the fake are written by a shell ahead of the
     drill into memory-backed mounts at the declared paths, from the
-    container's environment, and the shell then hands its process to the
-    drill's command, which runs as PID 1 as it does in the pod. Nothing is
-    mounted from the host, whose temporary directory a rootless podman need
-    not see.
+    container's environment. Nothing is mounted from the host, whose
+    temporary directory a rootless podman need not see.
     """
 
-    def __init__(self, declared: Recorder, image: str, **recovered: str) -> None:
+    def __init__(self, declared: Recorder, image: str) -> None:
         cronjob = one(declared, CRONJOB, 'ledger')
         container = drill_container(cronjob)
         user = drill_pod(cronjob)['spec']['securityContext']
         files = named(declared, CONFIGMAP, 'ledger', cronjob['metadata']['name'])['data']
         mounts = {it['name']: it['mountPath'] for it in container['volumeMounts']}
-        written = {f'{mounts["drill"]}/{name}': text for name, text in files.items()} | {'/fake/kubectl': FAKE_KUBECTL}
+        written = {f'{mounts["drill"]}/{name}': text for name, text in files.items()} | {
+            f'{FAKE}/kubectl': FAKE_KUBECTL
+        }
         self.image = image
         self.command = list(container['command'])
         self.name = f'kluster-test-drill-{uuid.uuid4().hex[:12]}'
-        environment_ = {
+        self.environment = {
             **environment(container),
-            'PATH': '/fake:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+            'PATH': f'{FAKE}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
             **{f'WRITTEN_{at}': text for at, text in enumerate(written.values())},
             **RECOVERED,
-            **recovered,
         }
-        setup = ' && '.join(f'printf %s "$WRITTEN_{at}" > {path}' for at, path in enumerate(written))
-        self.argv = [
-            'podman', 'run', '--name', self.name, '--label', LABEL, process_sessions.LOG_TO_FILE, '--timeout', str(CONTAINER_TIMEOUT),
+        self.setup = ' && '.join(
+            [
+                *(f'printf %s "$WRITTEN_{at}" > {path}' for at, path in enumerate(written)),
+                f'chmod 755 {FAKE}/kubectl',
+            ]
+        )
+        self.options = [
+            '--name', self.name, '--label', LABEL, process_sessions.LOG_TO_FILE, '--timeout', str(CONTAINER_TIMEOUT),
             '--pull', 'never', '--network', 'none', '--read-only',
             '--user', f'{int(user["runAsUser"])}:{int(user["runAsGroup"])}',
-            *(arg for path in {mounts['scratch'], mounts['drill'], '/fake'} for arg in ('--tmpfs', f'{path}:rw,exec,mode=1777')),
-            *(arg for key, value in environment_.items() for arg in ('--env', f'{key}={value}')),
-            '--entrypoint', '/bin/sh',
+            *(arg for path in {mounts['scratch'], mounts['drill'], FAKE} for arg in ('--tmpfs', f'{path}:rw,exec,mode=1777')),
         ]  # fmt: skip
-        self.arguments = [self.image, '-c', f'{setup} && chmod 755 /fake/kubectl && exec "$@"', 'sh', *self.command]
 
-    @staticmethod
-    def drilled(status: int, stdout: str, stderr: str) -> Drilled:
-        lines = stderr.splitlines()
-        calls = [json.loads(line.removeprefix(CALL)) for line in lines if line.startswith(CALL)]
-        return Drilled(status, stdout, '\n'.join(line for line in lines if not line.startswith(CALL)), calls)
+    def _podman_run(self, script: str, *options: str, **recovered: str) -> list[str]:
+        """The `podman run` of `script` by the container's shell, which is handed the drill's command as its arguments."""
+        return [
+            'podman', 'run', *options, *self.options,
+            *(arg for key, value in {**self.environment, **recovered}.items() for arg in ('--env', f'{key}={value}')),
+            '--entrypoint', '/bin/sh', self.image, '-c', script, 'sh', *self.command,
+        ]  # fmt: skip
 
-    def run(self) -> Drilled:
+    def run_against(self, recoveries: Mapping[str, Mapping[str, str]]) -> Drills:
+        """The drill against each of `recoveries` in turn, each run finding what it would find in a container to itself.
+
+        Ahead of a run, every process an earlier one left is killed, what the
+        container's user owns in each directory it can write in is deleted,
+        and the files are laid out anew; one that is still there, or a layout
+        that fails, ends the container. `timeout` executes the drill's
+        command, as the pod's runtime does, whatever a shell makes of its
+        first word. The drill's two streams go to files of the run's own, its
+        stderr opened to append, as the fake opens it. A run that ended is
+        one line of the container's output: its status, the two files and the
+        recovery's name. The shell is PID 1 here rather than the drill, which
+        waits for each process it starts and is sent no signal.
+        """
+        stdout, stderr = f'{FAKE}/stdout', f'{FAKE}/stderr'
+        steps = [f'writable=$(python3 -c {shlex.quote(WRITABLE)}) || exit', 'user=$(id -u)']
+        for name, recovered in recoveries.items():
+            says = ' '.join(f'{key}={shlex.quote(value)}' for key, value in recovered.items())
+            steps += [
+                'kill -KILL -1 2>/dev/null',
+                'find $writable -mindepth 1 -user "$user" -delete',
+                # The image's `find` exits 0 where a deletion was refused.
+                '[ -z "$(find $writable -mindepth 1 -user "$user")" ] || exit',
+                f'{{ {self.setup}; }} || exit',
+                f'{says} timeout -s KILL {DRILL_TIMEOUT} "$@" > {stdout} 2>> {stderr}',
+                f'echo "$?" "$(base64 -w 0 {stdout})" "$(base64 -w 0 {stderr})" {shlex.quote(name)}',
+            ]
         with process_sessions.removing(self.name, timeout=COMMAND_TIMEOUT):
-            done = process_sessions.run([*self.argv, *self.arguments], text=True, timeout=RUN_TIMEOUT)
-        return self.drilled(done.returncode, done.stdout, done.stderr)
+            done = process_sessions.run(self._podman_run('\n'.join(steps), '--rm'), text=True, timeout=DRILLS_TIMEOUT)
+        # A line cut short has no newline, and is the split's last.
+        lines = [line.split(' ', 3) for line in done.stdout.split('\n')[:-1]]
+        ended = {name: (status, out, errors) for status, out, errors, name in lines}
+        return Drills(ended, done.stderr)
 
     def _logs(self) -> tuple[str, str]:
         logs = process_sessions.run(['podman', 'logs', self.name], text=True, timeout=COMMAND_TIMEOUT, check=True)
         return logs.stdout, logs.stderr
 
     def run_stopped(self) -> Drilled:
-        """A run whose wait hangs, sent TERM, as the kubelet does at the Job's deadline, once the wait has started."""
+        """A run whose wait hangs, sent TERM, as the kubelet does at the Job's deadline, once the wait has started.
+
+        The shell hands its process to the drill's command, which runs as
+        PID 1 as it does in the pod. The container carries no `--rm`, since
+        its log is read after it has ended.
+        """
         with process_sessions.removing(self.name, timeout=COMMAND_TIMEOUT):
             started = process_sessions.run(
-                [*self.argv[:2], '--detach', *self.argv[2:], *self.arguments], text=True, timeout=RUN_TIMEOUT
+                self._podman_run(f'{self.setup} && exec "$@"', '--detach', FAKE_WAIT_HANG='1'),
+                text=True,
+                timeout=RUN_TIMEOUT,
             )
             assert started.returncode == 0, started.stderr
             bound = time.monotonic() + RUN_TIMEOUT
-            while not any(call[0] == 'wait' for call in self.drilled(0, *self._logs()).calls):
+            while not any(call[0] == 'wait' for call in Drilled.read(0, *self._logs()).calls):
                 assert time.monotonic() < bound, 'the drill never started waiting for its cluster'
                 time.sleep(0.2)
             _ = process_sessions.run(
                 ['podman', 'kill', '--signal', 'TERM', self.name], timeout=COMMAND_TIMEOUT, check=True
             )
             waited = process_sessions.run(['podman', 'wait', self.name], text=True, timeout=RUN_TIMEOUT, check=True)
-            return self.drilled(int(waited.stdout.strip()), *self._logs())
+            return Drilled.read(int(waited.stdout.strip()), *self._logs())
+
+
+@pytest.fixture(scope='module')
+def drills(declared: Recorder, drill_image: str) -> Drills:
+    """The declared drill run against each of `RECOVERIES`, in one container."""
+    return DrillContainer(declared, drill_image).run_against(RECOVERIES)
 
 
 def _removed_last(drilled: Drilled) -> None:
@@ -845,10 +954,9 @@ def _queried(drilled: Drilled) -> list[str]:
     return [call[-1] for call in drilled.calls if call[0] == 'exec']
 
 
-def test_a_drill_that_recovers_a_database_with_its_rows_and_extensions_passes(
-    declared: Recorder, drill_image: str
-) -> None:
-    drilled = DrillContainer(declared, drill_image).run()
+@pytest.mark.timeout(DRILLS_CASE_TIMEOUT)
+def test_a_drill_that_recovers_a_database_with_its_rows_and_extensions_passes(drills: Drills) -> None:
+    drilled = drills.of(WHOLE)
     verbs = [call[0] for call in drilled.calls]
 
     assert drilled.status == 0, drilled.stderr
@@ -858,31 +966,13 @@ def test_a_drill_that_recovers_a_database_with_its_rows_and_extensions_passes(
     _removed_last(drilled)
 
 
-@pytest.mark.parametrize(
-    ('recovered', 'found'),
-    [
-        ({'FAKE_READY': '0'}, 'ledger-drill did not become ready'),
-        ({'FAKE_POD': ''}, 'ledger-drill has no primary'),
-        ({'FAKE_IN_RECOVERY': 't'}, 'ledger-drill is still in recovery'),
-        ({'FAKE_ROWS': '0'}, 'Expense holds no rows'),
-        ({'FAKE_EXTENSIONS': 'plpgsql pg_cron'}, 'the extension cube is missing'),
-        ({'FAKE_EXEC_FAIL': 'table'}, 'Expense could not be read in app'),
-        ({'FAKE_EXEC_FAIL': 'all'}, 'app does not answer in ledger-drill-1'),
-    ],
-    ids=[
-        'never ready',
-        'no primary',
-        'still in recovery',
-        'no rows',
-        'an extension missing',
-        'a table that cannot be read',
-        'a database that does not answer',
-    ],
-)
+@pytest.mark.timeout(DRILLS_CASE_TIMEOUT)
+@pytest.mark.parametrize('recovery', list(WANTING))
 def test_a_drill_that_finds_the_recovery_wanting_fails_naming_why_and_removes_what_it_made(
-    declared: Recorder, drill_image: str, recovered: dict[str, str], found: str
+    drills: Drills, recovery: str
 ) -> None:
-    drilled = DrillContainer(declared, drill_image, **recovered).run()
+    _, found = WANTING[recovery]
+    drilled = drills.of(recovery)
     failures = [line for line in drilled.stderr.splitlines() if line.startswith('FAIL: ')]
 
     assert drilled.status == 1, drilled.stdout + drilled.stderr
@@ -890,20 +980,20 @@ def test_a_drill_that_finds_the_recovery_wanting_fails_naming_why_and_removes_wh
     _removed_last(drilled)
 
 
-def test_a_table_that_cannot_be_read_leaves_the_other_checks_to_run(declared: Recorder, drill_image: str) -> None:
+@pytest.mark.timeout(DRILLS_CASE_TIMEOUT)
+def test_a_table_that_cannot_be_read_leaves_the_other_checks_to_run(drills: Drills) -> None:
     """Each check fails on a line of its own, so one that fails does not hide the next."""
-    drilled = DrillContainer(declared, drill_image, FAKE_EXEC_FAIL='table', FAKE_EXTENSIONS='plpgsql').run()
+    drilled = drills.of(TABLE_AND_EXTENSIONS)
     failures = [line for line in drilled.stderr.splitlines() if line.startswith('FAIL: ')]
 
     assert 'select extname from pg_extension' in _queried(drilled)
     assert len(failures) == 3, failures
 
 
-def test_a_database_that_does_not_answer_is_reported_as_that_and_nothing_else(
-    declared: Recorder, drill_image: str
-) -> None:
+@pytest.mark.timeout(DRILLS_CASE_TIMEOUT)
+def test_a_database_that_does_not_answer_is_reported_as_that_and_nothing_else(drills: Drills) -> None:
     """A wrong database name is not a recovery that failed: the reachability check stops the run before the checks."""
-    drilled = DrillContainer(declared, drill_image, FAKE_EXEC_FAIL='all').run()
+    drilled = drills.of('a database that does not answer')
     failures = [line for line in drilled.stderr.splitlines() if line.startswith('FAIL: ')]
 
     assert _queried(drilled) == ['select 1']
@@ -913,7 +1003,7 @@ def test_a_database_that_does_not_answer_is_reported_as_that_and_nothing_else(
 
 def test_a_drill_stopped_at_its_deadline_still_removes_its_cluster(declared: Recorder, drill_image: str) -> None:
     """The kubelet's TERM to the pod's PID 1, mid-wait, ends the run by removing the throwaway cluster."""
-    drilled = DrillContainer(declared, drill_image, FAKE_WAIT_HANG='1').run_stopped()
+    drilled = DrillContainer(declared, drill_image).run_stopped()
 
     assert drilled.status == 1, drilled.stdout + drilled.stderr
     assert any('stopped by SIGTERM' in line for line in drilled.stderr.splitlines()), drilled.stderr
