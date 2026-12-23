@@ -31,8 +31,9 @@ LABEL = 'cidata'
 USER_DATA = 'user-data'
 META_DATA = 'meta-data'
 
-#: What a seed file in the slot is called: the prefix and suffix around the
-#: digest, which is also what marks a file there as an older seed to remove.
+#: What a seed file in the working directory is called: the prefix and suffix
+#: around the digest, which is also what marks a file there as an older seed to
+#: remove.
 PREFIX = 'seed-'
 SUFFIX = '.iso'
 

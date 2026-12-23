@@ -271,7 +271,7 @@ async def test_the_seed_is_a_cidata_image_carrying_the_rendering_and_the_derived
 
 
 @pytest.mark.asyncio
-async def test_the_seed_is_written_into_the_slot_where_only_this_machine_can_read_it(
+async def test_the_seed_is_written_into_the_working_directory_where_only_this_machine_can_read_it(
     monitor: Providers, tmp_path: Path
 ) -> None:
     """It carries the cluster's secrets, as the session's identity does, and sits beside it.
@@ -285,7 +285,7 @@ async def test_the_seed_is_written_into_the_slot_where_only_this_machine_can_rea
     source = str(await host.seed.source.future())
     seed = _opened(tmp_path, source)
     assert seed.parent == _session_files(monitor, tmp_path)['keyfile'].parent
-    assert seed.parent.is_relative_to(homelab.slot(tmp_path))
+    assert seed.parent.is_relative_to(homelab.consumer_directory(tmp_path))
     assert seed.stat().st_mode & 0o777 == 0o600
     assert seed.parent.stat().st_mode & 0o777 == 0o700
 
@@ -575,18 +575,18 @@ async def test_two_stacks_that_declare_the_host_from_one_checkout_keep_each_othe
     assert _held(first) == first
 
 
-def test_the_slot_is_the_checkouts_own_local_directory() -> None:
-    """Not an absolute path on one machine: a directory inside the checkout.
+def test_the_consumer_directory_is_in_the_checkouts_own_local_directory() -> None:
+    """Not an absolute path on one machine: a directory inside the checkout's `.credentials/`.
 
-    It is the same directory every other local half of a credential lives in
-    (`credentials.md` §1 rule 6), which is what makes "what on this machine is
-    secret" have one answer.
+    The working files under it are not slots. They go there because that
+    directory is the `0700` boundary, so that "what on this machine is secret"
+    has one answer (physical/homelab-host.md §6).
     """
-    from kluster.components.homelab import SLOT, slot
+    from kluster.components.homelab import CONSUMER, consumer_directory
     from kluster.lib import workstation
 
-    assert slot() == workstation.directory() / SLOT
-    assert slot().is_relative_to(workstation.repo_root())
+    assert consumer_directory() == workstation.directory() / CONSUMER
+    assert consumer_directory().is_relative_to(workstation.repo_root())
 
 
 # -- what the stylesheets make of the provider's definitions ----------------

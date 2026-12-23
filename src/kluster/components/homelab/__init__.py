@@ -52,7 +52,7 @@ from putils import Component, async_output, own_provider_opts, resolve, with_pro
 from . import seed
 from .rebuild import SourceGuard
 
-__all__ = ('LIBVIRT_USER', 'PRIVATE_KEY', 'HomelabHost', 'connection_uri', 'slot', 'working_directory')
+__all__ = ('LIBVIRT_USER', 'PRIVATE_KEY', 'HomelabHost', 'connection_uri', 'consumer_directory', 'working_directory')
 
 #: The package this module's `templates/` directory is resolved in
 #: (framework/pulumi.md §6).
@@ -90,10 +90,11 @@ CPU_MODE = 'host-passthrough'
 #: group and no other (physical/homelab-host.md §4).
 LIBVIRT_USER = 'virt'
 
-#: The directory of `.credentials/` the run's working files go in, the
-#: session's identity and `known_hosts` and the worker's seed, with a directory
-#: for each stack below it (credentials.md §4.4; `working_directory`).
-SLOT = 'libvirt'
+#: What the run's working files, the session's identity and `known_hosts` and
+#: the worker's seed, are written for. It names the directory of
+#: `.credentials/` they go in, which holds a directory for each stack
+#: (credentials.md §4.4; `working_directory`).
+CONSUMER = 'libvirt'
 KEYFILE = 'identity'
 KNOWN_HOSTS = 'known_hosts'
 
@@ -111,17 +112,17 @@ LIBVIRT_OBJECT = '/system'
 PRIVATE_KEY = 'libvirtPrivateKey'
 
 
-def slot(root: Path | None = None) -> Path:
+def consumer_directory(root: Path | None = None) -> Path:
     """`.credentials/libvirt/` in this checkout, which holds a directory for each stack (`working_directory`).
 
     Every file under it is a working file this module writes on every run,
     not a slot a `credentials` command writes (physical/homelab-host.md §6).
     """
-    return (workstation.directory() if root is None else workstation.slots(root)) / SLOT
+    return (workstation.directory() if root is None else workstation.slots(root)) / CONSUMER
 
 
 def working_directory(root: Path | None = None) -> Path:
-    """`slot`'s directory for the stack this run belongs to: `.credentials/libvirt/<project>/<stack>/`.
+    """The stack's own directory in `consumer_directory`: `.credentials/libvirt/<project>/<stack>/`.
 
     Every working file is written here (credentials.md §4.4;
     physical/homelab-host.md §6, "The directory is the stack's own"). The
@@ -130,7 +131,7 @@ def working_directory(root: Path | None = None) -> Path:
     per stack is assumed and not enforced: a second in the same stack would
     write over the first's `known_hosts` and delete its seed.
     """
-    return slot(root) / pulumi.get_project() / pulumi.get_stack()
+    return consumer_directory(root) / pulumi.get_project() / pulumi.get_stack()
 
 
 def connection_uri(*, host: str, private_key: str, root: Path | None = None) -> str:
