@@ -312,6 +312,9 @@ class Cloud:
 
     states: dict[str, str] = field(default_factory=lambda: {f'ocid1.instance.{name}': 'RUNNING' for name in INSTANCES})
 
+    #: The private IP OCI answers the reserved address is assigned to, `-` where it is on none.
+    vip_assigned: str = '-'
+
     #: What OCI answers the drill's own capacity report.
     capacity: Completed = field(default_factory=lambda: done('\n'.join(f'{each} AVAILABLE null' for each in DOMAINS)))
 
@@ -330,7 +333,7 @@ class Cloud:
                 VIP_OCID,
                 steps.VIP,
                 'AVAILABLE',
-                ('address=203.0.113.20', 'lifetime=RESERVED', 'assigned=-'),
+                ('address=203.0.113.20', 'lifetime=RESERVED', f'assigned={self.vip_assigned}'),
             ),
             VOLUME_OCID: oci_recovery.Reading(
                 'volume', VOLUME_OCID, f'kluster-{VOLUME}', 'AVAILABLE', ('attached-to=-',)
@@ -2623,8 +2626,16 @@ def test_a_stand_down_that_did_not_take_says_what_is_still_frozen(drill: Drill) 
     assert any('still frozen' in line and 'gh workflow enable' in line for line in drill.said)
 
 
-def _loss_state(drill: Drill, *, private_ip_id: str = '') -> None:
-    """Steps 0 to 3 passed, and a state that drops the instances and the attachments once it is refreshed."""
+#: The private IP the reserved address was on before the loss.
+OLD_PRIVATE_IP = 'ocid1.privateip.old'
+
+
+def _loss_state(drill: Drill) -> None:
+    """Steps 0 to 3 passed, and a state that drops the instances and the attachments once it is refreshed.
+
+    The reserved address keeps its `privateIpId` through the refresh, as the
+    provider leaves it where OCI answers none.
+    """
     drill.passed('0', '1', '2', '3')
     gone = [
         *(f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/instance:Instance::{it}' for it in INSTANCES),
@@ -2646,13 +2657,14 @@ def _loss_state(drill: Drill, *, private_ip_id: str = '') -> None:
     )
     drill.stand.answer('pulumi', 'refresh', reply=lambda _: gone.clear() or done())
     drill.stand.answer(
-        'pulumi', 'stack', 'export', reply=lambda argv: _exported(_resources(private_ip_id=private_ip_id), argv)
+        'pulumi', 'stack', 'export', reply=lambda argv: _exported(_resources(private_ip_id=OLD_PRIVATE_IP), argv)
     )
 
 
-@pytest.mark.parametrize(('private_ip_id', 'verdict'), [('', Verdict.PASS), ('ocid1.privateip.old', Verdict.FAIL)])
-def test_step_4_reads_the_reserved_ip_with_no_private_ip(drill: Drill, private_ip_id: str, verdict: Verdict) -> None:
-    _loss_state(drill, private_ip_id=private_ip_id)
+@pytest.mark.parametrize(('assigned', 'verdict'), [('-', Verdict.PASS), (OLD_PRIVATE_IP, Verdict.FAIL)])
+def test_step_4_goes_by_what_oci_says_the_reserved_ip_is_on(drill: Drill, assigned: str, verdict: Verdict) -> None:
+    _loss_state(drill)
+    drill.cloud.vip_assigned = assigned
 
     _ = drill.run()
 

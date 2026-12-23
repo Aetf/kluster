@@ -987,13 +987,14 @@ replacement: §3.6, and §3.7 where no member is left.
     and the count is `$((3 + S))`. The refresh drops what reads back
     without an ID: the instance and, on that node, the attachment,
     whatever its `protect` (declarative/physical.md §6, whose fallback
-    applies if it stays). The reserved IP stays, its `private_ip_id`
-    reading empty. The backends stay as well, because OCI keeps the
-    backends of a terminated instance. The preview plans the creates of
-    what the refresh dropped, the replacement of each of the node's
-    backends, on that node the reserved IP's one update naming the new
-    instance's primary private IP, and changes to the day-1 resources
-    that name the node's address. Any other plan, the volume
+    applies if it stays). The reserved IP stays, and its state keeps
+    the old `private_ip_id`, because the provider leaves the field as it
+    was where OCI answers none: whether the address is unassigned is
+    read off OCI. The backends stay as well, because OCI keeps the
+    backends of a terminated instance. The preview plans the creates of what the refresh dropped, the replacement of each of the
+    node's backends, on that node the reserved IP's one update naming
+    the new instance's primary private IP, and changes to the day-1
+    resources that name the node's address. Any other plan, the volume
     itself above all, is a diff nobody expected, and nothing is applied
     until it has been read.
 
@@ -2302,10 +2303,14 @@ replacement: §3.6, and §3.7 where no member is left.
     running the program, the three instances, the reserved IP, the
     attachment, and each node's backend in each of the backend sets
     (§3.1), once its list holds that count. Readings: the instances and
-    the attachment leave state; the reserved IP stays, its
-    `private_ip_id` empty; the backends stay, because OCI keeps the
-    backends of a terminated instance, and step 5 replaces them; an attachment that stays takes
-    the fallback of declarative/physical.md §6. The refresh runs the
+    the attachment leave state; the reserved IP stays, and
+    `credentials derived oci-physical read` still reads it as
+    `lifetime=RESERVED assigned=-`, an address on a private IP being a
+    loss that is not complete; the backends stay, because OCI keeps the
+    backends of a terminated instance, and step 5 replaces them; an
+    attachment that stays takes the fallback of declarative/physical.md
+    §6. State's own `private_ip_id` judges nothing: the provider leaves
+    it as it was where OCI answers none (§3.1). The refresh runs the
     program to its end with no control plane in existence.
 
     **Step 5: the rebuild.** `drill rebuild 5` previews `physical` with

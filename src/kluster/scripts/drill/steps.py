@@ -1297,6 +1297,11 @@ def _terminate(ctx: Context) -> Verdict:
     return _verdict(ctx.run(['credentials', 'derived', 'oci-physical', 'terminate', *ocids], mode=Mode.SHOWN).ok)
 
 
+def _unassigned(answered: Sequence[str]) -> bool:
+    """Whether the words of the cloud's answer for the reserved IP read it as kept, on no private IP."""
+    return {'lifetime=RESERVED', 'assigned=-'} <= set(answered)
+
+
 def _left(ctx: Context) -> Verdict:
     volumes = [_display(volume) for volume in readings.volumes()]
     export = ctx.export()
@@ -1305,7 +1310,7 @@ def _left(ctx: Context) -> Verdict:
     if vip is None or held is None:
         return FAIL
     answered = _cloud(ctx, [*vip, *held])
-    reserved = {'lifetime=RESERVED', 'assigned=-'} <= set(answered[vip[0]])
+    reserved = _unassigned(answered[vip[0]])
     detached = all(answered[ocid][3] == 'AVAILABLE' and 'attached-to=-' in answered[ocid] for ocid in held)
     ctx.note(f'{VIP} reserved and unassigned: {reserved}; every node volume available and detached: {detached}')
     return _verdict(reserved and detached)
@@ -1354,19 +1359,15 @@ def _loss_recorded(ctx: Context) -> Verdict:
     if len(kept) != expected:
         ctx.note(f'the reserved IP and the backends: {len(kept)} in state, not {expected}')
     export = ctx.export()
-    listed = scope.resources(export.out) if export.ok else None
-    if listed is None:
-        ctx.note(f"the reserved IP's private_ip_id is not read: {export.said}")
+    if not export.ok or scope.resources(export.out) is None:
+        ctx.note(f"the reserved IP's OCID is not read: {export.said}")
         return NO_READING
-    reserved = [
-        cast('dict[str, Any]', resource.get('outputs') or {})
-        for resource in listed
-        if resource.get('type') == PUBLIC_IP and scope.displayed(resource) == VIP
-    ]
-    unassigned = len(reserved) == 1 and not reserved[0].get('privateIpId')
-    ctx.note(
-        f"{VIP}'s private_ip_id: {reserved[0].get('privateIpId') if len(reserved) == 1 else f'{len(reserved)} found'}"
-    )
+    if (vip := _one_each(ctx, export, PUBLIC_IP, [VIP])) is None:
+        return FAIL
+    # OCI's answer and not the state's `privateIpId`, which the provider
+    # leaves as it was where OCI answers none.
+    unassigned = _unassigned(_cloud(ctx, vip)[vip[0]])
+    ctx.note(f'{VIP} reserved and unassigned: {unassigned}')
     return _verdict(not stayed_behind and len(kept) == expected and unassigned)
 
 
