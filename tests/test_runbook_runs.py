@@ -39,13 +39,6 @@ from kluster.scripts import ci_stack, prose
 
 ROOT = Path(__file__).parent.parent
 
-#: The documents that still give a run outside `ci-stack`, each with why. One
-#: that gives none is refused here, so an entry goes with its last such run.
-NOT_YET_MOVED = {
-    'docs/framework/ci.md': "§3.2's drift repair and §3.3's hung-apply procedure, which a later change moves; "
-    'its diagram of the workflows reads as calls of `dns` and its like until its fence is labeled `text`',
-}
-
 #: The info strings of a fence that may hold shell, no label among them.
 SHELL = {'', 'sh', 'bash', 'zsh', 'shell', 'console'}
 
@@ -256,7 +249,8 @@ def direct_runs(given: Sequence[Step]) -> list[str]:
     with its line.
     """
     stacks = set(ci_stack.stacks())
-    turns_on = re.compile(rf'pulumi|--stack|-[A-Za-z]*s\b|<stack>|{"|".join(map(re.escape, sorted(stacks)))}')
+    # `$@` and `$*` for `_wrappers`: a function may hand them on to a variable an earlier step set to `pulumi`'s path.
+    turns_on = re.compile(rf'pulumi|--stack|-[A-Za-z]*s\b|<stack>|\$[@*]|{"|".join(map(re.escape, sorted(stacks)))}')
     every: list[list[str]] = []
     for line, text in given:
         if turns_on.search(text):
@@ -368,13 +362,9 @@ def refused_in(path: str) -> list[str]:
 
 def test_every_runbook_runs_a_stack_ci_deploys_through_ci_stack() -> None:
     read_here = documents()
-    assert {'README.md', 'docs/operations.md', *NOT_YET_MOVED} <= set(read_here), read_here
+    assert {'README.md', 'docs/operations.md'} <= set(read_here), read_here
 
-    assert {path: runs for path in read_here if path not in NOT_YET_MOVED and (runs := refused_in(path))} == {}
-
-
-def test_a_document_is_excepted_only_while_it_gives_a_direct_run() -> None:
-    assert [path for path in NOT_YET_MOVED if not refused_in(path)] == []
+    assert {path: runs for path in read_here if (runs := refused_in(path))} == {}
 
 
 #: Documents that give a stack CI deploys a run of its own path, one per way a
@@ -431,6 +421,11 @@ DIRECT = [
         'phys() { env -u PULUMI_CONFIG_PASSPHRASE PULUMI_CONFIG_PASSPHRASE_FILE=f "$PULUMI" "$@" --stack physical; }\n'
         'phys up\n```\n',
         id='a function over the binary in a variable',
+    ),
+    pytest.param(
+        '```sh\nP=$(mise which pulumi)\n```\n\n```sh\nrun() { "$P" "$@"; }\n```\n\n'
+        '```sh\nrun preview --stack dns\n```\n',
+        id='a function over the binary, each of the three in a block of its own',
     ),
     pytest.param('```sh\n"$(mise which pulumi)" up --stack dns\n```\n', id='the binary mise names'),
     pytest.param(

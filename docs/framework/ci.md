@@ -64,18 +64,15 @@ the instance moves from the homelab host to an **OCI VM.Standard.E2.1.Micro**
     OCI tenancy (a named risk). Mitigation is the same posture as etcd:
     a **scheduled `pg_dump` to B2** (a timer on the micro),
     **age-encrypted before upload** — the dump holds every stack's
-    ciphertext and salt, and B2 is where credentials concentrate —
-    its restore to be drilled with the rest of nodes.md §5 Tier 0 (the
-    state-backend rebuild playbook, physical/state-backend.md §7.3). As
-    of 2026-09-25 its scheduled drill has not run (operations.md §4).
-    Its operator form, physical/state-backend.md §7.3.1, ran against a
-    scratch box on 2026-09-18, on a workstation dump and without step
-    1's fetch from B2, and `state-backend restore` ran against the
-    appliance in its first replace-and-restore on 2026-09-25. What the
-    box uploads opens with the kit's escrowed age identity: the newest
-    backup in B2 did on 2026-11-21. RPO ≤ 24 h
-    on state is fine — state is re-derivable from reality
-    (`pulumi refresh`/import) at worst.
+    ciphertext and salt, and B2 is where credentials concentrate.
+    The drill of that restore, a part of nodes.md §5 Tier 0, is the
+    state-backend rebuild playbook (physical/state-backend.md §7.3).
+    Whether it runs is read as operations.md §4 says, and the restore
+    taken by hand, with the record of each run, is
+    physical/state-backend.md §7.3.1. What the box uploads opens with
+    the kit's escrowed age identity. RPO ≤ 24 h on state is fine —
+    state is re-derivable from reality (`pulumi refresh`/import) at
+    worst.
 -   The legacy homelab Postgres backend keeps serving kluster-code
     untouched until that cluster retires.
 
@@ -321,7 +318,7 @@ with their addressing and role tag: physical/gateway.md §2.1.
 
 Job names below are the ones the checks tab shows.
 
-```
+```text
 PR      checks.yml:         static | prose | tests-0 | tests-1 | tests-2 ─→ checks
 push                          (AGENTS.md's gate as CI runs it, without
                                the cloud; its jobs run side by side, and
@@ -810,8 +807,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the refresh finished before it failed stay written, each a true
     reading. The command releases the lock its `pulumi` left, as
     `stack-up` does. A refresh killed at its step's bound records no
-    pending operation and leaves only the stack's lock, so §3.3's steps
-    1 and 2 are the whole of its recovery. The step is a workaround
+    pending operation and leaves only the stack's lock, so its recovery
+    is §3.3 without step 3. The step is a workaround
     layer: it stands in for the engine's own refresh before an update,
     which the Terraform bridge does not request, and its module states
     its boundary, its removal conditions and its tripwire.
@@ -1370,15 +1367,19 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     OCI console being the realistic sources. Review it by hand, then
     either change the code to what reality should be and merge it,
     which deploys it, or put reality back as the code says with
-    `mise x -- pulumi up --refresh --stack <stack>` from the checkout
-    that holds `.credentials/` (the workstation form README.md gives
-    for a preview, which for `physical` names that stack's own
-    passphrase), with `--run-program` as well for `physical`, for the
-    reason the drift run takes it. `deploy.yml`'s plain `up` does not
-    do the second: the drift run's refresh is a preview's and writes
-    nothing, so
-    state still holds what the last deploy wrote, and only the device
-    resources, whose `diff` reads the device (architecture.md §5.2),
+    `mise x uv -- uv run ci-stack <stack> up --refresh` from the root of
+    the checkout that holds `.credentials/`, with `--run-program` as
+    well for `physical`, for the reason the drift run takes it. What it
+    puts back is the working copy's code: `ci-stack` refuses a copy that
+    does not contain the forge's `main`, and applies whatever the copy
+    carries above it ([pulumi.md](pulumi.md) §3.4). So the run starts
+    from a clean change on `main`, made by `mise x -- jj git fetch` and
+    then `mise x -- jj new main@origin`, which leaves the change it
+    moves off as it was.
+    `deploy.yml`'s plain `up` does not do the second: the drift run's
+    refresh is a preview's and writes nothing, so state still holds
+    what the last deploy wrote, and only the device resources, whose
+    `diff` reads the device (architecture.md §5.2),
     and the resources `refresh-before-update` refreshes ahead of a
     gated apply of `physical` (above), are put back without it. A refreshed `physical` preview whose one
     step is the update of the `Kubeconfig`, `<cluster>-kubeconfig`, is
@@ -1424,38 +1425,88 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     resource operations in flight then stay pending in the state, and
     the stack's lock stays behind. First
     find what the apply was waiting on — the last resource its log
-    names — because re-running into the same hang repeats it. Then,
-    from the checkout that holds `.credentials/` (the workstation form
-    README.md gives for a preview, which for `physical` names that
-    stack's own passphrase), for the stack the job names:
+    names — because re-running into the same hang repeats it.
 
-    1.  Confirm that nothing is applying that stack: no deploy run past
-        its plan, and no `up`, `refresh`, `import` or `state` command
-        from a workstation. On this repository's backend `pulumi cancel`
+    Everything below runs from the root of the checkout that holds
+    `.credentials/`, on the stack the job names. **Every `pulumi`
+    command goes through `ci-stack`** ([pulumi.md](pulumi.md) §3.4),
+    which does not look at the stack's lock, so the cancel and the
+    export run while it is held. It refuses every command, those two
+    included, from a working copy that does not contain the forge's
+    current `main`: it exits 125 before `pulumi` starts and names the
+    `jj` commands that clear it, after which the same command is run
+    again.
+
+    **While the forge is out of reach, wait.** The steps read it, and
+    waiting is safe: until step 2 the lock refuses every `up` of the
+    stack, and after it the hold of step 0 starts no run. A bare
+    `pulumi cancel` is no way round it, since step 1 cannot say without
+    the forge whose lock that would delete.
+
+    **Every way out lets the chain go again**: step 4, and giving up
+    partway, which ends with step 4's `gh workflow enable` alone. That
+    starts no run, so what merged meanwhile is applied by the next run
+    of the chain. A chain left disabled applies no merge, and nothing
+    reports it. Until step 2 has run, give up at any point: the lock
+    still refuses every `up` of the stack. After it, nothing does, and
+    the next `up` makes a second one of each resource that step 3 would
+    adopt and has not, so first adopt each of those, or delete it in its
+    provider.
+
+    0.  Hold the deploy chain, so that no merge starts a run:
+        `mise x -- gh workflow disable deploy.yml --repo Aetf/kluster`.
+        Once step 2 has removed the lock, such a run's `up` would go
+        ahead over the pending operations with no more than a warning,
+        and make a second time what step 3 is settling. Then put the
+        working copy on a clean change on `main`: `mise x -- jj git
+        fetch`, and `mise x -- jj new main@origin`, which leaves the
+        change it moves off as it was. Step 3 runs the working copy's
+        program, and step 4 deploys that of `main`.
+    1.  Confirm that nothing can still apply that stack. The hold stops
+        no run already made: one queued behind the stopped run, or at
+        its plan, goes on to its `up`.
+        `mise x -- gh run list --all --workflow deploy.yml --repo
+        Aetf/kluster --limit 100 --json databaseId,status --jq 'length,
+        (.[] | select(.status != "completed"))'` prints how many runs it
+        read, then each one that is not over. The step passes when
+        nothing follows the count, and a count of 0 is no reading.
+        Waiting for a run is safe, since the lock refuses its `up` of
+        this stack. One that waits at `up-physical`'s approval is not
+        approved but cancelled, with
+        `mise x -- gh run cancel <databaseId> --repo Aetf/kluster`, and
+        a pending run that does not move is behind such a one. No
+        `up`, `refresh`, `import` or `state` command runs from a
+        workstation either. On this repository's backend `pulumi cancel`
         deletes every lock the stack holds, a live run's included.
         Previews, proofs and drift checks take no lock, so they neither
         need ruling out nor notice a stale one: the next deploy's `up`
         is what refuses on it.
-    2.  `mise x -- pulumi cancel --stack <stack> --yes` removes the lock
-        the killed run left, without which every later `up`, `refresh`,
+    2.  `mise x uv -- uv run ci-stack <stack> cancel --yes` removes the
+        lock the killed run left, without which every later `up`, `refresh`,
         `import` or state edit on the stack refuses with `the stack is
         currently locked`. It removes the lock and nothing else: it
         rolls nothing back, and the pending operations stay where they
         are.
-    3.  `mise x -- pulumi stack export --stack <stack> --file <path>`
-        writes the state to a file, where `pending_operations` lists
-        what is still pending. It goes to a file first because clearing
-        a pending create deletes its record from the state, and the
-        adoption below reads that record. A refresh settles every kind
-        of pending operation except a create; for each create, look the
-        resource up in its provider.
-        -   **The create never happened**: `mise x -- pulumi refresh
-            --stack <stack> --clear-pending-creates` drops it, with
-            `--run-program` as well for `physical`, for the reason the
-            drift run takes it. Run from a terminal, the refresh first
-            asks about each pending
-            create, and `clear` is the same answer; `--clear-pending-creates`
-            clears every one the prompt leaves.
+    3.  `mise x uv -- uv run ci-stack <stack> stack export --file
+        ".claude/<stack>-$(date +%Y%m%dT%H%M%S).json"` writes the state
+        to a file, where `pending_operations` lists what is still
+        pending. `ci-stack` starts `pulumi` in the checkout's root, so a
+        relative path is read from there, and `.claude/` is where
+        `.gitignore` keeps the file out of this public repository. It
+        goes to a file first because clearing a pending create deletes
+        its record from the state, and the adoption below reads that
+        record. The name carries the time, so that a second export,
+        taken when the steps are started again, does not overwrite the
+        first: the first one since the run stopped is the one that holds
+        every record. A refresh settles every kind of pending operation
+        except a create; for each create, look the resource up in its
+        provider.
+        -   **The create never happened**: `mise x uv -- uv run
+            ci-stack <stack> refresh --clear-pending-creates` drops it,
+            with `--run-program` as well for `physical`, for the reason
+            the drift run takes it. Run from a terminal, the refresh
+            first asks about each pending create, and `clear` is the same
+            answer; `--clear-pending-creates` clears every one the prompt leaves.
         -   **The create happened, and the resource's type starts with
             `pulumi-python:dynamic`**: clear it the same way, and the
             deploy's create takes it over. A dynamic provider travels
@@ -1475,11 +1526,11 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
             the resource, which is what `clear` does, and the next `up`
             then tries to create the resource a second time. So clear
             it as above, then adopt the existing resource:
-            `mise x -- pulumi import --stack <stack> <type> <name> <id>
-            --parent 'parent=<urn>' --provider 'provider=<urn>'
+            `mise x uv -- uv run ci-stack <stack> import <type> <name>
+            <id> --parent 'parent=<urn>' --provider 'provider=<urn>'
             --protect=false --generate-code=false`, with the type, the
             name (the last segment of the URN) and both URNs read off
-            the pending create's record in the exported file.
+            the pending create's record in the first exported file.
             `--parent` takes the record's `parent` as it stands, and is
             left out where that parent is the stack itself. `--provider`
             takes the record's `provider` up to its last `::` — what
@@ -1488,19 +1539,20 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
             creates with no configuration and reads the resource
             through — and
             is left out where that provider is a default one, named
-            `default` or `default_…`. `mise x -- pulumi preview --stack
-            <stack>` proposing neither a create nor a replace for it is
-            the check that the adoption took. An update is the program
-            writing back an input the import could not read; a replace
-            means the deploy would swap the adopted resource for a new
-            one.
-    4.  Dispatch `deploy.yml` from `main`, and the chain applies what is
-        left. Do not re-run the run that was stopped: a re-run replays
-        that run's own commit, which is older than `main` once another
-        merge has deployed — and the `deploy` group starts the run
-        queued behind the stopped one the moment it ends — so it
-        would apply the older code over stacks a newer run already
-        brought forward.
+            `default` or `default_…`. `mise x uv -- uv run
+            ci-stack <stack> preview` proposing neither a create nor a
+            replace for it is the check that the adoption took. An
+            update is the program writing back an input the import could
+            not read; a replace means the deploy would swap the adopted
+            resource for a new one.
+    4.  Let the chain go:
+        `mise x -- gh workflow enable deploy.yml --repo Aetf/kluster`.
+        Then `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`
+        dispatches it from `main`, which applies what is left and what
+        merged meanwhile. Do not re-run the run that was stopped: a
+        re-run replays that run's own commit, which is older than `main`
+        once another merge has deployed, so it would apply the older
+        code over stacks a newer run already brought forward.
 
     **A lock left by a `pulumi up` that exited by itself is the deploy's
     to clear, not this procedure's.** `pulumi` deletes its lock on the
@@ -1531,7 +1583,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     unlocked. Any other lock is named in the step's log and left. When
     the backend did not answer in time, the step fails with an
     annotation naming the stack, and that stack's lock is this
-    procedure's from step 1. So is the lock of a killed `pulumi`, which
+    procedure's from step 0. So is the lock of a killed `pulumi`, which
     `stack-up` leaves alone, and the lock of an `Up` step that timed out
     or was cancelled, whose `pulumi` and `stack-up` go on until the job's
     end kills both. `pulumi` traps SIGINT and SIGTERM during an update,
@@ -1577,7 +1629,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     visibility flip was a security milestone rather than a packaging
     one: it is what lets `main` have required checks at all and
     `up-physical`'s approval door exist. The gates below are declared
-    by the `github` stack and applied 2026-08-25: `main` requires
+    by the `github` stack ([github.md](github.md) §3): `main` requires
     `checks` and `changes` and an up-to-date branch, with
     `enforce_admins` on, and `physical` is reviewer-gated. **The
     zero-diff proof is not among them.** It is a condition
@@ -1679,15 +1731,15 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     receives — because a refusal that rests on a later job failing is
     one that a change to that job removes without anybody deciding to.
     Repo secret scanning and push protection are on.
-    A dedicated **`drill` Environment — in the ops repo, where the
-    state-backend rebuild drill is to run** — is where that drill's
-    credentials (drill-compartment OCI user, dump-read B2 key, drill
-    age key) are to live, with **no reviewer gate — the scope is the
-    gate** (credentials.md §4). The Environment exists; its three
-    credentials are filled by `credentials derived drill-age-identity
-    generate` and `credentials derived drill-credentials mint`
-    (credentials.md §3); as of 2026-09-25 the ops repo carries no
-    workflow that would read any of them (operations.md §4).
+    A dedicated **`drill` Environment, in the ops repo, holds the
+    credentials of the state-backend rebuild drill**
+    (drill-compartment OCI user, dump-read B2 key, drill age key), with
+    **no reviewer gate — the scope is the gate** (credentials.md §4).
+    The `github` stack declares the Environment, and its credentials are
+    filled by `credentials derived drill-age-identity generate` and
+    `credentials derived drill-credentials mint` (credentials.md §3).
+    The drill's workflow is what reads them, and whether the ops repo
+    holds that workflow is read as operations.md §4 says.
 -   **What fills these Environments is a workstation, not a stack and
     not a job.** The register's executable form is the `credentials`
     console script (`src/kluster/scripts/credentials/`), whose slot map
@@ -1728,12 +1780,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     carries an `encryptionsalt` before the program runs, with
     `error: getting stack configuration: get stack secrets manager:
     incorrect passphrase`. A job that reached a `pulumi` command
-    therefore had a complete bundle. Every stack the matrices name
-    exists in the backend, so `no stack named` names a backend that is
-    not the appliance, or state that is gone, and a bundle that resolves
-    but cannot reach the appliance fails with `unable to open bucket
-    ...: failed to ping PostgreSQL` instead. The runner prints each
-    step's inherited environment, and in it `PULUMI_BACKEND_URL`,
+    therefore had a complete bundle. `no stack named` says that the
+    backend it reached holds no such stack: it is not the appliance,
+    the stack was never created in it, or its state is gone. A bundle
+    that resolves but cannot reach the appliance fails with `unable to
+    open bucket ...: failed to ping PostgreSQL` instead. The runner
+    prints each step's inherited environment, and in it `PULUMI_BACKEND_URL`,
     `PULUMI_CONFIG_PASSPHRASE` and the three `PGSSL*` variables are
     blank in every job, the ones that reach the backend included. That
     listing is a snapshot `mise-action` took before the bundle was
@@ -1997,20 +2049,15 @@ branch + git-sync).
 
 ## 5. Red before the installation exists
 
-The pipeline above is complete; the installation it drives is not.
-Every stack the matrices name is applied: `dns` has written every zone
-since its first `up` (sources-of-truth.md, row R1), and `physical` has
-held what its runs created since physical/gateway-cutover.md §5 and
-publishes its outputs. `k8s-base` and `apps` were first applied by the
-merge that committed the copy of the cluster credential into their
-configuration (operations.md §2.5), and every merge applies them since;
-`k8s-base` declares the platform of declarative/cluster-infra.md §1, and
-`apps` its providers and every application its land has wired
-(sources-of-truth.md §3). `github` and `state-backend` have
-resources behind them too, as operator stacks that no job runs
-(framework/pulumi.md §3.3). What follows is the one red that is a
-property of the phase rather than a fault to report, and how to tell it
-apart from a real one.
+This section holds the one red that is a property of the bring-up
+rather than a fault to report, and how to tell it apart from a real one.
+What is applied is read live, from the root of the checkout that holds
+`.credentials/`: `mise x uv -- uv run ci-stack <stack> stack --show-urns`
+lists every resource the state of a stack holds, and
+`mise x -- gh run list --repo Aetf/kluster --workflow deploy.yml` the
+runs of the merge chain, each with how it ended. `github` and
+`state-backend` are operator stacks, which no job runs
+(framework/pulumi.md §3.3).
 
 **`main`'s protection gates a merge on `checks` and `changes`, and on
 nothing else**, while `dispatch merge` holds a merge to the stack
