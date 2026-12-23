@@ -9,9 +9,11 @@ rollback of the whole gateway no longer exists (§7). What is left of
 holds.
 
 So what follows is the procedure as the window and §8 ran it, with
-§7's progress recorded in place. Where it says *yet*, *will* or
-*before the window*, it describes the device at that point of the
-procedure, not the device today, which gateway.md §1 describes.
+§7's progress recorded in place, and with each run of `pulumi` against
+`physical` or `dns` written through `ci-stack`, as one is typed today.
+Where it says *yet*, *will* or *before the window*, it describes the
+device at that point of the procedure, not the device today, which
+gateway.md §1 describes.
 
 The one maintenance window that hands the device over: it stops being
 converged by the retiring gw-config repository and starts being converged
@@ -29,26 +31,11 @@ where a step says otherwise. That is not a preference: there is no
 overlay member yet — the member is one of the things this push delivers —
 which is why the ceremony's first three steps dial the LAN.
 
-The steps that run `pulumi` against `physical` run on the operator's
-workstation instead, through one shell function. Define it once, from
-the root of the checkout that holds `.credentials/`, in the shell those
-steps use, and run them from there:
-
-```sh
-CHECKOUT=$PWD
-physical() {
-    (cd "$CHECKOUT" && mise x -- env -u PULUMI_CONFIG_PASSPHRASE \
-        PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase \
-        pulumi "$@" --stack physical)
-}
-```
-
-`physical` is encrypted under a passphrase of its own, and `mise.toml`
-hands every run the stack passphrase, so the function takes that one
-out of the run's environment and names `physical`'s slot instead
-(credentials.md §4.4). A bare `pulumi` against `physical` ends in
-`error: incorrect passphrase`. The stack is under its own passphrase
-before this window opens (§3).
+The steps that run `pulumi` against `physical` or `dns` run on the
+operator's workstation instead, from the root of the checkout that holds
+`.credentials/`, through `ci-stack` (framework/pulumi.md §3.4). It gives
+each run the passphrase of the stack it names, and `physical` is under
+one of its own before this window opens (§3).
 
 ## 1. Why there is a window
 
@@ -143,8 +130,8 @@ without its state.
     into its Environments (credentials.md §4). The move comes before
     `physical`'s first `up`, which step 3 is: the state backend keeps
     every checkpoint written before a move, readable under the stack
-    passphrase (credentials.md §1 rule 6). The `physical()` function
-    above opens the stack under that passphrase alone.
+    passphrase (credentials.md §1 rule 6). `ci-stack` opens the stack
+    under that passphrase alone.
 -   **The legacy vhost census has landed.** The declared `Caddyfile`
     serves the controller console and the two resolver interfaces; the
     live one serves eleven names under `lan.ucw.phd` whose apps migrate
@@ -458,10 +445,10 @@ without its state.
     probe stack ls --all       # an empty table: the backend in hand is the probe's own
     probe stack init probe
     probe config set gatewayHost "$ADDR"
-    physical config get unifiApiKey | probe config set --secret unifiApiKey
+    mise x uv -- uv run ci-stack physical config get unifiApiKey | probe config set --secret unifiApiKey
     JQ=$(mise which jq)
     unifi_v2() {    # one read of the controller's v2 API; the key goes on stdin, never the command line
-        physical config get unifiApiKey | sed 's/^/X-API-KEY: /' |
+        mise x uv -- uv run ci-stack physical config get unifiApiKey | sed 's/^/X-API-KEY: /' |
             curl --noproxy '*' -fsSk -H @- "https://$ADDR/proxy/network/v2/api/site/default/$1"
     }
     pair_of() {     # every policy from zone $1 to zone $2, whole, as the controller holds it
@@ -483,10 +470,9 @@ without its state.
     }
     ```
 
-    The key is read out of `physical`'s configuration through the
-    `physical()` function defined at the top of this runbook, under that
-    stack's own passphrase. `unifi_v2` reads it the same way and hands
-    it to `curl` as a header on standard input, so it is in no command
+    The key is read out of `physical`'s configuration through
+    `ci-stack`, under that stack's own passphrase. `unifi_v2` reads it
+    the same way and hands it to `curl` as a header on standard input, so it is in no command
     line and is printed nowhere; `-k` is the provider's own posture
     (`ALLOW_INSECURE`), for the reason architecture.md §5.1 gives.
 
@@ -760,7 +746,7 @@ without its state.
     are confirmed by a preview, which costs nothing and needs no window:
 
     ```sh
-    physical preview \
+    mise x uv -- uv run ci-stack physical preview \
         -t 'urn:pulumi:physical::kluster-py::kluster:gateway:Gateway::kluster' \
         -t 'urn:pulumi:physical::kluster-py::kluster:gateway:Gateway$**::**' \
         -t 'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay::kluster' \
@@ -812,7 +798,7 @@ without its state.
         the controller-side firewall and the adoption among it, and each
         of those plans no row. So the `+` on the component, a `+` on an
         identity or the `=` on the network can be missing, each one for
-        a resource `physical stack --show-urns` already lists, and the
+        a resource `ci-stack physical stack --show-urns` already lists, and the
         preview still passes; a step 3 that went red partway can
         leave any part of the adoption behind, the identities without
         the network included, since the import waits on the identities'
@@ -1106,7 +1092,7 @@ census row or is deleted in the console before step 3 runs.
 network,** from the operator's workstation, over the LAN:
 
 ```sh
-physical up \
+mise x uv -- uv run ci-stack physical up \
     -t 'urn:pulumi:physical::kluster-py::kluster:gateway:Gateway::kluster' \
     -t 'urn:pulumi:physical::kluster-py::kluster:gateway:Gateway$**::**' \
     -t 'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay::kluster' \
@@ -1434,7 +1420,7 @@ second, with no targets, converges them (gateway.md §2.5).
 it passes:
 
 ```sh
-physical up \
+mise x uv -- uv run ci-stack physical up \
     --exclude 'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay$zerotier:index/network:Network::kluster-network' \
     --exclude-dependents
 ```
@@ -1522,8 +1508,8 @@ the run, the backends' replaced originals included, and those then
 stay in the state as pending deletes that no later preview shows.
 
 ```sh
-ocid() { physical stack export | mise x -- jq -r --arg t "$1" --arg n "$2" '.deployment.resources[] | select(.type == $t and .outputs.displayName == $n) | .id'; }
-urns() { physical stack --show-urns | sed -n 's|.*URN: \(urn:.*\)$|\1|p' | grep -E "$1"; }
+ocid() { mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r --arg t "$1" --arg n "$2" '.deployment.resources[] | select(.type == $t and .outputs.displayName == $n) | .id'; }
+urns() { mise x uv -- uv run ci-stack physical stack --show-urns | sed -n 's|.*URN: \(urn:.*\)$|\1|p' | grep -E "$1"; }
 S=$(urns '\$oci:NetworkLoadBalancer/backendSet:BackendSet::' | wc -l); echo "$S"    # the number of backend sets
 T=($(urns '::kluster:cloud:CloudNodes\$oci:(Core/instance:Instance::kluster-cp3|NetworkLoadBalancer/backend:Backend::kluster-nlb-.*-cp3)$'))
 printf '%s\n' "${T[@]}"          # the instance, and its backend in each backend set
@@ -1532,8 +1518,8 @@ mkdir -p .claude; printf '%s\n' "${T[@]}" > .claude/cp3.urns
 
 [ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + S)) ] && [ ${#I[@]} -eq 1 ] && credentials derived oci-physical terminate "${I[@]}"
 credentials derived oci-physical read "${I[@]}"
-[ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + S)) ] && physical refresh --run-program "${T[@]/#/--target=}"
-[ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + S)) ] && physical up "${T[@]/#/--target=}"
+[ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + S)) ] && mise x uv -- uv run ci-stack physical refresh --run-program "${T[@]/#/--target=}"
+[ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + S)) ] && mise x uv -- uv run ci-stack physical up "${T[@]/#/--target=}"
 ```
 
 `ocid` and `urns` are the helpers of operations.md §3.1. The
@@ -1559,7 +1545,7 @@ nothing else: no `talos:` resource, nothing under
 secrets (`talos:machine/secrets:Secrets`) are unchanged. **Stop,
 before the termination**, if `S`, `T` or `I` does not print what its
 comment says, or if a backend named for `cp3` in
-`physical stack --show-urns` is missing from `T`. **Stop, before
+`ci-stack physical stack --show-urns` is missing from `T`. **Stop, before
 confirming the `up`**, on the gateway stop, any operation on a `talos:`
 resource, or a replacement or a delete of anything but the backends
 named for `cp3`. A launch refused for capacity, or refused on the A1
@@ -1572,7 +1558,7 @@ other failure is reported, not retried.
 read, of the URNs alone, shows:
 
 ```sh
-s=$(physical stack export) && mise x -- jq -r '[.deployment.resources[] | select(.delete) | .urn] | length, .[]' <<<"$s"   # 0
+s=$(mise x uv -- uv run ci-stack physical stack export) && mise x -- jq -r '[.deployment.resources[] | select(.delete) | .urn] | length, .[]' <<<"$s"   # 0
 ```
 
 It prints the count of pending deletes and then their URNs. A URN it
@@ -1587,7 +1573,7 @@ resource's own state, since no export may be read before step 5 has
 passed:
 
 ```sh
-NLB=$(physical stack export | mise x -- jq -r '.deployment.resources[]
+NLB=$(mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r '.deployment.resources[]
     | select(.urn | endswith("::kluster-nlb"))
     | .outputs.ipAddresses[] | select(.isPublic) | .ipAddress')
 for i in 1 2 3 4 5 6 7 8; do
@@ -1608,7 +1594,7 @@ in the cloud or Talos sections reads a gateway output:
 
 ```sh
 GW='urn:pulumi:physical::kluster-py::kluster:gateway:Gateway**'
-physical up \
+mise x uv -- uv run ci-stack physical up \
     --exclude 'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay$zerotier:index/network:Network::kluster-network' \
     --exclude "$GW" \
     --exclude-dependents
@@ -1663,8 +1649,8 @@ and the read moves the finding the route-table reading after the `up`
 would make ahead of the write.
 
 ```sh
-physical preview
-physical up
+mise x uv -- uv run ci-stack physical preview
+mise x uv -- uv run ci-stack physical up
 ```
 
 The preview is read as gateway.md §2.5 step 3 reads it: the network
@@ -1692,7 +1678,7 @@ from the root of the checkout that holds `.credentials/`, and the token
 reaches `curl` on its standard input rather than on its command line:
 
 ```sh
-{ printf 'Authorization: token '; physical config get zerotierApiToken; } |
+{ printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
     curl -sS -X POST -H @- -H 'Content-Type: application/json' \
         -d '{"config":{"routes":[{"target":"10.144.0.0/16"}]}}' \
         https://api.zerotier.com/api/v1/network/83048a0632b6ba9b |
@@ -1703,10 +1689,10 @@ Each member drops the route at its next configuration refresh.
 **Until the cause is fixed, every `physical` run is made in step 5's
 first form**, `--exclude` on the network with `--exclude-dependents`,
 the ceremony's remaining applies included, because a run with no
-targets writes the route back. The next `physical preview` shows it
+targets writes the route back. The next `ci-stack physical preview` shows it
 as the diff of record.
 
-**It passes when a further `physical up` reports no changes**, which is
+**It passes when a further `ci-stack physical up` reports no changes**, which is
 the whole-stack form of §5's second-apply reading and the one the soak's
 previews go on repeating. **One diff may appear there
 without anything having drifted**: `routes` on
@@ -1794,10 +1780,10 @@ device-side children have to leave state before that can happen — each
 named individually, each with its own dependents:
 
 ```sh
-physical stack --show-urns | grep 'URN:' | grep -F '::kluster:gateway:Gateway$' | grep -E \
+mise x uv -- uv run ci-stack physical stack --show-urns | grep 'URN:' | grep -F '::kluster:gateway:Gateway$' | grep -E \
     '::kluster-(persistence|nspawn|caddy|adguard-alice|adguard-bob|zerotier|routing|access)$'
 # then, for each URN that printed:
-physical state delete --target-dependents '<urn>'
+mise x uv -- uv run ci-stack physical state delete --target-dependents '<urn>'
 ```
 
 The filter is anchored to the gateway's own children: it prints the
@@ -1959,8 +1945,7 @@ ip -4 rule show | tee ~/rules.before
 The kernel always holds policy rules, so a recording that shows none
 failed and is taken again.
 
-**The apply** is one targeted run from the operator's workstation, with
-`physical()` as in the header: the create of the configuration, the
+**The apply** is one targeted run from the operator's workstation: the create of the configuration, the
 update of the health executable, the four resources the retirement
 deletes, and every resource whose dependencies in the state name one
 of those four. A resource the program no longer declares is deleted
@@ -1994,7 +1979,7 @@ RETIRED=(
     'urn:pulumi:physical::kluster-py::kluster:gateway:Gateway$kluster:gateway:SiteRouting$pulumi-python:dynamic/device_files:DeviceFile::kluster-routing-bin-frr-config.sh'
     'urn:pulumi:physical::kluster-py::kluster:gateway:Gateway$kluster:gateway:SiteRouting$pulumi-python:dynamic/device_files:DeviceDirectory::kluster-routing-skeleton-frr'
 )
-DEPENDENTS=($(physical stack export | mise x -- jq -r --args '.deployment.resources[]
+DEPENDENTS=($(mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r --args '.deployment.resources[]
     | select(.urn | IN($ARGS.positional[]) | not)
     | select([.parent, .deletedWith, .dependencies[]?, .propertyDependencies[]?[]]
         | any(.[]; IN($ARGS.positional[])))
@@ -2005,8 +1990,8 @@ RETIRE=(
 )
 for urn in "${RETIRED[@]}" "${DEPENDENTS[@]}"; do RETIRE+=(-t "$urn"); done
 printf '%s\n' "${DEPENDENTS[@]}"    # the overlay daemon's machine: its files and its image
-physical preview "${RETIRE[@]}"
-physical up "${RETIRE[@]}"
+mise x uv -- uv run ci-stack physical preview "${RETIRE[@]}"
+mise x uv -- uv run ci-stack physical up "${RETIRE[@]}"
 ```
 
 **It stops**, and nothing is deleted in the console, on either of two
@@ -2025,7 +2010,7 @@ prints the object's length and not its text, and that hands the key to
 no command line:
 
 ```sh
-physical config get unifiApiKey | sed 's/^/X-API-KEY: /' |
+mise x uv -- uv run ci-stack physical config get unifiApiKey | sed 's/^/X-API-KEY: /' |
     curl --noproxy '*' -sk -H @- "https://$ADDR/proxy/network/v2/api/site/default/bgp/config" |
     mise x -- jq '[.[] | {_id, enabled, uploaded_file_name, length: (.frr_bgpd_config | length)}]'
 # one object, enabled true, kluster-frr.conf
@@ -2139,9 +2124,8 @@ declarative/physical.md §6, and removing a DS in declarative/dns.md
 
 The first milestone's steps that follow the ceremony (gateway.md §2.5)
 and are not the gateway's. Each runs from the operator's workstation,
-in the shell that defined `physical()` at the root of the checkout that
-holds `.credentials/`, and none of them touches the device or §6's
-rollback. §8.1 runs once step 5 has passed and the ceremony's step 3
+from the root of the checkout that holds `.credentials/`, and none of
+them touches the device or §6's rollback. §8.1 runs once step 5 has passed and the ceremony's step 3
 has written the talosconfig; §8.2 and
 §8.3 run in one sitting, so that no merge lands between them, after the
 ceremony's step 4 and after gateway.md §2.4.2 has passed — its §2.4.1
@@ -2165,13 +2149,13 @@ addresses, since the API server is on the host network. They share one setup:
 ```sh
 TC=~/.talos/kluster          # the talosconfig the ceremony's step 3 wrote
 WORKER=192.168.70.10
-ip_of() { physical stack output node_private_ips --json | mise x -- jq -r --arg n "$1" '.[$n]'; }
-CP=($(physical stack output node_private_ips --json | mise x -- jq -r '.[]'))
-CPS=$(physical stack output node_private_ips --json | mise x -- jq -r '[.[]] | join(",")')
+ip_of() { mise x uv -- uv run ci-stack physical stack output node_private_ips --json | mise x -- jq -r --arg n "$1" '.[$n]'; }
+CP=($(mise x uv -- uv run ci-stack physical stack output node_private_ips --json | mise x -- jq -r '.[]'))
+CPS=$(mise x uv -- uv run ci-stack physical stack output node_private_ips --json | mise x -- jq -r '[.[]] | join(",")')
 tal() { mise x -- talosctl --talosconfig "$TC" "$@"; }
 KC="${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster"   # the workstation's kubeconfig
 mkdir -p "$(dirname "$KC")"
-(umask 077; physical stack output kubeconfig --show-secrets > "$KC")
+(umask 077; mise x uv -- uv run ci-stack physical stack output kubeconfig --show-secrets > "$KC")
 ```
 
 The talosconfig's one endpoint is the balancer, and its nodes are the
@@ -2259,11 +2243,10 @@ vol; ids; mnt; boot
     probed the partition again since Talos formatted it, so on the boot
     that provisioned it `uuid` can be empty; then item 4's reading is the baseline that item 5 compares
     against.
-2.  **Detach it**, with `physical`'s own OCI credential and the
-    `physical()` function of this runbook's header:
+2.  **Detach it**, with `physical`'s own OCI credential:
 
     ```sh
-    VID=$(physical stack export | mise x -- jq -r --arg n "kluster-$V" '.deployment.resources[] | select(.type == "oci:Core/volume:Volume" and .outputs.displayName == $n) | .id')
+    VID=$(mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r --arg n "kluster-$V" '.deployment.resources[] | select(.type == "oci:Core/volume:Volume" and .outputs.displayName == $n) | .id')
     credentials derived oci-physical detach "$VID"
     ```
 
@@ -2322,7 +2305,7 @@ configuration:
 ```sh
 L=$(mise x uv -- uv run python -c 'from kluster import conventions as c; print(c.NODE_VOLUME_LABEL)')
 mise x -- kubectl --kubeconfig "$KC" get nodes -o wide -L "$L"
-physical stack output node_private_ips --json
+mise x uv -- uv run ci-stack physical stack output node_private_ips --json
 ```
 
 It passes when the label's column holds each row's name on the node whose internal address is the private
@@ -2332,9 +2315,7 @@ address of the row's node, and is empty on every other node.
 
 This `up` is the zones' cutover (sources-of-truth.md, row R1): from it
 on, the `dns` stack is what writes every zone, and Aetf/dns, retired
-and archived, writes none (note N1 there). The stack runs under the
-stack passphrase that `mise.toml` hands every run, so it needs no
-wrapper, and it refuses until step 5 has published the anchors'
+and archived, writes none (note N1 there). The stack refuses until step 5 has published the anchors'
 addresses (`_anchor_addresses` in `stacks/dns.py`).
 
 **First, the records already gone live leave state.** The records
@@ -2347,8 +2328,8 @@ before B6 and the preview, and its plan deletes those records from
 state and changes nothing else. From the checkout root:
 
 ```sh
-urn() { mise x -- pulumi stack --stack dns --show-urns | sed -n "s/.*URN: \(.*::$1\)$/\1/p"; }
-mise x -- pulumi refresh --stack dns --target "$(urn 'jiahui\.id-@-a')" --target "$(urn 'jiahui\.id-www-a')"
+urn() { mise x uv -- uv run ci-stack dns stack --show-urns | sed -n "s/.*URN: \(.*::$1\)$/\1/p"; }
+mise x uv -- uv run ci-stack dns refresh --target "$(urn 'jiahui\.id-@-a')" --target "$(urn 'jiahui\.id-www-a')"
 ```
 
 **Then B6, and the records it prints lose `protect`.** The import set
@@ -2359,11 +2340,11 @@ in `.claude/b6.tsv`, and the protection comes off the records it prints
 and no others, by URN:
 
 ```sh
-mise x -- pulumi stack --stack dns --show-urns \
+mise x uv -- uv run ci-stack dns stack --show-urns \
   | sed -n 's|.*URN: \(.*\$cloudflare:index/dnsRecord:DnsRecord::.*\)$|\1|p' \
   | awk 'NR == FNR {split($0, f, "\t"); b6[f[1]]; next} {n = split($0, u, "::")} u[n] in b6' .claude/b6.tsv - > .claude/b6.urns
 wc -l < .claude/b6.tsv; wc -l < .claude/b6.urns
-xargs mise x -- pulumi state unprotect --stack dns --yes < .claude/b6.urns
+xargs mise x uv -- uv run ci-stack dns state unprotect --yes < .claude/b6.urns
 ```
 
 The two counts are equal, one URN for each line of B6, before the
@@ -2376,7 +2357,7 @@ and the `up`'s alike, shows as 🔓 on its row.
 Then the preview:
 
 ```sh
-mise x -- pulumi preview --stack dns --diff
+mise x uv -- uv run ci-stack dns preview --diff
 ```
 
 The preview is also the first read of `physical`'s exports by a stack
@@ -2424,7 +2405,7 @@ counted, because the counts move with every census change:
     apply that is sources-of-truth.md R2's flip and not by this one.
 -   **The updates** are read row by row: the right side of each field
     is the value of its row in the census.
--   **The anchors carry `physical`'s addresses**: `physical stack output
+-   **The anchors carry `physical`'s addresses**: `ci-stack physical stack output
     cluster_endpoint`, `cluster_endpoint_v6` and `vip1` print the values
     their rows show.
 
@@ -2432,14 +2413,14 @@ A preview that matches all of that is applied, and the `up` shows the
 same plan before it asks:
 
 ```sh
-mise x -- pulumi up --stack dns
+mise x uv -- uv run ci-stack dns up
 ```
 
 **It passes on two readings.** The first is the stack against the
 zones:
 
 ```sh
-mise x -- pulumi preview --stack dns --refresh --expect-no-changes
+mise x uv -- uv run ci-stack dns preview --refresh --expect-no-changes
 ```
 
 It exits zero, or non-zero with `status` on a `ZoneDnssec` as its
@@ -2625,7 +2606,7 @@ Who puts the DS at the parent is the zone's registrar
 z=<the zone>
 ns="$(drill NS "$z" | awk '/^;/ {next} $4 == "NS" {print $5; exit}')"
 drill -s DNSKEY "$z" @"$ns"
-mise x -- pulumi stack export --stack dns | mise x -- jq -r --arg z "$z" '.deployment.resources[] | select(.urn | endswith("::" + $z + "-dnssec")) | .outputs.ds'
+mise x uv -- uv run ci-stack dns stack export | mise x -- jq -r --arg z "$z" '.deployment.resources[] | select(.urn | endswith("::" + $z + "-dnssec")) | .outputs.ds'
 ```
 
 `drill -s` prints, after the answer, the DS records equivalent to each
@@ -2671,7 +2652,7 @@ usually within the hour, so its DNSSEC panel and the refreshed preview
 are read afterward rather than gated on:
 
 ```sh
-mise x -- pulumi preview --stack dns --refresh --expect-no-changes
+mise x uv -- uv run ci-stack dns preview --refresh --expect-no-changes
 ```
 
 Once the DS has taken, the panel reads active for the zone and the

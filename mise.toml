@@ -294,12 +294,10 @@ node = "24.22.0"
 # **Nor does `physical`'s passphrase**, for the same reason: that stack is
 # encrypted under a passphrase of its own, which reaches only the CI
 # Environments a pull request cannot (credentials.md §3), and a template
-# cannot see that a command names `physical`. A run by hand against it names
-# that passphrase's slot to `pulumi` itself, with the passphrase below taken
-# out of its environment -- `mise x -- env -u PULUMI_CONFIG_PASSPHRASE
-# PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase pulumi ...
-# --stack physical` (credentials.md §4.4); one that does not meets the
-# verifier the same way.
+# cannot see that a command names `physical`. A run by hand against it goes
+# through `ci-stack physical`, which puts that passphrase, from its slot, in
+# place of the one below (framework/pulumi.md §3.4); a bare `pulumi ...
+# --stack physical` meets the verifier the same way.
 #
 # Every one of them falls back to whatever is already in the environment
 # rather than to an empty string: CI sets the passphrase on the step that runs

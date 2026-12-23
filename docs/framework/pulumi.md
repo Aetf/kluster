@@ -1019,13 +1019,17 @@ exported it grants nothing, to a passed-through `up` least of all.
 
 **Every `pulumi` command a person types against a stack CI deploys goes
 through `ci-stack`**, every command, reads included, and so does every
-such command a runbook writes for a person to type. Some runbooks
-still carry a `physical()` shell function, or run
-`pulumi … --stack <stack>` directly:
+such command a runbook writes for a person to type.
+`tests/test_runbook_runs.py` holds the runbooks to it: a code block, or
+an inline command given to run as written, that starts `pulumi` against
+such a stack directly fails it, and so does a shell function named for
+one. [ci.md](ci.md) alone still gives such runs, §3.2's drift repair and
+§3.3's hung-apply procedure, which
 [Aetf/kluster-ops#919](https://github.com/Aetf/kluster-ops/issues/919)
-moves them onto `ci-stack` and adds `tests/test_runbook_runs.py` to hold
-this rule. The stacks it runs are the census less the operator
-stacks (`ci_stack.stacks()`, from `STACK_NAMES` and `OPERATOR_STACKS`),
+moves; the test excepts that file, and refuses the exception once the
+file gives none. The stacks `ci-stack` runs are the
+census less the operator stacks (`ci_stack.stacks()`, from
+`STACK_NAMES` and `OPERATOR_STACKS`),
 derived rather than listed: today `physical`, `dns`, `k8s-base` and
 `apps`. An operator stack is refused, naming `operator-stack`, and
 `physical` is no operator stack, since CI's jobs run it under its own

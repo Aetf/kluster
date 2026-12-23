@@ -279,12 +279,14 @@ ATTACHMENT = 'oci:Core/volumeAttachment:VolumeAttachment'
 NODES = ('cp1', 'cp2', 'cp3')
 FORWARDS = ('kubernetes', 'talos', 'kubernetes-ipv6', 'talos-ipv6')
 
-#: The `physical` of the runbook, for the scratch stack: every command names
-#: the stack, and an `up` or a `refresh` is confirmed, as the operator confirms
-#: it once its preview has been read.
-PHYSICAL = """\
+#: The runbook's `mise x uv -- uv run ci-stack physical`, for the scratch
+#: stack: every command names the stack, and an `up` or a `refresh` is
+#: confirmed, as the operator confirms it once its preview has been read.
+CI_STACK = """\
 set -e
-physical() {
+mise() {
+    [ "${*:1:7}" = 'x uv -- uv run ci-stack physical' ] || return 99
+    shift 7
     if [ "$1" = up ] || [ "$1" = refresh ]; then
         command=$1
         shift
@@ -391,10 +393,10 @@ CONTINUED = [
 A paragraph ahead of the block:
 
         urns() { :; }
-        physical refresh --run-program \\
+        mise x uv -- uv run ci-stack physical refresh --run-program \\
             --target=a \\
             --target=b
-        physical up
+        mise x uv -- uv run ci-stack physical up
 
 A paragraph after it.
 """,
@@ -406,9 +408,9 @@ A paragraph after it.
 A paragraph ahead of the block:
 
         urns() { :; }
-        physical refresh --run-program --target=a
-        physical preview --diff
-        physical up \\
+        mise x uv -- uv run ci-stack physical refresh --run-program --target=a
+        mise x uv -- uv run ci-stack physical preview --diff
+        mise x uv -- uv run ci-stack physical up \\
             --continued \\
             words
 
@@ -422,10 +424,10 @@ A paragraph after it.
 A paragraph ahead of the block:
 
         urns() { :; }
-        physical refresh --run-program --target=a
-        physical up
+        mise x uv -- uv run ci-stack physical refresh --run-program --target=a
+        mise x uv -- uv run ci-stack physical up
 
-        physical preview --diff
+        mise x uv -- uv run ci-stack physical preview --diff
 
 A paragraph after it.
 """,
@@ -437,8 +439,8 @@ A paragraph after it.
 A paragraph ahead of the block:
 
         urns() { :; }
-        physical refresh --run-program --target=a  # the targets \\
-        physical up
+        mise x uv -- uv run ci-stack physical refresh --run-program --target=a  # the targets \\
+        mise x uv -- uv run ci-stack physical up
 
 A paragraph after it.
 """,
@@ -450,8 +452,8 @@ A paragraph after it.
 A paragraph ahead of the block:
 
         urns() { :; }
-        physical refresh --run-program --target=a\\\\
-        physical up
+        mise x uv -- uv run ci-stack physical refresh --run-program --target=a\\\\
+        mise x uv -- uv run ci-stack physical up
 
 A paragraph after it.
 """,
@@ -463,9 +465,9 @@ A paragraph after it.
 A paragraph ahead of the block:
 
         urns() { :; }
-        physical refresh --run-program "--note=a \\" #b" \\
+        mise x uv -- uv run ci-stack physical refresh --run-program "--note=a \\" #b" \\
             --target=b
-        physical up
+        mise x uv -- uv run ci-stack physical up
 
 A paragraph after it.
 """,
@@ -479,11 +481,11 @@ A paragraph after it.
 def test_a_continued_command_reaches_the_shell_whole_on_its_side_of_the_refresh(
     runbook: str, expected: tuple[list[str], list[str]]
 ) -> None:
-    """Each half of the block, run by bash under a `physical` that prints its arguments, runs every command whole."""
+    """Each half of the block, run by bash under a `ci-stack` that prints its arguments, runs every command whole."""
 
     def ran(script: str) -> list[str]:
         result = process_sessions.run(
-            ['bash', '-c', 'set -e\nphysical() { echo "$*"; }\n' + script], text=True, timeout=COMMAND_TIMEOUT
+            ['bash', '-c', 'set -e\nmise() { shift 7; echo "$*"; }\n' + script], text=True, timeout=COMMAND_TIMEOUT
         )
         assert result.returncode == 0, _ran(result)
         return result.stdout.splitlines()
@@ -508,7 +510,7 @@ class Engine:
 
     def shell(self, script: str, **env: str) -> sp.CompletedProcess[str]:
         return process_sessions.run(
-            ['bash', '-c', PHYSICAL + script], cwd=self.project, env=self.env | env, text=True, timeout=COMMAND_TIMEOUT
+            ['bash', '-c', CI_STACK + script], cwd=self.project, env=self.env | env, text=True, timeout=COMMAND_TIMEOUT
         )
 
     def log(self) -> list[str]:

@@ -128,9 +128,9 @@ command resolves it from the stack it is acting on, in one place — a
 `Stack` derives its own environment from its own name, so no call site
 can pair one stack with another's passphrase. In CI the Environment a
 job names decides it: each holds its stack's passphrase under that one
-name. A run by hand against `physical` names `physical`'s slot to
-`pulumi` itself (credentials.md §4.4), and one against an operator stack
-gets the property from the driver. This stack is an operator stack
+name. A run by hand of a stack CI deploys gets the property from
+`ci-stack` ([pulumi.md](pulumi.md) §3.4), and one of an operator stack
+from the driver. This stack is an operator stack
 ([pulumi.md](pulumi.md) §3.3), and `operator-stack` sets its backend and
 the operator passphrase on the process it starts, with the stack named once, as
 the driver's first argument:

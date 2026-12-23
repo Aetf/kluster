@@ -298,8 +298,8 @@ facts about them.
     the stacks it previews and never `physical`'s**, nor the operator
     stacks'. The passphrase is escrowed like the stack passphrase and
     kept in a workstation slot (§4.4), and a run is handed it by the
-    stack it names: the `credentials` commands choose it by name, and a
-    run by hand names its slot to `pulumi` (§4.4). Re-encrypting a stack
+    stack it names: the `credentials` commands choose it by name, and so
+    does `ci-stack` for a run by hand (§4.4). Re-encrypting a stack
     moves what its configuration holds now, not what git history keeps,
     so a `physical` whose configuration was ever committed under the
     stack passphrase is out of a pull request's reach once the stack
@@ -1823,8 +1823,8 @@ passphrase's two and the model gates' key's `recover`.
     it runs because it writes the token onto the device. Each file is
     then committed. The zones mint refuses until `k8s-base` and `apps`
     exist, and each is created from the checkout by
-    `mise x -- pulumi stack init <stack> --no-select`, which the
-    passphrase slot above already serves.
+    `mise x uv -- uv run ci-stack <stack> stack init --no-select`, which
+    the passphrase slot above already serves.
 7.  `credentials derived oci-physical mint` and
     `credentials derived b2-management mint` — `physical`'s minted
     provider credentials, its OCI key and its B2 management key, into its
@@ -1903,16 +1903,11 @@ passphrase's two and the model gates' key's `recover`.
     Central, in the console, which contains a leaked identity at once
     and lasts only until the next `physical` apply authorizes the roster
     again. Then, from the root of the checkout that holds
-    `.credentials/`, under `physical`'s own passphrase (§4.4):
+    `.credentials/`:
 
     ```sh
-    physical() {
-        mise x -- env -u PULUMI_CONFIG_PASSPHRASE \
-            PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase \
-            pulumi "$@" --stack physical
-    }
-    physical stack --show-urns | sed -n 's/.*URN: \(.*::kluster-identity-ci-\(physical\|dns\)\)$/\1/p'
-    physical up --replace '<urn>' --replace '<urn>'     # the URNs that printed
+    mise x uv -- uv run ci-stack physical stack --show-urns | sed -n 's/.*URN: \(.*::kluster-identity-ci-\(physical\|dns\)\)$/\1/p'
+    mise x uv -- uv run ci-stack physical up --replace '<urn>' --replace '<urn>'     # the URNs that printed
     mise x uv -- uv run credentials derived sync --only zerotier-identity-physical
     mise x uv -- uv run credentials derived sync --only zerotier-identity-dns
     ```
@@ -2263,10 +2258,11 @@ the root of the checkout, with the successor typed at its prompt:
         PULUMI_CONFIG_PASSPHRASE_FILE=<a file holding the predecessor> \
         pulumi stack change-secrets-provider passphrase -s github
 
-It takes the stack passphrase out of the environment `mise.toml` sets
-and keeps the rest, the backend and its bundle among it, the way a run
-against `physical` does (§4.4). A rotation asks for the successor at
-the prompt whatever the environment holds. The command decrypts every secret the stack holds and
+It takes the stack passphrase out of the environment `mise.toml` sets,
+because `pulumi` reads `PULUMI_CONFIG_PASSPHRASE` ahead of
+`PULUMI_CONFIG_PASSPHRASE_FILE`, and keeps the rest, the backend and its
+bundle among it. A rotation asks for the successor at the prompt
+whatever the environment holds. The command decrypts every secret the stack holds and
 writes them back under a fresh salt, in place, and the file is then committed. Until it
 runs, the stack file disagrees with the passphrase the chain finds, and
 every command against that stack answers `error: incorrect passphrase` — loud, and repaired by
@@ -2444,7 +2440,7 @@ directory is the kubeconfig's, below the table:
 | `.credentials/` | What it is | Written by |
 | --- | --- | --- |
 | `pulumi.passphrase` | The stack passphrase (§2.2), kept here because `mise.toml` reads it from a file on every `pulumi` run: a template can neither prompt nor open a kit. A `credentials` command that reaches a stack under it reads it here too, so a machine holding it opens those stacks with no kit, and recovers it with the kit only where the slot is absent or empty. `generate` writes it in the same act as the generation it files, and `recover` with no `--generation` writes the newest. A slot written before a rotation filed on another workstation meets `incorrect passphrase` once the stacks have moved; a `credentials` command's refusal then names this slot and `recover`, which replaces it. | `credentials derived pulumi-passphrase generate`, `credentials derived pulumi-passphrase recover` |
-| `physical.passphrase` | `physical`'s passphrase (§2.2), which opens that stack and nothing else. No `mise.toml` template reads it, for the operator passphrase's reason: `PULUMI_CONFIG_PASSPHRASE` is process-global and a template never sees the stack a command names. A `credentials` command that reaches `physical` reads it here, so a machine holding it opens that stack with no kit, and recovers it with the kit only where the slot is absent or empty. A `pulumi` run by hand against `physical` names it to `pulumi` as below. `perf record` reads it here and hands its value to the `pulumi` run that reads the control planes' addresses, in the environment every manual run of a stack CI deploys is given (`manual_run.Environments`, framework/pulumi.md §3.4; operations.md §8.5). `generate` writes it in the same act as the generation it files, and `recover` with no `--generation` writes the newest. A slot written before a rotation filed on another workstation meets `incorrect passphrase` once the stack has moved; a `credentials` command's refusal then names this slot and `recover`, which replaces it. | `credentials derived physical-passphrase generate`, `credentials derived physical-passphrase recover` |
+| `physical.passphrase` | `physical`'s passphrase (§2.2), which opens that stack and nothing else. No `mise.toml` template reads it, for the operator passphrase's reason: `PULUMI_CONFIG_PASSPHRASE` is process-global and a template never sees the stack a command names. A `credentials` command that reaches `physical` reads it here, so a machine holding it opens that stack with no kit, and recovers it with the kit only where the slot is absent or empty. `ci-stack` reads it here for a run by hand of `physical` (below). `perf record` reads it here and hands its value to the `pulumi` run that reads the control planes' addresses, in the environment every manual run of a stack CI deploys is given (`manual_run.Environments`, framework/pulumi.md §3.4; operations.md §8.5). `generate` writes it in the same act as the generation it files, and `recover` with no `--generation` writes the newest. A slot written before a rotation filed on another workstation meets `incorrect passphrase` once the stack has moved; a `credentials` command's refusal then names this slot and `recover`, which replaces it. | `credentials derived physical-passphrase generate`, `credentials derived physical-passphrase recover` |
 | `operator.passphrase` | The operator passphrase (§2.2), which opens the operator stacks (framework/pulumi.md §3.3) and nothing else, on a machine whose desktop secret store does not hold it: the file layer of §2's chain, below the store. Found by the `operator-stack` driver, which hands it to `pulumi` for every run of an operator stack, and read by no `mise.toml` template: `PULUMI_CONFIG_PASSPHRASE` is process-global, so which passphrase is right depends on the stack a command names, which a template never sees. | `credentials derived operator-passphrase generate`, `credentials derived operator-passphrase recover`, where the machine has no store |
 | `anthropic-gates.key` | The model gates' Claude Console API key (§3), on a machine whose desktop secret store does not hold it: the file layer of §2's chain, below the store, as the operator passphrase's slot is. Found by every `dispatch` command that asks a model gate, which asks each gate with it, and read by nothing else; the chain's last layer is `KLUSTER_GATES_API_KEY`, a variable of its own rather than `ANTHROPIC_API_KEY`, which a shell may carry for another purpose. | `credentials derived anthropic-gates-key recover`, after `record`, where the machine has no store |
 | `roots/<root>.<field>` | An account root's token file — the second layer of §2's chain, written only on a machine with no desktop secret store. No tool reads one on its own; a `credentials` run does, when a mint asks for the root. | `credentials root <name> remember` |
@@ -2510,14 +2506,13 @@ sits, so a workspace's `mise x` hands on the caller's values and a
 it (`kluster-ops#387`); a scratch probe runs `pulumi` as
 [framework/testing.md](framework/testing.md) §5.1 says. It reads no
 provider credential at all, and no passphrase but the stack passphrase.
-**A `pulumi` run by hand against `physical` therefore names `physical`'s
-slot itself**, with the stack passphrase taken out of its environment,
-because `pulumi` reads `PULUMI_CONFIG_PASSPHRASE` ahead of
-`PULUMI_CONFIG_PASSPHRASE_FILE`; from the checkout's root:
+**A run by hand of `physical` therefore takes its passphrase from
+`ci-stack`**, through which every run by hand of a stack CI deploys goes
+([framework/pulumi.md](framework/pulumi.md) §3.4): it reads `physical`'s
+slot and gives `pulumi` that value in place of the stack passphrase.
+From the checkout's root:
 
-    mise x -- env -u PULUMI_CONFIG_PASSPHRASE \
-        PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase \
-        pulumi preview --stack physical
+    mise x uv -- uv run ci-stack physical preview
 
 The passphrase stays out of every argument, as it does in every other
 run. A bare `pulumi … --stack physical` meets the stack passphrase,

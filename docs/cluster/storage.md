@@ -645,8 +645,9 @@ Three related lessons, folded into policy:
     unprotect, and its `up-apps` fails at each protected resource it
     would delete. So the rollback releases them in state first, one URN
     at a time, from the checkout root:
-    `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, with
-    the URNs from `mise x -- pulumi stack --stack apps --show-urns`;
+    `mise x uv -- uv run ci-stack apps state unprotect --yes '<urn>'`,
+    with the URNs from
+    `mise x uv -- uv run ci-stack apps stack --show-urns`;
     the apply of the revert then deletes them (rfc-008 §3.6). The
     release is the last thing before that apply: any apply of `apps` in
     between sets again the `protect` the program still declares, and

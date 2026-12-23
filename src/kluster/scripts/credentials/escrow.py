@@ -570,15 +570,12 @@ def register() -> dict[str, Label]:
             PHYSICAL_PASSPHRASE,
             "the physical stack's passphrase, which only physical's own Environments hold",
             Generated(_token),
-            # Read by no template: a `credentials` run reads it, and a
-            # `pulumi` run by hand names this file to `pulumi`
-            # (credentials.md §4.4).
+            # Read by no template: a `credentials` run reads it, and so
+            # does `ci-stack` for a `pulumi` run by hand (credentials.md
+            # §4.4).
             slot=WorkstationSlot(
                 workstation.PHYSICAL_PASSPHRASE,
-                read_by=(
-                    'a pulumi run by hand against physical names it as PULUMI_CONFIG_PASSPHRASE_FILE, '
-                    'with the stack passphrase unset (docs/credentials.md §4.4)'
-                ),
+                read_by='`ci-stack` finds it there for every run by hand of the physical stack',
             ),
         ),
         Label(CA, "the state-backend CA's private key", Generated(pki.generate_ca_key), shape=PRIVATE_KEY),

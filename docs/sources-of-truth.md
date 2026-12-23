@@ -197,12 +197,12 @@ the primary checkout, which holds `.credentials/`.
 The readings of 2026-10-04 departed from it in two places:
 
 -   **Z1 was skipped.** It needs root, and Z3 reads what it would.
--   **Z ran under the stack passphrase.** The readings predate
-    `physical`'s passphrase of its own, which took over its
-    configuration on 2026-10-08 (`kluster-ops#487`, Aetf/kluster#446),
-    so Z ran without the `env -u … _FILE=…` prefix of the `physical()`
-    function below. That function runs as written: the stack passphrase
-    no longer decrypts `Pulumi.physical.yaml`.
+-   **None went through `ci-stack`.** B2 and B3 ran `pulumi` through
+    `pq`, and U6 and Z ran it bare, under the stack passphrase. For Z
+    that passphrase no longer decrypts `Pulumi.physical.yaml`: the
+    readings predate `physical`'s passphrase of its own, which took over
+    its configuration on 2026-10-08 (`kluster-ops#487`,
+    Aetf/kluster#446).
 
 The console reads (O1, O2, U5) were not taken.
 
@@ -217,7 +217,17 @@ pq() { mise x -- env PULUMI_BACKEND_URL="$B" PULUMI_CONFIG_PASSPHRASE=not-the-pa
 `PULUMI_CONFIG_PASSPHRASE` from the slot, over any outer value, and the
 `libpq` variables come from that same `[env]`. The dummy is the
 falsifier for "nothing is decrypted": a decryption fails with
-`incorrect passphrase` instead of succeeding.
+`incorrect passphrase` instead of succeeding. `pq` is for what names no
+stack CI deploys: the backend's own listing, and the history of
+`github`. A read of a stack CI deploys goes through `ci-stack`
+(framework/pulumi.md §3.4), which gives it that stack's real
+passphrase, so what holds B2, B3 and B6 to decrypting nothing there is
+the source of the pinned CLI, as each says below. That says nothing of a
+later release, so a checksum of the stack files is taken around the
+group, as U6 takes one: a path that decrypts can rewrite a stack file,
+and `stack files unchanged` says none did. Ahead of `pulumi`, `ci-stack`
+reads the forge's `main` with `git ls-remote`, which writes no ref, and
+has `jj` snapshot the working copy, as every `jj` command does.
 
 #### B — the state backend
 
@@ -225,9 +235,16 @@ falsifier for "nothing is decrypted": a decryption fails with
 # B1 every stack in the backend, its resource count, its last write
 pq stack ls --all --json | mise x -- jq -r '.[] | [.name, "resources=\(.resourceCount // 0)", "written=\(.lastUpdate // "-")", (if .updateInProgress then "UPDATE IN PROGRESS" else "" end)] | @tsv'
 
+# the stack files, which B2 to B6 leave as they are
+h="$(sha256sum Pulumi.*.yaml)"
+
 # B2 the whole history of each stack, classified
+history_of() {
+  if [ "$1" = github ]; then pq stack history --stack github --json --page-size 1000
+  else mise x uv -- uv run ci-stack "$1" stack history --json --page-size 1000; fi
+}
 for s in dns github physical k8s-base apps; do
-  pq stack history --stack "$s" --json --page-size 1000 | mise x -- jq -r --arg s "$s" '
+  history_of "$s" | mise x -- jq -r --arg s "$s" '
     def actor: .environment as $e
       | (if ($e["ci.system"] // "") == "" then "local"
          else "ci " + ($e["ci.build.url"] // $e["ci.system"]) end)
@@ -245,7 +262,7 @@ for s in dns github physical k8s-base apps; do
 done
 
 # B3 the dns resources by type
-pq stack export --stack dns | mise x -- jq -r '.deployment.resources[].type' | sort | uniq -c | sort -rn
+mise x uv -- uv run ci-stack dns stack export | mise x -- jq -r '.deployment.resources[].type' | sort | uniq -c | sort -rn
 
 # B4 the committed state-backend checkpoint, which no backend holds
 F=checkpoints/.pulumi/stacks/kluster-py/state-backend.json
@@ -259,7 +276,8 @@ openssl s_client -starttls postgres -connect "$A" </dev/null 2>/dev/null | opens
 mise x uv -- uv run python -c 'import yaml; print(yaml.safe_load(open("Pulumi.state-backend.yaml"))["config"]["kluster-py:serverCertificate"])' | openssl x509 -noout -fingerprint -sha256
 
 # B6 the dns records in state that the program does not declare: the next up's deletes (note N1)
-pq stack export --stack dns | mise x uv -- uv run python -c 'import json, sys; from kluster.conventions import ALL_ZONES; from kluster.components.dns import LEGACY, base, zone_records; b = (*base.blocks(anchors=base.AnchorAddresses("", "", "")), *LEGACY); d = {f"{z}-{r.resource_key}" for z in ALL_ZONES for r in zone_records(z, b)}; s = [(r["urn"].rsplit("::", 1)[1], r.get("inputs", {})) for r in json.load(sys.stdin)["deployment"]["resources"] if r["type"] == "cloudflare:index/dnsRecord:DnsRecord"]; print(*sorted("\t".join((n, i.get("name", "?"), i.get("type", "?"))) for n, i in s if n not in d), sep="\n")'
+mise x uv -- uv run ci-stack dns stack export | mise x uv -- uv run python -c 'import json, sys; from kluster.conventions import ALL_ZONES; from kluster.components.dns import LEGACY, base, zone_records; b = (*base.blocks(anchors=base.AnchorAddresses("", "", "")), *LEGACY); d = {f"{z}-{r.resource_key}" for z in ALL_ZONES for r in zone_records(z, b)}; s = [(r["urn"].rsplit("::", 1)[1], r.get("inputs", {})) for r in json.load(sys.stdin)["deployment"]["resources"] if r["type"] == "cloudflare:index/dnsRecord:DnsRecord"]; print(*sorted("\t".join((n, i.get("name", "?"), i.get("type", "?"))) for n, i in s if n not in d), sep="\n")'
+[ "$h" = "$(sha256sum Pulumi.*.yaml)" ] && echo "stack files unchanged"
 ```
 
 -   **B1** lists checkpoints and cannot write. `resourceCount` counts
@@ -269,7 +287,8 @@ pq stack export --stack dns | mise x uv -- uv run python -c 'import json, sys; f
     (`pkg/backend/diy/stack.go` at the pinned CLI). `state-backend` is
     absent by design (B4).
 -   **B2** loads each stack load-only, and sets up decryption only under
-    `--show-secrets` (`pkg/cmd/pulumi/stack/stack_history.go`). That
+    `--show-secrets` (`pkg/cmd/pulumi/stack/stack_history.go` at the
+    pinned CLI). That
     flag is omitted, because its path can also rewrite the stack file.
     The page size is set because the default is ten and the backend
     pages newest first.
@@ -333,7 +352,7 @@ pq stack export --stack dns | mise x uv -- uv run python -c 'import json, sys; f
         (B3) carries none of them.
 -   **B3:** `stack export` prints the stored deployment. It
     deserializes, which is where decryption happens, only under
-    `--show-secrets` (`stack_export.go`).
+    `--show-secrets` (`stack_export.go` at the pinned CLI).
 -   **B4:** `git show` and `git log` read objects, and `cmp` reads
     files. The stack's `history/` never leaves the machine that ran it
     (framework/pulumi.md §3.3), so the landed commits are its record.
@@ -399,7 +418,7 @@ mise x -- kubectl get secret -A --field-selector metadata.name=dkim-exim -o json
 
 ```sh
 # U6 the resolvers' whole configuration, into a private directory
-h="$(sha256sum Pulumi.dns.yaml)"; AU="$(mise x -- pulumi config get adguardUsername --stack dns)"; AP="$(mise x -- pulumi config get adguardPassword --stack dns)"; [ "$h" = "$(sha256sum Pulumi.dns.yaml)" ] && echo "stack file unchanged"
+h="$(sha256sum Pulumi.dns.yaml)"; AU="$(mise x uv -- uv run ci-stack dns config get adguardUsername)"; AP="$(mise x uv -- uv run ci-stack dns config get adguardPassword)"; [ "$h" = "$(sha256sum Pulumi.dns.yaml)" ] && echo "stack file unchanged"
 ag() { printf 'user = "%s:%s"\n' "$AU" "$AP" | curl -fsS -K - "http://$1/control/$2"; }
 R=~/.cache/adguard-u6/"$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$R" && chmod 700 "$R"
 for r in $(mise x uv -- uv run python -c 'from kluster import conventions as c; print(*(f"{r.name}={r.address}" for r in c.gateway.RESOLVERS))'); do
@@ -416,8 +435,8 @@ done
     and to the rewrite list, TLS and DHCP besides, then a `cat` of each
     instance's file in the machine's state directory. The login is read
     out of the stack's configuration, which decrypts with the real stack
-    passphrase that `mise` supplies here; nothing else in the script
-    does. Each `config get` reads one secret and rewrites the stack file
+    passphrase that `ci-stack` supplies here; nothing else in the script
+    is decrypted with it. Each `config get` reads one secret and rewrites the stack file
     only when the secrets manager's state changes
     (`pkg/cmd/pulumi/config/config.go`, `getConfig`), which the
     surrounding checksum would show. The login goes
@@ -446,7 +465,7 @@ mise x -- kubectl get nodes -o wide
 ```
 
 -   **K1** reads the legacy backend that kluster-code's `mise.toml`
-    names, the same way B2 reads this one. In kluster-code the merge is
+    names, under the dummy passphrase, as `pq` reads this one. In kluster-code the merge is
     the apply, so its last `update` at K2's head means `main` is
     applied.
 -   **K3** shows which cluster the ambient context reaches.
@@ -548,8 +567,7 @@ git -C ~/kluster grep -n -I -i -E "$P" "$R_HERE" -- ':/' ':!docs/rfc/' ':!sdks/'
 ```sh
 # Z1
 sudo zerotier-cli -j listnetworks | mise x -- jq '.[] | {nwid, name, assignedAddresses, routes, dns}'
-physical() { (cd ~/kluster && mise x -- env -u PULUMI_CONFIG_PASSPHRASE PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase pulumi "$@" --stack physical); }
-h="$(sha256sum Pulumi.physical.yaml)"; ZT="$(physical config get zerotierApiToken)"; [ "$h" = "$(sha256sum Pulumi.physical.yaml)" ] && echo "stack file unchanged"
+h="$(sha256sum Pulumi.physical.yaml)"; ZT="$(mise x uv -- uv run ci-stack physical config get zerotierApiToken)"; [ "$h" = "$(sha256sum Pulumi.physical.yaml)" ] && echo "stack file unchanged"
 N="$(mise x uv -- uv run python -c 'from kluster.conventions import overlay; print(overlay.NETWORK_ID)')"
 # Z2
 printf 'Authorization: token %s\n' "$ZT" | curl -sS -H @- "https://api.zerotier.com/api/v1/network/$N" | mise x -- jq '{name: .config.name, rulesSource, routes: .config.routes, dns: .config.dns, pools: .config.ipAssignmentPools, v6: .config.v6AssignMode}'
@@ -560,9 +578,8 @@ mise x uv -- uv run python -c 'from kluster.conventions import overlay; [print(m
 ```
 
 -   **Z1** is the homelab member's own view, through a list verb.
--   `physical()` is physical/gateway-cutover.md's function. Its
-    `config get` decrypts one value under `physical`'s passphrase,
-    guarded the way U6's are.
+-   The `config get` ahead of Z2 decrypts one value under `physical`'s
+    passphrase, guarded the way U6's are.
 -   **Z2 and Z3** are GET requests to Central's v1 API, at the host and
     with the `token` header that ZeroTier's documentation of that API
     gives, the form the runbooks of physical/gateway.md and

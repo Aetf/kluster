@@ -12,9 +12,8 @@ The stack passphrase and the state-backend client bundle are deliberately not
 in the desktop secret store: they are read on *every* `pulumi` run by a
 template that cannot prompt, cannot unlock a keyring and cannot fail
 gracefully, so a file is the shape that fits. `physical`'s passphrase is a
-file for the same reason, though no template reads it: a `pulumi` run by hand
-against `physical` names the file to `pulumi` (`PULUMI_CONFIG_PASSPHRASE_FILE`,
-credentials.md §4.4), which a store entry could not be. A `credentials`
+file too, though no template reads it: `ci-stack` reads it there for a
+`pulumi` run by hand (credentials.md §4.4). A `credentials`
 command reads both passphrase slots too (`stack_passphrase`,
 `physical_passphrase`), so that opening a stack under either takes no kit.
 The operator passphrase is read

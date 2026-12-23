@@ -27,7 +27,7 @@ stack `physical` -- and in its dependency shape:
     by id and protected with a member on it, as the window leaves them.
 
 The state is the one the failed first form leaves: everything but Talos day 1
-applied. The run is the runbook's run-1 block as written, under a `physical`
+applied. The run is the runbook's run-1 block as written, under a `ci-stack`
 that names the scratch stack and confirms each `refresh` and `up`, and a
 `credentials` that stands in for the cloud: its `terminate` marks an
 instance gone and its `read` reports it.
@@ -285,15 +285,21 @@ UNTOUCHED = ('talos:', 'device-file', 'zerotier:')
 
 INSTANCE = 'oci:Core/instance:Instance'
 
-#: The `physical` of the runbook's opening, for the scratch stack: every
-#: command names the stack, and an `up` or a `refresh` is confirmed, as the
-#: operator confirms it once its preview has been read. Beside it, the cloud's
-#: own tools: `credentials derived oci-physical terminate` marks each instance
+#: The runbook's `mise x uv -- uv run ci-stack physical`, for the scratch
+#: stack: every command names the stack, and an `up` or a `refresh` is
+#: confirmed, as the operator confirms it once its preview has been read.
+#: Every other tool the block reaches through `mise` runs as it does there.
+#: Beside it, the cloud's own tools: `credentials derived oci-physical terminate` marks each instance
 #: gone, which the stand-in provider then reads back without an ID, and logs
 #: the termination; `read` reports what it marked.
-PHYSICAL = """\
+STAND_INS = """\
 set -e
-physical() {
+mise() {
+    if [ "${*:1:7}" != 'x uv -- uv run ci-stack physical' ]; then
+        command mise "$@"
+        return
+    fi
+    shift 7
     if [ "$1" = up ] || [ "$1" = refresh ]; then
         command=$1
         shift
@@ -322,7 +328,7 @@ def run_1_block() -> str:
     blocks = [
         block
         for block in re.findall(r'```sh\n(.*?)```', RUNBOOK.read_text(), re.DOTALL)
-        if 'physical up' in block and 'Instance::kluster-cp3' in block
+        if 'ci-stack physical up' in block and 'Instance::kluster-cp3' in block
     ]
     assert len(blocks) == 1, blocks
     return blocks[0]
@@ -343,7 +349,7 @@ class Engine:
 
     def shell(self, script: str) -> sp.CompletedProcess[str]:
         return process_sessions.run(
-            ['bash', '-c', PHYSICAL + script], cwd=self.project, env=self.env, text=True, timeout=COMMAND_TIMEOUT
+            ['bash', '-c', STAND_INS + script], cwd=self.project, env=self.env, text=True, timeout=COMMAND_TIMEOUT
         )
 
     def log(self) -> list[str]:

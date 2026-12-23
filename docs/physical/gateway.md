@@ -2267,15 +2267,9 @@ network is created by hand in Central first, and its id is the probe's
 component's name and description, the production network's own, which
 is why the teardown's last reading is by id.
 
-From the root of the checkout that holds `.credentials/`, with
-`physical` opened under its own passphrase (credentials.md §4.4):
+From the root of the checkout that holds `.credentials/`:
 
 ```sh
-physical() {
-    mise x -- env -u PULUMI_CONFIG_PASSPHRASE \
-        PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase \
-        pulumi "$@" --stack physical
-}
 PROBE=$PWD/.claude/overlay-probe
 PULUMI=$(mise which pulumi)
 probe() {
@@ -2377,7 +2371,7 @@ EOF
 probe stack ls --all       # an empty table: the backend in hand is the probe's own
 probe stack init probe
 probe config set networkId <the scratch network's id>
-physical config get zerotierApiToken | probe config set --secret zerotierApiToken
+mise x uv -- uv run ci-stack physical config get zerotierApiToken | probe config set --secret zerotierApiToken
 ```
 
 The token is read out of `physical`'s configuration under that stack's
@@ -2873,8 +2867,8 @@ gateway's member and nothing else; step 3 converges the network; step
 
     ```sh
     URN='urn:pulumi:physical::kluster-py::kluster:overlay:Overlay$zerotier:index/member:Member::kluster-member-udm'
-    physical preview -t "$URN"
-    physical up -t "$URN"
+    mise x uv -- uv run ci-stack physical preview -t "$URN"
+    mise x uv -- uv run ci-stack physical up -t "$URN"
     ```
 
     The member's dependencies are the adopted network, the `Overlay`
@@ -2991,7 +2985,7 @@ gateway's member and nothing else; step 3 converges the network; step
     one route, from the root of the checkout that holds `.credentials/`:
 
     ```sh
-    { printf 'Authorization: token '; physical config get zerotierApiToken; } |
+    { printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
         curl -sS -X POST -H @- -H 'Content-Type: application/json' \
             -d '{"config":{"routes":[{"target":"10.144.0.0/16"}]}}' \
             https://api.zerotier.com/api/v1/network/83048a0632b6ba9b |

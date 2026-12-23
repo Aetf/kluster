@@ -280,22 +280,22 @@ GATEWAY_MEMBER = 'kluster-member-udm'
 
 
 def step_3_targets() -> list[str]:
-    """The `-t` arguments of the runbook's one targeted `physical up`, the window's step 3."""
+    """The `-t` arguments of the runbook's one targeted `ci-stack physical up`, the window's step 3."""
     blocks = [
         block
         for block in (found.lstrip() for found in re.findall(r'```sh\n(.*?)```', RUNBOOK.read_text(), re.DOTALL))
-        if block.startswith('physical up') and ' -t ' in block
+        if block.startswith('mise x uv -- uv run ci-stack physical up') and ' -t ' in block
     ]
     assert len(blocks) == 1, blocks
     return re.findall(r"-t '([^']*)'", blocks[0])
 
 
 def step_5_first_form() -> list[str]:
-    """The arguments of the runbook's step 5 `physical up` that leaves out the overlay's network and members."""
+    """The arguments of the runbook's step 5 `ci-stack physical up` that leaves out the overlay's network and members."""
     blocks = [
         block
         for block in (found.lstrip() for found in re.findall(r'```sh\n(.*?)```', RUNBOOK.read_text(), re.DOTALL))
-        if block.startswith('physical up') and '--exclude ' in block
+        if block.startswith('mise x uv -- uv run ci-stack physical up') and '--exclude ' in block
     ]
     assert len(blocks) == 1, blocks
     excluded = re.findall(r"--exclude '([^']*)'", blocks[0])
@@ -309,7 +309,7 @@ def gateway_member_target() -> str:
     blocks = [
         block
         for block in re.findall(r'```sh\n(.*?)```', CEREMONY.read_text(), re.DOTALL)
-        if 'physical up -t "$URN"' in block
+        if 'ci-stack physical up -t "$URN"' in block
     ]
     assert len(blocks) == 1, blocks
     (urn,) = re.findall(r"^\s*URN='([^']*)'$", blocks[0], re.MULTILINE)

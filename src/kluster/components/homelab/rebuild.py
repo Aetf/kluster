@@ -68,7 +68,7 @@ class SourceGuard:
         if not Path(path).is_file():
             raise RuntimeError(
                 f'no file is at {path}, which {args.urn} would be created from again, so the disk is kept rather '
-                "than deleted ahead of a create that cannot open it: `physical up --replace '<image URN>' "
+                "than deleted ahead of a create that cannot open it: `ci-stack physical up --replace '<image URN>' "
                 f"--replace '{args.urn}'` puts the file there before the disk is deleted, the image being the "
                 'resource that writes it (operations.md §3.2)'
             )

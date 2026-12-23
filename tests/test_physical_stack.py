@@ -423,6 +423,9 @@ def test_every_adoption_is_by_the_conventions_id_and_one_the_design_accounts_for
 #: The cutover runbook, whose window applies this stack under `--target`.
 RUNBOOK = Path(__file__).parent.parent / 'docs' / 'physical' / 'gateway-cutover.md'
 
+#: How the runbook starts a `pulumi` command against `physical` (framework/pulumi.md §3.4).
+CI_STACK = 'mise x uv -- uv run ci-stack physical '
+
 
 def _runbook_targets() -> dict[str, list[str]]:
     """The `-t` arguments of each targeted `physical` command the runbook spells, by its verb.
@@ -434,9 +437,9 @@ def _runbook_targets() -> dict[str, list[str]]:
     # A block inside a list item is indented with it.
     blocks = [block.lstrip() for block in re.findall(r'```sh\n(.*?)```', RUNBOOK.read_text(), re.DOTALL)]
     targeted = [
-        (block.split()[1], re.findall(r"-t '([^']*)'", block))
+        (block.removeprefix(CI_STACK).split()[0], re.findall(r"-t '([^']*)'", block))
         for block in blocks
-        if block.startswith('physical ') and ' -t ' in block
+        if block.startswith(CI_STACK) and ' -t ' in block
     ]
     verbs = [verb for verb, _ in targeted]
     assert len(verbs) == len(set(verbs)), verbs
@@ -1241,13 +1244,18 @@ def test_no_talos_call_is_registered_without_the_forward_it_is_dialed_through(ra
         assert listener | backends <= set(recorded.depends_on(name)), name
 
 
-#: What stands in for `physical` when a case runs a runbook block over the
-#: program's URNs: `stack --show-urns` lists them as the CLI does, one
+#: What stands in for `ci-stack physical` when a case runs a runbook block over
+#: the program's URNs: `stack --show-urns` lists them as the CLI does, one
 #: `URN:` line each, `stack export` prints a state that holds nothing, and
 #: `refresh` and `up` each record their arguments instead of running. The
 #: cloud's own tools, `credentials`, do nothing.
-PHYSICAL_STAND_IN = """\
-physical() {
+CI_STACK_STAND_IN = """\
+mise() {
+    if [ "${*:1:7}" != 'x uv -- uv run ci-stack physical' ]; then
+        command mise "$@"
+        return
+    fi
+    shift 7
     case "$1" in
         stack) if [ "$2" = export ]; then echo '{}'; else sed 's/^/    URN: /' "$URNS"; fi ;;
         refresh) shift; printf '%s\\n' "$@" > "$REFRESHED" ;;
@@ -1299,7 +1307,7 @@ def test_the_recoverys_first_run_targets_cp3s_instance_and_everything_in_state_t
     (block,) = [
         block
         for block in re.findall(r'```sh\n(.*?)```', RUNBOOK.read_text(), re.DOTALL)
-        if 'physical up' in block and 'Instance::kluster-cp3' in block
+        if 'ci-stack physical up' in block and 'Instance::kluster-cp3' in block
     ]
     urns = tmp_path / 'urns'
     _ = urns.write_text(''.join(f'{urn}\n' for urn in engine.values()))
@@ -1308,7 +1316,7 @@ def test_the_recoverys_first_run_targets_cp3s_instance_and_everything_in_state_t
     locations = f"URNS='{urns}' REFRESHED='{refreshed}' ARGS='{arguments}'\n"
     # In a directory of its own: the block writes its list under `.claude/`.
     _ = process_sessions.run(
-        ['bash', '-c', locations + PHYSICAL_STAND_IN + block], timeout=60, cwd=tmp_path, check=True
+        ['bash', '-c', locations + CI_STACK_STAND_IN + block], timeout=60, cwd=tmp_path, check=True
     )
     for ran_with in (arguments, refreshed):
         assert ran_with.exists(), f'the block ran no step that wrote {ran_with.name}'
@@ -1344,23 +1352,25 @@ def test_each_component_the_runbook_excludes_is_excluded_whole_and_alone(ran: Ru
         assert selected == subtree, pattern
 
 
-#: What stands in for `physical` and `mise` when a case runs the retirement's
-#: block (physical/gateway-cutover.md §7): `stack export` prints the state the
-#: case built, `preview` and `up` each record their arguments instead of
-#: running, and `mise x --` runs the pinned tool it is handed.
+#: What stands in for `mise` when a case runs the retirement's block
+#: (physical/gateway-cutover.md §7). Under `ci-stack physical`, `stack export`
+#: prints the state the case built, and `preview` and `up` each record their
+#: arguments instead of running; `mise x --` runs the pinned tool it is handed.
 RETIREMENT_STAND_IN = """\
-physical() {
+mise() {
+    if [ "$1 $2" = 'x --' ]; then
+        shift 2
+        "$@"
+        return
+    fi
+    [ "${*:1:7}" = 'x uv -- uv run ci-stack physical' ] || return 99
+    shift 7
     case "$1" in
         stack) cat "$STATE" ;;
         preview) shift; printf '%s\\n' "$@" > "$PREVIEWED" ;;
         up) shift; printf '%s\\n' "$@" > "$APPLIED" ;;
         *) return 99 ;;
     esac
-}
-mise() {
-    [ "$1" = x ] && [ "$2" = -- ] || return 99
-    shift 2
-    "$@"
 }
 """
 

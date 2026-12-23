@@ -1246,13 +1246,14 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     whose claims are unmounted (operations.md §3.2). A worker shut down
     first would close its pool no further, since Talos deactivates no
     volume group at shutdown.
--   **Rebuilding the worker** is two commands, with `physical` the
-    function of §6, which runs `pulumi` under `physical`'s own
-    passphrase: `physical state unprotect '<disk URN>'`, then
-    `physical up --replace '<image URN>' --replace '<disk URN>'`, the
-    disk being `…:Volume::kluster-worker-disk` and the image the
-    worker's `FactoryImage`, `…:FactoryImage::kluster-worker-nocloud`,
-    in `physical stack --show-urns`. The disk is created
+-   **Rebuilding the worker** is two commands, from the root of the
+    checkout that holds `.credentials/`:
+    `mise x uv -- uv run ci-stack physical state unprotect '<disk URN>'`,
+    then `mise x uv -- uv run ci-stack physical up --replace '<image
+    URN>' --replace '<disk URN>'`, the disk being
+    `…:Volume::kluster-worker-disk` and the image the worker's
+    `FactoryImage`, `…:FactoryImage::kluster-worker-nocloud`, in
+    `ci-stack physical stack --show-urns`. The disk is created
     from the image's file on the machine running the apply, which the
     provider opens only at the create (`terraform-provider-libvirt`
     v0.8.1, `libvirt/volume_image.go`, `IsQCOW2`), after the old disk is
@@ -1595,19 +1596,13 @@ same gate confirms them:
 console, so that state and the cloud agree: after the drill
 above detaches one, and wherever a node's volume has to be attached
 again (operations.md §3.1). From the root of the checkout that holds
-`.credentials/`, under `physical`'s own passphrase (credentials.md
-§4.4), with `V` the row's name in `conventions.NODE_VOLUMES`:
+`.credentials/`, with `V` the row's name in `conventions.NODE_VOLUMES`:
 
 ```sh
-physical() {
-    mise x -- env -u PULUMI_CONFIG_PASSPHRASE \
-        PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase \
-        pulumi "$@" --stack physical
-}
-URN=$(physical stack --show-urns | sed -n "s/.*URN: \(.*::kluster-$V-attachment\)$/\1/p")
-physical refresh --run-program --target "$URN"
-physical preview --diff     # one create, of that attachment, and nothing else
-physical up
+URN=$(mise x uv -- uv run ci-stack physical stack --show-urns | sed -n "s/.*URN: \(.*::kluster-$V-attachment\)$/\1/p")
+mise x uv -- uv run ci-stack physical refresh --run-program --target "$URN"
+mise x uv -- uv run ci-stack physical preview --diff     # one create, of that attachment, and nothing else
+mise x uv -- uv run ci-stack physical up
 ```
 
 The refresh runs the program first, which writes the libvirt session's
@@ -1618,23 +1613,25 @@ the drop, and the first drill is what confirms it: the OCI provider
 voids the state of an attachment that reads `DETACHED`, and the engine
 drops a refreshed resource that comes back without an ID, whatever its
 `protect`. A preview that plans no change at all means the refresh kept
-the attachment; `physical state delete --force "$URN"` then takes it
-out of state, `--force` because the attachment is protected
+the attachment;
+`mise x uv -- uv run ci-stack physical state delete --force "$URN"`
+then takes it out of state, `--force` because the attachment is protected
 (`components/cloud/storage.py`), and the same preview and `up` follow.
 Any other plan is a diff nobody expected, and nothing is applied until
 it has been read.
 
 **The drill detaches the volume with `physical`'s own OCI credential**,
-from the same checkout and with the same `physical` function:
+from the same checkout:
 
 ```sh
-VID=$(physical stack export | mise x -- jq -r --arg n "kluster-$V" '.deployment.resources[] | select(.type == "oci:Core/volume:Volume" and .outputs.displayName == $n) | .id')
+VID=$(mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r --arg n "kluster-$V" '.deployment.resources[] | select(.type == "oci:Core/volume:Volume" and .outputs.displayName == $n) | .id')
 credentials derived oci-physical detach "$VID"
 ```
 
 `detach` reads the user and key out of the stack's configuration, under
-the passphrase in the slot the function names, detaches the volume from
-the node it is attached to, waits for the attachment to read `DETACHED`,
+the passphrase in that stack's workstation slot (credentials.md §4.4),
+detaches the volume from the node it is attached to, waits for the
+attachment to read `DETACHED`,
 and prints the volume with `attached-to=-`. A volume already detached is
 read and left.
 
@@ -1750,14 +1747,13 @@ refuses `CONNECT` to an IPv6 literal fails the request with the same
 curl exit status a reset does. The IPv4 address is read under the
 cluster's CA, the IPv6 address with verification off, because no
 certificate names it (§2). From the root of the checkout that holds
-`.credentials/`, with `physical` the function above and the cluster's
-kubeconfig in the workstation's slot for it,
-`$XDG_CONFIG_HOME/kube/kluster`:
+`.credentials/`, with the cluster's kubeconfig in the workstation's slot
+for it, `$XDG_CONFIG_HOME/kube/kluster`:
 
 ```sh
 mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" config view --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > .claude/kluster-ca.pem
-curl --noproxy '*' --connect-timeout 10 --max-time 20 -sS -o /dev/null -w '%{http_code}\n' --cacert .claude/kluster-ca.pem "https://$(physical stack output cluster_endpoint):6443/version"; echo "exit $?"
-curl --noproxy '*' --connect-timeout 10 --max-time 20 -sS -o /dev/null -w '%{http_code}\n' -k "https://[$(physical stack output cluster_endpoint_v6)]:6443/version"; echo "exit $?"
+curl --noproxy '*' --connect-timeout 10 --max-time 20 -sS -o /dev/null -w '%{http_code}\n' --cacert .claude/kluster-ca.pem "https://$(mise x uv -- uv run ci-stack physical stack output cluster_endpoint):6443/version"; echo "exit $?"
+curl --noproxy '*' --connect-timeout 10 --max-time 20 -sS -o /dev/null -w '%{http_code}\n' -k "https://[$(mise x uv -- uv run ci-stack physical stack output cluster_endpoint_v6)]:6443/version"; echo "exit $?"
 ```
 
 It passes when both requests print `401` and `exit 0`: the listener of
@@ -1832,8 +1828,8 @@ requires of a batch ([physical/gateway.md](../physical/gateway.md)
 gives one, run in the stack's own `.venv`: a zone with no network in it,
 so nothing it says matches anything, two policies from that zone to
 External, and a bridged order listing one of them. From the root of the
-checkout that holds `.credentials/`, with `physical()` as above and
-`ADDR` the address the stack reaches the controller at:
+checkout that holds `.credentials/`, with `ADDR` the address the stack
+reaches the controller at:
 
 ```sh
 PROBE=$PWD/.claude/unifi-probe
@@ -1888,7 +1884,7 @@ EOF
 probe stack ls --all       # an empty table: the backend in hand is the probe's own
 probe stack init probe
 probe config set gatewayHost "$ADDR"
-physical config get unifiApiKey | probe config set --secret unifiApiKey
+mise x uv -- uv run ci-stack physical config get unifiApiKey | probe config set --secret unifiApiKey
 probe up --continue-on-error
 probe destroy --remove
 rm -rf "$PROBE"
@@ -1976,12 +1972,11 @@ snapshot has been uploaded, which is once the sitting of
 credentials.md §4.1 stage 11 has sealed the snapshots' writer key. Every
 call is version 4 of the native API, the one version on which B2
 authorizes a key restricted through `bucketIds`, as each of these
-is. From the root of the checkout that holds `.credentials/`, with
-`physical` the function above:
+is. From the root of the checkout that holds `.credentials/`:
 
 ```sh
 auth() {   # one scope's key, out of this stack's state, authorized with B2
-    physical stack output backup_keys --show-secrets --json \
+    mise x uv -- uv run ci-stack physical stack output backup_keys --show-secrets --json \
         | mise x -- jq -r --arg s "$1" '.[$s] | "user = \"\(.id):\(.secret)\""' \
         | curl --noproxy '*' --connect-timeout 10 --max-time 30 -sS --config - \
             https://api.backblazeb2.com/b2api/v4/b2_authorize_account

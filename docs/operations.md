@@ -949,24 +949,23 @@ replacement: §3.6, and §3.7 where no member is left.
     `TERMINATED`. A node that is up but given up is terminated first,
     by the deliberate replacement's termination step below, with the
     etcd steps it can no longer take left out. From the root of the checkout that holds `.credentials/`,
-    with `physical` the function of declarative/physical.md §6, `tal`
-    and `CPS` the setup of physical/gateway-cutover.md §8.1, `kub`
+    with `tal` and `CPS` the setup of physical/gateway-cutover.md §8.1, `kub`
     the cluster's `kubectl` under the workstation's kubeconfig, which
     `credentials derived sync --only kubeconfig` writes, and `<node>` the
     lost node's name (`cp2`):
 
         kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
-        ocid() { physical stack export | mise x -- jq -r --arg t "$1" --arg n "$2" '.deployment.resources[] | select(.type == $t and .outputs.displayName == $n) | .id'; }
+        ocid() { mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r --arg t "$1" --arg n "$2" '.deployment.resources[] | select(.type == $t and .outputs.displayName == $n) | .id'; }
         ask() { timeout 20 mise x -- talosctl --talosconfig "$TC" "$@"; }
         credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"
         kub delete node <node>
-        urns() { physical stack --show-urns | sed -n 's|.*URN: \(urn:.*\)$|\1|p' | grep -E "$1"; }
+        urns() { mise x uv -- uv run ci-stack physical stack --show-urns | sed -n 's|.*URN: \(urn:.*\)$|\1|p' | grep -E "$1"; }
         S=$(urns '\$oci:NetworkLoadBalancer/backendSet:BackendSet::' | wc -l); echo "$S"
         T=($(urns '::kluster:cloud:CloudNodes\$oci:(Core/instance:Instance::kluster-<node>|NetworkLoadBalancer/backend:Backend::kluster-nlb-.*-<node>)$'))
         printf '%s\n' "${T[@]}"                  # the instance, and its backend in each backend set
-        [ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + S)) ] && physical refresh --run-program "${T[@]/#/--target=}"
-        physical preview --diff
-        physical up
+        [ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + S)) ] && mise x uv -- uv run ci-stack physical refresh --run-program "${T[@]/#/--target=}"
+        mise x uv -- uv run ci-stack physical preview --diff
+        mise x uv -- uv run ci-stack physical up
 
     `ocid` prints the identifier that `physical`'s state records for
     the resource of that type and display name. `ask` is `tal` with a
@@ -1098,7 +1097,7 @@ replacement: §3.6, and §3.7 where no member is left.
         alarm. `kub get nodes` shows every node `Ready`.
     2.  *The AD has capacity.* §3.4's capacity reading, at the declared
         size, passes for the AD the node's instance names, its
-        `availabilityDomain` in `physical stack export`, taken in the
+        `availabilityDomain` in `ci-stack physical stack export`, taken in the
         hour before the termination. It is a reading and no reservation:
         the node's place in the AD is given up at the termination.
     3.  *What the node holds is given up knowingly.* This lists the
@@ -1206,7 +1205,7 @@ replacement: §3.6, and §3.7 where no member is left.
     the end of `up-apps`, and the `internet` pool holds the new node's two
     addresses, which this prints, one line each:
 
-        G=$(physical stack output node_guas --json | mise x -- jq -r --arg n <node> '.[$n]')
+        G=$(mise x uv -- uv run ci-stack physical stack output node_guas --json | mise x -- jq -r --arg n <node> '.[$n]')
         kub get ciliumloadbalancerippool internet -o json | mise x -- jq -r '.spec.blocks[].cidr' | grep -xF -e "$(ip_of <node>)/32" -e "$G/128"
 
     On the dedicated VIP's node, two more: the `read` above shows an
@@ -1388,11 +1387,11 @@ replacement: §3.6, and §3.7 where no member is left.
     any other change that replaces the domain, such as a resize, which
     is made in the window below.
     Gist, for a loss or a rebuild: from the root of the checkout that
-    holds `.credentials/`, with `physical` the function of
-    declarative/physical.md §6, which runs `pulumi` under `physical`'s
-    own passphrase (credentials.md §4.4): `physical state unprotect '<disk URN>'`, then `physical up
-    --replace '<image URN>' --replace '<disk URN>'`, the image being
-    the worker's `FactoryImage`. `physical stack --show-urns` lists
+    holds `.credentials/`,
+    `mise x uv -- uv run ci-stack physical state unprotect '<disk URN>'`,
+    then `mise x uv -- uv run ci-stack physical up --replace '<image
+    URN>' --replace '<disk URN>'`, the image being
+    the worker's `FactoryImage`. `ci-stack physical stack --show-urns` lists
     the disk as `…:Volume::kluster-worker-disk` and the image as
     `…:FactoryImage::kluster-worker-nocloud`. The new disk is created
     from the Talos image cached on the machine running the apply
@@ -1487,20 +1486,20 @@ replacement: §3.6, and §3.7 where no member is left.
     is.** Where the host defines the domain, running or not, the rebuild
     is:
 
-        physical state unprotect '<disk URN>'
-        physical up --replace '<image URN>' --replace '<disk URN>'
+        mise x uv -- uv run ci-stack physical state unprotect '<disk URN>'
+        mise x uv -- uv run ci-stack physical up --replace '<image URN>' --replace '<disk URN>'
 
     Where it answers that it has no such domain, the domain leaves the
     state first, its URN listed as `…:Domain::kluster-worker`:
 
-        physical refresh --run-program --target '<domain URN>'
+        mise x uv -- uv run ci-stack physical refresh --run-program --target '<domain URN>'
 
     To delete a domain, the provider first looks it up, and errors where
     there is none, while its read drops one libvirt does not know
     (`terraform-provider-libvirt` v0.8.1,
     `libvirt/resource_libvirt_domain.go`). The rebuild's commands follow,
     and create the domain where they would have replaced it. Where only
-    the domain is gone, a plain `physical up` after that refresh defines
+    the domain is gone, a plain `ci-stack physical up` after that refresh defines
     it again on the kept disk. From the refresh until an `up` succeeds,
     the stack's `kubeconfig` output holds Pulumi's unknown sentinel
     (§3.1). A disk the pool has lost needs no step: the provider deletes
@@ -1524,14 +1523,14 @@ replacement: §3.6, and §3.7 where no member is left.
     there has made every step but one: the image's replacement creates
     the new image first, and deletes the old one only at the end of a
     run that succeeds. The closing readings below say whether the worker
-    is back, and a plain `physical up` after them reads the gate again
+    is back, and a plain `ci-stack physical up` after them reads the gate again
     and deletes the old image.
 
     Where the plan also updates the worker's `ConfigurationApply`, that
     apply does not wait for the domain. It retries for ten minutes of its
     own, and an `up` that fails there may have stopped before the seed
     and the domain were made. Where the run's output shows the new disk
-    created, a plain `physical up` makes them.
+    created, a plain `ci-stack physical up` makes them.
 
     **A worker on a new disk can be out of reach for up to half an
     hour.** It draws a new KubeSpan identity, and the discovery service
@@ -1551,7 +1550,7 @@ replacement: §3.6, and §3.7 where no member is left.
     control planes too, `ip_of` is the one §3.7's setup reads off the
     state. Nothing is reset or rebuilt for it: another new disk would
     draw another identity, and the wait would start again. Once
-    `tal -n "$WORKER" version --short` answers, a plain `physical up`
+    `tal -n "$WORKER" version --short` answers, a plain `ci-stack physical up`
     goes on. One peer labeled `worker` and still no answer is another
     failure, which §3's steps 4 and 5 read.
 
@@ -1661,7 +1660,7 @@ replacement: §3.6, and §3.7 where no member is left.
     new domain is created, and where the worker is not `Ready` inside
     its ten minutes the `up` fails with every step made, a rebuild's
     deletion of the old image aside. Once the worker is back, a plain
-    `physical up`, or the chain dispatched again (§3.1), reads the gate
+    `ci-stack physical up`, or the chain dispatched again (§3.1), reads the gate
     again, and after a rebuild deletes the old image. A rebuild's
     two-flag command is not run again for it: the new disk is protected
     already, and nothing is left to rebuild.
@@ -1696,7 +1695,7 @@ replacement: §3.6, and §3.7 where no member is left.
 -   **§3.4 Cloud CP node resize.** Trigger: a merged change to
     `conventions.NODE_OCPUS` or `NODE_MEMORY_GB`. Gist: the merge's own
     `up-physical` is rejected at its approval; then the guardrails, then
-    one control plane at a time, each a targeted `physical up` from the
+    one control plane at a time, each a targeted `ci-stack physical up` from the
     checkout, with etcd healthy again before the next; then a deploy
     that finds nothing to do. Facts that shape it:
 
@@ -1792,14 +1791,13 @@ replacement: §3.6, and §3.7 where no member is left.
     that node's `up`, and a node whose AD does not pass waits.
 
     From the root of the checkout that holds `.credentials/`, with
-    `physical` the function of declarative/physical.md §6, `urns` the
-    helper of §3.1, and `tal` and `CPS` the setup of
+    `urns` the helper of §3.1, and `tal` and `CPS` the setup of
     physical/gateway-cutover.md §8.1 (`tal -n "$CPS"` asks every control
     plane):
 
         Q=($(urns '\$oci:(Limits/quota:Quota::kluster-quota|Budget/budget:Budget::kluster-budget)$')); printf '%s\n' "${Q[@]}"
-        [ ${#Q[@]} -eq 2 ] && physical preview --diff "${Q[@]/#/--target=}"    # two updates: the quota's statements, the budget's amount
-        physical up "${Q[@]/#/--target=}"
+        [ ${#Q[@]} -eq 2 ] && mise x uv -- uv run ci-stack physical preview --diff "${Q[@]/#/--target=}"    # two updates: the quota's statements, the budget's amount
+        mise x uv -- uv run ci-stack physical up "${Q[@]/#/--target=}"
 
     Then, for each node in turn, with `<node>` its name (`cp1`), never
     two at once. The control plane that leads etcd, the row of
@@ -1810,8 +1808,8 @@ replacement: §3.6, and §3.7 where no member is left.
     node is what names the leader at that moment:
 
         U=($(urns '\$oci:Core/instance:Instance::kluster-<node>$')); printf '%s\n' "${U[@]}"
-        [ ${#U[@]} -eq 1 ] && physical preview --diff "${U[@]/#/--target=}"    # one update: shapeConfig
-        physical up "${U[@]/#/--target=}"
+        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack physical preview --diff "${U[@]/#/--target=}"    # one update: shapeConfig
+        mise x uv -- uv run ci-stack physical up "${U[@]/#/--target=}"
         tal -n "$CPS" etcd status                # every member listed, none reporting an error
 
     Each list is printed, and its first command runs only at the count
@@ -1829,8 +1827,8 @@ replacement: §3.6, and §3.7 where no member is left.
     `credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"`
     prints, with `ocid` the helper of §3.1, say which case it is.
     `RUNNING` at its old shape is a failed update: nothing changed,
-    `physical refresh --run-program "${U[@]/#/--target=}"` brings state
-    back to the cloud, and the node is retried later.
+    `mise x uv -- uv run ci-stack physical refresh --run-program "${U[@]/#/--target=}"`
+    brings state back to the cloud, and the node is retried later.
     Stopped, it is started from the console. One that does not boot at
     its new shape goes back to its original one, Oracle's instruction
     for that case, through the console's *Edit shape*, followed by the
@@ -1848,7 +1846,7 @@ replacement: §3.6, and §3.7 where no member is left.
     balancer survive; and a deliberate run, which `drill rebuild` takes.
     Gist: the three instances are gone, by the loss or by a termination
     outside the program; a targeted refresh records that in `physical`'s
-    state; one `physical up` creates the fleet, the worker and the day-1
+    state; one `ci-stack physical up` creates the fleet, the worker and the day-1
     chain again; then the cluster is given its escrowed sealing key, the
     states of `k8s-base` and `apps` are refreshed, and the deploy chain
     applies both stacks from empty. The steps below are written for the
@@ -2921,7 +2919,7 @@ replacement: §3.6, and §3.7 where no member is left.
         termination of step 3 stands either way;
     -   after an actual loss, whether step 1's deletes go through with
         no node to reach; a resource whose delete does not go through
-        leaves state with `physical state delete`. Step 1's destroy runs
+        leaves state with `ci-stack physical state delete`. Step 1's destroy runs
         the program, and with every instance still in state its own
         preview reads the health gate and stops there; step 4's refresh,
         run ahead of it, leaves the addresses unknown and the gate
@@ -3239,7 +3237,7 @@ replacement: §3.6, and §3.7 where no member is left.
     it. Gist: the newest snapshot comes out of the backup bucket by
     `etcd-snapshot fetch`, which checks it and prints its revision;
     every control plane comes up with an empty etcd directory, by a
-    wipe where its instance is up and by `physical up` where it is gone;
+    wipe where its instance is up and by `ci-stack physical up` where it is gone;
     and Talos bootstraps a one-member etcd from that file on one of
     them, which the others join. The procedure is §3.6's, Talos's
     `bootstrap --recover-from` at v1.13.9, with the file taken out of
@@ -3343,7 +3341,7 @@ replacement: §3.6, and §3.7 where no member is left.
     stack's outputs do not hold until step 8. These two lines, run where
     step 3 says, read each address off the instance in the state:
 
-        ip_of() { physical stack export | mise x -- jq -r --arg n "kluster-$1" '.deployment.resources[] | select(.type == "oci:Core/instance:Instance" and .outputs.displayName == $n) | .outputs.privateIp'; }
+        ip_of() { mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r --arg n "kluster-$1" '.deployment.resources[] | select(.type == "oci:Core/instance:Instance" and .outputs.displayName == $n) | .outputs.privateIp'; }
         CPS=$(for n in cp1 cp2 cp3; do ip_of "$n"; done | paste -sd,)
 
     0.  **The deploy chain is held.**
@@ -3424,8 +3422,8 @@ replacement: §3.6, and §3.7 where no member is left.
     7.  **The worker restarts.** `tal -n "$WORKER" reboot`, and every node
         reads `Ready` in `kub get nodes`.
     8.  **`physical` converges.** Where step 3 re-created a control plane,
-        `physical up` again, which passes the health gate and writes the
-        outputs, and the setup is taken again from them. Then
+        `mise x uv -- uv run ci-stack physical up` again, which passes the
+        health gate and writes the outputs, and the setup is taken again from them. Then
         `mise x uv -- uv run ci-stack physical preview --expect-no-changes`
         passes.
     9.  **The bucket takes the restored state.** §3.6's step 7: the

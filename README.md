@@ -42,9 +42,7 @@ timeout 3600 mise x uv -- uv run pytest   # the outer hang guard; the per-case
                                           # bound is pyproject.toml's
 mise x uv -- uv run ruff check .
 mise x uv -- uv run typecheck
-mise x -- pulumi preview --stack <stack>   # any stack but physical and the operator stacks
-mise x -- env -u PULUMI_CONFIG_PASSPHRASE PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase \
-    pulumi preview --stack physical         # physical, under its own passphrase
+mise x uv -- uv run ci-stack <stack> preview     # a stack CI deploys
 mise x uv -- uv run operator-stack github plan   # an operator stack
 ```
 
@@ -96,14 +94,14 @@ therefore goes through the `operator-stack` driver: `operator-stack github
 plan`, `operator-stack github up`, or `operator-stack github pulumi <pulumi
 arguments>`, which fixes the stack and hands `pulumi` that stack's backend and
 passphrase (docs/framework/pulumi.md §3.3). A bare `pulumi … --stack github` meets the stack passphrase and stops at
-`error: incorrect passphrase`, having written nothing. A run by hand against
-`physical`, which CI does run, names that stack's slot to `pulumi` itself, with
-the stack passphrase taken out of its environment (docs/credentials.md §4.4):
+`error: incorrect passphrase`, having written nothing. A run by hand of a stack
+CI deploys goes through `ci-stack`, which takes the stack and the `pulumi`
+arguments, gives `physical` its own passphrase and every other stack the stack
+passphrase, and refuses a working copy that does not hold the forge's `main`
+(docs/framework/pulumi.md §3.4):
 
 ```sh
-mise x -- env -u PULUMI_CONFIG_PASSPHRASE \
-    PULUMI_CONFIG_PASSPHRASE_FILE=.credentials/physical.passphrase \
-    pulumi preview --stack physical
+mise x uv -- uv run ci-stack physical preview
 ```
 
 No provider credential is in that directory: every one is a secret in the
