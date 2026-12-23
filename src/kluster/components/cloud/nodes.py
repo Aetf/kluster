@@ -52,10 +52,11 @@ port's name alone; every other family's carry the family after the name
 (`kubernetes-ipv6`, `https-ipv6`).
 
 **The fleet's posture is written closed, each setting beside its reason.**
-Legacy IMDS is off on every node, the dedicated VIP's address is reserved, and
-every backend set preserves the client's address. None of the three is a
-parameter: each is a literal at its declaration, so loosening one is an edit
-to that line, with the reason it contradicts beside it in the diff.
+Legacy IMDS is off on every node, the dedicated VIP's address is reserved, the
+balancer is created on a reserved address, and every backend set preserves the
+client's address. None of the four is a parameter: each is a literal at its
+declaration, so loosening one is an edit to that line, with the reason it
+contradicts beside it in the diff.
 
 The load balancer is a component of its own because the dependency runs
 through it: a node's machine configuration names the cluster endpoint, which
@@ -176,7 +177,15 @@ def named(field: str, family: str) -> str:
 
 
 class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
-    """The NLB and a backend set per port it forwards, on each family it holds — the cluster's endpoint."""
+    """The NLB, the public IPv4 reserved for it, and a backend set per port it forwards on each family it holds.
+
+    The balancer is the cluster's endpoint, at `address`. A balancer is given
+    a reserved address only when it is created, so one created without it
+    keeps the address OCI gave it, and `address` and `reserved_address`
+    differ until the balancer is created again (operations.md §3.9). They are
+    equal exactly when the balancer holds the reserved address, which OCI
+    then reads as `ASSIGNED` and otherwise as `AVAILABLE`.
+    """
 
     def __init__(
         self,
@@ -187,6 +196,27 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
+
+        #: The public IPv4 the balancer takes when it is created. A balancer
+        #: created without one is given an ephemeral address, which OCI takes
+        #: back with the balancer, and every machine configuration and every
+        #: copy of the kubeconfig names the balancer's address.
+        self.public_ip = oci.core.PublicIp(
+            f'{name}-nlb-address',
+            compartment_id=compartment_id,
+            lifetime='RESERVED',
+            display_name=f'{name}-nlb-address',
+            opts=self.child_opts(
+                # Identity-bearing, as the dedicated VIP's address is: a
+                # deleted address cannot be asked for again.
+                protect=True,
+                # OCI points the address at the balancer's own private IP,
+                # which the provider reads back under this input. Declared
+                # absent and not ignored, it would be planned as an update
+                # that takes the address off the balancer.
+                ignore_changes=['privateIpId'],
+            ),
+        )
 
         self.load_balancer = oci.networkloadbalancer.NetworkLoadBalancer(
             f'{name}-nlb',
@@ -199,13 +229,24 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
             # transparent-routing mode and stays off.
             is_preserve_source_destination=False,
             nlb_ip_version='_AND_'.join(FAMILIES),
+            reserved_ips=[oci.networkloadbalancer.NetworkLoadBalancerReservedIpArgs(id=self.public_ip.id)],
             opts=self.child_opts(
                 # Replacing the balancer moves the cluster endpoint while it
                 # holds an ephemeral address, and takes everything behind it
                 # down for as long as its children take to be created again.
-                # So the engine refuses it, and the balancer leaves the state
-                # only through a refresh that reads it gone.
+                # That is a sitting of its own (operations.md §3.9), so the
+                # engine refuses it, and the balancer leaves the state only
+                # through a refresh that reads it gone.
                 protect=True,
+                # The provider sets the address only at creation and forces a
+                # replacement for one added later, so an existing balancer
+                # is held to what it has, and a balancer created from here on
+                # takes the address. A preview shows that replacement as an
+                # update while the address is itself still to be created, so
+                # any step a plan holds on the balancer stops the run.
+                # `address` and `reserved_address` differ until the balancer
+                # is created again (the class docstring).
+                ignore_changes=['reservedIps'],
             ),
         )
 
@@ -296,8 +337,13 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
 
     @property
     def address(self) -> pulumi.Output[str]:
-        """The public IPv4 the cluster endpoint and certificate SANs name."""
+        """The public IPv4 the balancer holds, which the cluster endpoint and the certificate SANs name."""
         return self._public_address('IPv4')
+
+    @property
+    def reserved_address(self) -> pulumi.Output[str]:
+        """The public IPv4 a balancer created from here on holds, which the certificate SANs name beside `address`."""
+        return self.public_ip.ip_address
 
     @property
     def address_v6(self) -> pulumi.Output[str]:

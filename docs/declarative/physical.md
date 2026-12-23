@@ -243,14 +243,32 @@ credential (`ci_zerotier_identity_physical`,
     (`refresh-before-update`, [ci.md](../framework/ci.md) §3), and an
     `up` typed by hand follows [pulumi.md](../framework/pulumi.md)
     §3.4's rule for it.
+    **The balancer's public IPv4 is reserved for its next creation.** The
+    cluster endpoint, every control plane's certificates and every copy
+    of the kubeconfig name that address, and OCI takes an ephemeral one
+    back with the balancer that held it. So the program declares a
+    reserved public IP, `kluster-nlb-address`, and hands it to the
+    balancer. The provider sets `reserved_ips` only when it creates a
+    balancer, and plans one added later as a replacement, so the input is
+    ignored on the balancer that exists: a balancer created without the
+    address keeps the ephemeral one it was given. The balancer holds the
+    reserved address exactly when the `cluster_endpoint` output equals
+    that address's `ipAddress`, and OCI then reads the address as
+    `ASSIGNED`. Until then OCI reads it as `AVAILABLE`, and the next
+    creation takes it, which is a sitting (operations.md §3.9). From that
+    creation on, a balancer that is lost comes back at the same IPv4. Its
+    IPv6 is not reserved: no certificate and no machine configuration
+    names it, and the `dns` anchor and Cilium's frontends follow a new
+    one from the stack's outputs.
 -   **Buckets**: none on this provider. The installation's
     cluster-data buckets are the backup buckets, which live on B2
     precisely because they must not share a provider with what they
     insure; the state backend's buckets are the `state-backend`
     stack's, not this stack's (storage.md §4).
 -   **Protection**: data- and identity-bearing resources here — block
-    volumes and their attachments, the reserved public IP,
-    `machine_secrets` — carry `protect=True` per storage.md §3.3.
+    volumes and their attachments, the two reserved public IPs, the
+    dedicated VIP's and the balancer's, and `machine_secrets` — carry
+    `protect=True` per storage.md §3.3.
     **Each node's instance carries it too, for another reason: the
     program neither replaces nor deletes a node's instance, and an
     instance leaves the state only through a refresh that reads it
@@ -269,9 +287,8 @@ credential (`ci_zerotier_identity_physical`,
     after it, as operations.md §3.1 writes them, against the pinned CLI.
     **The balancer carries it for the same reason**: its replacement
     takes everything behind it down, and moves the cluster endpoint while
-    the balancer holds an ephemeral address (§2, "What fails closed"), so
-    the engine refuses one, and the balancer leaves the state only
-    through a refresh that reads it gone.
+    the balancer holds an ephemeral address, so it is created again only
+    in the order of operations.md §3.9, once a refresh has read it gone.
 -   **Guardrails**: compartment quotas pinning creatable shapes to the
     envelope the design is budgeted against, plus a budget with alert
     rules (nodes.md §3.2).
@@ -307,7 +324,9 @@ machine_secrets
     until a `talosctl upgrade-k8s` prunes it, and the rules kube-proxy
     programmed stay on each node until it reboots (rfc-007 §4.2, §15.1); CP scheduling enabled
     (`allowSchedulingOnControlPlanes` — the combined CP+ingress role);
-    cert SANs including the NLB's IPv4; **etcd encryption at rest**
+    cert SANs including the NLB's IPv4 and the address reserved for it,
+    and the **service-account issuers** of the endpoints at both (an item
+    below); **etcd encryption at rest**
     (secretbox — the architecture.md §6.5 residual-risk mitigation for
     cluster secrets in a $0-trust tenancy); on the control planes,
     **etcd's metrics listener**, plain HTTP on port
@@ -939,7 +958,10 @@ machine_secrets
     kind, which that check does not read; a change to `machine.files`
     waits for one. The kubelet restarts under
     a changed `machine.kubelet`, and a changed `cluster.apiServer`
-    replaces the API server's static pod on each control plane. The
+    replaces the API server's static pod on each control plane. A change
+    to its `certSANs` replaces the controller manager's and the
+    scheduler's as well, because Talos issues the certificates of all
+    three as one set, whose version each pod names. The
     applies wait for one another's acceptance and not for the API server,
     so the control planes' API servers restart together, and the API
     goes unanswered for as long as one restart takes. etcd, a Talos service,
@@ -1068,12 +1090,15 @@ machine_secrets
     platform reports no external address, so that address is in no
     certificate and a call dialed or named there fails verification.
     It is no address Kubernetes reports for the node either, and the
-    health gate matches the names it is given against those. The
-    management address is the one NAT address a certificate carries:
-    every control plane renders it under `machine.certSANs` beside
-    `cluster.apiServer.certSANs`, in the configuration it boots with
-    and in every one applied to it, so a replacement boots reachable.
-    A worker renders neither: what dials it directly, the drill's reset
+    health gate matches the names it is given against those. A
+    certificate carries two NAT addresses, the management address and
+    the one reserved for the NLB (§1), which are one once the NLB holds
+    the reserved address. Every control plane renders them under
+    `machine.certSANs` and `cluster.apiServer.certSANs`, in the
+    configuration it boots with and in every one applied to it, so a
+    replacement boots reachable.
+    A worker renders neither, and its configuration reads neither
+    address: what dials it directly, the drill's reset
     of an old worker (operations.md §3.5) and a reading from the home LAN
     (operations.md §3), names its cluster-VLAN address, which its
     certificate carries. Each call of the stack depends on the forward it
@@ -1097,17 +1122,46 @@ machine_secrets
     any node is cordoned or down, a preview having written nothing. A
     check that fails in an update ends the program there: the steps made
     are written, and no stack output is.
--   **What fails closed**: a change of the NLB's address leaves every
-    certificate naming the old one, and every call fails verification.
-    The same change breaks the cluster endpoint in every machine
-    configuration, so it costs nothing that was not already lost. The
-    way back in is the address each node always carries, its
+-   **What fails closed**: an NLB at an address no certificate names,
+    through which every call fails verification. An NLB created again
+    takes the reserved address, which every control plane's certificate
+    names, so its move leaves every Talos call open (operations.md
+    §3.9). What still fails closed is an NLB created while no control
+    plane has taken a configuration that names the reserved address. The
+    way back in is then the address each node always carries, its
     on-interface IPv6 (`node_guas`), dialed from a host with an IPv6
     route and holding the talosconfig. A node that holds a
     configuration without the SAN fails a call the NLB hands to it and
     is reached through any node that has it, by its private address,
     which its certificate carries whatever its configuration says; one
     node with the SAN is enough to reach every node.
+-   **The API servers sign service accounts' tokens as the endpoint to
+    come.** Talos gives an API server the cluster endpoint as its one
+    `service-account-issuer` and its one `api-audiences`, and an API
+    server refuses the token of an issuer or for an audience it does not
+    list, so a changed endpoint alone would refuse every token signed
+    before the change. Every control plane lists both flags itself, in
+    `cluster.apiServer.extraArgs`, which replaces what Talos gives them:
+    the endpoint at the address reserved for the NLB (§1) first, which
+    signs, and the current one after it, which is accepted. The two are
+    one entry once the NLB holds the reserved address, because an API
+    server given an issuer twice does not start.
+    An API server that does not list the reserved endpoint refuses the
+    tokens of one that does. So while an apply brings the list, a pod
+    whose token is new, one just made or one whose kubelet has just
+    renewed it, can be refused on some calls and not on others, until the
+    last API server has restarted with the list. That end does not come
+    where a control plane holds a configuration staged for its next
+    reboot. Talos judges the whole document against the active one, so
+    that node does not take the list live, and its API server refuses the
+    others' tokens until the node boots with the list. So the list is
+    applied, or changed, only while no control plane holds a staged
+    configuration, which operations.md §3.9 reads in its step 0.
+    Taking the list away refuses every token signed under it until the
+    kubelet has renewed it, so it is taken away by two applies: the first
+    puts the current endpoint first in the list, and the second, once the
+    reading of the tokens in that step 0 prints the current endpoint
+    alone, leaves it alone in the list.
 -   **Footgun on record**: destroy-time `reset = true` wipes *all* disk
     partitions (provider issue #205) — never enabled, on any node,
     whatever it carries; node replacement is explicit, and destroys no instance through

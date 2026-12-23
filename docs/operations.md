@@ -700,8 +700,9 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     every copy names as its server. Each runs the sync as a step of its
     own. For a moved endpoint that step follows the apply that moves it,
     which replaces the `Kubeconfig` (declarative/physical.md §2). The
-    whole-cluster rebuild (§3.5) keeps the PKI and the endpoint, so both
-    copies open the rebuilt cluster as they stand. In a bring-up the first copy
+    runbook of such a move is §3.9. The whole-cluster rebuild (§3.5)
+    keeps the PKI and the endpoint, so both copies open the rebuilt
+    cluster as they stand. In a bring-up the first copy
     waits for the readings that need no network plugin
     (physical/gateway-cutover.md §8.1) rather than following
     `physical`'s first `up`: the commit of both stack files is an `up`
@@ -3162,8 +3163,8 @@ With the setup above:
     this procedure is the recovery where none does.
 
     **What is kept.** The balancer with its listeners and backend sets;
-    the network, from the VCN to the subnet; the dedicated VIP's
-    reserved public IP; the Talos secrets; the node volume; the cloud
+    the network, from the VCN to the subnet; the reserved public IPs,
+    the dedicated VIP's and the balancer's; the Talos secrets; the node volume; the cloud
     image with its archive and bucket; the guardrails; and the libvirt
     pool. Outside the cluster, the gateway, the overlay, the `dns`
     zones, the backup buckets and the state backend take no write.
@@ -5608,6 +5609,226 @@ With the setup above:
     -   the way back to a kept volume: one of `local` taken over by a
         `Cluster` made again, which has been read for one of `local-path`,
         and a base backup into the archive hidden ahead of it.
+
+-   **§3.9 The balancer, created again.** Trigger: the balancer reads
+    gone, deleted by the platform or by hand; a change that needs a new
+    one, such as its subnet, which the engine refuses on the protected
+    resource; a third party that starts to hold the balancer's IPv4,
+    such as an allowlist, before which the move is taken at a chosen
+    hour; or a drill. Gist: OCI's loss of the balancer is recorded by a
+    targeted refresh, and one `up` creates it on the reserved address
+    (declarative/physical.md §1). Every control plane's certificates
+    already name that address, and every API server already signs
+    service accounts' tokens as the endpoint there, so the same `up`
+    hands each node the new cluster endpoint and reads a new
+    kubeconfig. The copies of the kubeconfig and the public names
+    follow in one run of the deploy chain.
+
+    **There is no way back after step 1**: an ephemeral address cannot be
+    asked for again. A deliberate run waits for the operator's word
+    before step 1 and before step 4. An `up` that fails in step 4 is run
+    again.
+
+    The commands run from the root of the checkout that holds
+    `.credentials/`, at `main`, with `ocid`, `urns` and `kub` as §3.1
+    defines them, and `tal`, `CPS` and `WORKER` the setup of
+    physical/gateway-cutover.md §8.1:
+
+        NEW=$(mise x uv -- uv run ci-stack physical stack export | mise x -- jq -r '.deployment.resources[] | select(.type == "oci:Core/publicIp:PublicIp" and .outputs.displayName == "kluster-nlb-address") | .outputs.ipAddress'); echo "$NEW"
+        OLD=$(mise x uv -- uv run ci-stack physical stack output cluster_endpoint); echo "$OLD"
+
+    `OLD` equal to `NEW` is a balancer that held the reserved address
+    already. The endpoint does not move then: step 3's plan reads the
+    same, since it cannot know the address yet, step 4 makes the creates
+    and none of the plan's updates or its replacement, step 5's sync
+    writes nothing, and only the IPv6 is new.
+
+    **Step 0: the readings, and the chain is held** as §3.8 holds it.
+
+        credentials derived oci-physical read "$(ocid oci:Core/publicIp:PublicIp kluster-nlb-address)"
+        tal -n "$CPS" get certsans -o json | mise x -- jq -r --arg a "$NEW" 'select(.metadata.id == "api" or .metadata.id == "k8s") | "\(.node) \(.metadata.id) \((.spec.ips // []) | index($a) != null)"'
+
+    The address reads `AVAILABLE` and `lifetime=RESERVED assigned=-`;
+    one that a standing balancer holds reads `ASSIGNED`. The second
+    command prints two lines for each control plane, `api` for apid's
+    certificate and `k8s` for the API server's, and each ends in
+    `true`. Where the balancer is gone it is read through a node's own
+    IPv6, from a host with an IPv6 route: `tal -e <gua> -n "$CPS"`,
+    with `<gua>` an address that `ci-stack physical stack output
+    node_guas` prints. **Stop** at a line that ends in `false`, or at
+    one that is missing: that control plane has not taken the
+    configuration that names the address. A deliberate run does not
+    start until an `up` has applied it. After a loss the run goes on
+    where at least one line `api` ends in `true`, since that node is
+    reached at `NEW` and forwards to the others
+    (declarative/physical.md §2, "What fails closed").
+
+    Every run reads as well that no node holds a configuration staged for
+    its next reboot:
+
+        for n in ${CPS//,/ } "$WORKER"; do
+            echo "$n $(tal -n "$n" get machineconfig -o json | mise x uv -- uv run python -c 'import sys; from kluster.scripts.kubernetes_upgrade import staged; print({True: "staged", False: "nothing staged"}.get(staged(sys.stdin.read()), "not read"))')"
+        done
+
+    Each node prints `nothing staged`, and nothing of its configuration,
+    which holds its secrets. After a loss the nodes are read through a
+    node's own IPv6, as the certificates are. **Stop** at any other line,
+    an address alone among them. A node that holds one does not take step
+    4's configuration live, since Talos judges the whole document against
+    the active one: it keeps the old endpoint until it boots
+    (declarative/physical.md §2). It is rebooted first, one node at a
+    time by the steps of §2.7, and all of them are read again.
+    After a loss that reboot goes without `--drain`, which calls the API
+    at the endpoint that is gone.
+
+    A deliberate run reads one thing more, which needs the API: every
+    pod's token is signed as the reserved endpoint.
+
+        TOKENS=$(kub get pods -A -o json | mise x -- jq -r '.items[] | select(.status.phase == "Running")
+            | first(.status.hostIPs[].ip | select(contains(":") | not)) as $node | .metadata.uid as $uid
+            | .spec.volumes[]? | .name as $volume | .projected.sources[]?.serviceAccountToken | select(.)
+            | "\($node) /var/lib/kubelet/pods/\($uid)/volumes/kubernetes.io~projected/\($volume)/\(.path)"'); wc -l <<<"$TOKENS"
+        while read -r node file; do
+            tal -n "$node" read "$file" </dev/null | mise x -- jq -Rr 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .iss'
+        done <<<"$TOKENS" | sort | uniq -c
+
+    The first command prints how many tokens the running pods mount. The
+    second reads each from its node and prints its issuer alone, never the
+    token. **Go on** at one line, with that count and
+    `https://<reserved address>:6443`. A smaller count is a pod that ended
+    between the two, and both commands are run again. A line that names
+    the balancer's present address is a pod whose kubelet has not renewed
+    its token since the API servers took the list of issuers
+    (declarative/physical.md §2): it does so once 80% of the token's 3607
+    seconds have passed, so the reading holds from about 48 minutes after
+    the last API server restarted with that list.
+
+    **Step 1: the balancer is deleted**, in a deliberate run alone. The
+    OCI console deletes `kluster-nlb` with its listeners, backend sets
+    and backends. From here its IPv4 and IPv6 answer nothing. Step 0's
+    first command, run again, reads the reserved address `AVAILABLE`,
+    also where the balancer held it.
+
+    **Step 2: the state records the loss.**
+
+        S=$(urns '\$oci:NetworkLoadBalancer/backendSet:BackendSet::' | wc -l); echo "$S"
+        T=($(urns '\$oci:NetworkLoadBalancer/')); echo "${#T[@]}"
+        [ "$S" -gt 0 ] && [ ${#T[@]} -eq $((1 + 5 * S)) ] && mise x uv -- uv run ci-stack physical refresh --run-program "${T[@]/#/--target=}"
+        urns '\$oci:NetworkLoadBalancer/' | wc -l
+
+    The targets are the balancer and, for each backend set, the set, its
+    listener and its three backends, and the refresh runs only at that
+    count (§3.1). The reserved address is not among them. The refresh
+    shows each of them deleted from the state and asks; the last line
+    prints `0`. A set or a listener left in the state would be planned as
+    a replacement, whose delete has nothing left to act on.
+
+    **Step 3: the plan is read**:
+
+        mise x uv -- uv run ci-stack physical preview --diff
+
+    | Step | Resource |
+    | --- | --- |
+    | create | The balancer, `reservedIps` naming the address, with every backend set, listener and backend |
+    | update | Each node's `ConfigurationApply`: the new cluster endpoint, and on a control plane the two SAN lists and the API server's issuers and audiences, which shrink to the one address |
+    | update | The `Bootstrap`: the endpoint, in the state alone (§3.1) |
+    | replace | The `Kubeconfig` |
+    | same | Every instance, both reserved addresses, the volumes and the secrets |
+
+    The endpoint is unknown until the balancer exists, so the plan shows
+    these inputs as unknown, and the health gate is not made
+    (declarative/physical.md §2). **Stop** at any step on the balancer's
+    reserved address, since an update there takes the address off the
+    balancer; at a replacement or a delete of an instance, of the VIP's
+    address, of a volume or of the secrets; and at a `Kubeconfig` that is
+    updated rather than replaced.
+
+    **Step 4: `mise x uv -- uv run ci-stack physical up`.** It creates
+    the balancer and its children, which OCI takes one at a time,
+    applies each node's configuration through the new forward, replaces
+    the `Kubeconfig`, and makes the health gate's check. `ci-stack
+    physical stack output cluster_endpoint` then prints `NEW`. **Stop**
+    at any other address: the balancer was created without the reserved
+    one, each apply fails verification for its ten minutes, and the run
+    is reported rather than retried. No node reboots: Talos takes every
+    change of this `up` live on a node with nothing staged, which step 0
+    read. **Stop** as well at a node that reboots, or that refuses its
+    configuration.
+
+    **Step 5: the copies, and the chain.** `credentials derived sync
+    --only kubeconfig` writes the workstation's kubeconfig and both stack
+    files (§2.5), and `tal`'s talosconfig is taken again from the
+    `talosconfig` output, as physical/gateway-cutover.md §8.1's setup
+    reads it. The pull request that commits both files is merged, the
+    hold is released, and `deploy.yml` is dispatched, as §3.8 writes
+    both. The run finds `physical` without a diff; `up-dns` moves the
+    cluster anchor's records and the apexes of the web origins;
+    `up-k8s-base` moves Cilium's frontends for the balancer's two
+    addresses; and `up-apps` follows.
+
+    **Step 6: the closing readings.**
+
+        kub get --raw /version
+        tal -n "$CPS" version --short
+        credentials derived oci-physical read "$(ocid oci:Core/publicIp:PublicIp kluster-nlb-address)"
+        curl --noproxy '*' --resolve <name>:443:"$NEW" -sS -o /dev/null -w '%{http_code}\n' https://<name>/
+        mise x uv -- uv run ci-stack physical preview --refresh --diff
+
+    The API and every control plane answer at the new address; the
+    address reads `ASSIGNED`; a public name on `internet-gw` answers at
+    it, and at the new IPv6 by the same command; and the preview plans
+    nothing. An update of the reserved address planned there is not
+    applied, since it takes the address off the balancer.
+
+    **What stops answering, and for how long:**
+
+    -   from the end of the old balancer until step 4 has created the
+        listeners and backends: every public route and raw port behind
+        the balancer, `kubectl` and `talosctl` from outside the cluster,
+        and any run of `k8s-base` and `apps`;
+    -   from then until `up-dns` has run and `conventions.ANCHOR_TTL`,
+        300 seconds, has passed: every public name, which still resolves
+        to the old addresses. The old IPv4 may be another tenant's by
+        then, which holds none of the certificates our clients verify;
+    -   in step 4, as each control plane takes the new endpoint: the API,
+        for as long as one restart of its servers takes, inside the
+        cluster as well (declarative/physical.md §2);
+    -   from that restart: a pod whose token is signed as the old
+        endpoint, whose calls to the API are refused
+        (declarative/physical.md §2). Step 0 finds none whose file holds
+        one, and `client-go` reads the file again every minute. What it
+        cannot show is a program that has kept the token it read at its
+        start since before the API servers took the list. After a loss
+        within an hour of that, step 0 was not read, and each pod is
+        refused until its kubelet renews the token. In both cases the pod
+        made again, `kub -n <namespace> rollout restart <workload>`, gets
+        a new one at once.
+
+    What keeps answering: the pods themselves, Cilium's datapath as it
+    was programmed, KubeSpan between the nodes, the `lan` side at the
+    home site, and hath at the dedicated VIP.
+
+    **A node's `user_data` keeps the endpoint it was launched with**, the
+    instance ignoring a change to it (declarative/physical.md §1). A node
+    created again by §3.1 is given the new one. A node whose STATE is
+    wiped in place boots on the old endpoint, and takes the new one from
+    the apply that follows.
+
+    **After it** the balancer holds the reserved address, and a later loss
+    is this runbook with nothing to move: the endpoint, the certificates,
+    the kubeconfig and the anchor's A record stay, no API server restarts,
+    and the anchor's AAAA follows the new IPv6 in the chain's run.
+
+    **Not established, and read by the first run that meets it:**
+
+    -   a dual-stack balancer created with `reserved_ips` comes up at the
+        address, under `physical`'s OCI user;
+    -   a deleted balancer that held the address leaves it `AVAILABLE`;
+    -   the refresh of step 2 reads each child of a deleted balancer as
+        gone;
+    -   the length of step 4;
+    -   the preview of step 6 plans nothing on the address once OCI has
+        assigned it.
 
 ## 4. Drill program
 

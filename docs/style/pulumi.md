@@ -519,6 +519,19 @@ every key; and its image is ignored once launched, since Zincati keeps
 the running box current, where an update in place would replace the
 running box's boot volume without the dump hook that a replacement runs.
 
+**An input that the provider sets only at creation, declared for a
+resource that exists and is not to be replaced for it, is held out of the
+diff with `ignore_changes`, and reaches the resource at its next
+creation.** The engine puts an ignored input's prior value in place only
+for a resource it keeps: one that it creates, or creates again in a
+replacement, takes the program's value. The resource is protected, since
+a replacement for any other reason would then take the input at a moment
+nobody chose. The declaration says beside the option what the existing
+resource holds until then, and where that is read. The network load
+balancer's `reserved_ips` is one: the balancer that exists keeps the
+address OCI gave it, and the balancer created next takes the reserved one
+([declarative/physical.md](../declarative/physical.md) §1).
+
 **First-boot input that is a resource of its own is replaced with the
 resource whose replacement makes the next boot a first boot**
 (`replace_with`): for the homelab worker's seed volume, the disk the

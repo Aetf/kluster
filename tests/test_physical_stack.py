@@ -1132,6 +1132,28 @@ def apid_sans(configuration: dict[str, Any]) -> set[str]:
     }
 
 
+def api_server_sans(configuration: dict[str, Any]) -> set[str]:
+    """What one rendering puts into the API server's certificate, beside what Talos adds itself."""
+    return {
+        str(san)
+        for document in rendered(configuration)
+        if 'kind' not in document
+        for san in cast('list[Any]', document.get('cluster', {}).get('apiServer', {}).get('certSANs', []))
+    }
+
+
+def api_server_flags(configuration: dict[str, Any], flag: str) -> list[str]:
+    """The entries one rendering lists for a flag of the API server, in order; Talos repeats the flag for each."""
+    return [
+        str(entry)
+        for document in rendered(configuration)
+        if 'kind' not in document
+        for entry in cast(
+            'list[Any]', document.get('cluster', {}).get('apiServer', {}).get('extraArgs', {}).get(flag, [])
+        )
+    ]
+
+
 def test_every_address_a_talos_call_dials_is_in_every_control_planes_apid_certificate(ran: Run) -> None:
     """A call verifies apid's certificate against the address it dialed, on whichever control plane answers.
 
@@ -1146,6 +1168,51 @@ def test_every_address_a_talos_call_dials_is_in_every_control_planes_apid_certif
     assert len(control_planes) == len(conventions.CLOUD_NODES), 'a control plane rendering is missing'
     for configuration in control_planes:
         assert dialed <= apid_sans(configuration), dialed
+
+
+@pytest.mark.asyncio
+async def test_every_control_plane_is_ready_for_the_address_reserved_for_the_balancer(
+    setup: Installation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The address the balancer is created with next is in both certificates of every control plane, and signs its tokens.
+
+    It is found from the balancer's own registration, and each reserved
+    address of the run reads back apart from the others, so the dedicated
+    VIP's in its place fails here. The two lists carry it beside the address
+    the balancer holds now, and no call is dialed at it yet.
+
+    Talos hands the API server the cluster endpoint as its one issuer and
+    audience, and what a configuration lists replaces that. So the endpoint
+    each configuration is generated with has to be an entry, spelled as it is
+    there, or every token signed before the change is refused, and the
+    endpoint the reserved address makes has to be the first, which signs.
+    """
+    computed = setup.computed
+    addresses: dict[str, str] = {}
+
+    def with_addresses(args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
+        outputs = computed(args)
+        if args.typ == 'oci:Core/publicIp:PublicIp':
+            outputs['ipAddress'] = addresses[f'{args.name}_id'] = f'the address of {args.name}'
+        return outputs
+
+    monkeypatch.setattr(setup, 'computed', with_addresses)
+    async with declaring():
+        await physical.main()
+
+    (balancer,) = setup.of_type('oci:NetworkLoadBalancer/networkLoadBalancer:NetworkLoadBalancer')
+    (reserved,) = [addresses[entry['id']] for entry in balancer.inputs['reservedIps']]
+    assert len(addresses) > 1, f'the run declares one address only, so this case tells none apart: {addresses}'
+    control_planes = [it for it in setup.configurations if it['machineType'] == 'controlplane']
+    assert len(control_planes) == len(conventions.CLOUD_NODES), 'a control plane rendering is missing'
+    for configuration in control_planes:
+        assert apid_sans(configuration) == api_server_sans(configuration) == {LB_ADDRESS, reserved}
+        current = str(configuration['clusterEndpoint'])
+        assert LB_ADDRESS in current, current
+        signs_and_accepts = [current.replace(LB_ADDRESS, reserved), current]
+        assert api_server_flags(configuration, 'service-account-issuer') == signs_and_accepts
+        assert api_server_flags(configuration, 'api-audiences') == signs_and_accepts
+    assert reserved not in talos_dialed(setup)
 
 
 #: Each cloud node's private and public address, as the case below has the

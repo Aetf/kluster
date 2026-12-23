@@ -45,6 +45,8 @@ from kluster.stacks import physical
 #: that dials a node's own address dials something other than this.
 BALANCER = '203.0.113.10'
 ENDPOINT = f'https://{BALANCER}:6443'
+#: The address the balancer takes when it is created again.
+RESERVED = '203.0.113.20'
 SECRETBOX = 'c2VjcmV0Ym94LWtleS1tYXRlcmlhbC0zMi1ieXRlcw=='
 KUBECONFIG = 'apiVersion: v1\nkind: Config\n'
 TALOSCONFIG = 'context: kluster\n'
@@ -317,6 +319,90 @@ async def test_every_address_a_call_dials_is_in_every_control_planes_apid_certif
         for rendering in (cluster, day1):
             sans = apid_sans(await patches_of(rendering, node))
             assert addresses <= sans, f'{node} carries {sans}, and day 1 dials {addresses}'
+
+
+def certificate_sans(patches: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """What a node's `v1alpha1` patches list for apid's certificate and for the API server's, every entry as written."""
+    sans: dict[str, list[str]] = {'apid': [], 'API server': []}
+    for patch in patches:
+        if 'kind' in patch:
+            continue
+        sans['apid'] += patch.get('machine', {}).get('certSANs', [])
+        sans['API server'] += patch.get('cluster', {}).get('apiServer', {}).get('certSANs', [])
+    return sans
+
+
+def api_server_flags(patches: list[dict[str, Any]]) -> dict[str, Any]:
+    """The extra arguments a node's `v1alpha1` patches give its API server."""
+    return {
+        flag: value
+        for patch in patches
+        if 'kind' not in patch
+        for flag, value in patch.get('cluster', {}).get('apiServer', {}).get('extraArgs', {}).items()
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('reserved', 'carried'),
+    [(RESERVED, [BALANCER, RESERVED]), (BALANCER, [BALANCER])],
+    ids=['before the move', 'after it'],
+)
+async def test_every_control_planes_certificates_carry_the_address_the_management_address_moves_to(
+    fake: Talos, reserved: str, carried: list[str]
+) -> None:
+    """A move of the management address reaches control planes whose certificates already name the new one.
+
+    An apply is dialed at the management address, so a control plane that
+    learned the new address only from the apply dialed there could not be
+    reached to learn it. Both certificates are read, apid's and the API
+    server's, in the rendering each node boots with and in the one day 1
+    applies. Once the management address is the reserved one, each names it
+    once.
+    """
+    cluster = build_cluster(reserved_management_address=reserved)
+    day1 = build(cluster=cluster)
+
+    for node in cluster.control_plane_nodes:
+        for rendering in (cluster, day1):
+            assert certificate_sans(await patches_of(rendering, node)) == {'apid': carried, 'API server': carried}, node
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('reserved', 'listed'),
+    [(RESERVED, [ENDPOINT.replace(BALANCER, RESERVED), ENDPOINT]), (BALANCER, [ENDPOINT])],
+    ids=['before the move', 'after it'],
+)
+async def test_every_api_server_signs_as_the_endpoint_to_come_and_accepts_the_one_it_has(
+    fake: Talos, reserved: str, listed: list[str]
+) -> None:
+    """The API server signs as its first issuer, accepts every one, and does not start with one listed twice."""
+    cluster = build_cluster(reserved_management_address=reserved)
+    day1 = build(cluster=cluster)
+
+    for node in cluster.control_plane_nodes:
+        for rendering in (cluster, day1):
+            flags = api_server_flags(await patches_of(rendering, node))
+            assert (flags['service-account-issuer'], flags['api-audiences']) == (listed, listed), node
+
+
+@pytest.mark.asyncio
+async def test_a_reserved_address_still_to_be_created_leaves_the_workers_configuration_known() -> None:
+    """A worker renders no SAN and no issuer, so a preview that creates the address plans nothing on the worker.
+
+    An unknown configuration would be planned as an update of the worker's
+    apply, among steps whose reader stops at one that was not expected. The
+    control planes' are unknown in that preview, the address being in them.
+    """
+    _ = await run_with(Talos(), stack='physical', preview=True)
+    unknown = pulumi.Output.from_input(BALANCER).apply(lambda _: pulumi.UNKNOWN)
+    assert await unknown.is_known() is False, 'the reserved address of this case is known'
+
+    cluster = build_cluster(reserved_management_address=unknown)
+
+    known = {node: await config.is_known() for node, config in cluster.machine_configs.items()}
+    assert known == {node: declared.role == 'worker' for node, declared in cluster.nodes.items()}
 
 
 @pytest.mark.asyncio

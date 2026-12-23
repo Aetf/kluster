@@ -68,6 +68,11 @@ TALOS_KEY = 'versions:talos'
 #: SAN an address, not which ones.
 BALANCER = '203.0.113.10'
 
+#: The address reserved for the balancer's next creation, which a control plane
+#: lists beside the balancer's: in its SANs, and as the endpoint that signs its
+#: service accounts' tokens. Any address serves here too.
+RESERVED = '203.0.113.20'
+
 #: What a node's installer is built from: a schematic id, in the factory's
 #: shape for one (64 hex digits). Any id serves: validation does not read
 #: `machine.install.image`.
@@ -208,7 +213,10 @@ def patches(shape: Shape, bundle: Path) -> list[str]:
         installer=f'factory.talos.dev/{shape.platform}-installer/{SCHEMATIC}:{pinned_release()}',
         role=shape.role,
         site=shape.site,
-        cert_sans=[BALANCER],
+        cert_sans=[BALANCER, RESERVED],
+        token_issuers=[talos.api_endpoint(RESERVED), talos.api_endpoint(BALANCER)]
+        if shape.role == 'controlplane'
+        else (),
         secretbox_secret=secretbox_secret(bundle) if shape.role == 'controlplane' else None,
         **shape.inputs,
     )

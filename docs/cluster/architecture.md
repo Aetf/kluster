@@ -303,9 +303,10 @@ Internet ingress is two layers, both free:
     Gateways' and the raw ports.
 
     **6443 and 50000 stay on the cloud path**, and nothing a member
-    runs dials either at the IPv6 front. The cluster endpoint, the
-    talosconfig's endpoint and the certificate SANs name the IPv4 front
-    alone, which answers from every member; KubePrism's upstreams are
+    runs dials either at the IPv6 front. The cluster endpoint and the
+    talosconfig's endpoint name the IPv4 front alone, and the
+    certificates' SANs name that front and the IPv4 reserved for it; the
+    front answers from every member; KubePrism's upstreams are
     that front and every control plane's own addresses; and the
     kubelet, Cilium and every pod reach the API through KubePrism or the
     `kubernetes` Service. The one connection the KubeSpan rule fails is
@@ -360,8 +361,11 @@ reserved-IP↔primary-private-IP NAT semantics.
 **The management plane rides the same NLB**: listeners for 6443
 (kube-apiserver) and 50000 (Talos apid) across the three CP nodes give
 kubectl/talosctl one stable, health-checked, mTLS-authenticated public
-endpoint at its IPv4 (cert SANs include the NLB's IPv4, and no
-certificate names its IPv6). No home-side path is involved in managing
+endpoint at its IPv4 (cert SANs include the NLB's IPv4 and the address
+reserved for it, and no certificate names its IPv6). The NLB takes the
+reserved address when it is created, and one created without it keeps the
+ephemeral address OCI gave it until it is created again
+(declarative/physical.md §1, operations.md §3.9). No home-side path is involved in managing
 the cluster.
 
 **Escape hatch — client-IP-sensitive non-HTTP at the home site**: if a

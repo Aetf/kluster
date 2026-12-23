@@ -420,6 +420,40 @@ async def test_a_vnic_without_exactly_one_primary_private_ip_is_refused(marked: 
     assert await the_run_failed_with(ValueError) is root_of(failed.value, ValueError)
 
 
+#: The balancer and a reserved address, as each is registered.
+NLB = 'oci:NetworkLoadBalancer/networkLoadBalancer:NetworkLoadBalancer'
+PUBLIC_IP = 'oci:Core/publicIp:PublicIp'
+
+
+@pytest.mark.asyncio
+async def test_the_balancer_is_created_on_an_address_reserved_for_it_alone(monitor: Oci) -> None:
+    """The balancer names the component's own reserved address, and nothing else is handed that address.
+
+    An address holds one assignment. The fleet declares a second one, the
+    dedicated VIP's, so a balancer handed that one shows here, and so does
+    anything else that names the balancer's. The provider replaces a balancer
+    that is handed an address after its creation, and every listener, set and
+    backend with it, so the engine ignores the input that carries it.
+    """
+    async with declaring():
+        nodes = build_nodes(await placements())
+    (balancer,) = monitor.of_type(NLB)
+    (reserved,) = [it for it in monitor.of_type(PUBLIC_IP) if it.name.startswith(balancer.name)]
+    address_id = f'{reserved.name}_id'
+
+    assert address_id != await nodes.reserved_ip.id.future()
+    assert reserved.inputs['lifetime'] == 'RESERVED'
+    assert 'privateIpId' not in reserved.inputs, 'the address is pointed at something before a balancer takes it'
+    holders = [
+        (declaration.name, path)
+        for declaration in monitor.declared
+        for path in paths_carrying(declaration.inputs, address_id)
+    ]
+    assert [holder for holder, _ in holders] == [balancer.name]
+    ignore_changes = list(monitor.options_of(balancer.name, NLB).ignoreChanges)
+    assert [path for _, path in holders if not ignored(path, ignore_changes)] == [], ignore_changes
+
+
 @pytest.mark.asyncio
 async def test_a_dedicated_vip_on_a_node_without_a_machine_config_is_refused() -> None:
     """There is no instance to map it onto, so no address a workload could be scheduled beside."""
