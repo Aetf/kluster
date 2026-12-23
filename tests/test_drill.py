@@ -185,6 +185,7 @@ SYSTEM_DISK_URN, POOL_DISK_URN = (
 #: How a state holds a secret value, and an export without `--show-secrets` prints it.
 CIPHERTEXT = 'v1:ciphertext'
 VOLUME_OCID = 'ocid1.volume.hath-cache'
+DYNAMIC_PROVIDER_URN = f'urn:pulumi:physical::kluster{readings.DYNAMIC_PROVIDER_SUFFIX}'
 
 
 def _resources(*, private_ip_id: str = '') -> list[dict[str, Any]]:
@@ -215,7 +216,9 @@ def _resources(*, private_ip_id: str = '') -> list[dict[str, Any]]:
         for urn in (SYSTEM_DISK_URN, POOL_DISK_URN)
     ]
     image = _resource(IMAGE_URN) | {'created': '2026-09-01T08:00:00.123456789Z'}
-    return [volume, *instances, vip, *day1, image, *disks]
+    network = _resource('urn:pulumi:physical::kluster::oci:Core/vcn:Vcn::kluster', secret=CIPHERTEXT)
+    provider = _resource(DYNAMIC_PROVIDER_URN, secret=CIPHERTEXT)
+    return [volume, *instances, vip, *day1, image, *disks, network, provider]
 
 
 def _exported(resources: list[dict[str, Any]], argv: tuple[str, ...]) -> Completed:
@@ -235,9 +238,8 @@ class State:
         stand.answer('pulumi', 'stack', '--show-urns', reply=self._listed)
         stand.answer('pulumi', 'stack', 'export', reply=lambda argv: _exported(self.resources, argv))
         stand.answer('pulumi', 'stack', 'import', reply=self._imported)
-        stand.answer('pulumi', 'destroy', reply=self.destroyed)
-        stand.answer('pulumi', 'destroy', '--preview-only', '--json', reply=self._planned_destroy)
-        stand.answer('pulumi', 'state', 'unprotect', reply=self._unprotected)
+        stand.answer('pulumi', 'state', 'delete', reply=self.deleted)
+        stand.answer('pulumi', 'state', 'unprotect', reply=self.unprotected)
         stand.answer('pulumi', 'preview', '--json', '--stack', steps.PHYSICAL, reply=self._planned)
         stand.answer('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL, reply=self.upped)
 
@@ -250,19 +252,6 @@ class State:
     def _planned(self, argv: tuple[str, ...]) -> Completed:
         replaced = [word.removeprefix('--replace=') for word in argv if word.startswith('--replace=')]
         return self._refused(argv) or done(json.dumps({'steps': [{'op': 'replace', 'urn': urn} for urn in replaced]}))
-
-    def _planned_destroy(self, argv: tuple[str, ...]) -> Completed:
-        targets = {word.removeprefix('--target=') for word in argv}
-        return done(
-            json.dumps(
-                {
-                    'steps': [
-                        {'op': 'delete' if each['urn'] in targets else 'same', 'urn': each['urn']}
-                        for each in self.resources
-                    ]
-                }
-            )
-        )
 
     def upped(self, argv: tuple[str, ...]) -> Completed:
         """Each replacement made, and the disks protected again as the program declares them."""
@@ -298,13 +287,20 @@ class State:
         self.resources = kept['deployment']['resources']
         return done('Import complete.')
 
-    def destroyed(self, argv: tuple[str, ...]) -> Completed:
-        targets = {word.removeprefix('--target=') for word in argv}
+    def deleted(self, argv: tuple[str, ...]) -> Completed:
+        """Each URN of `argv` out of state in one edit, as `test_day1_state_delete_engine.py` reads the CLI make it."""
+        targets = {word for word in argv if word.startswith('urn:')}
+        if absent := targets - {each['urn'] for each in self.resources}:
+            return done(exit=255, err=f'error: No such resource {absent} exists in the current state')
         self.resources = [each for each in self.resources if each['urn'] not in targets]
-        return done()
+        return done(f'{len(targets)} resources deleted')
 
-    def _unprotected(self, argv: tuple[str, ...]) -> Completed:
-        self.resources = [each | {'protect': False} if each['urn'] in argv else each for each in self.resources]
+    def unprotected(self, argv: tuple[str, ...]) -> Completed:
+        # The CLI writes a protection that is off by leaving it out.
+        self.resources = [
+            {key: value for key, value in each.items() if key != 'protect'} if each['urn'] in argv else each
+            for each in self.resources
+        ]
         return done()
 
 
@@ -1041,9 +1037,21 @@ def test_a_capacity_reading_that_does_not_pass_stands_the_run_down(drill: Drill)
 
     assert drill.person.asked == []
     assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
-    suspended = [call.argv[-1] for call in drill.stand.ran('kubectl', 'patch', 'cronjob')]
-    assert suspended.count('{"spec":{"suspend":false}}') == len(schedule.METRICS_BACKUPS)
+    assert drill.stand.ran('kubectl', 'patch') == [], 'no schedule was suspended yet'
     assert drill.record().passed_parts('0') == (), 'a run that stood down resumes at the freeze'
+
+
+def test_a_stand_down_resumes_the_backup_schedules_the_run_suspended(drill: Drill) -> None:
+    drill.stores.fails.add('web/files')
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run('0') == cli.STOPPED
+
+    patched = [call.argv[-1] for call in drill.stand.ran('kubectl', 'patch', 'cronjob')]
+    assert patched == [
+        f'{{"spec":{{"suspend":{suspended}}}}}' for suspended in ('true', 'false') for _ in schedule.METRICS_BACKUPS
+    ]
+    assert not drill.record().fact(steps.SUSPENDED)
 
 
 def test_a_capacity_report_oci_refuses_is_pasted_once_at_the_opening_and_stands_to_the_termination(
@@ -1466,26 +1474,233 @@ def test_a_run_stood_down_after_steps_1_and_2_leaves_the_state_as_it_found_it_an
     assert drill.run('0') == cli.DONE
 
 
-def test_a_destroy_that_stopped_half_way_is_put_back_from_before_its_first_run(drill: Drill) -> None:
+def _day_1_urns(drill: Drill) -> list[str]:
+    return scope.DAY1.of([each['urn'] for each in drill.state.resources])
+
+
+def test_step_1_takes_the_day_1_chain_out_of_state_in_one_command_and_nothing_else(drill: Drill) -> None:
     assert drill.run('0') == cli.DONE
+    chain_, before = _day_1_urns(drill), list(drill.state.resources)
 
-    def half(argv: tuple[str, ...]) -> Completed:
-        _ = drill.state.destroyed(argv[:-5])
-        return done(exit=1, err='a node did not answer')
+    assert drill.run('1') == cli.DONE
 
-    drill.stand.answer('pulumi', 'destroy', '--yes', reply=half)
-    assert drill.run('1') == cli.STOPPED
-    assert drill.state.resources != _resources()
+    (command,) = drill.stand.ran('pulumi', 'state')
+    assert command.argv == ('pulumi', 'state', 'delete', *chain_, '--yes', '--stack', steps.PHYSICAL)
+    assert drill.stand.ran('pulumi', 'destroy') == []
+    assert len(chain_) == scope.DAY1.count
+    assert drill.state.resources == [each for each in before if each['urn'] not in chain_]
+
+
+def _refuses(argv: tuple[str, ...]) -> Completed:
+    del argv
+    return done(exit=255, err="error: it can't be safely deleted because the following resources depend on it")
+
+
+def _interrupted(argv: tuple[str, ...]) -> Completed:
+    del argv
+    raise KeyboardInterrupt
+
+
+def _stopped_at_the_command(drill: Drill, step: str, reply: Reply) -> None:
+    """The steps ahead of `step` passed, and `step` stopped at its command, which ends as `reply` has it and is itself again after."""
+    command, itself = {
+        '1': (('pulumi', 'state', 'delete'), drill.state.deleted),
+        '2': (('pulumi', 'state', 'unprotect'), drill.state.unprotected),
+    }[step]
+    for key in ('0', '1')[: int(step)]:
+        assert drill.run(key) == cli.DONE
+    drill.stand.answer(*command, reply=reply)
+    assert drill.run(step) == cli.STOPPED
+    drill.stand.answer(*command, reply=itself)
+
+
+def test_a_delete_pulumi_refuses_leaves_nothing_to_put_back(drill: Drill) -> None:
+    """A change that lands beside the refused command is not the run's either: the chain stands."""
+
+    def refused(argv: tuple[str, ...]) -> Completed:
+        _changed_by_somebody(drill)
+        return _refuses(argv)
+
     _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
 
-    assert drill.run('1') == cli.STOPPED
+    _stopped_at_the_command(drill, '1', refused)
+
+    assert drill.state.resources == _resources()[1:]
+    (question,) = [each for each in drill.person.asked if steps.STAND_DOWN in each]
+    assert 'the day-1 chain' not in question
+    assert drill.stand.ran('pulumi', 'stack', 'import') == []
+    assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
+
+
+def _killed_at(drill: Drill, step: str, *, took: bool) -> None:
+    """The drill ended at the command of `step`, behind its edit of the state or ahead of it."""
+
+    def killed(argv: tuple[str, ...]) -> Completed:
+        if took:
+            _ = (drill.state.deleted if step == '1' else drill.state.unprotected)(argv)
+        return _interrupted(argv)
+
+    _stopped_at_the_command(drill, step, killed)
+
+
+@pytest.mark.parametrize('named', [False, True], ids=['resumed', 'by name'])
+@pytest.mark.parametrize('took', [True, False], ids=['behind its edit', 'ahead of it'])
+@pytest.mark.parametrize('step', ['1', '2'])
+def test_a_step_killed_at_its_change_of_the_state_goes_on(drill: Drill, step: str, took: bool, named: bool) -> None:
+    _killed_at(drill, step, took=took)
+
+    _ = drill.run(step if named else None)
+
+    assert drill.record().verdict(step) is Verdict.PASS
+    if step == '1' and named:
+        assert drill.run('2') == cli.DONE
+
+
+def _behind_main(_: Path) -> None:
+    raise manual_run.CheckRefused("the forge's main moved")
+
+
+@pytest.mark.parametrize('took', [True, False], ids=['behind its edit', 'ahead of it'])
+@pytest.mark.parametrize('step', ['1', '2'])
+def test_a_step_killed_at_its_change_of_the_state_is_stood_down(drill: Drill, step: str, took: bool) -> None:
+    _killed_at(drill, step, took=took)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run(require_main=_behind_main) == cli.REFUSED
 
     assert drill.state.resources == _resources()
+    assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
 
 
-def test_a_state_somebody_else_has_changed_is_not_taken_back(drill: Drill) -> None:
-    _before_the_loss(drill)
+@pytest.mark.parametrize('order', ['changed, stood down', 'changed, resumed', 'resumed, changed'])
+@pytest.mark.parametrize('took', [True, False], ids=['behind its edit', 'ahead of it'])
+@pytest.mark.parametrize('step', ['1', '2'])
+def test_what_somebody_else_changed_behind_a_kill_is_never_taken_back(
+    drill: Drill, step: str, took: bool, order: str
+) -> None:
+    """Whether the drill's command made the edit of the step, or somebody else did after the kill, beside another change."""
+    _killed_at(drill, step, took=took)
+    if order == 'resumed, changed':
+        for key in ('1', '2')[int(step) - 1 :]:
+            assert drill.run(key) == cli.DONE
+        drill.stores.fails.add('web/files')
+    elif not took:
+        edit = drill.state.deleted if step == '1' else drill.state.unprotected
+        _ = edit(tuple(_day_1_urns(drill) if step == '1' else (SYSTEM_DISK_URN, POOL_DISK_URN)))
     _changed_by_somebody(drill)
+    changed = list(drill.state.resources)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    _ = drill.run(require_main=_behind_main if order == 'changed, stood down' else lambda _: None)
+
+    assert not _terminated(drill)
+    assert drill.state.resources == changed
+    assert drill.stand.ran('pulumi', 'stack', 'import') == []
+    assert drill.stand.ran('gh', 'workflow', 'enable') == []
+    assert any('stays disabled' in line and str(steps.STATE_KEPT) in line for line in drill.said)
+
+
+@pytest.mark.parametrize('step', ['1', '2'])
+def test_a_change_that_lands_beside_the_command_stops_the_step_that_ran_it(drill: Drill, step: str) -> None:
+    """Past step 2 the next that holds the state to anything is step 6, behind the loss."""
+    itself = drill.state.deleted if step == '1' else drill.state.unprotected
+
+    def beside(argv: tuple[str, ...]) -> Completed:
+        ran = itself(argv)
+        _changed_by_somebody(drill)
+        return ran
+
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    _stopped_at_the_command(drill, step, beside)
+
+    assert drill.stand.ran('pulumi', 'stack', 'import') == []
+
+
+@pytest.mark.parametrize('resumed', [True, False], ids=['resumed first', 'stood down at once'])
+def test_a_chain_that_is_partly_back_behind_a_kill_leaves_the_deploy_disabled(drill: Drill, resumed: bool) -> None:
+    """Somebody's `up` makes the applies again and fails at the `Bootstrap`, so the next one would fail as well."""
+    chain_ = _day_1_urns(drill)
+    _killed_at(drill, '1', took=True)
+    drill.state.resources += [each for each in _resources() if each['urn'] in chain_[:4]]
+    partly = list(drill.state.resources)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    _ = drill.run(require_main=(lambda _: None) if resumed else _behind_main)
+
+    assert drill.state.resources == partly
+    assert drill.stand.ran('gh', 'workflow', 'enable') == []
+    assert any('stays disabled' in line and str(steps.STATE_KEPT) in line for line in drill.said)
+
+
+def test_a_state_with_an_operation_pending_is_refused_ahead_of_the_delete(drill: Drill) -> None:
+    """A killed deploy leaves one, which step 0's preview passes over and an import would drop."""
+    assert drill.run('0') == cli.DONE
+    pending = {'resource': _resource(IN_SCOPE_URN), 'type': 'creating'}
+    held = json.dumps({'deployment': {'resources': drill.state.resources, 'pending_operations': [pending]}})
+    drill.stand.answer('pulumi', 'stack', 'export', reply=done(held))
+
+    assert drill.run('1') == cli.STOPPED
+
+    assert any('framework/ci.md §3.3' in line for line in drill.said)
+    assert drill.stand.ran('pulumi', 'state') == []
+    assert not (drill.checkout / steps.STATE_KEPT).exists()
+
+
+@pytest.mark.parametrize('flags', [(), ('--show-secrets',)], ids=['protected', 'outside'])
+def test_a_state_that_does_not_answer_at_step_1_is_no_reading_and_not_a_change(
+    drill: Drill, flags: tuple[str, ...]
+) -> None:
+    """A stand-down would give up the opening and the first copies over one read that failed."""
+    assert drill.run('0') == cli.DONE
+    answers = itertools.count()
+
+    def export(argv: tuple[str, ...]) -> Completed:
+        # The step reads the state itself ahead of its baselines.
+        whole = ('--show-secrets' in argv) != bool(flags) or (bool(flags) and next(answers) == 0)
+        return _exported(drill.state.resources, argv) if whole else _no_answer(argv)
+
+    drill.stand.answer('pulumi', 'stack', 'export', reply=export)
+
+    assert drill.run('1') == cli.STOPPED
+
+    assert drill.record().verdict('1') is Verdict.NO_READING
+    assert not any(steps.BACK_TO_THE_BASELINES in line for line in drill.said)
+
+
+@pytest.mark.parametrize('reply', [_refuses, _interrupted])
+@pytest.mark.parametrize('step', [None, '1'])
+def test_a_state_changed_ahead_of_the_delete_leads_back_to_step_0(drill: Drill, reply: Reply, step: str | None) -> None:
+    """Past the loss nothing takes the baselines again, which step 6 holds the state to."""
+    _stopped_at_the_command(drill, '1', reply)
+    _changed_by_somebody(drill)
+    changed = list(drill.state.resources)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run(step) == cli.STOPPED
+
+    assert any(steps.BACK_TO_THE_BASELINES in line for line in drill.said)
+    assert len(drill.stand.ran('pulumi', 'state', 'delete')) == 1
+    assert drill.state.resources == changed
+    assert drill.stand.ran('pulumi', 'stack', 'import') == []
+    assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
+    assert drill.record().passed_parts('0') == ()
+
+
+def _rewrote_the_dynamic_provider(drill: Drill) -> None:
+    """What an `up` of another commit writes even where it changes no resource: `outside` leaves this one out."""
+    (provider,) = [each for each in drill.state.resources if each['urn'] == DYNAMIC_PROVIDER_URN]
+    provider['inputs'] = {'config': 'another commit'}
+
+
+def _moved_a_dependency(drill: Drill) -> None:
+    drill.state.resources[0]['dependencies'] = [VIP_OCID]
+
+
+@pytest.mark.parametrize('change', [_changed_by_somebody, _rewrote_the_dynamic_provider, _moved_a_dependency])
+def test_a_state_somebody_else_has_changed_is_not_taken_back(drill: Drill, change: Callable[[Drill], None]) -> None:
+    _before_the_loss(drill)
+    change(drill)
     left = list(drill.state.resources)
     drill.stores.fails.add('web/files')
     _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
@@ -1564,7 +1779,7 @@ def test_once_an_instance_has_ended_the_copies_stand_and_the_rest_are_terminated
 
 
 def test_a_step_that_has_passed_is_not_run_over_once_an_instance_has_ended(drill: Drill) -> None:
-    """Step 1 run over finds no day-1 chain to destroy, and with its pass gone no later step runs."""
+    """Step 1 run over drops its pass first, and with that gone no later step runs."""
     _ask_to_terminate(drill, ended=1)
 
     assert drill.run('1') == cli.REFUSED
@@ -1806,17 +2021,6 @@ def test_a_whole_step_3_terminates_and_reads_the_loss(drill: Drill) -> None:
     assert drill.stand.ran('credentials', 'derived', 'oci-physical', 'read', VIP_OCID, VOLUME_OCID)
 
 
-def test_a_destroy_whose_plan_is_more_than_the_day_1_chain_is_not_made(drill: Drill) -> None:
-    assert drill.run('0') == cli.DONE
-    day1 = [each['urn'] for each in drill.state.resources if scope.DAY1.of([each['urn']])]
-    plan = [{'op': 'delete', 'urn': urn} for urn in (*day1, SYSTEM_DISK_URN)]
-    drill.stand.answer('pulumi', 'destroy', '--preview-only', reply=done(json.dumps({'steps': plan})))
-
-    assert drill.run('1') == cli.STOPPED
-
-    assert drill.stand.ran('pulumi', 'destroy', '--yes') == []
-
-
 def test_a_gateway_that_cannot_be_read_after_the_loss_is_owed_and_holds_nothing_up(drill: Drill) -> None:
     _instances(drill)
     drill.stand.answer('ssh', reply=done(exit=255, err='connection timed out'))
@@ -1827,16 +2031,21 @@ def test_a_gateway_that_cannot_be_read_after_the_loss_is_owed_and_holds_nothing_
     assert drill.record().fact(steps.OWED)
 
 
-def test_a_target_list_off_its_count_runs_nothing(drill: Drill) -> None:
-    drill.passed('0')
-    listed = '\n'.join(
-        f'    URN: urn:pulumi:physical::kluster::{scope.TALOS_DAY1}$talos:x:Y::n{index}' for index in range(5)
-    )
-    drill.stand.answer('pulumi', 'stack', '--show-urns', reply=done(listed))
+@pytest.mark.parametrize('left', [5, 0])
+def test_a_chain_short_before_the_run_touched_it_runs_nothing(drill: Drill, left: int) -> None:
+    """A chain that is gone passes step 1 only where this run may have taken it, and not where one stood down before it did."""
+    assert (drill.run('0'), drill.run('1')) == (cli.DONE, cli.DONE)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+    assert drill.run(require_main=_behind_main) == cli.REFUSED
+    drill.person.answers.update(operator().answers)
+    assert drill.run('0') == cli.DONE
+    commands = len(drill.stand.ran('pulumi', 'state'))
+    gone = _day_1_urns(drill)[left:]
+    drill.state.resources = [each for each in drill.state.resources if each['urn'] not in gone]
 
     assert drill.run('1') == cli.STOPPED
 
-    assert drill.stand.ran('pulumi', 'destroy') == []
+    assert len(drill.stand.ran('pulumi', 'state')) == commands
 
 
 def test_a_plan_stepping_outside_the_scope_is_not_applied(drill: Drill) -> None:
@@ -3446,6 +3655,13 @@ def test_each_steps_targets_find_their_count_in_the_program(registered: list[str
     assert len(targets.of(registered)) == targets.count
 
 
+def test_step_1_names_every_resource_the_day_1_component_holds(registered: list[str]) -> None:
+    """One it left in state would stand there as made before the loss, and the rebuild would not make it again."""
+    held = [urn for urn in registered if f'::{scope.TALOS_DAY1}$' in urn]
+
+    assert scope.DAY1.of(registered) == held
+
+
 def test_the_losss_targets_find_their_count_in_the_program(registered: list[str]) -> None:
     sets = sum(1 for urn in registered if scope.BACKEND_SETS.search(urn))
     targets = scope.loss(sets)
@@ -3609,11 +3825,6 @@ def test_step_0_is_not_run_again_once_a_later_step_has_started(drill: Drill, lat
     assert drill.record().times(later)[0] is not None
 
 
-def _interrupted(argv: tuple[str, ...]) -> Completed:
-    del argv
-    raise KeyboardInterrupt
-
-
 def test_a_ctrl_c_during_step_0s_first_copies_says_what_is_still_frozen(drill: Drill) -> None:
     drill.stand.answer('kubectl', 'create', 'job', reply=_interrupted)
 
@@ -3702,7 +3913,7 @@ def test_the_recorder_is_stopped_ahead_of_the_import_and_with_a_run_that_stops(d
 
 def test_the_recorder_ends_with_a_run_that_stops(drill: Drill) -> None:
     assert drill.run('0') == cli.DONE
-    drill.stand.answer('pulumi', 'destroy', reply=done(exit=1))
+    drill.stand.answer('pulumi', 'state', 'delete', reply=done(exit=1))
 
     assert drill.run('1') == cli.STOPPED
 

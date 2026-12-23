@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import hashlib
 import ipaddress
 import json
 import re
@@ -563,10 +564,10 @@ def _give_back(ctx: Context) -> list[Completed]:
 
 
 def _stand_down(ctx: Context) -> None:
-    """A run that does not go: the applications back, every backup on its schedule, `physical`'s state as it was, and `deploy.yml` enabled."""
+    """A run that does not go: what its record says it stopped, suspended or changed given back, and `deploy.yml` enabled."""
     ctx.note(
-        "the run does not go: giving the applications back, resuming the backup schedules, putting `physical`'s state "
-        'back and enabling deploy.yml'
+        "the run does not go: giving back what it stopped, suspended or changed in `physical`'s state, and enabling "
+        'deploy.yml'
     )
     # The next run starts at the freeze again, asks for the word again, and
     # takes its last copies again: an application that is back writes past the
@@ -579,7 +580,7 @@ def _stand_down(ctx: Context) -> None:
     given = _give_back(ctx)
     resumed = [
         ctx.kubectl('-n', job.namespace, 'patch', 'cronjob', job.cronjob, '-p', '{"spec":{"suspend":false}}')
-        for job in schedule.METRICS_BACKUPS.values()
+        for job in (schedule.METRICS_BACKUPS.values() if ctx.record.fact(SUSPENDED) else ())
     ]
     # Recorded as resumed only once every schedule took its patch, so that a
     # later stop still names the schedules a failed patch left suspended.
@@ -608,26 +609,55 @@ def _stand_down(ctx: Context) -> None:
 # `physical`'s state, which steps 1 and 2 change and a stand-down puts back.
 # --------------------------------------------------------------------------
 
-#: What matches no resource, so that a digest of the state leaves none out.
-_NOTHING = re.compile(r'(?!)')
+type Deployment = dict[str, Any]
 
 
-def _state(ctx: Context) -> str:
-    """A digest of `physical`'s whole state, secrets included; refused where it is not read."""
-    digest = readings.outside(
-        ctx.pulumi(PHYSICAL, 'stack', 'export', '--show-secrets', secret=True),
-        _NOTHING,
-    )
-    if isinstance(digest, NoReading):
-        raise Refused(digest.why)
-    return digest
+def _deployment(ctx: Context) -> Deployment:
+    """`physical`'s whole state as it stands, its secrets readable; refused where it is not read.
+
+    Every resource with every field, and the operations left pending, less the
+    manifest, whose time each write moves.
+    """
+    export = ctx.pulumi(PHYSICAL, 'stack', 'export', '--show-secrets', secret=True)
+    if not export.ok:
+        raise Refused(readings.failed(export, 'the export of physical with its secrets').why)
+    if not scope.resources(export.out):
+        raise Refused(readings.NOT_AN_EXPORT.why)
+    deployment = cast('Deployment', json.loads(export.out)['deployment'])
+    return {key: value for key, value in deployment.items() if key != 'manifest'}
+
+
+def _entries(held: Deployment) -> list[dict[str, Any]]:
+    return cast('list[dict[str, Any]]', held['resources'])
+
+
+def _urns(held: Deployment) -> list[str]:
+    return [str(resource.get('urn')) for resource in _entries(held)]
+
+
+def _digest(held: Deployment) -> str:
+    return hashlib.sha256(json.dumps(held, sort_keys=True).encode()).hexdigest()
 
 
 def _keep_state(ctx: Context) -> Verdict:
-    """The state as it stands ahead of the destroy, kept; a state the run has changed already is not kept over it."""
+    """The state as it stands ahead of the day-1 chain's delete, kept; a state the run has changed already is not kept over it."""
     if ctx.record.fact(STATE_CHANGED):
         return PASS
-    ctx.record.keep_fact(STATE_FOUND, _state(ctx))
+    held = _deployment(ctx)
+    if pending := cast('list[object]', held.get('pending_operations') or []):
+        # An import drops them, and with them the record of what a killed create may have made.
+        ctx.note(
+            f"`physical`'s state holds {len(pending)} operation(s) pending. {BACK_TO_THE_BASELINES} once "
+            'framework/ci.md §3.3 has settled them'
+        )
+        return FAIL
+    # Step 6 holds the state to the baselines, and past the loss nothing takes them again.
+    moved = _nothing_else_moved(ctx)
+    if moved is FAIL:
+        ctx.note(f"`physical`'s state does not read as its baselines do. {BACK_TO_THE_BASELINES}")
+    if moved is not PASS:
+        return moved
+    ctx.record.keep_fact(STATE_FOUND, _digest(held))
     export = ctx.export()
     if not export.ok:
         ctx.note(readings.failed(export, 'the export of physical').why)
@@ -637,22 +667,28 @@ def _keep_state(ctx: Context) -> Verdict:
     return PASS
 
 
-def _change_state(ctx: Context, *command: str) -> Verdict:
-    """One `pulumi` command that changes `physical`'s state alone, and the state it left, read whether or not it passed."""
-    ctx.record.keep_fact(STATE_LEFT, None)
+def _change_state(ctx: Context, held: Deployment, leaves: list[dict[str, Any]], *command: str) -> Verdict:
+    """One `pulumi` command that leaves `physical`'s state as `held` with `leaves` as its resources.
+
+    Both states are recorded ahead of it, so that a run killed at the command
+    still tells what the command left from what somebody else changed since.
+    """
+    ctx.record.keep_fact(STATE_OURS, [_digest(held), _digest(held | {'resources': leaves})])
     ctx.record.keep_fact(STATE_CHANGED, True)
-    done = ctx.pulumi(PHYSICAL, *command, '--yes', mode=Mode.SHOWN)
-    try:
-        ctx.record.keep_fact(STATE_LEFT, _state(ctx))
-    except Refused as exc:
-        ctx.note(f'the state it left is not read: {exc}')
-    return _verdict(done.ok)
+    return _verdict(ctx.pulumi(PHYSICAL, *command, '--yes', mode=Mode.SHOWN).ok)
+
+
+def _ours(ctx: Context) -> list[str]:
+    return cast('list[str]', ctx.record.fact(STATE_OURS) or [])
 
 
 def _state_left(ctx: Context) -> Verdict:
-    """The state as the step left it, read again where the reading beside its command failed."""
-    if ctx.record.fact(STATE_LEFT) is None:
-        ctx.record.keep_fact(STATE_LEFT, _state(ctx))
+    """The state held to the one the step's command leaves, which is the run's from here on."""
+    left = _ours(ctx)[-1:]
+    if [_digest(_deployment(ctx))] != left:
+        ctx.note(f"`physical`'s state is not the one this step's command leaves: {SOMEBODY_ELSES}")
+        return FAIL
+    ctx.record.keep_fact(STATE_OURS, left)
     return PASS
 
 
@@ -667,16 +703,15 @@ def _put_back(ctx: Context) -> str | None:
         return None
     found = ctx.record.fact(STATE_FOUND)
     try:
-        # An import takes a moment after which a stopped run finds the state back already.
-        if (now := _state(ctx)) != found:
-            if now != ctx.record.fact(STATE_LEFT):
-                return (
-                    "the state is not the one the drill's last change of it left, so an import may take back a change"
-                )
+        # An import writes over whatever stands, so the state is read right ahead of it and held to
+        # what this run knows of it. A run stopped behind its import finds the state back already.
+        if (now := _digest(_deployment(ctx))) != found:
+            if now not in _ours(ctx):
+                return SOMEBODY_ELSES
             done = ctx.pulumi(PHYSICAL, 'stack', 'import', '--file', str(STATE_KEPT))
             if not done.ok:
                 return readings.failed(done, 'the import').why
-            if _state(ctx) != found:
+            if _digest(_deployment(ctx)) != found:
                 return 'the state the import left is another one'
         _state_is_back(ctx)
         if not _preview(ctx, PHYSICAL):
@@ -717,9 +752,11 @@ TAGGED = 'claims off their schedules'
 STOPPED = 'stopped'
 #: The fact that the run has changed `physical`'s state, in steps 1 and 2.
 STATE_CHANGED = 'state changed'
-#: A digest of that state as step 1 found it, and as the run's last change of it left it.
+#: A digest of that state as step 1 found it.
 STATE_FOUND = 'state found'
-STATE_LEFT = 'state left'
+#: The digests of the state the run's last change of it met and of the one it
+#: leaves; once its step has passed, of the second alone.
+STATE_OURS = 'state ours'
 #: The backed claims `apps` declares.
 CLAIMS = 'claims'
 #: The databases `apps` declares.
@@ -742,6 +779,10 @@ UP_TO_THE_REBUILD = ('1', '2', LOSS, '4')
 
 #: The answer that stands a stopped run down.
 STAND_DOWN = 'stand down'
+#: What a state changed ahead of the run's own change of it leads to.
+BACK_TO_THE_BASELINES = f'Answer `{STAND_DOWN}`, which leaves it as it is, and step 0 takes the baselines again'
+#: Why a state that is neither side of the run's last change of it is left as it is.
+SOMEBODY_ELSES = "it is not one the drill's last change of it met or leaves, so an import may take back a change"
 
 
 def _enable(ctx: Context) -> list[Completed]:
@@ -1063,33 +1104,52 @@ def _selected(ctx: Context, targets: scope.Targets, found: Sequence[str], what: 
     return selected
 
 
+def _day1_standing(ctx: Context, held: Deployment) -> list[str]:
+    """The day-1 chain as `held` lists it; where it stands whole, the run has taken none of it.
+
+    A part of it says nothing of what the run did: somebody's `up` behind the
+    command makes some of the chain again and fails at the rest.
+    """
+    standing = scope.DAY1.of(_urns(held))
+    if len(standing) == scope.DAY1.count:
+        ctx.record.keep_fact(STATE_CHANGED, False)
+    return standing
+
+
 def _day1(ctx: Context) -> Verdict:
-    selected = _targets(ctx, scope.DAY1, 'the day-1 chain')
+    """The day-1 chain out of state by one edit of it, which `pulumi` makes whole or not at all."""
+    held = _deployment(ctx)
+    if not _day1_standing(ctx, held) and ctx.record.fact(STATE_CHANGED):
+        # `state left` holds the rest of the state to what the command leaves.
+        ctx.note('the day-1 chain is out of state already')
+        return PASS
+    selected = _selected(ctx, scope.DAY1, _urns(held), 'the day-1 chain')
     if selected is None:
         return FAIL
-    command = ('destroy', '--run-program', *(f'--target={urn}' for urn in selected))
-    previewed = ctx.pulumi(PHYSICAL, *command, '--preview-only', '--json', quiet=True)
-    if not previewed.ok:
-        ctx.note(readings.failed(previewed, "the destroy's preview").why)
-        return NO_READING
-    if (plan := scope.planned(previewed.out)) is None:
-        ctx.note('what the preview printed is not a plan: nothing is run')
-        return NO_READING
-    if sorted(plan) != sorted(('delete', urn) for urn in selected):
-        ctx.note('\n'.join(f'{op} {urn}' for op, urn in plan) or '(nothing)')
-        ctx.note('the plan is not the delete of those resources and nothing else: nothing is run')
+    if _digest(held) != ctx.record.fact(STATE_FOUND):
+        ctx.note(f"nothing is run: `physical`'s state is not the one this step kept. {BACK_TO_THE_BASELINES}")
         return FAIL
-    return _change_state(ctx, *command)
+    leaves = [each for each in _entries(held) if each.get('urn') not in selected]
+    taken = _change_state(ctx, held, leaves, 'state', 'delete', *selected)
+    if taken is not PASS:
+        _ = _day1_standing(ctx, _deployment(ctx))
+    return taken
 
 
 def _unprotect(ctx: Context) -> Verdict:
-    selected = _targets(ctx, scope.DISKS, "the worker's disks")
+    held = _deployment(ctx)
+    selected = _selected(ctx, scope.DISKS, _urns(held), "the worker's disks")
     if selected is None:
         return FAIL
-    if _state(ctx) != ctx.record.fact(STATE_LEFT):
-        ctx.note("nothing is run: `physical`'s state is not the one the drill's last change of it left")
+    if _digest(held) not in _ours(ctx):
+        ctx.note(f"nothing is run on `physical`'s state: {SOMEBODY_ELSES}")
         return FAIL
-    return _change_state(ctx, 'state', 'unprotect', *selected)
+    # A protection that is off is left out of the state.
+    leaves = [
+        {key: value for key, value in each.items() if key != 'protect'} if each.get('urn') in selected else each
+        for each in _entries(held)
+    ]
+    return _change_state(ctx, held, leaves, 'state', 'unprotect', *selected)
 
 
 # --------------------------------------------------------------------------
@@ -1574,8 +1634,11 @@ def _physical_converges(ctx: Context) -> Verdict:
 
 
 def _nothing_else_moved(ctx: Context) -> Verdict:
-    kept = _compare(ctx, readings.PROTECTED, _protected(ctx))
-    digest = _compare(ctx, readings.OUTSIDE, _outside(ctx))
+    protected, outside = _protected(ctx), _outside(ctx)
+    kept = _compare(ctx, readings.PROTECTED, protected)
+    digest = _compare(ctx, readings.OUTSIDE, outside)
+    if isinstance(protected, NoReading) or isinstance(outside, NoReading):
+        return NO_READING
     return _verdict(kept and digest)
 
 
@@ -2715,7 +2778,7 @@ STEPS: tuple[Step, ...] = (
     Step(
         '1',
         'the day-1 chain leaves state',
-        (Part('state kept', _keep_state), Part('destroy', _day1), Part('state left', _state_left)),
+        (Part('state kept', _keep_state), Part('state delete', _day1), Part('state left', _state_left)),
         on_stop=_still_frozen,
     ),
     Step(

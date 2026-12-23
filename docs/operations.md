@@ -3039,14 +3039,17 @@ replacement: §3.6, and §3.7 where no member is left.
     **A run that stops while every instance runs can give everything
     back**: each application its count, each claim's source its
     schedule, the metrics stores' schedules, `physical`'s state and the
-    two workflows. Where the capacity reading of step 0 does not pass,
-    or the word is not given, the drill does so at once. Wherever else
-    one of steps 0 to 3 stops, at any part, the drill says what is still
-    frozen, the stopped applications among it, and asks: `stand down`
-    gives it back, and anything else leaves it for the step to go on
-    from. A step refused because the working copy is behind `main` asks
-    as well, since a stand-down writes nothing from the working copy.
-    The drill names each command that did not take, to be run by hand.
+    two workflows. It gives back what its record says it took: the
+    metrics stores' schedules are resumed only where the run suspended
+    them, and the state is imported only where the run changed it. Where
+    the capacity reading of step 0 does not pass, or the word is not
+    given, the drill does so at once. Wherever else one of steps 0 to 3
+    stops, at any part, the drill says what is still frozen, the stopped
+    applications among it, and asks: `stand down` gives it back, and
+    anything else leaves it for the step to go on from. A step refused
+    because the working copy is behind `main` asks as well, since a
+    stand-down writes nothing from the working copy. The drill names
+    each command that did not take, to be run by hand.
 
     **What was given back is taken again from step 0.** The last copies
     are void once an application runs, and so is the word. Step 0 run
@@ -3062,13 +3065,26 @@ replacement: §3.6, and §3.7 where no member is left.
     the one step 1 found, and shows a refreshed preview of `physical`:
     what that plans is said, and left.
 
-    **The import takes back nobody else's change.** It runs only over
-    the state the drill's own last change left, read as a digest of
-    every resource. Over any other state it is refused. The applications
-    and the backups are given back all the same, and `deploy.yml` stays
-    disabled, since the chain's next run would apply `physical` as it
-    stands. The drill names the file, to compare with the state, and the
-    command that imports it by hand.
+    **The import takes back nobody else's change.** Ahead of each
+    command that changes the state, the drill records a digest of the
+    whole state as the command meets it and as the command leaves it, so
+    that a drill killed at the command still knows both sides of it. The
+    import runs only where the state, read right ahead of it, is one of
+    the two. Over any other state it is refused, however the run was
+    killed, resumed or stood down. The applications and the backups are
+    given back all the same, and `deploy.yml` stays disabled, since the
+    chain's next run would apply `physical` as it stands. The drill
+    names the file, to compare with the state, and the command that
+    imports it by hand.
+
+    **A write that lands inside one of the drill's own is lost, and
+    nothing shows it.** `pulumi` locks the stack for its write alone, so
+    three short moments stay open to somebody else's change: between the
+    reading and the import, and inside `state delete` and `state
+    unprotect`, between the command's own read and its write.
+    `deploy.yml`, disabled from step 0 on, keeps the chain out of them.
+    Only a person is left to run a command that writes `physical`'s
+    state, and nobody does while step 1, step 2 or a stand-down runs.
 
     **A controller that serves another certificate than the committed
     one stops step 0** before anything is lost: step 8 gives the rebuilt
@@ -3089,25 +3105,46 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **Step 1: the day-1 chain leaves state.** `drill rebuild 1` keeps
     `physical`'s state beside the record, which a second run of the step
-    does not write over, lists the resources of the day-1 chain and
-    destroys them, running the program, once the list holds six and the
-    destroy's preview deletes the same six and nothing else: one
-    `ConfigurationApply` per node, the `Bootstrap` and the `Kubeconfig`.
-    Their delete resets nothing, because `on_destroy` keeps `reset` off
-    (`components/talos`): every node still answers `talosctl version`.
+    does not write over once the chain has left, lists the resources of
+    the day-1 chain, and takes them out of state with one `pulumi state
+    delete` once the list holds six: one `ConfigurationApply` per node,
+    the `Bootstrap` and the `Kubeconfig`. The command runs no program
+    and calls no provider, so no node is asked anything and every node
+    still answers `talosctl version`.
 
-    The destroy runs the program, although the worker's disk is not
-    among its targets. The disk's `before_delete` hook (§3.2) is
-    recorded in state with it, and the engine runs no delete hook
-    without the program (declarative/physical.md §3), so a `destroy`
-    without `--run-program` refuses while any resource in the stack's
-    state records a delete hook, whichever resources it targets.
+    **The six leave together or not at all.** The command is one edit of
+    the state, and `pulumi` refuses the whole of it where one of the six
+    is protected or not in the state, or where a resource outside them
+    depends on one. A step that stops at it, at any point, therefore
+    leaves the state as it was or without the chain, and `drill rebuild`
+    reads which and goes on. A `pulumi` interrupted or killed at its
+    write can leave the stack's lock behind, on which the drill's next
+    change of the state stops with `the stack is currently locked`:
+    framework/ci.md §3.3 removes it.
+
+    **The state is held to what the run knows of it, on both sides of
+    the command.** Ahead of it, the step refuses a state whose
+    `protected` or `outside` is not its baseline, since step 6 holds it
+    to both and nothing takes them again past the loss; a list that does
+    not hold six, where something else took a resource of the chain out
+    of state or the program declares one more than the drill knows; and
+    a state changed since the step kept it. `stand down` leaves each of
+    those as it is and leads back to step 0, whose preview of `physical`
+    says what moved. Behind the command, a state that is not the one it
+    leaves holds somebody else's change, and the step stops there too.
+
+    **A state that holds an operation pending is refused as well**, as a
+    killed deploy leaves one. Step 0's preview passes over it, and the
+    import of a stand-down would drop its record, which tells what the
+    deploy may have made. The run is stood down, framework/ci.md §3.3
+    settles the operation, and step 0 starts again.
 
     **Step 2: the worker's disks lose their protection.** `drill rebuild
     2` takes the protection off the system disk of §3.2 and off the pool
     disk in `physical`'s state, once its list holds those two, since
     step 5 replaces both. It is refused over a state that is not the one
-    step 1 left.
+    step 1 left, and a step stopped at its command goes on as step 1
+    does.
 
     **Step 3: the last copies, and the loss.** `drill rebuild 3` stops
     the applications, copies every store, and terminates the instances.
@@ -3792,13 +3829,6 @@ replacement: §3.6, and §3.7 where no member is left.
     -   whether a targeted `destroy` of an instance refuses while a
         protected dependent stays outside the targets, or drops it; the
         termination of step 3 stands either way;
-    -   after an actual loss, whether step 1's deletes go through with
-        no node to reach; a resource whose delete does not go through
-        leaves state with `ci-stack physical state delete`. Step 1's destroy runs
-        the program, and with every instance still in state its own
-        preview reads the health gate and stops there; step 4's refresh,
-        run ahead of it, leaves the addresses unknown and the gate
-        unread;
     -   whether step 5's reset of the old worker exits 0 inside its four
         minutes with no control plane up, and whether a control plane
         then lists one peer labeled `worker`.
@@ -4127,7 +4157,7 @@ replacement: §3.6, and §3.7 where no member is left.
 
     | | This runbook | §3.5 |
     | --- | --- | --- |
-    | The day-1 chain | stays in state, so the `Bootstrap` is not run again | destroyed from state and created again, which bootstraps an empty etcd |
+    | The day-1 chain | stays in state, so the `Bootstrap` is not run again | taken out of state and created again, which bootstraps an empty etcd |
     | The worker | kept, with its `local-path` data, and rebooted | replaced |
     | The sealing key, and every object | kept, as of the snapshot | lost, and declared again by both stacks |
     | Applies | wherever a snapshot in the bucket restores | where none does |
