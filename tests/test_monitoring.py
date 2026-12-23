@@ -1674,7 +1674,9 @@ def test_the_dashboard_is_a_configmap_the_charts_sidecar_hands_to_grafana(applie
 
     assert metadata['labels'] == {'grafana_dashboard': '1'}
     assert metadata['namespace'] == conventions.MONITORING_NAMESPACE
-    assert 'dashboards' not in _values(applied)['grafana'].get('sidecar', {})
+    # The values leave what the sidecar collects at those defaults.
+    collected = {'enabled', 'label', 'labelValue', 'resource', 'resourceName', 'searchNamespace'}
+    assert collected.isdisjoint(_values(applied)['grafana']['sidecar'].get('dashboards', {}))
 
 
 def test_every_reading_has_a_panel_computing_it_and_an_earlier_period_from_the_history(

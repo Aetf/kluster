@@ -733,7 +733,16 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
             # The datasources are the chart's own configuration, read at
             # start, and its checksum on the pod template rolls Grafana when
             # they change; the sidecar that would follow them is off.
-            'sidecar': {'datasources': {'enabled': False}},
+            'sidecar': {
+                'datasources': {'enabled': False},
+                # The dashboards' sidecar writes them to the root of the volume
+                # it shares with Grafana, and the chart renders where Grafana
+                # reads them from this same value. The stack's default is a
+                # folder under that root which only the sidecar's first write
+                # creates, and a Grafana that starts ahead of that write logs
+                # an error for the folder it cannot read.
+                'dashboards': {'defaultFolderName': ''},
+            },
             'datasources': {
                 'datasources.yaml': {
                     'apiVersion': 1,
