@@ -128,14 +128,39 @@
   // §3), and a branch someone else has committed to is one renovate leaves
   // alone: it would neither rebase it nor move it to a newer release. Naming
   // the workflow's author keeps the branch renovate's own, so a newer release
-  // -- or an advance of `main`, which `rebaseWhen: auto` follows under the
-  // strict protection -- recreates the branch from renovate's commit, dropping
-  // the regeneration, which the workflow then redoes on the new head. The
-  // address is the one the workflow commits with, and a test holds the two
-  // spellings equal.
+  // or a rebase (`rebaseWhen` below) recreates the branch from renovate's
+  // commit, dropping the regeneration, which the workflow then redoes on the
+  // new head. The address is the one the workflow commits with, and a test
+  // holds the two spellings equal.
   gitIgnoredAuthors: [
     'github-actions[bot]@users.noreply.github.com',
   ],
+  // When renovate rebases a branch it has open. Each rebase runs the pull
+  // request's whole CI again, so a branch is rebased on a conflict alone
+  // unless something merges it with nobody there. That is noop-automerge,
+  // which cannot merge a branch behind `main` and does not bring one up to
+  // date: a branch it could take would fall behind and wait with nobody
+  // told. So each update whose pull request can hold to its allow-list
+  // (framework/ci.md §3) sets `behind-base-branch`, which rebases the branch
+  // on every advance of `main`: lock file maintenance over `uv.lock`, the two
+  // groups that move `Pulumi.yaml`'s `packages:` block alone, and a security
+  // fix (`vulnerabilityAlerts` below). A branch takes the value of one of its
+  // updates, so a group is set whole. A test holds the groups that move the
+  // block to it.
+  //
+  // Any other pull request is merged by a person, who brings it up to date
+  // first (docs/operations.md §1). Whatever this is set to, a release newer
+  // than the one proposed recreates a branch nobody else has committed to,
+  // and a branch a person has committed to is left alone until the rebase
+  // box in its pull request is ticked.
+  rebaseWhen: 'conflicted',
+  // A security fix whose release the requirement already admits moves
+  // `uv.lock` alone (`rangeStrategy: update-lockfile`, renovate's default
+  // here), so noop-automerge can take it. The value reaches every security
+  // fix, one that edits another file among them.
+  vulnerabilityAlerts: {
+    rebaseWhen: 'behind-base-branch',
+  },
   // Merging is the CI's job, not renovate's: noop-automerge merges a PR whose
   // every changed path is on its allow-list — `uv.lock`, and a bump of
   // `Pulumi.yaml`'s `packages:` block with the `sdks/` it regenerates — once it has proven the preview is
@@ -189,6 +214,19 @@
       // written out so that a change in that resolution reaches the bounds
       // through a reader.
       rangeStrategy: 'replace',
+    },
+    {
+      // Lock file maintenance over `uv.lock`, the lock of `pyproject.toml`,
+      // which changes nothing else, so noop-automerge can take it
+      // (`rebaseWhen` above). The maintenance of `mise.lock`, the lock of
+      // `mise.toml`, waits for a reader.
+      matchFileNames: [
+        'pyproject.toml',
+      ],
+      matchUpdateTypes: [
+        'lockFileMaintenance',
+      ],
+      rebaseWhen: 'behind-base-branch',
     },
     {
       // The build environments' pins (`[tool.uv] build-constraint-dependencies`
@@ -769,8 +807,8 @@
       // only a build its compiled-in table names, checked against the sha256
       // the table carries. A patch the `python` tags carry before the pinned
       // uv knows a build of it is red at `uv sync`, and a reader leaves it
-      // there: once the toolchain's uv bump that adds the build lands,
-      // renovate rebases this one onto it and it goes green. The two cannot
+      // there: once the toolchain's uv bump that adds the build lands, a
+      // rebase onto it (docs/operations.md §1) turns it green. The two cannot
       // share a pull request: renovate gives a patch it buckets apart a
       // branch of its own, its group's slug prefixed `patch-`, so a group
       // name here would not reach the toolchain's branch. The release age is
@@ -1459,23 +1497,27 @@
       // with. One dependency written once per SDK, so one bump moves every
       // entry and regenerates every SDK; alone, because a bridge release
       // changes how each of them is generated, the way a toolchain bump
-      // changes how every check runs.
+      // changes how every check runs. It edits the `packages:` block alone,
+      // so noop-automerge can take it (`rebaseWhen` above).
       matchDepNames: [
         'pulumi/pulumi-terraform-provider',
       ],
       groupName: 'terraform-provider bridge',
       groupSlug: 'bridge',
+      rebaseWhen: 'behind-base-branch',
     },
     {
       // The upstream providers those SDKs bridge. Grouped, so one regeneration
       // covers whatever moved. All three render in `physical`, which has no
       // PR preview (framework/ci.md §3), so a bump surfaces where every other
-      // provider-SDK bump does: as a diff in `plan-physical` on main.
+      // provider-SDK bump does: as a diff in `plan-physical` on main. Their
+      // bumps edit the `packages:` block alone too, as the bridge's do.
       matchDatasources: [
         'terraform-provider',
       ],
       groupName: 'bridged terraform providers',
       groupSlug: 'bridged-providers',
+      rebaseWhen: 'behind-base-branch',
     },
     {
       // The gateway's container root filesystems. `physical` has no PR preview

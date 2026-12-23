@@ -186,6 +186,23 @@ answers for it on that route: the stack turns the default `kubernetes`
 provider off, so a resource sent to the default provider fails that
 preview with `denydefaultprovider not registered`.
 
+**Renovate keeps a pull request up to date with `main` only where
+noop-automerge can take it**, because every rebase runs the pull
+request's whole CI again (`rebaseWhen` in `renovate.json5`). It rebases
+any other one on a conflict, or when what the pull request proposes
+changes, a newer release among the reasons, as long as nobody has
+committed to its branch. Otherwise, that branch falls behind `main`,
+which takes no branch behind it, so whoever merges it brings it up to
+date right before the merge. Ticking the rebase box in its description
+does that: renovate recreates the branch on `main`, and CI runs on the
+new head. The box drops every commit renovate did not write.
+`sdk-regenerate.yml` redoes its own. A branch a person finished by hand,
+with `mise lock` or `update_crds`, would lose that work, and renovate
+leaves such a branch alone until the box is ticked: neither a conflict
+nor a newer release moves it. So whoever merges it rebases it with
+`jj rebase -d main` and pushes it; `dispatch merge` does that only where
+a live dispatch names the branch (framework/dispatch.md §2.1).
+
 | Surface | PR opened by | Applied by | Policy |
 | --- | --- | --- | --- |
 | Talos version (machine-config pin + Image Factory schematic + `mise.toml`'s `talosctl`) | renovate (GitHub-releases datasource) | `physical` stack for the pin and the schematic; `talosctl upgrade` by hand, one node at a time in §2.1's order (declarative/physical.md §2) | Reviewed; one pull request moves `versions:talos` and the `talosctl` pin together, because `tests/test_talos_validate.py` holds the two equal; §2.1 runbook. A release that moves the nodes' kernel is followed, once a node runs it, by the reading declarative/physical.md §2 gives for the kubelet's throttle on a container's memory, which says whether that workaround goes; until it does, its `OOM_TRIGGER` is held against the first case of the new release's `DefaultOOMTriggerExpression` |

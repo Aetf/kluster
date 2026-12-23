@@ -1132,17 +1132,24 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     provider-SDK bump does —
     as a diff in `plan-physical` on `main` (the residual accepted under
     H3 below).
-    **A rebase heals itself.** Renovate's `rebaseWhen: auto` resolves
-    to *behind-base-branch* here, because `main`'s protection requires
-    an up-to-date branch, and `gitIgnoredAuthors` naming the workflow's
-    address keeps the branch renovate's own — so on each advance of
-    `main`, renovate rebases the branch from its own commit and the
+    **A rebase heals itself.** Renovate rebases a bridge or
+    bridged-provider bump on every advance of `main`
+    (`rebaseWhen: behind-base-branch` in `renovate.json5`), because
+    `main`'s protection requires an up-to-date branch and the unattended
+    merge brings none up to date. `gitIgnoredAuthors` naming the
+    workflow's address keeps the branch renovate's own, so on each
+    advance renovate rebases the branch from its own commit and the
     regeneration is dropped; the workflow regenerates on the new head,
     pushes as the App again, and that head's runs start as the first
     one's did. The alternative — a branch renovate would not touch once
     the workflow committed to it — is a bump that goes stale instead,
     and stays stale on a newer release too, which is why the loop is the
-    accepted side.
+    accepted side. The Kubernetes provider's bump waits for a reader, so
+    an advance of `main` leaves it as it is: renovate rebases it on a
+    conflict, on a newer release or when it is asked to, and the workflow
+    regenerates on each of those heads. Once a person has committed to
+    the branch, as a bump that moves the `helm` pin by hand needs, only
+    asking moves it, and that drops the commit (operations.md §1).
     **What the App's key buys and what it costs.** The regeneration
     takes no App of its own: the
     dispatch App's permission set is `contents: write` and nothing else,
@@ -1160,6 +1167,21 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     changes no workflow file (threat-model.md §3.2). A merge route of the
     regeneration workflow's own is not part of it and never was: it
     would be a second copy of `prove`, for a proof it cannot improve on.
+-   **An advance of `main` runs CI again only on the renovate pull
+    requests that merge with nobody there.** Each rebase is a push, and
+    a push starts every workflow the pull request has, on runners the
+    next merge's head waits for. So `renovate.json5` sets
+    `rebaseWhen: conflicted`, and `behind-base-branch` on the updates
+    whose pull request can hold to noop-automerge's allow-list: lock
+    file maintenance over `uv.lock`, the bridge and bridged-provider
+    groups, and a security fix, which moves `uv.lock` alone where the
+    requirement already admits the fixed release. A candidate left
+    behind `main` would wait with nobody told, so the setting errs
+    toward rebasing: every security fix is kept up to date, one that
+    edits another file among them, and so is a candidate whose preview
+    is not empty. A test in `checks` holds each update that moves the
+    `packages:` block alone to it. Every other renovate pull request is
+    brought up to date by whoever merges it (operations.md §1).
 -   **Plan-pinning (`preview --save-plan` / `up --plan`) is deliberately
     not adopted** initially: it would guarantee merge applies exactly the
     reviewed plan, but adds plan-artifact plumbing and hard-fails on any

@@ -98,7 +98,7 @@ from kluster import conventions
 from kluster.components.overlay.flow_rules import SSH_PORT
 from kluster.conventions import forge
 from kluster.lib import stack_environment, versions
-from kluster.scripts import kubernetes_upgrade
+from kluster.scripts import kubernetes_upgrade, noop_automerge
 from kluster.scripts.credentials import slots
 from kluster.scripts.stack_plan import cli as stack_plan_cli
 
@@ -270,6 +270,46 @@ def test_the_runner_images_rule_outranks_the_github_actions_group() -> None:
     (actions,) = [index for index, rule in enumerate(rules) if 'github-actions' in rule.get('matchManagers', [])]
     (runners,) = [index for index, rule in enumerate(rules) if rule.get('matchDatasources') == [RUNNERS]]
     assert runners > actions, 'the runner-images rule must follow the github-actions rule'
+
+
+def test_renovate_keeps_every_bump_of_the_packages_block_up_to_date() -> None:
+    """A bump of the recipe's block that falls behind `main` is one the unattended merge drops.
+
+    `main` takes no branch behind it, and `noop-automerge.yml` brings none up
+    to date, so a bump it admits has to be one renovate rebases on every
+    advance of `main`, which `renovate.json5` asks for on the rule that groups
+    the bump. The managers are found by reading the block with each one's
+    pattern, so an SDK read by a manager of its own is held here too. A bump
+    that moves a requirement of `pyproject.toml` beside the block waits for a
+    reader, and is left out. Nothing on a pull request goes red for a bump
+    that is missed: it falls behind and waits, with nobody told.
+    """
+    config = renovate_config()
+    project = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']
+    required = {re.split(r'[^\w.-]', requirement, maxsplit=1)[0] for requirement in project['dependencies']}
+    recipe = (ROOT / noop_automerge.RECIPE).read_text()
+    block = re.search(rf'^{noop_automerge.BLOCK}:\n(?:[ #].*\n|\n)+', recipe, re.MULTILINE)
+    assert block is not None, f'{noop_automerge.RECIPE} holds no `{noop_automerge.BLOCK}:`'
+
+    moving = [
+        manager
+        for manager in config['customManagers']
+        if any(as_python_spells_it(pattern).search(block[0]) for pattern in manager['matchStrings'])
+        and manager.get('depNameTemplate') not in required
+    ]
+    assert moving, 'no manager moves the block alone'
+
+    kept = [rule for rule in config['packageRules'] if rule.get('rebaseWhen') == 'behind-base-branch']
+    dropped = [
+        manager['matchStrings']
+        for manager in moving
+        if not any(
+            rule.get('matchDepNames') == [manager.get('depNameTemplate')]
+            or rule.get('matchDatasources') == [manager['datasourceTemplate']]
+            for rule in kept
+        )
+    ]
+    assert dropped == [], f'renovate leaves the bumps these patterns read behind `main`: {dropped}'
 
 
 #: How an action from outside this repository is referenced (framework/ci.md
