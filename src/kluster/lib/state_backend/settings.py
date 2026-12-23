@@ -109,10 +109,14 @@ RCLONE_REPOSITORY = 'docker.io/rclone/rclone'
 RCLONE_TAG = '1.76.0'
 RCLONE_DIGEST = 'sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466'
 
-#: Every image the box runs, by name: its repository, tag and digest. The
-#: reference the box is rendered with is composed from the row
-#: (`_reference`), so an image the box runs is one a check of these rows
-#: reaches.
+#: Every container image the box runs, by name: its repository, tag and
+#: digest. A reference the box is rendered with is composed from its row by
+#: `_reference` and never written out, because the checks of the pins read
+#: these rows alone: `state-backend pins` asks each image's registry for its
+#: digest, and `tests/test_postgres_pin.py` holds each row to the one custom
+#: manager in `renovate.json5` that moves it. Plain tuples rather than
+#: `versions.ImagePin`, whose module imports Pulumi, which the dispatch hooks
+#: load this one without.
 IMAGES = {
     'postgres': (POSTGRES_REPOSITORY, POSTGRES_TAG, POSTGRES_DIGEST),
     'pgbouncer': (PGBOUNCER_REPOSITORY, PGBOUNCER_TAG, PGBOUNCER_DIGEST),

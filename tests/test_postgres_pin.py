@@ -7,13 +7,13 @@ the appliance's group by its file; `renovate.json5` puts the client's major
 there too, and leaves its minor releases in the toolchain group, since the
 image's tag names no minor.
 
-The image's own pin -- the repository, the major line's tag and the digest
-the box runs -- is read by one manager as the settings hold it, and a move of
-its digest replaces the box, so the rule for those moves gives them a window
-of one day a month, in a group of the appliance's image refreshes apart from
-its releases. Renovate opens a group's branch on the window of the update it
-sorts first, so every update on either branch carries that branch's one
-window.
+Every image the box runs is a row of `settings.IMAGES`, and each row is read
+by one custom manager as the settings hold it: the repository, the tag and
+the digest. A move of the Postgres image's digest replaces the box, so the
+rule for those moves gives them a window of one day a month, in a group of
+the appliance's image refreshes apart from its releases. Renovate opens a
+group's branch on the window of the update it sorts first, so every update on
+either branch carries that branch's one window.
 
 The client is read at all only through a rule of its own. The mise manager
 resolves the pin to the conda datasource under the bare package name, which
@@ -27,20 +27,21 @@ import tomllib
 from pathlib import Path
 from typing import cast
 
+import pytest
 from renovate_config import (
     Json5Object,
     Presents,
     as_python_spells_it,
-    custom_manager,
     effective,
     group,
     matchers,
     matches,
+    provably_matches,
     reaches,
     renovate_config,
 )
 
-from kluster.lib.state_backend import settings
+from kluster.lib.state_backend import render, settings
 
 ROOT = Path(__file__).parent.parent
 
@@ -54,13 +55,6 @@ PACKAGE = 'postgresql'
 
 #: The file every pin of the appliance lives in, which renovate groups by.
 APPLIANCE = 'src/kluster/lib/state_backend/settings.py'
-
-#: The image manager's pattern, as Python writes it out: the repository, the
-#: tag and the digest on three consecutive lines, captured together.
-IMAGE_MATCH_STRING = (
-    r"POSTGRES_REPOSITORY = '(?<depName>[\w./-]+)'\nPOSTGRES_TAG = '(?<currentValue>[\w.-]+)'"
-    r"\nPOSTGRES_DIGEST = '(?<currentDigest>sha256:[0-9a-f]{64})'"
-)
 
 
 def _for_the_client(rule: Json5Object) -> bool:
@@ -111,13 +105,73 @@ def test_renovate_moves_the_clients_major_with_the_appliance() -> None:
     assert toolchain_at < at
 
 
-def test_renovate_reads_the_image_the_box_runs() -> None:
-    """The image manager captures the repository, tag and digest the box's reference is made of."""
-    _ = custom_manager(renovate_config(), IMAGE_MATCH_STRING)
+#: The fields renovate looks a pin up and moves it by.
+PIN_FIELDS = ('datasource', 'depName', 'currentValue', 'currentDigest')
 
-    (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
 
-    assert f'{found["depName"]}:{found["currentValue"]}@{found["currentDigest"]}' == settings.POSTGRES_IMAGE
+def _pins_read_off_the_settings(config: Json5Object) -> list[tuple[str | None, ...]]:
+    """`PIN_FIELDS` of each pin the custom managers read off the settings, one for every match of a match string.
+
+    A field is the manager's template for it, or else the group of that name
+    its match string captures, and `None` where it has neither. A manager
+    whose file patterns might match the settings and are not proved to
+    (`matches` in `renovate_config.py`) fails the reading.
+    """
+    text = (ROOT / APPLIANCE).read_text()
+    pins: list[tuple[str | None, ...]] = []
+    for manager in config['customManagers']:
+        patterns = manager['managerFilePatterns']
+        if not any(matches(pattern, APPLIANCE) for pattern in patterns):
+            continue
+        assert provably_matches({'matchFileNames': patterns}, {'matchFileNames': (APPLIANCE,)}), (
+            f'whether this manager reads the settings is not read here:\n{manager}'
+        )
+        for written in manager['matchStrings']:
+            for found in as_python_spells_it(written).finditer(text):
+                captured = found.groupdict()
+                pins.append(tuple(manager.get(f'{field}Template', captured.get(field)) for field in PIN_FIELDS))
+    return pins
+
+
+@pytest.mark.parametrize('image', sorted(settings.IMAGES))
+def test_renovate_reads_every_image_of_the_box(image: str) -> None:
+    """One custom manager reads the image's row off the settings: the repository, the tag and the digest, together.
+
+    Renovate says nothing of a pin no manager reads, and the pin stays where
+    it is. The readings are counted by the repository's name, so a row no
+    manager reads fails at none and one that two managers read at two; a
+    single reading of another tag, digest or data source fails by its value.
+    """
+    repository, tag, digest = settings.IMAGES[image]
+    pins = _pins_read_off_the_settings(renovate_config())
+
+    read = [pin for pin in pins if pin[PIN_FIELDS.index('depName')] == repository]
+    assert len(read) == 1, f'the custom managers read {repository} off the settings {len(read)} times, not once: {pins}'
+    assert read == [('docker', repository, tag, digest)]
+
+
+def test_the_box_is_rendered_with_the_images_of_the_rows() -> None:
+    """The references the box is rendered with are those the rows of `settings.IMAGES` pin, and no other.
+
+    The case above and `state-backend pins` read the rows, so a reference
+    written out by hand would stay behind when its row moves, or be an image
+    neither of them checks. Each is the machine's `<row>_image`, so a
+    reference taken from another image's row fails as well.
+    """
+    box = render.machine(
+        ca_cert='',
+        server_cert='',
+        server_key='',
+        ssh_host_key='',
+        age_recipients=(),
+        dump_key_id='',
+        dump_key='',
+    )
+
+    rendered = {field: value for field, value in vars(box).items() if isinstance(value, str) and '@sha256:' in value}
+    assert rendered == {
+        f'{image}_image': f'{repository}:{tag}@{digest}' for image, (repository, tag, digest) in settings.IMAGES.items()
+    }
 
 
 def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() -> None:
@@ -138,11 +192,10 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
     merges them.
     """
     config = renovate_config()
-    (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
     # The custom manager reads the image from the appliance's settings, off Docker's data source.
     digest = {
-        'matchDepNames': (found['depName'],),
-        'matchPackageNames': (found['depName'],),
+        'matchDepNames': (settings.POSTGRES_REPOSITORY,),
+        'matchPackageNames': (settings.POSTGRES_REPOSITORY,),
         'matchManagers': ('custom.regex', 'regex'),
         'matchFileNames': (APPLIANCE,),
         'matchDatasources': ('docker',),

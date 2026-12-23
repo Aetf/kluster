@@ -1,25 +1,21 @@
 """The appliance's PgBouncer image is pinned the way its Postgres image is.
 
-The pin -- the repository, the release's tag and the digest the box runs --
-is read by one renovate manager as the settings hold it, a move of its digest
-replaces the box, so the rule for those moves gives them a window of one day
-a month, beside the Postgres image's and apart from the appliance's releases,
-and `state-backend pins` asks the registry the image lives in, GitHub's,
-whether it serves the pinned digest.
+A move of the pin's digest replaces the box, so the rule for those moves
+gives them a window of one day a month, beside the Postgres image's and apart
+from the appliance's releases, and `state-backend pins` asks the registry the
+image lives in, GitHub's, whether it serves the pinned digest.
+`tests/test_postgres_pin.py` holds that renovate reads the pin.
 """
 
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import cast
 from urllib import request as urllib_request
 
 import pytest
 from renovate_config import (
     Json5Object,
-    as_python_spells_it,
-    custom_manager,
     effective,
     enabled,
     reaches,
@@ -29,17 +25,8 @@ from renovate_config import (
 from kluster.lib.state_backend import settings
 from kluster.scripts.state_backend import provision
 
-ROOT = Path(__file__).parent.parent
-
 #: The file every pin of the appliance lives in, which renovate groups by.
 APPLIANCE = 'src/kluster/lib/state_backend/settings.py'
-
-#: The image manager's pattern, as Python writes it out: the repository, the
-#: tag and the digest on three consecutive lines, captured together.
-IMAGE_MATCH_STRING = (
-    r"PGBOUNCER_REPOSITORY = '(?<depName>[\w./-]+)'\nPGBOUNCER_TAG = '(?<currentValue>[\w.-]+)'"
-    r"\nPGBOUNCER_DIGEST = '(?<currentDigest>sha256:[0-9a-f]{64})'"
-)
 
 
 def _appliance_rule(config: Json5Object) -> Json5Object:
@@ -55,15 +42,6 @@ def _appliance_rule(config: Json5Object) -> Json5Object:
     rule = effective(config, release, 'groupSlug')
     assert rule is not None, 'no rule names the branch a release of the appliance travels on'
     return rule
-
-
-def test_renovate_reads_the_image_the_box_runs() -> None:
-    """The image manager captures the repository, tag and digest the pooler's reference is made of."""
-    _ = custom_manager(renovate_config(), IMAGE_MATCH_STRING)
-
-    (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
-
-    assert f'{found["depName"]}:{found["currentValue"]}@{found["currentDigest"]}' == settings.PGBOUNCER_IMAGE
 
 
 def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() -> None:
@@ -85,11 +63,10 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
     merges them.
     """
     config = renovate_config()
-    (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
     # The custom manager reads the image from the appliance's settings, off Docker's data source.
     digest = {
-        'matchDepNames': (found['depName'],),
-        'matchPackageNames': (found['depName'],),
+        'matchDepNames': (settings.PGBOUNCER_REPOSITORY,),
+        'matchPackageNames': (settings.PGBOUNCER_REPOSITORY,),
         'matchManagers': ('custom.regex', 'regex'),
         'matchFileNames': (APPLIANCE,),
         'matchDatasources': ('docker',),
@@ -131,10 +108,9 @@ def test_a_patch_release_of_the_pooler_is_offered() -> None:
     left to the global block.
     """
     config = renovate_config()
-    (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
     patch = {
-        'matchDepNames': (found['depName'],),
-        'matchPackageNames': (found['depName'],),
+        'matchDepNames': (settings.PGBOUNCER_REPOSITORY,),
+        'matchPackageNames': (settings.PGBOUNCER_REPOSITORY,),
         'matchManagers': ('custom.regex', 'regex'),
         'matchFileNames': (APPLIANCE,),
         'matchDatasources': ('docker',),
