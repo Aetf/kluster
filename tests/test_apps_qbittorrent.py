@@ -38,6 +38,7 @@ import shlex
 import tomllib
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
@@ -148,8 +149,6 @@ WebUI\\TrustedReverseProxiesList=
 WebUI\\UseUPnP=true
 """
 
-#: The bound on a case that runs the server: the pulls, the merge and the
-#: server's start, which take seconds. A stop-loss, which nothing asserts on.
 #: The host's profile with its interface opened to the cluster, as a call to
 #: the interface's preferences can leave it: the pod ranges exempt from the
 #: sign-in and trusted as reverse proxies.
@@ -163,6 +162,11 @@ OPENED = (
     )
 )
 
+#: How long one caller's request may take: a stop-loss. A request past it reads
+#: as curl's status for it, `curl 28`, and the callers after it keep their answers.
+ANSWER_TIMEOUT = 10
+#: The bound on a case that runs the server: the pulls, the merge and the
+#: server's start, which take seconds. A stop-loss, which nothing asserts on.
 SERVER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 6 * COMMAND_TIMEOUT + 60
 #: The same, with seedwatch's pull and its first pass beside it.
 WATCH_CASE_TIMEOUT = 3 * PULL_TIMEOUT + 8 * COMMAND_TIMEOUT + 60
@@ -712,12 +716,14 @@ def start_prober(prober: str, addresses: Sequence[str], *, network: str = 'none'
         timeout=COMMAND_TIMEOUT,
         check=True,
     )  # fmt: skip
-    for address in addresses:
-        _ = process_sessions.run(
-            ['podman', 'exec', prober, 'ip', 'address', 'add', f'{address}/32', 'dev', 'lo'],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
-        )
+    _ = process_sessions.run(
+        [
+            'podman', 'exec', prober, 'sh', '-c',
+            'for address; do ip address add "$address/32" dev lo || exit; done', 'sh', *addresses,
+        ],
+        timeout=COMMAND_TIMEOUT,
+        check=True,
+    )  # fmt: skip
 
 
 def start_server(monitor: Recorder, name: str, network: str, profile: str = KEPT) -> None:
@@ -753,26 +759,42 @@ def start_server(monitor: Recorder, name: str, network: str, profile: str = KEPT
     )
 
 
-def asked(prober: str, url: str, source: str, headers: Mapping[str, str]) -> str:
-    """The status `url` answers the prober's curl from `source` with `headers`, once the server answers at all."""
-    sent = ' '.join(f'-H {shlex.quote(f"{key}: {value}")}' for key, value in headers.items())
-    return (
-        process_sessions.run(
-            [
-                'podman',
-                'exec',
-                prober,
-                'sh',
-                '-c',
-                f'until code=$(curl -s -o /dev/null -w "%{{http_code}}" --interface {source} {sent} {shlex.quote(url)}) '
-                f'&& [ "$code" != 000 ]; do sleep 0.2; done; echo "$code"',
-            ],
-            timeout=COMMAND_TIMEOUT + 30,
-            check=True,
-        )
-        .stdout.decode()
-        .strip()
-    )
+@dataclass(frozen=True)
+class Caller:
+    """A request to the server: the address it is asked from, its URL and its headers."""
+
+    source: str
+    url: str
+    headers: Mapping[str, str] = field(default_factory=dict[str, str])
+
+
+def asked(prober: str, callers: Mapping[str, Caller]) -> dict[str, str]:
+    """The status the server answers the prober's curl for each of `callers`, by name, once it takes a connection at the first of their URLs.
+
+    One `podman exec` asks for them all, each with a curl of its own, and
+    prints a line for each caller: its name and its status. Where no answer
+    came whole, curl's own status stands in its place, as `curl 28` for one
+    past `ANSWER_TIMEOUT`. No other part of an answer is printed, so none can
+    stand for another caller's line.
+    """
+    curl = ['curl', '-s', '-o', '/dev/null', '-m', str(ANSWER_TIMEOUT)]
+    curls = {
+        name: [*curl, '--interface', caller.source]
+        + [word for key, value in caller.headers.items() for word in ('-H', f'{key}: {value}')]
+        + ['-w', f'{name} %{{exitcode}} %{{http_code}}\\n', caller.url]
+        for name, caller in callers.items()
+    }
+    first, *_ = callers.values()
+    # curl's status 7 is a connection refused.
+    wait = f'while {shlex.join([*curl, first.url])}; [ $? -eq 7 ]; do sleep 0.2; done'
+    steps = [wait, *map(shlex.join, curls.values()), 'true']
+    said = process_sessions.run(
+        ['podman', 'exec', prober, 'sh', '-c', '\n'.join(steps)],
+        timeout=COMMAND_TIMEOUT + 30 + len(callers) * ANSWER_TIMEOUT,
+        check=True,
+    ).stdout.decode()
+    lines = (line.split() for line in said.splitlines())
+    return {name: status if ended == '0' else f'curl {ended}' for name, ended, status in lines}
 
 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
@@ -802,22 +824,21 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
     interface = f'qb-ui.{conventions.ZONE_PRIMARY}'
     keyed = {'Authorization': f'Bearer {API_KEY}'}
     version = f'http://{pod_address}:{port}/api/v2/app/version'
+    callers = {
+        'kubelet': Caller(cilium_host, f'http://{pod_address}:{port}{probe["path"]}'),
+        'keyed': Caller(watcher, version, {'Host': seedwatch_host, **keyed}),
+        'unkeyed': Caller(watcher, version, {'Host': seedwatch_host}),
+        'a-pod': Caller(envoy, version, {'Host': interface, 'X-Forwarded-For': other_pod}),
+        'forged-loopback': Caller(envoy, version, {'Host': interface, 'X-Forwarded-For': f'127.0.0.1, {other_pod}'}),
+        'on-loopback': Caller('127.0.0.1', f'http://127.0.0.1:{port}/api/v2/app/version'),
+    }
     run = uuid.uuid4().hex[:12]
     name, prober = f'kluster-test-qbittorrent-{run}', f'kluster-test-qbittorrent-prober-{run}'
 
     with process_sessions.removing(name, prober, timeout=COMMAND_TIMEOUT):
         start_prober(prober, [pod_address, cilium_host, envoy, watcher])
         start_server(declared, name, prober, OPENED)
-        answers = {
-            'kubelet': asked(prober, f'http://{pod_address}:{port}{probe["path"]}', cilium_host, {}),
-            'keyed': asked(prober, version, watcher, {'Host': seedwatch_host, **keyed}),
-            'unkeyed': asked(prober, version, watcher, {'Host': seedwatch_host}),
-            'a-pod': asked(prober, version, envoy, {'Host': interface, 'X-Forwarded-For': other_pod}),
-            'forged-loopback': asked(
-                prober, version, envoy, {'Host': interface, 'X-Forwarded-For': f'127.0.0.1, {other_pod}'}
-            ),
-            'on-loopback': asked(prober, f'http://127.0.0.1:{port}/api/v2/app/version', '127.0.0.1', {}),
-        }
+        answers = asked(prober, callers)
 
     assert answers == {
         'kubelet': '200',

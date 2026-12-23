@@ -20,7 +20,8 @@ import json
 import re
 import tarfile
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Any
@@ -527,26 +528,57 @@ def test_the_pinned_sync_checks_the_branch_out_where_the_server_reads_it(blog: R
     assert read.strip() == BRANCH_PAGE
 
 
-def redirected(name: str, host: str, path: str) -> tuple[int, str]:
-    """The server's status for `path` under `host`, and its `Location` header as it was sent, unresolved."""
-    written = podman(
-        'exec', name, 'curl', '--silent', '--output', '/dev/null', '--header', f'Host: {host}',
-        '--write-out', '%{http_code} %header{location}', f'http://127.0.0.1:8080{path}',
-    )  # fmt: skip
-    code, _, location = written.partition(' ')
-    return int(code), location
+#: How long one request may take: a stop-loss. A request past it reads as
+#: status 0, and `ask` prints curl's status for it, 28. The exec's own bound,
+#: `COMMAND_TIMEOUT`, is shorter than every request of a case running into this
+#: one: it then ends the exec, and the case, with no answer at all.
+ANSWER_TIMEOUT = 10
+
+#: Waits until the server takes a connection, whatever it answers, then asks
+#: every request `$@` names. curl's status 7 is a connection refused. Its status
+#: for the requests is the last one's alone, so it is dropped.
+ASK_SCRIPT = f"""while curl --silent --noproxy '*' --max-time {ANSWER_TIMEOUT} --output /dev/null http://127.0.0.1:8080/
+    [ $? -eq 7 ]
+do sleep 0.1; done
+curl "$@" || true
+"""
 
 
-def ask(name: str, host: str, path: str) -> tuple[int, str, str]:
-    """The server's answer to `path` under `host`: its status, its content type and its body."""
-    written = podman(
-        'exec', name, 'curl', '--silent', '--retry', '20', '--retry-connrefused', '--retry-delay', '1',
-        '--header', f'Host: {host}', '--write-out', '\n%{http_code} %{content_type}',
-        f'http://127.0.0.1:8080{path}',
+@dataclass(frozen=True)
+class Answer:
+    """What the server answered a request: its status, its content type, its `Location` as it was sent, and its body.
+
+    The status is 0 where no answer came, or none came whole.
+    """
+
+    status: int
+    kind: str
+    location: str
+    body: str
+
+
+def ask(name: str, *urls: str) -> dict[str, Answer]:
+    """The server's answer to each of `urls`, by its URL, all asked in one `podman exec`.
+
+    Every request goes to the server on its own loopback, whatever host its
+    URL names, and that host is the `Host` it carries. After each answer curl
+    writes a line that opens with a mark and names the answer's URL. The mark
+    is drawn for the call and is sent to no server, so no answer holds it. An
+    answer that did not come whole is printed with curl's status, which says why.
+    """
+    mark = uuid.uuid4().hex
+    fields = ('%{url}', '%{exitcode}', '%{http_code}', '%{content_type}', '%header{location}')
+    said = podman(
+        'exec', name, 'sh', '-c', ASK_SCRIPT, 'sh', '--silent', '--max-time', str(ANSWER_TIMEOUT),
+        '--noproxy', '*', '--connect-to', '::127.0.0.1:8080', '--write-out', mark + '\t'.join(fields) + '\n', *urls,
     )  # fmt: skip
-    body, _, status = written.rpartition('\n')
-    code, _, kind = status.partition(' ')
-    return int(code), kind, body
+    answers: dict[str, Answer] = {}
+    for body, line in re.findall(rf'(.*?){mark}([^\n]*)\n', said, re.DOTALL):
+        url, ended, code, kind, location = line.split('\t')
+        if ended != '0':
+            print(f'{url}: no whole answer, curl exited {ended}')
+        answers[url] = Answer(int(code) if ended == '0' else 0, kind, location, body)
+    return answers
 
 
 def served(monitor: Recorder, content: Mapping[str, str]) -> dict[str, str]:
@@ -577,58 +609,35 @@ def test_the_pinned_server_answers_each_name_from_its_own_directory(doors: Recor
     pages[f'{content}/{DIRECTORIES[DOORS_APEX]}/sub/index.html'] = 'below'
     image = pulled(pinned('static-site'))
     name = f'kluster-test-static-site-doors-{uuid.uuid4().hex[:12]}'
+    sites = {f'http://{host}/': host for host in DIRECTORIES}
+    stranger = 'http://elsewhere.example/'
+    probe = f'http://127.0.0.1{server["readinessProbe"]["httpGet"]["path"]}'
+    slashless = f'http://{DOORS_APEX}/sub'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
         _ = podman(*as_declared(doors, server, name, laid=content), image)
         _ = podman('cp', '--archive=false', '-', f'{name}:/', input=archive(served(doors, pages)))
         _ = podman('start', name)
-        answers = {host: ask(name, host, '/') for host in DIRECTORIES}
-        stranger = ask(name, 'elsewhere.example', '/')
-        probe = ask(name, '127.0.0.1', server['readinessProbe']['httpGet']['path'])
-        slashless = redirected(name, DOORS_APEX, '/sub')
+        answers = ask(name, *sites, stranger, probe, slashless)
 
-    assert slashless == (301, '/sub/')
-    assert {host: (code, body) for host, (code, _, body) in answers.items()} == {
-        host: (200, host) for host in DIRECTORIES
+    assert (answers[slashless].status, answers[slashless].location) == (301, '/sub/')
+    assert {url: (answers[url].status, answers[url].body) for url in sites} == {
+        url: (200, host) for url, host in sites.items()
     }
-    assert stranger[0] == 404
-    assert 200 <= probe[0] < 400
+    assert answers[stranger].status == 404
+    assert 200 <= answers[probe].status < 400
 
 
-def test_the_pinned_server_serves_the_documents_as_json_at_the_apex_alone(blog: Recorder) -> None:
-    """The apex answers each document's path with its body as JSON; `www` reads its path from the content, which has none."""
-    require_podman(WHY)
-    server = container(blog, 'server')
-    root = roots(blog)[BLOG_ZONES[0]]
-    pages = {f'{root}/index.html': 'the blog', f'{root}/404.html': 'not here'}
-    image = pulled(pinned('static-site'))
-    name = f'kluster-test-static-site-blog-{uuid.uuid4().hex[:12]}'
+@pytest.fixture(scope='module')
+def blog_server(blog: Recorder) -> Iterator[str]:
+    """The blog's pinned server, run over a checkout as git-sync lays one, by its container's name.
 
-    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _ = podman(*as_declared(blog, server, name, laid=mount_of(server, 'content')['mountPath']), image)
-        _ = podman('cp', '--archive=false', '-', f'{name}:/', input=archive(served(blog, pages)))
-        _ = podman('start', name)
-        documents = {path: ask(name, BLOG_ZONES[0], path) for path in DOCUMENTS}
-        at_www = {path: ask(name, f'www.{BLOG_ZONES[0]}', path) for path in DOCUMENTS}
-        page = ask(name, f'www.{BLOG_ZONES[1]}', '/')
-
-    for path, (code, kind, body) in documents.items():
-        assert code == 200
-        assert kind == 'application/json'
-        assert json.loads(body) == json.loads(DOCUMENTS[path])
-    assert {code for code, _, _ in at_www.values()} == {404}
-    assert {body for _, _, body in at_www.values()} == {'not here'}
-    assert page[:3:2] == (200, 'the blog')
-
-
-def test_the_pinned_server_answers_no_git_file_or_directory(blog: Recorder) -> None:
-    """A checkout's `.git` file, a submodule's, and a path under a clone's `.git` directory, are each answered as a missing page is.
-
-    The files are laid as git-sync lays a checkout: a `.git` file at its root
-    and at a submodule's, each naming the repository by a path relative to
-    itself. Beside them is a clone, as a directory a NAS source holds may be,
-    whose `.git` is a directory. A name beside `.git` is the content's, and is
-    served.
+    The checkout has a `.git` file at its root and at a submodule's, each
+    naming the repository by a path relative to itself. Beside them is a
+    clone, as a directory a NAS source holds may be, whose `.git` is a
+    directory, and a directory whose name opens with `.git`. The cases share
+    the server and only read from it: its root is read-only, and its files are
+    all laid before it starts.
     """
     require_podman(WHY)
     server = container(blog, 'server')
@@ -643,16 +652,41 @@ def test_the_pinned_server_answers_no_git_file_or_directory(blog: Recorder) -> N
         f'{root}/.github/index.html': 'beside it',
     }
     image = pulled(pinned('static-site'))
-    name = f'kluster-test-static-site-git-{uuid.uuid4().hex[:12]}'
+    name = f'kluster-test-static-site-blog-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
         _ = podman(*as_declared(blog, server, name, laid=mount_of(server, 'content')['mountPath']), image)
         _ = podman('cp', '--archive=false', '-', f'{name}:/', input=archive(served(blog, pages)))
         _ = podman('start', name)
-        refused = {path: ask(name, BLOG_ZONES[0], path) for path in ('/.git', '/theme/.git', '/clone/.git/config')}
-        beside = ask(name, BLOG_ZONES[0], '/.github/')
+        yield name
 
-    assert {path: (code, body) for path, (code, _, body) in refused.items()} == dict.fromkeys(
+
+def test_the_pinned_server_serves_the_documents_as_json_at_the_apex_alone(blog_server: str) -> None:
+    """The apex answers each document's path with its body as JSON; `www` reads its path from the content, which has none."""
+    documents = {f'http://{BLOG_ZONES[0]}{path}': text for path, text in DOCUMENTS.items()}
+    at_www = [f'http://www.{BLOG_ZONES[0]}{path}' for path in DOCUMENTS]
+    page = f'http://www.{BLOG_ZONES[1]}/'
+
+    answers = ask(blog_server, *documents, *at_www, page)
+
+    for url, text in documents.items():
+        assert (answers[url].status, answers[url].kind) == (200, 'application/json')
+        assert json.loads(answers[url].body) == json.loads(text)
+    assert {url: (answers[url].status, answers[url].body) for url in at_www} == dict.fromkeys(at_www, (404, 'not here'))
+    assert (answers[page].status, answers[page].body) == (200, 'the blog')
+
+
+def test_the_pinned_server_answers_no_git_file_or_directory(blog_server: str) -> None:
+    """A checkout's `.git` file, a submodule's, and a path under a clone's `.git` directory, are each answered as a missing page is.
+
+    A name beside `.git` is the content's, and is served.
+    """
+    refused = [f'http://{BLOG_ZONES[0]}{path}' for path in ('/.git', '/theme/.git', '/clone/.git/config')]
+    beside = f'http://{BLOG_ZONES[0]}/.github/'
+
+    answers = ask(blog_server, *refused, beside)
+
+    assert {url: (answers[url].status, answers[url].body) for url in refused} == dict.fromkeys(
         refused, (404, 'not here')
     )
-    assert beside[::2] == (200, 'beside it')
+    assert (answers[beside].status, answers[beside].body) == (200, 'beside it')
