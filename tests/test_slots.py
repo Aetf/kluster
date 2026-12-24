@@ -1178,6 +1178,20 @@ def test_a_re_push_inside_one_second_is_a_warning_and_not_a_failure(caplog: pyte
     assert 'the listing still reads' in caplog.text
 
 
+def test_a_run_naming_no_row_pushes_over_slots_that_are_already_full() -> None:
+    """A slot cannot be read back, so a full one may hold the value a rotation replaced, and is pushed again."""
+    name = 'pulumi-passphrase'
+    sinks = slots.ROWS[name].sinks
+    gh = RecordedGh(
+        collections={(slot.repository, slot.environment): {slot.name: '2026-01-01T00:00:00Z'} for slot in sinks}
+    )
+
+    pushed = slots.sync(context(gh, open_vault=opened), rows={name: slots.ROWS[name]})
+
+    assert pushed == [str(slot) for slot in sinks]
+    assert gh.values == {(slot.repository, slot.environment, slot.name): PASSPHRASE for slot in sinks}
+
+
 def test_a_state_read_pushes_the_output_the_map_names() -> None:
     gh = RecordedGh()
     pulumi = RecordedPulumi(stacks=['physical'], outputs={CI_DNS_IDENTITY: 'an-identity'})
