@@ -96,6 +96,10 @@ class FakeOci:
     errors: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
     #: False answers a termination or a detach with no work request, the change already made.
     answers_with_work_requests: bool = True
+    #: The instances a termination under way ends by itself, and how many more times each still reads `TERMINATING`.
+    ending: dict[str, int] = field(default_factory=dict[str, int])
+    #: The instances whose termination is refused.
+    refuses_to_terminate: set[str] = field(default_factory=set[str])
     requests: list[Request] = field(default_factory=list[Request])
     #: Per work request: its readings still to serve, and what its success does to the resources.
     _pending: dict[str, tuple[list[dict[str, Any]], Any]] = field(
@@ -164,13 +168,18 @@ class FakeOci:
                 ]
                 return 200, {**body, 'shapeAvailabilities': asked, 'timeCreated': '2026-11-17T00:00:00Z'}, {}
             case 'GET', ['instances', ocid]:
+                if ocid in self.ending:
+                    self.ending[ocid] -= 1
+                    if self.ending[ocid] < 0:
+                        self._terminated(ocid, self._boots(ocid))
                 return self._found(self.instances.get(ocid))
             case 'DELETE', ['instances', ocid] if ocid in self.instances:
                 if query.get('preserveBootVolume') != ['false']:
                     return self._invalid(f'a termination that keeps the boot volume: {query}')
+                if ocid in self.refuses_to_terminate:
+                    return self._invalid('no termination of this instance')
                 self.instances[ocid]['lifecycleState'] = 'TERMINATING'
-                boots = [a['bootVolumeId'] for a in self.boot_volume_attachments if a['instanceId'] == ocid]
-                return self._accepted('TerminateInstance', lambda: self._terminated(ocid, boots))
+                return self._accepted('TerminateInstance', lambda: self._terminated(ocid, self._boots(ocid)))
             case 'GET', ['bootVolumeAttachments']:
                 if query.get('availabilityDomain') != [AD] or query.get('compartmentId') != [COMPARTMENT]:
                     return self._invalid(f'boot volume attachments listed outside the instance: {query}')
@@ -228,6 +237,9 @@ class FakeOci:
         if reading['status'] == 'SUCCEEDED':
             on_success()
         return reading
+
+    def _boots(self, ocid: str) -> list[str]:
+        return [a['bootVolumeId'] for a in self.boot_volume_attachments if a['instanceId'] == ocid]
 
     def _terminated(self, ocid: str, boots: Sequence[str]) -> None:
         self.instances[ocid]['lifecycleState'] = 'TERMINATED'
@@ -390,7 +402,7 @@ def test_terminate_returns_only_once_the_work_request_succeeded_and_both_read_te
 ) -> None:
     fake.instance(CP1, 'kluster-cp1', BOOT1)
 
-    readings = oci_recovery.terminate(session, CP1)
+    readings = list(oci_recovery.terminate(session, [CP1]))
 
     assert _lines(readings) == [
         f'instance kluster-cp1 {CP1} TERMINATED',
@@ -407,51 +419,70 @@ def test_terminate_returns_only_once_the_work_request_succeeded_and_both_read_te
     assert calls.index(f'GET /instances/{CP1}', delete) > polls[-1]
 
 
-def test_terminate_takes_each_instance_in_turn(session: oci_recovery.Session, fake: FakeOci) -> None:
-    fake.instance(CP1, 'kluster-cp1', BOOT1)
-    fake.instance(CP2, 'kluster-cp2', BOOT2)
-
-    for ocid in (CP1, CP2):
-        _ = oci_recovery.terminate(session, ocid)
-
-    assert fake.instances[CP1]['lifecycleState'] == fake.instances[CP2]['lifecycleState'] == 'TERMINATED'
-    assert fake.boot_volumes[BOOT2]['lifecycleState'] == 'TERMINATED'
-
-
-def test_a_failed_work_request_is_refused_with_its_status_and_errors(
+def test_every_instance_is_read_before_any_is_ended_and_every_one_asked_for_before_any_is_waited_on(
     session: oci_recovery.Session, fake: FakeOci
 ) -> None:
     fake.instance(CP1, 'kluster-cp1', BOOT1)
+    fake.instance(CP2, 'kluster-cp2', BOOT2)
+    fake.scripts = [[SUCCEEDED]]
+
+    readings = list(oci_recovery.terminate(session, [CP1, CP2]))
+
+    assert [(r.ocid, r.state) for r in readings] == [(each, 'TERMINATED') for each in (CP1, BOOT1, CP2, BOOT2)]
+    calls = fake.calls()
+    deletes = [i for i, call in enumerate(calls) if call.startswith('DELETE')]
+    attachments = [i for i, call in enumerate(calls) if call == 'GET /bootVolumeAttachments']
+    polls = [i for i, call in enumerate(calls) if call.startswith('GET /workRequests/')]
+    assert (len(attachments), len(deletes)) == (2, 2)
+    assert max(attachments) < min(deletes) and max(deletes) < min(polls)
+
+
+def test_failed_work_requests_are_each_refused_with_their_errors_and_what_is_left(
+    session: oci_recovery.Session, fake: FakeOci
+) -> None:
+    fake.instance(CP1, 'kluster-cp1', BOOT1)
+    fake.instance(CP2, 'kluster-cp2', BOOT2)
     fake.scripts = [[FAILED]]
     fake.errors = [
         {'code': 'InternalError', 'message': 'the host refused the termination', 'timestamp': '2026-11-16T00:00:00Z'}
     ]
 
     with pytest.raises(oci_recovery.OciRefused) as refused:
-        _ = oci_recovery.terminate(session, CP1)
+        _ = list(oci_recovery.terminate(session, [CP1, CP2]))
 
     message = str(refused.value)
-    assert 'kluster-cp1' in message
-    assert 'ended FAILED' in message
-    assert 'InternalError: the host refused the termination' in message
-    assert re.search(r'work request ocid1\.coreservicesworkrequest\.\S+', message)
-    # Nothing after the failure: the instance is not read as though it were gone.
-    assert fake.calls()[-1].endswith('/errors')
+    assert message.count('InternalError: the host refused the termination') == 2
+    assert len(set(re.findall(r'work request (ocid1\.coreservicesworkrequest\.\S+) ended FAILED', message))) == 2
+    for name, instance, boot_volume in (('kluster-cp1', CP1, BOOT1), ('kluster-cp2', CP2, BOOT2)):
+        assert f'instance {name} {instance} TERMINATING' in message
+        assert f'{boot_volume} AVAILABLE' in message
 
 
-def test_a_terminate_through_the_command_stops_at_the_first_failure(
-    command: None, fake: FakeOci, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize('refused', [True, False], ids=['refused', 'work-request-failed'])
+def test_a_termination_that_fails_leaves_the_others_ended_and_told(
+    command: None,
+    fake: FakeOci,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    refused: bool,
 ) -> None:
     fake.instance(CP1, 'kluster-cp1', BOOT1)
     fake.instance(CP2, 'kluster-cp2', BOOT2)
-    fake.scripts = [[FAILED]]
+    if refused:
+        fake.refuses_to_terminate = {CP1}
+    fake.scripts = [[SUCCEEDED]] if refused else [[FAILED], [SUCCEEDED]]
 
     code = cli.main(['derived', derived.OCI_PHYSICAL_ROW, 'terminate', CP1, CP2])
 
     assert code != 0
-    assert f'DELETE /instances/{CP2}' not in fake.calls()
-    assert fake.instances[CP2]['lifecycleState'] == 'RUNNING'
-    assert capsys.readouterr().out == ''
+    assert capsys.readouterr().out.splitlines() == [
+        f'instance kluster-cp2 {CP2} TERMINATED',
+        f'boot-volume kluster-cp2 (Boot Volume) {BOOT2} TERMINATED',
+    ]
+    last = caplog.records[-1].getMessage()
+    assert f'kluster-cp1 {CP1} {"RUNNING" if refused else "TERMINATING"}' in last
+    assert f'{BOOT1} AVAILABLE' in last
+    assert 'kluster-cp2' not in last
 
 
 def test_a_termination_answered_with_no_work_request_waits_on_the_instance(
@@ -461,28 +492,46 @@ def test_a_termination_answered_with_no_work_request_waits_on_the_instance(
     fake.instance(CP1, 'kluster-cp1', BOOT1)
     fake.answers_with_work_requests = False
 
-    readings = oci_recovery.terminate(session, CP1)
+    readings = list(oci_recovery.terminate(session, [CP1]))
 
     assert [r.state for r in readings] == ['TERMINATED', 'TERMINATED']
     assert not [call for call in fake.calls() if call.startswith('GET /workRequests/')]
     assert 'answered with no work request' in caplog.text
 
 
+def test_an_instance_already_ending_is_waited_on_and_not_asked_again(
+    session: oci_recovery.Session, fake: FakeOci
+) -> None:
+    fake.instance(CP1, 'kluster-cp1', BOOT1, state='TERMINATING')
+    fake.ending = {CP1: 1}
+    fake.instance(CP2, 'kluster-cp2', BOOT2)
+    fake.scripts = [[SUCCEEDED]]
+
+    readings = list(oci_recovery.terminate(session, [CP1, CP2]))
+
+    assert [(r.ocid, r.state) for r in readings] == [(each, 'TERMINATED') for each in (CP1, BOOT1, CP2, BOOT2)]
+    assert [call for call in fake.calls() if call.startswith('DELETE')] == [f'DELETE /instances/{CP2}']
+
+
 def test_an_instance_already_terminated_is_read_and_left(session: oci_recovery.Session, fake: FakeOci) -> None:
     fake.instance(CP1, 'kluster-cp1', BOOT1, state='TERMINATED')
 
-    readings = oci_recovery.terminate(session, CP1)
+    readings = list(oci_recovery.terminate(session, [CP1]))
 
     assert _lines(readings) == [f'instance kluster-cp1 {CP1} TERMINATED']
     assert fake.calls() == [f'GET /instances/{CP1}']
 
 
-def test_a_refusal_from_oci_is_reported_by_name(session: oci_recovery.Session, fake: FakeOci) -> None:
-    with pytest.raises(oci_recovery.OciRefused) as refused:
-        _ = oci_recovery.terminate(session, CP1)
+def test_an_instance_that_cannot_be_read_ends_nothing(session: oci_recovery.Session, fake: FakeOci) -> None:
+    fake.instance(CP1, 'kluster-cp1', BOOT1)
 
+    with pytest.raises(oci_recovery.OciRefused) as refused:
+        _ = list(oci_recovery.terminate(session, [CP1, CP2]))
+
+    assert CP2 in str(refused.value)
     assert 'HTTP 404 NotAuthorizedOrNotFound' in str(refused.value)
     assert 'request-404' in str(refused.value)
+    assert fake.instances[CP1]['lifecycleState'] == 'RUNNING'
 
 
 # -- read -----------------------------------------------------------------------------------------------------
@@ -551,7 +600,7 @@ def test_every_call_signs_as_physicals_key_under_the_slots_passphrase(
 ) -> None:
     fake.instance(CP1, 'kluster-cp1', BOOT1)
 
-    _ = oci_recovery.terminate(session, CP1)
+    _ = list(oci_recovery.terminate(session, [CP1]))
 
     assert runner.passphrases and set(runner.passphrases) == {PASSPHRASE}
     tenancy = conventions.OCI_TENANCY.tenancy_ocid

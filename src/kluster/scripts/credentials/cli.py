@@ -1240,9 +1240,8 @@ def build_parser() -> argparse.ArgumentParser:
     # The calls a recovery procedure makes by hand, signed as the credential
     # this row delivers. They need no kit: the key is read out of the stack's
     # configuration with its passphrase's workstation slot (`oci_recovery`).
-    # Each OCID in turn, its readings printed as they come; the first refusal
-    # stops the run, so a termination that failed leaves every later instance
-    # as it was.
+    # Readings are printed as they come. `read` and `detach` take each OCID in
+    # turn, and the first refusal stops the run.
     def spend_physical(
         verb: Callable[[oci_recovery.Session, str], list[oci_recovery.Reading]],
         args: argparse.Namespace,
@@ -1259,18 +1258,27 @@ def build_parser() -> argparse.ArgumentParser:
         'the SDK in memory and is never written or printed. Every call is logged before it is made, and a '
         'refusal from OCI is reported with its status, code, message and request id.'
     )
+
+    def terminate_instances(args: argparse.Namespace, _context: _Context) -> None:
+        session = oci_recovery.open_session(oci_recovery.physical_stack(args.bundle_dir))
+        for reading in oci_recovery.terminate(session, args.ocid):
+            print(reading.line(), flush=True)
+
     physical_terminate = _leaf(
         physical_verbs,
         'terminate',
-        functools.partial(spend_physical, oci_recovery.terminate),
+        terminate_instances,
         help='terminate instances with their boot volumes, waiting for each to be gone',
         description=(
-            'Terminate each instance named, in order, with its boot volume deleted: find the boot volume while '
-            'it is still attached, terminate, wait for the work request OCI answers with to end -- a few '
-            'minutes -- and then for the instance and the boot volume to read TERMINATED. A work request that '
-            'ends anywhere but SUCCEEDED stops the run, naming its status and every error OCI recorded on it, '
-            'and no later instance is touched. An instance already TERMINATED is read and left. Prints one '
-            'reading per instance and per boot volume. ' + spending
+            'Terminate the instances named, all at once, each with its boot volume deleted. Every instance is read '
+            'first, and its boot volume found while it is still attached; an instance that cannot be read ends '
+            'nothing. Every termination is then asked for, and each is waited on by name: for the work request OCI '
+            'answers with to end -- a few minutes -- and then for the instance and the boot volume to read '
+            'TERMINATED. A termination that OCI refuses, whose work request ends anywhere but SUCCEEDED, or that is '
+            'not read as gone in time leaves the others waited on and printed; the run then fails, naming each '
+            'instance that failed, every error OCI recorded, and what is left of it. An instance already TERMINATING '
+            'is waited on and not asked again, and one already TERMINATED is read and left. Prints one reading per '
+            'instance and per boot volume, `absent` for one OCI no longer holds. ' + spending
         ),
     )
     _ = physical_terminate.add_argument('ocid', nargs='+', help='the OCID of an instance')

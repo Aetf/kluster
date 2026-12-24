@@ -6,9 +6,9 @@ reserved IP -- or that reads what the cloud holds against what state says
 makes these calls through `credentials derived oci-physical <verb>`, each over
 OCIDs but the last:
 
--   `terminate` an instance with its boot volume, wait for the work request
-    OCI answers the termination with to end, and read the instance and its
-    boot volume until both are `TERMINATED`;
+-   `terminate` instances with their boot volumes: ask for every termination,
+    then for each instance wait for the work request OCI answered with to end,
+    and read the instance and its boot volume until both are `TERMINATED`;
 -   `read` the state of an instance (with its shape), a public IP, a block
     volume or a boot volume, the kind told by the OCID's own resource type;
 -   `detach` a block volume from the instance it is attached to, and wait for
@@ -43,7 +43,7 @@ OCI recorded on it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
@@ -79,9 +79,12 @@ SETTLE_SECONDS = 600
 #: one is not polled every second.
 POLL_SECONDS = 15
 
+TERMINATING = 'TERMINATING'
 TERMINATED = 'TERMINATED'
 DETACHED = 'DETACHED'
 SUCCEEDED = 'SUCCEEDED'
+#: The statuses a work request ends in.
+WORK_REQUEST_ENDED = (SUCCEEDED, 'FAILED', 'CANCELED')
 #: The attachment states in which a volume is on an instance, or going onto one.
 ATTACHING_OR_ATTACHED = frozenset({'ATTACHING', 'ATTACHED'})
 
@@ -215,11 +218,6 @@ def _call[T](what: str, call: Callable[[], T]) -> T:
     """
     try:
         return call()
-    except oci.exceptions.CompositeOperationError as exc:
-        cause: object = exc.cause
-        if isinstance(cause, oci.exceptions.ServiceError):
-            raise OciRefused(f'{what}: {_why(cause)}') from exc
-        raise OciRefused(f'{what}: {cause}') from exc
     except oci.exceptions.ServiceError as exc:
         raise OciRefused(f'{what}: {_why(exc)}') from exc
     except oci.exceptions.MaximumWaitTimeExceeded as exc:
@@ -268,28 +266,44 @@ def _settle(what: str, client: Any, response: Any, state: str, *, seconds: int) 
     return None if found is oci.waiter.WAIT_RESOURCE_NOT_FOUND else found
 
 
-def _work_request(session: Session, what: str, result: Any) -> None:
-    """Refuse a work request that ended anywhere but `SUCCEEDED`, with every error OCI recorded on it.
+def _work_request(session: Session, what: str, accepted: Any, *, usually: str, seconds: int) -> None:
+    """Wait for the work request OCI answered a call with to end, and refuse it unless it `SUCCEEDED`.
 
-    `result` is what a composite operation returns: the work request's last
-    reading, or, where OCI answered the call with no work request, the call's
-    own response, after which the resource's state is the only thing to wait
-    on.
+    The refusal carries every error OCI recorded on the work request.
+    `accepted` is the call's response. Where OCI answered with no work
+    request, the resource's state is the only thing to wait on, and this
+    returns at once.
     """
-    data = result.data
-    if not isinstance(data, oci.work_requests.models.WorkRequest):
+    ocid = accepted.headers.get('opc-work-request-id')
+    if ocid is None:
         log.warning('%s: OCI answered with no work request; its state is what is waited on', what)
         return
-    if data.status == SUCCEEDED:
-        log.info('%s: work request %s %s', what, data.id, data.status)
+    log.info(
+        '%s: waiting for work request %s to end, which usually takes %s (at most %ds)', what, ocid, usually, seconds
+    )
+    response: Any = _call(
+        f'{what}: waiting for work request {ocid} to end',
+        lambda: oci.wait_until(
+            session.work_requests,
+            session.work_requests.get_work_request(ocid),
+            'status',
+            WORK_REQUEST_ENDED,
+            max_interval_seconds=POLL_SECONDS,
+            max_wait_seconds=seconds,
+            wait_callback=_progress(f'{what}: work request'),
+        ),
+    )
+    ended = response.data
+    if ended.status == SUCCEEDED:
+        log.info('%s: work request %s %s', what, ocid, ended.status)
         return
-    log.info('reading the errors work request %s recorded', data.id)
+    log.info('reading the errors work request %s recorded', ocid)
     errors = _call(
-        f'reading the errors of work request {data.id}',
-        lambda: oci.pagination.list_call_get_all_results(session.work_requests.list_work_request_errors, data.id).data,
+        f'{what}: work request {ocid} ended {ended.status}, and reading its errors',
+        lambda: oci.pagination.list_call_get_all_results(session.work_requests.list_work_request_errors, ocid).data,
     )
     recorded = '; '.join(f'{error.code}: {error.message}' for error in errors) or 'no error recorded on it'
-    raise OciRefused(f'{what}: work request {data.id} ended {data.status}: {recorded}')
+    raise OciRefused(f'{what}: work request {ocid} ended {ended.status}: {recorded}')
 
 
 def _kind(ocid: str) -> str:
@@ -380,23 +394,73 @@ def _read_boot_volume(session: Session, ocid: str) -> Reading:
     return Reading('boot-volume', ocid, found.display_name, found.lifecycle_state)
 
 
-def terminate(session: Session, ocid: str) -> list[Reading]:
-    """Terminate the instance `ocid` names with its boot volume, and read both once they are gone.
+@dataclass(frozen=True)
+class _Found:
+    """An instance as it read ahead of any termination, with the boot volumes attached to it then."""
 
-    An instance already `TERMINATED` is read and left; its boot volume is no
-    longer attached to it, so no boot volume is read beside it. Otherwise the
-    boot volume is found before the termination, while it is still attached,
-    the termination is waited on through its work request, and the instance
-    and the boot volume are each waited on until they read `TERMINATED`.
+    ocid: str
+    name: str
+    state: str
+    boot_volumes: tuple[str, ...] = ()
+
+
+def terminate(session: Session, ocids: Sequence[str]) -> Iterator[Reading]:
+    """Terminate the instances `ocids` name with their boot volumes, and read each once it is gone.
+
+    Every instance is read ahead of the first termination, and its boot volume
+    found while it is still attached; an instance that cannot be read ends
+    nothing. Every termination is then asked for before any is waited on, so
+    the run takes the time of the slowest. An instance already `TERMINATING`
+    is waited on and not asked again. One already `TERMINATED` is read and
+    left; its boot volume is no longer attached to it, so no boot volume is
+    read beside it. A boot volume that is found and that OCI holds no more
+    reads `absent`.
+
+    A termination that OCI refuses, whose work request ends anywhere but
+    `SUCCEEDED`, or that is not read as gone in time leaves the others asked
+    for and waited on. Once they are, it is refused, naming each instance that
+    failed, why, and what is left of it.
     """
+    found = [_find(session, ocid) for ocid in dict.fromkeys(ocids)]
+    for each in found:
+        if each.state == TERMINATED:
+            log.info('%s is already %s; nothing to terminate', each.name, TERMINATED)
+            yield Reading('instance', each.ocid, each.name, each.state)
+    ending: list[tuple[_Found, Any]] = []
+    failed: list[tuple[_Found, OciRefused]] = []
+    for each in found:
+        if each.state == TERMINATING:
+            log.info('%s is already %s; it is waited on and not asked again', each.name, TERMINATING)
+            ending.append((each, None))
+        elif each.state != TERMINATED:
+            try:
+                ending.append((each, _ask_to_terminate(session, each)))
+            except OciRefused as exc:
+                log.error('%s', exc)
+                failed.append((each, exc))
+    standing = [each.name for each in found if each.state != TERMINATED]
+    for each, accepted in ending:
+        log.info('not read as gone yet: %s', ', '.join(standing))
+        try:
+            readings = _gone(session, each, accepted)
+        except OciRefused as exc:
+            log.error('%s', exc)
+            failed.append((each, exc))
+        else:
+            standing.remove(each.name)
+            yield from readings
+    if failed:
+        raise OciRefused('; '.join(f'{exc}; {_left(session, each)}' for each, exc in failed))
+
+
+def _find(session: Session, ocid: str) -> _Found:
     if _kind(ocid) != 'instance':
         raise OciRefused(f'{ocid} names no instance; `terminate` takes an instance')
     log.info('reading instance %s', ocid)
     instance = _call(f'reading instance {ocid}', lambda: session.compute.get_instance(ocid).data)
     name = instance.display_name
     if instance.lifecycle_state == TERMINATED:
-        log.info('%s is already %s; nothing to terminate', name, TERMINATED)
-        return [Reading('instance', ocid, name, TERMINATED)]
+        return _Found(ocid, name, TERMINATED)
     log.info('finding the boot volume of %s', name)
     attached = _call(
         f'listing the boot volume attachments of {name}',
@@ -409,40 +473,58 @@ def terminate(session: Session, ocid: str) -> list[Reading]:
             ).data
         ),
     )
-    boot_volumes = [attachment.boot_volume_id for attachment in attached if attachment.lifecycle_state != DETACHED]
-    what = f'terminating {name}'
+    boot_volumes = tuple(each.boot_volume_id for each in attached if each.lifecycle_state != DETACHED)
+    return _Found(ocid, name, instance.lifecycle_state, boot_volumes)
+
+
+def _ask_to_terminate(session: Session, found: _Found) -> Any:
+    """Ask for the termination of `found` with its boot volume, and return OCI's answer without waiting on it."""
     log.info(
-        'terminating %s (%s, %s) with its boot volume %s, then waiting for its work request to end, '
-        'which usually takes a few minutes (at most %ds)',
-        name,
-        ocid,
-        instance.lifecycle_state,
-        ', '.join(boot_volumes) or '(none attached)',
-        TERMINATE_SECONDS,
+        'terminating %s (%s, %s) with its boot volume %s',
+        found.name,
+        found.ocid,
+        found.state,
+        ', '.join(found.boot_volumes) or '(none attached)',
     )
-    composite = oci.core.ComputeClientCompositeOperations(session.compute, work_request_client=session.work_requests)
-    result = _call(
-        what,
-        lambda: composite.terminate_instance_and_wait_for_work_request(
-            ocid,
-            operation_kwargs={'preserve_boot_volume': False},
-            waiter_kwargs={
-                'max_interval_seconds': POLL_SECONDS,
-                'max_wait_seconds': TERMINATE_SECONDS,
-                'wait_callback': _progress(f'{what}: work request'),
-            },
-        ),
+    return _call(
+        f'terminating {found.name}',
+        lambda: session.compute.terminate_instance(found.ocid, preserve_boot_volume=False),
     )
-    _work_request(session, what, result)
+
+
+def _gone(session: Session, found: _Found, accepted: Any) -> list[Reading]:
+    """Wait for the termination of `found` to end, and read the instance and its boot volumes as gone.
+
+    `accepted` is OCI's answer to the call that asked for it, whose work
+    request is waited on first, or None for an instance that was ending
+    already, whose state is all there is to wait on.
+    """
+    if accepted is not None:
+        _work_request(
+            session, f'terminating {found.name}', accepted, usually='a few minutes', seconds=TERMINATE_SECONDS
+        )
     gone = _settle(
-        name,
+        found.name,
         session.compute,
-        _call(f'reading {name}', lambda: session.compute.get_instance(ocid)),
+        _call(f'reading {found.name}', lambda: session.compute.get_instance(found.ocid)),
         TERMINATED,
         seconds=SETTLE_SECONDS,
     )
-    instance_reading = Reading('instance', ocid, name, 'absent' if gone is None else gone.data.lifecycle_state)
-    return [instance_reading, *(_terminated_boot_volume(session, boot_volume) for boot_volume in boot_volumes)]
+    state = 'absent' if gone is None else gone.data.lifecycle_state
+    boot_volumes = [_terminated_boot_volume(session, boot_volume) for boot_volume in found.boot_volumes]
+    return [Reading('instance', found.ocid, found.name, state), *boot_volumes]
+
+
+def _left(session: Session, found: _Found) -> str:
+    """What stands of an instance whose termination failed: it and its boot volumes, as they read now."""
+    try:
+        readings = [
+            _read_instance(session, found.ocid),
+            *(_read_boot_volume(session, boot_volume) for boot_volume in found.boot_volumes),
+        ]
+    except OciRefused as exc:
+        return f'what is left of {found.name} was not read: {exc}'
+    return f'left of {found.name}: {", ".join(reading.line() for reading in readings)}'
 
 
 def _terminated_boot_volume(session: Session, ocid: str) -> Reading:
@@ -480,27 +562,14 @@ def detach(session: Session, ocid: str) -> list[Reading]:
     (attachment,) = attachments
     what = f'detaching {volume.display_name}'
     log.info(
-        'detaching %s (%s) from instance %s, attachment %s, then waiting for its work request to end, '
-        'which usually takes under a minute (at most %ds)',
+        'detaching %s (%s) from instance %s, attachment %s',
         volume.display_name,
         ocid,
         attachment.instance_id,
         attachment.id,
-        SETTLE_SECONDS,
     )
-    composite = oci.core.ComputeClientCompositeOperations(session.compute, work_request_client=session.work_requests)
-    result = _call(
-        what,
-        lambda: composite.detach_volume_and_wait_for_work_request(
-            attachment.id,
-            waiter_kwargs={
-                'max_interval_seconds': POLL_SECONDS,
-                'max_wait_seconds': SETTLE_SECONDS,
-                'wait_callback': _progress(f'{what}: work request'),
-            },
-        ),
-    )
-    _work_request(session, what, result)
+    accepted = _call(what, lambda: session.compute.detach_volume(attachment.id))
+    _work_request(session, what, accepted, usually='under a minute', seconds=SETTLE_SECONDS)
     response = _call(
         f'reading attachment {attachment.id}', lambda: session.compute.get_volume_attachment(attachment.id)
     )

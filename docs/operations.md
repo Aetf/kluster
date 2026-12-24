@@ -3576,15 +3576,22 @@ With the setup above:
     with `credentials derived oci-physical terminate`. Where OCI makes
     the drill its own report, it makes one more as the termination
     starts, and an AD that no longer passes terminates nothing.
-    `terminate` takes the instances in turn: it deletes each with its
-    boot volume, waits for the work request OCI answers with, a few
-    minutes each, and prints the instance and its boot volume once both
-    read `TERMINATED`. A work request that ends anywhere but `SUCCEEDED`
-    stops it, naming its errors, before the next instance is touched;
-    run again, it leaves an instance already `TERMINATED` as it is. The
-    loss is taken outside the program rather than by a `destroy`,
-    because a destroy of `cp1` reaches the reserved IP (§3.1). Readings:
-    the three instances and their boot volumes print `TERMINATED`;
+    `terminate` ends the instances at once, since no termination waits
+    on another's. It reads every instance first, and finds its boot
+    volume while it is still attached; an instance it cannot read ends
+    nothing. It asks for every termination, and then waits on each by
+    name, for the work request OCI answers with, and prints the instance
+    and its boot volume once both read `TERMINATED`, or `absent` where
+    OCI no longer holds one. So the three take the few minutes of the
+    slowest. A termination that is refused, whose work request ends
+    anywhere but `SUCCEEDED`, or that is not read as gone in time leaves
+    the others waited on and printed, and `terminate` then fails, naming
+    each instance that failed, its errors, and what is left of it. Run
+    again, it waits on an instance already `TERMINATING` without asking
+    again, and leaves one already `TERMINATED` as it is. The loss is
+    taken outside the program rather than by a `destroy`, because a
+    destroy of `cp1` reaches the reserved IP (§3.1). Readings: the three
+    instances and their boot volumes print `TERMINATED`;
     `credentials derived oci-physical read` reads `kluster-vip1` as
     `lifetime=RESERVED assigned=-` and `kluster-hath-cache` as
     `AVAILABLE attached-to=-`; `gateway-health --state` is still clean,
