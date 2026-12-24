@@ -16,9 +16,10 @@ paste. A connector whose secret is drawn already is left alone unless
 secret is pasted.
 
 A redirect address the census marks as sealed (`conventions.sso.Redirects`)
-is made by the vendor when the connector is added. The surface sends it to the
-portal when a sign-in starts, so `record_redirect` takes it out of the address
-of that request, and seals it beside the digest.
+is made by the vendor when the connector is added. The vendor may show it
+there, and the surface sends it to the portal when a sign-in starts, so
+`record_redirect` takes it as itself or out of the address of that request,
+and seals it beside the digest.
 """
 
 from __future__ import annotations
@@ -28,11 +29,14 @@ import dataclasses
 import hashlib
 import logging
 import secrets
+import shlex
 import string
 from collections.abc import Collection
 from pathlib import Path
 from typing import TextIO
 from urllib.parse import parse_qs
+
+from kluster.lib import workstation as lib_workstation
 
 from ... import conventions
 from . import sealing
@@ -228,11 +232,14 @@ def _where_the_redirect_is(name: str) -> str:
     """Where a person finds the redirect address of the connector `name`, and how it is given here."""
     portal = conventions.sso.PORTAL_APPLICATION
     namespace = conventions.sealed.CONNECTOR_SECRETS.namespace
+    kubectl = f'{sealing.KUBECTL} --kubeconfig {shlex.quote(str(lib_workstation.kubeconfig()))}'
     return f"""\
 {name}'s redirect address is made by its vendor when the connector is added.
-  Open the browser's network tools with Preserve log on (Persist Logs in Firefox), and start the
-  sign-in at the vendor. If the sign-in opens a window of its own, its tools have to be open from
-  its first page: in Chrome, turn on Auto-open DevTools for popups in the DevTools settings first.
+  Copy it where the vendor shows it: Gemini's dialog that adds a custom app has a button for that.
+  Where the vendor shows none, open the browser's network tools with Preserve log on (Persist Logs
+  in Firefox), and start the sign-in at the vendor. If the sign-in opens a window of its own, its
+  tools have to be open from its first page: in Chrome, turn on Auto-open DevTools for popups in
+  the DevTools settings first.
   The portal refuses the sign-in and moves on to a page of its own, so the address bar does not
   show the request. Give the whole address of the request to
     {_portal()}{AUTHORIZATION}
@@ -240,7 +247,7 @@ def _where_the_redirect_is(name: str) -> str:
   {REDIRECT.flag}; delete the file afterwards.
   Where the portal has {name} registered already, its log quotes the address it refused, which can
   be given instead, without its quotation marks:
-    mise x -- kubectl -n {namespace} logs deploy/{portal} -c {portal} --since=10m | grep "did not match 'redirect_uri' value\""""
+    mise x -- {kubectl} -n {namespace} logs deploy/{portal} -c {portal} --since=10m | grep "did not match 'redirect_uri' value\""""
 
 
 def record_redirect(name: str, *, sealer: sealing.Sealer, given: str | None = None) -> None:

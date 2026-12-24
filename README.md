@@ -132,7 +132,9 @@ finding must pass to be worth fixing;
 [credentials.md](docs/credentials.md) is the register of every credential —
 scope, slot, rotation — and [operations.md](docs/operations.md) is day-2:
 update ownership, upgrade and replacement runbooks, the drill program, the
-index of every alert's playbook, and the cluster's own playbooks.
+index of every alert's playbook, and the cluster's own playbooks; and
+[memory.md](docs/memory.md) is how an agent is connected to the memory
+service.
 
 Reading order for a stranger:
 [cluster/architecture.md](docs/cluster/architecture.md) (the canonical design,

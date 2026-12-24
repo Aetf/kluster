@@ -730,7 +730,8 @@ per-app number:
     (`kluster.components.apps.memhub`): an MCP server over the
     operator's notes for agents on the NAS, whose rollout stops the old
     pod before it starts the new one, since the server replaces a note
-    by comparing it first and that holds within one process.
+    by comparing it first and that holds within one process. How an
+    agent is connected to it is [memory.md](../memory.md).
 -   **LAN-device backend (`haos` → Home Assistant)**: the entrance to a
     device that is deliberately *not* in the cluster
     (architecture.md §6.8), and the shape of every row that names a

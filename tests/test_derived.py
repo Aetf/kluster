@@ -2453,6 +2453,9 @@ def test_a_redirect_address_is_sealed_beside_the_digests_and_a_run_that_lacks_it
     for name in SEALED_REDIRECT_NAMES:
         connectors.record_redirect(name, sealer=connector_checkout.sealer)
         assert connector_checkout.sealed[-1] == SEALED_REDIRECT
+    # The command it prints names this cluster's kubeconfig: a workstation's
+    # default may be another cluster's.
+    assert f'--kubeconfig {lib_workstation.kubeconfig()} ' in caplog.text
 
     after = connector_checkout.held()
     assert {key: value for key, value in after.items() if key in held} == held
