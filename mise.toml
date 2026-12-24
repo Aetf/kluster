@@ -179,7 +179,7 @@ jj = "0.47.1"
 # `versions:talos` in Pulumi.yaml, so the verdict is the pinned release's own,
 # and a runbook's client speaks the nodes' release -- a test holds the two
 # equal, and one renovate rule moves both.
-talosctl = "1.13.9"
+talosctl = "1.13.14"
 # etcd's release archive, for `etcdutl`, which `etcd-snapshot fetch` checks a
 # snapshot taken out of the backup bucket with -- its hash, by a restore into
 # a scratch directory, and its revision, by `snapshot status` -- before a
@@ -191,7 +191,7 @@ talosctl = "1.13.9"
 # read a newer one, so a test holds this pin's minor to no earlier than the
 # cluster's. mise's registry resolves the name to `aqua:etcd-io/etcd`. Its
 # releases are static binaries.
-etcd = "3.6.12"
+etcd = "3.6.14"
 # rclone is the client a workstation command lists, reads and hides names of
 # the backup bucket with, over B2's S3-compatible API, configured from its
 # environment (`kluster.lib.bucket`). It is the client the cluster's

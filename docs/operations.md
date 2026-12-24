@@ -4370,12 +4370,13 @@ With the setup above:
     API back on the survivor alone; the worker is restarted, and the lost
     nodes then return by §3.1 and join as members. The procedure is
     Talos's
-    ([disaster recovery](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)),
-    at v1.13.9, the `versions:talos` pin. A snapshot taken off the
-    survivor holds everything the survivor had applied: at most the
-    writes acknowledged in the last moment before the loss are missing,
-    those the two lost members, a majority, had committed before the
-    survivor applied them. Step 9 reads whether any is.
+    ([disaster recovery](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)).
+    What Talos does in it is read in its source at v1.13.9, which the
+    links below name. A snapshot taken off the survivor holds
+    everything the survivor had applied: at most the writes
+    acknowledged in the last moment before the loss are missing, those
+    the two lost members, a majority, had committed before the survivor
+    applied them. Step 9 reads whether any is.
 
     **No step destroys etcd data newer than what the recovery keeps.**
     Steps 3 and 4 destroy etcd data: step 3 only on nodes whose status

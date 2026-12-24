@@ -24,7 +24,7 @@ description: Kluster configurations
 config:
   # The whole fleet's Talos release: machine configurations, the cloud image
   # imported from the factory, and the worker's `nocloud` disk image.
-  versions:talos: v1.13.9
+  versions:talos: v1.13.14
   # The Kubernetes release every node's machine configuration names: the
   # kubelet and the control plane's static pods. A pin of its own rather than
   # the Talos release's default, since a Talos release onto the next minor

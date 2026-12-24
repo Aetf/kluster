@@ -34,10 +34,10 @@ VOLUME = 'example-data'
 #: `talos.THIN_POOLS`, says which nodes have one and where, and a node takes it
 #: by its name.
 THIN_POOL_NODE = conventions.HOMELAB_NODE
-#: Talos' own partitions on a system disk at the pinned release, v1.13.9: EFI
-#: (2,101 MiB), META (1 MiB) and STATE (100 MiB), in either boot layout
-#: (`PartitionSizes` in `pkg/machinery/imager/quirks/partitions.go` and
-#: `quirks.go`).
+#: Talos' own partitions on a system disk: EFI (2,101 MiB), META (1 MiB) and
+#: STATE (100 MiB), in either boot layout (`PartitionSizes` in
+#: `pkg/machinery/imager/quirks/partitions.go` and `quirks.go`, read at
+#: v1.13.14).
 TALOS_SYSTEM_PARTITIONS_MIB = 2202
 #: What Talos' own disk-size check allows for the partition table and the
 #: partitions' alignment (`AllNodesDiskSizes`, `pkg/cluster/check/nodes.go`).

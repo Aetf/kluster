@@ -9,21 +9,21 @@ own run:
   Kubernetes v1.36 (`k8s.io/api/core/v1`). The static pods carry the
   `k8s-app` label and the container name Talos gives them, which is what
   `upgrade-k8s` detects the cluster's version from
-  (`pkg/cluster/kubernetes/detect.go` in Talos v1.13.9), and a node's
+  (`pkg/cluster/kubernetes/detect.go` in Talos v1.13.14), and a node's
   `osImage` is the `Talos (<release>)` Talos reports.
-- `talosctl images default`: printed by the pinned `talosctl` 1.13.9,
+- `talosctl images default`: printed by the pinned `talosctl` 1.13.14,
   which reads its release's constants and no cluster.
 - `talosctl get machineconfig -o json` and `talosctl get manifests -o json`:
   one indented JSON object per resource, its `node` beside the resource's
   `metadata` and `spec` (`cmd/talosctl/cmd/talos/output/json.go` in Talos
-  v1.13.9). A machine configuration's `spec` is its YAML as one string
+  v1.13.14). A machine configuration's `spec` is its YAML as one string
   (`MachineConfig`'s `MarshalYAML`), a manifest's the list of its objects
   (`ManifestSpec.MarshalYAML`).
 - `kubectl diff --server-side`: the default diff program, `diff -u -N`, run
   over a `LIVE-` and a `MERGED-` directory holding a file per object, named
   as kubectl v1.36 names them (`pkg/cmd/diff/diff.go`); the text is GNU
   diffutils 3.12's own output over two such directories.
-- The `upgrade-k8s` run the filter is held to: the lines Talos v1.13.9's
+- The `upgrade-k8s` run the filter is held to: the lines Talos v1.13.14's
   `pkg/cluster/kubernetes` and its `go-kubernetes` v0.2.38 log, each format
   string filled with an address in a form the run can print it in.
 """
@@ -42,16 +42,16 @@ from kluster.scripts import kubernetes_upgrade
 from kluster.scripts.kubernetes_upgrade import Done, Finding, Release
 
 #: The pinned Talos release, and the Kubernetes release it defaults to.
-TALOS = 'v1.13.9'
+TALOS = 'v1.13.14'
 PIN = 'v1.36.3'
 EARLIER = 'v1.36.0'
 LATER = 'v1.36.4'
 
-#: `talosctl images default`, printed by the pinned `talosctl` 1.13.9.
+#: `talosctl images default`, printed by the pinned `talosctl` 1.13.14.
 IMAGES_DEFAULT = """\
 ghcr.io/siderolabs/flannel:0.28.8
-registry.k8s.io/coredns/coredns:v1.14.6
-registry.k8s.io/etcd:v3.6.12
+registry.k8s.io/coredns/coredns:v1.14.7
+registry.k8s.io/etcd:v3.6.14
 registry.k8s.io/pause:3.10.1
 registry.k8s.io/kube-apiserver:v1.36.3
 registry.k8s.io/kube-controller-manager:v1.36.3
@@ -101,8 +101,8 @@ def node_list(
                     ],
                     'nodeInfo': {
                         'architecture': 'amd64',
-                        'containerRuntimeVersion': 'containerd://2.1.5',
-                        'kernelVersion': '6.18.20-talos',
+                        'containerRuntimeVersion': 'containerd://2.2.10',
+                        'kernelVersion': '6.18.68-talos',
                         'kubeletVersion': kubelets[name],
                         'operatingSystem': 'linux',
                         'osImage': f'Talos ({(talos or {}).get(name, TALOS)})',
@@ -149,7 +149,7 @@ def static_pods(releases: Mapping[tuple[str, str], str]) -> str:
             },
             'spec': {
                 'nodeName': 'worker-1',
-                'containers': [{'name': 'coredns', 'image': 'registry.k8s.io/coredns/coredns:v1.14.6'}],
+                'containers': [{'name': 'coredns', 'image': 'registry.k8s.io/coredns/coredns:v1.14.7'}],
             },
             'status': {'phase': 'Running'},
         }
@@ -186,17 +186,17 @@ def machineconfig(node: str, active: str, persistent: str | None) -> str:
 
 #: A node's configuration as the provider renders it, and the same with a
 #: change staged for the next reboot.
-APPLIED = 'version: v1alpha1\nmachine:\n  type: controlplane\n  install:\n    image: factory.talos.dev/installer/abc:v1.13.9\n'
-STAGED = APPLIED.replace('v1.13.9', 'v1.13.10')
+APPLIED = 'version: v1alpha1\nmachine:\n  type: controlplane\n  install:\n    image: factory.talos.dev/installer/abc:v1.13.14\n'
+STAGED = APPLIED.replace('v1.13.14', 'v1.13.15')
 #: The same document as `APPLIED`, re-encoded with its keys in another order.
-APPLIED_REORDERED = 'machine:\n  install:\n    image: factory.talos.dev/installer/abc:v1.13.9\n  type: controlplane\nversion: v1alpha1\n'
+APPLIED_REORDERED = 'machine:\n  install:\n    image: factory.talos.dev/installer/abc:v1.13.14\n  type: controlplane\nversion: v1alpha1\n'
 
 COREDNS_DEPLOYMENT: dict[str, object] = {
     'apiVersion': 'apps/v1',
     'kind': 'Deployment',
     'metadata': {'name': 'coredns', 'namespace': 'kube-system', 'labels': {'k8s-app': 'kube-dns'}},
     'spec': {
-        'template': {'spec': {'containers': [{'name': 'coredns', 'image': 'registry.k8s.io/coredns/coredns:v1.14.6'}]}}
+        'template': {'spec': {'containers': [{'name': 'coredns', 'image': 'registry.k8s.io/coredns/coredns:v1.14.7'}]}}
     },
 }
 COREDNS_ROLE: dict[str, object] = {
@@ -264,8 +264,8 @@ diff -u -N /tmp/LIVE-2771364133/apps.v1.Deployment.kube-system.coredns /tmp/MERG
    template:
      spec:
        containers:
--      - image: registry.k8s.io/coredns/coredns:v1.14.5
-+      - image: registry.k8s.io/coredns/coredns:v1.14.6
+-      - image: registry.k8s.io/coredns/coredns:v1.14.6
++      - image: registry.k8s.io/coredns/coredns:v1.14.7
          name: coredns
 diff -u -N /tmp/LIVE-2771364133/rbac.authorization.k8s.io.v1.ClusterRole..system:coredns /tmp/MERGED-3164578911/rbac.authorization.k8s.io.v1.ClusterRole..system:coredns
 --- /tmp/LIVE-2771364133/rbac.authorization.k8s.io.v1.ClusterRole..system:coredns\t1969-12-31 16:00:00.000000000 -0800
@@ -294,8 +294,8 @@ UPGRADE_RUN: Sequence[tuple[str, str]] = [
     ),
     ('discovered worker nodes ["10.0.0.21"]', 'discovered worker nodes ["worker-1"]'),
     (
-        '> "10.0.0.11": Talos version 1.13.9 is compatible with Kubernetes version 1.36.3',
-        '> "cp-1": Talos version 1.13.9 is compatible with Kubernetes version 1.36.3',
+        '> "10.0.0.11": Talos version 1.13.14 is compatible with Kubernetes version 1.36.3',
+        '> "cp-1": Talos version 1.13.14 is compatible with Kubernetes version 1.36.3',
     ),
     (
         ' > "fd00::12": pre-pulling registry.k8s.io/kube-apiserver:v1.36.3',
@@ -792,7 +792,7 @@ def test_the_summary_is_built_from_the_recorded_manifests_and_server_side_diff(t
     assert f'- kubelet: {EARLIER} → {PIN} on cp-1' in text
     assert '- Deployment kube-system/coredns' in text
     assert '- ClusterRole system:coredns' in text
-    assert '+      - image: registry.k8s.io/coredns/coredns:v1.14.6' in text
+    assert '+      - image: registry.k8s.io/coredns/coredns:v1.14.7' in text
     assert 'Service kube-system/kube-dns' not in text
     assert '/tmp/LIVE-' not in text
     (diff,) = [argv for argv in recorded.calls if 'diff' in argv]
