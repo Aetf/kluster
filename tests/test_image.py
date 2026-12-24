@@ -20,6 +20,7 @@ import io
 import json
 import lzma
 import os
+import re
 import tarfile
 import time
 from collections.abc import Callable, Iterator
@@ -468,19 +469,22 @@ def test_an_uncompressed_artifact_lands_as_it_was_served(tmp_path: Path, monkeyp
     assert path.read_bytes() == PAYLOAD
 
 
-@pytest.mark.parametrize('declared', [len(PAYLOAD) + 1, None], ids=['short-of-its-length', 'no-length'])
+@pytest.mark.parametrize(
+    ('body', 'declared'), [(PAYLOAD, len(PAYLOAD) + 1), (b'', None)], ids=['short-of-its-length', 'no-length']
+)
 def test_an_uncompressed_artifact_whose_end_cannot_be_vouched_for_leaves_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declared: int | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: bytes, declared: int | None
 ) -> None:
     # A loose artifact has no stream end of its own to check, so the length the
     # server declared is the check; a response without one cannot be held to
-    # anything, and is refused rather than trusted.
-    _ = serve_raw(monkeypatch, PAYLOAD, declared=declared)
+    # anything, and is refused rather than trusted. That one is empty, so that
+    # a missing length read as zero would let it through.
+    _ = serve_raw(monkeypatch, body, declared=declared)
     path = tmp_path / 'talos.qcow2'
-    refusal = talos_factory.TruncatedArtifact if declared is not None else talos_factory.UndeclaredLength
+    url = 'https://factory.invalid/oracle-arm64.qcow2'
 
-    with pytest.raises(refusal):
-        talos_factory.materialize('https://factory.invalid/oracle-arm64.qcow2', path)
+    with pytest.raises(RuntimeError, match=re.escape(url)):
+        talos_factory.materialize(url, path)
 
     assert list(tmp_path.iterdir()) == []
 
@@ -552,9 +556,10 @@ def test_a_stream_that_ends_early_leaves_nothing_that_looks_finished(
     truncated = lzma.compress(PAYLOAD)[:-8]
     _ = serve(monkeypatch, truncated)
     path = tmp_path / 'talos.raw'
+    url = 'https://factory.invalid/nocloud-amd64.raw.xz'
 
-    with pytest.raises(talos_factory.TruncatedArtifact):
-        talos_factory.materialize('https://factory.invalid/nocloud-amd64.raw.xz', path)
+    with pytest.raises(RuntimeError, match=re.escape(url)):
+        talos_factory.materialize(url, path)
 
     # The failure mode this guards against is silent: half an image written
     # into a volume boots into nothing, and the next run would have reused it.
@@ -596,23 +601,22 @@ def test_a_refusal_carries_the_factorys_reason(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(talos_factory.requests, 'get', get)
     url = 'https://factory.invalid/image/0123/v1.13.9/nocloud-amd64.raw.xz'
 
-    with pytest.raises(talos_factory.FactoryRefused) as refused:
+    with pytest.raises(RuntimeError) as refused:
         _ = talos_factory.fetch(url)
 
     assert asked == [url]
-    assert refused.value.status == 400
-    assert refused.value.reason == reason.decode().strip()
-    assert reason.decode().strip() in str(refused.value)
+    for said in (url, '400', reason.decode().strip()):
+        assert said in str(refused.value)
 
 
 def test_a_refusal_keeps_only_the_start_of_a_long_body(monkeypatch: pytest.MonkeyPatch) -> None:
     body = b'x' * (talos_factory.ERROR_BODY_BYTES * 3)
     monkeypatch.setattr(talos_factory.requests, 'get', answering(500, body))
 
-    with pytest.raises(talos_factory.FactoryRefused) as refused:
+    with pytest.raises(RuntimeError, match='500') as refused:
         _ = talos_factory.fetch('https://factory.invalid/image')
 
-    assert len(refused.value.reason) == talos_factory.ERROR_BODY_BYTES
+    assert str(refused.value).count('x') == talos_factory.ERROR_BODY_BYTES
 
 
 def test_a_success_is_handed_back_unread(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -914,7 +918,7 @@ def test_an_archive_whose_disk_image_is_not_on_this_machine_uploads_nothing(
     # and an empty or partial upload would be imported as a broken image.
     sent = capture_uploads(monkeypatch)
 
-    with pytest.raises(oci_objects.DiskImageMissing):
+    with pytest.raises(RuntimeError, match=re.escape('absent.qcow2')):
         _ = archive_provider().create(archive_props(tmp_path / 'absent.qcow2'))
 
     assert sent == []

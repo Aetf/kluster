@@ -44,7 +44,6 @@ __all__ = (
     'API_KEY_HEADER',
     'TIMEOUT',
     'ControllerProvider',
-    'ControllerRefused',
     'answered',
     'base',
     'relayed',
@@ -62,10 +61,6 @@ API_KEY_CONFIG = 'unifiApiKey'
 
 #: The header the controller reads an API key from.
 API_KEY_HEADER = 'X-API-KEY'
-
-
-class ControllerRefused(RuntimeError):
-    """The controller answered a request with anything but a 2xx."""
 
 
 def base(props: Mapping[str, Any]) -> str:
@@ -93,7 +88,7 @@ def answered(
     what: str,
     *,
     reason: Callable[[requests.Response], str] = withheld,
-    refused: type[ControllerRefused] = ControllerRefused,
+    refused: type[RuntimeError] = RuntimeError,
 ) -> requests.Response:
     """A success, or `refused` naming `what`, the status, and `reason`'s reading of the answer."""
     if not 200 <= response.status_code < 300:

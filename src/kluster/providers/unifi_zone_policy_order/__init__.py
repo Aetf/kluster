@@ -78,7 +78,6 @@ from kluster.providers.unifi_session import (
     API_KEY_CONFIG,
     TIMEOUT,
     ControllerProvider,
-    ControllerRefused,
     answered,
     relayed,
     site_url,
@@ -93,11 +92,6 @@ __all__ = (
     'TIMEOUT',
     'VERSION',
     'BatchRefused',
-    'ForeignPolicy',
-    'ListOutOfPlace',
-    'ListedPolicyAbsent',
-    'NoPredefinedPolicy',
-    'PairRefused',
     'ZonePolicyOrder',
     'ZonePolicyOrderProvider',
 )
@@ -124,28 +118,8 @@ DRIFT = 'drift'
 VERSION = '1'
 
 
-class BatchRefused(ControllerRefused):
+class BatchRefused(RuntimeError):
     """The controller refused a batch, with its own reason."""
-
-
-class PairRefused(RuntimeError):
-    """The pair does not hold what the list needs it to, by name."""
-
-
-class ForeignPolicy(PairRefused):
-    """A custom policy neither the list nor the previous list names."""
-
-
-class ListedPolicyAbsent(PairRefused):
-    """A listed policy that is no custom policy of the pair."""
-
-
-class NoPredefinedPolicy(PairRefused):
-    """The pair holds nothing for the list to rank ahead of."""
-
-
-class ListOutOfPlace(PairRefused):
-    """The list is not the pair's first custom policies, in order, ahead of the predefined ones."""
 
 
 @dataclass(frozen=True)
@@ -204,36 +178,30 @@ def _carried(pair: Pair, listed: Sequence[str], previous: Sequence[str]) -> list
     return [policy.id for policy in pair.custom if policy.id in previous and policy.id not in listed]
 
 
-def _unusable(pair: Pair, listed: Sequence[str], previous: Sequence[str]) -> list[PairRefused]:
-    """Why no batch can rank this list on this pair, one finding each: empty when one can."""
+def _unusable(pair: Pair, listed: Sequence[str], previous: Sequence[str]) -> list[str]:
+    """Why no batch can rank this list on this pair, one sentence each: empty when one can."""
     held = {policy.id for policy in pair.custom}
     foreign = [
-        ForeignPolicy(
-            f'{policy.name!r} ({policy.id}) is a custom policy on {pair} that the census does not own: '
-            'it must become a census row or be deleted in the console'
-        )
+        f'{policy.name!r} ({policy.id}) is a custom policy on {pair} that the census does not own: '
+        'it must become a census row or be deleted in the console'
         for policy in pair.custom
         if policy.id not in listed and policy.id not in previous
     ]
-    absent = [
-        ListedPolicyAbsent(f'{policy} is listed and is not a custom policy on {pair}')
-        for policy in listed
-        if policy not in held
-    ]
-    boundless = [] if pair.boundary is not None else [NoPredefinedPolicy(f'{pair} holds no predefined policy')]
+    absent = [f'{policy} is listed and is not a custom policy on {pair}' for policy in listed if policy not in held]
+    boundless = [] if pair.boundary is not None else [f'{pair} holds no predefined policy']
     return [*foreign, *absent, *boundless]
 
 
-def _misplaced(pair: Pair, listed: Sequence[str]) -> list[PairRefused]:
+def _misplaced(pair: Pair, listed: Sequence[str]) -> list[str]:
     """Why the list is not the pair's first custom policies in order, ahead of the predefined ones."""
     first = pair.ahead[: len(listed)]
-    return [] if first == list(listed) else [ListOutOfPlace(f'{pair} ranks {first} first, and lists {list(listed)}')]
+    return [] if first == list(listed) else [f'{pair} ranks {first} first, and lists {list(listed)}']
 
 
-def _refuse(findings: Sequence[PairRefused]) -> None:
-    """Raise the first finding's kind with every finding's sentence, so one run names all it found."""
+def _refuse(findings: Sequence[str]) -> None:
+    """Refuse with every finding, so one run names all it found."""
     if findings:
-        raise type(findings[0])('; '.join(str(finding) for finding in findings))
+        raise RuntimeError('; '.join(findings))
 
 
 def _batch(pair: Pair, listed: Sequence[str], previous: Sequence[str]) -> dict[str, Any]:
@@ -276,7 +244,7 @@ class ZonePolicyOrderProvider(ControllerProvider):
     def read(self, id_: str, props: dict[str, Any]) -> dynamic.ReadResult:
         pair = self._read_pair(self._opened(props), props)
         listed = _listed(props)
-        drift = [str(finding) for finding in (*_unusable(pair, listed, []), *_misplaced(pair, listed))]
+        drift = [*_unusable(pair, listed, []), *_misplaced(pair, listed)]
         return dynamic.ReadResult(id_=id_, outs={**props, DRIFT: drift})
 
     def diff(self, _id: str, olds: dict[str, Any], news: dict[str, Any]) -> dynamic.DiffResult:
@@ -319,7 +287,7 @@ class ZonePolicyOrderProvider(ControllerProvider):
         pulumi.log.info(f'ranking {len(listed)} policies on {pair}')
         url = f'{_policies_url(props)}/batch-reorder'
         response = session.put(url, json=_batch(pair, listed, previous), timeout=TIMEOUT, allow_redirects=False)
-        refused = BatchRefused if response.status_code == 400 else ControllerRefused
+        refused = BatchRefused if response.status_code == 400 else RuntimeError
         _ = answered(response, f'PUT {url}', reason=relayed, refused=refused)
 
     def _rank(self, props: Mapping[str, Any], previous: Sequence[str]) -> None:

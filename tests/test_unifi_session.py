@@ -48,14 +48,14 @@ def test_a_success_is_handed_back(status: int) -> None:
 
 @pytest.mark.parametrize('status', [301, 302, 400, 401, 404, 500])
 def test_anything_but_a_2xx_is_refused_with_the_request_and_the_status(status: int) -> None:
-    with pytest.raises(session.ControllerRefused, match=f'^GET {URL} answered {status}: '):
+    with pytest.raises(RuntimeError, match=f'^GET {URL} answered {status}: '):
         _ = session.answered(answer(status), f'GET {URL}')
 
 
 def test_a_refusal_carries_the_answer_only_where_the_provider_relays_it() -> None:
-    with pytest.raises(session.ControllerRefused) as withheld:
+    with pytest.raises(RuntimeError) as withheld:
         _ = session.answered(answer(400), f'POST {URL}')
-    with pytest.raises(session.ControllerRefused) as relayed:
+    with pytest.raises(RuntimeError) as relayed:
         _ = session.answered(answer(400), f'POST {URL}', reason=session.relayed)
 
     assert BODY not in str(withheld.value)
@@ -64,7 +64,7 @@ def test_a_refusal_carries_the_answer_only_where_the_provider_relays_it() -> Non
 
 
 def test_a_refusal_is_the_kind_the_provider_names() -> None:
-    class Refused(session.ControllerRefused):
+    class Refused(RuntimeError):
         pass
 
     with pytest.raises(Refused, match='401'):

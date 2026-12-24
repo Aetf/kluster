@@ -267,7 +267,7 @@ def test_a_foreign_policy_shows_in_a_refreshed_preview_and_refuses_the_update_it
     assert 'Hand rule' in _ran(previewed)
     result = launched.up('--refresh')
     assert result.returncode != 0, _ran(result)
-    assert "ForeignPolicy: 'Hand rule'" in _ran(result)
+    assert "RuntimeError: 'Hand rule'" in _ran(result)
     assert len(launched.controller.batches) == written
     assert launched.controller.ranked(SOURCE, DESTINATION) == ['first', 'second', 'Hand rule']
 

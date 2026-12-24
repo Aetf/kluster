@@ -14,10 +14,9 @@ server answers that it will.
 box that is still booting refuses or drops the connection, which is the
 expected state for minutes after a launch, so each attempt that fails to
 connect is followed by another until `timeout` runs out, and the wait then
-gives up (`GaveUp`). A box that answers
-with a certificate that does not chain to the authority, or that names
-another address, is not going to become the right box by waiting, and the
-create fails naming what the certificate is not.
+gives up. A box that answers with a certificate that does not chain to the
+authority, or that names another address, is not going to become the right box
+by waiting, and the create fails naming what the certificate is not.
 
 **The inputs are what the wait dials and what it holds the answer to**,
 plus `instance_id`, which the wait does not read: it is there so that a
@@ -44,11 +43,9 @@ __all__ = (
     'INTERVAL',
     'SSL_REQUEST',
     'TIMEOUT',
-    'GaveUp',
     'NotAnswering',
     'Readiness',
     'ReadinessProvider',
-    'WrongCertificate',
     'handshake',
     'wait',
 )
@@ -66,32 +63,8 @@ INTERVAL = 15
 SSL_REQUEST = struct.pack('!ii', 8, 80877103)
 
 
-class NotAnswering(Exception):
+class NotAnswering(RuntimeError):
     """The server did not get as far as presenting a certificate."""
-
-
-@final
-class GaveUp(NotAnswering):
-    """The wait's end: no attempt within `timeout` seconds got as far as a certificate.
-
-    A `NotAnswering`, as each attempt's failure is, and raised from the last
-    one; what tells the two apart is this type.
-    """
-
-    def __init__(self, message: str, *, timeout: float) -> None:
-        super().__init__(message)
-        self.timeout: float = timeout
-
-
-@final
-class WrongCertificate(Exception):
-    """The server presented a certificate that does not chain to the authority, or names another address."""
-
-    def __init__(self, address: str, port: int, reason: str) -> None:
-        super().__init__(
-            f'{address}:{port} answered with a certificate the declared authority does not vouch for as '
-            f'{address}: {reason}'
-        )
 
 
 def handshake(address: str, port: int, ca_certificate: str, *, timeout: float = ATTEMPT_TIMEOUT) -> None:
@@ -104,6 +77,10 @@ def handshake(address: str, port: int, ca_certificate: str, *, timeout: float = 
     this function rather than by the interpreter's default: Python's default
     context sets the flag from 3.13 and not before, so leaving it to the
     default would accept on one interpreter a certificate another refuses.
+
+    A server that does not get as far as a certificate raises `NotAnswering`,
+    which `wait` tries again. A certificate that fails raises a plain
+    `RuntimeError`, which `wait` lets through.
     """
     context = ssl.create_default_context(cadata=ca_certificate)
     context.verify_flags |= ssl.VERIFY_X509_STRICT
@@ -116,7 +93,10 @@ def handshake(address: str, port: int, ca_certificate: str, *, timeout: float = 
             with context.wrap_socket(raw, server_hostname=address):
                 pass
     except ssl.SSLCertVerificationError as exc:
-        raise WrongCertificate(address, port, exc.verify_message or str(exc)) from None
+        raise RuntimeError(
+            f'{address}:{port} answered with a certificate the declared authority does not vouch for as '
+            f'{address}: {exc.verify_message or exc}'
+        ) from None
     except OSError as exc:
         raise NotAnswering(f'{address}:{port}: {exc}') from exc
 
@@ -150,9 +130,7 @@ def wait(
         except NotAnswering as exc:
             now = time.monotonic()
             if now + INTERVAL > deadline:
-                raise GaveUp(
-                    f'{address}:{port} did not answer within {int(timeout)}s; last: {exc}', timeout=timeout
-                ) from exc
+                raise RuntimeError(f'{address}:{port} did not answer within {int(timeout)}s; last: {exc}') from exc
             pulumi.log.info(
                 f'still waiting for {address}:{port} after {int(now - started)}s of {int(timeout)}s, trying again '
                 f'in {INTERVAL}s: {exc}'

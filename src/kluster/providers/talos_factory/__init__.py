@@ -69,9 +69,6 @@ __all__ = (
     'WRITTEN',
     'FactoryImage',
     'FactoryImageProvider',
-    'FactoryRefused',
-    'TruncatedArtifact',
-    'UndeclaredLength',
     'fetch',
     'materialize',
 )
@@ -98,41 +95,6 @@ ARTIFACT_MODE = 0o644
 WRITTEN = 'written'
 
 
-@final
-class TruncatedArtifact(Exception):
-    """The stream ended before the artifact did: before the `xz` stream's end, or short of the declared length."""
-
-    def __init__(self, url: str) -> None:
-        super().__init__(f'{url} ended mid-stream: the artifact is incomplete and was not kept')
-        self.url: str = url
-
-
-@final
-class UndeclaredLength(Exception):
-    """An uncompressed artifact was served with no `Content-Length`, so its end could not be checked."""
-
-    def __init__(self, url: str) -> None:
-        super().__init__(f'{url} declared no length, so a truncated artifact could not be told apart; it was not kept')
-        self.url: str = url
-
-
-@final
-class FactoryRefused(Exception):
-    """The factory answered with an error status, and said why in the body.
-
-    The factory builds an artifact when it is first asked for, and a schematic
-    it cannot build — an extension name it does not list for the release, say
-    — is refused there, with the reason as the response body. A status code
-    alone names none of that, so the body travels with the error.
-    """
-
-    def __init__(self, url: str, status: int, reason: str) -> None:
-        super().__init__(f'{url} answered HTTP {status}: {reason or "(no reason given)"}')
-        self.url: str = url
-        self.status: int = status
-        self.reason: str = reason
-
-
 #: How much of an error response's body is kept as its reason. An error body
 #: is a sentence; this only bounds what a misbehaving server can make the
 #: program hold.
@@ -142,14 +104,18 @@ ERROR_BODY_BYTES = 1 << 14
 def fetch(url: str) -> requests.Response:
     """Open the artifact's byte stream. The one seam a test replaces.
 
-    An error status raises `FactoryRefused`, carrying the start of the body,
-    which is where the factory says what it refused.
+    An error status is refused with the start of the body. The factory builds
+    an artifact when it is first asked for, and a schematic it cannot build —
+    an extension name it does not list for the release, say — is refused
+    there, with the reason as the response body. A status code alone names
+    none of that.
     """
     response = requests.get(url, stream=True, timeout=FETCH_TIMEOUT)
     if not response.ok:
         with response:
             body = next(response.iter_content(ERROR_BODY_BYTES), b'')
-        raise FactoryRefused(url, response.status_code, body.decode(errors='replace').strip())
+        reason = body.decode(errors='replace').strip() or '(no reason given)'
+        raise RuntimeError(f'{url} answered HTTP {response.status_code}: {reason}')
     return response
 
 
@@ -209,13 +175,18 @@ def _compressed(url: str) -> bool:
     return url.endswith('.xz')
 
 
+def _truncated(url: str) -> str:
+    """The sentence of a stream that ended before the artifact did, in either form."""
+    return f'{url} ended mid-stream: the artifact is incomplete and was not kept'
+
+
 def _decompress(url: str, response: requests.Response, sink: BufferedWriter) -> None:
     """`response`'s `xz` stream into `sink`, refused as truncated where the stream does not reach its end."""
     decompressor = lzma.LZMADecompressor()
     for chunk in response.iter_content(CHUNK_BYTES):
         _ = sink.write(decompressor.decompress(chunk))
     if not decompressor.eof:
-        raise TruncatedArtifact(url)
+        raise RuntimeError(_truncated(url))
 
 
 def _copy(url: str, response: requests.Response, sink: BufferedWriter) -> None:
@@ -228,12 +199,14 @@ def _copy(url: str, response: requests.Response, sink: BufferedWriter) -> None:
     """
     declared = response.headers.get('Content-Length')
     if declared is None:
-        raise UndeclaredLength(url)
+        raise RuntimeError(
+            f'{url} declared no length, so a truncated artifact could not be told apart; it was not kept'
+        )
     written = 0
     for chunk in response.iter_content(CHUNK_BYTES):
         written += sink.write(chunk)
     if written != int(declared):
-        raise TruncatedArtifact(url)
+        raise RuntimeError(_truncated(url))
 
 
 def _written(path: Path) -> str:

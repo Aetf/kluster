@@ -25,7 +25,7 @@ import pytest
 import requests
 from mock_monitor import declaring, run_with
 from pulumi.runtime import rpc
-from unifi_controller import FIRST_CUSTOM, FIRST_PREDEFINED, Controller, ZonePolicies, refusal
+from unifi_controller import FIRST_CUSTOM, FIRST_PREDEFINED, Answer, Controller, ZonePolicies, refusal
 
 from kluster.components.gateway import unifi
 from kluster.providers import unifi_zone_policy_order as order
@@ -177,7 +177,7 @@ def test_a_foreign_policy_is_refused_by_name_and_left_where_it_is(controller: Zo
     census = controller.add('census', SOURCE, DESTINATION)
     controller.add('Hand rule', SOURCE, DESTINATION)
 
-    with pytest.raises(order.ForeignPolicy, match='Hand rule'):
+    with pytest.raises(RuntimeError, match='Hand rule'):
         Stored().create(declared([census]))
 
     assert controller.batches == []
@@ -203,7 +203,7 @@ def test_a_foreign_policy_reads_as_drift_and_the_update_it_proposes_refuses(cont
 
     assert any('Hand rule' in finding and foreign in finding for finding in drift), drift
     assert life.plans_an_update(declared([census]))
-    with pytest.raises(order.ForeignPolicy, match='Hand rule'):
+    with pytest.raises(RuntimeError, match='Hand rule'):
         life.update(declared([census]))
     assert len(controller.batches) == written
     controller.delete(foreign)
@@ -216,7 +216,7 @@ def test_a_listed_policy_the_pair_does_not_hold_fails_by_name(controller: ZonePo
     census = controller.add('census', SOURCE, DESTINATION)
     elsewhere = controller.add('elsewhere', DESTINATION, SOURCE)
 
-    with pytest.raises(order.ListedPolicyAbsent, match=elsewhere):
+    with pytest.raises(RuntimeError, match=elsewhere):
         Stored().create(declared([census, elsewhere]))
 
     assert controller.batches == []
@@ -262,7 +262,7 @@ def test_the_old_list_excuses_only_what_it_named(controller: ZonePolicies) -> No
     replacement = controller.add('replacement', SOURCE, DESTINATION)
     controller.add('Hand rule', SOURCE, DESTINATION)
 
-    with pytest.raises(order.ForeignPolicy, match='Hand rule'):
+    with pytest.raises(RuntimeError, match='Hand rule'):
         life.update(declared([replacement]))
 
 
@@ -383,7 +383,7 @@ def test_a_policy_the_console_adds_after_the_read_is_refused_by_name(controller:
     census = controller.add('census', SOURCE, DESTINATION)
     controller.before_next_write = lambda: (controller.add('Hand rule', SOURCE, DESTINATION), None)[1]
 
-    with pytest.raises(order.ForeignPolicy, match='Hand rule'):
+    with pytest.raises(RuntimeError, match='Hand rule'):
         Stored().create(declared([census]))
 
 
@@ -404,21 +404,41 @@ def test_a_refusal_that_outlives_the_retry_carries_the_controllers_reason(
     assert len(answered) == 2
 
 
+def test_a_batch_that_fails_for_another_reason_is_sent_once(
+    controller: ZonePolicies, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a refused batch earns a second try: a console edit is no cause of a transient answer."""
+    census = controller.add('census', SOURCE, DESTINATION)
+    answered: list[str] = []
+
+    def fails(_batch: dict[str, Any]) -> Answer:
+        answered.append('failed')
+        return Answer(500, 'Internal Server Error')
+
+    monkeypatch.setattr(controller, '_reorder', fails)
+
+    with pytest.raises(RuntimeError, match='500'):
+        Stored().create(declared([census]))
+    assert len(answered) == 1
+
+
 def test_a_batch_that_took_is_read_back(controller: ZonePolicies) -> None:
     """An answer of 200 is not the rank: a write that changes nothing fails here rather than reading as done."""
     first = controller.add('first', SOURCE, DESTINATION)
     second = controller.add('second', SOURCE, DESTINATION)
     controller.ignores_rank = True
 
-    with pytest.raises(order.ListOutOfPlace):
+    with pytest.raises(RuntimeError, match=rf'{first}.*{second}.*{second}.*{first}'):
         Stored().create(declared([second, first]))
 
 
 def test_a_pair_with_no_predefined_policy_has_nothing_to_rank_ahead_of(controller: ZonePolicies) -> None:
     census = controller.add('census', 'zone-bare', DESTINATION)
 
-    with pytest.raises(order.NoPredefinedPolicy):
+    with pytest.raises(RuntimeError, match='zone-bare'):
         Stored().create(declared([census], source_zone_id='zone-bare'))
+
+    assert controller.batches == [], 'the rank read back after a batch would refuse the pair too'
 
 
 def test_the_key_is_the_sessions_and_no_propertys(controller: ZonePolicies) -> None:

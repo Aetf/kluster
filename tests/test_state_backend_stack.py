@@ -26,6 +26,7 @@ import inspect
 import ipaddress
 import json
 import lzma
+import re
 import shlex
 import socket
 import ssl
@@ -1309,7 +1310,7 @@ def test_the_upload_sends_the_decompressed_artifact(uploaded: Callable[[bytes], 
 def test_the_upload_refuses_an_artifact_with_the_wrong_digest(uploaded: Callable[[bytes], list[bytes]]) -> None:
     sent = uploaded(ARTIFACT)
 
-    with pytest.raises(oci_objects.DigestMismatch):
+    with pytest.raises(RuntimeError, match=hashlib.sha256(ARTIFACT).hexdigest()):
         _ = _artifact_provider().create(_props(hashlib.sha256(b'another artifact').hexdigest()))
 
     assert sent == []
@@ -1321,8 +1322,10 @@ def test_the_upload_refuses_a_truncated_artifact(uploaded: Callable[[bytes], lis
     truncated = ARTIFACT[: len(ARTIFACT) // 2]
     sent = uploaded(truncated)
 
-    with pytest.raises(oci_objects.TruncatedArtifact):
-        _ = _artifact_provider().create(_props(hashlib.sha256(truncated).hexdigest()))
+    props = _props(hashlib.sha256(truncated).hexdigest())
+
+    with pytest.raises(RuntimeError, match=re.escape(props['url'])):
+        _ = _artifact_provider().create(props)
 
     assert sent == []
 
@@ -1338,7 +1341,7 @@ def test_a_wrong_digest_is_refused_before_a_byte_is_decompressed(
     monkeypatch.setattr(oci_objects.lzma, 'LZMADecompressor', lambda: opened.append(1))
     path = tmp_path / 'artifact'
 
-    with pytest.raises(oci_objects.DigestMismatch):
+    with pytest.raises(RuntimeError, match=hashlib.sha256(bomb).hexdigest()):
         oci_objects.materialize('https://example.invalid/bomb.xz', hashlib.sha256(b'other').hexdigest(), path)
 
     assert opened == []
@@ -1665,7 +1668,7 @@ def _without_authority_key_identifier(authority: pki.Authority, address: str) ->
     )
 
 
-def test_the_wait_holds_the_chain_to_strict_checks_on_every_interpreter(tmp_path: Path) -> None:
+def test_the_wait_holds_the_chain_to_strict_checks_on_every_interpreter(tmp_path: Path, clock: _Clock) -> None:
     # Python's default context is strict from 3.13 only; the wait sets it
     # itself, so a chain one interpreter refuses is refused on all of them.
     # The certificate is otherwise sound -- signed by the CA, for the address
@@ -1678,27 +1681,36 @@ def test_the_wait_holds_the_chain_to_strict_checks_on_every_interpreter(tmp_path
 
     with (
         _postgres_tls(credential, tmp_path) as port,
-        pytest.raises(postgres_tls.WrongCertificate, match='Authority Key Identifier'),
+        pytest.raises(RuntimeError, match='Authority Key Identifier'),
     ):
         postgres_tls.wait(LOOPBACK, port, authority.certificate().cert_pem.decode(), timeout=30)
 
+    assert clock.now == 0, 'a wrong certificate is refused at once'
 
-def test_the_wait_refuses_a_certificate_naming_another_address(tmp_path: Path) -> None:
+
+def test_the_wait_refuses_a_certificate_naming_another_address(tmp_path: Path, clock: _Clock) -> None:
     authority = pki.Authority.from_pem(pki.generate_ca_key())
 
     with (
         _postgres_tls(authority.issue_server('192.0.2.10'), tmp_path) as port,
-        pytest.raises(postgres_tls.WrongCertificate, match=LOOPBACK),
+        pytest.raises(RuntimeError, match='IP address mismatch'),
     ):
         postgres_tls.wait(LOOPBACK, port, authority.certificate().cert_pem.decode(), timeout=30)
 
+    assert clock.now == 0, 'a wrong certificate is refused at once'
 
-def test_the_wait_refuses_a_certificate_from_another_authority(tmp_path: Path) -> None:
+
+def test_the_wait_refuses_a_certificate_from_another_authority(tmp_path: Path, clock: _Clock) -> None:
     authority = pki.Authority.from_pem(pki.generate_ca_key())
     other = pki.Authority.from_pem(pki.generate_ca_key())
 
-    with _postgres_tls(other.issue_server(LOOPBACK), tmp_path) as port, pytest.raises(postgres_tls.WrongCertificate):
+    with (
+        _postgres_tls(other.issue_server(LOOPBACK), tmp_path) as port,
+        pytest.raises(RuntimeError, match='unable to get local issuer certificate'),
+    ):
         postgres_tls.wait(LOOPBACK, port, authority.certificate().cert_pem.decode(), timeout=30)
+
+    assert clock.now == 0, 'a wrong certificate is refused at once'
 
 
 @dataclasses.dataclass
@@ -1751,6 +1763,19 @@ def test_the_wait_waits_out_a_box_that_does_not_answer_yet(clock: _Clock) -> Non
     assert attempts == [0, postgres_tls.INTERVAL, 2 * postgres_tls.INTERVAL]
 
 
+def test_the_wait_waits_out_a_connection_refused(clock: _Clock) -> None:
+    # The real attempt, at an address where nothing listens, as on a box that
+    # is still booting. The port stays bound, so that nothing else takes it.
+    ca = pki.Authority.from_pem(pki.generate_ca_key()).certificate().cert_pem.decode()
+    with socket.socket() as unheard:
+        unheard.bind((LOOPBACK, 0))
+        port = unheard.getsockname()[1]
+        with pytest.raises(RuntimeError, match=f'{LOOPBACK}:{port}'):
+            postgres_tls.wait(LOOPBACK, port, ca, timeout=postgres_tls.INTERVAL)
+
+    assert clock.now == postgres_tls.INTERVAL, 'a refused connection is tried again until the deadline'
+
+
 def test_the_wait_says_what_it_waits_on_before_it_starts_and_after_each_attempt_that_finds_no_answer(
     clock: _Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1790,8 +1815,9 @@ def test_the_wait_gives_up_on_a_box_that_never_answers(clock: _Clock) -> None:
         attempts.append(clock.read())
         raise postgres_tls.NotAnswering('connection refused')
 
-    with pytest.raises(postgres_tls.GaveUp) as gave_up:
+    # What ends the wait names what it waited on and for how long, which the
+    # last attempt's own refusal does not.
+    with pytest.raises(RuntimeError, match=rf'{LOOPBACK}:5432.*{postgres_tls.TIMEOUT}s.*connection refused'):
         postgres_tls.wait(LOOPBACK, 5432, 'unused', timeout=postgres_tls.TIMEOUT, attempt=attempt)
 
-    assert gave_up.value.timeout == postgres_tls.TIMEOUT
     assert attempts[-1] <= postgres_tls.TIMEOUT < attempts[-1] + postgres_tls.INTERVAL

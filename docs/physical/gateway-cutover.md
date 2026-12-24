@@ -1995,10 +1995,12 @@ mise x uv -- uv run ci-stack physical up "${RETIRE[@]}"
 ```
 
 **It stops**, and nothing is deleted in the console, on either of two
-readings. A `ConfigurationNotStored` that the rerun refuses is a
+readings. A run that fails with `site default holds … after its POST`,
+and whose rerun refuses the configuration it finds on the site, has met a
 configuration the controller stores other than as sent, which is the
-provider's to fix (`kluster.providers.unifi_bgp`). A policy rule that
-moved (`ip -4 rule show | diff ~/rules.before -` prints anything) is the
+provider's to fix (`kluster.providers.unifi_bgp`), whatever the rerun's
+own line says of the console. A policy rule that moved
+(`ip -4 rule show | diff ~/rules.before -` prints anything) is the
 failure of `systemd-networkd` in gateway.md §1.2, and its playbook, "The firmware's
 policy rules exposed to removal" in gateway.md §3, comes first.
 

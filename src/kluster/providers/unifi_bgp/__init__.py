@@ -89,7 +89,6 @@ from kluster.providers.unifi_session import (
     API_KEY_CONFIG,
     TIMEOUT,
     ControllerProvider,
-    ControllerRefused,
     answered,
     site_url,
     withheld,
@@ -106,9 +105,6 @@ __all__ = (
     'VERSION',
     'BgpConfiguration',
     'BgpConfigurationProvider',
-    'ConfigurationNotStored',
-    'ForeignConfiguration',
-    'WriteRefused',
 )
 
 #: What identifies a configuration, and therefore what replaces one: the site.
@@ -153,18 +149,6 @@ _REDACTED = '[declared]'
 #: The shortest word of the declared text taken out of a reason wherever it
 #: stands (`_scrubbed`).
 _SHORTEST = 4
-
-
-class WriteRefused(ControllerRefused):
-    """The controller refused a request, with its own reason, the declared text taken out of it."""
-
-
-class ForeignConfiguration(RuntimeError):
-    """The site holds a configuration other than the declared one, named with how it differs."""
-
-
-class ConfigurationNotStored(RuntimeError):
-    """The controller holds something other than what was just written."""
 
 
 def _url(props: Mapping[str, Any]) -> str:
@@ -225,15 +209,15 @@ def _reason(response: requests.Response, text: str) -> str:
 
 
 def _answered(response: requests.Response, what: str, text: str) -> requests.Response:
-    """A success, or `WriteRefused` with the controller's reason, `text` taken out of it."""
-    return answered(response, what, reason=lambda refusal: _reason(refusal, text), refused=WriteRefused)
+    """A success, or a refusal with the controller's reason, `text` taken out of it."""
+    return answered(response, what, reason=lambda refusal: _reason(refusal, text))
 
 
 def _held(response: requests.Response, what: str) -> dict[str, Any] | None:
     """The site's one configuration out of a GET's list, or `None` where the list is empty."""
     listed = cast('list[dict[str, Any]]', response.json())
     if len(listed) > 1:
-        raise ConfigurationNotStored(f'{what} answered {len(listed)} configurations, where a site holds one')
+        raise RuntimeError(f'{what} answered {len(listed)} configurations, where a site holds one')
     return listed[0] if listed else None
 
 
@@ -253,7 +237,7 @@ class BgpConfigurationProvider(ControllerProvider):
         if held is None:
             self._write(session, props)
         elif _differences(held, props):
-            raise ForeignConfiguration(
+            raise RuntimeError(
                 f'site {props["site"]} holds the BGP configuration {_named(held)}, and '
                 f'{"; ".join(_differences(held, props))}: delete it in the console, and the next run writes the '
                 'declared one'
@@ -308,7 +292,7 @@ class BgpConfigurationProvider(ControllerProvider):
         _ = _answered(session.delete(url, timeout=TIMEOUT, allow_redirects=False), f'DELETE {url}', '')
         left = self._read(session, props)
         if left is not None:
-            raise ConfigurationNotStored(f'site {props["site"]} still holds {_named(left)} after its DELETE')
+            raise RuntimeError(f'site {props["site"]} still holds {_named(left)} after its DELETE')
 
     def _read(self, session: requests.Session, props: Mapping[str, Any]) -> dict[str, Any] | None:
         url = _url(props)
@@ -325,10 +309,10 @@ class BgpConfigurationProvider(ControllerProvider):
         _ = _answered(sent, f'POST {url}', text)
         held = self._read(session, props)
         if held is None:
-            raise ConfigurationNotStored(f'site {props["site"]} holds no BGP configuration after its POST')
+            raise RuntimeError(f'site {props["site"]} holds no BGP configuration after its POST')
         differences = _differences(held, props)
         if differences:
-            raise ConfigurationNotStored(
+            raise RuntimeError(
                 f'site {props["site"]} holds {_named(held)} after its POST, and {"; ".join(differences)}'
             )
 

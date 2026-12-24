@@ -123,12 +123,8 @@ __all__ = (
     'VERSION',
     'ArtifactObject',
     'ArtifactObjectProvider',
-    'ArtifactRefused',
-    'DigestMismatch',
-    'DiskImageMissing',
     'ImageArchive',
     'ImageArchiveProvider',
-    'TruncatedArtifact',
     'fetch',
     'materialize',
     'package',
@@ -187,26 +183,6 @@ VERSION = '2'
 ARCHIVE_VERSION = '1'
 
 
-class ArtifactRefused(Exception):
-    """The artifact fetched is not the one declared, and nothing was uploaded."""
-
-
-@final
-class DigestMismatch(ArtifactRefused):
-    """The compressed bytes do not have the digest the artifact is declared with."""
-
-    def __init__(self, url: str, *, found: str, declared: str) -> None:
-        super().__init__(f'{url} has sha256 {found}, and is declared with {declared}: nothing was uploaded')
-
-
-@final
-class TruncatedArtifact(ArtifactRefused):
-    """The compressed stream ended before the artifact did."""
-
-    def __init__(self, url: str) -> None:
-        super().__init__(f'{url} ended mid-stream: the artifact is incomplete, and nothing was uploaded')
-
-
 def fetch(url: str) -> requests.Response:
     """Open the artifact's byte stream. The seam a test replaces."""
     response = requests.get(url, stream=True, timeout=FETCH_TIMEOUT)
@@ -234,7 +210,7 @@ def materialize(url: str, sha256: str, path: Path) -> None:
                 hasher.update(chunk)
                 _ = sink.write(chunk)
         if (found := hasher.hexdigest()) != sha256:
-            raise DigestMismatch(url, found=found, declared=sha256)
+            raise RuntimeError(f'{url} has sha256 {found}, and is declared with {sha256}: nothing was uploaded')
         pulumi.log.info(f'{url} matches its digest; decompressing it ({_gib(compressed):.1f} GiB compressed)')
         _decompress(url, compressed, path)
     except BaseException:
@@ -253,19 +229,8 @@ def _decompress(url: str, source: Path, path: Path) -> None:
             if decompressor.needs_input:
                 chunk = compressed.read(CHUNK_BYTES)
                 if not chunk:
-                    raise TruncatedArtifact(url)
+                    raise RuntimeError(f'{url} ended mid-stream: the artifact is incomplete, and nothing was uploaded')
             _ = sink.write(decompressor.decompress(chunk, max_length=CHUNK_BYTES))
-
-
-@final
-class DiskImageMissing(Exception):
-    """The disk image an archive packages is not on the machine creating it, and nothing was uploaded."""
-
-    def __init__(self, path: str) -> None:
-        super().__init__(
-            f'{path} is not on this machine: the resource that fetches it holds it on the machine that '
-            'created that resource, and replacing that resource here fetches it again; nothing was uploaded'
-        )
 
 
 def package(image: Path, member: str, image_metadata: str, archive: Path) -> None:
@@ -482,7 +447,10 @@ class ImageArchiveProvider(_ObjectProvider):
     def _prepare(self, props: Mapping[str, Any], scratch: Path) -> Path:
         image = Path(str(props['path']))
         if not image.is_file():
-            raise DiskImageMissing(str(image))
+            raise RuntimeError(
+                f'{image} is not on this machine: the resource that fetches it holds it on the machine that '
+                'created that resource, and replacing that resource here fetches it again; nothing was uploaded'
+            )
         archive = scratch / str(props['object_name'])
         pulumi.log.info(f'packaging {image} ({_gib(image):.1f} GiB) with {IMAGE_METADATA} into {archive.name}')
         package(image, str(props['member']), str(props['image_metadata']), archive)

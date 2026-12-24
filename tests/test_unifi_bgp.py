@@ -14,6 +14,7 @@ outputs, which `Stored` keeps the way state does (§5.3 E7, E9).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -138,7 +139,7 @@ def test_a_site_holding_another_configuration_is_refused_by_name_and_left_as_it_
     console = controller.hold(config='router bgp 64512\n', description='Hand upload', file_name='mine.conf')
     before = dict(console)
 
-    with pytest.raises(bgp.ForeignConfiguration, match='Hand upload'):
+    with pytest.raises(RuntimeError, match='Hand upload'):
         Stored().create(declared())
 
     assert writes(controller) == 0
@@ -149,7 +150,7 @@ def test_a_site_holding_the_declared_configuration_switched_off_is_refused(contr
     """Switched off is not what is declared, so it is not taken as this resource's."""
     _ = controller.hold(config=CONFIG, description=DESCRIPTION, file_name=FILE_NAME, enabled=False)
 
-    with pytest.raises(bgp.ForeignConfiguration):
+    with pytest.raises(RuntimeError, match=re.escape(FILE_NAME)):
         Stored().create(declared())
 
     assert writes(controller) == 0
@@ -179,7 +180,7 @@ def _with_a_line_rewritten(text: str) -> str:
 def test_a_write_the_controller_stores_differently_fails(controller: BgpConfigs, stores: Callable[[str], str]) -> None:
     controller.stores = stores
 
-    with pytest.raises(bgp.ConfigurationNotStored, match='the configuration text differs'):
+    with pytest.raises(RuntimeError, match='the configuration text differs'):
         Stored().create(declared())
 
 
@@ -188,7 +189,7 @@ def test_a_site_answered_as_holding_two_configurations_is_refused(controller: Bg
     _ = controller.hold(config=CONFIG, description=DESCRIPTION, file_name=FILE_NAME)
     controller.also_listed.append({'_id': 'bgp-other', 'enabled': True, 'frr_bgpd_config': ''})
 
-    with pytest.raises(bgp.ConfigurationNotStored, match='2 configurations'):
+    with pytest.raises(RuntimeError, match='2 configurations'):
         Stored().create(declared())
 
     assert writes(controller) == 0
@@ -197,7 +198,7 @@ def test_a_site_answered_as_holding_two_configurations_is_refused(controller: Bg
 def test_a_refused_write_fails_with_the_controllers_reason(controller: BgpConfigs) -> None:
     controller.refuses_next_write = refusal('Invalid BGP configuration')
 
-    with pytest.raises(bgp.WriteRefused, match=r'400.*Invalid BGP configuration'):
+    with pytest.raises(RuntimeError, match=r'400.*Invalid BGP configuration'):
         Stored().create(declared())
 
 
@@ -264,7 +265,7 @@ def test_an_update_the_controller_stores_differently_fails(controller: BgpConfig
     life = created(controller)
     controller.stores = lambda text: text.upper()
 
-    with pytest.raises(bgp.ConfigurationNotStored):
+    with pytest.raises(RuntimeError, match='the configuration text differs'):
         life.update(declared(config=CONFIG.replace('65001', '65009')))
 
 
@@ -374,7 +375,7 @@ def test_a_delete_the_site_outlives_fails(controller: BgpConfigs) -> None:
     life = created(controller)
     controller.ignores_delete = True
 
-    with pytest.raises(bgp.ConfigurationNotStored, match='after its DELETE'):
+    with pytest.raises(RuntimeError, match='after its DELETE'):
         life.delete()
 
 
@@ -406,7 +407,7 @@ def test_the_key_is_the_sessions_and_the_posture_the_inputs(controller: BgpConfi
 def test_a_key_the_controller_refuses_fails_rather_than_reading_as_an_empty_site(controller: BgpConfigs) -> None:
     controller.key = 'another'
 
-    with pytest.raises(bgp.WriteRefused, match='401'):
+    with pytest.raises(RuntimeError, match='401'):
         Stored().create(declared())
 
     assert controller.held is None
@@ -415,7 +416,7 @@ def test_a_key_the_controller_refuses_fails_rather_than_reading_as_an_empty_site
 def test_a_redirect_fails_and_is_not_followed(controller: BgpConfigs) -> None:
     controller.redirects = True
 
-    with pytest.raises(bgp.WriteRefused, match='302'):
+    with pytest.raises(RuntimeError, match='302'):
         Stored().create(declared())
 
 
@@ -436,7 +437,7 @@ def test_a_refusal_quoting_the_text_relays_its_reason_without_the_text(
     line = CONFIG.splitlines()[2].strip()
     controller.refuses_next_write = refusal(f'Unknown command: "{line}"')
 
-    with pytest.raises(bgp.WriteRefused) as raised:
+    with pytest.raises(RuntimeError) as raised:
         Stored().create(declared())
 
     said = _said(raised, capsys)
@@ -452,7 +453,7 @@ def test_a_short_word_of_the_text_is_taken_out_where_it_stands_alone(
     short = 'xyz'
     controller.refuses_next_write = refusal(f'{short} refused; see xyzzy')
 
-    with pytest.raises(bgp.WriteRefused) as raised:
+    with pytest.raises(RuntimeError) as raised:
         Stored().create(declared(config=f'router bgp 65000\n neighbor 192.0.2.10 password {short}\n'))
 
     said = _said(raised, capsys)
@@ -466,7 +467,7 @@ def test_a_refusal_that_is_no_v2_refusal_is_named_by_its_length(
     controller.refuses_next_write = refusal('')
     controller.refuses_next_write.text = f'<html>{CONFIG}</html>'
 
-    with pytest.raises(bgp.WriteRefused) as raised:
+    with pytest.raises(RuntimeError) as raised:
         Stored().create(declared())
 
     said = _said(raised, capsys)
@@ -479,7 +480,7 @@ def test_a_foreign_configuration_is_named_without_its_text_or_the_declared_one(
 ) -> None:
     _ = controller.hold(config=CONFIG.replace('65001', '65002'), description='Hand upload', file_name='mine.conf')
 
-    with pytest.raises(bgp.ForeignConfiguration) as raised:
+    with pytest.raises(RuntimeError, match='Hand upload') as raised:
         Stored().create(declared())
 
     said = _said(raised, capsys)
@@ -492,7 +493,7 @@ def test_a_write_stored_differently_is_named_without_either_text(
 ) -> None:
     controller.stores = lambda text: text.replace('65001', '65002')
 
-    with pytest.raises(bgp.ConfigurationNotStored) as raised:
+    with pytest.raises(RuntimeError, match='the configuration text differs') as raised:
         Stored().create(declared())
 
     said = _said(raised, capsys)
