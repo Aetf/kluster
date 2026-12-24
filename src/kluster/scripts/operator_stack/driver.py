@@ -35,6 +35,9 @@ What every run shares (framework/pulumi.md §3.3):
 -   **A stack with a gate of its own** has it applied around `plan` and `up`:
     the `state-backend` stack's, which holds a replacement of the box for
     `--force` and reads the estate's backend after every run (`appliance`).
+    With `--force` or `--replace` it starts only while no `deploy` run is
+    going, since one could write the backend between the box's dump and its
+    delete (`Run._require_no_deploy`).
     The replacement permission the gate grants is set on the one `pulumi`
     process `up --force` starts, and removed from every other `pulumi` run of
     the stack, so a caller's shell that carries it grants nothing; so is the
@@ -60,6 +63,7 @@ from kluster.lib import Refused, bundle, pulumi_cli, stack_environment, state_on
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
+from kluster.scripts.dispatch import forge as dispatch_forge
 from kluster.scripts.operator_stack import appliance, checkpoint, landing, progress
 from kluster.scripts.operator_stack.preview import Preview, read_preview, show, show_failure
 
@@ -357,7 +361,9 @@ class Run:
         (`appliance.Gate.hold`); `replace` replaces the box whether or not
         anything moved, and grants the permission as `force` does. The
         preview `replace` makes again plans that replacement, so it is made
-        with no preview without a refresh.
+        with no preview without a refresh. Either is refused, before anything
+        is previewed, while a `deploy` run is not over
+        (`_require_no_deploy`).
 
         `dump_bundle` is the client bundle the replacement's dump connects
         with, in place of the slot's, which the restore and the backend read
@@ -380,6 +386,8 @@ class Run:
                 workstation.slots(self.checkout) / stack_environment.BUNDLE_SLOT, dump_bundle
             )
         self._require_current(writes=True)
+        if force or replace:
+            self._require_no_deploy()
         if self.gate is not None:
             self.gate.ready()
         preview = self._preview()
@@ -529,6 +537,36 @@ class Run:
             raise manual_run.CheckRefused(stands)
         if issue is not None and writes:
             self._landing.require_ready(self._main, issue)
+
+    def _require_no_deploy(self) -> None:
+        """Refuse, as `manual_run.CheckRefused`, a replacement of the box while a `deploy` run is not over, or none can say.
+
+        What such a run writes to the backend between the box's dump and its
+        delete goes with the box. It is refused whether or not the backend
+        answers: a run that does not end by itself is cancelled, which makes
+        it one that is over (physical/state-backend.md §7.5). A run that a
+        merge starts after this reading is not seen.
+        """
+        log.info('reading the `deploy` runs that are not over, which takes some seconds')
+        try:
+            going = self.forge.deploys()
+        except dispatch_forge.ForgeError as exc:
+            raise manual_run.CheckRefused(
+                f'whether a `deploy` run is going cannot be read, so the box is not replaced: {exc}'
+            ) from exc
+        if going:
+            raise manual_run.CheckRefused(
+                '\n'.join(
+                    [
+                        'the box is not replaced while a `deploy` run is not over, since what one writes after the '
+                        'dump goes with the old box:',
+                        *(f'    {run}' for run in going),
+                        'Let each end, and run again. One that does not end by itself, as at an approval or behind a '
+                        'box that is gone, is cancelled: docs/physical/state-backend.md §7.5, "Replacing the box", '
+                        'has how.',
+                    ]
+                )
+            )
 
     def _finish(self, code: int) -> int:
         """`code`, with what became of the landing as the run's last lines; 5 where it did not land, for any `code` but 3."""

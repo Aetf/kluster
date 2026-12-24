@@ -395,6 +395,8 @@ class FakeForge:
     #: The open pull request from each branch.
     pulls: dict[str, str] = field(default_factory=dict[str, str])
     failing: bool = False
+    #: The `deploy` runs that are not over; None where the forge does not say.
+    going: list[landing.DeployRun] | None = field(default_factory=list[landing.DeployRun])
     #: Each pull request opened: its branch, its title and its description.
     opened: list[tuple[str, str, str]] = field(default_factory=list[tuple[str, str, str]])
 
@@ -413,6 +415,11 @@ class FakeForge:
         self.opened.append((branch, title, body.read_text()))
         self.pulls[branch] = LANDED_URL
         return LANDED_URL
+
+    def deploys(self) -> list[landing.DeployRun]:
+        if self.going is None:
+            raise dispatch_forge.ForgeError('`gh api` failed: the case says so')
+        return self.going
 
 
 def _git(*args: str, cwd: Path) -> str:
@@ -2965,6 +2972,85 @@ def test_replace_passes_the_instance_urn_and_grants_the_permission(repository: R
     # The preview `--replace` makes again plans the replacement, so no
     # preview without a refresh is made, before it or after it.
     assert fake.previewed_without_refresh == []
+
+
+#: Two `deploy` runs that are not over: one at an approval, and one behind it.
+GOING = [
+    landing.DeployRun(url='https://github.com/Aetf/kluster/actions/runs/2', status='pending'),
+    landing.DeployRun(url='https://github.com/Aetf/kluster/actions/runs/1', status='waiting'),
+]
+
+
+def _beside(repository: Repository, fake: FakePulumi, going: list[landing.DeployRun] | None) -> driver.Run:
+    """A run of the appliance's stack while the forge answers `going` for the `deploy` runs."""
+    run = _appliance(repository, fake)
+    run.forge = FakeForge(going=going)
+    return run
+
+
+@pytest.mark.parametrize('going', [GOING, None], ids=['going', 'unread'])
+@pytest.mark.parametrize('flag', ['force', 'replace'])
+def test_a_replacement_beside_a_deploy_or_with_none_to_say_is_refused_before_anything_is_planned(
+    repository: Repository, flag: str, going: list[landing.DeployRun] | None
+) -> None:
+    fake = FakePulumi(printed=_planned(*_replacement(), *_address('ocid1.privateip.box')))
+
+    with pytest.raises(manual_run.CheckRefused) as refusal:
+        _ = _beside(repository, fake, going).up(yes=True, force=flag == 'force', replace=flag == 'replace')
+
+    assert fake.streamed == []
+    # Each run by its page; and a forge that says nothing names none.
+    assert re.findall(r'https://\S+/actions/runs/\d+', str(refusal.value)) == [run.url for run in going or []]
+
+
+def test_an_up_that_replaces_no_box_goes_ahead_beside_a_deploy(repository: Repository) -> None:
+    fake = FakePulumi(changes={'same': 1, 'update': 1})
+
+    assert _beside(repository, fake, GOING).up(yes=True) == driver.NOTHING_PLANNED
+    assert len(fake.ups()) == 1
+
+
+class ListedGh(landing.Gh):
+    """The real reading of the runs, over pages a case writes: each run's id, its status and its age in days."""
+
+    pages: tuple[list[tuple[int, str, int]], ...]
+
+    def __init__(self, *pages: list[tuple[int, str, int]]) -> None:
+        super().__init__()
+        object.__setattr__(self, 'pages', pages)
+
+    def _json(self, args: Sequence[str]) -> Any:
+        (page,) = re.findall(r'[?&]page=(\d+)', args[-1])
+        listed = self.pages[int(page) - 1] if int(page) <= len(self.pages) else []
+        now = dt.datetime.now(dt.UTC)
+        return {
+            'workflow_runs': [
+                {
+                    'id': id_,
+                    'status': status,
+                    'html_url': f'runs/{id_}',
+                    'created_at': (now - dt.timedelta(days=age)).isoformat(),
+                }
+                for id_, status, age in listed
+            ]
+        }
+
+
+def test_every_run_going_is_named_as_far_back_as_a_run_can_last() -> None:
+    # The run beyond the first page is one a full page of newer ones sank.
+    # `unheard-of` is no status GitHub documents: a run is over by one alone.
+    listed = ListedGh(
+        [(6, 'queued', 0), (5, 'completed', 1), (4, 'in_progress', 2)],
+        [(3, 'waiting', 20), (2, 'unheard-of', 21), (1, 'completed', 40)],
+    )
+
+    assert [run.url for run in listed.deploys()] == ['runs/6', 'runs/4', 'runs/3', 'runs/2']
+
+
+@pytest.mark.parametrize('listed', [ListedGh([(1, 'completed', 20)]), ListedGh()], ids=['short', 'empty'])
+def test_a_listing_that_ends_before_that_is_no_answer(listed: ListedGh) -> None:
+    with pytest.raises(dispatch_forge.ForgeError):
+        _ = listed.deploys()
 
 
 def _another_box() -> dict[str, Any]:

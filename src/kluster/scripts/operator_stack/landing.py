@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import datetime as dt
 import fcntl
+import itertools
 import json
 import logging
 import os
@@ -75,6 +76,14 @@ TIMEOUT = 120
 #: nor `git` tracks anything.
 LOCK = 'kluster-checkpoint-landing.lock'
 
+#: The merge chain's workflow, `.github/workflows/deploy.yml`.
+DEPLOY = 'deploy.yml'
+
+#: How long after it was made a workflow run can still be going: GitHub
+#: cancels one at 35 days, its waits for approval among them
+#: (https://docs.github.com/en/actions/reference/limits, "Workflow run time").
+RUN_LIFE = dt.timedelta(days=35)
+
 
 class VcsError(Exception):
     """A `git` or `jj` command in the checkout failed; the message quotes the command and its error."""
@@ -90,6 +99,17 @@ class Commit:
 
     change: str
     commit: str
+
+
+@dataclass(frozen=True)
+class DeployRun:
+    """A run of the merge chain that is not over: its page, and its status as GitHub words it."""
+
+    url: str
+    status: str
+
+    def __str__(self) -> str:
+        return f'{self.url} ({self.status})'
 
 
 class Vcs(Protocol):
@@ -154,6 +174,10 @@ class Forge(Protocol):
 
     def open_pull_request(self, *, branch: str, title: str, body: Path) -> str:
         """Open a pull request from `branch` into `main`, its description the file `body`; its URL."""
+        ...
+
+    def deploys(self) -> list[DeployRun]:
+        """Every run of `DEPLOY` that is not over, newest first; `ForgeError` where the forge does not say."""
         ...
 
 
@@ -360,6 +384,28 @@ class Gh(dispatch_forge.Gh):
             ]
         )
         return printed.strip().splitlines()[-1]
+
+    def deploys(self) -> list[DeployRun]:
+        # A run that is not over has any status but `completed`. The listing
+        # narrows to one status and never to every other, so it is read whole
+        # over the time a run can last, and filtered here. It is not narrowed
+        # by date either: GitHub lists a thousand runs of a narrowed listing
+        # at most, and every run of this one, newest first.
+        since = dt.datetime.now(dt.UTC) - RUN_LIFE
+        runs: dict[int, dict[str, Any]] = {}
+        for page in itertools.count(1):
+            listing = f'repos/{dispatch_forge.CODE}/actions/workflows/{DEPLOY}/runs?per_page=100&page={page}'
+            listed = cast('list[dict[str, Any]]', self._json(['api', listing])['workflow_runs'])
+            if not listed:
+                raise dispatch_forge.ForgeError(f'`gh api {listing}` lists no run, short of {since:%Y-%m-%d}')
+            runs |= {int(run['id']): run for run in listed}
+            if dt.datetime.fromisoformat(str(listed[-1]['created_at'])) < since:
+                break
+        return [
+            DeployRun(url=str(run['html_url']), status=str(run['status']))
+            for run in runs.values()
+            if run['status'] != 'completed'
+        ]
 
 
 # --------------------------------------------------------------------------
