@@ -42,6 +42,7 @@ from ... import conventions
 from ..state_backend import config as appliance_config
 from . import (
     b2,
+    connectors,
     derived,
     devices,
     entries,
@@ -1820,6 +1821,80 @@ def build_parser() -> argparse.ArgumentParser:
                 ),
             )
         _add_bundle_dir(sealed_take)
+
+    # The agent surfaces' connectors: a secret with one half at a vendor, which
+    # a person pastes, and one in the cluster, which is sealed. The terminal is
+    # handed over here, so what a secret is shown on is one argument.
+    def generate_connector_secrets(args: argparse.Namespace, context: _Context) -> None:
+        _ = connectors.generate(
+            sealer=context.sealer, directory=pulumi_config.project_dir(), terminal=sys.stdout, only=args.only
+        )
+
+    def record_connector_redirect(args: argparse.Namespace, context: _Context) -> None:
+        connectors.record_redirect(args.connector, sealer=context.sealer, given=getattr(args, connectors.REDIRECT.dest))
+
+    connector_names = [connector.name for connector in conventions.sso.CONNECTORS]
+    connector_row = rows.add_parser(
+        connectors.ROW,
+        help="the client secrets the agent surfaces' connectors sign in to the portal with",
+        description=(
+            f'An agent surface at a vendor ({", ".join(connector_names)}) calls a service here through a connector '
+            'a person adds there, and the connector proves itself to the portal with a client secret. A person '
+            "pastes the secret into the vendor's settings, which no command here can write to; the portal holds a "
+            f'digest of it, sealed into the {conventions.sealed.CONNECTOR_SECRETS.stack} stack.'
+        ),
+    )
+    connector_verbs = connector_row.add_subparsers(required=True, metavar='<verb>')
+    connector_generate = _leaf(
+        connector_verbs,
+        'generate',
+        generate_connector_secrets,
+        help='draw each secret that is not drawn yet, seal its digest, and show the secret once',
+        description=(
+            'For each connector whose secret is not drawn yet: draw one, seal its digest with kubeseal, write the '
+            f"ciphertext in the clear into the {conventions.sealed.CONNECTOR_SECRETS.stack} stack's config, reading "
+            "it back, and show the connector's identifier and secret, to paste into its settings there and then. "
+            'The secret is shown this once and kept nowhere here, so standard output has to be a terminal: a pipe '
+            'or a file is refused before anything is drawn. A connector whose digest the config holds is left '
+            'alone, and a run with none left to draw is refused. Then commit the config.'
+        ),
+    )
+    _ = connector_generate.add_argument(
+        '--only',
+        choices=connector_names,
+        default=None,
+        metavar='<connector>',
+        help=(
+            'draw the secret of this connector alone, a new one where one is drawn already: the surface that holds '
+            'the old secret is cut off until the new one is pasted'
+        ),
+    )
+    _add_bundle_dir(connector_generate)
+    connector_redirect = _leaf(
+        connector_verbs,
+        'record-redirect',
+        record_connector_redirect,
+        help='take a redirect address its vendor makes for one connector, and seal it',
+        description=(
+            'Some vendors send the browser back to an address made of an identifier of the connector itself. This '
+            'takes that address without echoing it, refuses one that is not a whole https address outside this '
+            "installation's zones, seals it with kubeseal beside the connector's digest, and writes the ciphertext "
+            f"in the clear into the {conventions.sealed.CONNECTOR_SECRETS.stack} stack's config, reading it back. "
+            'Then commit the config. A connector added again has another address, and is recorded again.'
+        ),
+    )
+    _ = connector_redirect.add_argument(
+        'connector',
+        metavar='<connector>',
+        help=f'whose address it is: {", ".join(connector.name for connector in connectors.sealed_redirects())}',
+    )
+    _ = connector_redirect.add_argument(
+        connectors.REDIRECT.flag,
+        default=None,
+        metavar='<path>',
+        help=f'read the address from a file rather than a prompt (`{devices.STDIN}` reads stdin)',
+    )
+    _add_bundle_dir(connector_redirect)
 
     # The rows drawn here whose one consumer is in the cluster: nothing outside
     # makes them, and `generate` seals what it draws.

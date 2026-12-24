@@ -106,6 +106,10 @@ UNMAPPED: frozenset[str] = frozenset(
         # legacy cluster's controller into the new one's, whose last use is the
         # decommission's re-sealing, which deletes it (rfc-008 §4.6).
         'Legacy sealing key',
+        # Its consumer is held by a vendor, in a page or a file no program here
+        # writes to: a person pastes it there as it is drawn, and the half the
+        # installation holds, its digest, has a row (credentials.md §1 rule 8).
+        'Connector client secret',
     }
 )
 

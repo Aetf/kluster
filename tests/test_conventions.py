@@ -1500,7 +1500,7 @@ def test_every_clients_host_is_its_applications_ungated_route_on_internet_in_its
         assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(row,))}, {}) == ['immich']
 
 
-def _repeated_client_names(clients: Iterable[sso.Client]) -> list[str]:
+def _repeated_client_names(clients: Iterable[sso.Client | sso.Connector]) -> list[str]:
     names = [client.name for client in clients]
     return sorted({name for name in names if names.count(name) > 1})
 
@@ -1509,6 +1509,10 @@ def test_clients_are_unique_by_name() -> None:
     """The portal names a client's policy and its claims after the client, so two of one name share both."""
     assert _repeated_client_names(sso.CLIENTS) == []
     assert _repeated_client_names([_client(), _client('photos-two')]) == ['immich']
+    # A connector's policy is named after it as a client's is, so the two
+    # censuses share the names.
+    assert _repeated_client_names([*sso.CLIENTS, *sso.CONNECTORS]) == []
+    assert _repeated_client_names([_client(), _connector(name='immich')]) == ['immich']
 
 
 def _vhost(label: str) -> conventions.gateway.LegacyVhost:
@@ -1597,6 +1601,102 @@ SSO_REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         _built(native=('app.immich:///oauth-callback',)),
     ),
 }
+
+
+def _connector(**fields: Any) -> sso.Connector:
+    """A connector that builds, with the fields given replaced."""
+    connector = sso.Connector(
+        'claude',
+        'memhub',
+        redirects=('https://vendor.example/callback',),
+        policy=(sso.Grant('memory-users', sso.Factor.TWO),),
+        token_endpoint_auth=sso.TokenEndpointAuth.POST,
+    )
+    return dataclasses.replace(connector, **fields)
+
+
+def _connected(**fields: Any) -> Callable[[], sso.Connector]:
+    """`_connector` with the fields given, not built yet."""
+    return lambda: _connector(**fields)
+
+
+def _sent_back_to(address: str) -> Callable[[], sso.Connector]:
+    return _connected(redirects=(address,))
+
+
+#: What a connector cannot say, beside one that differs in that respect alone
+#: and is accepted, as `SSO_REFUSED` is of a client. The accepted half of a
+#: redirect address is the one `_connector` has.
+CONNECTOR_REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
+    'no name': (_connected(name=''), _connected(name='claude')),
+    'a name no identifier is spelled as': (_connected(name='Claude Code'), _connected(name='claude-code')),
+    'a name longer than a client identifier': (_connected(name='a' * 101), _connected(name='a' * 100)),
+    "the name of the portal's refusing policy": (_connected(name='deny'), _connected(name='deny-one')),
+    'no resource server': (_connected(resource=''), _connected(resource='memhub')),
+    'no redirect address': (_connected(redirects=()), _connected(redirects=sso.Redirects.SEALED)),
+    'a redirect address twice': (
+        _connected(redirects=('https://vendor.example/callback',) * 2),
+        _connected(redirects=('https://vendor.example/callback', 'https://vendor.example/other')),
+    ),
+    'no group': (_connected(policy=()), _connected()),
+    'a group twice': (
+        _connected(policy=(sso.Grant('memory-users', sso.Factor.TWO), sso.Grant('memory-users', sso.Factor.ONE))),
+        _connected(policy=(sso.Grant('memory-users', sso.Factor.TWO), sso.Grant('admins', sso.Factor.ONE))),
+    ),
+    'a redirect in the clear': (_sent_back_to('http://vendor.example/callback'), _connected()),
+    'a redirect that is a path': (_sent_back_to('/callback'), _connected()),
+    'a redirect with no host': (_sent_back_to('https:///callback'), _connected()),
+    'a redirect still percent-encoded': (_sent_back_to('https%3A%2F%2Fvendor.example%2Fcallback'), _connected()),
+    'a redirect that is no address': (_sent_back_to('https://vendor.example:port/callback'), _connected()),
+    'a redirect that holds a line break': (_sent_back_to('https://vendor.example/call\nback'), _connected()),
+    'a redirect with a user': (_sent_back_to('https://someone@vendor.example/callback'), _connected()),
+    'a redirect with a fragment': (_sent_back_to('https://vendor.example/callback#'), _connected()),
+    'a redirect in a zone of the installation': (
+        _sent_back_to('https://photos.unlimited-code.works/callback'),
+        _sent_back_to('https://not-unlimited-code.works/callback'),
+    ),
+    'a redirect at the apex of a zone, spelled another way': (
+        _sent_back_to('https://UCW.phd./callback'),
+        _connected(),
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(CONNECTOR_REFUSED))
+def test_what_a_connector_cannot_say_is_refused_where_it_is_built(case: str) -> None:
+    """The census does not load while it holds one, so the portal is handed no registration it cannot make."""
+    refused, accepted = CONNECTOR_REFUSED[case]
+
+    _ = accepted()
+    with pytest.raises(ValueError):
+        _ = refused()
+
+
+def _connectors_with_no_audience(
+    connectors: Iterable[sso.Connector], exposures: Mapping[str, routes.Exposure]
+) -> list[str]:
+    """Every connector whose resource server is in the census at a route it cannot be called at (`sso.resource_row`)."""
+    refused: list[str] = []
+    for connector in connectors:
+        if (exposure := exposures.get(connector.resource)) is None:
+            continue
+        try:
+            _ = sso.audience(exposure)
+        except ValueError:
+            refused.append(connector.name)
+    return refused
+
+
+def test_every_connectors_resource_server_is_an_ungated_route_on_internet_in_the_primary_zone_alone() -> None:
+    """A connector's caller holds a token and no portal session, so a gate in front of its resource server refuses every call."""
+    gated = routes.Exposure(routes=(routes.Route('memory', internet=routes.Proxied(routes.Gate.SESSION)),))
+    served = routes.Exposure(routes=(routes.Route('memory', internet=routes.PROXIED),))
+
+    assert _connectors_with_no_audience(sso.CONNECTORS, conventions.routes.EXPOSURES) == []
+    assert _connectors_with_no_audience([_connector()], {'memhub': served}) == []
+    # An application the census does not hold yet asks nothing of its callers.
+    assert _connectors_with_no_audience([_connector()], {'other': gated}) == []
+    assert _connectors_with_no_audience([_connector()], {'memhub': gated}) == ['claude']
 
 
 @pytest.mark.parametrize('case', list(SSO_REFUSED))
@@ -3665,6 +3765,15 @@ def test_the_command_a_sealed_value_names_is_the_one_the_register_seals_it_with(
 def test_a_sealed_values_path_refuses_a_key_it_does_not_carry() -> None:
     with pytest.raises(KeyError):
         _ = conventions.sealed.DNS01_TOKEN.path('token')
+
+
+def test_a_connector_whose_redirects_the_census_spells_out_has_no_sealed_one() -> None:
+    """Its key would be one the value does not carry, so a reader is stopped here rather than at a path that holds nothing."""
+    key = conventions.sealed.connector_redirect_key(_connector(redirects=sso.Redirects.SEALED))
+
+    assert key == 'claude-redirect'
+    with pytest.raises(ValueError):
+        _ = conventions.sealed.connector_redirect_key(_connector())
 
 
 def test_the_scope_a_secret_is_declared_at_is_the_one_values_are_sealed_at() -> None:

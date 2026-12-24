@@ -57,6 +57,7 @@ from kluster.conventions.cluster import (
     WRITER_KEY_FIELDS,
 )
 from kluster.conventions.identity import STACK_NAMES
+from kluster.conventions.sso import CONNECTORS, Connector, Redirects
 
 __all__ = (
     'ALERT_WEBHOOK',
@@ -64,6 +65,7 @@ __all__ = (
     'B2_FRESHNESS_DUMPS',
     'BGP_PASSWORD',
     'CONFIG_KEY',
+    'CONNECTOR_SECRETS',
     'DKIM_EXIM',
     'DNS01_TOKEN',
     'ETCD_DRILL_IDENTITY',
@@ -89,6 +91,8 @@ __all__ = (
     'SealingScope',
     'WriterKey',
     'config_path',
+    'connector_digest_key',
+    'connector_redirect_key',
     'writer_key',
 )
 
@@ -408,6 +412,39 @@ AUTHELIA_STORAGE_KEY = SealedValue(
 )
 
 
+def connector_digest_key(connector: Connector) -> str:
+    """The data key of `CONNECTOR_SECRETS` that holds the digest of `connector`'s secret."""
+    return f'{connector.name}-digest'
+
+
+def connector_redirect_key(connector: Connector) -> str:
+    """The data key of `CONNECTOR_SECRETS` that holds `connector`'s redirect address; refused for one the census spells out."""
+    if connector.redirects is not Redirects.SEALED:
+        raise ValueError(f"the connector {connector.name!r}'s redirect addresses are in the census, and none is sealed")
+    return f'{connector.name}-redirect'
+
+
+#: What the portal holds of each agent surface's connector
+#: (`conventions.sso.CONNECTORS`): the digest of its client secret, and its
+#: redirect address where the census says that is sealed. The secret itself is
+#: in no value here: its one holder is the surface, and `credentials derived
+#: connector-secrets generate` shows it once and seals the digest
+#: (credentials.md §1 rule 8). The data keys follow the census, and each is
+#: sealed on its own, as its connector is added. Strict, in the portal's
+#: namespace, because one Secret reads it under one name.
+CONNECTOR_SECRETS = SealedValue(
+    name='connector-secrets',
+    namespace='serving-system',
+    keys=(
+        *(connector_digest_key(connector) for connector in CONNECTORS),
+        *(connector_redirect_key(connector) for connector in CONNECTORS if connector.redirects is Redirects.SEALED),
+    ),
+    stack=STACK_NAMES.apps,
+    sealed_by=SealingCommand('connector-secrets', 'generate'),
+    unread='the portal registers no connector until the memory service they call is deployed and every key is sealed',
+)
+
+
 #: qBittorrent's API key, which seedwatch sends as `Authorization: Bearer`
 #: and the server's interface holds as `WebUI\APIKey`: the one thing that admits a request to the
 #: server's API without a sign-in. Drawn here, in the form below,
@@ -547,6 +584,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             ETCD_DRILL_IDENTITY,
             DKIM_EXIM,
             AUTHELIA_STORAGE_KEY,
+            CONNECTOR_SECRETS,
             QBITTORRENT_API_KEY,
             *NAMESPACE_WRITER_KEYS,
         )

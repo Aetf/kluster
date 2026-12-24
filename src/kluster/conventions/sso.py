@@ -61,6 +61,14 @@ host alias every client's serving pod carries
 (`kluster.components.apps.issuer_aliases`). Every other call inside the
 cluster goes to a Service by its name in the cluster.
 
+**An agent surface at a vendor is a client too, and a census of its own**
+(`CONNECTORS`): a connector a person adds at the vendor, which calls a resource
+server here with a token the portal issues for it. None of what makes a
+`Client` holds of one. Its redirect addresses are at the vendor's host, it is
+no application of the installation, and every connector calls one resource
+server, where a client has an application of its own. The portal registers none
+of them yet: its component reads `CLIENTS` alone.
+
 Authelia's access-control rules for the applications behind the gate are its
 own configuration and stay in its component: they are keyed by route, not by
 client.
@@ -72,36 +80,45 @@ portal stands beside them.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum, StrEnum
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from types import MappingProxyType
-from typing import final
+from typing import Literal, final
 from urllib.parse import urlsplit
 
 from kluster.conventions.cluster import MONITORING_NAMESPACE
-from kluster.conventions.dns import ZONE_PRIMARY
+from kluster.conventions.dns import ALL_ZONES, ZONE_PRIMARY
 from kluster.conventions.gateway import LEGACY_VHOSTS
 from kluster.conventions.routes import Exposure, Held, Proxied, Route
 from kluster.conventions.site import LAN_POOL
 
 __all__ = (
     'CLIENTS',
+    'CONNECTORS',
     'GRAFANA_APPLICATION',
+    'MCP_PATH',
+    'MEMORY_APPLICATION',
     'PORTAL_APPLICATION',
     'Claim',
     'Client',
+    'Connector',
     'Factor',
     'Grant',
     'Issuer',
+    'Redirects',
     'Scope',
     'TokenEndpointAuth',
     'application',
+    'audience',
     'client_of',
     'issuer',
     'portal_row',
     'redirect_uris',
+    'resource_row',
+    'vendor_redirect_fault',
 )
 
 
@@ -123,6 +140,15 @@ class Grant:
     def __post_init__(self) -> None:
         if not self.group:
             raise ValueError('a grant names no group, so it would admit every subject the portal knows')
+
+
+def _hold_policy(policy: tuple[Grant, ...], what: str) -> None:
+    """Refuses, naming `what` it is the policy of, one that grants nobody or one group twice."""
+    if not policy:
+        raise ValueError(f'{what} grants no group, so nobody can sign in')
+    groups = [grant.group for grant in policy]
+    if len(groups) != len(set(groups)):
+        raise ValueError(f'{what} grants a group twice, and only the first grant ever applies: {groups}')
 
 
 @final
@@ -218,11 +244,7 @@ class Client:
             raise ValueError(f'{what} has no redirect address under its host')
         if bad := [path for path in self.paths if not path.startswith('/')]:
             raise ValueError(f'{what} has a redirect path that does not start at the root: {bad}')
-        if not self.policy:
-            raise ValueError(f'{what} grants no group, so nobody can sign in')
-        groups = [grant.group for grant in self.policy]
-        if len(groups) != len(set(groups)):
-            raise ValueError(f'{what} grants a group twice, and only the first grant ever applies: {groups}')
+        _hold_policy(self.policy, what)
         if Scope.OPENID not in self.scopes:
             raise ValueError(f'{what} does not ask for `openid`, which is what makes a request OpenID Connect')
         if ungranted := [claim for claim in self.id_token if claim.scope not in self.scopes]:
@@ -437,5 +459,180 @@ CLIENTS: tuple[Client, ...] = (
         token_endpoint_auth=TokenEndpointAuth.BASIC,
         scopes=(Scope.OPENID, Scope.PROFILE, Scope.EMAIL),
         id_token=(Claim.PREFERRED_USERNAME, Claim.NAME, Claim.EMAIL),
+    ),
+)
+
+
+# -- the connectors: the agent surfaces at a vendor ----------------------------
+
+
+#: What a connector's name is spelled in: one word an address, a Secret's data
+#: key and a line of front matter each carry as it is.
+_CONNECTOR_NAME = re.compile(r'[a-z0-9]+(-[a-z0-9]+)*')
+
+#: The characters an address is written in (RFC 3986 §2). `urlsplit` drops a
+#: tab and a line break without a word, so an address is held to them first.
+_ADDRESS = re.compile(r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
+
+
+def vendor_redirect_fault(address: str) -> str:
+    """Why `address` is no redirect address of a connector; empty where it is one.
+
+    One is a whole `https` address at a host outside every zone of the
+    installation, with no fragment (RFC 6749 §3.1.2) and no user in it. An
+    address in one of those zones is an application's, which is a `Client`.
+    The answer never quotes the address, since a sealed one is asked about too
+    (`Redirects.SEALED`).
+    """
+    if _ADDRESS.fullmatch(address) is None:
+        return 'it is empty, or holds a character no address is written in'
+    try:
+        parts = urlsplit(address)
+        _ = parts.port
+    except ValueError:
+        return 'it does not read as an address'
+    host = (parts.hostname or '').rstrip('.')
+    if parts.scheme != 'https' or not host:
+        return 'it is not a whole `https` address, or is one still percent-encoded'
+    if parts.username is not None or '#' in address:
+        return 'it carries a user or a fragment, which no redirect address does'
+    if any(host == zone or host.endswith(f'.{zone}') for zone in ALL_ZONES):
+        return "its host is in a zone of the installation, where a redirect address is an application's"
+    return ''
+
+
+@final
+class Redirects(Enum):
+    """Where a connector's redirect address is, when it is not in the census."""
+
+    SEALED = 'sealed'
+    """In the connectors' sealed value, beside the connector's digest
+    (`conventions.sealed.CONNECTOR_SECRETS`): the vendor makes the address of
+    an identifier of the operator's own connector, and this repository is
+    public. There is one, and a connector added again has another."""
+
+
+@dataclass(frozen=True)
+class Connector:
+    """One agent surface at a vendor, which a person signs in through the portal and which then calls a resource server here.
+
+    `name` is the client identifier too, in the clear, unlike a `Client`'s: the
+    resource server reads it from the token to say which surface called. A
+    guessed identifier starts a sign-in, which the portal asks its factors for.
+
+    What every connector shares is no field: each is confidential, and holds
+    PKCE by S256, the scopes `openid` and `offline_access`, the refresh grant,
+    and access tokens signed with RS256 for the one audience of its resource
+    server (`audience`).
+    """
+
+    name: str
+    resource: str
+    """The resource server it calls, by its key in `conventions.routes.EXPOSURES`."""
+    redirects: tuple[str, ...] | Literal[Redirects.SEALED]
+    """Where the portal may send a browser back to, each address whole, or the
+    marker that the one address is sealed."""
+    policy: tuple[Grant, ...]
+    """Who may sign in, matched as a `Client`'s is."""
+    token_endpoint_auth: TokenEndpointAuth
+
+    def __post_init__(self) -> None:
+        what = f'the connector {self.name!r}'
+        if _CONNECTOR_NAME.fullmatch(self.name) is None:
+            raise ValueError(f'{what} is not named in lower-case words joined by `-`, which its identifier is')
+        # What Authelia 4.39.4 refuses of a registration, and the pattern does not.
+        if len(self.name) > 100:
+            raise ValueError(f'{what} is longer than the 100 characters the portal takes as a client identifier')
+        if self.name == 'deny':
+            raise ValueError(f"{what} is named as the portal's refusing policy, and its own policy is named after it")
+        if not self.resource:
+            raise ValueError(f'{what} names no resource server, so its tokens would be for nobody')
+        if self.redirects is not Redirects.SEALED:
+            if not self.redirects:
+                raise ValueError(f'{what} has no redirect address, in the census or sealed')
+            if len(self.redirects) != len(set(self.redirects)):
+                raise ValueError(f'{what} has a redirect address twice, which the portal refuses')
+            for address in self.redirects:
+                if fault := vendor_redirect_fault(address):
+                    raise ValueError(f'{what} has the redirect address {address!r}: {fault}')
+        _hold_policy(self.policy, what)
+
+
+#: Where a resource server answers under its name: the MCP endpoint, which is
+#: the address a person gives a connector.
+MCP_PATH = '/mcp'
+
+
+def resource_row(exposure: Exposure) -> Route:
+    """The row a resource server is called at: the one route of its exposure on `internet`, ungated, in the primary zone alone.
+
+    **No gate**, because its callers present a token the portal issued and hold
+    no portal session: a gate would answer them with a sign-in page none of
+    them reads, and what admits a call is the server's own check of the token.
+    One zone and one name, because a token is for one audience: at any other
+    name the server's metadata would name the first, and a caller refuses
+    metadata whose `resource` is not the address it called (RFC 9728 §3.3).
+    """
+    rows = [held.row if isinstance(held, Held) else held for held in exposure.routes]
+    served = [row for row in rows if isinstance(row, Route) and row.internet is not None]
+    if len(served) != 1 or served[0].zones != (ZONE_PRIMARY,):
+        raise ValueError('a resource server is called at one route on `internet`, in the primary zone alone')
+    (row,) = served
+    if isinstance(row.internet, Proxied) and row.internet.gate is not None:
+        raise ValueError(
+            f'the resource server at {row.host!r} is gated, and its callers hold a token and no portal session'
+        )
+    return row
+
+
+def audience(exposure: Exposure) -> str:
+    """Who an access token for the resource server at `exposure` is for: the server's own address, over HTTPS.
+
+    The one spelling of it. The portal writes it into a connector's tokens, and
+    the server refuses a token that is for anything else, so both read it here.
+    """
+    return f'https://{resource_row(exposure).host}.{ZONE_PRIMARY}{MCP_PATH}'
+
+
+#: The memory service's application, the resource server the agent surfaces
+#: call: the key its exposure has in `conventions.routes.EXPOSURES` once the
+#: service is deployed. Nothing deploys it yet, and no row is under this key.
+MEMORY_APPLICATION = 'memhub'
+
+#: Who signs a connector in to the memory service: a group of its own and
+#: nobody else, since the notes are the operator's private ones and `users`,
+#: which every `Client` admits, is wider than the operator.
+_MEMORY_USERS = (Grant('memory-users', Factor.TWO),)
+
+#: Every agent surface the portal signs in, one row for each connector a person
+#: adds. A connector is of the operator's account at the vendor, so one row is
+#: every surface that account reaches: Claude's serves chat, Desktop, mobile
+#: and Claude Code's cloud sessions alike.
+CONNECTORS: tuple[Connector, ...] = (
+    Connector(
+        'claude',
+        MEMORY_APPLICATION,
+        redirects=('https://claude.ai/api/mcp/auth_callback',),
+        policy=_MEMORY_USERS,
+        token_endpoint_auth=TokenEndpointAuth.POST,
+    ),
+    # The CLI's, which hands the code back to be pasted, then the remote
+    # agents'.
+    Connector(
+        'antigravity',
+        MEMORY_APPLICATION,
+        redirects=(
+            'https://antigravity.google/oauth-callback',
+            'https://antigravity.google.com/oauth/callback',
+        ),
+        policy=_MEMORY_USERS,
+        token_endpoint_auth=TokenEndpointAuth.BASIC,
+    ),
+    Connector(
+        'gemini',
+        MEMORY_APPLICATION,
+        redirects=Redirects.SEALED,
+        policy=_MEMORY_USERS,
+        token_endpoint_auth=TokenEndpointAuth.POST,
     ),
 )

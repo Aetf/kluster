@@ -24,22 +24,28 @@ a mint for somebody else's user is served by the legacy shim.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
 import ipaddress
+import json
+import logging
 import re
 import shlex
 import shutil
+import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
 
 import b2_api
 import oci_clock
 import pinned_tools
+import process_sessions
 import pytest
 from cloudflare_api import ACCOUNT_ID, FakeApi, console_seed
-from credentials_command_tree import ELSEWHERE_ENTRY, derived_commands_taking, named_leaves
+from credentials_command_tree import ELSEWHERE_ENTRY, derived_commands_taking, named_commands, named_leaves
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -49,6 +55,7 @@ from memory_kit import MemoryKit
 from oci_clock import SimulatedClock
 from oci_conventions import with_recorded_compartment, with_tenancy_ocid, with_unrecorded_compartment
 from oci_tenancy import KEY_LISTINGS, ROOT_USER, TENANCY, Tenancy
+from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 from scratch_projects import cli_directories
 
 from kluster import conventions
@@ -61,6 +68,7 @@ from kluster.scripts.credentials import (
     b2,
     cli,
     cloudflare,
+    connectors,
     derived,
     entries,
     escrow,
@@ -2199,3 +2207,310 @@ def test_a_mint_opens_the_seed_entry_it_is_handed(row: str, request: pytest.Fixt
     # installation's own and mint and retire in that seed's account. The kit
     # comes out as it went in, the minted credential never in it.
     assert kit.entries() == [ELSEWHERE_ENTRY]
+
+
+# -- the agent surfaces' connectors -------------------------------------------
+#
+# Run against a checkout of the case's own, whose stack file the stand-in
+# `pulumi` writes as the CLI does, since what a second run draws follows from
+# what the first one left there.
+
+#: The label the pinned Authelia's container carries, and so the census of
+#: what a run has left: `podman ps --all --filter label=kluster-test=test_derived`.
+CONNECTOR_LABEL = f'kluster-test={Path(__file__).stem}'
+
+CONNECTOR_NAMES = [connector.name for connector in conventions.sso.CONNECTORS]
+SEALED_REDIRECT_NAMES = [connector.name for connector in connectors.sealed_redirects()]
+SEALED_REDIRECT = 'https://vendor.example/r/an-identifier-of-the-operators-connector'
+
+
+class Terminal(io.StringIO):
+    """Standard output as a person at a terminal has it."""
+
+    @override
+    def isatty(self) -> bool:
+        return True
+
+
+@dataclass
+class ConnectorCheckout:
+    """A checkout with an `apps` stack, and every word handed to another program from it."""
+
+    directory: Path
+    #: Whether the state backend holds the stack.
+    exists: bool = True
+    #: Each argument and each standard input `pulumi` and `kubeseal` were given.
+    handed: list[str] = field(default_factory=list[str])
+    #: What `kubeseal` was given to seal, in order.
+    sealed: list[str] = field(default_factory=list[str])
+
+    @property
+    def stack_file(self) -> Path:
+        return self.directory / f'Pulumi.{conventions.STACK_NAMES.apps}.yaml'
+
+    def pulumi(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
+        del cwd, env
+        self.handed.extend((*args, stdin or ''))
+        held = self.held()
+        match list(args):
+            case ['stack', 'ls', '--json']:
+                return json.dumps([{'name': conventions.STACK_NAMES.apps}] if self.exists else [])
+            case ['config', 'set', '--path', '--plaintext', path, '--stack', _]:
+                assert stdin is not None
+                held[self._key(path)] = stdin
+                value = {conventions.sealed.CONNECTOR_SECRETS.name: held}
+                config = {f'a-project:{conventions.sealed.CONFIG_KEY}': value}
+                _ = self.stack_file.write_text(json.dumps({'config': config}))
+                return ''
+            case ['config', 'get', '--path', path, '--json', '--stack', _]:
+                return json.dumps({'value': held[self._key(path)], 'secret': False})
+            case unknown:
+                raise AssertionError(f'unexpected pulumi invocation {unknown}')
+
+    @staticmethod
+    def _key(path: str) -> str:
+        keys = conventions.sealed.CONNECTOR_SECRETS.keys
+        (key,) = [key for key in keys if conventions.sealed.CONNECTOR_SECRETS.path(key) == path]
+        return key
+
+    def kubeseal(self, args: Sequence[str], *, stdin: str | None) -> str:
+        assert stdin is not None
+        self.handed.extend((*args, stdin))
+        self.sealed.append(stdin)
+        return f'AgB-{hashlib.sha256(stdin.encode()).hexdigest()}\n'
+
+    def held(self) -> dict[str, str]:
+        """The ciphertext the stack file holds of each data key of the connectors' value."""
+        return {found.key: found.value for found in sealing.committed_ciphertexts(self.directory)}
+
+    @property
+    def sealer(self) -> sealing.Sealer:
+        def open_stack(name: str) -> pulumi_config.Stack:
+            environment = pulumi_config.BackendEnvironment(passphrase=lambda: 'the-stack-passphrase')
+            return pulumi_config.Stack(name=name, directory=self.directory, environment=environment, run=self.pulumi)
+
+        return sealing.Sealer(open_stack=open_stack, run=self.kubeseal)
+
+    def generate(self, *, only: str | None = None) -> dict[str, str]:
+        """`generate` at a terminal; the secret shown there, by the identifier shown beside it."""
+        terminal = Terminal()
+        drawn = connectors.generate(sealer=self.sealer, directory=self.directory, terminal=terminal, only=only)
+        pairs = re.findall(r'client identifier +(\S+)\n +client secret +(\S+)\n', terminal.getvalue())
+        assert [name for name, _ in pairs] == drawn
+        assert [name for name, secret in pairs if terminal.getvalue().count(secret) != 1] == []
+        return dict(pairs)
+
+
+@pytest.fixture
+def connector_checkout(tmp_path: Path) -> ConnectorCheckout:
+    _ = (tmp_path / 'Pulumi.yaml').write_text(json.dumps({'name': 'a-project'}))
+    return ConnectorCheckout(tmp_path)
+
+
+def _digests(secret: str, digest: str) -> bool:
+    """Whether `digest` is `secret`'s, by the salt and the iterations it names."""
+    _, _, iterations, salt, _ = digest.split('$')
+    padded = salt.replace('.', '+') + '=' * (-len(salt) % 4)
+    return connectors.digest(secret, salt=base64.b64decode(padded), iterations=int(iterations)) == digest
+
+
+def test_a_connectors_secret_is_shown_once_at_the_terminal_and_reaches_nothing_else(
+    connector_checkout: ConnectorCheckout, caplog: pytest.LogCaptureFixture, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """What `kubeseal` seals is the digest of the secret beside the same identifier, so the portal checks what was pasted."""
+    caplog.set_level(logging.DEBUG)
+
+    shown = connector_checkout.generate()
+
+    assert list(shown) == CONNECTOR_NAMES
+    assert len(set(shown.values())) == len(shown)
+    assert list(connector_checkout.held()) == [f'{name}-digest' for name in CONNECTOR_NAMES]
+    for secret, digest in zip(shown.values(), connector_checkout.sealed, strict=True):
+        assert _digests(secret, digest)
+    # `generate` above holds each secret to one appearance on the terminal.
+    # Everything else a run writes to is read here.
+    elsewhere = [
+        *connector_checkout.handed,
+        caplog.text,
+        *capfd.readouterr(),
+        *(path.read_text() for path in connector_checkout.directory.rglob('*') if path.is_file()),
+    ]
+    assert connector_checkout.handed
+    assert [secret for secret in shown.values() if any(secret in text for text in elsewhere)] == []
+
+
+def test_a_connectors_secret_is_not_drawn_where_standard_output_is_no_terminal(
+    connector_checkout: ConnectorCheckout,
+) -> None:
+    """A pipe or a file would keep a copy nothing accounts for, so nothing is drawn, sealed or asked of a stack."""
+    piped = io.StringIO()
+
+    with pytest.raises(pulumi_config.SlotRefused, match='no terminal'):
+        _ = connectors.generate(
+            sealer=connector_checkout.sealer, directory=connector_checkout.directory, terminal=piped
+        )
+
+    assert piped.getvalue() == ''
+    assert connector_checkout.handed == []
+
+
+def test_a_second_run_draws_what_is_missing_and_never_replaces_a_drawn_secret(
+    connector_checkout: ConnectorCheckout,
+) -> None:
+    named = CONNECTOR_NAMES[1]
+    first = connector_checkout.generate(only=named)
+    held = connector_checkout.held()
+
+    rest = connector_checkout.generate()
+
+    assert list(first) == [named]
+    assert list(rest) == [name for name in CONNECTOR_NAMES if name != named]
+    assert connector_checkout.held()[f'{named}-digest'] == held[f'{named}-digest']
+
+    # With every one drawn, a run is refused before it reaches a stack, and
+    # names the one way there is to replace a secret.
+    held, handed = connector_checkout.held(), len(connector_checkout.handed)
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
+        _ = connector_checkout.generate()
+    ((leaf, args),) = named_commands(str(refused.value))
+    assert leaf == ('derived', connectors.ROW, 'generate')
+    assert args['only'] in CONNECTOR_NAMES
+    assert (connector_checkout.held(), len(connector_checkout.handed)) == (held, handed)
+
+
+def test_a_connector_named_is_drawn_again_with_a_warning_and_the_others_are_left(
+    connector_checkout: ConnectorCheckout, caplog: pytest.LogCaptureFixture
+) -> None:
+    """One command draws a first secret and replaces one in service, so the run says when it is the second."""
+    named = CONNECTOR_NAMES[0]
+    replaces = f'{named} has a secret drawn already'
+    before = connector_checkout.generate(only=named)
+    assert replaces not in caplog.text
+    _ = connector_checkout.generate()
+    held = connector_checkout.held()
+
+    again = connector_checkout.generate(only=named)
+
+    assert list(again) == [named]
+    assert again[named] != before[named]
+    assert {key for key, value in connector_checkout.held().items() if held[key] != value} == {f'{named}-digest'}
+    assert replaces in caplog.text
+
+
+def test_no_secret_is_drawn_for_a_stack_that_does_not_exist(
+    connector_checkout: ConnectorCheckout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connector_checkout.exists = False
+    terminal = Terminal()
+
+    with pytest.raises(pulumi_config.SlotRefused, match='does not exist'):
+        _ = connectors.generate(
+            sealer=connector_checkout.sealer, directory=connector_checkout.directory, terminal=terminal
+        )
+    # The address is not asked for either.
+    monkeypatch.setattr('getpass.getpass', _unasked)
+    with pytest.raises(pulumi_config.SlotRefused, match='does not exist'):
+        connectors.record_redirect(SEALED_REDIRECT_NAMES[0], sealer=connector_checkout.sealer)
+
+    assert terminal.getvalue() == ''
+    assert connector_checkout.sealed == []
+
+
+def _unasked(prompt: str = '') -> str:
+    raise AssertionError(f'asked for a value: {prompt}')
+
+
+def test_a_redirect_address_is_sealed_beside_the_digests_and_a_run_that_lacks_it_names_its_command(
+    connector_checkout: ConnectorCheckout, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO)
+    _ = connector_checkout.generate()
+    named = named_commands(caplog.text)
+    assert {leaf for leaf, _ in named} == {('derived', connectors.ROW, 'record-redirect')}
+    assert [args['connector'] for _, args in named] == SEALED_REDIRECT_NAMES
+    held = connector_checkout.held()
+    monkeypatch.setattr('getpass.getpass', lambda _prompt='': f' {SEALED_REDIRECT}\n')
+
+    for name in SEALED_REDIRECT_NAMES:
+        connectors.record_redirect(name, sealer=connector_checkout.sealer)
+        assert connector_checkout.sealed[-1] == SEALED_REDIRECT
+
+    after = connector_checkout.held()
+    assert {key: value for key, value in after.items() if key in held} == held
+    assert set(after) - set(held) == {f'{name}-redirect' for name in SEALED_REDIRECT_NAMES}
+    assert set(after) == set(conventions.sealed.CONNECTOR_SECRETS.keys)
+    caplog.clear()
+    _ = connector_checkout.generate(only=SEALED_REDIRECT_NAMES[0])
+    assert named_commands(caplog.text) == []
+
+
+@pytest.mark.parametrize(
+    'address',
+    ['https%3A%2F%2Fvendor.example%2Fr%2Fan-identifier', 'https://photos.unlimited-code.works/an-identifier'],
+    ids=['still-encoded', 'in-a-zone-of-the-installation'],
+)
+def test_a_value_that_is_no_redirect_address_is_refused_and_not_quoted(
+    connector_checkout: ConnectorCheckout, tmp_path: Path, caplog: pytest.LogCaptureFixture, address: str
+) -> None:
+    """The address names the operator's connector, and a run's log is pasted where this repository is read."""
+    caplog.set_level(logging.DEBUG)
+    given = tmp_path / 'address'
+    _ = given.write_text(f'{address}\n')
+
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
+        connectors.record_redirect(SEALED_REDIRECT_NAMES[0], sealer=connector_checkout.sealer, given=str(given))
+
+    assert 'an-identifier' not in f'{refused.value}{caplog.text}'
+    assert connector_checkout.sealed == []
+
+
+@pytest.mark.parametrize(
+    'name', [next(name for name in CONNECTOR_NAMES if name not in SEALED_REDIRECT_NAMES), 'nonesuch']
+)
+def test_a_connector_with_no_sealed_redirect_takes_none(connector_checkout: ConnectorCheckout, name: str) -> None:
+    with pytest.raises(pulumi_config.SlotRefused, match=SEALED_REDIRECT_NAMES[0]):
+        connectors.record_redirect(name, sealer=connector_checkout.sealer, given='-')
+
+    assert connector_checkout.handed == []
+
+
+def test_the_pinned_authelia_accepts_the_digest_of_the_secret_that_was_shown(
+    connector_checkout: ConnectorCheckout,
+) -> None:
+    """The portal reads the digest out of its configuration, and this is the program that will."""
+    require_podman('the digest is read by the pinned Authelia')
+    ((_, secret),) = connector_checkout.generate(only=CONNECTOR_NAMES[0]).items()
+    (digest,) = connector_checkout.sealed
+
+    assert _authelia_validates(secret, digest) == 'The password matches the digest.'
+    assert _authelia_validates(f'{secret}x', digest) == 'The password does not match the digest.'
+
+
+def _authelia_validates(secret: str, digest: str) -> str:
+    """What the pinned Authelia says of `digest` as `secret`'s, in a container with no network."""
+    name = f'kluster-test-connector-digest-{uuid.uuid4().hex[:12]}'
+    image = pulled(pinned('authelia'))
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        done = process_sessions.run(
+            [
+                'podman',
+                'run',
+                '--rm',
+                f'--timeout={CONTAINER_TIMEOUT}',
+                f'--label={CONNECTOR_LABEL}',
+                process_sessions.LOG_TO_FILE,
+                f'--name={name}',
+                '--network=none',
+                '--entrypoint=authelia',
+                image,
+                'crypto',
+                'hash',
+                'validate',
+                f'--password={secret}',
+                '--',
+                digest,
+            ],
+            timeout=COMMAND_TIMEOUT * 2,
+        )
+    assert done.returncode == 0, done.stderr.decode()
+    return done.stdout.decode().strip()

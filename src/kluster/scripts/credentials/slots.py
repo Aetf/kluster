@@ -117,7 +117,7 @@ from kluster.lib.state_backend import settings as appliance_settings
 from ... import conventions
 from ...lib import config, stack_environment
 from ..state_backend import config as appliance
-from . import derived, devices, escrow, pki, pulumi_config, workstation
+from . import connectors, derived, devices, escrow, pki, pulumi_config, workstation
 from .github_secrets import Forge, Slot
 from .pulumi_config import SlotRefused
 
@@ -360,7 +360,8 @@ _GITHUB_TERMS: Mapping[tuple[str, bool], str] = {
 
 #: How §3's Slot column says a credential has no channel at all: a value
 #: carried by hand into a place that is no slot, and deleted by a later step,
-#: which this map has nothing to deliver for. Not a channel, so it is no term
+#: or pasted where a third party holds it (§1 rule 8), either of which
+#: this map has nothing to deliver for. Not a channel, so it is no term
 #: of the vocabulary below, and such a credential has no row here; the cell
 #: names what holds it in parentheses after the word.
 NO_CHANNEL = 'none'
@@ -1432,6 +1433,14 @@ ROWS: dict[str, Row] = {
     'dkim-exim': _sealed_record('dkim-exim'),
     'grafana-client': _sealed_record('grafana-client'),
     'qbittorrent-api-key': _sealed_draw('qbittorrent-api-key'),
+    connectors.ROW: Row(
+        register='Connector client digests',
+        # The portal's half alone. The secret the digest is of goes to the
+        # surface, by hand, so its own register cell is `NO_CHANNEL` and it
+        # has no row here.
+        source=Minted(f'credentials derived {connectors.ROW} generate'),
+        targets=(SealedSecret(conventions.sealed.CONNECTOR_SECRETS),),
+    ),
     derived.DRILL_CREDENTIALS_ROW: Row(
         register='Drill-environment credentials',
         # One row over five secrets, the way each ZeroTier row is one cell

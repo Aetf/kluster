@@ -338,12 +338,28 @@ facts about them.
         key, carried by its `record`, whose loss costs a new key under
         a new selector; and Grafana's OIDC client, carried by its
         `record`, whose loss costs a new secret in the portal's
-        registration of the client.
+        registration of the client. The connector client secrets
+        below are drawn here too; what is sealed of each is its digest.
 
     Every other per-app secret stays out of the register, and what its
     loss costs is a redraw or a visit to the account that issued it; one
     ported from the legacy cluster has the sealing key as its only root
     (§2.2).
+
+    **A secret whose consumer is held by a third party — a settings page
+    at a vendor, or a file of the vendor's program on the operator's
+    machines — is shown once, by the command that draws it, to a terminal
+    alone.** No channel of rule 6 reaches that consumer, so a person
+    pastes the secret into each place it goes in the sitting that draws
+    it, and it is parked nowhere in between (rule 2); the command refuses
+    any other output before it draws. What the installation keeps of it
+    is sealed in the same run, a digest where its verifier takes one, and
+    the secret is then on no other path. It is not escrowed: losing it,
+    or a consumer added later, costs a redraw, which replaces it in every
+    place it is pasted, and it is never copied from one place to another.
+    It is drawn when it can be pasted, not in the sitting that seals
+    every other declared value (rule 6). Today's instances are the client
+    secrets of the agent surfaces' connectors (§3).
 
 ## 2. Seeds
 
@@ -862,7 +878,9 @@ cell would say `pending` to an operator already being served. A
 credential no channel holds — one carried by hand into a place that is
 no slot, until a step deletes it — has `none` for its cell, with what
 holds it in parentheses, and no row in the map; the test that holds the
-column to the map lists it as one the map does not carry.
+column to the map lists it as one the map does not carry. A secret
+pasted where a third party holds it (§1 rule 8) is of the same kind,
+held there until it is drawn again.
 
 | Credential | From | Scope | Slot | Consumer |
 | --- | --- | --- | --- | --- |
@@ -910,6 +928,8 @@ column to the map lists it as one the map does not carry.
 | DKIM private key (exim) | The legacy cluster's `cert-dkim-exim` Secret, carried rather than minted (`credentials derived dkim-exim record`) | Signs mail as every mail zone's `k8s` selector, whose published public half is `conventions.DKIM_K8S` | SealedSecret (`apps`, `sealedSecrets.dkim-exim`, in the mail-system namespace) | exim |
 | Grafana OIDC client | The legacy cluster's `prometheus-grafana-oauth` Secret, carried rather than minted (`credentials derived grafana-client record`) | Proves Grafana to the portal as its client, `grafana` in `conventions.sso.CLIENTS`, whose groups decide who signs in through it; the pair opens nothing else | SealedSecret (`k8s-base`, `sealedSecrets.grafana-client`, in the `monitoring` namespace) | Grafana, which the monitoring component signs in through the portal with it, from the client `k8s-base` hands it |
 | qbittorrent API key | drawn by `credentials derived qbittorrent-api-key generate` and never read back: `qbt_` and 28 characters of the alphabet the server draws its own keys from, the form the server takes | Admits a request to the qbittorrent server's Web API without a sign-in, from anywhere its interface is served; the API runs a program as the server's user, over the whole NAS export | SealedSecret (`apps`, `sealedSecrets.qbittorrent-api-key`, in the qbittorrent namespace) | the qbittorrent server, whose settings merge writes it into the profile before the server starts, so the server holds it in the clear in its profile, and so in the profile's backups; and seedwatch, which sends it as `Authorization: Bearer` |
+| Connector client secret | drawn by `credentials derived connector-secrets generate`, one for each agent surface of `conventions.sso.CONNECTORS`: 64 letters and digits, shown once and escrowed nowhere (§1 rule 8) | Proves the surface to the portal as its client, and with it the surface turns a sign-in, or a refresh token of its own, into access tokens for the one resource server its row names. It starts nothing without a person's sign-in at the portal, under the row's own grant | none (the connector's settings at the surface's vendor, or the surface's own configuration file on the operator's machines, pasted there in the sitting that draws it) | the surface, at the portal's token endpoint |
+| Connector client digests | the row above, digested by the run that draws it: PBKDF2 over SHA-512, the form the portal reads a client secret in; and, where the census says a surface's redirect address is sealed, that address, which its vendor makes and `credentials derived connector-secrets record-redirect` takes | A digest lets the portal check a secret and admits nothing itself. A redirect address opens nothing either, and is sealed because it carries an identifier of the operator's connector and this repository is public | SealedSecret (`apps`, `sealedSecrets.connector-secrets`, in the serving-system namespace) | the portal, once it registers the connectors; nothing reads it yet (`SealedValue.unread`) |
 | Drill-environment credentials | OCI seed key and B2 seed key, one command (`credentials derived drill-credentials mint`) | The OCI key is its own user, group and policy: administrator of the `drill` compartment, which holds the drill's scratch box and nothing else, and a stranger outside it — no `--compartment` on this row, and no quota or budget guardrail on that compartment until `physical` declares one. The B2 key is `listFiles` and `readFiles` on the dump prefix alone, the writer's own prefix and nothing the writer may do | ops-repo Environment (`drill`: `DRILL_OCI_USER_OCID`, `DRILL_OCI_FINGERPRINT`, `DRILL_OCI_PRIVATE_KEY`, `DRILL_B2_KEY_ID`, `DRILL_B2_KEY`) | Quarterly rebuild drill (state-backend.md §7.3) |
 
 Rows whose "From" is a seed rotate by re-running their subcommand.
@@ -1354,12 +1374,13 @@ is, the sealing key, and `record` for a row a
 person makes — in a console, where no
 API of that platform makes one, or by drawing it, where no console does
 — into the stack that authenticates with it, or into
-the escrow where a row whose consumer does not exist yet rests. One row
-also has verbs beside the one that brings its value into being:
-`oci-physical`, whose `policy` converges what the key may do, and whose
-`terminate`, `read`, `detach` and `capacity` make the OCI calls the
-recovery runbooks take outside the program, signed as `physical`'s own
-user. The escrow
+the escrow where a row whose consumer does not exist yet rests. Two rows
+also have verbs beside the one that brings their value into being:
+`connector-secrets`, whose `record-redirect` seals a redirect address
+its vendor makes, and `oci-physical`, whose `policy` converges what the
+key may do, and whose `terminate`, `read`, `detach` and `capacity` make
+the OCI calls the recovery runbooks take outside the program, signed as
+`physical`'s own user. The escrow
 *directory* keeps the `/` paths it files ciphertexts under
 (`escrow/pulumi/passphrase/1.age`); only the command surface uses the row
 name.
@@ -1412,6 +1433,8 @@ name.
 | `credentials derived dkim-exim record [--key-file <path>]` | Once, before exim moves in Wave A1 ([cluster/migration.md](cluster/migration.md) §2). Takes the mail relay's DKIM private key whole on standard input, piped from the legacy cluster's `cert-dkim-exim` Secret by the command it prints, or from the file `--key-file` names, and echoes it nowhere. Before anything is sealed it refuses a key whose public half's SHA-256 over the DER differs from `conventions.DKIM_K8S`'s, the key every mail zone publishes as `k8s._domainkey`, printing the two digests and nothing of the key. Then it seals the key with `kubeseal` strict for the Secret exim reads, and writes the ciphertext in the clear at `sealedSecrets["dkim-exim"]["tls.key"]` in the `apps` stack's config, reading it back; `Pulumi.apps.yaml` is then committed. The key is never rotated in place (§2.2). |
 | `credentials derived grafana-client record [--data-file <path>]` | Once, from `main`, ahead of the merge that configures Grafana's sign-in at Wave B's land ([cluster/migration.md](cluster/migration.md) §2). Takes Grafana's client identifier and secret together on standard input, as the data of the legacy cluster's `prometheus-grafana-oauth` Secret in `mon`, piped by the command it prints (`kubectl … -o jsonpath='{.data}'`), or from the file `--data-file` names, and echoes neither. Before anything is sealed it refuses what is not a Secret's data as `kubectl` prints it, a value that is not base64 of text or that decodes to nothing, and data whose keys are not the row's, `oauth_client_id` and `oauth_client_secret`, the legacy Secret's own; a refusal names a key at most. Then it seals each with `kubeseal` strict for the Secret Grafana reads in the `monitoring` namespace, and writes the ciphertext in the clear at `sealedSecrets["grafana-client"]["oauth_client_id"]` and `["oauth_client_secret"]` in the `k8s-base` stack's config, reading it back; `Pulumi.k8s-base.yaml` is then committed. A new secret in the portal's registration of the client, and this command again with `--data-file` naming a file of the same JSON the pipe carries, each data key to its new value in base64, is the rotation. |
 | `credentials derived qbittorrent-api-key generate` | Once, ahead of the merge that wires qbittorrent into `apps` (Wave D, [cluster/migration.md](cluster/migration.md) §1). Holds the `apps` stack to exist, then draws the key (§3) with Python's `secrets` and seals it with `kubeseal` strict for the Secret the qbittorrent server and seedwatch read in the qbittorrent namespace, writing the ciphertext in the clear at `sealedSecrets["qbittorrent-api-key"]["api-key"]` in the `apps` stack's config and reading it back; `Pulumi.apps.yaml` is then committed. The key exists in the process, on `kubeseal`'s standard input and as ciphertext the cluster alone opens. The server holds it in the clear in its profile, and so in the profile's backups. Re-running it is the rotation: the key cannot be read back, so each run draws a fresh one. The next `apps` apply changes the Secret, and `reloader` rolls the server and seedwatch, which read the key at their start alone. |
+| `credentials derived connector-secrets generate [--only <connector>]` | Once, from `main`, in the sitting that adds the connectors at their vendors, once the resource server they call answers at its name. At a terminal alone (§1 rule 8): with standard output anything else it refuses, and draws nothing. For each connector of `conventions.sso.CONNECTORS` whose digest `apps`'s config does not hold, it draws a secret with Python's `secrets`, seals the digest with `kubeseal` strict for the portal's namespace, writes the ciphertext in the clear at the connector's own data key under `sealedSecrets["connector-secrets"]` in `apps`'s config, reading it back, and then shows the identifier and the secret, to be pasted into the connector's settings there and then. A connector whose digest is there is left alone, and where every one is, the run is refused, naming `--only`. `--only` draws one connector's secret, and a new one where one is drawn: that is the rotation, the repair of a secret lost before it was pasted, and, for a surface that reads its secret from a file, what a machine added later takes. It warns before it replaces one: the one draw replaces the secret everywhere it is pasted, and the surface is cut off from the apply of the new digest until the new secret is pasted. It ends by naming each redirect address that is still to be recorded. `Pulumi.apps.yaml` is then committed. |
+| `credentials derived connector-secrets record-redirect <connector> [--redirect-file <path>]` | In the same sitting, for a connector whose redirect address the census marks as sealed, today Gemini's. Its vendor makes the address when the connector is added, so it is read off the sign-in the surface starts: the command says where. Takes it without echoing it, refuses what is not a whole `https` address outside the installation's zones, quoting nothing of it, and seals it as above, at a data key of its own; `Pulumi.apps.yaml` is then committed. A connector added again at the vendor has another address and has lost its secret, so it takes this command and `generate --only` both. |
 | `credentials derived b2-writer seal [--only <value>]` | Once, at the hand-over to the first wave (§4.1 stage 12); and again after a `physical` apply that mints a writer key for a newly backed namespace. `--only writer-etcd` and `--only writer-vm-monitoring` earlier, at the sitting that seals the cluster's own values (§4.1 stage 11). Reads every writer key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, or the one `--only` names: the etcd snapshots', and one per family of each namespace in `conventions.backup.BACKED_NAMESPACES`. It seals a backed namespace's key with `kubeseal` namespace-wide and the etcd snapshots' strict, and writes the ciphertexts in the clear at their rows' paths in the config of the stack each row names, `apps`'s or, for `monitoring` and the etcd snapshots, `k8s-base`'s, reading each back; `Pulumi.apps.yaml` and `Pulumi.k8s-base.yaml` are then committed. A declaring stack that does not exist, or a key `physical` does not export yet refuses the run before anything is written, and a `--only` that names no writer key refuses it before anything is read. |
 | `credentials derived b2-reader seal [--only <value>]` | At the sitting that seals the cluster's own values (§4.1 stage 11); and once, ahead of its reader's merge, on an installation past that stage when the read-only key is first declared (§1 rule 6). Reads every read-only key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, or the one `--only` names: today the etcd snapshots' reader, `listFiles + readFiles` on `etcd/`. It seals each strict, for the one Secret that reads it, and writes the ciphertext in the clear at its row's path in `k8s-base`'s config, reading it back; `Pulumi.k8s-base.yaml` is then committed. A declaring stack that does not exist, or a key `physical` does not export yet, refuses the run before anything is written, and a `--only` that names no read-only key refuses it before anything is read. |
 | `credentials derived authelia-storage-key generate [--rotate]` | Once per installation, ahead of the `seal` below, while Authelia has no database yet (§4.1 stage 12). Draws the key and commits its ciphertext as the row's first generation (§2.2). It answers from the checkout, before the kit is opened: while `apps`'s config holds a ciphertext of the key it refuses, since an Authelia may already have a database under it; while the config holds none and the escrow holds a generation, it draws nothing and names `seal`, so a run after an interrupted install goes on with the key already drawn. `--rotate` is the first step of replacing the key on purpose (§4.2): it files the next generation beside the earlier ones, changes nothing the server reads, and refuses while the escrow holds none. |

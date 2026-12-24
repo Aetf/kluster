@@ -1,15 +1,18 @@
-"""The portal's issuer as its clients reach it (`conventions.sso.Issuer`, `conventions.sso.issuer`).
+"""The portal's issuer as its clients reach it, and the audience a resource server's tokens are for.
+
+The first is `conventions.sso.Issuer` and `conventions.sso.issuer`, the second
+`conventions.sso.audience`.
 
 What the issuer's addresses are is held against the `dns` stack's rewrite of
 the same row, in `test_dns_rewrites.py`, and that every client's pod carries
-them, in `test_apps_placement.py`. What is held here is what the derivation
-refuses.
+them, in `test_apps_placement.py`. What is held here is what each derivation
+refuses, and the audience's own spelling.
 """
 
 import pytest
 
 from kluster import conventions
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Held, Route
+from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Held, Proxied, Route
 
 
 @pytest.mark.parametrize(
@@ -39,3 +42,28 @@ def test_an_issuer_takes_one_address_of_a_family() -> None:
     vip, other = conventions.LAN_POOL.default_vip, conventions.LAN_POOL.media_vip
     with pytest.raises(ValueError, match='two addresses of one family'):
         _ = conventions.sso.Issuer('https://auth.example.invalid', (vip.v4, vip.v6, other.v4))
+
+
+def test_a_resource_servers_audience_is_the_address_a_connector_is_given() -> None:
+    """The portal writes it into a token and the server refuses any other, so what it is spelled as is a contract with both."""
+    assert (
+        conventions.sso.audience(Exposure(routes=(Route('memory', internet=PROXIED),)))
+        == 'https://memory.unlimited-code.works/mcp'
+    )
+
+
+@pytest.mark.parametrize(
+    'routes',
+    [
+        (Route('memory', internet=Proxied(gate=Gate.SESSION)),),
+        (Route('memory', lan=REWRITE),),
+        (Route('memory', internet=PROXIED, zones=(conventions.ZONE_PRIMARY, 'unlimitedcodeworks.xyz')),),
+        (Route('memory', internet=PROXIED, zones=('unlimitedcodeworks.xyz',)),),
+        (Route('memory', internet=PROXIED), Route('notes', internet=PROXIED)),
+    ],
+    ids=['gated', 'at-home-alone', 'in-a-second-zone', 'in-another-zone', 'at-a-second-name'],
+)
+def test_a_route_no_connector_could_call_has_no_audience(routes: tuple[Route, ...]) -> None:
+    """A gate answers a caller that holds a token and no session with a sign-in page, and a second name is a second audience."""
+    with pytest.raises(ValueError, match='resource server'):
+        _ = conventions.sso.audience(Exposure(routes=routes))
