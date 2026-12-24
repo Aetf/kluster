@@ -2081,13 +2081,17 @@ With the setup above:
     dispatcher's or an automerge, starts the chain, and whatever else
     runs the program meets the same gate. Before the reset,
 
-        mise x -- gh run list --workflow deploy.yml --repo Aetf/kluster
+        mise x -- gh run list --all --workflow deploy.yml --repo Aetf/kluster --limit 100 --json databaseId,status --jq 'length, (.[] | select(.status != "completed"))'
 
-    lists no run `queued` or `in_progress`, and no merge lands until the
-    closing readings pass. A run of the chain that starts anyway applies
-    nothing: it fails at the gate in `plan-physical`, leaving no lock,
-    or, where its plan creates or replaces such a resource, waits at
-    `up-physical`'s approval, which is not given inside a sitting.
+    prints how many runs it read, with nothing after that count, and a
+    count of 0 is no reading. A run it lists is not over, whatever its
+    status says. It is let end, and one that waits at `up-physical`'s
+    approval, whose status is `waiting`, is cancelled by the command of
+    §3.6's step 0. No merge lands until the closing readings pass. A run
+    of the chain that starts anyway applies nothing: it fails at the gate
+    in `plan-physical`, leaving no lock, or, where its plan creates or
+    replaces such a resource, waits at `up-physical`'s approval, which is
+    not given inside a sitting.
     Approved with the node still down, a plan that creates goes on to
     its `up`, and one that replaces fails at the gate in the refresh
     ahead of it, which writes what it read (framework/ci.md §3). The
@@ -3965,8 +3969,9 @@ With the setup above:
     the rung of cluster/nodes.md §5 that loses two nodes. Gist: the
     survivor's data is taken off it, its etcd directory is wiped, and
     Talos bootstraps a one-member etcd from that file, which brings the
-    API back on the survivor alone; the lost nodes then return by §3.1
-    and join as members. The procedure is Talos's
+    API back on the survivor alone; the worker is restarted, and the lost
+    nodes then return by §3.1 and join as members. The procedure is
+    Talos's
     ([disaster recovery](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)),
     at v1.13.9, the `versions:talos` pin. A snapshot taken off the
     survivor holds everything the survivor had applied: at most the
@@ -4051,13 +4056,22 @@ With the setup above:
         since a changed `node` only rewrites state (§3.1), so the hand
         bootstrap may run on any control plane, the one that resource
         names or another.
+    -   **The worker can be ahead of the recovered etcd**, by the writes
+        the survivor had not applied, or, where step 2 took the bucket's
+        file, by up to an hour. No reading before step 9 tells whether it
+        is, and step 9's shows only what a stack records. A client that is
+        ahead shows no error (§3.7, "What stayed up restarts"). The
+        control planes start anew with step 4's wipe or §3.1's create. The
+        worker stayed up, so it is always restarted, which costs its
+        applications some minutes: at step 6, or before step 8 where
+        nobody can reach it at step 6.
     -   **The API is back at step 6.** The capacity hunt for the lost
         instances is step 8's, off the outage path, and a create the AD
         refuses is retried by the same `up`.
 
     **The setup** is the lost node's of §3.1, from the root of the
     checkout that holds `.credentials/`, its `kub`, `ocid` and `ask`
-    lines included, with `ip_of` from the same setup of
+    lines included, with `ip_of` and `WORKER` from the same setup of
     physical/gateway-cutover.md §8.1. `<survivor>` is the name of the
     control plane chosen at step 1, `SV=$(ip_of <survivor>)` its
     address, and `F=~/.talos/kluster-etcd-recover.snapshot` the file
@@ -4066,7 +4080,61 @@ With the setup above:
     0.  **The deploy chain is held.**
         `mise x -- gh workflow disable deploy.yml --repo Aetf/kluster`,
         so that no merge runs the chain against a cluster that is being
-        recovered. Step 9 enables it again.
+        recovered. Step 9 enables it again. The hold stops no run already
+        made, so those are read:
+
+            mise x -- gh run list --all --workflow deploy.yml --repo Aetf/kluster --limit 100 --json databaseId,status --jq 'length, (.[] | select(.status != "completed"))'
+
+        It prints how many runs it read, then each one that is not over,
+        and passes when nothing follows the count; a count of 0 is no
+        reading. Each of them is over before step 3 begins: from there the
+        machines an `up-physical` applies to are ended and wiped, §3.7
+        runs `physical`, whose lock an `up` holds, and from step 6 on a
+        run could wait on what it held of the lost state, or write into
+        the recovered etcd. What a run is doing is read by its id,
+        whatever its status says:
+
+            mise x -- gh run view <databaseId> --repo Aetf/kluster --json jobs --jq '"read", (.jobs[] | select(.status == "in_progress") | .name)'
+
+        It prints `read`, then the name of each job the run has going, and
+        without `read` nothing was read. With no `up-…` job among the
+        names, the run applies nothing at that moment, and is cancelled,
+        with
+        `mise x -- gh run cancel <databaseId> --force --repo Aetf/kluster`:
+        without `--force`, a job whose `if` names `always()`, as `up-dns`,
+        `up-k8s-base` and `up-apps` do, runs on. That includes a run that
+        waits at `up-physical`'s approval, which is not given. A run with
+        an `up-…` job is let end while steps 1 and 2 are taken: each `Up`
+        step is bounded at two hours, and the upgrade and the refresh
+        ahead of it in `up-physical` at an hour and a quarter together,
+        though the next `up-…` job may begin behind it. Where the recovery
+        cannot wait that long, it is cancelled:
+
+        -   Inside `up-physical` or `up-physical-state`, without
+            `--force`:
+            `mise x -- gh run cancel <databaseId> --repo Aetf/kluster`.
+            No `up-…` job starts behind either, and the runner reports the
+            job over only once it has ended the apply (`JobRunner.cs`
+            L251–260 at runner v2.338.2).
+        -   Inside a later `up-…` job, with `--force`, by the command
+            above. Such a run may read as over while its runner still ends
+            the apply, so its lock is cleared only after step 6.
+
+        An `up` cancelled part way leaves its stack locked, with
+        operations pending, and steps 0 to 3 of framework/ci.md §3.3 clear
+        both, once the run is over and before a step here runs that stack;
+        for a cluster stack, that is once step 6 has brought the API back.
+        Its step 4 is not taken, since the chain stays held until step 9
+        here. The first command is entered again until nothing follows the
+        count.
+
+        No `up`, `refresh`, `import` or `state` command runs from a
+        workstation either, other than those of the steps here.
+
+        A terminal UI or a `kubectl` watch (`-w`) left open on a
+        workstation is closed, and opened again only after step 6: no
+        step here restarts it, and one that stays open goes on showing
+        the lost state with no error.
     1.  **This is the runbook.** Each reading passes before step 2.
         Each control plane is one of three, for `<node>` its name: lost,
         where
@@ -4221,6 +4289,90 @@ With the setup above:
         encryption key opens the Secrets the snapshot holds. A kept node
         whose etcd service reads `Failed` joins after
         `tal -n "$(ip_of <node>)" reboot`.
+
+        Then the worker is restarted, once `kub get secrets -A` has read
+        and without waiting for a kept node to join:
+
+            B=$(ask -n "$WORKER" read /proc/sys/kernel/random/boot_id); echo "${B:-unread}"
+            [ -n "$B" ] && tal -n "$WORKER" reboot --wait=false || { echo 'worker: not restarted'; B=; }
+
+        The first line prints the id of the boot the restart ends, and the
+        second nothing once the node has taken the request. The wait is on
+        the node:
+
+            SECONDS=0
+            until
+                b=$(ask -n "$WORKER" read /proc/sys/kernel/random/boot_id)
+                n=$(kub --request-timeout=20s get node worker -o jsonpath='{.status.nodeInfo.bootID}')
+                r=$(kub --request-timeout=20s get node worker -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+                echo "${SECONDS}s: machine ${b:-unread}, not ${B:?the worker was not restarted}; node ${n:-unread}, for the machine's; Ready ${r:-unread}, for True"
+                [ -n "$b" ] && [ "$b" != "$B" ] && [ "$n" = "$b" ] && [ "$r" = True ]
+            do [ "$SECONDS" -lt 1800 ] || { echo 'not back within 30 minutes'; break; }; sleep 10; done
+
+        It ends by itself at the first pass whose machine reads an id
+        other than `$B`, whose node reads that same id, and whose `Ready`
+        reads `True`. The first says that every process of the old boot is
+        gone. The second says that the kubelet of the new boot has
+        written to the recovered etcd. Each counts only beside the other:
+        until that write the `Node` is the snapshot's word, which can name
+        the boot the worker was still on, or one before it, and read
+        `Ready` with either. A read that fails shows as `unread` and
+        counts as not met.
+
+        -   `worker: not restarted`: the first line read `unread`, or
+            `talosctl` printed why the reboot was refused. The wait then
+            refuses to run. With a refusal settled, the lines are entered
+            again. A worker that does not answer is read by steps 4 and 5
+            of `NodeNotReady` (§3), and one that is up but out of reach is
+            restarted by the `virsh … reset` there. A worker that answers
+            again without a reset, its link back or its domain no longer
+            `paused`, is still on its old boot, and the two lines are
+            entered again. `B=host` stands for an id nobody read, and is
+            set only once the host has printed
+            `Domain 'kluster-worker' was reset`, or has started a domain
+            that was `shut off`. The wait then shows that the worker is
+            back, and the host's line that it restarted.
+        -   `not back within 30 minutes`: the last pass says where it
+            stopped. Where the machine still reads `$B`, it did not
+            reboot: `tal -n "$WORKER" dmesg` says why, the reset at the
+            host is what is left, and nothing goes on before it has
+            rebooted. Where the machine reads `unread`, it is read by
+            steps 4 and 5 of `NodeNotReady` (§3), and until a new id has
+            been read, or the host has reset or started it, it counts as
+            the old boot, and the wait is entered again, on the same `$B`,
+            unless the next case holds. On a new id the old boot's clients
+            are gone, and the recovery goes on while the worker is read by
+            `NodeNotReady` (§3); step 8's health gate waits for it.
+        -   **Nobody can reach the worker**: in either case above, it does
+            not answer and neither does the homelab host, such as with the
+            home site's uplink or its power gone. Five minutes or more
+            after `kub get secrets -A` first read,
+
+                kub --request-timeout=20s get node worker -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{"\n"}'
+
+            says whether the worker reaches the API server. Before that it
+            can still print the snapshot's word: the controller manager
+            writes `Unknown` once it has heard nothing from a node for
+            50 seconds
+            ([`node_lifecycle_controller.go` L921–955](https://github.com/kubernetes/kubernetes/blob/v1.36.3/pkg/controller/nodelifecycle/node_lifecycle_controller.go#L921-L955)).
+            On `Unknown` it does not, and step 7 is taken without it. Its
+            restart and the wait are then owed. This is left running from
+            here on, in a second shell that holds the setup, and ends once
+            the worker answers:
+
+                until [ -n "$(ask -n "$WORKER" read /proc/sys/kernel/random/boot_id)" ]; do sleep 10; done
+
+            Both blocks are entered as soon as it ends, or the host
+            answers, whatever brought the worker back, and judged as above
+            before step 8. That step waits for the host in any case: each
+            `preview` and `up` it runs opens a session to the host's
+            libvirt, and fails where it gets none
+            ([`provider.go` L60–78](https://github.com/dmacvicar/terraform-provider-libvirt/blob/v0.8.1/libvirt/provider.go#L60-L78),
+            at v0.8.1, which the pinned `pulumi-libvirt` bridges). On
+            `True` or `False` the worker reaches the API server and can be
+            at work on the lost state, so nothing goes on before it has
+            restarted. A line with no status is no reading, and is taken
+            again.
     7.  **The bucket takes the recovered state**, while the cluster runs
         on fewer than three members. With
         `J=etcd-snapshot-manual-$(date -u +%Y%m%d%H%M)`,
@@ -4270,7 +4422,8 @@ With the setup above:
     every control plane comes up with an empty etcd directory, by a
     wipe where its instance is up and by `ci-stack physical up` where it is gone;
     and Talos bootstraps a one-member etcd from that file on one of
-    them, which the others join. The procedure is §3.6's, Talos's
+    them; the worker is restarted, and the others join. The procedure is
+    §3.6's, Talos's
     `bootstrap --recover-from` at v1.13.9, with the file taken out of
     the bucket rather than off a survivor, so the writes since the
     snapshot are lost, up to the hour the snapshot job's period allows
@@ -4354,13 +4507,51 @@ With the setup above:
         that, so neither shows it, and it runs on. The runs of
         `deploy.yml` since the stamp are what name such objects (step
         10).
-    -   **What stayed up restarts.** Kubernetes "recommends restarting
+    -   **What stayed up restarts.** The restored etcd counts on from the
+        snapshot's revision, so a client that stayed up holds a revision
+        the store has not reached, and nothing tells it so. The API server
+        accepts its watch and drops every event up to that revision
+        ([`cache_watcher.go` L535–540](https://github.com/kubernetes/kubernetes/blob/v1.36.3/staging/src/k8s.io/apiserver/pkg/storage/cacher/cache_watcher.go#L535-L540),
+        at v1.36.3, the `versions:kubernetes` pin). Once the store has
+        passed it the watch delivers what comes after, with no word of
+        what it left out, so an object stays as the client held it until
+        it next changes. A client whose connection was refused takes its
+        watch up again and does not list
+        ([`reflector.go` L1193–1204](https://github.com/kubernetes/kubernetes/blob/v1.36.3/staging/src/k8s.io/client-go/tools/cache/reflector.go#L1193-L1204)),
+        so only a new process is sure to repair it. An update it makes
+        from its old copy is refused with a conflict, unless the object's
+        revision has come round to the same number, and then the old copy
+        overwrites the restored one. Kubernetes "recommends restarting
         Kubernetes components (`kube-scheduler`,
         `kube-controller-manager`, `kubelet`) to ensure that they don't
         rely on some stale data"
         ([operating etcd](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#restoring-an-etcd-cluster)).
-        Each control plane starts them anew with the wipe or the create;
-        the worker stayed up across the restore, and step 7 reboots it.
+        A client keeps its revision in memory, so what ends the process
+        ends the stale view:
+        -   *On the control planes*, the API server, the controller
+            manager, the scheduler, the kubelet, Talos's controllers,
+            Cilium's agent and every other pod start anew with step 3's
+            wipe or create, so no process that held the lost state is
+            left when the restored etcd first serves.
+        -   *On the worker*, which stayed up, the kubelet, Talos's
+            controllers, Cilium's agent and every other pod, operators and
+            metrics agents among them, start anew with step 6's reboot.
+            One that holds a leader lease exits by itself when it cannot
+            renew it; the others go on with the lost state until then.
+        -   *Outside the nodes*, a client needs the kubeconfig, whose
+            copies credentials.md §3 names. A run of the deploy chain, or
+            an `up` from a workstation, holds a revision for as long as it
+            runs, and a terminal UI or a `kubectl` watch on a workstation
+            for as long as it is open. No step restarts any of them, so
+            step 0 sees that all are over.
+            `perf`, `drill` and a preview hold none past one `kubectl`
+            command or one read.
+        -   *Pulumi's state* records the revision of each object it
+            holds, and nothing compares it: the provider removes it before
+            its diff
+            ([`provider.go` L1525–1530](https://github.com/pulumi/pulumi-kubernetes/blob/v4.35.2/provider/pkg/provider/provider.go#L1525-L1530)).
+            What is stale there is the list of objects, which step 10
+            refreshes.
 
     **The setup** is §3.6's: the lost node's of §3.1, from the root of
     the checkout that holds `.credentials/`, its `kub`, `ocid` and `ask`
@@ -4378,7 +4569,13 @@ With the setup above:
     0.  **The deploy chain is held.**
         `mise x -- gh workflow disable deploy.yml --repo Aetf/kluster`,
         so that no merge runs the chain against a cluster that is being
-        recovered. Step 10 enables it again.
+        recovered. Step 10 enables it again. The runs already
+        made are read by the commands of §3.6's step 0 and judged as
+        there: nothing follows the count when step 3 begins, and no `up`,
+        `refresh`, `import` or `state` command runs from a workstation,
+        other than those of the steps here. A terminal UI or a `kubectl`
+        watch left open on a workstation is closed as there, until step 6
+        has passed.
     1.  **This is the runbook.** Each control plane is lost, where
         `credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"`
         reads `TERMINATED` or no instance of it exists, or up with its
@@ -4446,17 +4643,31 @@ With the setup above:
         `kub get --raw '/api/v1/namespaces?limit=1' | mise x -- jq -r .metadata.resourceVersion`
         reads a revision no lower than step 2's, since the restored etcd
         counts on from the snapshot's.
-    6.  **The others join.** `tal -n "$CPS" etcd members` lists every
+    6.  **The worker restarts**, by the two blocks that end §3.6's step
+        6, its restart and its wait, as soon as step 5's readings pass. It
+        does not wait for the others to join: a one-member etcd has its
+        quorum, and until the reboot the worker's clients act on the lost
+        state against the restored one. Nor does it come before the
+        bootstrap: the worker's applications go on while the API is away,
+        and would be down for nothing where the file does not restore. The
+        wait passes, and is judged where it does not, as there: a machine
+        on a new boot lets step 7 begin, and so does a worker that nobody
+        can reach and whose `Ready` reads `Unknown`, its restart and its
+        wait owed as there, before step 8; any other reading does not.
+    7.  **The others join.** `tal -n "$CPS" etcd members` lists every
         control plane, none a learner, once each has joined; one whose
         etcd service reads `Failed` joins after
-        `tal -n "$(ip_of <node>)" reboot`.
-    7.  **The worker restarts.** `tal -n "$WORKER" reboot`, and every node
-        reads `Ready` in `kub get nodes`.
+        `tal -n "$(ip_of <node>)" reboot`. Then every node reads `Ready`
+        in `kub get nodes`, the worker among them unless its restart is
+        still owed.
     8.  **`physical` converges.** Where step 3 re-created a control plane,
         `mise x uv -- uv run ci-stack physical up` again, which passes the
         health gate and writes the outputs, and the setup is taken again from them. Then
         `mise x uv -- uv run ci-stack physical preview --expect-no-changes`
-        passes.
+        passes. Where the worker's restart is still owed, step 9 is taken
+        first, and this step once step 6 has passed: its runs open a
+        session to the homelab host's libvirt, and their health gate reads
+        the worker.
     9.  **The bucket takes the restored state.** §3.6's step 7: the
         snapshot job run once, read to `Complete`, and its log holding
         the upload line §7.1 confirms a run by.
@@ -4487,6 +4698,10 @@ With the setup above:
         etcd drill's part B wipes every control plane's `EPHEMERAL` in
         one command and runs it from there, with a marker written before
         the snapshot and one after it (`kluster-ops#792`);
+    -   the worker's restart against a one-member etcd, here and in
+        §3.6: that it comes back `Ready` while the other control planes
+        are still away, and that the boot id in the `Node` is then the
+        machine's;
     -   step 3's re-creation of every control plane at once: whether its
         `up`, which keeps the day-1 chain in state, fails only at the
         health gate; and whether a re-created node's kubelet takes over
