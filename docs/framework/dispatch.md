@@ -222,10 +222,12 @@ the tell that catches it — only when the failure would not send an agent
 to this section on its own: it is silent, or it reports as something
 else. A failure that announces itself and names its remedy is left to
 this section, and AGENTS.md carries at most the step's name and what it
-is for. That is the split as it stands. The push failures below exit
-zero and push nothing, and the prose checker reads a materialized
-conflict as misspellings rather than as a conflict, so no error routes
-an agent here and AGENTS.md carries both forms whole. `jj workspace
+is for. That is the split as it stands. The push form's refusals hint at
+`jj bookmark set`, which can take work off a branch and exit zero, a
+push that carries nothing exits zero too, and the prose checker reads a
+materialized conflict as misspellings rather than as a conflict, so no
+error routes an agent here and AGENTS.md carries the push form and the
+conflict check whole. `jj workspace
 forget` is the same kind: it exits zero printing `Removed Git worktree
 for …` and leaves the directory standing, so AGENTS.md carries the
 removal's two commands as well. The trust failure
@@ -394,51 +396,58 @@ were abandoned, it updates to a fresh empty change and takes the files
 off disk with it, so read the paragraph on losing work below before
 running it.
 
-**At the moment of a push, `@` is empty and `@-` is the work.** That
-invariant is the rule, and `jj new` is how it is restored once a piece
-of work is done rather than a command to run unconditionally: `jj`
-snapshots edits into `@` as they are made, so `@` carries the work until
-`jj new` leaves it behind at `@-`. Run against an `@` that is already
-empty — after a push, say — `jj new` stacks a second empty change, `@-`
-is empty too, and the bookmark below is set on an empty change instead
-of on the work. That mode shows in `jj log` as `(empty) (no description
-set)` against `@-` as well as against `@`, and it is guarded besides:
-`jj bookmark set` warns `Target revision is empty` and exits zero, and
-the push then refuses with `Won't push commit … since it has no
-description` and exits non-zero. So: describe the work, then `jj new`,
-and only then:
+**At the moment of a push, `@` is empty and `@-` is the work.** `jj`
+snapshots edits into `@` as they are made, and `jj new` leaves them
+behind at `@-`. So: describe the work, run `jj new` unless `@` is empty
+already, and push. A branch's first push is
 
-    jj bookmark set <branch> -r @-
-    jj git push --bookmark <branch>
+    jj git push --named '<branch>=(@ & empty())- ~ empty() ~ ::main'
 
-`--bookmark` tracks a bookmark the remote has never seen, so a first
-push needs no extra flag. **The failures below carry no such guard**:
-neither command returns non-zero when the precondition is broken, which
-is why `jj log` before every push is part of the form. The healthy state
-it shows is `(empty) (no description set)` against `@` and the described
-work against `@-`. Each failure has its own tell instead:
+and each one after it is
 
--   Work still sitting in `@` — the ordinary `jj` habit of edit,
-    describe, push, with no `jj new` — leaves `@-` where the round
-    before it left it, `main`'s tip on a first round. The bookmark is
-    set there, the push exits zero reporting `[add to <sha>]` or
-    `Nothing changed`, and the branch on the forge carries none of the
-    new work: a confident-looking push and an empty pull request. **Its
-    tell is the described work sitting at `@`**, whatever stands at
-    `@-`.
--   A bookmark left where it was on a second round of work, because a
-    bookmark does not follow commits made after it was set, makes
-    `jj git push` report `Nothing changed`, exit zero, and push
-    nothing. **Its tell is the bookmark name still sitting on a commit
-    below `@-` after the `set`** rather than on `@-` itself.
+    jj bookmark advance <branch> --to '<branch>:: & (@ & empty())- ~ empty()' && jj git push --bookmark <branch>
 
-A *rewrite* is the exception that proves the rule: `jj squash --into @-`
-and `jj describe` carry the bookmark to the rewritten commit, so on a
-fix round the `set` is a silent no-op and the push reports `move
-sideways` rather than an add — neither needs a force flag, because `jj
-git push` already checks the remote against what it last fetched. Run
-the `set` anyway: it costs nothing, and it is the only thing that
-catches the round where the fix landed as a new commit instead.
+Both name `@-` only where `@` is empty and `@-` is not, the first where
+`main` does not hold it and the second where it is on the branch. Each
+refusal below exits non-zero and moves no bookmark, and the `&&` keeps
+the push from running after one and exiting zero:
+
+-   `didn't resolve to any revisions`: `jj log` shows which it is. Work
+    still in `@` takes a `jj new`. An empty `@-`, from a second
+    `jj new`, goes with `jj abandon '@- & empty()'`. Work beside the
+    branch goes onto it with
+    `jj rebase -s 'roots(::@ ~ ::bookmarks())' -d <branch>`.
+-   `Bookmark already exists`: the branch has been pushed, and the second
+    form is owed; or another agent uses the name, and the branch takes
+    another.
+-   `Non-tracking remote bookmark <branch>@origin exists`: another
+    agent's branch has the name on the forge, and the branch takes
+    another.
+-   ``Revision `<branch>` doesn't exist``: the first form is owed. Where
+    that refuses too, with `Tracked remote bookmarks exist for deleted
+    bookmark`, `jj abandon` took the branch's commit and its bookmark,
+    and a push alone would delete the branch on the forge.
+    `jj bookmark set <branch> -r <branch>@origin` puts the bookmark back
+    where the forge has it, and the new work goes onto it as above.
+
+**That is the one `jj bookmark set` to run, whatever a refusal's hint
+offers.** Given another target, `set` puts a bookmark that `jj abandon`
+deleted there without a warning, and from `jj` 0.48 `set` and
+`jj bookmark move` both take a bookmark backwards or sideways with only
+a warning. Both exit zero, and the push then takes the branch's work off
+the forge, or another agent's.
+
+**A fold passes.** `jj squash --into @-`, `jj describe` and `jj rebase`
+carry the bookmark to the rewritten commit, so `advance` prints
+`No bookmarks to update.` and the push reports `move sideways`, with no
+force flag, because `jj git push` checks the remote against what it last
+fetched. What the rewrite changed against the forge's commit is
+`jj interdiff --from <branch>@origin --to <branch>`, before the push.
+
+**What no command refuses is a push that carries nothing.** It prints
+`Nothing changed.` and exits zero. After a round of work that means
+`@-` is the commit the forge already held, with the work elsewhere, or
+the push was run without the `advance`.
 
 **A materialized conflict is checked for before the prose gate runs.**
 Rewriting a commit that another commit sits on — a fold, or the
@@ -450,27 +459,21 @@ survives resolving the conflict. An agent that runs the gate first
 spends the round fixing sentences that are fine. `jj st` names a
 conflicted file, and the prose step does not run while one exists.
 
-What replaces git's "forgot to commit" as the way work is lost here is a
-push that exits zero carrying none of the work; the two failures listed
-before the paragraph above are each of that kind. What catches one is
-the head SHA the report names (§4), **read with `jj` after the push**:
+The head SHA a report names (§4) is **read with `jj` after the push**:
 
     jj log -r <branch> --no-graph -T commit_id
 
 **Not `git rev-parse HEAD`: it answers for `@-`, not for the branch.**
 `jj` sets a worktree workspace's detached `HEAD` to its `@-` whenever it
 updates that working copy. The two agree wherever the bookmark sits on
-`@-`, which is the healthy state and is equally the work left in `@`,
-where the `set` put the branch on the commit below the work. They part
-where the bookmark was left where it was: `HEAD` names the new work
-while the branch, and the forge, still hold the commit before it. A
-rewrite of `@-` from another workspace that leaves its tree alone, such
-as a `jj describe`, leaves `HEAD` on the old commit until a `jj`
-command there next updates its working copy, such as a `jj describe` or
-a `jj new`; a snapshot does not. So `HEAD` matching the branch is no
-health check: it matches on the empty pull request as it does on a
-healthy push, and only the `jj log` before the push tells the two
-apart.
+`@-`, which is the healthy state and is equally a branch whose next
+round is still in `@`. They part where the push was run without the
+`advance`: `HEAD` names the new work while the branch, and the forge,
+still hold the commit before it. A rewrite of `@-` from another
+workspace that leaves its tree alone, such as a `jj describe`, leaves
+`HEAD` on the old commit until a `jj` command there next updates its
+working copy, such as a `jj describe` or a `jj new`; a snapshot does
+not. So `HEAD` matching the branch is no health check.
 
 **Inside a worktree workspace, git answers about the workspace.** It
 has a `HEAD` and an index of its own, so `git rev-parse --show-toplevel`

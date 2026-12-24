@@ -326,28 +326,24 @@ These references are not provenance, and stay:
   `settings.json`: a workspace root is a checkout, so a file written
   anywhere else in it is a repository path that the next `jj` command
   snapshots into the change.
-* **At the moment of a push, `@` is empty and `@-` is the work.**
-  That invariant is the rule, and `jj new` is how it is restored once a
-  piece of work is done rather than a command to run unconditionally:
-  run against an `@` that is already empty it stacks a second empty
-  change, and the bookmark below lands on an empty change instead of on
-  the work. So describe the work, then `jj new`, and only then push, in
-  two commands with `jj log` first — confirming the work is at `@-` is
-  part of the form: `jj bookmark set <branch> -r @-`, then
-  `jj git push --bookmark <branch>`. The ways that precondition breaks
-  silently are the dangerous ones — both halves exit zero and the branch
-  carries none of the work: work left in `@` sets the bookmark on
-  whatever `@-` held before it, `main`'s tip on a first round, and a
-  bookmark nobody moved reports `Nothing changed` and sends nothing at
-  all. The stacked second empty change above is guarded instead: the
-  `set` warns `Target revision is empty` and exits zero, and the push
-  then refuses with `Won't push commit … since it has no description`
-  and a non-zero exit. Read the head SHA back with
+* **At the moment of a push, `@` is empty and `@-` is the work.** So
+  describe the work, run `jj new` unless `@` is empty already, and push:
+  a branch's first round by the first of these, which creates and tracks
+  the bookmark, every later one by the second, its `&&` included.
+
+      jj git push --named '<branch>=(@ & empty())- ~ empty() ~ ::main'
+      jj bookmark advance <branch> --to '<branch>:: & (@ & empty())- ~ empty()' && jj git push --bookmark <branch>
+
+  Work left in `@`, an empty `@-`, work that is not on the branch and a
+  name already taken each exit non-zero and push nothing. **Never answer
+  a refusal with the `jj bookmark set`, `move` or `track` its hint
+  offers**: the push after it can take a branch's work off the forge and
+  exit zero. A fold passes, and the push reports `move sideways`. One
+  failure is silent: a push that prints `Nothing changed.` sent nothing
+  and exits zero. Read the head SHA back with
   `jj log -r <branch> --no-graph -T commit_id`, not with
   `git rev-parse HEAD`, which answers for the workspace's `@-` rather
-  than for the branch: the two part when a bookmark was left where it
-  was, and agree when work left in `@` put the bookmark below it, which
-  only the `jj log` before the push shows. That trap is one instance of
+  than for the branch. That trap is one instance of
   a rule: inside a workspace, git is the workspace's own git worktree,
   so it answers about the workspace and acts on its files behind `jj`'s
   back — `git checkout HEAD -- <file>` discards an uncommitted change,
