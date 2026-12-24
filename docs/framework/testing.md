@@ -1644,6 +1644,22 @@ A run with no `pulumi` on `PATH` skips the case, saying so. The module's
 cases that run the pinned Helm fetch nothing: their chart is the case's
 own, served from `127.0.0.1`.
 
+One case of `tests/test_talos_validate.py` has the Talos provider itself
+accept every node's configuration
+([physical.md](../declarative/physical.md) §2, "Talos validates what the
+component renders"). No `pulumi` runs the program: it runs against the
+mock monitor, and `tests/talos_provider.py` starts the plugin and puts the
+calls the program made to it over gRPC, as the engine does. **It fetches
+that plugin**, at the version the locked `pulumiverse-talos` registers,
+into a `PULUMI_HOME` of the case's own that the case removes when it
+finishes. It asks for the release by its download URL, since the
+`github://` server the SDK names is read through GitHub's REST API and its
+limit for a caller with no token ([ci.md](ci.md) §3). A download that fails
+is an error of the case's set-up, which names the plugin and says that it
+was asked nothing, with what the CLI printed. One that stalls is stopped at
+its bound, and the error names the `pulumi plugin install` command and that
+bound. A run with no `pulumi` on `PATH` skips the case, saying so.
+
 `tests/test_targeted_import_engine.py` holds every targeted `up` of the
 bring-up as its runbook writes it, wherever that is
 ([physical/gateway-cutover.md](../physical/gateway-cutover.md),
@@ -1739,6 +1755,10 @@ are:
     `test_the_helm_pin_is_the_release_the_kubernetes_provider_renders_with`,
     whose `pulumi plugin install` runs under the module's
     `PLUGIN_TIMEOUT` and the case under that bound and 30 s more;
+-   `tests/test_talos_validate.py`'s
+    `test_the_provider_accepts_every_nodes_configuration`, whose set-up runs
+    `pulumi plugin install` under `INSTALL_TIMEOUT` of
+    `tests/talos_provider.py`, and the case at `PROVIDER_CASE_TIMEOUT`;
 -   `tests/test_process_sessions.py`'s
     `test_the_pulumi_clis_plugins_stay_in_its_session_and_go_with_it`, the
     premise `tests/process_sessions.py` rests on (§1.2);

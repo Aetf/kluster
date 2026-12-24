@@ -997,10 +997,12 @@ machine_secrets
     Nor does it see what the provider refuses: `pulumiverse-talos`
     decodes the patches with the machinery it was built with, an older
     release than the fleet's ("A changed cluster endpoint", below, is one
-    difference). The deploy's own plan asks the provider, once the change
-    is on `main`, and only about a configuration with every value known:
-    one that waits on a resource still to be created is first asked about
-    in the `up`.
+    difference). So the suite asks the provider too: it runs the plugin
+    the locked SDK registers, the one a deploy runs, and puts to it the
+    call the program makes for each node, and one it refuses fails the pull
+    request with the provider's own message. Neither check stands in for
+    the other: the provider decodes a value without validating it, so a
+    route's destination that `talosctl validate` refuses gets past it.
 -   **One rendering, booted and applied.** What a machine boots with is
     delivered before that machine exists (`user_data`, seed image), so
     it names nothing the cloud assigns to the finished instance, and day

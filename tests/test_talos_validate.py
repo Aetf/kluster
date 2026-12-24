@@ -1,4 +1,4 @@
-"""Talos accepts the machine configuration the Talos component renders.
+"""Talos, and the provider the deploy asks, accept the machine configuration the Talos component renders.
 
 `test_talos_config.py` holds the component's patches to the design; this
 holds what they add up to against Talos itself. A patch can say exactly what
@@ -7,15 +7,25 @@ the design asks for and still be refused by the release that has to boot it
 Talos rejects as an unspecified prefix -- and nothing short of Talos' own
 validation sees that before the first `up`.
 
-Each node shape is rendered the way the provider renders it: the base
+Two programs judge what the component renders, and each refuses what the
+other lets through (declarative/physical.md §2): the fleet's `talosctl`
+validates the finished document, whose values the provider only decodes, and
+the provider decodes the patches with the machinery it was built with, an
+older release than the fleet's, which refuses forms the newer one reads.
+
+For `talosctl`, a shape is rendered the way the provider renders it: the base
 configuration `talosctl gen config` generates for the pinned release's
 contract, from one secrets bundle, with the component's patches applied in
 the order `talos.patches` lists them, with the generation options of the
 provider's `talos_machine_configuration` data source (cluster discovery on, no
-documentation or examples in the output). The provider calls the same machinery
-at the older release it was built with, so what it alone refuses passes here
-(declarative/physical.md §2). The result then goes through `talosctl validate
---strict`, in the mode the node's platform runs in.
+documentation or examples in the output). The result then goes through
+`talosctl validate --strict`, in the mode the node's platform runs in.
+
+The provider is asked itself, with the program's own call: the physical
+program runs against the stand-ins of `physical_installation`, and the
+arguments it hands the provider for each node go to the plugin the locked
+`pulumiverse-talos` registers, which `talos_provider` runs. The case
+downloads the plugin (framework/testing.md §8).
 
 `talosctl` is the one `mise.toml` pins, and it has to be the fleet's release
 (`versions:talos` in `Pulumi.yaml`): the validation is the fleet release's only
@@ -26,33 +36,39 @@ A missing binary fails rather than skips
 -- a skip would leave `checks` green with nothing validated, and `checks`
 installs every tool `mise.toml` pins.
 
-The shapes are built here, from the inputs the physical stack passes, and
-rendered through `talos.patches`, the component's public function;
-`test_talos_config.py` keeps a table of its own. A table the two shared
-would live in a named module under `tests/`, since no test module imports
-another (framework/testing.md §2).
+The shapes `talosctl` judges are built here, from the inputs the physical
+stack passes, and rendered through `talos.patches`, the component's public
+function; `test_talos_config.py` keeps a table of its own. A table the two
+shared would live in a named module under `tests/`, since no test module
+imports another (framework/testing.md §2).
 """
 
 from __future__ import annotations
 
 import json
 import re
+import shutil
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import physical_installation
 import pinned_tools
 import process_sessions
+import pulumi
 import pytest
+import talos_provider
 import yaml
+from mock_monitor import declaring
 from renovate_config import matchers, pins_off, reaches, renovate_config
 from ruamel.yaml import YAML
 
 from kluster import conventions
 from kluster.components import talos
 from kluster.components.talos import image
+from kluster.stacks import physical
 
 ROOT = Path(__file__).parent.parent
 
@@ -60,8 +76,9 @@ ROOT = Path(__file__).parent.parent
 #: renovate's mise manager gives the dependency.
 TOOL = 'talosctl'
 
-#: The Pulumi config key holding the fleet's Talos release.
+#: The Pulumi config keys holding the fleet's Talos and Kubernetes releases.
 TALOS_KEY = 'versions:talos'
+KUBERNETES_KEY = 'versions:kubernetes'
 
 #: What the cluster endpoint and the balancer's SAN stand in for: the address
 #: the cloud assigns the balancer, which no configuration here names. Any
@@ -162,10 +179,20 @@ SHAPES: dict[str, Shape] = {
 #: the 60 s case bound and a hung call is named by its own timeout.
 TIMEOUT = 12
 
+#: The bound on the case that asks the provider: above the plugin's download, a
+#: call for the bundle and one for each node, and the program's run, which
+#: takes a few seconds.
+PROVIDER_CASE_TIMEOUT = talos_provider.INSTALL_TIMEOUT + 10 * talos_provider.CALL_TIMEOUT
+
+
+def pinned(key: str) -> str:
+    """The release `Pulumi.yaml` pins under `key`."""
+    return str(yaml.safe_load((ROOT / 'Pulumi.yaml').read_text())['config'][key])
+
 
 def pinned_release() -> str:
-    """The fleet's Talos release, as `Pulumi.yaml` pins it."""
-    return str(yaml.safe_load((ROOT / 'Pulumi.yaml').read_text())['config'][TALOS_KEY])
+    """The fleet's Talos release."""
+    return pinned(TALOS_KEY)
 
 
 def run(argv: Sequence[str], cwd: Path) -> str:
@@ -293,16 +320,13 @@ def missing(patch: object, rendered: object, path: str = '') -> list[str]:
     return [] if patch == rendered else [path]
 
 
-@pytest.mark.parametrize('name', list(SHAPES))
-def test_talos_accepts_every_node_shape(name: str, talosctl: str, secrets: Path, tmp_path: Path) -> None:
-    shape = SHAPES[name]
-    applied = patches(shape, secrets)
-    configuration = render(talosctl, secrets, shape, applied, tmp_path)
-    # Every patch landed: a configuration that silently dropped one would
-    # validate while describing some other node. Read as YAML 1.2, the
-    # version Talos writes: a file's `permissions` render as `0o644`, which
-    # 1.2 reads as the integer the patch states and 1.1 as a string.
-    loaded = YAML(typ='safe', pure=True).load_all(configuration.read_text())  # pyright: ignore[reportUnknownMemberType] -- ruamel's `load_all` is untyped
+def assert_landed(applied: Sequence[str], configuration: str) -> None:
+    """`configuration` carries everything each patch of `applied` sets."""
+    # A configuration that silently dropped a patch would be accepted while
+    # describing some other node. Read as YAML 1.2, the version Talos writes:
+    # a file's `permissions` render as `0o644`, which 1.2 reads as the integer
+    # the patch states and 1.1 as a string.
+    loaded = YAML(typ='safe', pure=True).load_all(configuration)  # pyright: ignore[reportUnknownMemberType] -- ruamel's `load_all` is untyped
     rendered = {
         identity(document): document for document in cast('list[dict[str, Any] | None]', list(loaded)) if document
     }
@@ -312,7 +336,54 @@ def test_talos_accepts_every_node_shape(name: str, talosctl: str, secrets: Path,
         assert key in rendered, f'{key} is not in the rendered configuration'
         lost = missing(document, rendered[key])
         assert lost == [], f'{key} does not carry what its patch sets: {lost}'
+
+
+@pytest.mark.parametrize('name', list(SHAPES))
+def test_talos_accepts_every_node_shape(name: str, talosctl: str, secrets: Path, tmp_path: Path) -> None:
+    shape = SHAPES[name]
+    applied = patches(shape, secrets)
+    configuration = render(talosctl, secrets, shape, applied, tmp_path)
+    assert_landed(applied, configuration.read_text())
     run([talosctl, 'validate', '--config', str(configuration), '--mode', shape.mode, '--strict'], tmp_path)
+
+
+@pytest.fixture
+def provider(tmp_path: Path) -> Iterator[talos_provider.Provider]:
+    root = tmp_path / 'provider'
+    try:
+        with talos_provider.running(talos_provider.installed(root)) as provider:
+            yield provider
+    finally:
+        # Unpacked, the plugin is a hundred megabytes: gone with the case.
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@pytest.mark.skipif(shutil.which('pulumi') is None, reason='the pinned pulumi CLI is not on PATH')
+@pytest.mark.timeout(PROVIDER_CASE_TIMEOUT)
+@pytest.mark.asyncio
+async def test_the_provider_accepts_every_nodes_configuration(
+    provider: talos_provider.Provider, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The provider answers each call the program makes with a configuration; a refusal raises with its own words.
+
+    The pinned provider's machinery is older than the fleet's, and a deploy
+    whose configuration it refuses stops there. The arguments are the
+    program's, so whatever the component comes to hand the provider is put
+    to it here too.
+    """
+    releases = {key: pinned(key) for key in (TALOS_KEY, KUBERNETES_KEY)}
+    # The program takes the bundle the provider generated: the invented one
+    # holds no certificate the provider could read.
+    generated = provider.secrets(talos_version=releases[TALOS_KEY])
+    monkeypatch.setattr(physical_installation, 'generated_secrets', lambda: generated)
+    installation = await physical_installation.install(monkeypatch, tmp_path)
+    pulumi.runtime.set_all_config(physical_installation.STACK_CONFIG | releases)
+    async with declaring():
+        await physical.main()
+
+    assert len(installation.configurations) == len(conventions.ALL_NODES)
+    for arguments in installation.configurations:
+        assert_landed(arguments['configPatches'], provider.configuration(arguments))
 
 
 def test_talosctl_is_the_fleets_release() -> None:
