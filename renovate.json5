@@ -497,7 +497,7 @@
         'registry.k8s.io/sig-storage/snapshot-controller',
       ],
       prBodyNotes: [
-        'This moves the volume snapshot controller. Re-read `deploy/kubernetes/snapshot-controller/`, `cmd/snapshot-controller/main.go` and `pkg/features/features.go` in external-snapshotter at the new tag: a rule its account gains, a flag the Deployment\'s arguments name that is gone, or a feature gate `_FEATURE_GATES` turns off that is renamed, locked to its default or removed, moves `SnapshotController` in `src/kluster/components/backup/snapshots.py` with it. The controller exits at its start on a gate it does not know and on one set against a default it is locked to (`SetFromMap` in `main.go`), so any of the three crash-loops it at the bump\'s `up`. `versions:source-external-snapshotter` moves to the same tag, and its files\' sha256s are a person\'s to record.',
+        'This moves the volume snapshot controller. Re-read `deploy/kubernetes/snapshot-controller/`, `cmd/snapshot-controller/main.go` and `pkg/features/features.go` in external-snapshotter at the new tag: a rule its account gains, a flag the Deployment\'s arguments name that is gone, or a feature gate `_FEATURE_GATES` turns off that is renamed, locked to its default or removed, moves `SnapshotController` in `src/kluster/components/backup/snapshots.py` with it. The controller exits at its start on a gate it does not know and on one set against a default it is locked to (`SetFromMap` in `main.go`), so any of the three crash-loops it at the bump\'s `up`. `versions:source-external-snapshotter` moves to the same tag, and where one of its files changed between the two tags, the new sha256 is a person\'s to record.',
       ],
     },
     {
@@ -1890,9 +1890,10 @@
       // version and the commit its digest, captured in one match, so the
       // `github-tags` data source -- which resolves a tag to the commit it
       // names, as it does for an action pinned by commit -- moves the two
-      // together. The files' sha256s are not renovate's to compute: a bump
-      // arrives with the old ones, and every run of the program refuses it
-      // until a person records the new ones on the branch
+      // together. The files' sha256s are not renovate's to compute, so a bump
+      // arrives with the old ones. Where a pinned file changed, every run of
+      // the program refuses the bump until a person records the new sha256 on
+      // the branch; where none did, the bump runs as it arrived
       // (framework/pulumi.md §3.2).
       customType: 'regex',
       managerFilePatterns: [

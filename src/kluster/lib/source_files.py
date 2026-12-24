@@ -83,8 +83,9 @@ def fetch_source_files(pin: SourcePin) -> list[str]:
     as far as whatever resolves the URL honors it, and the digest is checked on
     the bytes that arrived. Every file is held and checked before any is
     returned, so nothing reads one file of a pin whose other file has not
-    matched. A bump renovate proposes is the stale case: it moves the tag and
-    the commit, and the digests are a person's to record
-    (docs/framework/pulumi.md §3.2).
+    matched. A bump renovate proposes moves the tag and the commit and leaves
+    the digests as they were: it is refused where a file changed between the
+    two tags, until a person records the new digest, and runs as it arrived
+    where none did (docs/framework/pulumi.md §3.2).
     """
     return [fetch_pinned(pin.key, pin.url(path), expected) for path, expected in pin.files.items()]

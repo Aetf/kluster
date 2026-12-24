@@ -437,8 +437,9 @@ config:
   # sha256 is not the one written beside its path. `update_crds` reads
   # nothing here: the one snapshot object a program declares, TopoLVM's
   # class, is written without a generated type. Renovate moves
-  # `tag` and `commit` together; the digests are a person's to record, and the
-  # fetch refuses the bump until they are.
+  # `tag` and `commit` together and leaves the digests as they were. Where a
+  # file changed between the two tags, the fetch refuses the bump until a
+  # person records the new digest; where none did, the bump runs as it arrived.
   versions:source-external-snapshotter:
     value:
       repository: kubernetes-csi/external-snapshotter

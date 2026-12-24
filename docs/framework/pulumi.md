@@ -476,9 +476,11 @@ minor in the Talos pull request it belongs to, and onto another minor in
 a pull request of its own (operations.md §1). A source pin it tracks
 through the `github-tags` data source, which resolves a tag to the
 commit it names, and it moves the two together. It cannot recompute the
-files' sha256s, so a bump arrives with the old ones and every run of the
-program refuses it, naming the file and both digests, until a person
-records the new ones on the branch.
+files' sha256s, so a bump arrives with the old ones. Where a pinned file
+changed between the two tags, every run of the program refuses the bump,
+naming the file and both digests, until a person records the new one on
+the branch. Where none did, the old sha256s are the new tag's as well, and
+the bump runs as it arrived.
 
 A pin no stack program reads lives with the tool that reads it: Python
 dependencies in `pyproject.toml` and `uv.lock`, the command-line tools
