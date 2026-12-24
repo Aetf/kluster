@@ -105,15 +105,15 @@ postgres = { version = "17.12", channel = "conda-forge" }
 # The awk the appliance's dump script runs under, so the suite judges the
 # script's parser with the interpreter the box judges it with rather than
 # whichever `awk` a host has. The box's `awk` is Fedora CoreOS's gawk, at the
-# release `FCOS_RELEASE` in `kluster.lib.state_backend.settings` names: 5.3.2
-# there. gawk publishes source alone, so it comes from the `conda-forge`
-# channel like the Postgres client above, whose builds of the 5.3 line stop at
-# 5.3.1. The pin follows the appliance's gawk line rather than gawk's newest
-# release: Fedora CoreOS 44 ships gawk 5.3. Each Fedora major ships its own
-# line, so a bump of the appliance's FCOS major re-checks this pin -- read the
-# new build's gawk off its package list (`rpmostree.rpmdb.pkglist` in the
-# build's `commitmeta.json`) and move the pin to that line.
-"conda:gawk" = { version = "5.3.1", channel = "conda-forge" }
+# release `FCOS_RELEASE` in `kluster.lib.state_backend.settings` names: 5.4.1
+# there, the release this pins. gawk publishes source alone, so it comes from
+# the `conda-forge` channel like the Postgres client above. The pin follows the
+# appliance's gawk line rather than gawk's newest release: Fedora CoreOS 45
+# ships gawk 5.4. Each Fedora major ships its own line, so a bump of the
+# appliance's FCOS major re-checks this pin -- read the new build's gawk off
+# its package list (`rpmostree.rpmdb.pkglist` in the build's
+# `commitmeta.json`) and move the pin to that line.
+"conda:gawk" = { version = "5.4.1", channel = "conda-forge" }
 # The `xsltproc` the libvirt provider runs on the machine running the
 # `physical` stack, to apply every `xml.xslt` a declaration hands it
 # (framework/pulumi.md §3.2): every libvirt resource the homelab host declares

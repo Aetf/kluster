@@ -55,8 +55,8 @@ FCOS_STREAM_URL = f'https://builds.coreos.fedoraproject.org/streams/{FCOS_STREAM
 #: compressed `oraclecloud` artifact, which the upload checks the download
 #: against. A bump imports a new image and replaces nothing else: Zincati
 #: keeps the running box current, and the image matters at the next launch.
-FCOS_RELEASE = '44.20260913.3.2'
-FCOS_ARTIFACT_SHA256 = '0906c9af259af314c2718fbb2384c2046c9a0b72cf1e1e14e9f3ed9dd016c2d3'
+FCOS_RELEASE = '45.20261201.3.2'
+FCOS_ARTIFACT_SHA256 = 'c8083f3633469e39995031f17c5e7ae564f18d2a3a4b08c3758b9da5930e69b6'
 FCOS_ARTIFACT_URL = (
     f'https://builds.coreos.fedoraproject.org/prod/streams/{FCOS_STREAM}/builds/{FCOS_RELEASE}'
     f'/x86_64/fedora-coreos-{FCOS_RELEASE}-oraclecloud.x86_64.qcow2.xz'

@@ -1048,13 +1048,13 @@
       // every channel pin to such a rule.
       //
       // The pin holds the appliance's gawk line rather than gawk's newest
-      // release (its comment in `mise.toml`), and conda-forge's newest release
-      // is on a later line, so the line bounds what renovate may offer, and a
-      // test holds the bound to the pin's line. Within the line every release
-      // is a patch, which the global `patch: enabled: false` drops, so nothing
-      // here moves the pin: the appliance's Fedora CoreOS major moves it, by
-      // the re-check the pin's comment describes, and the rule after this one
-      // puts that re-check in front of whoever reads such a bump.
+      // release (its comment in `mise.toml`), so the line bounds what renovate
+      // may offer whatever line conda-forge's newest release is on, and a test
+      // holds the bound to the pin's line. Within the line every release is a
+      // patch, which the global `patch: enabled: false` drops, so nothing here
+      // moves the pin: the appliance's Fedora CoreOS major moves it, by the
+      // re-check the pin's comment describes, and the rule after this one puts
+      // that re-check in front of whoever reads such a bump.
       matchDatasources: [
         'conda',
       ],
@@ -1062,7 +1062,7 @@
         'conda:gawk',
       ],
       overridePackageName: 'conda-forge/gawk',
-      allowedVersions: '/^5\\.3\\./',
+      allowedVersions: '/^5\\.4\\./',
     },
     {
       // A Fedora CoreOS major for the appliance ships its own gawk line, and
