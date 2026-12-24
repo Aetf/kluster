@@ -533,9 +533,12 @@ machine_secrets
         runner's default `GracefulShutdownTimeout`). So every runbook
         that reboots or replaces a control plane that answers moves
         etcd's leadership off it first (operations.md §2.1, §2.7, §3.1,
-        §3.4, §12.3, and the reboot in step 3 of §3). The others have no
-        leader to hand over: a reset of a machine that does not answer
-        (operations.md §3, step 5) cannot reach it, a control plane
+        §3.4, §12.3, and the reboot in step 3 of §3). Each also asks the
+        members that stay, before the node goes down, for a read that a
+        member whose disk hangs cannot answer (operations.md §2.7, step
+        1). The others have no leader to hand over: a reset of a machine
+        that does not answer (operations.md §3, step 5) cannot reach it,
+        a member whose disk hangs cannot make the move, a control plane
         whose member is not healthy is reset behind a reading that
         another member leads (operations.md §3.1), and the rebuilds
         (operations.md §3.5, §3.6, §3.7) take every member down together
@@ -1748,7 +1751,8 @@ same gate confirms them:
     reached the disk before a hot detach of a filesystem Talos cannot
     unmount. What a file written there would add is the kubelet's write
     path through `/var/mnt`, which is an item of its own below. The
-    drill's commands are physical/gateway-cutover.md §8.1.
+    drill's commands are physical/gateway-cutover.md §8.1. On a cluster
+    in service, each of its reboots waits for operations.md §2.7 step 1.
 -   A pod writes through a static volume over the directory the volume's
     row names, `/var/mnt/<name>/<directory>`, despite the kubelet's
     read-only view of `/var/mnt`.
