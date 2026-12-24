@@ -693,7 +693,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     an `up` that would write nothing; 7 is one that would make a
     resource step, the code the CLI's exit-code table gives
     `--expect-no-changes` refusing a plan
-    ([`ExitNoChanges` at 3.274.1](https://github.com/pulumi/pulumi/blob/v3.274.1/pkg/cmd/pulumi/cmd/exit_codes.go),
+    ([`ExitNoChanges` at 3.281.0](https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/cmd/pulumi/cmd/exit_codes.go),
     a table the CLI calls a stable contract); 12, a code that table
     does not hold, is one that would rewrite state and make no step;
     and any other exit is no answer: a preview that failed, a plugin it
@@ -715,7 +715,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     a resource the plan names may take only the operations the plan
     planned for it, a `same` for each one here, and a resource it does
     not name only a `same` (`ConstrainedTo` and its callers in
-    `pkg/resource/deploy/step.go` and `step_generator.go` at 3.274.1).
+    `pkg/resource/deploy/step.go` and `step_generator.go` at 3.281.0).
     The `up`'s own preview is checked against the same plan before the
     update starts, and the update against it again, so a step that
     appears after the job's preview is refused before it runs: in the

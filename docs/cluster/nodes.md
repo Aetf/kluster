@@ -486,7 +486,7 @@ they stay as read, as a diagnostic's reading does.
 -   **Rule: the deploy chain applies `k8s-base` and `apps` four
     resource operations at a time** (`pulumi up --parallel`, from
     `CLUSTER_APPLY_PARALLEL` in the `env` of `deploy.yml`). In the
-    pinned `pulumi` v3.274.1 the flag sets how many step workers the
+    pinned `pulumi` v3.281.0 the flag sets how many step workers the
     engine runs, each carrying out one resource operation at a time
     (`newStepExecutor`, `pkg/resource/deploy/step_executor.go`), and a
     workload's create holds its worker through the Kubernetes provider's

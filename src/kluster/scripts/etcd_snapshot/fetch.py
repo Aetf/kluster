@@ -114,7 +114,7 @@ VERSION_SUFFIX = re.compile(r'-v\d{4}-\d{2}-\d{2}-\d{6}-\d{3}(?=\.[^.]*$)')
 WORKING_COPY_MARKERS = ('.jj', '.git')
 
 #: The pinned tool that checks and reads a snapshot (`mise.toml`, the `etcd`
-#: pin), at the etcd release the cluster runs.
+#: pin), whose minor is the cluster's or a later one.
 ETCDUTL = 'etcdutl'
 
 #: The bound on each local tool this runs: a decryption, a restore into a

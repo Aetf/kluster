@@ -107,7 +107,7 @@ IMPORTING = frozenset({'import', 'import-replacement'})
 
 #: What the engine says, at the pinned CLI, of a replacement of a resource
 #: whose declaration carries an import id: a warning in a preview, an error that
-#: fails the `up` (`step_generator.go` at 3.257.0, L1975–L1999).
+#: fails the `up` (`step_generator.go` at 3.281.0, L2091–L2116).
 IMPORTED_REPLACEMENT = 'previously-imported resources that still specify an ID may not be replaced'
 
 

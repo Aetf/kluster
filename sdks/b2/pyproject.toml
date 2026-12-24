@@ -9,7 +9,7 @@
     Repository = "https://github.com/backblaze/terraform-provider-b2"
 
 [build-system]
-  requires = ["setuptools>=61.0"]
+  requires = ["setuptools>=77.0"]
   build-backend = "setuptools.build_meta"
 
 [tool]

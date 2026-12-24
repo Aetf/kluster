@@ -205,8 +205,7 @@ class Engine:
         """Every custom resource of the stack by the name its URN ends in, with the inputs and outputs state records.
 
         Those are what a provider's read answers. The rest of a record is the
-        engine's, and a run of the program registers it again: an empty
-        `propertyDependencies` entry is dropped by a refresh that runs it.
+        engine's, and a run of the program registers it again.
         """
         exported = self.pulumi('stack', 'export')
         assert exported.returncode == 0, _ran(exported)

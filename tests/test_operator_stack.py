@@ -2971,7 +2971,7 @@ RESERVING = {
 }
 #: The address as the refresh drops it from the state, and the run reserving
 #: another: the refresh's `resOutputsEvent` carries no new side
-#: (`RefreshStep.New`, pkg/resource/deploy/step.go at 3.274.1).
+#: (`RefreshStep.New`, pkg/resource/deploy/step.go at 3.281.0).
 DROPPED = [
     {'resOutputsEvent': {'metadata': {'op': 'refresh', 'urn': ADDRESS_URN, 'type': ADDRESS_TYPE, 'new': None}}},
     RESERVING,

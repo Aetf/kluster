@@ -2,7 +2,7 @@
 
 **The defect.** The Kubernetes provider's CRD extension names each property of
 a generated class by Pulumi's Python codegen, which turns `hostAliases` into
-`host_aliases` (`pyName` in `pkg/codegen/python/python.go`, pulumi v3.274.1).
+`host_aliases` (`pyName` in `pkg/codegen/python/python.go`, pulumi v3.281.0).
 A schema that holds both `hostAliases` and `host_aliases` therefore gets one
 argument twice in its class's `__init__`, and the module holding that class
 fails at import with `SyntaxError: duplicate argument 'host_aliases' in
@@ -51,7 +51,7 @@ __all__ = ('drop_extra_spellings', 'python_name')
 def python_name(name: str) -> str:
     """The Python name the generator gives a property named `name`.
 
-    A port of `pyName` (`pkg/codegen/python/python.go`, pulumi v3.274.1)
+    A port of `pyName` (`pkg/codegen/python/python.go`, pulumi v3.281.0)
     without its legacy set, whose names are not CRD properties: a word starts
     at each capital that follows a lower-case letter or a digit, a run of
     capitals is one word that keeps a digit or an `s` after it and gives up

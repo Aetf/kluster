@@ -1907,7 +1907,7 @@ postgres://operator@<ip>:5432/pulumi_state?sslmode=verify-full&binary_parameters
 
 The parameter is an option of `lib/pq`, the driver behind Pulumi's Postgres
 backend, which hands it the URL less only a `table` parameter
-([`bucket.go` at 3.274.1](https://github.com/pulumi/pulumi/blob/v3.274.1/pkg/backend/diy/postgres/bucket.go#L77-L86)).
+([`bucket.go` at 3.281.0](https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/backend/diy/postgres/bucket.go#L77-L86)).
 With it, the driver sends each statement that carries parameters as one Parse,
 Bind, Describe, Execute and Sync, in a single round trip; without it, it sends
 a Parse and Describe, waits for their answer, and only then the Bind and

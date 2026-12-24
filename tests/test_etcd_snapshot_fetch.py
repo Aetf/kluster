@@ -10,7 +10,10 @@ Each snapshot is real: the pinned `etcd`, started on the loopback by
 `fixture_etcd`, written a few keys and saved with `etcdctl snapshot save`,
 which ends the file in etcd's sha256 trailer as a member's snapshot stream
 does. Its revision is read off the member before the save, apart from
-anything the command reads.
+anything the command reads. So it is a snapshot of the release `mise.toml`
+pins, which can be a minor ahead of the cluster's: these cases show the
+command at work on that release's snapshots, and not on one the cluster's etcd
+wrote.
 It is encrypted by the pinned `age` to an identity the case draws, and named
 as `talos-backup` names its objects. `fetch` checks and reads it with the
 pinned `etcdutl`. The cases of `fixture_etcd` itself are here too: one runs

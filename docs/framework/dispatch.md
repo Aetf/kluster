@@ -314,13 +314,13 @@ No workspace outlives the dispatch that created it:
     its `.jj/` on disk; from the primary, because `forget` run inside
     its own workspace succeeds with a warning and leaves the agent
     standing in the directory it is about to remove. `jj workspace
-    remove <name>` does both in one command, but it refuses a stale
-    workspace with `The working copy is stale` and removes nothing, and
-    stale is the state a merged branch's workspace is in once the
-    dispatcher has fetched (below), so the two-command form is the one
-    that works in every case. Its directory under the root goes with
-    it, by `rm -rf <dir>`. Where that is refused, the root of a rootless
-    container empties it, and `rmdir <dir>` then removes it:
+    remove <name>` does both in one command, but it first keeps an edit
+    that no `jj` command had recorded yet, as a commit described
+    `SNAPSHOT OF REMOVED WORKSPACE`, which stays in the list of unlanded
+    work below until it is abandoned. The two commands leave none. Its
+    directory under the root goes with it, by `rm -rf <dir>`. Where that
+    is refused, the root of a rootless container empties it, and
+    `rmdir <dir>` then removes it:
 
         podman run --rm --network none --volume <dir>:/dispatch:bind --entrypoint find <image> /dispatch -mindepth 1 -delete
 
@@ -471,9 +471,9 @@ round is still in `@`. They part where the push was run without the
 `advance`: `HEAD` names the new work while the branch, and the forge,
 still hold the commit before it. A rewrite of `@-` from another
 workspace that leaves its tree alone, such as a `jj describe`, leaves
-`HEAD` on the old commit until a `jj` command there next updates its
-working copy, such as a `jj describe` or a `jj new`; a snapshot does
-not. So `HEAD` matching the branch is no health check.
+`HEAD` on the old commit until the next `jj` command there that reads
+the working copy, such as a `jj st`. So `HEAD` matching the branch is no
+health check.
 
 **Inside a worktree workspace, git answers about the workspace.** It
 has a `HEAD` and an index of its own, so `git rev-parse --show-toplevel`

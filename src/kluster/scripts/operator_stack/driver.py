@@ -597,18 +597,18 @@ class Run:
         """
         # The fields are read off a second preview, without a refresh, and not
         # off the refreshed one. The comparison is the program's registration
-        # against the state the backend holds, and at the pinned 3.274.1 a
+        # against the state the backend holds, and at the pinned 3.281.0 a
         # refreshed preview's old state is the provider's reading instead:
         # `preview --refresh` refreshes the base checkpoint before the program
-        # runs (https://github.com/pulumi/pulumi/blob/v3.274.1/pkg/resource/deploy/deployment_executor.go#L179-L183),
+        # runs (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/deploy/deployment_executor.go#L180-L184),
         # and a refresh takes the inputs the provider's `Read` hands back
-        # (https://github.com/pulumi/pulumi/blob/v3.274.1/pkg/resource/deploy/step.go#L1778-L1782),
+        # (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/deploy/step.go#L1784-L1788),
         # so a provider that fills in or normalizes an input would read as a
         # field every `up` writes. And the JSON document of a refreshed preview
         # lists the refresh's own steps (`shouldShow`,
-        # https://github.com/pulumi/pulumi/blob/v3.274.1/pkg/backend/display/display.go#L316-L336),
+        # https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/backend/display/display.go#L316-L336),
         # rewriting one whose refresh found a difference into an `update` or a
-        # `delete` (https://github.com/pulumi/pulumi/blob/v3.274.1/pkg/backend/display/json.go#L223-L242),
+        # `delete` (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/backend/display/json.go#L230-L249),
         # so drift would read as a field the program changed.
         log.info(
             'the refreshed preview of %s plans no step; previewing it again without a refresh, as JSON with an event '

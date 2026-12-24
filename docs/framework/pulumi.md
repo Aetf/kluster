@@ -995,11 +995,11 @@ such a stack:
         `additionalSecretOutputs` is ciphertext as an output, which the
         engine wraps whole, and as an input too, which the engine leaves
         as the program passed it
-        ([`step_executor.go` at 3.257.0](https://github.com/pulumi/pulumi/blob/v3.257.0/pkg/resource/deploy/step_executor.go#L512-L565)).
+        ([`step_executor.go` at 3.281.0](https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/deploy/step_executor.go#L563-L616)).
         An output whose input of the same name holds ciphertext anywhere
         in it is ciphertext; where both are objects the rule is read
         again one level down
-        ([`annotateSecrets` at 3.257.0](https://github.com/pulumi/pulumi/blob/v3.257.0/pkg/resource/plugin/provider_plugin.go#L900-L929)).
+        ([`annotateSecrets` at 3.281.0](https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/plugin/provider_plugin.go#L956-L983)).
         The engine applies that second rule only for a provider that does
         not accept secrets, as the dynamic provider does not, and the file
         does not record which provider did, so every resource is held to
@@ -1018,7 +1018,7 @@ such a stack:
         resource the file records is read so, and the resource of every
         operation it holds pending, which the engine writes before the
         operation starts and a killed run leaves behind
-        ([`snapshot.go` at 3.257.0](https://github.com/pulumi/pulumi/blob/v3.257.0/pkg/backend/snapshot.go#L426-L436)).
+        ([`snapshot.go` at 3.281.0](https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/backend/snapshot.go#L507-L517)).
         A place both rules find is named once.
 
 **Every command that can write is recorded as unchecked before it
@@ -1188,28 +1188,22 @@ old state's map of outputs, not a copy, and marks secrets in it. The
 snapshot manager can be reading that map for a write another step asked
 for, and each side holds the lock of its own state only.
 
-**What to do.**
+**What to do.** The state is the last one written whole, and the
+operations in flight are pending in it. In CI, `stack-up` has deleted
+the lock, so nothing stops the next `up`, a run the `deploy` group
+queued behind this one included, and it only warns of them.
+[ci.md](ci.md) §3.3, in its paragraph on an apply whose `pulumi`
+crashed, says which of its steps follow, for an `up` of the chain and
+for one run through `ci-stack` (§3.4). An operator stack has no
+chain to hold or to dispatch, and its driver (§3.3) deletes no lock
+`pulumi` left. So once no other run of that stack is live, its recovery
+is those steps 2 and 3 through the driver, and then its next `up`.
 
--   **A preview, or a CI job that applies nothing**: run it again. It
-    took no lock and wrote no state, so there is nothing to clean up. For
-    a run of `deploy.yml`, that is a new dispatch from `main`
-    ([ci.md](ci.md) §3.4).
--   **An `up`**: the state is the last one written whole, and the
-    operations in flight are pending in it. In CI, `stack-up` has deleted
-    the lock, so nothing stops the next `up`, a run the `deploy` group
-    queued behind this one included, and it only warns of them. ci.md
-    §3.3, in its paragraph on an apply whose `pulumi` crashed, says which
-    of its steps follow, for an `up` of the chain and for one run through
-    `ci-stack` (§3.4). An operator stack has no chain to hold or to
-    dispatch, and its driver (§3.3) deletes no lock `pulumi` left. So once
-    no other run of that stack is live, its recovery is those steps 2 and
-    3 through the driver, and then its next `up`.
-
-**Which releases have it.** A preview, 3.274.0 to 3.277.0: from 3.278.0
-on, a preview serializes no snapshot. An `up`, every release, 3.283.0
-among them, in whose `pkg/resource/deploy` the map is still shared, by
-`SameStep.Apply` in `step.go`, and still written in place, by either line
-of `continueExecuteStep` in `step_executor.go`:
+**Which releases have it.** Only an `up`, since a preview serializes no
+snapshot from 3.278.0 on: every release, 3.283.0 among them, in whose
+`pkg/resource/deploy` the map is still shared, by `SameStep.Apply` in
+`step.go`, and still written in place, by either line of
+`continueExecuteStep` in `step_executor.go`:
 
     s.new.Outputs = s.old.Outputs
     newState.Outputs[k] = resource.MakeSecret(v)
@@ -1220,8 +1214,8 @@ holds.
 
 **Nothing works around it**, neither a retry nor a setting:
 
--   A retry built into a test, `stack-plan` or a workflow hides the next
-    crash, and one of an `up` runs over the pending operations.
+-   A retry built into a test or a workflow hides the next crash, and one
+    of an `up` runs over the pending operations.
 -   `--parallel 1` slows every apply and leaves the race: the outputs a
     program registers are written to the snapshot outside the one worker.
 -   `PULUMI_SKIP_CHECKPOINTS` writes no state until the run ends, so an

@@ -108,7 +108,7 @@ class World:
         _ = run(place, 'jj', 'new', on, '-m', f'the work of {name}')
         for path, text in files.items():
             _ = (place / path).write_text(text)
-        _ = run(place, 'jj', 'bookmark', 'set', self.members[name].branch, '-r', '@', '--allow-backwards')
+        _ = run(place, 'jj', 'bookmark', 'set', self.members[name].branch, '-r', '@')
         _ = run(place, 'jj', 'new')
 
     def push(self, name: str) -> None:

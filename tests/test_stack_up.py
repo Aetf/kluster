@@ -56,7 +56,7 @@ exit "$UP_EXIT"
 """
 
 #: Statuses `pulumi` exits with by itself, from the exit-code table of the
-#: pinned CLI (`pkg/cmd/pulumi/cmd/exit_codes.go` at 3.274.1): success, a
+#: pinned CLI (`pkg/cmd/pulumi/cmd/exit_codes.go` at 3.281.0): success, a
 #: generic error, `ExitCancelled` and `ExitInternalError`.
 PULUMI_EXITS = (0, 1, 8, 255)
 

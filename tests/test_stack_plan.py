@@ -291,7 +291,7 @@ def test_a_step_the_first_preview_plans_is_a_step_whatever_the_second_would_say(
 
 
 #: The pinned CLI's exits other than success and `--expect-no-changes`'s
-#: refusal (sdk/go/common/util/cmdutil/exit.go at v3.274.1): an error, a
+#: refusal (sdk/go/common/util/cmdutil/exit.go at v3.281.0): an error, a
 #: configuration error, an authentication error, a resource error, a policy
 #: violation, a stack not found, a cancel, a timeout, an internal error.
 FAILURES = [1, 2, 3, 4, 5, 6, 8, 9, 255]

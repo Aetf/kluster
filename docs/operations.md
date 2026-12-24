@@ -5161,8 +5161,8 @@ With the setup above:
         object carries the snapshot and nothing beside it, so the bucket
         records no revision (cluster/storage.md §5). `etcd-snapshot
         fetch` reads it off the decrypted file with `etcdutl snapshot
-        status`, the `etcd` pin of `mise.toml` at the etcd release the
-        cluster runs, and prints the four values that
+        status`, from the `etcd` pin of `mise.toml`, whose minor is the
+        cluster's or a later one, and prints the values that
         `talosctl bootstrap --recover-from` prints for the file it is
         handed, in that command's form, so step 5 compares two lines.
     -   **`fetch` checks what Talos checks.** Before it writes the file it
