@@ -900,6 +900,10 @@
       // as well as by name: a pin of one of them in another file is not the
       // box's, and on this branch it would bring a window of its own. A test
       // holds such a pin off both of the appliance's branches.
+      //
+      // Neither limit on pull requests holds this one back: the window is
+      // open one night a month, and the merge replaces no box, which a
+      // person's run does.
       matchFileNames: [
         'src/kluster/lib/state_backend/settings.py',
       ],
@@ -913,6 +917,8 @@
       ],
       groupName: 'state-backend image refreshes',
       groupSlug: 'state-backend-refreshes',
+      prConcurrentLimit: 0,
+      prHourlyLimit: 0,
       schedule: [
         '* 0-3 1 * *',
       ],
