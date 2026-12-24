@@ -1163,10 +1163,11 @@ its MAC, and a next hop on a shared link is the neighbor's link-local,
 derived from that MAC** (homelab-host.md §2).
 
 **How the firmware runs it** — read on the device 2026-11-14, on UniFi
-OS 6.0.17 with Network 10.6.109 and the image's
-`frr 10.1.2-1+ui-1-35995+g695732fae09e`, except where a statement names
-a later reading. Each is a statement about those releases, and is owed
-again when the first number of either moves, or the device's base does:
+OS 6.0.17 with Network 10.6.109, except where a statement names
+2026-12-24, which is UniFi OS 6.0.19 with Network 11.1.61. The image's
+suite is `frr 10.1.2-1+ui-1-35995+g695732fae09e` in both. Each is a
+statement about its releases, and is owed again when the first number of
+either moves, or the device's base does:
 [operations.md](../operations.md) §2.10, step 12, says how each is read.
 What a delete and an upload of the configuration do is not read there
 and keeps its date. The reading takes the home's routes to the `lan`
@@ -1179,23 +1180,26 @@ declared peer.
 -   **The image ships the suite and no unit for it.** `bgpd`, `zebra`,
     `watchfrr` and `mgmtd` are in `/usr/sbin` and `vtysh` in
     `/usr/bin`; there is no `frr*` unit in the image's read-only lower
-    layer (`/mnt/.rofs`) or on the device.
+    layer (`/mnt/.rofs`), and no unit on the device names `frr`,
+    `zebra` or `bgpd` (read 2026-12-24).
 -   **The controller is the suite's parent.** With a configuration on
     the site, `ubios-udapi-server` runs `zebra`, `mgmtd` and `bgpd`,
-    each in a control group of its own, and no `watchfrr`. With none,
-    nothing of the suite runs and nothing listens on 179. Deleting the
-    object stops the suite within seconds and leaves no route behind.
+    each in a control group of its own, and no `watchfrr` (read
+    2026-12-24). With none, nothing of the suite runs and nothing
+    listens on 179. Deleting the object stops the suite within seconds
+    and leaves no route behind.
 -   **The controller writes nothing under `/etc/frr`.** The image's own
     files there — `daemons`, `frr.conf`,
     `support_bundle_commands.conf` and `vtysh.conf`, whose originals
     are under `/mnt/.rofs/etc/frr/` — keep their content and their
-    times through an upload and a delete.
+    times through an upload and a delete. With the configuration held
+    they are the directory's only files, each as its original is (read
+    2026-12-24).
 -   **The text reaches the daemon whole.** The API key reads
     `frr_bgpd_config` back whole, and `vtysh -c 'show
     running-config'` holds both address families, both prefix-lists,
     the cap in each family, and the IPv6 route-map with the line that
-    applies it. Both were read on 2026-12-24, on UniFi OS 6.0.19 with
-    Network 11.1.61.
+    applies it. Both were read on 2026-12-24.
 -   **A controller change that is not about BGP leaves the session
     alone.** A provisioning pass forced on the gateway leaves `bgpd`
     on the same process. What an update of the configuration itself
@@ -1204,9 +1208,11 @@ declared peer.
     deletes, at start, routes carrying the protocol ids it considers its
     own: {11, 42, 186–198}. The routes of the `lan` pool are the suite's
     own and carry 186, `bgp`. Every other route of the device carries an
-    id from {2, 3, 9, 16, 200} — kernel, boot, router advertisement,
-    DHCP, and the controller's own policy id
-    (`rt_protos.d/ubios-udapi-server.conf`) — so the two sets are
+    id from {2, 3, 4, 9, 16, 200} — kernel, boot, static, router
+    advertisement, DHCP, and the controller's own policy id
+    (`rt_protos.d/ubios-udapi-server.conf`). They were read on
+    2026-12-24, but for 3, read on 2026-11-14: `ip route` prints that one
+    only with `-d`. So the two sets are
     disjoint, and FRR's own `pbr` id, 195, is not in use. The decision
     is by number, so a name the controller's vocabulary and FRR's share
     is cosmetic.
@@ -4290,17 +4296,18 @@ complete set and the zone-matrix target state.
 
 ### 4.1 Ground truth, as read off the device
 
-Each item names when it was read.
+Each item names when it was read. 2026-12-24 is UniFi OS 6.0.19 with
+Network 11.1.61. Where an item says that a connection from the WAN is
+dropped, that is read off the rules, and none was tried from outside.
 
 -   The UBIOS zone firewall classifies forwarded traffic by **ingress
-    interface, then destination ipset**, not by interface pairs: the
-    destination half read 2026-08-23, the ingress dispatch 2026-11-15
-    (the overlay item below).
+    interface, then destination ipset**, not by interface pairs (read
+    2026-12-24).
 -   All three pre-existing VLANs — br0 (server LAN `192.168.80.0/24`,
     the homelab host), br2 (IoT `192.168.90.0/24`, HAOS lives here),
     br5 (containers `10.0.5.0/24`) — sit in the **LAN zone**, and
     LAN→LAN is an unconditional predefined ACCEPT: **zero inter-VLAN
-    isolation today** (read 2026-08-23). This is a recorded
+    isolation today** (read 2026-12-24). This is a recorded
     dependency-in-force, not an endorsement (§4.3 is the plan to change
     it). The cluster VLAN (§1) does not join them: it is created in a
     zone of its own, which is the entire reason it is a separate network
@@ -4309,7 +4316,7 @@ Each item names when it was read.
     never a network object (it would fight the BGP /32s,
     architecture.md §3.4), so it sits in no zone ipset: pool-bound
     traffic falls through to the **LAN→WAN chain** (ACCEPT, read
-    2026-08-23) and inherits any WAN-side machinery. Bootstrap
+    2026-12-24) and inherits any WAN-side machinery. Bootstrap
     verification: no NAT or content-filter interference on the LAN→pool
     path. Intrusion prevention does not go by that chain: it inspects
     what a device of the server LAN or the IoT VLAN sends to a pool
@@ -4323,62 +4330,83 @@ Each item names when it was read.
         **no zone policy.** `UBIOS_FORWARD_IN_USER` dispatches by
         ingress interface alone, `-i eth8|eth9|br0|br2|br5|br7`, and
         `FORWARD`'s policy is `ACCEPT`, so the packet is forwarded with
-        nothing of the zone firewall on it. Read for IPv6 on 2026-11-15,
-        UniFi OS 6.0.17
-        ([Aetf/kluster-ops#757](https://github.com/Aetf/kluster-ops/issues/757#issuecomment-6901536237)),
-        and for IPv4 on 2026-08-23. The Central flow rules (§2.3) are
-        the only policy on this direction. That is what carries the
-        tunnel's traffic (§2.2) to every home subnet and to the uplink
-        with nothing added.
+        nothing of the zone firewall on it (read in both families on
+        2026-12-24). The Central flow rules (§2.3) are the only policy
+        on this direction. That is what carries the tunnel's traffic
+        (§2.2) to every home subnet and to the uplink with nothing
+        added.
     -   **In from the WAN, toward an overlay address: External →
         External.** `UBIOS_WAN_IN_USER` dispatches a destination in no
         zone's set to `UBIOS_WAN_WAN_USER`, which holds, in order, a
-        `RELATED,ESTABLISHED` accept, an `INVALID` drop, a log rule and a
-        drop. So a reply to a connection an overlay member opened is
-        admitted, and a connection the internet opens toward an overlay
-        address is dropped. The chain holds no custom policy: the drop
-        is the controller's predefined tail, which no row of §4.2
-        declares. The chain was read in both families on 2026-11-15,
-        UniFi OS 6.0.17
-        ([Aetf/kluster-ops#760](https://github.com/Aetf/kluster-ops/issues/760#issuecomment-6904427334)).
-        The dispatch to it was read for IPv6, whose zone sets are the
-        per-bridge `UBIOS_ALL_NETv6_br{0,2,5,7}` and `UBIOS6LAN_subnets`,
-        none holding the whole delegated prefix. For IPv4 the dispatch
-        of `10.144.0.0/16` to that chain is not read: it rests on the
-        same premise, and an IPv4 reply reaches `FORWARD` already
-        translated back to the member's address (the masquerade, next
-        item). The tunnel's IPv4 replies do arrive, which corroborates
-        the admission and not the chain.
+        `RELATED,ESTABLISHED` accept, an `INVALID` drop and a drop. So a
+        reply to a connection an overlay member opened is admitted, and
+        a connection the internet opens toward an overlay address is
+        dropped. The chain holds no custom policy: the drop is the
+        controller's predefined tail, which no row of §4.2 declares. The
+        dispatch and the chain were read in both families on 2026-12-24.
+        No zone's set holds an address of `10.144.0.0/16`, and none
+        holds the whole delegated prefix: each bridge's /64 of it is in
+        a set of its own, `UBIOS_ALL_NETv6_br{0,2,5,7}`. An IPv4 reply
+        reaches `FORWARD` already translated back to the member's
+        address (the masquerade, next item).
     -   **In from a home bridge, toward an overlay address** — a home
-        host's connection to an overlay member, and every reply to one
-        a member opened into the home: **the source zone's pair toward
+        host's connection to an overlay member, and every reply to one a
+        member opened into the home: **the source zone's pair toward
         External**, by the destination-set classification the pool's
         traffic takes. From the LAN zone that is the LAN→WAN chain,
-        ACCEPT as read for IPv4 on 2026-08-23; the census's row on that
-        pair, §4.2 rule 1, names the pool and not the overlay. From the cluster zone it is
-        §4.2 rule 2's allow. Neither pair's chain has been read with an
-        overlay destination, and the LAN→WAN chain's IPv6 contents are
-        in no reading.
--   **UBIOS masquerades by outgoing interface** (read 2026-11-15,
+        which ends on an unconditional ACCEPT. Ahead of it stand an
+        `INVALID` drop and the census's rows on that pair, §4.2 rule 1,
+        which name the pool and not the overlay. From the cluster zone
+        it is §4.2 rule 2's allow, unconditional and first in its chain.
+        Both chains were read in both families on 2026-12-24.
+-   **UBIOS masquerades by outgoing interface** (read 2026-12-24,
     `iptables -t nat -S`): `UBIOS_POSTROUTING_USER_HOOK` holds, for each
     WAN interface, `-o eth8 -m set ! --match-set UBIOS_ALL_ADDRv4_eth8
     src … -j MASQUERADE` and the same for `eth9`. Every source leaving a
     WAN interface that is not that interface's own address is
     masqueraded, so the tunnel's traffic from `10.144.0.0/16` reaches
-    the internet with no rule of this program's
-    ([Aetf/kluster-ops#755](https://github.com/Aetf/kluster-ops/issues/755#issuecomment-6893045703)).
+    the internet with no rule of this program's.
+-   **From the WAN toward a home network, a new connection is dropped,
+    in both families.** `UBIOS_FORWARD_IN_USER` hands what enters on
+    `eth8` or `eth9` to `UBIOS_WAN_IN_USER`, which dispatches by the set
+    the destination is in:
+    -   **The server LAN, the IoT VLAN and the container VLAN** share
+        `UBIOS_WAN_LAN_USER`. `UBIOS_LAN_subnets` leads there, with
+        their IPv4 subnets and ULA /64s, and in IPv6 so do
+        `UBIOS_ALL_NETv6_br0`, `UBIOS_ALL_NETv6_br2` and
+        `UBIOS_ALL_NETv6_br5`, each with its bridge's /64 of the
+        delegated prefix. The chain accepts `RELATED,ESTABLISHED`, drops
+        `INVALID` and then drops everything. Those are the controller's
+        predefined policies on `External → Internal`, a pair the census
+        does not declare, and no custom policy stands among them.
+    -   **The cluster VLAN** has `UBIOS_WAN_CUSTOM1_USER`, by
+        `UBIOS_CUSTOM1_subnets` and `UBIOS_ALL_NETv6_br7`. It holds the
+        same rules, and in IPv6 the allow of §4.2 rule 5 ahead of them.
+    -   **An address in no zone's set**, the `lan` pool's among them, has
+        `UBIOS_WAN_WAN_USER`, which drops a new connection too (the
+        overlay item above).
+
+    **What stands ahead of these chains is the port-mapping daemon's**
+    (next item but one): what enters on `eth8` passes its accepts first,
+    and each names one address, one transport and one port. So a device
+    of the server LAN can open ports of its own address to the internet,
+    as many as it asks for (§4.2 rule 8), its global IPv6 address
+    included.
+
+    `FORWARD`'s policy is `ACCEPT`, so these drops are the whole of the
+    control, and they stand on what enters by `eth8` and `eth9`. The
+    rules were read on 2026-12-24.
 -   **From the WAN to the gateway itself, the controller's chain admits
     only replies, and the census adds ZeroTier's UDP.**
     `UBIOS_WAN_LOCAL_USER`, the chain for traffic from the WAN to the
     device's own addresses, accepts `RELATED,ESTABLISHED` and drops
     every `NEW` packet, in both families, the IPv6 chain also admitting
-    neighbor discovery and the DHCPv6 client; it held no custom rule.
-    The other direction, the device's own traffic toward the WAN, is
-    `UBIOS_LOCAL_WAN_USER`, which ends in an unconditional `ACCEPT` in
-    both families. The device's `nat` table held no DNAT but the DNS
-    redirects, read on 2026-11-22
-    ([Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881#issuecomment-7071914936));
-    the port-mapping daemon's DNATs are an item below.
+    neighbor discovery and the DHCPv6 client. It held no custom rule
+    before the census's, read on 2026-11-22. The other direction, the
+    device's own traffic toward the WAN, is `UBIOS_LOCAL_WAN_USER`,
+    which ends in an unconditional `ACCEPT` in both families. The
+    device's IPv4 `nat` table holds no DNAT but the DNS redirects and
+    the port-mapping daemon's, an item below.
     The gateway's ZeroTier member runs in the device's own network
     namespace and holds the WAN address itself, and §4.2 rule 7 is the
     `External → Gateway` allow of UDP to the one port its daemon binds,
@@ -4386,9 +4414,10 @@ Each item names when it was read.
     port, and the drop answers everything else, the daemon's control API
     on TCP at the same number included. The allow lands first in
     `UBIOS_WAN_LOCAL_USER` in both families, ahead of the
-    `RELATED,ESTABLISHED` accept, as a `-p udp` match on a port set whose
-    one member is `UDM_PORT`. Read on 2026-11-25
-    ([Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881#issuecomment-7169872306)).
+    `RELATED,ESTABLISHED` accept, as a `-p udp` match on a port set.
+    The chains and the `nat` table were read on 2026-12-24, where the
+    member runs on 2026-11-22, and the port its daemon binds and the
+    set's one member, both `UDM_PORT`, on 2026-11-25.
 -   **The port-mapping daemon listens on the server LAN's bridge, and
     its access list denies port 0 alone.** §4.2 rule 8's UPnP and
     NAT-PMP service answers the server LAN through the device's
@@ -4407,9 +4436,11 @@ Each item names when it was read.
     `UBIOS_FORWARD_JUMP` as `-i eth8 ! -o eth8`, so it admits what
     arrives from the WAN. `ip6tables` holds a `MINIUPNPD` chain hooked
     the same way, which holds the pinholes a server-LAN device asks
-    for. No lease names the legacy qbittorrent's peer port, and no
-    forward exists for it. Read on 2026-11-26
-    ([Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881#issuecomment-7205718982)).
+    for. Read on 2026-12-24, but for `ext_ifname` and the lease file,
+    read on 2026-11-26. No mapping and no forward names the legacy
+    qbittorrent's peer port at the WAN address, and the IPv6 chain holds
+    a pinhole for that port toward the homelab host, where that client
+    binds it (both read 2026-12-24).
 -   **From the cluster zone to the gateway itself, the zone policy
     admits every packet.** `INPUT` first passes every packet through two
     firmware chains that are no zone policy: `ALIEN`, which drops a
@@ -4434,9 +4465,8 @@ Each item names when it was read.
     `gateway-health`, which reads the session's configuration and not
     its state (§1.6). A change that cut the path would show as the
     session down, and with it the gateway's routes to the `lan` pool,
-    which the session carries. Read in both families on 2026-11-25,
-    UniFi OS 6.0.17
-    ([Aetf/kluster-ops#744](https://github.com/Aetf/kluster-ops/issues/744#issuecomment-7153526626)).
+    which the session carries. The chains were read in both families on
+    2026-12-24, and the session on 2026-11-25, UniFi OS 6.0.17.
 
 ### 4.2 Declared-objects census
 
@@ -4697,7 +4727,7 @@ nothing, and a new one on another pair fails, by name, the run that
 creates the policy. An allow to Gateway — rule 7's — sets nothing
 either. Its reply is the device's own traffic toward the WAN, the chain
 `UBIOS_LOCAL_WAN_USER`, which ends in an unconditional `ACCEPT` in both
-families (§4.1, read 2026-11-22): that is the controller's predefined
+families (§4.1): that is the controller's predefined
 accept on Gateway → External, the reverse of the one pair the census
 declares toward Gateway. An allow to Gateway from another zone would
 need its own reverse pair read first. The controller took the

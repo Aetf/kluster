@@ -458,13 +458,16 @@ attacks.** The controls:
     (cluster/architecture.md §4.1);
 -   every exposed port runs a maintained release;
 -   at the gateway's WAN side, a connection the internet opens toward the
-    gateway itself or toward an overlay address is dropped and only
-    replies are admitted, by the controller's predefined chains, which
-    no declaration of this repository writes
+    gateway itself, a home network or an overlay address is dropped and
+    only replies are admitted, by the controller's predefined chains,
+    which no declaration of this repository writes
     ([physical/gateway.md](physical/gateway.md) §4.1, which names the
-    reading behind each direction and the ones not read), except
-    ZeroTier's UDP to the gateway's overlay member, which a census row
-    admits (physical/gateway.md §4.2 rule 7);
+    reading behind each direction and says that no drop was tried from
+    outside). Census rows admit ZeroTier's UDP to the gateway's overlay
+    member and the worker's peer port (physical/gateway.md §4.2 rules 7
+    and 5), and at the gateway's own IPv6 addresses the predefined chain
+    also admits neighbor discovery and packets to its DHCPv6 client's
+    port;
 -   a port a device on the server LAN maps for itself, through the
     gateway's UPnP or NAT-PMP ([physical/gateway.md](physical/gateway.md)
     §4.2 rule 8), is that device's to open, and it is held to none of
@@ -526,8 +529,8 @@ Grouped by who controls their software:
     admitted and a connection the internet opens is dropped; from the
     home, the allow from the source zone toward the internet admits it
     ([physical/gateway.md](physical/gateway.md) §2.2, §4.1, which names
-    the reading behind each direction and the ones not read). Nothing is
-    published on the overlay for them.
+    the reading behind each direction and says that no drop was tried
+    from outside). Nothing is published on the overlay for them.
 -   **IoT devices**, on the IoT VLAN, whose firmware the operator does not
     control. **In scope**, as the likeliest compromised host at home.
     Their VLAN reaches the cluster's pool through an enumerated allow
@@ -949,17 +952,20 @@ diff. Whoever reads the log learns which prefix the home's networks are
 numbered from, and the worker's address on it. That fails the second
 clause: the prefix is no credential and opens nothing, and no control
 here rests on being unknown (§1). The control is the gateway's firewall.
-From the internet toward every home network, the controller's predefined
-allow admits related and established traffic alone
-([physical/gateway.md](physical/gateway.md) §4.2). A connection the
-internet opens toward the cluster VLAN is blocked (physical/gateway.md
-§4.2 rule 2). That one opened toward the server LAN, the IoT VLAN or the
-container VLAN is blocked too is the controller's default, and no
-reading of that chain is on record. What is open past the firewall is
-the worker's peer port, which a census row declares (physical/gateway.md
-§4.2 rule 5), what a device on the server LAN opens for itself (§2.8),
-and, at the gateway's own addresses, ZeroTier's UDP (§2.8). Keeping both
-out of the log would take more than marking the outputs secret.
+A connection the internet opens toward a home network meets a drop
+there, in IPv6 as in IPv4: the end of the controller's predefined
+policies, which admit replies alone. That is read off the rules the
+gateway holds, and no connection was tried from outside
+([physical/gateway.md](physical/gateway.md) §4.1). What goes round the
+drop is the worker's peer port, which a census row declares
+(physical/gateway.md §4.2 rule 5, and rule 6 for IPv4 once it is
+declared), and what a device on the server LAN opens for itself: the
+accepts of the gateway's port-mapping daemon stand ahead of the drop,
+each for one address and port of the device that asked, as many as it
+asks for, its global IPv6 address included (§2.8). What is open at the
+gateway's own addresses is in §2.8 as well. Keeping both the prefix and
+the worker's address out of the log would take more than marking the
+outputs secret.
 `k8s-base` and `apps` are under another passphrase than `physical`, and
 a `StackReference` elides a secret its reader cannot decrypt
 ([framework/pulumi.md](framework/pulumi.md) §3.1), so each value they

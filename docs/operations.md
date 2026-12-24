@@ -1877,7 +1877,7 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
             # the release gateway.md 1.3 names, or its paragraph on the startup sweep is read again in the new source
             gw 'dpkg-query -W frr'
             # 186, the pool, and no other id of that sweep
-            routes=$(gw 'ip -N -4 route show table all && ip -N -6 route show table all') && grep -oE 'proto [0-9]+' <<<"$routes" | sort | uniq -c
+            routes=$(gw 'ip -N -d -4 route show table all && ip -N -d -6 route show table all') && grep -oE 'proto [0-9]+' <<<"$routes" | sort | uniq -c
             # the start of bgpd, and then a later time, that of the apply of step 9
             gw 'TZ=UTC ps -o lstart= -p "$(pgrep -x bgpd)"' && echo "$t"
             # twice, for IPv4 and IPv6, the chains as gateway.md 4.1 has them:
@@ -1889,8 +1889,9 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
             # FORWARD_IN sends eth8 and eth9 to WAN_IN, br0, br2 and br5 to LAN_IN, br7 to CUSTOM1_IN, and names no zt
             # LAN_WAN, LOCAL_WAN and CUSTOM1_LOCAL end on an ACCEPT with no match
             # WAN_IN sends LAN_subnets, and in IPv6 the sets of br0, br2 and br5 too, to WAN_LAN, which accepts RELATED,ESTABLISHED alone and ends on a DROP with no match
+            # WAN_IN sends CUSTOM1_subnets, and in IPv6 the set of br7 too, to WAN_CUSTOM1, which is the same but for the allow of the census ahead of it in IPv6
             # WAN_WAN and WAN_LOCAL end on a DROP of what is new, and accept ahead of it only what 4.1 lists
-            for f in filter4 filter6; do for chain in INPUT UBIOS_{INPUT_JUMP,INPUT_USER_HOOK} FORWARD UBIOS_{FORWARD_JUMP,FORWARD_USER_HOOK,FORWARD_IN_USER,WAN_IN_USER,WAN_LAN_USER,LAN_WAN_USER,LOCAL_WAN_USER,CUSTOM1_LOCAL_USER,WAN_WAN_USER,WAN_LOCAL_USER}; do grep -E "^-[AP] $chain " "$U/after/$f" || echo "$f HAS NO $chain"; done; done | grep -v NFLOG | sed -E 's/ -m comment --comment [^ ]+//'
+            for f in filter4 filter6; do for chain in INPUT UBIOS_{INPUT_JUMP,INPUT_USER_HOOK} FORWARD UBIOS_{FORWARD_JUMP,FORWARD_USER_HOOK,FORWARD_IN_USER,WAN_IN_USER,WAN_LAN_USER,WAN_CUSTOM1_USER,LAN_WAN_USER,LOCAL_WAN_USER,CUSTOM1_LOCAL_USER,WAN_WAN_USER,WAN_LOCAL_USER}; do grep -E "^-[AP] $chain " "$U/after/$f" || echo "$f HAS NO $chain"; done; done | grep -v NFLOG | sed -E 's/ -m comment --comment [^ ]+//'
             # one for eth8 and one for eth9, each matching no more than 4.1 has
             grep -E '^-A UBIOS_POSTROUTING_USER_HOOK .*MASQUERADE' "$U/after/nat4"
             # the subnets of br0, br2, br5 and br7, in IPv4 and in IPv6, and none that holds an address of the overlay, 10.144.0.0/16, or of the lan pool, 192.168.71.0/24 and fd1a:665f:8bcb:71::/64
