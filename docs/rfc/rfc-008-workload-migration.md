@@ -3605,6 +3605,14 @@ each pins in the same file.
     long as `main` builds that version. Renovate opens a pull request
     for each one's next version, under a `versioning` in
     `renovate.json5` that matches the fingerprint without capturing it.
+
+    > **Updated:** 2026-12-24. A pin names the version's tag, which ends in
+    > no fingerprint, with that tag's digest. A build's own tag does not
+    > say that a newer build of the same version exists, so a pin of one
+    > stayed on it until somebody looked.
+    > [framework/ci.md](../framework/ci.md) §4 has the form, and which
+    > images keep a `versioning`.
+
 *   **Owned paths**: `Pulumi.yaml`, `renovate.json5`,
     `tests/test_versions.py`.
 *   **Tests that fail without it**: slice 2's, over these pins: each
@@ -3613,6 +3621,9 @@ each pins in the same file.
 *   **Unproven live**: that Renovate reads a fingerprinted tag as the
     model in the tests does, which its first run after the merge shows
     on a pin whose next version the registry serves.
+
+    > **Updated:** 2026-12-24. No pin's tag is a fingerprinted one, so
+    > nothing depends on how Renovate reads it.
 
 **Slice 3: the exposure declaration.** Pre-live only ahead of the first
 full `physical` apply: its row removal changes `physical`'s plan, so

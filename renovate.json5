@@ -688,131 +688,48 @@
       ],
     },
     {
-      // The images built in `docker/` (framework/ci.md §4), tagged with their
-      // conf's `TAG` and a fingerprint of what each was built from, twelve hex
-      // digits. Docker versioning reads the fingerprint as a suffix a
-      // candidate has to repeat exactly, so it would offer no later build. The
-      // versionings below match the fingerprint without capturing it: a later
-      // version is offered whatever its fingerprint, and a new build of the
-      // pinned version compares equal and is not, which leaves that refresh
-      // to a person (ci.md §4). The plain tags the legacy repository
-      // published and the per-architecture tags `images.yml` leaves beside
-      // each build do not match, so they are never offered. TopoLVM's pin
-      // carries its version's tag, a release alone, so it is read under docker
-      // versioning and is given none here: a rebuild moves its digest.
-      //
-      // emailproxy's calendar versions, read as `images.yml` tags them.
-      matchDepNames: [
-        'ghcr.io/aetf/emailproxy',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // golinks and seedwatch, each tagged with the date and short hash of
-      // the upstream commit it is built from, since neither upstream
-      // publishes releases: the date read as year, month and day, as
-      // emailproxy's calendar is, and the hash passed over with the
-      // fingerprint. Two commits of one day compare equal, so the later one
-      // is moved to by hand.
+      // golinks and seedwatch, built in `docker/` and each tagged with the
+      // date and short hash of the upstream commit it is built from, since
+      // neither upstream publishes releases. Docker versioning reads the hash
+      // as a suffix a candidate has to repeat, so it would offer no later
+      // commit. This reads the date as year, month and day, as emailproxy's
+      // calendar is, and passes the hash over. Two commits of one day compare
+      // equal, so the later one is moved to by hand. A build's own tag, the
+      // version's and a fingerprint (framework/ci.md §4), does not match, so
+      // it is never offered.
       matchDepNames: [
         'ghcr.io/aetf/golinks',
         'ghcr.io/aetf/seedwatch',
       ],
-      versioning: 'regex:^(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})-[0-9a-f]{7}-[0-9a-f]{12}$',
-    },
-    {
-      // The `pg_cron` operand, tagged with the CloudNativePG image it extends
-      // (`17.10-standard-trixie`): the Postgres release, then the image's
-      // flavour and Debian release, which are held fixed.
-      matchDepNames: [
-        'ghcr.io/aetf/pgcron-cnpg',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<compatibility>[a-z]+-[a-z]+)-[0-9a-f]{12}$',
+      versioning: 'regex:^(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})-[0-9a-f]{7}$',
     },
     {
       // The `vchord` operand, tagged with the CloudNativePG image it extends,
-      // its Debian release dropped (`15.13-1`), and the VectorChord release
+      // its Debian release dropped (`15.14-1`), and the VectorChord release
       // it was built with. The Postgres release is the version, and the
-      // base's revision is passed over: a new revision of one Postgres
-      // release compares equal, so the pin moves to it by hand, as to any new
-      // build of the pinned version. The VectorChord release is held fixed,
-      // because moving it upgrades the extension in immich's database, a
-      // change rfc-008 leaves to immich, made once on the new cluster, rather
-      // than a rebuild. A pin holding one release is moved to another by
-      // hand.
+      // base's revision its patch, since docker versioning would read it as
+      // part of a suffix a candidate has to repeat. The VectorChord release is
+      // held fixed, because moving it upgrades the extension in immich's
+      // database, a change rfc-008 leaves to immich, made once on the new
+      // cluster, rather than a rebuild. A pin holding one release is moved to
+      // another by hand. A build's own tag does not match, as above.
       matchDepNames: [
         'ghcr.io/aetf/vchord-cnpg',
       ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)-\\d+-(?<compatibility>\\d+\\.\\d+\\.\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // The OCI SDK runtime, tagged with the `oci` release it installs, a
-      // semantic version. Its base's moves are rebuilds under that version,
-      // which compare equal and are moved to by hand.
-      matchDepNames: [
-        'ghcr.io/aetf/oci-sdk',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // The GitHub SDK runtime, tagged with the PyGithub release it installs,
-      // a semantic version. Its base's moves are rebuilds under that version,
-      // which compare equal and are moved to by hand.
-      matchDepNames: [
-        'ghcr.io/aetf/github-sdk',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // The MCP server runtime, tagged with the FastMCP release it installs,
-      // a semantic version. A move of its PyYAML or of its base is a rebuild
-      // under that version, which compares equal and is moved to by hand.
-      matchDepNames: [
-        'ghcr.io/aetf/mcp-sdk',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // The Postgres client runtime, tagged with the client's major, which is
-      // the state backend's server major. A new major is the server's, and
-      // the base's moves are rebuilds under the same major, which compare
-      // equal and are moved to by hand.
-      matchDepNames: [
-        'ghcr.io/aetf/postgres-client',
-      ],
-      versioning: 'regex:^(?<major>\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // The etcd restore-verify's runtime, tagged with the etcd release it
-      // carries (`docker/etcd-age.conf`), a semantic version. A move of `age`
-      // or of a base is a rebuild under that version, which compares equal
-      // and is moved to by hand. Its patches stay under the global
-      // `patch: enabled: false`, as the conf's etcd patches do, so what
-      // reaches the pin is the minor the conf's approved bump has built.
-      matchDepNames: [
-        'ghcr.io/aetf/etcd-age',
-      ],
-      versioning: 'regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // syncthing, tagged with the upstream release it is built from
-      // (`docker/syncthing.conf`), a semantic version. A move of a base is a
-      // rebuild under that version, which compares equal and is moved to by
-      // hand.
-      matchDepNames: [
-        'ghcr.io/aetf/syncthing',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<patch>\\d+)-(?<compatibility>\\d+\\.\\d+\\.\\d+)$',
     },
     {
       // The patches of emailproxy, golinks, seedwatch, the OCI SDK, GitHub
-      // SDK and MCP server runtimes, syncthing and TopoLVM, re-enabled: a
-      // release on emailproxy's calendar within a month, a golinks or
-      // seedwatch commit within a month, an `oci`, a PyGithub, a FastMCP, a
-      // syncthing or a TopoLVM patch release. Each is a new version,
-      // published once its conf's bump merges, and a pin that waited for the
-      // next minor would leave that image unrun. The operands' versionings
-      // read no patch.
+      // SDK and MCP server runtimes, syncthing, TopoLVM and the `vchord`
+      // operand, re-enabled: a release on emailproxy's calendar within a
+      // month, a golinks or seedwatch commit within a month, an `oci`, a
+      // PyGithub, a FastMCP, a syncthing or a TopoLVM patch release, a new
+      // revision of the operand's base. Each is a new version, published once
+      // its conf's bump merges, and a pin that waited for the next minor would
+      // leave that image unrun. The `pg_cron` operand's versions have no
+      // patch. etcd's stay under the global `patch: enabled: false`, as the
+      // conf's etcd patches do, so what reaches the restore-verify's pin is
+      // the minor the conf's approved bump has built.
       matchDepNames: [
         'ghcr.io/aetf/emailproxy',
         'ghcr.io/aetf/golinks',
@@ -822,6 +739,7 @@
         'ghcr.io/aetf/mcp-sdk',
         'ghcr.io/aetf/syncthing',
         'ghcr.io/aetf/topolvm',
+        'ghcr.io/aetf/vchord-cnpg',
       ],
       matchUpdateTypes: [
         'patch',
@@ -1271,12 +1189,15 @@
     },
     {
       // A digest moving under an unchanged tag is the upstream rebuilding it,
-      // which here is a rebuild under a new tag of ours: the published tag
-      // carries a fingerprint of what the image is built from. Those refreshes
-      // are not decisions the way a version bump is, so they travel together,
-      // on the first of the month (the `schedule:monthly` preset's window):
-      // one pull request, and one new tag per image, rather than one of each
-      // per upstream rebuild.
+      // which here is a rebuild of ours under an unchanged version, and moves
+      // the digest that version's tag serves. Those refreshes are not
+      // decisions the way a version bump is, so they travel together, on the
+      // first of the month (the `schedule:monthly` preset's window): one pull
+      // request here, and one that moves the pins, by the rule below, rather
+      // than one of each per upstream rebuild.
+      //
+      // Neither limit on pull requests holds this one back: the bases'
+      // security fixes arrive in it, and the window is open one night a month.
       matchFileNames: [
         'docker/**',
       ],
@@ -1285,8 +1206,49 @@
       ],
       groupName: 'self-built image bases',
       groupSlug: 'image-bases',
+      prConcurrentLimit: 0,
+      prHourlyLimit: 0,
       schedule: [
         '* 0-3 1 * *',
+      ],
+    },
+    {
+      // A rebuild of an image built in `docker/`, reaching its pin. A pin
+      // names its version's tag and a digest, and `images.yml` points that tag
+      // at the build of the recipe `main` holds (framework/ci.md §4), so a
+      // rebuild under an unchanged version is a digest that moves under an
+      // unchanged tag. The rebuilds travel together, out of the in-cluster
+      // group, whose pull request waits on every chart and image in it, and
+      // neither limit on pull requests holds theirs back: nothing else says
+      // that a pin is behind its recipe.
+      //
+      // The images are matched by where they are published, right under the
+      // namespace, so an image added to `docker/` is one of them, and the
+      // gateway's, which `homelab-containers` publishes one level further
+      // down, are not.
+      //
+      // Position is load-bearing, as for the `jdx/mise-action` rule: this sits
+      // *after* the in-cluster rule, which matches the same pins by file and
+      // data source, so its group wins, and *before* TopoLVM's rule below,
+      // whose group keeps a rebuild of TopoLVM's image, a roll of the driver
+      // on every node with a thin pool. That rule sets no limit, so this one's
+      // hold there too. A test holds it.
+      matchFileNames: [
+        'Pulumi.yaml',
+      ],
+      matchDepNames: [
+        '/^ghcr\\.io/aetf/[^/]+$/',
+      ],
+      matchUpdateTypes: [
+        'digest',
+      ],
+      groupName: 'self-built image rebuilds',
+      groupSlug: 'self-built-image-rebuilds',
+      prConcurrentLimit: 0,
+      prHourlyLimit: 0,
+      prBodyNotes: [
+        'A digest of `ghcr.io/aetf/<image>` that moves under an unchanged tag is a rebuild of that image: what changed is in the history of `docker/<image>.*` on `main`. The merge restarts what runs it, which the previews name.',
+        'A move of `ghcr.io/aetf/syncthing` is followed two hours after the apply by the lookup of docs/operations.md §2.6.',
       ],
     },
     {
@@ -1425,9 +1387,9 @@
       // every few days, and PyYAML: offered once a month, as the OCI SDK is
       // above, and grouped, so a month's moves of the two are one pull request
       // and one new tag. A move of PyYAML alone is still a rebuild under the
-      // same version, moved to by hand. `pyproject.toml`'s requirements of the
-      // same names are read by the pep621 manager, and matching by file leaves
-      // them out.
+      // same version, which moves the pin's digest alone. `pyproject.toml`'s
+      // requirements of the same names are read by the pep621 manager, and
+      // matching by file leaves them out.
       matchFileNames: [
         'docker/mcp-sdk.conf',
       ],
@@ -1927,7 +1889,7 @@
       // application images' whose line moves by patches, above). A tag that
       // carries a revision beside its version takes a regex versioning from a
       // package rule, since docker versioning would hold the revision fixed,
-      // and so does a self-built image's, which ends in a fingerprint.
+      // and so does one that ends in a commit's hash.
       customType: 'regex',
       managerFilePatterns: [
         '/^Pulumi\\.yaml$/',

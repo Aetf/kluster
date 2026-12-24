@@ -19,7 +19,17 @@ from typing import cast
 
 import pulumi
 import pytest
-from renovate_config import Json5Object, Pin, as_python_spells_it, enabled, pins_off, renovate_config
+from renovate_config import (
+    Json5Object,
+    Pin,
+    Presents,
+    as_python_spells_it,
+    effective,
+    enabled,
+    pins_off,
+    provably_matches,
+    renovate_config,
+)
 
 from kluster.lib.versions import (
     CHART,
@@ -508,6 +518,18 @@ def _versioning(config: Json5Object, dependency: str) -> Callable[[str], Parsed 
     return _regex(chosen[0].removeprefix('regex:'))
 
 
+def _update(dependency: str, update: str) -> Presents:
+    """An update of this type of a `Pulumi.yaml` image pin, as renovate presents it to a rule's matchers."""
+    return {
+        'matchDepNames': (dependency,),
+        'matchPackageNames': (dependency,),
+        'matchManagers': ('custom.regex', 'regex'),
+        'matchFileNames': ('Pulumi.yaml',),
+        'matchDatasources': ('docker',),
+        'matchUpdateTypes': (update,),
+    }
+
+
 def _offered(config: Json5Object, dependency: str, update: str) -> bool:
     """Whether renovate proposes an update of this type of a `Pulumi.yaml` image pin: one it keeps enabled.
 
@@ -515,17 +537,7 @@ def _offered(config: Json5Object, dependency: str, update: str) -> bool:
     drops a patch unless a rule turns it back on (`enabled` in
     `renovate_config.py`).
     """
-    return enabled(
-        config,
-        {
-            'matchDepNames': (dependency,),
-            'matchPackageNames': (dependency,),
-            'matchManagers': ('custom.regex', 'regex'),
-            'matchFileNames': ('Pulumi.yaml',),
-            'matchDatasources': ('docker',),
-            'matchUpdateTypes': (update,),
-        },
-    )
+    return enabled(config, _update(dependency, update))
 
 
 @dataclass(frozen=True)
@@ -605,71 +617,42 @@ SCHEMES = {
     'docker.io/alpine/k8s': Scheme(('1.36.6', '1.37.0')),
     'quay.io/backube/volsync': Scheme(('0.15.0', '0.16.0'), ('0.16.0-rc.1', 'release-0.16', 'latest')),
     'docker.io/qbittorrentofficial/qbittorrent-nox': Scheme(('5.1.4-2', '5.2.0-1'), ('5.3.0-lt1-2', '5.3.0-lt2-1')),
-    # The images built in `docker/`, tagged `<TAG>-<fingerprint>` (framework/ci.md
-    # §4). Their registry holds a version once `main` has built it, so a step to
-    # a version it does not hold yet is the upstream's own step, under
-    # fingerprints the registry does not hold. Each repository also serves a
-    # per-architecture tag beside every build, and the plain tags the legacy
-    # repository published where it published the image.
+    # The images built in `docker/`, pinned by their version's tag, the conf's
+    # `TAG` alone (framework/ci.md §4). Their registry holds a version once
+    # `main` has built it, so a step to a version it does not hold yet is the
+    # upstream's own step. Beside each version's tag it holds each build's own,
+    # which ends in a fingerprint, and one more per architecture of the build.
     'ghcr.io/aetf/emailproxy': Scheme(
-        ('2025.6.24-0123456789ab', '2025.6.25-ba9876543210'), ('2026.7.3', '2026.7.3-84bf8a9443e6-amd64')
+        ('2025.6.24', '2025.6.25'), ('2026.7.3-aed1a0fe54fc', '2026.7.3-aed1a0fe54fc-amd64')
     ),
-    # The OCI SDK runtime's tag is the SDK release it installs and the
-    # fingerprint of its build, beside a tag per architecture of each build.
-    'ghcr.io/aetf/oci-sdk': Scheme(
-        ('2.191.0-0123456789ab', '2.192.0-ba9876543210'), ('2.191.0-cc74b1a9273b-amd64', '2.191.0-cc74b1a9273b-arm64')
-    ),
-    # The GitHub SDK runtime's tag is the PyGithub release it installs and the
-    # fingerprint of its build, beside a tag per architecture of each build.
-    'ghcr.io/aetf/github-sdk': Scheme(
-        ('2.11.0-0123456789ab', '2.12.0-ba9876543210'), ('2.11.0-82092348f841-amd64', '2.11.0-82092348f841-arm64')
-    ),
-    # The Model Context Protocol runtime's tag is the FastMCP release it
-    # installs and the fingerprint of its build, beside a tag per architecture
-    # of each build.
-    'ghcr.io/aetf/mcp-sdk': Scheme(
-        ('4.2.6-0123456789ab', '4.3.0-ba9876543210'), ('4.2.6-0123456789ab-amd64', '4.2.6-0123456789ab-arm64')
-    ),
-    # The Postgres client runtime's tag is the client's major, which is the
-    # state backend's server major, and the fingerprint of its build.
-    'ghcr.io/aetf/postgres-client': Scheme(
-        ('17-0123456789ab', '18-ba9876543210'), ('17-739e9b5d045b-amd64', '17-739e9b5d045b-arm64')
-    ),
-    # The etcd restore-verify's runtime's tag is the etcd release it carries
-    # and the fingerprint of its build, beside a tag per architecture of each
-    # build.
-    'ghcr.io/aetf/etcd-age': Scheme(
-        ('v3.6.16-0123456789ab', 'v3.7.0-ba9876543210'), ('v3.6.16-0a77c1b8eead-amd64', 'v3.6.16-0a77c1b8eead-arm64')
-    ),
+    'ghcr.io/aetf/oci-sdk': Scheme(('2.191.0', '2.192.0'), ('2.191.0-cc74b1a9273b', '2.191.0-cc74b1a9273b-arm64')),
+    'ghcr.io/aetf/github-sdk': Scheme(('2.11.0', '2.12.0'), ('2.11.0-82092348f841', '2.11.0-82092348f841-arm64')),
+    'ghcr.io/aetf/mcp-sdk': Scheme(('4.2.6', '4.3.0'), ('4.2.6-7bbffba27563', '4.2.6-7bbffba27563-arm64')),
+    # The client's major alone, which is the state backend's server major.
+    'ghcr.io/aetf/postgres-client': Scheme(('17', '18'), ('17-739e9b5d045b', '17-739e9b5d045b-arm64')),
+    'ghcr.io/aetf/etcd-age': Scheme(('v3.6.16', 'v3.7.0'), ('v3.6.16-da8957e40738', 'v3.6.16-da8957e40738-arm64')),
+    # The date and short hash of the upstream commit.
     'ghcr.io/aetf/golinks': Scheme(
-        ('20261018-1c6080a-0123456789ab', '20261026-7d51de8-ba9876543210'),
-        ('20260821-df12751', '20260821-df12751-e28925ffa30c-arm64'),
+        ('20261018-1c6080a', '20261026-7d51de8'),
+        ('20260821-df12751-b84a94d5d82e', '20260821-df12751-b84a94d5d82e-arm64'),
     ),
-    # seedwatch is tagged as golinks is; the legacy repository never published
-    # it.
     'ghcr.io/aetf/seedwatch': Scheme(
-        ('20260828-c274a39-0123456789ab', '20261026-7d51de8-ba9876543210'),
-        ('20260828-c274a39-6e487678e078-arm64',),
+        ('20260828-c274a39', '20261026-7d51de8'),
+        ('20260828-c274a39-6e487678e078', '20260828-c274a39-6e487678e078-arm64'),
     ),
-    # syncthing's tag is the upstream release it is built from and the
-    # fingerprint of its build, beside a tag per architecture of each build.
-    # Most of its releases are patches, the update the global `patch` block
-    # drops unless a rule turns it back on.
-    'ghcr.io/aetf/syncthing': Scheme(
-        ('2.1.2-129e35b5cbd3', '2.1.3-0123456789ab'), ('2.1.2-129e35b5cbd3-amd64', '2.1.2-129e35b5cbd3-arm64')
-    ),
-    # topolvm's pin carries the release it is built from alone, the tag that
-    # follows `main`'s recipe. Each build's own tag stands beside it.
+    # Most of syncthing's releases are patches, the update the global `patch`
+    # block drops unless a rule turns it back on.
+    'ghcr.io/aetf/syncthing': Scheme(('2.1.2', '2.1.3'), ('2.2.0-470302c1766b', '2.2.0-470302c1766b-arm64')),
     'ghcr.io/aetf/topolvm': Scheme(('0.42.1', '0.42.2'), ('0.43.0-0657fad78b2a', '0.43.0-0657fad78b2a-amd64')),
     'ghcr.io/aetf/pgcron-cnpg': Scheme(
-        ('17.10-standard-trixie-8850f6aa8e37', '17.11-standard-trixie-0123456789ab'),
-        ('17.10-standard-trixie-1', '17.10-standard-trixie-8850f6aa8e37-amd64'),
+        ('17.10-standard-trixie', '17.11-standard-trixie'),
+        ('17.10-standard-trixie-1', '17.10-standard-trixie-8850f6aa8e37', '17.10-standard-trixie-8850f6aa8e37-amd64'),
     ),
-    # The pin is the Postgres release legacy runs, and `main` builds the next
-    # one. A build with another VectorChord release is no release of the line.
+    # The step is a revision of the base, which is a patch. A build with
+    # another VectorChord release is no release of the line.
     'ghcr.io/aetf/vchord-cnpg': Scheme(
-        ('15.13-1-0.3.0-2300e63aed1f', '15.14-1-0.3.0-d5a2df5aba77'),
-        ('15.13-1-0.3.0', '15.14-1-0.3.0-d5a2df5aba77-arm64', '15.14-1-1.0.0-0123456789ab'),
+        ('15.14-1-0.3.0', '15.14-2-0.3.0'),
+        ('15.14-1-1.0.0', '15.14-1-0.3.0-d5a2df5aba77', '15.14-1-0.3.0-d5a2df5aba77-arm64'),
     ),
 }
 
@@ -725,3 +708,41 @@ def test_renovate_offers_the_next_release_of_every_image_pin(dependency: str) ->
             assert read is None or read.compatibility != pinned.compatibility, f'{dependency}: {other} replaces {tag}'
     update = _update_type(before, after)
     assert _offered(config, dependency, update), f'{dependency}: a {update} update is never proposed'
+
+
+def _merged(config: Json5Object, update: Presents, key: str) -> object:
+    """The value of `key` renovate holds for an update once it has merged its rules; `None` where nothing sets it.
+
+    The rule it is read off has to be one that matches for certain, since a
+    rule that might not would leave the update another's value.
+    """
+    rule = effective(config, update, key)
+    if rule is None:
+        return config.get(key)
+    assert provably_matches(rule, update), f'whether this rule applies to the update is not read here:\n{rule}'
+    return rule[key]
+
+
+@pytest.mark.parametrize('image', sorted(path.stem for path in (ROOT / 'docker').glob('*.Containerfile')))
+def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: str) -> None:
+    """A digest that moves under a pin's tag is a pull request, whatever else is open and with nobody asking for it.
+
+    What else would hold it back, none of which renovate reports as a fault:
+    the group every image pin is in unless a rule takes it out, whose pull
+    request waits on each of its members; the limits on how many pull
+    requests are open or opened in an hour, which are the defaults where no
+    rule lifts them; a window; and an approval on the dashboard.
+    """
+    config = renovate_config()
+    rebuild = _update(f'ghcr.io/aetf/{image}', 'digest')
+    in_no_rule = _update('registry.example.invalid/image', 'digest')
+
+    assert enabled(config, rebuild)
+    assert _merged(config, rebuild, 'groupSlug') != _merged(config, in_no_rule, 'groupSlug')
+    # 0 is renovate's "no limit".
+    assert {key: _merged(config, rebuild, key) for key in ('prConcurrentLimit', 'prHourlyLimit')} == {
+        'prConcurrentLimit': 0,
+        'prHourlyLimit': 0,
+    }
+    assert _merged(config, rebuild, 'schedule') is None
+    assert not _merged(config, rebuild, 'dependencyDashboardApproval')

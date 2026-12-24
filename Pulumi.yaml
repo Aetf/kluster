@@ -85,7 +85,7 @@ config:
   # may run on either architecture, so the digest is the image index's,
   # which carries both as framework/ci.md §4 requires of every image built
   # here.
-  versions:image-etcd-verify: ghcr.io/aetf/etcd-age:v3.6.16-0a77c1b8eead@sha256:90e5ee5657b315474870e0af0a698a4df5b912005ceafeb9c1923c9b03c4ea2f
+  versions:image-etcd-verify: ghcr.io/aetf/etcd-age:v3.6.16@sha256:3b298b6e328a86d990e4c0f42175195dc99b088eb07aff677d7f93a81eed3048
   # The restore-verify's fetch, which lists and downloads the newest snapshot
   # ahead of the run: rclone's own image, whose busybox runs the fetch's
   # script (`kluster.lib.bucket`). The digest is the image index's.
@@ -124,14 +124,14 @@ config:
   # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
   # the program a ConfigMap of the monitoring component's. The digest is the
   # image index's.
-  versions:image-oci-sdk: ghcr.io/aetf/oci-sdk:2.191.0-cc74b1a9273b@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+  versions:image-oci-sdk: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
   # The runtime the backup-sizes reader runs in, a program of the monitoring
   # component's on the standard library alone: the same image as the OCI
   # pull's, for the interpreter on `.python-version`'s line it carries, under a
   # pin of its own, the reader's layer's, which goes with the layer
   # (`components/monitoring/backup_sizes.py`). Renovate moves it with the pin
   # above, the two being one dependency.
-  versions:image-backup-sizes: ghcr.io/aetf/oci-sdk:2.191.0-cc74b1a9273b@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+  versions:image-backup-sizes: ghcr.io/aetf/oci-sdk:2.191.0@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
   # The state backend's dump-age check, which lists the dump prefix of the
   # appliance's bucket: rclone's own image, whose busybox runs the check's
   # script, a ConfigMap of the monitoring component's (`kluster.lib.bucket`).
@@ -141,7 +141,7 @@ config:
   # Postgres client at the state backend's major, built by this repository
   # (`docker/postgres-client.conf`), with the program a ConfigMap of the
   # `state_upkeep` component's. The digest is the image index's.
-  versions:image-postgres-client: ghcr.io/aetf/postgres-client:17-739e9b5d045b@sha256:b26c5740cb5ef772f444d2f68a312ba55e299f7da68f6cfcf00628dd203d94f8
+  versions:image-postgres-client: ghcr.io/aetf/postgres-client:17@sha256:b26c5740cb5ef772f444d2f68a312ba55e299f7da68f6cfcf00628dd203d94f8
   # The responder that answers the node check from the home site,
   # behind `internet-gw` (`kluster.components.cilium.node_check`): the stock
   # static server, the same image as the authentication canary's target,
@@ -159,7 +159,7 @@ config:
   # program a ConfigMap of the monitoring component's
   # (`kluster.components.monitoring.commenter`). The digest is the image
   # index's.
-  versions:image-github-sdk: ghcr.io/aetf/github-sdk:2.11.0-82092348f841@sha256:c3fe33e0326854fce15b5bf3ba79e4492396fa181da2bc137de7c7788c081199
+  versions:image-github-sdk: ghcr.io/aetf/github-sdk:2.11.0@sha256:c3fe33e0326854fce15b5bf3ba79e4492396fa181da2bc137de7c7788c081199
 
   # The images the applications' components run, `apps` and the shapes it
   # builds them from (rfc-008 §4 and §5): one pin per container a component
@@ -173,15 +173,15 @@ config:
   # Renovate reads each the way it reads every image pin here. A tagging scheme
   # its default reading would never move -- a release line that moves by
   # patches alone, a tag carrying a packaging revision beside the upstream
-  # version, or one ending in a fingerprint -- has a rule in `renovate.json5`
-  # naming the dependency.
+  # version, or one dated by a commit -- has a rule in `renovate.json5` naming
+  # the dependency.
   #
-  # The images built in `docker/` are published under their conf's `TAG` and a
-  # fingerprint of what each was built from (framework/ci.md §4), and a
-  # published tag never changes: a new build of the pinned version is a new
-  # tag, which compares equal under the image's versioning, so the pin is moved
-  # to it by hand. TopoLVM's pin, above, names the version's tag instead,
-  # which follows the recipe `main` holds, so a rebuild moves its digest alone.
+  # An image built in `docker/`, here or above, is pinned by its version's tag,
+  # its conf's `TAG` alone, which follows the recipe `main` holds
+  # (framework/ci.md §4). A rebuild of the pinned version moves the digest under
+  # that tag, and renovate proposes it as it does any image's. Which build a
+  # digest is, only the build's own tag says, the one that ends in a
+  # fingerprint, which no pin names.
 
   # Wave A1. exim's pods are held to amd64 (`on_architecture`), so its image
   # and the exporter's of its queue, which runs beside it, may publish amd64
@@ -203,7 +203,7 @@ config:
   versions:image-static-site-git-sync: registry.k8s.io/git-sync/git-sync:v4.8.0@sha256:a20644562fba94773e594885cb001aadb5a3172175f13ac1215e5b2033c9200e
   versions:image-splitpro: ghcr.io/oss-apps/splitpro:v2.1.5@sha256:efaa52b30d009573c4bf70e5711d6447536914469420db58680e1e6779acde6e
   # splitpro's database, on the `pg_cron` operand built in `docker/`.
-  versions:image-splitpro-database: ghcr.io/aetf/pgcron-cnpg:17.10-standard-trixie-8850f6aa8e37@sha256:e8ed81d29bf838af718028acfc0b694eda412f18e23367c47a7658d9d1eb2b39
+  versions:image-splitpro-database: ghcr.io/aetf/pgcron-cnpg:17.10-standard-trixie@sha256:e8ed81d29bf838af718028acfc0b694eda412f18e23367c47a7658d9d1eb2b39
   versions:image-matrix: ghcr.io/continuwuity/continuwuity:v26.9.1@sha256:c9c62bc5c0a641f3f713945c701b069c7bc30d2612b54d4a5de80a5be19d5420
   # syncthing, built by this repository (`docker/syncthing.conf`) from the
   # upstream release, and the step that merges the configuration the
@@ -217,7 +217,7 @@ config:
   # red where the names no longer reach the server. Where the new syncthing
   # takes an option that states an address to announce, the component renders
   # that option in place of the named addresses (operations.md §2.6).
-  versions:image-syncthing: ghcr.io/aetf/syncthing:2.2.0-470302c1766b@sha256:29a262741972cd85d6fa64a006e84c4d6fd36f9030a804a88aa7de78ee63c60e
+  versions:image-syncthing: ghcr.io/aetf/syncthing:2.2.0@sha256:29a262741972cd85d6fa64a006e84c4d6fd36f9030a804a88aa7de78ee63c60e
   versions:image-syncthing-config: docker.io/mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e
   versions:image-webdav: docker.io/sigoden/dufs:v0.47.0@sha256:e5152c04e41d5a9d785546278b632bf035c8a08c52d7e8d35f4b59681f5ff35a
   # The discovery server keeps an announced address's hostname as it is, which
@@ -232,8 +232,8 @@ config:
   # Wave B, and the device relay that backs every row naming a device.
   versions:image-spoolman: ghcr.io/donkie/spoolman:0.27.0@sha256:7aba565eff774c6dda212d4204de8fa30bf68d513127ef875cc7ef3197a4664e
   versions:image-device-relay: docker.io/alpine/socat:1.8.1.3@sha256:e8a6e8868a8e6e01d9c2c321a8f8d4474d2d741d962462e5c5a124a8e66a0055
-  versions:image-golinks: ghcr.io/aetf/golinks:20260821-df12751-e28925ffa30c@sha256:093ba524686141360e434c720d717d62df109e0a7ba799fda2b89400dbd8a436
-  versions:image-emailproxy: ghcr.io/aetf/emailproxy:2026.7.3-84bf8a9443e6@sha256:b8290e7e06492bc08b9b131f75f3f6ca7a6ddac99854e9b48753be26c086b819
+  versions:image-golinks: ghcr.io/aetf/golinks:20260821-df12751@sha256:141b0c5c19264b189b43942afd93e54b177d346f287414bf45ade84397f3dbea
+  versions:image-emailproxy: ghcr.io/aetf/emailproxy:2026.7.3@sha256:277d838c15aaaf29b4329eee7cce9bf01d6d5110deafad35adc8e8b07c96e4bb
 
   # Wave C. immich's server and its machine-learning service are one release
   # in two flavours, and move in one pull request, the in-cluster group's; the
@@ -245,7 +245,7 @@ config:
   versions:image-immich-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47
   versions:image-immich-redis-exporter: docker.io/oliver006/redis_exporter:v1.75.0@sha256:bbc0b673a89296eab36d6c6c2bde8571ee868dc4059306be482c03d7b05aa662
   # immich's database, on the `vchord` operand built in `docker/`.
-  versions:image-immich-database: ghcr.io/aetf/vchord-cnpg:15.13-1-0.3.0-2300e63aed1f@sha256:329a7747f9176d50e542553f7cd49e7861cf9fb70793b2d64586a68613720c70
+  versions:image-immich-database: ghcr.io/aetf/vchord-cnpg:15.14-1-0.3.0@sha256:3ed50520295aa9d47a3d008cc4015cfc99ed0fd5a7168c881957f2d3610ee4ee
   versions:image-jellyfin: ghcr.io/jellyfin/jellyfin:10.11.4@sha256:37f2625f5d5d70c5b1ceb57f4d8f2a7ff666ea723fb96b468275bbafbde2c06c
   versions:image-shoko: docker.io/shokoanime/server:v5.3.0@sha256:1e7304146c1a8a24345a0be55896fae5d2b12515960564ae8afbb9345131b70a
 
@@ -272,13 +272,13 @@ config:
   # Wave D. seedwatch is built in `docker/`, from the commit of its source the
   # conf pins.
   versions:image-qbittorrent: docker.io/qbittorrentofficial/qbittorrent-nox:5.3.1-1@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf
-  versions:image-seedwatch: ghcr.io/aetf/seedwatch:20261128-49c1992-7b3d74c165c8@sha256:f25c5ca61b9510324bab901f446cd83ebfdfdda84ce5a4142e35824384525228
+  versions:image-seedwatch: ghcr.io/aetf/seedwatch:20261128-49c1992@sha256:f25c5ca61b9510324bab901f446cd83ebfdfdda84ce5a4142e35824384525228
 
   # The memory service, of no wave. Its image is the runtime alone, the
   # interpreter with FastMCP and PyYAML, built by this repository
   # (`docker/mcp-sdk.conf`), with the program a ConfigMap of the component's
   # (`kluster.components.apps.memhub`). The digest is the image index's.
-  versions:image-memhub: ghcr.io/aetf/mcp-sdk:4.2.6-7bbffba27563@sha256:c8360a916bfcbc1cef6898d7cc0410c13501f815b0017563cde458e4e7ca6752
+  versions:image-memhub: ghcr.io/aetf/mcp-sdk:4.2.6@sha256:c8360a916bfcbc1cef6898d7cc0410c13501f815b0017563cde458e4e7ca6752
 
   # The charts `k8s-base` installs (declarative/cluster-infra.md §1), one
   # object per chart, written under `value:` -- the one form Pulumi's project

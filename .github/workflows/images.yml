@@ -5,10 +5,10 @@ name: images
 # `.conf` per image holds its build args and its tag, renovate bumps the
 # version in that file, a person merges the bump (a `.conf` is not on
 # noop-automerge's allow-list), this workflow publishes the ghcr tag, and a
-# consumer's renovate then opens the *deploy* PR against its pin — under a
-# versioning that ignores the tag's fingerprint (framework/ci.md §4); a
-# rebuild under an unchanged version is moved to by hand. Publishing is where
-# this workflow stops — it never deploys.
+# consumer's renovate then opens the *deploy* PR against its pin, which names
+# the version's tag and a digest: a new version moves both, and a rebuild under
+# an unchanged version the digest alone (framework/ci.md §4). Publishing is
+# where this workflow stops — it never deploys.
 #
 # A build's tag is never pushed again. The tag carries a fingerprint of what
 # the image is built from (the image-conf action), so a change to that moves
@@ -216,8 +216,9 @@ jobs:
         with:
           image: ${{ matrix.image }}
 
-      # The tag the cluster pins is this manifest, never one of the
-      # per-architecture tags it lists.
+      # The build's tag is this manifest, never one of the per-architecture
+      # tags it lists. The version's tag, which the cluster pins, is pointed at
+      # it below.
       - name: Stitch the manifest
         timeout-minutes: 5
         if: steps.conf.outputs.published != 'true'

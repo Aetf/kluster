@@ -2049,9 +2049,8 @@ image, renovate's comment-driven regex managers bumping it, a person
 merging the bump (a `.conf` is not on noop-automerge's allow-list,
 §3), the workflow publishing the ghcr tag,
 and a consumer's renovate then opening the *deploy* PR against the
-image pin for human eyes, under the versioning the end of this section
-names. homelab-containers keeps its host/UDM scope (nspawn
-rootfs).
+image pin for human eyes, as the end of this section describes.
+homelab-containers keeps its host/UDM scope (nspawn rootfs).
 
 Upgrades over the legacy workflow, both mandatory now:
 
@@ -2097,8 +2096,8 @@ this workflow's filtered trigger would otherwise fill a second time on
 the pull requests that touch `docker/**`. **`build`** is a matrix of
 image × architecture, each entry on its native runner (`ubuntu-26.04`,
 `ubuntu-26.04-arm`), publishing `:<tag>-amd64` / `:<tag>-arm64`.
-**`manifest`** stitches those two into the tag the cluster actually
-pins, and points the version's tag at it (below). Only a run on `main`
+**`manifest`** stitches those two into the build's tag, and points the
+version's tag, the one the cluster pins, at it (below). Only a run on `main`
 publishes: a PR builds both architectures and publishes nothing, and so
 does a dispatch from any other branch, which would otherwise publish an
 unreviewed image under a well-formed tag, or race `main`'s own run for
@@ -2184,15 +2183,29 @@ rules hold that, and `tests/test_images.py` holds each:
     its own, and that run points the tag, unless an older run, such as a
     re-run, took its waiting place and cancelled it (§3.1).
 
-A consumer pins a build's tag, which never changes under it. The
-fingerprint is the last dash-separated part of the tag, which the
-`docker` versioning renovate applies by default reads as a suffix, and
-it only offers updates within one suffix: a consumer's renovate follows
-these images only under a versioning that matches the fingerprint
-without capturing it, such as
-`regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-[0-9a-f]{12}$` for
-emailproxy. A refresh under an unchanged version compares equal under
-such a pattern, so it reaches a consumer by hand.
+**A self-built image is pinned by its version's tag and digest**,
+`ghcr.io/aetf/golinks:20260821-df12751@sha256:…`, the form of every
+image pin in `Pulumi.yaml`. The digest is what holds the bytes: the tag
+moves, and what a pod runs does not until the pin does. So a rebuild
+under an unchanged version is a digest that moves under an unchanged
+tag, and renovate proposes it as it does any image's. A rule in
+`renovate.json5` puts the rebuilds of this repository's pins in one
+group, `self-built image rebuilds`, and lifts renovate's limits on open
+pull requests for it, since nothing else says that a pin is behind its
+recipe. The rebuild of `topolvm` stays in that image's own group, with
+its chart, under the same lifted limits. The group that refreshes the
+base images each month, which starts most rebuilds, has them lifted too.
+
+A new version is read off the tag. The `docker` versioning renovate
+applies by default reads what follows the first dash as a suffix, and
+offers only a tag that repeats it, so it never offers a build's own tag.
+An image whose `TAG` holds something there that changes from one version
+to the next has a versioning in `renovate.json5`: today `golinks` and
+`seedwatch`, for the hash of the commit, and `vchord-cnpg`, for the
+revision of its base. The `standard-trixie` of `pgcron-cnpg` stays the
+same, so it needs none. Two commits of one day compare equal under the
+first, so whoever moves a conf from one to the other moves the pin as
+well.
 
 **An image that runs this repository's Python carries the interpreter
 line `.python-version` names, and a release of each package it installs
