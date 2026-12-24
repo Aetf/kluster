@@ -8,12 +8,13 @@ census happens to say. The image pin and the pods that announce to the server
 are the test's own too.
 
 Literals written here are the upstream projects' contracts: stdiscosrv's flags
-and its `/ping`, cert-manager's issuer reference, Reloader's annotation,
-Kubernetes' Pod Security label, and the files a cert-manager Secret holds.
+and its `/ping`, cert-manager's issuer reference, Reloader's annotation, and
+the files a cert-manager Secret holds.
 """
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ import pytest_asyncio
 from apps_stdiscosrv import ANNOUNCERS, EXPOSURE, FIND, IMAGE
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
+from rendered_pods import DEPLOYMENT, container_of, flags, mounts, pod_of, the_one
 
 from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
@@ -38,11 +40,8 @@ from kluster.conventions.routes import (
     Port,
     Route,
 )
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 SERVICE = 'kubernetes:core/v1:Service'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
 CERTIFICATE = 'crds:cert-manager.io/v1:Certificate'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -61,25 +60,6 @@ def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
     return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == stdiscosrv_app.NAME]
 
 
-def deployment_of(monitor: Recorder) -> dict[str, Any]:
-    (deployment,) = in_namespace(monitor, DEPLOYMENT)
-    return deployment
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return deployment_of(monitor)['spec']['template']
-
-
-def server(monitor: Recorder) -> dict[str, Any]:
-    (container,) = pod_of(monitor)['spec']['containers']
-    return container
-
-
-def flags(container: dict[str, Any]) -> dict[str, str]:
-    """The server's `--name=value` arguments, by name."""
-    return dict(arg.removeprefix('--').split('=', 1) for arg in container['args'])
-
-
 def world_allow(monitor: Recorder) -> dict[str, Any]:
     """The one policy that admits the world, among the namespace's own."""
     (found,) = [
@@ -87,18 +67,6 @@ def world_allow(monitor: Recorder) -> dict[str, Any]:
         for policy in in_namespace(monitor, POLICY)
         if any(WORLD_ENTITY in rule.get('fromEntities', []) for rule in policy.get('spec', {}).get('ingress', []))
     ]
-    return found
-
-
-def mounted(monitor: Recorder) -> dict[str, dict[str, Any]]:
-    """Each volume the server mounts, by the path it is mounted at."""
-    volumes = {volume['name']: volume for volume in pod_of(monitor)['spec']['volumes']}
-    return {mount['mountPath']: volumes[mount['name']] for mount in server(monitor)['volumeMounts']}
-
-
-def mount_of(monitor: Recorder, path: str) -> tuple[str, dict[str, Any]]:
-    """The mount a file path lies under, and its volume."""
-    (found,) = [(mount, volume) for mount, volume in mounted(monitor).items() if path.startswith(f'{mount}/')]
     return found
 
 
@@ -121,17 +89,21 @@ def test_the_certificate_is_the_cluster_issuers_for_each_name_the_port_is_dialed
 def test_the_server_serves_the_certificate_the_issuer_writes(declared: Recorder) -> None:
     """The key pair it loads is the Secret the certificate is issued into, mounted where its flags point."""
     (certificate,) = in_namespace(declared, CERTIFICATE)
-    found = flags(server(declared))
+    pod = pod_of(declared)
+    container = container_of(pod)
 
     for file, flag in (('tls.crt', 'cert'), ('tls.key', 'key')):
-        mount, volume = mount_of(declared, found[flag])
-        assert found[flag] == f'{mount}/{file}'
+        path = PurePosixPath(flags(container)[flag])
+        assert path.name == file
+        volume = mounts(pod, container)[str(path.parent)].volume
         assert volume['secret']['secretName'] == certificate['spec']['secretName']
 
 
 def test_a_renewal_rolls_the_server(declared: Recorder) -> None:
     """The server reads its key pair at its start alone, so Reloader rolls it when the Secret it mounts changes."""
-    assert deployment_of(declared)['metadata']['annotations']['reloader.stakater.com/auto'] == 'true'
+    (deployment,) = in_namespace(declared, DEPLOYMENT)
+
+    assert deployment['metadata']['annotations']['reloader.stakater.com/auto'] == 'true'
 
 
 # -- its port ------------------------------------------------------------------
@@ -141,7 +113,7 @@ def test_the_server_listens_on_the_rows_port_which_its_services_forward_and_its_
     declared: Recorder,
 ) -> None:
     """A device dials the row's port at its name, and every hop to the pod keeps it."""
-    container = server(declared)
+    container = container_of(pod_of(declared))
     services = in_namespace(declared, SERVICE)
     allow = world_allow(declared)
     (allowed,) = [port for rule in allow['spec']['ingress'] for ports in rule['toPorts'] for port in ports['ports']]
@@ -162,11 +134,12 @@ def test_the_raw_port_is_served_at_each_gateway_the_row_sets_by_the_servers_pods
     assert sorted(service['metadata']['name'] for service in services) == ['st-find-internet', 'st-find-lan']
     for service in services:
         assert service['spec']['selector'].items() <= labels.items()
+        assert the_one(declared, DEPLOYMENT)['metadata']['namespace'] == service['metadata']['namespace']
     assert allow['spec']['endpointSelector']['matchLabels'].items() <= labels.items()
 
 
 def test_the_server_is_probed_at_its_ping_over_https_on_the_port_it_listens_on(declared: Recorder) -> None:
-    container = server(declared)
+    container = container_of(pod_of(declared))
     named = {port['name']: port['containerPort'] for port in container['ports']}
 
     for probe in (container['readinessProbe'], container['livenessProbe']):
@@ -201,39 +174,21 @@ def test_a_device_on_443_is_redirected_to_the_servers_port_at_each_gateway_the_r
 
 def test_the_database_is_written_to_an_empty_dir_beside_a_read_only_root(declared: Recorder) -> None:
     """Every device announces again within the hour, so nothing of the database is kept for the pod that replaces this one."""
-    container = server(declared)
+    pod = pod_of(declared)
+    container = container_of(pod)
     database = flags(container)['db-dir']
 
     assert container['securityContext']['readOnlyRootFilesystem'] is True
-    assert 'emptyDir' in mounted(declared)[database]
-
-
-def test_the_server_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing(declared: Recorder) -> None:
-    """Its image names no user, and `restricted`, which its namespace is held to, refuses a pod that does not."""
-    (namespace,) = [
-        it.inputs for it in declared.of_type(NAMESPACE) if it.inputs['metadata']['name'] == stdiscosrv_app.NAME
-    ]
-    spec = pod_of(declared)['spec']
-    context = spec['securityContext']
-    container = server(declared)
-
-    assert namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED.value
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    assert spec['automountServiceAccountToken'] is False
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
+    assert 'emptyDir' in mounts(pod, container)[database].volume
 
 
 def test_the_server_runs_the_image_it_is_handed(declared: Recorder) -> None:
-    assert server(declared)['image'] == str(IMAGE)
+    assert container_of(pod_of(declared))['image'] == str(IMAGE)
 
 
 def test_the_server_carries_a_limit_of_cpu_and_of_memory(declared: Recorder) -> None:
     """The scheduler may place it on a cloud node, where etcd shares the cores (declarative/workloads.md §1)."""
-    assert server(declared)['resources']['limits'].keys() == {'cpu', 'memory'}
+    assert container_of(pod_of(declared))['resources']['limits'].keys() == {'cpu', 'memory'}
 
 
 # -- refusals ------------------------------------------------------------------

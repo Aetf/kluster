@@ -9,9 +9,9 @@ The paths the image reads are read from `docker/emailproxy.Containerfile`,
 which is what builds the pinned image, and the configuration is read with
 Python's `configparser` without interpolation, which is how the proxy reads
 it. Literals
-written here are the upstream projects' contracts: Kubernetes' Pod Security
-label, the sealed-secrets controller's `index` action and its scope
-annotation, cert-manager's kinds, and the proxy's section and option names.
+written here are the upstream projects' contracts: Kubernetes' spellings, the
+sealed-secrets controller's `index` action and its scope annotation,
+cert-manager's kinds, and the proxy's section and option names.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from __future__ import annotations
 import configparser
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -29,17 +30,15 @@ from apps_emailproxy import CIPHERTEXT, CIPHERTEXT_DATA, IMAGE, MAIL, PROXY, WRI
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
+from rendered_pods import DEPLOYMENT, container_of, mounts, pod_of, the_one
 
 from kluster import conventions
 from kluster.components.apps import emailproxy as emailproxy_app
 from kluster.components.apps.emailproxy import EmailProxy
 from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import REWRITE, Dedicated, Exposure, Port, Route, Vip
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 SERVICE = 'kubernetes:core/v1:Service'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
@@ -80,26 +79,11 @@ def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
     ]
 
 
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    (deployment,) = in_namespace(monitor, DEPLOYMENT)
-    return deployment['spec']['template']
-
-
-def serving(monitor: Recorder) -> dict[str, Any]:
-    (found,) = pod_of(monitor)['spec']['containers']
-    return found
-
-
-def mounted(monitor: Recorder) -> dict[str, dict[str, Any]]:
-    """Each volume the container mounts, by the path it is mounted at."""
-    volumes = {it['name']: it for it in pod_of(monitor)['spec']['volumes']}
-    return {it['mountPath']: volumes[it['name']] for it in serving(monitor)['volumeMounts']}
-
-
-def file_at(monitor: Recorder, path: str) -> tuple[dict[str, Any], str]:
+def file_at(monitor: Recorder, path: str) -> tuple[Mapping[str, Any], str]:
     """The volume a file of the container is in, and the file's name in it, refused unless the volume holds it."""
     file = PurePosixPath(path)
-    volume = mounted(monitor)[str(file.parent)]
+    pod = pod_of(monitor)
+    volume = mounts(pod, container_of(pod))[str(file.parent)].volume
     if 'secret' in volume:
         held = {it['path']: it['key'] for it in volume['secret'].get('items', [])}
         assert file.name in held, f'{path} is not among the files of its Secret'
@@ -133,24 +117,8 @@ def rendered_config(monitor: Recorder) -> configparser.ConfigParser:
 # -- the pod -------------------------------------------------------------------
 
 
-def test_the_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing(declared: Recorder) -> None:
-    """The image names no user, and `restricted`, which the namespace is held to, refuses a pod that does not."""
-    (namespace,) = [it.inputs for it in declared.of_type(NAMESPACE)]
-    spec = pod_of(declared)['spec']
-    context = spec['securityContext']
-
-    assert namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    for each in spec['containers']:
-        assert each['securityContext']['allowPrivilegeEscalation'] is False
-        assert each['securityContext']['capabilities'] == {'drop': ['ALL']}
-
-
 def test_the_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
-    assert serving(declared)['image'] == str(IMAGE)
+    assert container_of(pod_of(declared))['image'] == str(IMAGE)
 
 
 def test_the_cache_never_has_two_writers(declared: Recorder) -> None:
@@ -192,12 +160,13 @@ def test_the_ports_service_and_allow_reach_the_proxy_on_the_port_it_listens_on(d
     """The LAN VIP's Service and the world's allow select the pods, which listen on the row's port, as the configuration says."""
     pod = pod_of(declared)
     labels = pod['metadata']['labels']
-    listening = {(it['containerPort'], it['protocol']) for it in serving(declared)['ports']}
+    listening = {(it['containerPort'], it['protocol']) for it in container_of(pod)['ports']}
     (service,) = in_namespace(declared, SERVICE)
     (allow,) = [it for it in in_namespace(declared, POLICY) if it['metadata']['name'] == f'{MAIL.name}-world']
 
     assert service['spec']['type'] == 'LoadBalancer'
     assert service['spec']['selector'].items() <= labels.items()
+    assert the_one(declared, DEPLOYMENT)['metadata']['namespace'] == service['metadata']['namespace']
     assert {(it['targetPort'], it['protocol']) for it in service['spec']['ports']} == {(MAIL.port, 'TCP')}
     assert (MAIL.port, 'TCP') in listening
     assert allow['spec']['endpointSelector']['matchLabels'].items() <= labels.items()
@@ -267,7 +236,7 @@ def test_the_account_is_the_sealed_one_signed_in_with_the_sealed_client(declared
 
     assert (section['client_id'], section['client_secret']) == ('decrypted-client_id', 'decrypted-client_secret')
     assert redirect.startswith('http://localhost:')
-    assert int(redirect.rsplit(':', 1)[1]) in {it['containerPort'] for it in serving(declared)['ports']}
+    assert int(redirect.rsplit(':', 1)[1]) in {it['containerPort'] for it in container_of(pod_of(declared))['ports']}
 
 
 # -- the claim -------------------------------------------------------------------

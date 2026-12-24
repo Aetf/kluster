@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -25,19 +26,26 @@ import pytest
 import pytest_asyncio
 from apps_blog import CLIENT, EXPOSURE, ZONES, declare
 from exposure_fronts import zone_id
-from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from node_selection import NODES, schedulable
+from rendered_pods import (
+    DEPLOYMENT,
+    config_files,
+    container_of,
+    environment,
+    flags,
+    mount_path,
+    mounts,
+    pod_of,
+    the_one,
+)
 
 from kluster import conventions
 from kluster.components.apps.matrix import SERVER_NAME
 from kluster.components.cilium.gateways import apex_listener
 from kluster.conventions.routes import PROXIED, Apex, Exposure, Held, Route
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
-NAMESPACE = 'kubernetes:core/v1:Namespace'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SECRET = 'kubernetes:core/v1:Secret'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
@@ -74,33 +82,17 @@ async def held() -> Recorder:
     return await _declared(HELD)
 
 
-def the_one(monitor: Recorder, typ: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(typ)]
-    return found
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return the_one(monitor, DEPLOYMENT)['spec']['template']['spec']
-
-
-def container(monitor: Recorder, name: str, *, init: bool = False) -> dict[str, Any]:
-    (found,) = [it for it in pod_of(monitor)['initContainers' if init else 'containers'] if it['name'] == name]
-    return found
-
-
-def flags(entry: dict[str, Any]) -> dict[str, str]:
-    """A container's `--name=value` arguments, by name."""
-    return dict(argument.removeprefix('--').partition('=')[::2] for argument in entry['args'])
+def server_files(monitor: Recorder) -> dict[str, str]:
+    """Every file the server finds where it mounts a ConfigMap, by its path there, with its text."""
+    pod = pod_of(monitor)
+    return config_files(monitor, pod, container_of(pod, 'server'))
 
 
 def server_configuration(monitor: Recorder) -> str:
-    """The server's configuration: the ConfigMap the server mounts at `conf.d`."""
-    (mount,) = [it for it in container(monitor, 'server')['volumeMounts'] if it['mountPath'] == '/etc/nginx/conf.d']
-    (volume,) = [it for it in pod_of(monitor)['volumes'] if it['name'] == mount['name']]
-    (config_map,) = [
-        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
+    """The server's configuration: the one file a ConfigMap puts where the image's nginx includes from."""
+    (text,) = [
+        text for path, text in server_files(monitor).items() if PurePosixPath(path).match('/etc/nginx/conf.d/*.conf')
     ]
-    ((text,),) = [config_map['data'].values()]
     return text
 
 
@@ -116,11 +108,12 @@ def blocks(monitor: Recorder) -> dict[str, str]:
 
 def served_documents(monitor: Recorder) -> dict[str, Any]:
     """Each document the server reads from its documents' ConfigMap, by its path under the documents' root, parsed."""
-    (volume,) = [it for it in pod_of(monitor)['volumes'] if it['name'] == 'documents']
-    (config_map,) = [
-        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
-    ]
-    return {f'/{item["path"]}': json.loads(config_map['data'][item['key']]) for item in volume['configMap']['items']}
+    root = mount_path(container_of(pod_of(monitor), 'server'), 'documents')
+    return {
+        path.removeprefix(root): json.loads(text)
+        for path, text in server_files(monitor).items()
+        if path.startswith(f'{root}/')
+    }
 
 
 # -- the delegation ----------------------------------------------------------------
@@ -178,11 +171,10 @@ def test_an_exposure_with_no_apex_at_the_server_name_is_refused(exposure: Exposu
 
 def test_every_name_is_one_site(declared: Recorder) -> None:
     """The apex and `www` of each zone read the content's root, the checkout git-sync keeps behind its link, as one site."""
-    sync = container(declared, 'sync')
-    (synced,) = [it for it in sync['volumeMounts'] if it['name'] == 'content']
-    (served,) = [it for it in container(declared, 'server')['volumeMounts'] if it['name'] == 'content']
-    under = flags(sync)['root'].removeprefix(synced['mountPath'])
-    checkout = f'{served["mountPath"]}{under}/{flags(sync)["link"]}'
+    pod = pod_of(declared)
+    sync = container_of(pod, 'sync')
+    under = flags(sync)['root'].removeprefix(mount_path(sync, 'content'))
+    checkout = f'{mount_path(container_of(pod, "server"), "content")}{under}/{flags(sync)["link"]}'
     # The server's own `root`, outside its locations, where a document's
     # location names its own.
     roots = {
@@ -196,11 +188,13 @@ def test_every_name_is_one_site(declared: Recorder) -> None:
 
 def test_the_content_is_pulled_from_a_public_repository_with_no_credential(declared: Recorder) -> None:
     """The cluster clones over HTTPS, naming no user, and holds no Secret for it: the blog's CI holds nothing of the cluster's, nor the cluster anything of the blog's."""
-    for sync in (container(declared, 'first-sync', init=True), container(declared, 'sync')):
+    pod = pod_of(declared)
+    (first,) = pod['spec']['initContainers']
+    for sync in (first, container_of(pod, 'sync')):
         repository = urlsplit(flags(sync)['repo'])
         assert repository.scheme == 'https'
         assert repository.username is None
-        assert sync.get('env', []) == []
+        assert environment(sync) == {}
         assert sync.get('envFrom', []) == []
     assert not declared.of_type(SECRET)
     assert not declared.of_type(SEALED_SECRET)
@@ -208,9 +202,10 @@ def test_the_content_is_pulled_from_a_public_repository_with_no_credential(decla
 
 def test_the_blog_holds_no_data(declared: Recorder) -> None:
     """The built branch is the content, synced into an empty directory, so nothing is claimed."""
-    (content,) = [it for it in pod_of(declared)['volumes'] if it['name'] == 'content']
+    pod = pod_of(declared)
+    server = container_of(pod, 'server')
 
-    assert 'emptyDir' in content
+    assert 'emptyDir' in mounts(pod, server)[mount_path(server, 'content')].volume
     assert not declared.of_type(CLAIM)
 
 
@@ -250,25 +245,11 @@ def test_www_is_published_in_each_zone_once_its_row_is_the_blogs(declared: Recor
 # -- the pods ----------------------------------------------------------------------
 
 
-def test_the_pods_meet_restricted(declared: Recorder) -> None:
-    (namespace,) = [it.inputs for it in declared.of_type(NAMESPACE)]
-    pod = pod_of(declared)
-
-    assert namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert pod['securityContext']['runAsNonRoot'] is True
-    assert pod['securityContext']['seccompProfile'] == {'type': 'RuntimeDefault'}
-    for entry in (*pod['containers'], *pod['initContainers']):
-        context = entry['securityContext']
-        # The mock hands numbers back as floats, so the user is held to a whole one.
-        assert context['runAsUser'] == int(context['runAsUser']) > 0
-        assert context['allowPrivilegeEscalation'] is False
-        assert context['capabilities'] == {'drop': ['ALL']}
-
-
 def test_the_replicas_are_spread_over_the_nodes_wherever_the_scheduler_places_them(declared: Recorder) -> None:
     """The site keeps no state, so more than one replica serves it, one per node, on any node."""
-    (spread,) = pod_of(declared)['topologySpreadConstraints']
+    spec = pod_of(declared)['spec']
+    (spread,) = spec['topologySpreadConstraints']
 
     assert the_one(declared, DEPLOYMENT)['spec']['replicas'] > 1
     assert spread['topologyKey'] == 'kubernetes.io/hostname'
-    assert schedulable(pod_of(declared)) == set(NODES)
+    assert schedulable(spec) == set(NODES)

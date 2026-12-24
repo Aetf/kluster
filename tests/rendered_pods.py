@@ -3,7 +3,7 @@
 A pod is its template throughout, the object with a `metadata` and a `spec`,
 and a container is one of that template's, as declared. Each reader answers
 about exactly one object, and refuses a run or a pod that holds none or
-several of what it is asked for, or one variable, mount or volume twice,
+several of what it is asked for, or one variable, flag, mount or volume twice,
 naming what is there.
 """
 
@@ -81,8 +81,16 @@ def environment(container: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def flags(container: Mapping[str, Any]) -> dict[str, str]:
-    """The container's `--name=value` arguments, by name, one that carries no value under an empty string."""
-    return dict(it.removeprefix('--').partition('=')[::2] for it in container['args'])
+    """The container's arguments, each a `--name=value`, by name, one that carries no value under an empty string.
+
+    An argument that opens with no `--` is refused: what a program does with
+    one, and with the flags after it, is that program's own.
+    """
+    held: list[str] = container['args']
+    if other := [it for it in held if not it.startswith('--')]:
+        raise AssertionError(f'{other} open with no `--`, where only flags are read; there are {held}')
+    named = [it.removeprefix('--').partition('=') for it in held]
+    return _keyed('the flags', [(name, value) for name, _, value in named])
 
 
 @dataclass(frozen=True)

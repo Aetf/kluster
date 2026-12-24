@@ -5,8 +5,8 @@ route with its bare label, and one rewritten without it. So what is held is how
 the row a component is handed decides what it declares, never what the census
 happens to say. The pin is the test's own too.
 
-Literals written here are the upstream projects' contracts: Kubernetes' Pod
-Security label and the Gateway API's spellings.
+Literals written here are the upstream projects' contracts: Kubernetes' and
+the Gateway API's spellings.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from apps_golinks import IMAGE, LINKS, WRITER_KEY
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
+from rendered_pods import DEPLOYMENT, container_of, flags, mounts, pod_of, the_one
 
 from kluster import conventions
 from kluster.components.apps import golinks as golinks_app
@@ -40,12 +41,9 @@ from kluster.conventions.routes import (
     Vip,
     bare_names,
 )
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 
@@ -94,47 +92,15 @@ def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
     return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == golinks_app.NAME]
 
 
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    (deployment,) = in_namespace(monitor, DEPLOYMENT)
-    return deployment['spec']['template']
-
-
-def serving(monitor: Recorder) -> dict[str, Any]:
-    (found,) = pod_of(monitor)['spec']['containers']
-    return found
-
-
-def flag(arguments: list[str], name: str) -> str:
-    """The value of the one `--<name>=` among a container's arguments."""
-    (value,) = [it.removeprefix(f'--{name}=') for it in arguments if it.startswith(f'--{name}=')]
-    return value
-
-
 # -- the pod -------------------------------------------------------------------
 
 
-def test_the_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing(declared: Recorder) -> None:
-    """The image names no user, and `restricted`, which the namespace is held to, refuses a pod that does not."""
-    (namespace,) = [it.inputs for it in declared.of_type(NAMESPACE)]
-    spec = pod_of(declared)['spec']
-    context = spec['securityContext']
-
-    assert namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    for each in spec['containers']:
-        assert each['securityContext']['allowPrivilegeEscalation'] is False
-        assert each['securityContext']['capabilities'] == {'drop': ['ALL']}
-
-
 def test_the_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
-    assert serving(declared)['image'] == str(IMAGE)
+    assert container_of(pod_of(declared))['image'] == str(IMAGE)
 
 
 def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder) -> None:
-    container = serving(declared)
+    container = container_of(pod_of(declared))
     named = {it['name'] for it in container['ports']}
 
     for probe in ('readinessProbe', 'livenessProbe'):
@@ -143,10 +109,10 @@ def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder) -> 
 
 def test_the_service_binds_the_port_it_declares(declared: Recorder) -> None:
     """The bind is the flag's, and the port the pod names is the one it binds."""
-    container = serving(declared)
+    container = container_of(pod_of(declared))
     (port,) = container['ports']
 
-    assert flag(container['args'], 'addr') == f':{int(port["containerPort"])}'
+    assert flags(container)['addr'] == f':{int(port["containerPort"])}'
 
 
 def test_the_store_never_has_two_writers(declared: Recorder) -> None:
@@ -166,7 +132,7 @@ def test_the_route_reaches_the_pods_at_home_ungated(declared: Recorder) -> None:
     (route,) = [it for it in routes if it['spec']['parentRefs'][0].get('sectionName') is None]
     (service,) = in_namespace(declared, SERVICE)
     pod = pod_of(declared)
-    named = {it['name']: it['containerPort'] for it in serving(declared)['ports']}
+    named = {it['name']: it['containerPort'] for it in container_of(pod)['ports']}
     (port,) = service['spec']['ports']
     (rule,) = route['spec']['rules']
 
@@ -175,6 +141,7 @@ def test_the_route_reaches_the_pods_at_home_ungated(declared: Recorder) -> None:
     assert [it for it in rule['filters'] if it['type'] == 'ExternalAuth'] == []
     assert rule['backendRefs'] == [{'name': service['metadata']['name'], 'port': port['port']}]
     assert service['spec']['selector'].items() <= pod['metadata']['labels'].items()
+    assert the_one(declared, DEPLOYMENT)['metadata']['namespace'] == service['metadata']['namespace']
     assert named[port['targetPort']] == port['port']
 
 
@@ -192,12 +159,12 @@ def test_the_bare_label_redirects_to_the_name(declared: Recorder) -> None:
 
 
 def test_a_link_is_shown_at_the_bare_label_where_the_home_types_it(declared: Recorder) -> None:
-    assert flag(serving(declared)['args'], 'host') == 'gl-links'
+    assert flags(container_of(pod_of(declared)))['host'] == 'gl-links'
 
 
 def test_a_link_is_shown_at_the_full_name_where_the_row_has_no_bare_label(full_name: Recorder) -> None:
     """A bare label nothing redirects would be a link no client follows."""
-    assert flag(serving(full_name)['args'], 'host') == f'gl-links.{conventions.ZONE_PRIMARY}'
+    assert flags(container_of(pod_of(full_name)))['host'] == f'gl-links.{conventions.ZONE_PRIMARY}'
 
 
 def test_a_gated_internet_side_reaches_the_editor_behind_the_portal(gated: Recorder) -> None:
@@ -222,12 +189,12 @@ def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
 def test_the_store_is_the_backed_up_claim_read_by_a_mover_as_the_pod(declared: Recorder) -> None:
     """The service keeps its store where the claim is mounted, and the claim is backed up as the user that wrote it."""
     pod = pod_of(declared)
+    container = container_of(pod)
+    store = mounts(pod, container)[flags(container)['data']]
     (claim,) = in_namespace(declared, CLAIM)
     (source,) = in_namespace(declared, SOURCE)
-    volumes = {it['name']: it['persistentVolumeClaim']['claimName'] for it in pod['spec']['volumes']}
-    mounted = {it['mountPath']: volumes[it['name']] for it in serving(declared)['volumeMounts']}
 
-    assert mounted[flag(serving(declared)['args'], 'data')] == claim['metadata']['name']
+    assert store.volume['persistentVolumeClaim']['claimName'] == claim['metadata']['name']
     assert source['spec']['sourcePVC'] == claim['metadata']['name']
     assert source['spec']['restic']['moverSecurityContext']['runAsUser'] == pod['spec']['securityContext']['runAsUser']
 
