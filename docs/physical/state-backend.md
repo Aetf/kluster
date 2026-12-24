@@ -281,11 +281,16 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
 -   **The image matters only at the next launch.** The custom image is
     imported from the pinned Fedora CoreOS release's `oraclecloud`
     artifact, checked against its digest and uploaded to the image
-    bucket on the way; a release bump imports a new image and changes
-    nothing else, because the instance ignores a change of its source
-    image — an in-place one would replace the running box's boot volume
-    without deleting the instance, so without the dump hook — and
-    Zincati keeps the running OS current.
+    bucket on the way. Both carry the release in their names, so a bump
+    declares a new pair and drops the old one. A release bump alone has
+    a plain `up` import the new image and leave the box, because the
+    instance ignores a change of its source image — an in-place one
+    would replace the running box's boot volume without deleting the
+    instance, so without the dump hook — and Zincati keeps the running
+    OS current. That run also deletes the image the box was launched
+    from, which §7.5 avoids where a replacement follows. Beside a change
+    that replaces the box, the plain `up` is held and imports nothing,
+    so the import is a step of its own ahead of the replacement (§7.5).
 -   **OS updates: Zincati `periodic` strategy** — reboots confined to
     a weekly maintenance window (exact window chosen at
     implementation), not finalized the moment a rollout arrives:
@@ -1656,8 +1661,17 @@ failure is cheap:
     fails and uploads nothing: a drill cannot write to the bucket.
 3.  **Launch it** with `oci compute instance launch --user-data-file`
     against the rendered file, in the appliance's compartment, subnet
-    and availability domain, on the imported FCOS image, with an
-    ephemeral public IP. **Give it a display name that is not the
+    and availability domain, with an ephemeral public IP, on the image
+    the replacement launches from, whose OCID the checkpoint on `main`
+    records under the pinned release:
+
+    ```sh
+    release="$(mise x uv -- uv run python -c 'from kluster.lib.state_backend import settings; print(settings.FCOS_RELEASE)')"
+    mise x -- jq -r --arg name "::state-backend-image-$release" '.checkpoint.latest.resources[] | select(.urn | endswith($name)) | .id' checkpoints/.pulumi/stacks/kluster-py/state-backend.json
+    ```
+
+    Where it prints nothing, the image is not imported, and the import
+    of §7.5 comes first. **Give the box a display name that is not the
     appliance's**: the box the stack declares carries that name, and a
     second one under it is a box an operator reading the console cannot
     tell from the appliance.
@@ -1671,6 +1685,16 @@ failure is cheap:
     interposer does not reach. The tunnel is transport here, not
     trust. Where 5432 is taken locally, forward
     another port and rewrite it in the bundle's `backend-url` below.
+
+    **In the first login, read the release and the memory**, once
+    `systemctl is-active pgstate.service` answers `active`.
+    `rpm-ostree status --booted` prints the release as its `Version`:
+    step 3's, on a box that Zincati has not rebooted yet (§1). Any other
+    says that the box was launched from another image than the
+    replacement will be. The `available` column of `free -m` is what §2
+    counts as available at idle (`settings.BOX_IDLE_AVAILABLE_MIB`), and
+    is read before step 6, or else after a reboot, since a restore
+    leaves `shared_buffers` resident. Record both.
 5.  **Write a scratch client bundle**: `state-backend bundle operator
     --address 127.0.0.1 --directory <scratch>/bundle`. **`--directory`
     is not optional here** — omitted, the bundle lands in the
@@ -1996,8 +2020,9 @@ place: a change is a PR against `butane.yaml.j2`, the pins in
 `src/kluster/lib/state_backend/settings.py` or the stack's configuration,
 then `operator-stack state-backend up --force --issue N` for a change the box is
 rendered from — a replacement, with minutes of downtime on 5432, run as
-"Replacing the box" below has it — and a plain `up` for anything else. SSH
-exists for diagnosis only.
+"Replacing the box" below has it — and a plain `up` for anything else, which
+for the Fedora CoreOS pin also deletes the image the box was launched from
+(§1). SSH exists for diagnosis only.
 
 Rotating the server certificate is `credentials derived
 state-backend-server issue` and then that same `up --force`: the reissue
@@ -2020,6 +2045,67 @@ the restore.
 **Nothing else writes the backend while it runs.** The old box serves
 until its delete, so what another stack's run writes to its state after
 the dump goes with that box, though the resources it made exist.
+
+**The new image is imported and rehearsed first**, where the Fedora CoreOS
+pin (`settings.FCOS_RELEASE`) has moved since the image was imported. A
+plain `up` is held while the box has moved, so it imports nothing, and the
+replacement would be the first launch of the new release, with the old
+box already deleted. The artifact and the image carry the release in their
+names, so a run targeted at the pinned pair creates it beside the old one.
+Ahead of step 1 below, from the primary checkout on `main` and in a
+terminal that outlives the session:
+
+```sh
+release="$(mise x uv -- uv run python -c 'from kluster.lib.state_backend import settings; print(settings.FCOS_RELEASE)')"
+operator-stack state-backend pulumi --issue N up \
+    --target "**::state-backend-fcos-$release" --target "**::state-backend-image-$release"
+```
+
+The first line reads the release off the checkout. It is not typed, and no
+`*` stands in for it: a run targeted at every release also deletes a pair
+that was imported and not launched. The box serves throughout, no merge is
+held for this, and the checkpoint's pull request is merged before the next
+write.
+
+-   **The preview creates `state-backend-fcos-<release>` and
+    `state-backend-image-<release>`**, and can update a provider. Answer
+    `no` to one that plans anything else. One that plans neither was
+    given a release that the checkout does not pin, or the pair is there
+    already. It changes nothing on the box or the images.
+-   **Where the run fails**, merge the checkpoint's pull request where it
+    opened one, and run it again. It creates what is missing, or updates
+    an image that OCI went on importing after the run gave up. A run that
+    was killed is released first, as "A run of step 4 that was killed"
+    below has it. An image that it was importing is in OCI and not in the
+    state: delete the one that the checkpoint does not record, by its
+    OCID, in the OCI console, and take the unfinished import out of the
+    state with the `refresh` command at the end of this section.
+-   **Then rehearse** (§7.3.1), on a scratch box launched from the new
+    image.
+-   **The old pair is kept until its box is gone**, since neither
+    Oracle's documentation nor the provider says what deleting an image
+    does to a running box launched from it. Every full plan lists its
+    `delete`, which step 4 runs last, after the old box's.
+-   **Where the pin alone moved, no `up` is held.** At step 1, run
+    `operator-stack state-backend plan` instead, since an `up` there would
+    delete the old pair under its box. Step 4 is then `up --replace`.
+-   **Where the pin moves again before step 4**, the same command imports
+    the next release, which is rehearsed in its turn. Step 4 deletes every
+    pair but the pinned one.
+-   **The way back, while the old box stands**: terminate the scratch box,
+    and merge the revert of the pin to the release the box was launched
+    from, and of what moved the box only where that is given up too. Where
+    that stays, step 4 launches from the old image. Where it goes, a plain
+    `up` deletes the new pair, and the answer is `no` to a plan that
+    deletes the old one. As long as the checkpoint holds the image as
+    `state-backend-image`, with no release in its name, the revert of the
+    pin goes with a revert of the commit "state-backend: the image and its
+    artifact are named for their release", which changes nothing else.
+    Without it, that `up` imports the old release again and deletes the
+    image under its box. The names come back in the merge that next moves
+    the pin, since the import plans nothing without them. **Never revert
+    what moved the box and leave the new pin**: the plain `up` is then no
+    longer held, and it deletes the old image under its box.
 
 From the primary checkout on `main`, with the kit at hand, since
 `state-backend restore` opens the dump with it:
@@ -2062,7 +2148,8 @@ From the primary checkout on `main`, with the kit at hand, since
     with the list of step 1. With every one there, review and merge the
     checkpoint's pull request, and the merges go on.
 
-**The way back** before step 4 is a revert of what moved the box.
+**The way back** before step 4 is a revert of what moved the box, and of
+the Fedora CoreOS pin with it where that moved too, as above.
 
 **A run of step 4 that was killed**, by a closed terminal or a restart of
 the workstation, left its lock on the stack and opened no pull request,
@@ -2189,7 +2276,9 @@ time, starts by hand:
     again. To come back to what ran before, merge the revert of what step
     1 named, and of the Fedora CoreOS pin where it moved since the old
     box was launched: step 1 does not name that one, since a moved image
-    does not replace a box. The revert's previews fail, since there is no
+    does not replace a box. The names go with the pin where the way back
+    above has them go, and step 4 of this list imports the old release again
+    where its image is deleted. The revert's previews fail, since there is no
     backend to read. `main` does not require them, and `dispatch merge`
     takes `--operator-word` with `--past` for each. An older Postgres
     major may refuse the file, which the newer `pg_dump` wrote

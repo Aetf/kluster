@@ -8,9 +8,9 @@ or its lookup finds nothing and the pin never moves. The package a pin
 installs is the name after `conda:`, or for a pin by a short name, the one
 mise's own registry resolves the name to.
 
-A pin that holds a line other than its package's newest -- the local gawk,
-which follows the appliance's -- carries an `allowedVersions` on its rule,
-and the bound admits the pinned release and not the next line's first.
+A pin held to a line -- the local gawk, which follows the appliance's --
+carries an `allowedVersions` on its rule, and the bound admits the pinned
+release and not the next line's first.
 """
 
 from __future__ import annotations

@@ -669,6 +669,12 @@ cover is two small dynamic resources and two hooks.
 | Dump key | `b2.ApplicationKey`: `writeFiles`, the dump bucket, the dump prefix | Its secret is secret in the SDK and kept in state; its id is the resource's id, in the clear (§3.3). **Rotation is a committed edit**: the key's name carries a generation from the configuration, a new generation replaces the key, and that rebuilds the box, which must carry the new one. The old key is deleted at the end of that deployment, once the new box holds its successor. A key deleted by hand is gone from the refreshed state, so the next run plans a new one and the box's replacement. |
 | Providers | An explicit `oci.Provider` and `b2.Provider`, built by the stack program from the stack's configuration | The OCI key moves from its workstation slot into configuration, and B2 gets a management key of the stack's own (§5). The upload's dynamic provider reads the OCI key in `configure`, as framework/pulumi.md §5.2 prescribes. |
 
+> **Updated:** 2026-12-24. The artifact and the image are named for their
+> release, so a release bump declares a new pair rather than replacing one
+> image, and a full run deletes the old pair as it ends.
+> [physical/state-backend.md](../physical/state-backend.md) §1 and §7.5
+> say when.
+
 The component's type token and the two dynamic resources' follow
 style/pulumi.md's forms, `kluster:<area>:<Type>` and
 `pulumi-python:dynamic/<area>:<Type>`.

@@ -50,10 +50,10 @@ are not secrets and are declared inputs, as is everything that says where
 the object goes. `check` stamps the session and this module's version.
 
 **Every declared input but the tenancy is the object's identity**, so a
-change to any of them is a new object and the old one deleted after it: a
-release bump uploads the new artifact before the image that imported the old
-one is replaced. An `ImageArchive`'s identity is the disk image's path, its
-name inside the archive and the metadata document, so a disk image that
+change to any of them is a new object and the old one deleted after it: under
+one resource name, the new artifact is uploaded before the image that imported
+the old one is replaced. An `ImageArchive`'s identity is the disk image's path,
+its name inside the archive and the metadata document, so a disk image that
 changes behind an unchanged path is not one it notices; its caller names the
 path by what the file holds. A change that keeps the object's name -- a
 digest corrected for the same release -- deletes the old object first, since
