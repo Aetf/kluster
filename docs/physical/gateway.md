@@ -1294,7 +1294,7 @@ each sits where the fact it compares against is declared:
 
 | Piece | Lives in | Runs | Compares the device against |
 | --- | --- | --- | --- |
-| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the offline package cache, the base the program is written for, and what `networkd` is told; and the kernel's record of the WAN port's carrier since before the last daily run |
+| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
 | `check-gateway` | homelab-ops, behind a yadm timer on the homelab host | daily | `gateway-health`'s verdict, the proxy's certificates as a LAN host sees them, and how fresh the copies of the backups are; it mails each finding with its playbook, and checks in to a Home Assistant timer of its own after every run that delivered its findings or had none |
 | `gateway-backup-pull` | homelab-ops, behind a yadm timer on the homelab host | weekly | nothing: it copies the controller's autobackups into `~/.config/gw-backups` |
 
@@ -1307,8 +1307,9 @@ is `gateway-health` and its playbooks in §3. How the cutover window
 starts and stops each of them is
 [gateway-cutover.md](gateway-cutover.md) §3–6.
 
-**`gateway-health` reads the device against the declaration, and its
-record of its recent past, and writes nothing.** It is rendered from the
+**`gateway-health` reads the device against the declaration, its
+record of its recent past and the release it is offered, and writes
+nothing.** It is rendered from the
 same declarations `Gateway` builds its children from, so a fifth
 machine or another delivered unit is read from the push that declares
 it, and it is an executable with no unit (§1.2). On a healthy device it
@@ -1549,11 +1550,73 @@ What it reads:
         check-in's timer has expired, whose playbook reads the gap by
         hand. Where the log starts is the earliest first line of its
         files, those older than the window included.
+12. **The console is offered no release of UniFi OS, or one the
+    declaration defers.** The console checks for a release by itself
+    and keeps what it was told in
+    `/data/unifi-core/config/firmware.yaml` (`FIRMWARE_RECORD`), which
+    root reads. Three keys of it are the offer: `latest.version`, the
+    release as the vendor names it, such as `v6.0.19+7ffc2e2`;
+    `latest.tags.ubnt_version`, the same release as `/usr/lib/version`
+    spells the installed one, such as
+    `UDMPROSE.al324.v6.0.19.7ffc2e2.261119.2229`; and
+    `latest.cachedAt`, when the console fetched the record, in
+    milliseconds since the epoch. Where the second key is what
+    `/usr/lib/version` holds, nothing is offered. Any other string is
+    an offer, and is the finding "A release offered to the gateway",
+    quoting the first key and the installed release, unless `DEFERRED`
+    in `kluster.components.gateway` holds the release, compared whole.
+    -   **An old record says nothing about what is offered.** The
+        console fetches it about once a day, and one that stops
+        fetching leaves it as it was, reading as nothing offered. So
+        the reading holds `latest.cachedAt` to `OFFER_AGE`, 72 hours,
+        which is three fetches missed, and to no more than an hour
+        ahead of the device's clock.
+    -   **What it cannot read is a finding**, "The console's offer
+        unreadable", and never nothing offered: a file that is missing,
+        one that holds none of the keys the two readings of it take,
+        any of the three keys missing, null or in another form, a
+        `latest.cachedAt` outside those bounds or that is no number,
+        and an empty `/usr/lib/version`. A key left empty is null, as
+        YAML reads it.
+    -   **The file holds a token too**, at the key `token`, so the
+        reading takes the keys it names and nothing else of the file: a
+        finding quotes the value of a named key where that value is one
+        plain word, and names a line it cannot place by its number.
+    -   **The file is YAML, read by its shape.** No reading of the
+        device's records a YAML parser on it, so the device's `awk`
+        reads the one shape this file has, block mappings with one key
+        to a line, by the columns its mappings stand at: the same keys
+        stand at `latestByChannel.release` a level deeper, and long
+        strings are folded over several lines. A named key whose value
+        is quoted, folded, a list or a mapping is in another form. A
+        line that is no key of the mapping it stands in, and a named
+        key given twice, refuse the whole file.
+
+    **The Network application's offer is not read.** The file covers
+    UniFi OS alone. The console logs each notice it makes of a release
+    of the application, which says what was offered once and not what is
+    offered now. So its release is seen on the console's Updates page
+    ([operations.md](../operations.md) §2.10).
+13. **The console's update settings are the declared ones**, by three
+    keys of the same file: `releaseChannel` is `release`, the channel
+    the console calls Official, `autoUpdate.schedule` is `null`, so no
+    update of UniFi OS is scheduled, and
+    `autoUpdate.includeApplications` is `false`, so an update of UniFi
+    OS updates no application with it (`UPDATE_SETTINGS`). A key that
+    reads otherwise or is missing is one finding, "The console's update
+    settings moved". A file that is missing, whose shape the reading
+    refuses, or that holds none of the keys the two readings take, is
+    reading 12's finding alone, and both readings are then unmade. The automatic updates of the Network
+    application are not among these settings, and nothing here reads
+    them.
 
 `gateway-health --state` makes every reading but those of what the
-device recorded of its past, today reading 11. It holds the
-device to its declaration alone, which an event the device recorded is
-no departure from, and it is the form a reading of the device's state
+device recorded of its past, today reading 11, and of what the console
+is offered, reading 12. It holds the
+device to its declaration alone, which neither an event the device
+recorded nor an offer is a departure from. Its reading 13 still needs
+the console's file, so a file that is missing, of another shape or with
+none of the keys is a finding there too. It is the form a reading of the device's state
 takes, such as the rebuild drill's ([operations.md](../operations.md)).
 The bare form is the daily run's.
 
@@ -4086,6 +4149,66 @@ unless the entry says otherwise.
     entry also has the reading for a loss of the uplink in which the
     port kept its carrier.
     The finding clears on the first run whose window holds no loss.
+-   **A release offered to the gateway** — trigger: `gateway-health`
+    reports `unifi-os` as offered a release that is not the one the
+    device runs (§1.6, reading 12). The console installs nothing by
+    itself, so the offer waits until a person answers it, and the
+    finding is in every daily mail until then:
+    -   **Take it**, by the runbook of
+        [operations.md](../operations.md) §2.10. The finding ends once
+        the device runs the release.
+    -   **Pass it over**, for a release known to do harm here or one a
+        later release is awaited for. A pull request adds the release
+        to `DEFERRED` in `kluster.components.gateway`, as the finding
+        quotes it, with the reason in a comment beside it, and the
+        finding ends with the `physical` deploy that delivers the
+        program. The next release is another string, and is reported.
+-   **The console's offer unreadable** — trigger: `gateway-health`
+    reports that it could not read what the console is offered (§1.6,
+    reading 12), and says what failed. Until it reads again, the
+    console's Updates page (Settings → Control Plane → Updates) is read
+    by hand for an offer. Where the finding is a file that is missing,
+    of another shape or with none of the keys, the page is read for the
+    three settings of reading 13 as well, which were not read either:
+    `gateway-health --state` reports such a file by this finding alone.
+    The finding tells the cases apart:
+    -   **A record too old, or ahead of the clock**: the console has
+        stopped asking for releases, or one of the two clocks is wrong.
+        `date` on the device is read first. The console's log of its
+        checks, `firmware.log`, says why a check did not fetch. Its
+        directory is not yet read on this device, and
+        `/data/unifi-core/logs/` is where it is expected. This prints
+        where it is:
+
+            ssh gw 'find /data/unifi-core -name firmware.log'
+
+    -   **A file missing, a key missing or in another form, or a line it
+        does not know**: a release moved the record or reshaped it, and
+        the reading follows it. A file with none of the keys that the
+        next run reads was read while the console wrote it. This prints the file's shape alone, the
+        keys with every value left out. The file holds a token, so it is
+        not printed whole:
+
+            ssh gw 'sed -E "s/^( *(- )?[A-Za-z0-9_-]+:)( .*)?$/\1/; t; s/[^ ].*/.../" /data/unifi-core/config/firmware.yaml'
+
+        `FIRMWARE_RECORD`, the keys beside it and the template
+        `gateway-health.j2` follow what it shows.
+    -   **`/usr/lib/version` empty**: a release names itself elsewhere,
+        and `FIRMWARE_INSTALLED` follows it.
+-   **The console's update settings moved** — trigger: `gateway-health`
+    reports `console-updates` with a key that is not as declared (§1.6,
+    reading 13). With a schedule set, the console installs a release at
+    an hour nobody chose, which takes the home network down while the
+    device boots. So the settings are set back first, on the console's
+    Updates page (Settings → Control Plane → Updates): the auto-update
+    of UniFi OS off, the channel Official, and an update of UniFi OS
+    updating no application with it. What the page calls that last one
+    is not yet read. Then what moved them is found, a person or a
+    release: the same `firmware.log` as in the entry above says at each
+    start of the console whether an update is scheduled. `gateway-health
+    --state` prints nothing for `console-updates` once they are back. A
+    key the console no longer writes is a release that reshaped the
+    file, and is answered as "The console's offer unreadable".
 -   **The homelab member reads `RELAY`** — trigger: `ci-physical`'s
     join or at-failure reading lists `Aetf-Arch-Homelab=RELAY`. The
     member's direct path is §4.2 rule 8's mapping, and the readings

@@ -68,14 +68,19 @@ from putils import Component
 #: that wiring the gateway is one import.
 __all__ = (
     'BACKUP_PULL_PACKAGES',
+    'DEFERRED',
     'DELIVERED_UNITS',
     'DEVICE_BASE',
+    'FIRMWARE_INSTALLED',
+    'FIRMWARE_RECORD',
     'HEALTH_PROGRAM',
     'NETWORKD_CONFIG',
     'NETWORK_BRIDGES',
+    'OFFER_AGE',
     'PLAYBOOKS',
     'POLICY_RULE_FAMILIES',
     'SYSTEMD_TERMINATE_RELEASE',
+    'UPDATE_SETTINGS',
     'VTYSH',
     'ZEROTIER_CLI',
     'CaddyService',
@@ -224,6 +229,48 @@ DEVICE_BASE = DeviceBase(
     debian_release='13', dash_version='0.5.12-12', shell='/usr/bin/dash', terminate_signals_nspawn=False
 )
 
+#: The console's own record of its last check for a release of UniFi OS, which
+#: holds its update settings as well, and a token (physical/gateway.md §1.6,
+#: readings 12 and 13).
+FIRMWARE_RECORD = '/data/unifi-core/config/firmware.yaml'
+
+#: The installed release, spelled as `FIRMWARE_RECORD` spells the offered one
+#: at `_OFFERED_BUILD`.
+FIRMWARE_INSTALLED = '/usr/lib/version'
+
+#: The keys of `FIRMWARE_RECORD` an offer is read from: the release as the
+#: vendor names it, the same release as `FIRMWARE_INSTALLED` spells one, and
+#: when the console fetched the record, in milliseconds since the epoch.
+_OFFERED_RELEASE = 'latest.version'
+_OFFERED_BUILD = 'latest.tags.ubnt_version'
+_OFFER_CACHED = 'latest.cachedAt'
+_OFFER_KEYS = (_OFFERED_RELEASE, _OFFERED_BUILD, _OFFER_CACHED)
+
+#: How old the console's record may be and still say what is offered: three
+#: times the day the console takes between two fetches of it.
+OFFER_AGE = timedelta(hours=72)
+
+#: How far ahead of the device's clock the record's time may stand.
+_OFFER_AHEAD = timedelta(hours=1)
+
+#: What the console's update settings are declared to be, each by its key in
+#: `FIRMWARE_RECORD`: the vendor's Official channel, no update scheduled, and
+#: a console update that carries no application's with it (operations.md §1,
+#: the UDM firmware row). The console holds them, and the reading holds the
+#: console to them.
+UPDATE_SETTINGS: Mapping[str, str] = {
+    'releaseChannel': 'release',
+    'autoUpdate.schedule': 'null',
+    'autoUpdate.includeApplications': 'false',
+}
+
+#: The releases of UniFi OS offered to the gateway and not taken, each as the
+#: finding quotes it and with its reason in a comment beside it
+#: (physical/gateway.md §3, "A release offered to the gateway"). The health
+#: reading passes over an offer of one, and reports any other. An entry goes
+#: once the console no longer offers its release (operations.md §2.10).
+DEFERRED: frozenset[str] = frozenset()
+
 
 @final
 @dataclass(frozen=True)
@@ -248,6 +295,9 @@ class Playbooks:
     lease: str = 'The PD lease no longer reads as declared'
     upnp: str = 'UPnP answers other networks than rule 8 names'
     carrier: str = 'The WAN port lost carrier'
+    offer: str = 'A release offered to the gateway'
+    offer_unread: str = "The console's offer unreadable"
+    updates: str = "The console's update settings moved"
 
 
 PLAYBOOKS = Playbooks()
@@ -271,8 +321,9 @@ def health_program(
     the cluster's AS; `DEVICE_BASE`; `nspawn.FOREIGN_MANAGEMENT`, so the
     networkd drop-in and its reading cannot part; `delegated`, each bridge on
     the site's delegated prefix with the /64 the run read for it; the
-    networks the census's port-mapping row names (`port_mapping`); and
-    `WAN_INTERFACE`, the port whose losses of carrier it reads. The lease
+    networks the census's port-mapping row names (`port_mapping`);
+    `WAN_INTERFACE`, the port whose losses of carrier it reads; `DEFERRED`,
+    the offered releases it passes over; and `UPDATE_SETTINGS`. The lease
     reading belongs to the PD lease read's layer (`kluster.providers.pd_lease`),
     which goes once a controller field carries the held prefix; the UPnP
     reading belongs to the layer physical/gateway.md §4.2 rule 8 lists, which
@@ -280,14 +331,14 @@ def health_program(
     not model. Each reading leaves with its layer.
 
     `packages_script` is where the boot chain holds `10-packages.sh`, and
-    `root` the tree the base's files, the PD lease and the kernel's log are
-    read under, empty for the device's own. Both default to the device's
-    paths, and are parameters so the executable can be run against a tree
-    that is not a device.
+    `root` the tree the base's files, the PD lease, the kernel's log and the
+    console's record are read under, empty for the device's own. Both
+    default to the device's paths, and are parameters so the executable can
+    be run against a tree that is not a device.
 
-    `--state` makes every reading but those of the device's record of its
-    past, the WAN port's carrier among them: what holds the device to the
-    declaration alone.
+    `--state` makes the readings that hold the device to the declaration
+    alone: it leaves out those of the device's record of its past, the WAN
+    port's carrier among them, and the console's offer.
 
     `--certificates` lists the proxy's address with one name per site block
     of its `Caddyfile`, each block being one wildcard certificate.
@@ -357,6 +408,18 @@ def health_program(
             shlex.quote(word)
             for word in ('runuser', '-u', CONTROLLER_DB_USER, '--', PSQL, '-XAt', CONTROLLER_DB, '-c', UPNP_QUERY)
         ),
+        firmware_record=shlex.quote(f'{root}{FIRMWARE_RECORD}'),
+        firmware_installed=shlex.quote(f'{root}{FIRMWARE_INSTALLED}'),
+        # Every key read out of the console's record, as one word.
+        firmware_keys=shlex.quote(' '.join((*_OFFER_KEYS, *UPDATE_SETTINGS))),
+        offer_keys=tuple(shlex.quote(key) for key in _OFFER_KEYS),
+        release_key=shlex.quote(_OFFERED_RELEASE),
+        build_key=shlex.quote(_OFFERED_BUILD),
+        cached_key=shlex.quote(_OFFER_CACHED),
+        offer_age_hours=OFFER_AGE // timedelta(hours=1),
+        offer_ahead=_OFFER_AHEAD // timedelta(seconds=1),
+        deferred=tuple(shlex.quote(release) for release in sorted(DEFERRED)),
+        update_settings=tuple(shlex.quote(f'{key}={value}') for key, value in UPDATE_SETTINGS.items()),
         playbooks={field: shlex.quote(title) for field, title in asdict(PLAYBOOKS).items()},
     )
 

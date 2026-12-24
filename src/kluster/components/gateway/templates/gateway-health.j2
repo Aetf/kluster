@@ -10,8 +10,9 @@
 # census names and no other, the WAN port holding its carrier since before the
 # last daily run, the overlay member online, an offline package cache that
 # would carry an offline boot, the base under the firmware being the one the
-# program is written for, and systemd-networkd kept from the firmware's policy
-# routing. Nothing on the device runs this. The homelab host's daily check runs
+# program is written for, systemd-networkd kept from the firmware's policy
+# routing, the console's offer of a UniFi OS release, and the settings it takes
+# one by. Nothing on the device runs this. The homelab host's daily check runs
 # it over SSH, and an operator can run it by hand (physical/gateway.md §1.6).
 #
 # Read-only. It asks systemd questions and changes nothing: the package script
@@ -22,18 +23,19 @@
 # addresses with `ip -6 -o addr show`, the PD lease with `awk`, the networks
 # that opt in to UPnP with a `select` from the controller's database, in a
 # read-only session, the WAN port's carrier with `zstd -cdf` and `awk`
-# through the kernel's log, the dash package with `dpkg-query -W`, and
+# through the kernel's log, the dash package with `dpkg-query -W`,
 # networkd's state with `ip rule show`, `networkctl list` and
-# `systemd-analyze cat-config`.
+# `systemd-analyze cat-config`, and the console's record of its last check for
+# a release with `awk`, which takes the keys it names out of a file that holds
+# a token as well.
 #
 # A healthy device gives no output and exit status 0. Otherwise it prints one
 # line per finding, each naming its playbook in physical/gateway.md §3, and
 # exits 1.
 #
 # With --state it reads the device's state alone, and leaves out the readings
-# of what the device recorded of its past, today the WAN port's carrier:
-# a reading to hold the device to its declaration, which a past event on the
-# device is no departure from.
+# that are no departure from the declaration: of what the device recorded of
+# its past, today the WAN port's carrier, and of what the console is offered.
 #
 # With --certificates it reads nothing, and prints one line per certificate the
 # declared proxy obtains instead: the proxy's address and one name that
@@ -45,7 +47,8 @@ usage() {
     exit 2
 }
 
-# Whether the readings of the device's record of its past are made.
+# Whether the readings of the device's record of its past, and of what the
+# console is offered, are made.
 record=1
 
 [ $# -le 1 ] || usage
@@ -525,7 +528,7 @@ fi
 # The base under the firmware, read against the one the program is written for:
 # the Debian release, the version of the dash package, what `/bin/sh` resolves
 # to, and which side of systemd {{ systemd_release }} the device is on. The firmware's own
-# release is not read, since one that keeps the base moves nothing these facts
+# release is not compared, since one that keeps the base moves nothing these facts
 # decide, and a point release is not compared either: the release is the major
 # one `/etc/debian_version` starts with. The dash package is compared whole,
 # Debian revision included, because the suite runs the device's scripts under
@@ -561,5 +564,163 @@ case $systemd in
 {%- endif %}
     ;;
 esac
+
+# The console's record of its last check for a release of UniFi OS, which the
+# console writes and keeps its update settings in: the release it is offered,
+# read against the installed one, and the settings, read against the declared
+# ones (physical/gateway.md §1.6, readings 12 and 13).
+#
+# The record holds a token beside the keys read here. So nothing of the file
+# reaches a variable or a finding but the values of the keys named below, and a
+# line of it that is not read is named by its number.
+#
+# The file is YAML, and no YAML parser is known to be on the device, so `awk`
+# reads the one shape the record has: block mappings, a key to a line. It
+# follows each named key's own path by the columns the mappings stand at, since
+# the record holds a key of the same name at another depth, and passes over
+# whatever stands deeper than a key it does not name, a folded string among it.
+# It writes one line per named key, the key and its value; a value in any other
+# form than one plain word, such as a quoted string, a folded one, a list or a
+# mapping, is written as `?`, and one left empty as the `null` YAML reads it
+# as. A key that is missing has no line. What
+# it cannot place, such as a line that is no key of the mapping it stands in,
+# or one of these keys given twice, refuses the whole file: `refused` and the
+# line's number, and nothing else.
+firmware_keys() {
+    awk -v names={{ firmware_keys }} '
+        # A path is a mapping on the way to a named key, by `within`.
+        function join(at, key) { return at == "" ? key : at "." key }
+        function unknown(at, name) {
+            for (name in named) if (name == at || index(name, at ".") == 1) value[name] = "?"
+        }
+        BEGIN {
+            count = split(names, order, " ")
+            for (i = 1; i <= count; i++) {
+                named[order[i]] = 1
+                at = ""
+                parts = split(order[i], part, ".")
+                for (j = 1; j < parts; j++) { at = join(at, part[j]); within[at] = 1 }
+            }
+            depth = 0; column[0] = 0; path[0] = ""; last[0] = ""; opened = ""
+        }
+        /^ *$/ || /^ *#/ { next }
+        {
+            match($0, /^ */)
+            indent = RLENGTH
+            text = substr($0, indent + 1)
+            if (opened != "" && indent > column[depth]) {
+                depth++
+                column[depth] = indent; path[depth] = opened; last[depth] = ""
+            }
+            opened = ""
+            for (popped = 0; indent < column[depth]; popped = 1) depth--
+            if (indent > column[depth]) {
+                if (popped || last[depth] == "") { refused = NR; exit }
+                unknown(last[depth])
+                next
+            }
+            if (text ~ /^-( |$)/) {
+                if (last[depth] == "") { refused = NR; exit }
+                unknown(last[depth])
+                next
+            }
+            if (!match(text, /^[A-Za-z0-9_-]+:/) || substr(text, RLENGTH + 1) !~ /^( |$)/) { refused = NR; exit }
+            at = join(path[depth], substr(text, 1, RLENGTH - 1))
+            held = substr(text, RLENGTH + 1)
+            sub(/^ +/, "", held)
+            sub(/ +$/, "", held)
+            last[depth] = at
+            if (!(at in named) && !(at in within)) next
+            if (at in seen) { refused = NR; exit }
+            seen[at] = 1
+            if (at in within) {
+                if (held == "") opened = at
+                else unknown(at)
+            } else if (held == "") value[at] = "null"
+            else value[at] = held ~ /^[A-Za-z0-9][A-Za-z0-9._+-]*$/ ? held : "?"
+        }
+        END {
+            if (refused) { print "refused " refused; exit }
+            for (i = 1; i <= count; i++) if (order[i] in value) print order[i] " " value[order[i]]
+        }' "$1"
+}
+
+# The value `firmware_keys` wrote for one key, from the lines held in `keys`.
+held() {
+    printf '%s\n' "$keys" | awk -v key="$1" '$1 == key { print $2 }'
+}
+
+# What is wrong with the record as an offer, in the words of the finding, or
+# nothing where it is one: each key there, the time the console fetched it no
+# further from the device's clock than the bounds, and the installed release
+# readable. The console fetches the record about once a day, so an old one is
+# a console that stopped asking, and says nothing about what is offered.
+offer_unread() {
+    for key in{% for key in offer_keys %} {{ key }}{% endfor %}; do
+        case $(held "$key") in
+        '' | null) echo "$key is missing or null" ;;
+        '?') echo "$key is in a form this does not read" ;;
+        esac
+    done
+    cached=$(held {{ cached_key }})
+    case $cached in
+    '' | null | '?') ;;
+    0* | *[!0-9]* | ????????????????*) echo {{ cached_key }}" reads $cached, which is no time in milliseconds" ;;
+    *)
+        age=$(($(date +%s) - cached / 1000))
+        fetched=$(date -u -d "@$((cached / 1000))" +%Y-%m-%dT%H:%M:%SZ)
+        if [ "$age" -gt $(({{ offer_age_hours }} * 3600)) ]; then
+            echo "the console last fetched it at $fetched, more than {{ offer_age_hours }} hours ago"
+        elif [ "$age" -lt -{{ offer_ahead }} ]; then
+            echo "the console last fetched it at $fetched, which is ahead of the device's clock"
+        fi
+        ;;
+    esac
+    [ -n "$installed" ] || echo {{ firmware_installed }}" names no installed release"
+}
+
+apart firmware_keys {{ firmware_record }}
+keys=$out
+if [ ! -f {{ firmware_record }} ]; then
+    finding unifi-os {{ firmware_record }}" is missing" {{ playbooks.offer_unread }}
+elif [ "$status" -ne 0 ]; then
+    said=$(printf '%s\n' "$err" | oneline)
+    finding unifi-os "awk answered ${said:-nothing} (exit $status)" {{ playbooks.offer_unread }}
+elif [ "${keys%% *}" = refused ]; then
+    finding unifi-os {{ firmware_record }}" has another shape than this reads, from line ${keys#* }" {{ playbooks.offer_unread }}
+elif [ -z "$keys" ]; then
+    # Nothing in the file says the settings moved: it is empty, or was cut short.
+    finding unifi-os {{ firmware_record }}" holds none of the keys this reads" {{ playbooks.offer_unread }}
+else
+    # The offer: the release the record names as the latest, spelled as the
+    # installed one is spelled, is either the installed one, and nothing is
+    # offered, or another, which is an offer unless the declaration defers it.
+    if [ -n "$record" ]; then
+        installed=$(cat {{ firmware_installed }} 2>/dev/null | oneline)
+        unread=$(offer_unread | oneline '; ')
+        if [ -n "$unread" ]; then
+            finding unifi-os {{ firmware_record }}": $unread" {{ playbooks.offer_unread }}
+        elif [ "$(held {{ build_key }})" != "$installed" ]; then
+            offered=$(held {{ release_key }})
+            for deferred in{% for release in deferred %} {{ release }}{% endfor %}; do
+                [ "$offered" != "$deferred" ] || offered=
+            done
+            [ -z "$offered" ] || finding unifi-os "offered $offered, runs $installed" {{ playbooks.offer }}
+        fi
+    fi
+
+    # The settings the console takes a release by.
+    for setting in{% for setting in update_settings %} {{ setting }}{% endfor %}; do
+        key=${setting%%=*}
+        want=${setting#*=}
+        have=$(held "$key")
+        case $have in
+        "$want") ;;
+        '') finding console-updates "$key is missing, not $want" {{ playbooks.updates }} ;;
+        '?') finding console-updates "$key is in a form this does not read, not $want" {{ playbooks.updates }} ;;
+        *) finding console-updates "$key reads $have, not $want" {{ playbooks.updates }} ;;
+        esac
+    done
+fi
 
 exit "$found"

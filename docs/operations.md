@@ -244,7 +244,7 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 | Pulumi SDK + providers, Python deps, Actions versions, `jdx/mise-action` excepted (the row of the `toolchain` and `mise release` groups) | renovate | **noop-automerge workflow** — merges a bump that changes nothing but paths on its allow-list (`uv.lock`, the `packages:` block with the `sdks/` it regenerates) once the preview is proven empty (the zero-diff rule, ci.md) | Automerged when on the list and diff-free; a bump that edits any other path — `pyproject.toml`, an action pin in a workflow — or that produces a real diff is human review; major behind dashboard approval. A `pulumi-kubernetes` release that embeds another Helm SDK than the last moves `mise.toml`'s `helm` and its `mise.lock` entry, by hand, in its own pull request: `update_crds` renders the chart set with that Helm, `tests/test_update_crds.py` holds the pin equal to the release the provider's plugin embeds, and renovate offers the pin nothing (the tools row). physical/gateway.md §4.2 rule 8 holds the server LAN's UPnP opt-in in the console until the bridged `filipowm/unifi` provider's network update keeps the fields it does not model; a bump to a release that does is the trigger to declare it and remove that layer |
 | Every tool `mise.toml` pins under `[tools]`, and every tool `mise.ci.toml` pins for the test jobs of `checks.yml` (the podman their cases run containers on), with uv's second pin (`renovate.json5`'s `constraints.uv`) and mise itself (the `jdx/mise-action` pins, with the `version:` input passed to it, in `checks.yml`, `sdk-regenerate.yml` and the `stack-tools` action, and `renovate.json5`'s `constraints.mise`), but a pin a rule after the `toolchain` rule takes into another group, today `talosctl` (the Talos row), `age` (the state-backend row), `kubeseal` (the k8s-base charts row) and the `vmutils` archive, `github:VictoriaMetrics/VictoriaMetrics` (below); `helm`, which renovate offers nothing because the Kubernetes provider's pull request moves it (the Pulumi SDK and providers row); and `http:dash`, which renovate does not read (the gateway's dash row) | renovate — its `toolchain` group: the mise manager's dependencies and the `renovate-config` manager's `uv`, read from the releases the `mise.toml` pin is read from. mise under its three names, `jdx/mise-action`, `jdx/mise` and the `renovate-config` manager's `mise`, is a group of its own, `mise release`. Rules after the `toolchain` rule take pins out of the group, today `talosctl`, `age`, `kubeseal` and the `vmutils` archive, and with them a major release of the local `postgres` client, which goes into the state-backend appliance group because a test holds its major equal to the appliance image's. `kubeseal` goes into the `in-cluster` group, the k8s-base charts row's, because a test holds it equal to the sealed-secrets chart's `appVersion`. The `vmutils` archive, which puts `vmctl` and `vmalert-tool` on the path, goes into the `victoriametrics` group with the VictoriaMetrics stack chart and the images the monitoring component runs at its release, because a test holds it equal to that chart's `appVersion`. A rule after the `toolchain` rule also takes `helm` out, offering it nothing: the pin is the Helm SDK the Kubernetes provider's plugin embeds, and moves by hand in that provider's pull request (the Pulumi SDK and providers row) | the merge: every CI job that runs a `mise` command installs mise at the workflows' pin and the tools from `mise.toml` and `mise.lock`, and the test jobs of `checks.yml` those from `mise.ci.toml` and `mise.ci.lock` beside them; a workstation takes the tools at its next `mise install`, which leaves a tool it already has at the pinned version as it is installed, so `conda` builds that moved under an unchanged version reach it by `mise install --force <tool>` | Reviewed — every file either group edits, `mise.toml` and the workflows among them, is off noop-automerge's allow-list, so a person merges it; each group travels alone because a pulumi, uv or mise bump changes how every other check runs; major behind dashboard approval. A bump of a `mise.toml` pin is finished by the `mise lock` that moves its entry in `mise.lock`, and of a `mise.ci.toml` pin by the one under `MISE_ENV=ci` that moves its entry in `mise.ci.lock` (the paragraph on recorded bytes above): renovate runs it on the branch with the mise `constraints.mise` names, which a test holds equal to the workflows' pin. Renovate reads that constraint from `main`, so it is the mise a branch's install runs on every branch but the one moving mise, and that is why `mise release` travels apart from the `toolchain` group: it moves no `mise.toml` pin, so it writes no lock, and its pins of mise need none, since they have no entry there and name a version alone (threat-model.md §2.5). Every `mise.lock` change renovate writes is therefore written by the mise that installs it. Lock file maintenance runs over `mise.lock` as `mise lock --bump`, in a pull request of its own: it writes nothing while the lock holds every entry whole, and what it writes otherwise is the `conda` entries mise solves again, under the release age (the paragraph on recorded bytes above). A workstation's own mise follows the workflows' pin, and a person who runs `mise lock` reads `mise version` against that pin first: mise is no tool `mise.toml` pins, so nothing installs it at that release, and two releases write the lock two ways. mise 2026.10.5 writes a `conda` package's key as its file name and solves a `conda` entry under no age; the pinned release writes the key with a tag of the channel directory after an `@`, holds the solve to `mise.toml`'s `minimum_release_age`, and solves again every `conda` entry it finds in the earlier form. So a `mise lock` under the earlier release takes `conda` builds of any age and puts every `conda` key back in the form the next refresh under the pin rewrites. The `mise release` pull request is where a new mise first reads entries earlier ones wrote, `main`'s lock under its `checks`, and a refusal there is answered by `mise lock` with the new mise onto that branch. A run that fails marks `renovate/artifacts` red and leaves the entry unmoved. Without the host's allow-list, a run whose `mise version` probe fails is skipped: the pull request arrives without the entry and without that mark, and `checks` refuses it at the install. Either way a person runs `mise lock <tool>` onto the branch. The `gawk` pin stays on the appliance's line, within which renovate offers nothing: the appliance's Fedora CoreOS major moves it, by the re-check its comment in `mise.toml` describes, which renovate's pull request for that major asks for in its body. The `kubectl` and `cmctl` pins stay on lines the same way, each under an `allowedVersions` bound in `renovate.json5`: `kubectl` on the cluster's Kubernetes minor, which the pull request that moves `versions:kubernetes` onto another minor moves (the Kubernetes version row), and `cmctl` on the line built against the cert-manager chart's minor, which a person moves beside a chart bump onto another minor |
 | The gateway's dash (`mise.toml`'s `http:dash`, the shell the suite runs the device's `#!/bin/sh` templates under) | `gateway-health`'s reading of the device's base, in place of a pull request: no dash release makes the pin stale; a UniFi firmware that changes the gateway's base, its `dash` package or its `/bin/sh` does, and a person installs one by hand (the UDM firmware row). The reading compares the device's Debian release, the version of its `dash` package, Debian revision included, and what its `/bin/sh` resolves to with the base `Gateway` declares, and the daily run of `check-gateway` mails a mismatch (physical/gateway.md §1.6), naming the playbook "The device's base moved" in physical/gateway.md §3, which is the trigger to move the pin. The pin's version is the package's version, which `tests/test_dash_pin.py` holds equal to the declared base's | a person, from that playbook: for another `dash` package, a revision within the release or another release's, the pin moved to that package, its version, snapshot URL and sha256 with it, then `mise lock`; for a `/bin/sh` other than dash, the suite's shell for the device's `#!/bin/sh` templates replaced (`tests/device_shell.py`), with the pin that installs it; then `Gateway`'s declared base moved to what the device reads, which a `physical` push delivers and which clears the finding | Reviewed, with no preview to read: no stack reads the pin, so what the reviewer reads is the suite's run of the device templates' cases under the new pin. The pin follows the device's `dash` package rather than dash's newest release (`mise.toml` says why beside it) |
-| UDM firmware | nobody: the console offers a release on its Updates page, and nothing here reports the offer | a person, from the console, by §2.10's runbook; the console's auto-update of UniFi OS is kept off, and its Updates page shows the switch | Not ours to pin, and never unattended: an update takes the home network down while the device boots, so a person picks the window. The device's services self-heal via on_boot.d, overlay recovery runbook gateway.md §3. A release of the Network application goes by the same runbook. A firmware that changes the device's base or its `/bin/sh` is the gateway's dash row's trigger. A Network application release that gives the controller's objects new ids is §2.8's trigger |
+| UDM firmware | `gateway-health`'s reading of the release of UniFi OS the console is offered, in place of a pull request: the daily run of `check-gateway` mails an offer that `DEFERRED` does not hold (physical/gateway.md §1.6), naming the playbook "A release offered to the gateway" in physical/gateway.md §3. For the Network application nobody: the console offers its release on its Updates page, and nothing here reports that offer | a person, from the console, by §2.10's runbook; the console's auto-update of UniFi OS is kept off, which `gateway-health` holds with the channel it is offered releases from | Not ours to pin, and never unattended: an update takes the home network down while the device boots, so a person picks the window. The device's services self-heal via on_boot.d, overlay recovery runbook gateway.md §3. A release of the Network application goes by the same runbook. A firmware that changes the device's base or its `/bin/sh` is the gateway's dash row's trigger. A Network application release that gives the controller's objects new ids is §2.8's trigger |
 
 ## 2. Upgrade runbooks (census)
 
@@ -1265,9 +1265,18 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 -   **§2.10 The gateway's firmware or its Network application, by
     hand.** Trigger: the console offers the gateway a release of UniFi
     OS or of the Network application, on Settings → Control Plane →
-    Updates, and the operator takes it. UniFi OS installs no release on
-    its own (§1), so an offer of one waits until this runbook runs, and
-    nothing here reports the offer: opening that page is how it is seen.
+    Updates, and the operator takes it. An offer of UniFi OS is mailed
+    by the gateway's daily check, as "A release offered to the gateway"
+    (gateway.md §3). An offer of the Network application is reported by
+    nothing here, and opening that page is how it is seen. UniFi OS
+    installs no release on its own (§1), so an offer of one waits until
+    this runbook runs.
+
+    **An offer of UniFi OS the operator passes over is deferred**, by a
+    pull request that adds the release to `DEFERRED` in
+    `kluster.components.gateway` with the reason beside it (gateway.md
+    §3, the same entry). Until its deploy, the offer is in every daily
+    mail. A release that is offered later is mailed whatever is deferred.
 
     Gist: one product a run, in a window with a person at the device.
     The device is read before, one product moves through the console,
@@ -1769,10 +1778,14 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
         differs, "The device's base moved" is run whole, and the
         readings of gateway.md §1.3 and §4 that are dated to a firmware
         are taken again and restated with theirs.
-    13. **Close.** The console's Updates page is read once more, since a
-        release may move its settings: the auto-update of UniFi OS is
-        off, as §1 has it, and the Network application's switch goes
-        into the run's record as it reads. Then the hold of step 2 is
+    13. **Close.** The settings the console updates by are read once
+        more, since a release may move them. `gw
+        '/data/custom/bin/gateway-health --state'` prints no
+        `console-updates` line, and no `unifi-os` line, which would say
+        that it could not read them. So UniFi OS updates by hand alone,
+        from the declared channel, as §1 has it. The Network
+        application's switch is read on the console's Updates page, and
+        goes into the run's record as it reads. Then the hold of step 2 is
         released:
 
             for w in noop-automerge deploy; do
@@ -1783,10 +1796,14 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
 
         Each workflow prints `active`. Where a merge landed meanwhile,
         `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`
-        applies it. The run's record goes under this entry. The next
-        daily mail of `check-gateway` and the next drift run on
-        `physical` are the run's last two readings, and each is clean
-        but for what step 10 names as a firmware update's own.
+        applies it. The run's record goes under this entry. After a
+        firmware run, the pull request that records it also takes out
+        of `DEFERRED` the release it installed, and any other the
+        console no longer offers. The next daily mail of
+        `check-gateway` and the next drift run on `physical` are the
+        run's last two readings. Each is clean but for what step 10
+        names as a firmware update's own and, after a Network
+        application run, an offer of UniFi OS that still waits.
 
 ## 3. Node replacement and resize runbooks (census)
 
@@ -6363,6 +6380,17 @@ decides how its date is read, in one of three shapes:
 Which anchor each certificate chains to, and each anchor's watch, is
 credentials.md §5.
 
+**Rule: a finding the operator decides to leave standing is excluded
+where the check's expectation is declared, by the thing the decision is
+about, and by a pull request.** The exclusion names one thing, with the
+reason beside it, so the next thing of the same kind is still reported.
+It is never a silence, a list kept outside this repository, or a finding
+left to repeat, which teaches its reader to skip the mail that carries
+it. A silence in alertmanager mutes an alert while it is being answered,
+and records no decision. `DEFERRED` in `kluster.components.gateway` is
+the instance: the releases of UniFi OS offered to the gateway and passed
+over (§2.10).
+
 **The alert contract.** Every workflow here that fails on `main`
 (framework/ci.md §3), and every ops-repo drill and probe above, writes
 its own alert's issue in the ops repo (architecture.md §4.3); what the
@@ -6795,7 +6823,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | Playbook family | Lives in |
 | --- | --- |
 | State backend (cert/CA, PG major, rebuild, age rotation; the state table's daily upkeep, a run that failed or the job gone stale; the cluster's dump, certificate and checkpoint checks, a run that failed or a check gone stale, which §6 there routes to its playbook; a box the checkpoint on `main` does not record) | physical/state-backend.md §6 and §7 |
-| Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
+| Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a release offered to the gateway, an offer that could not be read, the console's update settings, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
 | The homelab host (its root filesystem running out of space, a disk that stalls, a ZFS pool degraded or missing, memory running out, a failed unit; and its kernel-log counter stopped) | physical/homelab-host.md §7 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
 | A node that is not ready, or that booted | §3 here, ahead of §3.1 |

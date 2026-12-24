@@ -20,7 +20,8 @@ stand-ins that answer what a case sets and record what they were asked.
 reports are the ones a case set, and the configuration it assembles is the
 files under the stand-in's tree. The base is read under that tree too: its
 `/etc/debian_version` and its `/bin/sh` are files there, and so are the PD
-lease and the kernel's log. `date` is the host's, except that the time it
+lease, the kernel's log, and the console's record of its last check for a
+release with the installed release beside it. `date` is the host's, except that the time it
 gives for now is the one a case sets, so a case's window is fixed against the
 recorded log it reads. `zstd`, which reads the kernel's log and writes a
 rotated file as the device's rotation does, is the one `mise.lock` holds
@@ -39,6 +40,7 @@ import functools
 import json
 import os
 import re
+import textwrap
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -184,6 +186,91 @@ DEVICE_ZONE = 'America/Los_Angeles'
 #: and the second, so the first falls outside it and every other one inside.
 MORNING = datetime(2026, 12, 3, 8, 0, tzinfo=UTC) + gateway.CARRIER_WINDOW
 
+#: The release of UniFi OS the device runs, as `/usr/lib/version` spells it,
+#: and the one before it, each with the vendor's name for it: the two the
+#: gateway has run on this base.
+RELEASE = ('v6.0.19+7ffc2e2', 'UDMPROSE.al324.v6.0.19.7ffc2e2.261119.2229')
+RELEASE_BEFORE = ('v6.0.17+7bcad58', 'UDMPROSE.al324.v6.0.17.7bcad58.261103.1126')
+
+#: What stands in for the token the console keeps in its record.
+TOKEN = 'stand-in-for-the-consoles-token'
+
+#: When the console last fetched its record, some hours before the daily run.
+FETCHED = MORNING - timedelta(hours=10)
+
+
+def _milliseconds(at: datetime) -> str:
+    return str(int(at.timestamp()) * 1000)
+
+
+#: One release as the console's record describes it, in the shape the record
+#: was read off the gateway in, each value no reading takes replaced by a
+#: stand-in: strings folded over two lines, a list of mappings, and the two
+#: spellings of the release.
+_RELEASE_RECORD = f"""\
+channel: release
+created: '2026-11-19T22:29:00Z'
+file_size: 1000000000
+id: 00000000-0000-0000-0000-000000000000
+platform: UDMPROSE
+product: unifi-dream
+updated: '2026-11-26T00:00:00Z'
+tags:
+  ubnt_version: {RELEASE[1]}
+version: {RELEASE[0]}
+version_major: 6
+version_minor: 0
+version_patch: 19
+version_build: 7ffc2e2
+_links:
+  self:
+    href: >-
+      https://example.com/a-link-long-enough
+      that-it-is-folded
+  upload:
+    - name: data
+      href: >-
+        https://example.com/another-link
+        that-is-folded
+    - name: signature
+      href: >-
+        https://example.com/a-third-link
+        that-is-folded
+cachedAt: {_milliseconds(FETCHED)}
+timestamp: {_milliseconds(FETCHED)}
+"""
+
+#: The console's record while it offers the installed release, which is nothing.
+FIRMWARE_RECORD = f"""\
+latest:
+{textwrap.indent(_RELEASE_RECORD, '  ')}\
+latestByChannel:
+  release:
+{textwrap.indent(_RELEASE_RECORD, '    ')}\
+progress:
+  state: idle
+  url: >-
+    https://example.com/a-download
+    that-is-folded
+  progress: 0
+  bytes: 0
+token: {TOKEN}
+channels:
+  - release
+releaseChannel: release
+update:
+  state: idle
+  failedReason: null
+updatedFrom: {RELEASE_BEFORE[0]}
+autoUpdate:
+  schedule: null
+  includeApplications: false
+  preferencesPrompt: null
+lastUpdateContext: null
+schedule: null
+updateBlockedReason: null
+"""
+
 
 def _renumbered(lease: str, subnets: Mapping[str, IPv6Network]) -> str:
     """`lease` with each line for one of `subnets`' bridges naming that bridge's /64 instead, as the gateway writes it."""
@@ -279,6 +366,10 @@ class _Device:
     #: The kernel's log, where the device keeps it under the stand-in's tree;
     #: a file rotated out of it is beside it, with a suffix appended.
     kernel_log: Path
+    #: The console's record of its last check for a release, and the installed
+    #: release, where the device keeps each under the stand-in's tree.
+    firmware_record: Path
+    firmware_installed: Path
     #: The time `date +%s` gives for now, in seconds since the epoch.
     now: Path
     #: What `ip -o link show host0` prints in each leader's network namespace, one file per leader, and
@@ -394,6 +485,8 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         root / 'addresses',
         root / pd_lease.LEASES.lstrip('/').rpartition('/')[0],
         root / gateway.KERNEL_LOG.lstrip('/').rpartition('/')[0],
+        root / gateway.FIRMWARE_RECORD.lstrip('/').rpartition('/')[0],
+        root / gateway.FIRMWARE_INSTALLED.lstrip('/').rpartition('/')[0],
         etc_networkd,
     ):
         directory.mkdir(parents=True)
@@ -420,6 +513,8 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         addresses=root / 'addresses',
         leases=root / pd_lease.LEASES.lstrip('/'),
         kernel_log=root / gateway.KERNEL_LOG.lstrip('/'),
+        firmware_record=root / gateway.FIRMWARE_RECORD.lstrip('/'),
+        firmware_installed=root / gateway.FIRMWARE_INSTALLED.lstrip('/'),
         now=root / 'now',
         netns=root / 'netns',
         gone=root / 'gone',
@@ -536,6 +631,8 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
     _stub(tools / 'zstd', f'exec {_zstd()} "$@"\n')
     _ = device.now.write_text(f'{int(MORNING.timestamp())}\n')
     _ = device.kernel_log.write_text(CLEAN)
+    _ = device.firmware_record.write_text(FIRMWARE_RECORD)
+    _ = device.firmware_installed.write_text(f'{RELEASE[1]}\n')
     # `vtysh -c 'show bgp neighbors <peer> json'`, which prints what the case
     # set, or fails with what it set; nothing else is modeled.
     _stub(
@@ -885,6 +982,47 @@ def _empty_the_kernel_log(device: _Device) -> None:
     _ = device.kernel_log.write_text('')
 
 
+def _run_the_release_before(device: _Device) -> None:
+    """The device a release behind, so that the one its console's record names is an offer."""
+    _ = device.firmware_installed.write_text(f'{RELEASE_BEFORE[1]}\n')
+
+
+def _empty_the_installed_release(device: _Device) -> None:
+    _ = device.firmware_installed.write_text('')
+
+
+def _remove_the_consoles_record(device: _Device) -> None:
+    device.firmware_record.unlink()
+
+
+def _empty_the_consoles_record(device: _Device) -> None:
+    _ = device.firmware_record.write_text('')
+
+
+def _rewriting(old: str, new: str) -> Callable[[_Device], None]:
+    """The console's record with the first `old` in it replaced: the latest release's, where a key stands twice."""
+
+    def rewrite(device: _Device) -> None:
+        record = device.firmware_record.read_text()
+        assert old in record
+        _ = device.firmware_record.write_text(record.replace(old, new, 1))
+
+    return rewrite
+
+
+def _move_the_clock(device: _Device, now: datetime) -> None:
+    """The device read at `now`, its console having fetched the record as long before as it had before `MORNING`."""
+    _ = device.now.write_text(f'{int(now.timestamp())}\n')
+    record = device.firmware_record.read_text()
+    _ = device.firmware_record.write_text(
+        record.replace(_milliseconds(FETCHED), _milliseconds(now - (MORNING - FETCHED)))
+    )
+
+
+def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
+    return _rewriting(f'cachedAt: {_milliseconds(FETCHED)}', f'cachedAt: {_milliseconds(at)}')
+
+
 @pytest.mark.parametrize(
     ('deviation', 'subject', 'playbook'),
     [
@@ -925,6 +1063,29 @@ def _empty_the_kernel_log(device: _Device) -> None:
         (_take_zstd_away, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_truncate_a_rotated_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_compress_a_rotated_log_in_another_form, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_run_the_release_before, 'unifi-os', gateway.PLAYBOOKS.offer),
+        (_empty_the_installed_release, 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (_remove_the_consoles_record, 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (_empty_the_consoles_record, 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (_rewriting(f'  version: {RELEASE[0]}\n', ''), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (_rewriting(f'ubnt_version: {RELEASE[1]}', 'ubnt_version:'), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (_rewriting(f'  cachedAt: {_milliseconds(FETCHED)}\n', ''), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (
+            _rewriting(f'cachedAt: {_milliseconds(FETCHED)}', 'cachedAt: never'),
+            'unifi-os',
+            gateway.PLAYBOOKS.offer_unread,
+        ),
+        (_fetching_the_record_at(MORNING - timedelta(hours=73)), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (_fetching_the_record_at(MORNING + timedelta(hours=2)), 'unifi-os', gateway.PLAYBOOKS.offer_unread),
+        (_rewriting('releaseChannel: release', 'releaseChannel: beta'), 'console-updates', gateway.PLAYBOOKS.updates),
+        (_rewriting('releaseChannel: release\n', ''), 'console-updates', gateway.PLAYBOOKS.updates),
+        (_rewriting('  schedule: null', "  schedule: '0 3 * * *'"), 'console-updates', gateway.PLAYBOOKS.updates),
+        (_rewriting('  schedule: null', '  schedule:\n    hour: 3'), 'console-updates', gateway.PLAYBOOKS.updates),
+        (
+            _rewriting('includeApplications: false', 'includeApplications: true'),
+            'console-updates',
+            gateway.PLAYBOOKS.updates,
+        ),
     ],
     ids=[
         'machine',
@@ -964,6 +1125,21 @@ def _empty_the_kernel_log(device: _Device) -> None:
         'no-zstd',
         'rotated-log-truncated',
         'rotated-log-in-another-form',
+        'release-offered',
+        'no-installed-release',
+        'no-console-record',
+        'console-record-empty',
+        'no-offered-release',
+        'offered-build-empty',
+        'no-fetch-time',
+        'fetch-time-no-number',
+        'record-too-old',
+        'record-ahead-of-the-clock',
+        'channel-moved',
+        'no-channel',
+        'update-scheduled',
+        'update-scheduled-as-a-mapping',
+        'applications-included',
     ],
 )
 def test_each_deviation_is_exactly_one_finding_that_names_its_subject_and_its_playbook(
@@ -1451,6 +1627,7 @@ def _healthy(_: _Device) -> None:
         _name_another_subnet_in_the_lease,
         _opt_another_network_in,
         _lose_carrier_within_the_window,
+        _run_the_release_before,
     ],
 )
 def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device], None]) -> None:
@@ -1606,7 +1783,7 @@ def test_a_loss_just_after_a_daily_run_is_reported_by_a_later_one(tmp_path: Path
     _lose_carrier_within_the_window(device)
     last = max(_losses_in(LOSSES))
     run_before = last - timedelta(seconds=1)
-    _ = device.now.write_text(f'{int((run_before + runs * gateway.CHECK_SPACING).timestamp())}\n')
+    _move_the_clock(device, run_before + runs * gateway.CHECK_SPACING)
 
     (finding,) = _findings(_read(device))
 
@@ -1617,7 +1794,7 @@ def test_a_loss_older_than_the_window_is_not_reported(tmp_path: Path) -> None:
     device = _device(tmp_path)
     _lose_carrier_within_the_window(device)
     last = max(_losses_in(LOSSES))
-    _ = device.now.write_text(f'{int((last + gateway.CARRIER_WINDOW + timedelta(minutes=1)).timestamp())}\n')
+    _move_the_clock(device, last + gateway.CARRIER_WINDOW + timedelta(minutes=1))
 
     reading = _read(device)
 
@@ -1834,3 +2011,165 @@ def test_the_first_loss_whose_time_date_cannot_read_is_the_one_quoted(tmp_path: 
 
     assert '2 links down' in finding['state']
     assert 'Zed' in finding['state']
+
+
+def test_an_offer_quotes_the_release_as_the_vendor_names_it_and_the_installed_one(tmp_path: Path) -> None:
+    """The finding holds what a deferral copies, and what the device runs."""
+    device = _device(tmp_path)
+    _run_the_release_before(device)
+
+    (finding,) = _findings(_read(device))
+
+    assert RELEASE[0] in finding['state']
+    assert RELEASE_BEFORE[1] in finding['state']
+
+
+@pytest.mark.parametrize(
+    ('deferred', 'reported'),
+    [
+        (RELEASE[0], False),
+        (RELEASE_BEFORE[0], True),
+        # A release that a pattern made of the entry would match, and one the entry starts with.
+        (RELEASE[0].replace('.', 'x').replace('+', '.'), True),
+        (RELEASE[0][:-1], True),
+        (f'{RELEASE[0][:-1]}?', True),
+    ],
+    ids=['the-release', 'another-release', 'near-it', 'its-start', 'a-pattern'],
+)
+def test_a_deferred_release_alone_is_passed_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, deferred: str, reported: bool
+) -> None:
+    monkeypatch.setattr(gateway, 'DEFERRED', frozenset({deferred, 'v5.1.35+0000000'}))
+    device = _device(tmp_path)
+    _run_the_release_before(device)
+
+    findings = _findings(_read(device))
+
+    assert [finding['title'] for finding in findings] == ([gateway.PLAYBOOKS.offer] if reported else [])
+
+
+def test_a_schedule_left_empty_is_none(tmp_path: Path) -> None:
+    """YAML reads a key with no value as null, which is how the console says that it schedules no update."""
+    device = _device(tmp_path)
+    _rewriting('autoUpdate:\n  schedule: null\n', 'autoUpdate:\n  schedule:\n')(device)
+
+    assert _read(device).lines == []
+
+
+def test_the_release_read_is_the_latest_and_not_a_channels(tmp_path: Path) -> None:
+    """The record describes a release once more for each channel, under the same keys a level deeper."""
+    device = _device(tmp_path)
+    latest, channel = (textwrap.indent(_RELEASE_RECORD, indent) for indent in ('  ', '    '))
+    other = channel.replace(RELEASE[0], RELEASE_BEFORE[0]).replace(RELEASE[1], RELEASE_BEFORE[1])
+    record = FIRMWARE_RECORD.replace(f'latest:\n{latest}latestByChannel:\n  release:\n{channel}', '')
+    _ = device.firmware_record.write_text(f'latestByChannel:\n  release:\n{other}latest:\n{latest}{record}')
+
+    assert _read(device).lines == []
+
+
+@pytest.mark.parametrize(
+    'reshape',
+    [
+        _rewriting('latest:\n', 'latest: &latest\n'),
+        _rewriting(f'  version: {RELEASE[0]}\n', f'  version: >-\n    {RELEASE[0]}\n'),
+        _rewriting(f'  version: {RELEASE[0]}\n', f"  version: '{RELEASE[0]}'\n"),
+        _rewriting(f'  version: {RELEASE[0]}\n', f'  version: {RELEASE[0]}\n  version: {RELEASE[0]}\n'),
+        _rewriting(f'  version: {RELEASE[0]}\n', f'  "version": {RELEASE[0]}\n'),
+        _rewriting('  tags:\n', '  tags:\n   \tbuild: 1\n'),
+        _rewriting('latest:\n', 'latest:\n  - a\n'),
+        _rewriting('latest:\n', '---\nlatest:\n'),
+    ],
+    ids=['anchor', 'folded', 'quoted', 'key-twice', 'key-quoted', 'tab', 'list', 'second-document'],
+)
+def test_a_record_in_another_shape_is_unreadable_and_never_nothing_offered(
+    tmp_path: Path, reshape: Callable[[_Device], None]
+) -> None:
+    """Each of these is YAML the reading does not read, or no YAML at all, and says so rather than guess.
+
+    The record is the healthy one but for its shape, so a reading that passed
+    over what it does not know would be silent, as it is where nothing is offered.
+    """
+    device = _device(tmp_path)
+    reshape(device)
+
+    findings = _findings(_read(device))
+
+    assert [finding['title'] for finding in findings] == [gateway.PLAYBOOKS.offer_unread]
+
+
+@pytest.mark.parametrize(
+    'deviation',
+    [
+        _run_the_release_before,
+        _empty_the_installed_release,
+        _fetching_the_record_at(MORNING - timedelta(hours=73)),
+        _rewriting('includeApplications: false', 'includeApplications: true'),
+        # The token's line itself in a shape the reading refuses, and the token
+        # where a value the reading takes was: folded under its key, beside it,
+        # and in a list.
+        _rewriting(f'token: {TOKEN}', f'"token": {TOKEN}'),
+        _rewriting(f'token: {TOKEN}', TOKEN),
+        _rewriting(f'token: {TOKEN}\n', f'token: >-\n{TOKEN}\n'),
+        _rewriting(
+            f'token: {TOKEN}\nchannels:\n  - release\nreleaseChannel: release\n', f'releaseChannel: >-\n  {TOKEN}\n'
+        ),
+        _rewriting('releaseChannel: release\n', f'releaseChannel: {{token: {TOKEN}}}\n'),
+        _rewriting('  schedule: null\n', f'  schedule:\n    - token: {TOKEN}\n'),
+        _rewriting('  schedule: null\n', f'  schedule:\n    token: {TOKEN}\n'),
+        _rewriting('latest:\n', f'latest: {{token: {TOKEN}}}\nnext:\n'),
+    ],
+    ids=[
+        'offer',
+        'no-installed-release',
+        'too-old',
+        'setting',
+        'key-quoted',
+        'line-alone',
+        'line-dedented',
+        'folded',
+        'flow',
+        'list',
+        'mapping',
+        'latest-flow',
+    ],
+)
+def test_no_finding_carries_the_consoles_token(tmp_path: Path, deviation: Callable[[_Device], None]) -> None:
+    """The file the offer is read from holds a token, and the daily mail carries every finding whole."""
+    device = _device(tmp_path)
+    deviation(device)
+    assert TOKEN in device.firmware_record.read_text()
+
+    reading = _read(device)
+
+    assert _findings(reading)
+    assert TOKEN not in '\n'.join((*reading.lines, reading.errors))
+
+
+def test_the_state_alone_leaves_an_offer_out(tmp_path: Path) -> None:
+    """An offer is no departure from the declaration, and neither is a record too old to say what is offered."""
+    device = _device(tmp_path)
+    _run_the_release_before(device)
+    _fetching_the_record_at(MORNING - timedelta(hours=73))(device)
+
+    reading = _read(device, '--state')
+
+    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
+
+
+@pytest.mark.parametrize(
+    'deviation',
+    [
+        _rewriting('  schedule: null', '  schedule: daily'),
+        _remove_the_consoles_record,
+        _empty_the_consoles_record,
+    ],
+    ids=['setting', 'no-console-record', 'console-record-empty'],
+)
+def test_the_state_alone_holds_the_consoles_update_settings(
+    tmp_path: Path, deviation: Callable[[_Device], None]
+) -> None:
+    """The settings are declared, so one that moved is a finding of `--state` too, and so is a record with none to read."""
+    device = _device(tmp_path)
+    deviation(device)
+
+    assert len(_findings(_read(device, '--state'))) == 1
