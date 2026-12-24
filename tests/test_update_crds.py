@@ -41,10 +41,10 @@ import scratch_projects
 from committed_stack_files import StackFiles
 from renovate_config import (
     Json5Object,
-    as_python_spells_it,
-    custom_manager,
+    Pin,
     group,
     matchers,
+    pins_off,
     reaches,
     renovate_config,
 )
@@ -1171,97 +1171,46 @@ def test_a_stack_file_with_no_config_block_overrides_nothing(tmp_path: Path) -> 
 
 # -- renovate's managers on the block ---------------------------------------------
 
-#: What `renovate.json5` reads the block with, one pattern per manager, as
-#: renovate reads each.
-HTTP_CHART_MATCH_STRING = (
-    r'versions:chart-(?<depName>[\w-]+):\s+value:\s+repository: (?<registryUrl>https://\S+)'
-    r'\s+version: (?<currentValue>\S+)'
-)
-OCI_CHART_MATCH_STRING = (
-    r'versions:chart-(?<depName>[\w-]+):\s+value:\s+repository: oci://(?<registry>\S+)'
-    r'\s+version: (?<currentValue>\S+)\s+digest: (?<currentDigest>sha256:[0-9a-f]{64})'
-)
-MANIFEST_MATCH_STRING = (
-    r'versions:manifest-[\w-]+:\s+value:\s+repository: (?<depName>[\w.-]+/[\w.-]+)'
-    r'\s+release: (?<currentValue>\S+)\s+asset: \S+\s+sha256: (?<currentDigest>[0-9a-f]{64})'
-)
-SOURCE_MATCH_STRING = (
-    r'versions:source-[\w-]+:\s+value:\s+repository: (?<depName>[\w.-]+/[\w.-]+)'
-    r'\s+tag: (?<currentValue>\S+)\s+commit: (?<currentDigest>[0-9a-f]{40})'
-)
+
+def read_by_renovate(kind: str) -> list[Pin]:
+    """The pins of a kind that renovate's custom managers read off `Pulumi.yaml`, found by their keys."""
+    return [pin for pin in pins_off(renovate_config(), 'Pulumi.yaml') if pin.text.startswith(f'versions:{kind}-')]
 
 
-def manager(pattern: str) -> Json5Object:
-    """The one custom manager holding `pattern`, which reads `Pulumi.yaml`."""
-    entry = custom_manager(renovate_config(), pattern)
-    assert r'/^Pulumi\.yaml$/' in entry['managerFilePatterns'], (
-        f'the manager reading with {pattern} reads no Pulumi.yaml'
-    )
-    return entry
+def test_renovate_reads_every_chart_pin_through_its_repositorys_data_source() -> None:
+    """Each chart once, from one match: an HTTP one through the Helm data source, an OCI one through the docker one.
 
-
-def test_the_http_chart_manager_reads_every_http_chart_pin_and_nothing_else() -> None:
-    """The chart, its repository and its version, from one match, through the Helm data source."""
-    text = (ROOT / 'Pulumi.yaml').read_text()
-    versions = Versions(ProjectFile(project_config()))
-    entry = manager(HTTP_CHART_MATCH_STRING)
-
-    found = {
-        match['depName']: (match['registryUrl'], match['currentValue'])
-        for match in as_python_spells_it(HTTP_CHART_MATCH_STRING).finditer(text)
-    }
-    expected = {
-        name: (pin.repository, pin.version)
-        for name in ProjectFile(project_config()).names(CHART)
-        if not (pin := versions.chart[name]).oci
-    }
-    assert expected
-    assert found == expected
-    assert entry['datasourceTemplate'] == 'helm'
-
-
-def test_the_oci_chart_manager_reads_every_oci_chart_pin_and_nothing_else() -> None:
-    """The version and the digest from one match, through the docker data source, so a bump moves both.
-
-    The package is the reference Helm pulls: the registry path with the
-    chart's name, which is the key's `<name>`, appended.
+    An HTTP chart is looked up by its name in its repository. An OCI chart's
+    package is the reference Helm pulls, the registry path with the chart's
+    name appended, and its version and digest are read together, so a bump
+    moves both.
     """
-    text = (ROOT / 'Pulumi.yaml').read_text()
-    versions = Versions(ProjectFile(project_config()))
-    entry = manager(OCI_CHART_MATCH_STRING)
+    project = ProjectFile(project_config())
+    pins = [Versions(project).chart[name] for name in project.names(CHART)]
+    # Not vacuous: the block pins charts of both kinds.
+    assert {pin.oci for pin in pins} == {True, False}
 
-    found = {
-        match['depName']: (f'{match["registry"]}/{match["depName"]}', match['currentValue'], match['currentDigest'])
-        for match in as_python_spells_it(OCI_CHART_MATCH_STRING).finditer(text)
+    read = {
+        pin.name: (pin.datasource, pin.registry, pin.package, pin.value, pin.digest) for pin in read_by_renovate(CHART)
     }
-    expected = {
-        name: (f'{pin.repository.removeprefix("oci://")}/{name}', pin.version, pin.digest)
-        for name in ProjectFile(project_config()).names(CHART)
-        if (pin := versions.chart[name]).oci
+    assert read == {
+        pin.name: ('docker', None, f'{pin.repository.removeprefix("oci://")}/{pin.name}', pin.version, pin.digest)
+        if pin.oci
+        else ('helm', pin.repository, pin.name, pin.version, None)
+        for pin in pins
     }
-    assert expected
-    assert found == expected
-    assert entry['packageNameTemplate'] == '{{{registry}}}/{{{depName}}}'
-    assert entry['datasourceTemplate'] == 'docker'
+    assert len(read_by_renovate(CHART)) == len(pins)
 
 
 def test_the_manifest_manager_moves_the_release_and_its_digest_in_one_match() -> None:
     """Apart, a release bump would land with a digest the fetch then refuses."""
-    text = (ROOT / 'Pulumi.yaml').read_text()
-    versions = Versions(ProjectFile(project_config()))
-    entry = manager(MANIFEST_MATCH_STRING)
+    project = ProjectFile(project_config())
+    pins = [Versions(project).manifest[name] for name in project.names(MANIFEST)]
+    assert pins
 
-    found = [
-        (match['depName'], match['currentValue'], match['currentDigest'])
-        for match in as_python_spells_it(MANIFEST_MATCH_STRING).finditer(text)
+    assert [(pin.datasource, pin.package, pin.value, pin.digest) for pin in read_by_renovate(MANIFEST)] == [
+        ('github-release-attachments', pin.repository, pin.release, pin.sha256) for pin in pins
     ]
-    expected = [
-        ((pin := versions.manifest[name]).repository, pin.release, pin.sha256)
-        for name in ProjectFile(project_config()).names(MANIFEST)
-    ]
-    assert expected
-    assert found == expected
-    assert entry['datasourceTemplate'] == 'github-release-attachments'
 
 
 def test_the_source_manager_moves_the_tag_and_its_commit_in_one_match() -> None:
@@ -1269,21 +1218,13 @@ def test_the_source_manager_moves_the_tag_and_its_commit_in_one_match() -> None:
 
     Apart, a bump would land with the files fetched at the commit before it.
     """
-    text = (ROOT / 'Pulumi.yaml').read_text()
-    versions = Versions(ProjectFile(project_config()))
-    entry = manager(SOURCE_MATCH_STRING)
+    project = ProjectFile(project_config())
+    pins = [Versions(project).source[name] for name in project.names(SOURCE)]
+    assert pins
 
-    found = [
-        (match['depName'], match['currentValue'], match['currentDigest'])
-        for match in as_python_spells_it(SOURCE_MATCH_STRING).finditer(text)
+    assert [(pin.datasource, pin.package, pin.value, pin.digest) for pin in read_by_renovate(SOURCE)] == [
+        ('github-tags', pin.repository, pin.tag, pin.commit) for pin in pins
     ]
-    expected = [
-        ((pin := versions.source[name]).repository, pin.tag, pin.commit)
-        for name in ProjectFile(project_config()).names(SOURCE)
-    ]
-    assert expected
-    assert found == expected
-    assert entry['datasourceTemplate'] == 'github-tags'
 
 
 #: The data sources the block's in-cluster pins are read through: the two chart
@@ -1335,11 +1276,7 @@ def test_the_in_cluster_rule_groups_what_the_block_managers_read() -> None:
 
     assert rule['matchFileNames'] == ['Pulumi.yaml']
     assert set(rule['matchDatasources']) == IN_CLUSTER_DATASOURCES
-    read_through = {
-        entry['datasourceTemplate']
-        for pattern in (HTTP_CHART_MATCH_STRING, OCI_CHART_MATCH_STRING, MANIFEST_MATCH_STRING, SOURCE_MATCH_STRING)
-        for entry in [manager(pattern)]
-    }
+    read_through = {pin.datasource for kind in (CHART, MANIFEST, SOURCE) for pin in read_by_renovate(kind)}
     assert read_through <= IN_CLUSTER_DATASOURCES
     assert in_cluster < gateway
 

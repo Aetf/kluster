@@ -46,7 +46,7 @@ import pinned_tools
 import process_sessions
 import pytest
 import yaml
-from renovate_config import matchers, reaches, renovate_config
+from renovate_config import matchers, pins_off, reaches, renovate_config
 from ruamel.yaml import YAML
 
 from kluster import conventions
@@ -338,14 +338,9 @@ def test_renovate_moves_both_pins_in_one_pull_request() -> None:
     """
     config = renovate_config()
 
-    (manager,) = [
-        entry
-        for entry in config['customManagers']
-        if r'/^Pulumi\.yaml$/' in entry['managerFilePatterns']
-        and any('versions:talos' in pattern for pattern in entry['matchStrings'])
-    ]
-    depname = manager['depNameTemplate']
-    datasource = manager['datasourceTemplate']
+    (pin,) = [pin for pin in pins_off(config, 'Pulumi.yaml') if pin.text.startswith('versions:talos:')]
+    depname = pin.name
+    datasource = pin.datasource
 
     rules = config['packageRules']
     (toolchain,) = [

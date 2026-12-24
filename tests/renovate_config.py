@@ -6,10 +6,11 @@ twice taking its last value. A suite holds a rule by reading its parsed
 value, so a string is the value renovate reads, every escape undone, and a
 file that is not JSON5 fails every suite that reads it, as it stops renovate.
 
-A custom manager's `matchStrings` are regular expressions, which a suite
-holds by writing each one out in Python and checking it two ways: that
-`renovate.json5` holds exactly that pattern (`custom_manager`), and that the
-pattern matches the file it is meant to read (`as_python_spells_it`).
+A custom manager's `matchStrings` are regular expressions, and no suite
+writes one out: `pins_off` applies the managers of `renovate.json5` to a file
+of the repository as renovate does, and gives each pin with what renovate
+looks it up and moves it by, which a suite holds to the pins the program
+reads. A manager set in a way that reading does not hold fails it.
 
 A suite that holds which rules an update reaches reads each rule's match
 patterns the way renovate does: `matches` for one pattern, `reaches` for a
@@ -29,6 +30,8 @@ from __future__ import annotations
 import fnmatch
 import functools
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -40,6 +43,8 @@ type Json5Object = dict[str, Any]
 #: The values an update presents to a rule's matchers, by matcher.
 type Presents = dict[str, tuple[str, ...]]
 
+ROOT = Path(__file__).parent.parent
+
 
 @functools.cache
 def renovate_config() -> Json5Object:
@@ -49,14 +54,7 @@ def renovate_config() -> Json5Object:
     cases or all of a run that has no workers, so a case that needs a
     variant copies it first, with `copy.deepcopy`.
     """
-    return json5.loads((Path(__file__).parent.parent / 'renovate.json5').read_text())
-
-
-def custom_manager(config: Json5Object, match_string: str) -> Json5Object:
-    """The one custom manager whose `matchStrings` hold `match_string`, as renovate reads the string."""
-    holding = [manager for manager in config['customManagers'] if match_string in manager['matchStrings']]
-    assert len(holding) == 1, f'{len(holding)} custom managers read with {match_string}'
-    return holding[0]
+    return json5.loads((ROOT / 'renovate.json5').read_text())
 
 
 def matchers(rule: Json5Object) -> list[str]:
@@ -70,8 +68,11 @@ def group(rule: Json5Object) -> list[str]:
 
 
 def as_python_spells_it(pattern: str) -> re.Pattern[str]:
-    """`pattern` compiled as Python spells it: a named group is `(?P<...>`, renovate's regex engine writes `(?<...>`."""
-    return re.compile(pattern.replace('(?<', '(?P<'))
+    """`pattern` compiled as Python spells it: a named group is `(?P<...>`, renovate's regex engine writes `(?<...>`.
+
+    A class such as `\\w` holds ASCII alone, as it does to that engine.
+    """
+    return re.compile(pattern.replace('(?<', '(?P<'), re.ASCII)
 
 
 def _regex(pattern: str) -> tuple[str, re.RegexFlag] | None:
@@ -208,6 +209,165 @@ def provably_matches(rule: Json5Object, presents: Presents) -> bool:
         if not any(_settled(pattern, value) for pattern in patterns for value in values):
             return False
     return True
+
+
+@dataclass(frozen=True)
+class Pin:
+    """One pin a custom manager reads off a file, by the fields renovate looks it up and moves it by.
+
+    `name` is what a rule's `matchDepNames` sees and `package` what the data
+    source is asked for; each is the other where the manager gives one alone.
+    """
+
+    text: str
+    """The text the manager matched, which holds the pin."""
+
+    datasource: str
+    name: str
+    package: str
+    value: str | None
+    digest: str | None
+    registry: str | None
+    """The registry's URL as the manager gives it, before renovate normalizes it."""
+
+    versioning: str | None
+    extract_version: str | None
+
+
+#: The fields a custom manager gives a pin, by renovate's names, each from the
+#: match string's group of that name or from the manager's `<field>Template`.
+_FIELDS = (
+    'datasource',
+    'depName',
+    'packageName',
+    'currentValue',
+    'currentDigest',
+    'registryUrl',
+    'versioning',
+    'extractVersion',
+)
+
+#: Every key of a custom manager this reading holds; `depType` says which rules
+#: see the pin and not which pin is read. Another key, such as `enabled`,
+#: might change that.
+_MANAGER_KEYS = {
+    'customType',
+    'description',
+    'managerFilePatterns',
+    'matchStrings',
+    'matchStringsStrategy',
+    'depTypeTemplate',
+    *(f'{field}Template' for field in _FIELDS),
+}
+
+#: A group's captured text in a template, unescaped; the rest of the template
+#: language is not read here.
+_CAPTURED = re.compile(r'\{\{\{(\w+)\}\}\}')
+
+
+def _groups(patterns: list[re.Pattern[str]], text: str, *, recursive: bool) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each match of a manager's match strings: the text matched, and what its groups captured.
+
+    By default, renovate's `any`, each pattern is searched for in the whole
+    text and each match is a pin. `recursive` searches for each pattern after
+    the first inside each match of the one before it, and the last one's
+    matches are the pins, each with every group on the way to it.
+    """
+    if not recursive:
+        yield from ((found[0], found.groupdict()) for pattern in patterns for found in pattern.finditer(text))
+        return
+    first, *rest = patterns
+    for found in first.finditer(text):
+        if not rest:
+            yield found[0], found.groupdict()
+            continue
+        for matched, captured in _groups(rest, found[0], recursive=True):
+            yield matched, found.groupdict() | captured
+
+
+def _expanded(template: str, captured: dict[str, Any]) -> str:
+    """A manager's template with each group it names filled in."""
+    names = _CAPTURED.findall(template)
+    assert '{{' not in _CAPTURED.sub('', template), f'{template} is a template this reading does not expand'
+    assert all(captured.get(name) for name in names), f'{template} names a group the match does not capture'
+    return _CAPTURED.sub(lambda named: captured[named[1]], template)
+
+
+def pins_read(manager: Json5Object, text: str) -> list[Pin]:
+    """The pins a custom manager reads off `text`, in the order it reads them.
+
+    Renovate's `regex` manager
+    (https://github.com/renovatebot/renovate/tree/45.39.1/lib/modules/manager/custom/regex):
+    a field is the manager's template for it, or else the group of that name,
+    where it captured anything; and a match with no name, no data source, or
+    neither a version nor a digest is dropped without a word, as it is here.
+
+    A manager set in a way this reading does not hold fails it: another
+    `customType`, the `combination` strategy, a key or a template it does not
+    know, and a match string the two regex engines read apart, one with a `$`
+    among them, which Python also matches before a file's last newline.
+    """
+    unread = manager.keys() - _MANAGER_KEYS
+    assert not unread, f'{sorted(unread)} might change what renovate reads, which is not read here:\n{manager}'
+    assert manager.get('customType') == 'regex', f'a manager of another type is not read here:\n{manager}'
+    strategy = manager.get('matchStringsStrategy', 'any')
+    assert strategy in {'any', 'recursive'}, f'the {strategy} strategy is not read here:\n{manager}'
+    for written in manager['matchStrings']:
+        unsettled = _UNSETTLED_REGEX.search(written) or re.search(r'(?<!\\)\$', written)
+        assert not unsettled, f'{written} is no match string this reading holds'
+
+    pins: list[Pin] = []
+    patterns = [as_python_spells_it(written) for written in manager['matchStrings']]
+    for matched, captured in _groups(patterns, text, recursive=strategy == 'recursive'):
+        fields = {
+            field: _expanded(manager[f'{field}Template'], captured)
+            if f'{field}Template' in manager
+            else captured.get(field) or None
+            for field in _FIELDS
+        }
+        datasource = fields['datasource']
+        name = fields['depName'] or fields['packageName']
+        if not datasource or not name or not (fields['currentValue'] or fields['currentDigest']):
+            continue
+        pins.append(
+            Pin(
+                text=matched,
+                datasource=datasource,
+                name=name,
+                package=fields['packageName'] or name,
+                value=fields['currentValue'],
+                digest=fields['currentDigest'],
+                registry=fields['registryUrl'],
+                versioning=fields['versioning'],
+                extract_version=fields['extractVersion'],
+            )
+        )
+    return pins
+
+
+def reads(manager: Json5Object, path: str) -> bool:
+    """Whether a custom manager reads the file at `path`, given from the repository's root.
+
+    A manager whose file patterns might match the path and are not proved to
+    (`matches`) fails the reading.
+    """
+    patterns = manager['managerFilePatterns']
+    if not any(matches(pattern, path) for pattern in patterns):
+        return False
+    assert provably_matches({'matchFileNames': patterns}, {'matchFileNames': (path,)}), (
+        f'whether this manager reads {path} is not read here:\n{manager}'
+    )
+    return True
+
+
+def pins_off(config: Json5Object, path: str) -> list[Pin]:
+    """Every pin the custom managers read off the repository's file at `path`, manager by manager.
+
+    A pin two managers read is given twice. What keeps renovate from the file
+    altogether, `ignorePaths` or a preset's, is not read.
+    """
+    text = (ROOT / path).read_text()
+    return [pin for manager in config['customManagers'] if reads(manager, path) for pin in pins_read(manager, text)]
 
 
 def _enabled(setting: Json5Object) -> bool | None:

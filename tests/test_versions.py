@@ -19,7 +19,7 @@ from typing import cast
 
 import pulumi
 import pytest
-from renovate_config import Json5Object, as_python_spells_it, custom_manager, enabled, renovate_config
+from renovate_config import Json5Object, Pin, as_python_spells_it, enabled, pins_off, renovate_config
 
 from kluster.lib.versions import (
     CHART,
@@ -406,39 +406,34 @@ def test_a_talos_pin_that_is_not_a_release_tag_is_refused_by_name(value: str) ->
 # --------------------------------------------------------------------------
 # Renovate moves every image pin.
 
-#: The image manager's pattern, as renovate reads it: the dependency
-#: is the reference before the tag, the version the tag.
-IMAGE_MATCH_STRING = r'versions:image-(?<key>[\w-]+):\s*(?<depName>\S+?):(?<currentValue>[^\s:@/]+)@(?<currentDigest>sha256:[0-9a-f]{64})'
+#: An image pin's key in `Pulumi.yaml`, whose `<name>` renovate does not capture.
+IMAGE_KEY = re.compile(r'versions:image-([\w-]+):')
 
 
-def _image_lines() -> list[str]:
-    return re.findall(r'^\s*versions:image-.*$', (ROOT / 'Pulumi.yaml').read_text(), re.MULTILINE)
-
-
-def _read_by_renovate(line: str) -> re.Match[str]:
-    found = as_python_spells_it(IMAGE_MATCH_STRING).search(line)
-    assert found is not None, f'renovate reads nothing off {line.strip()!r}'
-    return found
+def _read_by_renovate() -> list[tuple[str, Pin]]:
+    """Every image pin the custom managers read off `Pulumi.yaml`, beside the name in its key."""
+    read = pins_off(renovate_config(), 'Pulumi.yaml')
+    return [(key[1], pin) for pin in read if (key := IMAGE_KEY.search(pin.text))]
 
 
 def test_renovate_reads_every_image_pin_whole() -> None:
-    """Every image pin is one renovate reads, as the reference the program pulls by.
+    """Every image pin is one renovate reads, once, as the reference the program pulls by.
 
     Renovate reads its configuration from the default branch, so a pin its
     pattern does not reach, or reaches only in part, sits on its release
     without a word: a pin with no digest is not read at all, and one whose
     repository the pattern cut short would be looked up as another image.
     """
-    # The pattern without the key's group is the one the file holds.
-    _ = custom_manager(renovate_config(), IMAGE_MATCH_STRING.replace('(?<key>[\\w-]+)', '[\\w-]+'))
-
     project = ProjectFile(project_block())
     pins = Versions(project).image
-    lines = _image_lines()
-    assert len(lines) == len(project.names(IMAGE))
-    for line in lines:
-        found = _read_by_renovate(line)
-        assert pins[found['key']] == ImagePin(found['depName'], found['currentValue'], found['currentDigest'])
+    names = project.names(IMAGE)
+    assert names
+
+    read = [(name, pin.datasource, pin.name, pin.package, pin.value, pin.digest) for name, pin in _read_by_renovate()]
+    assert sorted(read, key=lambda pin: pin[0]) == [
+        (name, 'docker', pins[name].repository, pins[name].repository, pins[name].tag, pins[name].digest)
+        for name in sorted(names)
+    ]
 
 
 # A model of the two versionings an image pin is read under, enough to say
@@ -687,10 +682,9 @@ def _pinned() -> dict[str, list[str]]:
     A line renovate reads nothing off is left to the case that requires it to.
     """
     pinned: dict[str, list[str]] = {}
-    for line in _image_lines():
-        found = as_python_spells_it(IMAGE_MATCH_STRING).search(line)
-        if found is not None:
-            pinned.setdefault(found['depName'], []).append(found['currentValue'])
+    for _, pin in _read_by_renovate():
+        if pin.value is not None:
+            pinned.setdefault(pin.name, []).append(pin.value)
     return pinned
 
 

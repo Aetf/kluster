@@ -8,21 +8,13 @@ metadata through a custom data source.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
-from renovate_config import as_python_spells_it, custom_manager, effective, group, renovate_config
+from renovate_config import Pin, effective, group, pins_off, renovate_config
 
 from kluster.lib.state_backend import settings
 
 ROOT = Path(__file__).parent.parent
-SETTINGS = ROOT / 'src' / 'kluster' / 'lib' / 'state_backend' / 'settings.py'
-
-#: The manager's pattern, as Python writes it out: the release, and on the
-#: next line its digest, captured together so a bump moves both.
-MATCH_STRING = r"FCOS_RELEASE = '(?<currentValue>[\d.]+)'\nFCOS_ARTIFACT_SHA256 = '(?<currentDigest>[0-9a-f]{64})'"
-#: The data source the manager reads, named in the file's `customDatasources`.
-DATASOURCE = 'fedora-coreos-stable'
 
 
 def _settings_path() -> str:
@@ -30,25 +22,24 @@ def _settings_path() -> str:
     return Path(settings.__file__).resolve().relative_to(ROOT.resolve()).as_posix()
 
 
-def test_one_manager_captures_the_release_and_its_digest_as_the_settings_hold_them() -> None:
-    _ = custom_manager(renovate_config(), MATCH_STRING)
-
-    (found,) = as_python_spells_it(MATCH_STRING).finditer(SETTINGS.read_text())
-
-    assert found.group('currentValue') == settings.FCOS_RELEASE
-    assert found.group('currentDigest') == settings.FCOS_ARTIFACT_SHA256
+def _pin() -> Pin:
+    """The one pin the custom managers read the release off the settings as."""
+    read = [pin for pin in pins_off(renovate_config(), _settings_path()) if pin.value == settings.FCOS_RELEASE]
+    assert len(read) == 1, f'the custom managers read the release off the settings {len(read)} times, not once: {read}'
+    return read[0]
 
 
-def test_the_manager_reads_the_stream_through_its_own_data_source() -> None:
-    config = renovate_config()
-    manager = custom_manager(config, MATCH_STRING)
+def test_one_manager_captures_the_release_and_its_digest_together() -> None:
+    # Apart, a bump would land the release with a digest the next upload refuses.
+    assert _pin().digest == settings.FCOS_ARTIFACT_SHA256
 
-    assert manager['datasourceTemplate'] == f'custom.{DATASOURCE}'
-    # The file the manager reads is the module the pin lives in, wherever it moves.
-    (pattern,) = manager['managerFilePatterns']
-    assert re.fullmatch(pattern.removeprefix('/').removesuffix('/'), _settings_path())
 
-    entry = config['customDatasources'][DATASOURCE]
+def test_the_manager_reads_the_stream_through_a_data_source_of_its_own() -> None:
+    # Renovate names a data source the configuration declares by this prefix.
+    custom, _, declared = _pin().datasource.partition('.')
+    assert custom == 'custom'
+
+    entry = renovate_config()['customDatasources'][declared]
     assert entry['defaultRegistryUrlTemplate'] == settings.FCOS_STREAM_URL
     # The transform reads the release and the digest of the very artifact the
     # settings pin and the upload fetches: the compressed `oraclecloud` disk of
@@ -84,7 +75,8 @@ def test_the_manager_falls_in_the_appliances_group() -> None:
             'matchUpdateTypes': ('minor',),
         }
 
-    rule = effective(config, release('fedora-coreos', f'custom.{DATASOURCE}'), 'groupSlug')
+    pin = _pin()
+    rule = effective(config, release(pin.name, pin.datasource), 'groupSlug')
     image = effective(config, release(settings.POSTGRES_REPOSITORY, 'docker'), 'groupSlug')
     assert rule is not None, 'no rule names the group a release of the stream travels in'
     assert image is not None

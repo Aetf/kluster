@@ -18,9 +18,18 @@ The suites hold `renovate.json5` with the reading, and clear a rule when it
 says the rule misses, so the reading may report a match renovate would not
 make but never miss one renovate makes. The cases below spell each pattern
 as its value, the string renovate reads once the file is parsed.
+
+A custom manager's reading of a file is
+`lib/modules/manager/custom/regex/strategies.ts` and `utils.ts` beside it,
+at renovate 45.39.1
+(https://github.com/renovatebot/renovate/tree/45.39.1/lib/modules/manager/custom/regex).
+It is held the other way about: a manager the reading does not hold fails it,
+since a pin read that renovate does not read is one that never moves.
 """
 
 from __future__ import annotations
+
+import re
 
 import pytest
 from renovate_config import (
@@ -30,8 +39,10 @@ from renovate_config import (
     enabled,
     matches,
     next_line,
+    pins_read,
     provably_matches,
     reaches,
+    reads,
     renovate_config,
 )
 
@@ -189,7 +200,7 @@ def test_a_rule_that_might_not_apply_does_not_decide_whether_an_update_is_kept(s
     patch = {'matchDepNames': ('talosctl',), 'matchUpdateTypes': ('patch',)}
     assert reaches(rule, patch)
     assert not provably_matches(rule, patch)
-    with pytest.raises(AssertionError, match='is not read here'):
+    with pytest.raises(AssertionError):
         _ = enabled(_patches_off(rule), patch)
 
 
@@ -210,21 +221,16 @@ def test_a_rule_without_a_bound_has_none() -> None:
 
 
 @pytest.mark.parametrize(
-    ('pattern', 'failure'),
-    [
-        ('<2.0.0', 'is not a pattern'),
-        (r'!/^2\./', 'is negated'),
-        (r'/^{{major}}\./', 'is a template'),
-        (r'/^(?!2\.)/', 'is no regex this reading holds'),
-    ],
+    'pattern',
+    ['<2.0.0', r'!/^2\./', r'/^{{major}}\./', r'/^(?!2\.)/'],
     ids=['range', 'negated', 'template', 're2-refuses'],
 )
-def test_a_bound_the_reading_does_not_hold_fails(pattern: str, failure: str) -> None:
+def test_a_bound_the_reading_does_not_hold_fails(pattern: str) -> None:
     """A range is read in the dependency's versioning, a negation inverts, a template is expanded first.
 
     And a lookahead RE2 refuses leaves renovate with no regex, so it rejects the setting.
     """
-    with pytest.raises(AssertionError, match=failure):
+    with pytest.raises(AssertionError, match=re.escape(pattern)):
         _ = allowed_versions({'allowedVersions': pattern})
 
 
@@ -234,3 +240,79 @@ def test_a_bound_the_reading_does_not_hold_fails(pattern: str, failure: str) -> 
 )
 def test_the_next_line_is_the_next_minor(version: str, following: str) -> None:
     assert next_line(version) == following
+
+
+#: A custom manager that reads `tool = <owner>/<name> <version>`, and a file of two such lines and one with no version.
+TOOLS: Json5Object = {
+    'customType': 'regex',
+    'managerFilePatterns': [r'/^tools\.txt$/'],
+    'matchStrings': [r'tool = (?<depName>[\w-]+/(?<short>[\w-]+)) ?(?<currentValue>\d[\d.]*)?'],
+    'datasourceTemplate': 'github-releases',
+}
+TOOLS_FILE = 'tool = siderolabs/talos 1.13.9\ntool = aetf/unversioned\ntool = FiloSottile/age 1.2.1\n'
+
+
+def test_a_custom_managers_pin_is_each_match_with_a_name_a_data_source_and_a_version() -> None:
+    """A match of any of the match strings is one, and one with neither version nor digest is dropped."""
+    another = r'tool = (?<depName>FiloSottile/age) (?<currentValue>\S+)'
+    pins = pins_read({**TOOLS, 'matchStrings': [*TOOLS['matchStrings'], another]}, TOOLS_FILE)
+
+    assert [(pin.datasource, pin.name, pin.package, pin.value, pin.digest) for pin in pins] == [
+        ('github-releases', 'siderolabs/talos', 'siderolabs/talos', '1.13.9', None),
+        ('github-releases', 'FiloSottile/age', 'FiloSottile/age', '1.2.1', None),
+        ('github-releases', 'FiloSottile/age', 'FiloSottile/age', '1.2.1', None),
+    ]
+    assert pins_read({key: value for key, value in TOOLS.items() if key != 'datasourceTemplate'}, TOOLS_FILE) == []
+
+
+def test_a_managers_template_wins_over_the_capture_and_is_expanded_with_the_groups() -> None:
+    templates = {'depNameTemplate': 'the-tool', 'packageNameTemplate': 'mirror/{{{short}}}'}
+    (talos, _) = pins_read({**TOOLS, **templates}, TOOLS_FILE)
+
+    assert (talos.name, talos.package) == ('the-tool', 'mirror/talos')
+
+
+def test_a_recursive_managers_pins_are_the_last_patterns_matches_inside_the_first_ones() -> None:
+    """Each pin carries the groups of every match around it, and a match outside the first pattern's is none."""
+    recursive: Json5Object = {
+        **TOOLS,
+        'matchStringsStrategy': 'recursive',
+        'matchStrings': [r'(?<depName>\w+) = \[[^\]]*\]', r'"(?<currentValue>[^"]+)"'],
+    }
+    pins = pins_read(recursive, 'inside = ["1.0", "2.0"]\noutside = "3.0"\n')
+
+    assert [(pin.name, pin.value) for pin in pins] == [('inside', '1.0'), ('inside', '2.0')]
+
+
+@pytest.mark.parametrize(
+    'setting',
+    [
+        {'customType': 'jsonata'},
+        {'matchStringsStrategy': 'combination'},
+        {'enabled': False},
+        {'packageNameTemplate': 'mirror/{{short}}'},
+        {'packageNameTemplate': '{{{absent}}}'},
+        {'matchStrings': [r'tool = (?!aetf)(?<depName>\S+) (?<currentValue>\S+)']},
+        {'matchStrings': [r'tool = (?<depName>\S+) (?<currentValue>\S+)$']},
+    ],
+    ids=[
+        'another-type',
+        'combination',
+        'a-key-not-known',
+        'another-template-syntax',
+        'a-group-not-captured',
+        're2-refuses',
+        'an-end-of-text',
+    ],
+)
+def test_a_manager_the_reading_does_not_hold_fails_it(setting: Json5Object) -> None:
+    """Each is the manager the cases above read with, with one thing set that might read another pin or none."""
+    with pytest.raises(AssertionError):
+        _ = pins_read({**TOOLS, **setting}, TOOLS_FILE)
+
+
+def test_a_manager_that_only_might_read_a_file_fails_the_reading() -> None:
+    assert reads(TOOLS, 'tools.txt')
+    assert not reads(TOOLS, 'docs/tools.txt')
+    with pytest.raises(AssertionError):
+        _ = reads({**TOOLS, 'managerFilePatterns': ['tools.*']}, 'tools.txt')

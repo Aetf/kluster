@@ -49,7 +49,7 @@ from credentials_command_tree import tree
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from gateway_services import caddy, served
-from renovate_config import Json5Object, as_python_spells_it, custom_manager, renovate_config
+from renovate_config import Json5Object, pins_off, renovate_config
 from workflow_files import (
     GITHUB,
     github_name,
@@ -3203,49 +3203,34 @@ def test_the_crd_sdk_was_generated_from_the_committed_bundle() -> None:
     assert sorted(generated - bundle) == [], f'in the SDK and not the bundle{stale}'
 
 
-#: What `renovate.json5` reads the block with, as renovate reads each pattern:
-#: one pattern for the bridge release, which every entry pins and
-#: one bump moves everywhere, and one for the provider each entry is
-#: parameterized with.
-BRIDGE_MATCH_STRING = r'source: terraform-provider\s+version: (?<currentValue>\d[\d.]*)'
-PROVIDER_MATCH_STRING = (
-    r'source: terraform-provider\s+version: [\d.]+\s+parameters:\s+'
-    r'- (?<depName>[\w.-]+/[\w.-]+)\s+- (?<currentValue>\d[\d.]*)'
-)
+#: The bridge's repository on GitHub, whose releases renovate reads its version
+#: from.
+BRIDGE_REPOSITORY = 'pulumi/pulumi-terraform-provider'
 
 
 def test_renovate_reads_every_entry_of_the_packages_block() -> None:
-    """The two managers reach every pin the block holds, and the pins they read are the block's.
+    """The custom managers reach every pin the block holds, and the pins they read are the block's.
 
-    Renovate reads its configuration from the default branch, so a pattern
-    that stopped matching an entry -- a key renamed, a line inserted between
-    the two it spans -- would open no pull request and report nothing. Holding
-    the pattern here, against the block as written, is what makes that a red
-    check on the change that did it.
+    The bridge release, which every entry pins and one bump moves everywhere,
+    and the provider each entry is parameterized with. Renovate reads its
+    configuration from the default branch, so a pattern that stopped matching
+    an entry -- a key renamed, a line inserted between the two it spans --
+    would open no pull request and report nothing. Reading the block as
+    written with the managers here is what makes that a red check on the
+    change that did it.
     """
-    text = PULUMI_YAML.read_text()
     declared = _declared_packages()
+    pins = pins_off(renovate_config(), 'Pulumi.yaml')
 
-    _ = custom_manager(renovate_config(), BRIDGE_MATCH_STRING)
-    _ = custom_manager(renovate_config(), PROVIDER_MATCH_STRING)
-
-    bridges = [found.group('currentValue') for found in as_python_spells_it(BRIDGE_MATCH_STRING).finditer(text)]
-    providers = {
-        (found.group('depName'), found.group('currentValue'))
-        for found in as_python_spells_it(PROVIDER_MATCH_STRING).finditer(text)
-    }
+    bridges = [pin.value for pin in pins if pin.name == BRIDGE_REPOSITORY]
+    providers = [(pin.name, pin.value) for pin in pins if pin.datasource == BRIDGE]
 
     assert bridges == [entry.bridge for entry in declared.values()]
-    assert providers == {(entry.provider, entry.version) for entry in declared.values()}
-
-
-#: What `renovate.json5` reads the `crds` entry's provider release with,
-#: spelled as Python spells the pattern.
-PROVIDER_RELEASE_MATCH_STRING = r'source: kubernetes\s+version: (?<currentValue>\d[\d.]*)'
+    assert providers == [(entry.provider, entry.version) for entry in declared.values()]
 
 
 def test_renovate_reads_the_crd_entrys_provider_as_the_pinned_dependency() -> None:
-    """The manager on the `crds` entry reads the release `pyproject.toml` pins, as that same dependency.
+    """A custom manager reads the release `pyproject.toml` pins off the `crds` entry, as that same dependency.
 
     The same name through the same data source is what lets renovate see one
     dependency in two files, propose one release for both, and the `kubernetes
@@ -3253,16 +3238,13 @@ def test_renovate_reads_the_crd_entrys_provider_as_the_pinned_dependency() -> No
     matching the entry would leave the pin to move alone, which the held-equal
     case above then turns red on every provider bump.
     """
-    manager = custom_manager(renovate_config(), PROVIDER_RELEASE_MATCH_STRING)
-    found = [
-        match.group('currentValue')
-        for match in as_python_spells_it(PROVIDER_RELEASE_MATCH_STRING).finditer(PULUMI_YAML.read_text())
+    read = [
+        (pin.datasource, pin.package, pin.value)
+        for pin in pins_off(renovate_config(), 'Pulumi.yaml')
+        if pin.name == 'pulumi-kubernetes'
     ]
 
-    assert found == [str(_block()[CRDS]['version'])]
-    assert manager['depNameTemplate'] == 'pulumi-kubernetes'
-    assert manager['datasourceTemplate'] == 'pypi'
-    assert r'/^Pulumi\.yaml$/' in manager['managerFilePatterns']
+    assert read == [('pypi', 'pulumi-kubernetes', str(_block()[CRDS]['version']))]
 
 
 def test_the_unattended_route_for_a_bump_sets_aside_the_block_and_nothing_else() -> None:

@@ -44,7 +44,7 @@ import pytest
 import yaml
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-from renovate_config import Json5Object, allowed_versions, as_python_spells_it, custom_manager, renovate_config
+from renovate_config import Json5Object, Pin, allowed_versions, as_python_spells_it, pins_off, renovate_config
 from workflow_files import Condition, mapping, read_workflow, workflow_on
 
 from kluster.lib import Refused
@@ -786,19 +786,37 @@ def test_only_main_publishes() -> None:
 # --------------------------------------------------------------------------
 # Renovate keeps the pins current.
 
-#: What `renovate.json5` reads a conf's pins with, as renovate reads each
-#: pattern: a version with its digest on the next line, and a whole
-#: `<tag>@<digest>` in one value.
-CONF_VERSION_MATCH_STRING = (
-    r'# renovate: datasource=(?<datasource>\S+) depName=(?<depName>\S+)'
-    r'(?: versioning=(?<versioning>\S+))?(?: extractVersion=(?<extractVersion>\S+))?'
-    r'\s+[A-Za-z_][A-Za-z0-9_]*=(?<currentValue>\d[\w.+-]*)'
-    r'(?:\s+[A-Za-z_][A-Za-z0-9_]*_DIGEST=(?<currentDigest>sha256:[0-9a-f]{64}))?'
-)
-CONF_REFERENCE_MATCH_STRING = (
-    r'# renovate: datasource=(?<datasource>\S+) depName=(?<depName>\S+)(?: versioning=(?<versioning>\S+))?'
-    r'\s+[A-Za-z_][A-Za-z0-9_]*=(?<currentValue>[A-Za-z][\w.-]*)@(?<currentDigest>sha256:[0-9a-f]{64})'
-)
+
+def _read_by_renovate(image: str) -> list[Pin]:
+    """The pins renovate's custom managers read off an image's conf."""
+    return pins_off(renovate_config(), f'docker/{image}.conf')
+
+
+#: A pin's hint, and the version on the line under it, up to the digest a
+#: `<tag>@<digest>` value goes on with; a hint over anything else has none.
+HINT = re.compile(r'^# renovate: (.+)\n(?:\w+=([^\s@]+))?', re.MULTILINE)
+
+
+@pytest.mark.parametrize('image', _images())
+def test_renovate_reads_every_hinted_pin_as_its_hint_says(image: str) -> None:
+    """Every pin under a `# renovate:` hint is read once, with each field the hint names and the version whole.
+
+    A pin no pattern reaches sits on its release without a word, and one read
+    without its hint's `versioning` or `extractVersion` is offered releases
+    by another scheme than the hint was written for, or none.
+    """
+    written: list[tuple[str, ...]] = []
+    for hint, value in HINT.findall((DOCKER / f'{image}.conf').read_text()):
+        fields = dict(field.split('=', 1) for field in hint.split())
+        named = [fields.pop(field, '') for field in ('datasource', 'depName', 'versioning', 'extractVersion')]
+        assert not fields, f'the hint names {sorted(fields)}, which no case here holds renovate to'
+        written.append((*named, value))
+    read = [
+        (pin.datasource, pin.name, pin.versioning or '', pin.extract_version or '', pin.value or '')
+        for pin in _read_by_renovate(image)
+    ]
+
+    assert sorted(read) == sorted(written)
 
 
 @pytest.mark.parametrize('image', _images())
@@ -811,19 +829,15 @@ def test_renovate_reads_every_digest_a_conf_pins(image: str) -> None:
     and a build pulls by digest, so it would build the old image under the new
     version's name.
     """
-    _ = custom_manager(renovate_config(), CONF_VERSION_MATCH_STRING)
-    _ = custom_manager(renovate_config(), CONF_REFERENCE_MATCH_STRING)
-
     text = (DOCKER / f'{image}.conf').read_text()
-    pinned = set(re.findall(r'sha256:[0-9a-f]{64}', text))
-    captured: set[str] = set()
-    for pattern in (CONF_VERSION_MATCH_STRING, CONF_REFERENCE_MATCH_STRING):
-        for found in as_python_spells_it(pattern).finditer(text):
-            if found.group('currentDigest'):
-                assert found.group('datasource') == 'docker', found.group(0)
-                assert found.group('currentValue'), found.group(0)
-                captured.add(found.group('currentDigest'))
-    assert captured == pinned
+    pinned = re.findall(r'sha256:[0-9a-f]{64}', text)
+    captured: list[str] = []
+    for pin in _read_by_renovate(image):
+        if pin.digest is not None:
+            assert pin.datasource == 'docker', pin.text
+            assert pin.value, pin.text
+            captured.append(pin.digest)
+    assert sorted(captured) == sorted(pinned)
 
 
 @pytest.mark.parametrize('image', _images())
@@ -836,11 +850,13 @@ def test_a_reference_pin_names_a_versioning_its_tag_reads_under(image: str) -> N
     regex versioning is what reads one, and it has to match the tag it sits
     above.
     """
-    text = (DOCKER / f'{image}.conf').read_text()
-    for found in as_python_spells_it(CONF_REFERENCE_MATCH_STRING).finditer(text):
-        versioning = found.group('versioning') or ''
-        assert versioning.startswith('regex:'), f'{found.group("currentValue")} names no regex versioning'
-        assert as_python_spells_it(versioning.removeprefix('regex:')).fullmatch(found.group('currentValue')), versioning
+    for pin in _read_by_renovate(image):
+        if f'{pin.value}@{pin.digest}' not in pin.text:
+            continue
+        assert pin.value is not None
+        versioning = pin.versioning or ''
+        assert versioning.startswith('regex:'), f'{pin.value} names no regex versioning'
+        assert as_python_spells_it(versioning.removeprefix('regex:')).fullmatch(pin.value), versioning
 
 
 # --------------------------------------------------------------------------
@@ -869,12 +885,12 @@ class PypiPin:
     version: str
 
 
-def _pypi_pins(conf_text: str) -> list[PypiPin]:
-    """The conf's `pypi` pins, read with the pattern renovate reads them with."""
+def _pypi_pins(image: str) -> list[PypiPin]:
+    """The `pypi` pins of the image's conf, as renovate reads them."""
     return [
-        PypiPin(found.group('depName'), found.group('currentValue'))
-        for found in as_python_spells_it(CONF_VERSION_MATCH_STRING).finditer(conf_text)
-        if found.group('datasource') == 'pypi'
+        PypiPin(pin.name, pin.value)
+        for pin in _read_by_renovate(image)
+        if pin.datasource == 'pypi' and pin.value is not None
     ]
 
 
@@ -888,9 +904,7 @@ def _declared() -> dict[str, Requirement]:
 def _python_images() -> list[str]:
     declared = _declared()
     return [
-        image
-        for image in _images()
-        if any(canonicalize_name(pin.package) in declared for pin in _pypi_pins((DOCKER / f'{image}.conf').read_text()))
+        image for image in _images() if any(canonicalize_name(pin.package) in declared for pin in _pypi_pins(image))
     ]
 
 
@@ -961,7 +975,7 @@ def test_an_image_running_this_repositorys_python_is_on_its_line(image: str) -> 
 
 @pytest.mark.parametrize('image', _python_images())
 def test_an_image_running_this_repositorys_python_installs_inside_its_ranges(image: str) -> None:
-    pins = _pypi_pins((DOCKER / f'{image}.conf').read_text())
+    pins = _pypi_pins(image)
     assert _outside_the_range(pins, _declared()) == []
 
 

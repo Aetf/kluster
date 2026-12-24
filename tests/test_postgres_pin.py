@@ -31,13 +31,14 @@ import pytest
 from renovate_config import (
     Json5Object,
     Presents,
-    as_python_spells_it,
     effective,
     group,
     matchers,
     matches,
-    provably_matches,
+    pins_off,
+    pins_read,
     reaches,
+    reads,
     renovate_config,
 )
 
@@ -105,34 +106,6 @@ def test_renovate_moves_the_clients_major_with_the_appliance() -> None:
     assert toolchain_at < at
 
 
-#: The fields renovate looks a pin up and moves it by.
-PIN_FIELDS = ('datasource', 'depName', 'currentValue', 'currentDigest')
-
-
-def _pins_read_off_the_settings(config: Json5Object) -> list[tuple[str | None, ...]]:
-    """`PIN_FIELDS` of each pin the custom managers read off the settings, one for every match of a match string.
-
-    A field is the manager's template for it, or else the group of that name
-    its match string captures, and `None` where it has neither. A manager
-    whose file patterns might match the settings and are not proved to
-    (`matches` in `renovate_config.py`) fails the reading.
-    """
-    text = (ROOT / APPLIANCE).read_text()
-    pins: list[tuple[str | None, ...]] = []
-    for manager in config['customManagers']:
-        patterns = manager['managerFilePatterns']
-        if not any(matches(pattern, APPLIANCE) for pattern in patterns):
-            continue
-        assert provably_matches({'matchFileNames': patterns}, {'matchFileNames': (APPLIANCE,)}), (
-            f'whether this manager reads the settings is not read here:\n{manager}'
-        )
-        for written in manager['matchStrings']:
-            for found in as_python_spells_it(written).finditer(text):
-                captured = found.groupdict()
-                pins.append(tuple(manager.get(f'{field}Template', captured.get(field)) for field in PIN_FIELDS))
-    return pins
-
-
 @pytest.mark.parametrize('image', sorted(settings.IMAGES))
 def test_renovate_reads_every_image_of_the_box(image: str) -> None:
     """One custom manager reads the image's row off the settings: the repository, the tag and the digest, together.
@@ -143,20 +116,23 @@ def test_renovate_reads_every_image_of_the_box(image: str) -> None:
     single reading of another tag, digest or data source fails by its value.
     """
     repository, tag, digest = settings.IMAGES[image]
-    pins = _pins_read_off_the_settings(renovate_config())
+    pins = pins_off(renovate_config(), APPLIANCE)
 
-    read = [pin for pin in pins if pin[PIN_FIELDS.index('depName')] == repository]
+    read = [pin for pin in pins if pin.name == repository]
     assert len(read) == 1, f'the custom managers read {repository} off the settings {len(read)} times, not once: {pins}'
-    assert read == [('docker', repository, tag, digest)]
+    (pin,) = read
+    assert (pin.datasource, pin.package, pin.value, pin.digest) == ('docker', repository, tag, digest)
 
 
 def test_the_box_is_rendered_with_the_images_of_the_rows() -> None:
-    """The references the box is rendered with are those the rows of `settings.IMAGES` pin, and no other.
+    """The references the box is rendered with are those the rows of `settings.IMAGES` pin.
 
     The case above and `state-backend pins` read the rows, so a reference
     written out by hand would stay behind when its row moves, or be an image
     neither of them checks. Each is the machine's `<row>_image`, so a
-    reference taken from another image's row fails as well.
+    reference taken from another image's row fails as well. Read off the
+    machine's fields: an image written in the template itself, or carried with
+    no digest, is not seen here.
     """
     box = render.machine(
         ca_cert='',
@@ -402,30 +378,18 @@ def test_every_pin_of_the_appliance_is_an_update_listed() -> None:
 
     The appliance rule groups by file, so a pin added to the settings with a
     manager of its own joins the releases' branch with no rule naming it, and
-    the check above would not see it. A manager's dependency is the name its
-    template gives, or the `depName` its match strings capture in the files it
-    reads; a manager whose dependency this census cannot read fails it.
+    the check above would not see it. A manager that reads the files and finds
+    no pin there fails the census, which cannot name its dependency.
     """
     config = renovate_config()
     files = _appliance_files(config)
     assert APPLIANCE in files
     listed_names = {name for update in APPLIANCE_UPDATES.values() for name in update['matchDepNames']}
 
-    for entry in config['customManagers']:
-        read = [
-            path for path in files if any(matches(pattern, path) for pattern in entry.get('managerFilePatterns', []))
-        ]
+    for manager in config['customManagers']:
+        read = [path for path in files if reads(manager, path)]
         if not read:
             continue
-        template = entry.get('depNameTemplate')
-        if template is not None:
-            names = {template}
-        else:
-            names = {
-                found['depName']
-                for written in entry.get('matchStrings', [])
-                for path in read
-                for found in as_python_spells_it(written).finditer((ROOT / path).read_text())
-            }
-        assert names, f'a manager on the appliance reads a dependency this census cannot name:\n{entry}'
+        names = {pin.name for path in read for pin in pins_read(manager, (ROOT / path).read_text())}
+        assert names, f'a manager on the appliance reads a dependency this census cannot name:\n{manager}'
         assert names <= listed_names, f'{sorted(names - listed_names)} move on an appliance branch unlisted'

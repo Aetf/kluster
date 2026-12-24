@@ -21,14 +21,9 @@ from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import NormalizedName, canonicalize_name
-from renovate_config import as_python_spells_it, custom_manager, renovate_config
+from renovate_config import pins_off, renovate_config
 
 ROOT = Path(__file__).parent.parent
-
-#: The manager's patterns, as Python writes them out: the list, then each entry
-#: in it (`matchStringsStrategy: 'recursive'`).
-LIST = r'build-constraint-dependencies = \[[^\]]*\]'
-ENTRY = r'"(?<depName>[A-Za-z0-9][A-Za-z0-9._-]*)==(?<currentValue>[^"]+)"'
 
 
 def built(root: Path) -> dict[Path, list[Requirement]]:
@@ -117,13 +112,9 @@ def test_every_constraint_has_its_twin_in_the_build_group() -> None:
 
 
 def test_the_renovate_manager_reads_every_constraint() -> None:
-    """Each entry is one the manager's second pattern finds inside its first, and nothing else is."""
-    assert custom_manager(renovate_config(), LIST)['matchStrings'] == [LIST, ENTRY]
+    """Each entry is one a custom manager reads, once, and nothing else in the file is: no twin and no dependency."""
+    read = [(canonicalize_name(pin.name), pin.value) for pin in pins_off(renovate_config(), 'pyproject.toml')]
 
-    (block,) = as_python_spells_it(LIST).findall((ROOT / 'pyproject.toml').read_text())
-    read = {
-        canonicalize_name(found.group('depName')): found.group('currentValue')
-        for found in as_python_spells_it(ENTRY).finditer(block)
-    }
-
-    assert read == {name: next(iter(constraint.specifier)).version for name, constraint in constraints(ROOT).items()}
+    assert sorted(read) == sorted(
+        (name, next(iter(constraint.specifier)).version) for name, constraint in constraints(ROOT).items()
+    )
