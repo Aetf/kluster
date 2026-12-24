@@ -2445,9 +2445,10 @@ With the setup above:
     prints how many runs it read, with nothing after that count, and a
     count of 0 is no reading. A run it lists is not over, whatever its
     status says. It is let end, and one that waits at `up-physical`'s
-    approval, whose status is `waiting`, is cancelled by the command of
-    §3.6's step 0. No merge lands until the closing readings pass. A run
-    of the chain that starts anyway applies nothing: it fails at the gate
+    approval, whose status is `waiting`, is cancelled by the command
+    framework/ci.md §3.3 gives for a run that applies nothing. No merge
+    lands until the closing readings pass. A run of the chain that
+    starts anyway applies nothing: it fails at the gate
     in `plan-physical`, leaving no lock, or, where its plan creates or
     replaces such a resource, waits at `up-physical`'s approval, which is
     not given inside a sitting.
@@ -2948,9 +2949,9 @@ With the setup above:
     plan need no empty worker, and nothing of a plan that replaces the
     domain is applied before that approval (framework/ci.md §3). A plan
     that shows more than the window's own change is not approved: the run
-    is cancelled, as §3.6's step 0 does it, and the change is reverted
-    before anything else merges, since every later run of the chain would
-    plan it again.
+    is cancelled by the command framework/ci.md §3.3 gives for a run that
+    applies nothing, and the change is reverted before anything else
+    merges, since every later run of the chain would plan it again.
 
     **The worker is emptied**, after two readings:
 
@@ -2994,8 +2995,9 @@ With the setup above:
 
     **Until the `up` starts, the way back** is, in this order:
 
-    1.  Where the chain makes the run, that run is cancelled, as §3.6's
-        step 0 does it. It goes first, since its approval would still
+    1.  Where the chain makes the run, that run is cancelled by the
+        command framework/ci.md §3.3 gives for a run that applies
+        nothing. It goes first, since its approval would still
         power the worker off once the pods are back.
     2.  The taint comes off, where it is on:
         `kub taint node worker kluster.ucw.phd/window:NoSchedule-`.
@@ -3058,7 +3060,8 @@ With the setup above:
     the state. The deploy chain applies neither: the refresh ahead of its
     `up` reads the gate while the worker is down, and fails
     (declarative/physical.md §2). A run of it that waits at
-    `up-physical`'s approval is cancelled, as §3.6's step 0 does it.
+    `up-physical`'s approval is cancelled by the command framework/ci.md
+    §3.3 gives for a run that applies nothing.
 
     **The taint comes off**, and the pods that waited on it return, each
     claim of `local` mounted where it was:
@@ -4792,24 +4795,18 @@ With the setup above:
         machines an `up-physical` applies to are ended and wiped, §3.7
         runs `physical`, whose lock an `up` holds, and from step 6 on a
         run could wait on what it held of the lost state, or write into
-        the recovered etcd. What a run is doing is read by its id,
-        whatever its status says:
-
-            mise x -- gh run view <databaseId> --repo Aetf/kluster --json jobs --jq '"read", (.jobs[] | select(.status == "in_progress") | .name)'
-
-        It prints `read`, then the name of each job the run has going, and
-        without `read` nothing was read. With no `up-…` job among the
-        names, the run applies nothing at that moment, and is cancelled,
-        with
-        `mise x -- gh run cancel <databaseId> --force --repo Aetf/kluster`:
-        without `--force`, a job whose `if` names `always()`, as `up-dns`,
-        `up-k8s-base` and `up-apps` do, runs on. That includes a run that
-        waits at `up-physical`'s approval, which is not given. A run with
-        an `up-…` job is let end while steps 1 and 2 are taken: each `Up`
-        step is bounded at two hours, and the upgrade and the refresh
-        ahead of it in `up-physical` at an hour and a quarter together,
-        though the next `up-…` job may begin behind it. Where the recovery
-        cannot wait that long, it is cancelled:
+        the recovered etcd. What each run is doing is read by the
+        command of framework/ci.md §3.3, "What a run of the chain is
+        doing", which prints `read` ahead of the jobs the run has going,
+        and without `read` nothing was read. A run with no `up-…` job
+        among them applies nothing at that moment, and is cancelled by
+        the command given there, with `--force`. That includes a run
+        that waits at `up-physical`'s approval, which is not given. A
+        run with an `up-…` job is let end while steps 1 and 2 are taken:
+        each `Up` step is bounded at two hours, and the upgrade and the
+        refresh ahead of it in `up-physical` at an hour and a quarter
+        together, though the next `up-…` job may begin behind it. Where
+        the recovery cannot wait that long, it is cancelled:
 
         -   Inside `up-physical` or `up-physical-state`, without
             `--force`:
@@ -4817,9 +4814,10 @@ With the setup above:
             No `up-…` job starts behind either, and the runner reports the
             job over only once it has ended the apply (`JobRunner.cs`
             L251–260 at runner v2.338.2).
-        -   Inside a later `up-…` job, with `--force`, by the command
-            above. Such a run may read as over while its runner still ends
-            the apply, so its lock is cleared only after step 6.
+        -   Inside a later `up-…` job, with `--force`, by framework/ci.md
+            §3.3's command. Such a run may read as over while its runner
+            still ends the apply, so its lock is cleared only after
+            step 6.
 
         An `up` cancelled part way leaves its stack locked, with
         operations pending, and steps 0 to 3 of framework/ci.md §3.3 clear

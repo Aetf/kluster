@@ -1526,10 +1526,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
         nothing follows the count, and a count of 0 is no reading.
         Waiting for a run is safe, since the lock refuses its `up` of
         this stack. One that waits at `up-physical`'s approval is not
-        approved but cancelled, with
-        `mise x -- gh run cancel <databaseId> --repo Aetf/kluster`, and
-        a pending run that does not move is behind such a one. No
-        `up`, `refresh`, `import` or `state` command runs from a
+        approved but cancelled, as a run that applies nothing is
+        (below), and a pending run that does not move is behind such a
+        one. No `up`, `refresh`, `import` or `state` command runs from a
         workstation either. On this repository's backend `pulumi cancel`
         deletes every lock the stack holds, a live run's included.
         Previews, proofs and drift checks take no lock, so they neither
@@ -1540,7 +1539,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
         `import` or state edit on the stack refuses with `the stack is
         currently locked`. It removes the lock and nothing else: it
         rolls nothing back, and the pending operations stay where they
-        are.
+        are. It removes a live apply's lock as well, so after a forced
+        cancel that may have met an `up-…` job it waits an hour (below).
     3.  `mise x uv -- uv run ci-stack <stack> stack export --file
         ".claude/<stack>-$(date +%Y%m%dT%H%M%S).json"` writes the state
         to a file, where `pending_operations` lists what is still
@@ -1617,6 +1617,45 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
         once another merge has deployed, so it would apply the older
         code over stacks a newer run already brought forward.
 
+    **What a run of the chain is doing, and the cancel of one that
+    applies nothing.** A run is read by its id, whatever its status
+    says:
+
+        mise x -- gh run view <databaseId> --repo Aetf/kluster --json jobs --jq '"read", (.jobs[] | select(.status == "in_progress") | .name)'
+
+    It prints `read`, then the name of each job the run has going.
+    Without `read` nothing was read, and nothing is cancelled on that:
+    the command is run again. With `read` and no `up-…` job among the
+    names, the run applies nothing at that moment, whether it waits for
+    a runner, for its group or for an approval, and this, entered right
+    after the reading, cancels it:
+
+        mise x -- gh run cancel <databaseId> --force --repo Aetf/kluster
+
+    The reading holds for its moment alone. An `up-…` job that starts
+    behind it checks out, installs its tools and reaches the backend
+    before it applies anything, so a cancel entered at once stops no
+    apply. Where time has passed, the reading is taken again first:
+    `--force` would stop an apply partway, and the run may read as over
+    before its runner has ended that apply (operations.md §3.6, step 0).
+    Where a forced cancel may have met an `up-…` job all the same, step 2
+    waits until an hour after it, the time §3.4 reckons for a runner that
+    goes on after its run reads as over.
+
+    `--force` is for the jobs still to come. At a plain cancel GitHub
+    evaluates each job's `if` again and leaves a job whose `if` holds, as
+    `always()` does even then. A forced cancel bypasses the `if`
+    (docs.github.com: "Workflow cancellation reference"; `always` in
+    "Evaluate expressions in workflows and actions"; "Force cancel a
+    workflow run" in the REST reference). `up-dns`, `up-k8s-base` and
+    `up-apps` name `always()` in theirs, so once `physical` is applied
+    or skipped they may still apply their stacks after a plain cancel.
+    The REST reference asks for a plain cancel first, which is not done
+    here, since it can let an apply start. No `up-…` job runs behind an
+    `up-physical` cancelled at its approval, where a plain cancel would
+    do; that run takes `--force` as well, so that one command serves
+    every run that applies nothing.
+
     **An apply whose `pulumi` crashed needs steps 0, 1, 3 and 4.**
     [pulumi.md](pulumi.md) §3.5 says how to tell the crash that is
     known, and what it leaves. A crashed `pulumi` exited by itself, so
@@ -1625,17 +1664,11 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     no lock refuses an `up`, step 0's hold is all that stops one, and
     giving up partway means adopting or deleting first, as above. Step 1
     then does not wait for a run already made, whose `up` would go ahead
-    over the pending operations. `mise x -- gh run view <databaseId>
-    --repo Aetf/kluster --json jobs --jq '.jobs[] | select(.status ==
-    "in_progress") | .name'` names the jobs a run has going. A run with
-    an `up-…` job among them is let end, since a cancel would stop that
-    `up` partway, and where it applied this stack, step 3's first case is
-    what it left. Any other run that is not over applies nothing at that
-    moment, and is cancelled, whether it waits for a runner, for its
-    group or for an approval, with `mise x -- gh run cancel <databaseId>
-    --force --repo Aetf/kluster`. Without `--force`, a job whose `if`
-    names `always()` still runs after a cancel, as `up-k8s-base` would
-    behind a cancelled `up-dns`.
+    over the pending operations, but reads what each is doing, as above.
+    A run with an `up-…` job among the names is let end, since a cancel
+    would stop that `up` partway, and where it applied this stack, step
+    3's case of a create whose URN the file also holds under `resources`
+    is what it left. One that applies nothing is cancelled.
 
     Step 2 is run as well where the lock may still be there: the `Up`
     step's annotation says that it may be left, or the `up` was run at a
