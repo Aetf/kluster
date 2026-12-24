@@ -448,6 +448,18 @@ a `TypedDict` that `basedpyright` strict holds on the caller is that
 refusal. The AdGuard provider's refusals are an instance of it
 (`kluster.providers.adguard.configuration`).
 
+**A refusal `check` makes of a declared input is a `CheckFailure` naming
+the property**, and is not raised. The engine prints each failure on one
+line, with no traceback, and every failure of the resource in one run
+([framework/pulumi.md](../framework/pulumi.md) §5.2). Beside the reason it
+prints the property's value, whole unless the program marked the input
+secret or the configuration holds that value as a secret, so a failure
+names a property whose value may be printed. A `check` that fails at what
+it does itself, such as opening a session or reading the target, raises as
+any operation does, a declared input the session cannot be opened with
+included ([python.md](python.md), "A custom provider's refusal is a
+built-in `RuntimeError`").
+
 **A child's logical name carries its component's `name`.** A URN
 qualifies a logical name by the chain of parent *types*, never by a
 parent's name, so two components of one type that each declare a child

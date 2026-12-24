@@ -116,11 +116,51 @@ When a refusal takes a type of its own instead is
 [testing.md](testing.md)'s rule ("Refusals are told apart by type, and a
 type has a reader beyond its tests").
 
-The rule reaches a script's refusal and a declaration's, and stops there.
-It gives no type to a refusal a resource hook raises, to one a custom
-provider raises in an operation the engine calls, or to one a program
-under `src/kluster/components/` raises where it runs in a pod, under a
-`main` of its own.
+**A custom provider's refusal is a built-in `RuntimeError`, unless the
+provider itself catches it by name.** What a provider raises in an
+operation the engine calls, or in the `configure` that runs ahead of the
+first, is received by the provider host, in a process of its own. The host
+catches every `Exception` alike and hands the engine the formatted
+traceback as text ([framework/pulumi.md](../framework/pulumi.md) §5.2). So
+nothing outside the provider can catch the refusal by name, and the engine
+does the same whatever its class. The class changes only the name that
+leads the traceback's last line, ahead of the sentence, so the sentence is
+written to stand without it, as a script's is. It is `RuntimeError` among
+the built-ins because what an operation refuses is most often the target
+as it found it, and not a value it was given. A type of its own stands
+where code of the provider catches it by name before it leaves
+([testing.md](testing.md), "Refusals are told apart by type, and a type has
+a reader beyond its tests"), and there the type can decide what the state
+keeps: a `delete` that catches it and returns takes its resource out of the
+state, and one that raises keeps it there. Today's instances are
+`RewrittenAtPath` of `kluster.providers.device_files.ssh`, which a file's
+delete turns into a warning and a return; `NotAnswering` of
+`kluster.providers.postgres_tls`, which the wait tries again; and
+`BatchRefused` of `kluster.providers.unifi_zone_policy_order`, after which
+the rank reads the pair and sends once more. Which refusals `check` returns
+instead of raising is [pulumi.md](pulumi.md)'s rule ("A refusal `check`
+makes of a declared input is a `CheckFailure`").
+
+**Whatever a custom provider raises is printed, with everything chained
+under it.** The traceback holds the sentence of the exception and of each
+one it was raised from, or raised while handling, and the engine prints
+it, in a public log wherever CI makes the run
+([framework/ci.md](../framework/ci.md) §2). A provider holds its secret
+inputs and its credential in the clear, and the engine hides only a value
+the stack's configuration holds as a secret at that run, and only where it
+stands whole ([framework/pulumi.md](../framework/pulumi.md) §5.2). So a
+sentence names a secret input or a credential and never carries its value,
+and does not count on the engine to hide it. An answer from the target is
+relayed whole only where it cannot hold a secret the provider sent. Where
+the command that answers is the caller's, as a device file's hook is, the
+caller holds it to that. And a refusal raised from another exception is
+raised `from None` unless that exception's sentence holds only what the
+provider's own may.
+
+The rules above reach a script's refusal, a declaration's and a custom
+provider's, and stop there. They give no type to a refusal a resource hook
+raises, or to one a program under `src/kluster/components/` raises where it
+runs in a pod, under a `main` of its own.
 
 **Long literals are not code.** Another program's configuration
 language (a config file, a rules program) lives in a file beside the

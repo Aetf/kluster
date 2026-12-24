@@ -72,7 +72,6 @@ from kluster.providers.adguard.dns_server import AccessLists, DnsSettings
 from kluster.providers.adguard.filter_lists import FilterList
 from kluster.providers.adguard.filtering import BlockedServices, FilteringSwitch, SafeSearch, Switch
 from kluster.providers.adguard.log_settings import QueryLogConfig, StatsConfig
-from kluster.providers.adguard.user_rules import RewriteListNotEmpty
 
 __all__ = (
     'PASSWORD_CONFIG',
@@ -88,7 +87,6 @@ __all__ = (
     'FilteringSwitch',
     'Listen',
     'QueryLogConfig',
-    'RewriteListNotEmpty',
     'SafeSearch',
     'StatsConfig',
     'Switch',

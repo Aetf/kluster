@@ -85,7 +85,7 @@ from requests.auth import AuthBase, HTTPBasicAuth
 from serialized_provider import serialized
 
 from kluster.providers import adguard, configured
-from kluster.providers.adguard import api, configuration, user_rules
+from kluster.providers.adguard import api, configuration
 
 INSTANCE = 'adguard-alice'
 #: The ports an instance serves its API and its setup wizard on.
@@ -1261,7 +1261,7 @@ def test_a_refused_read_raises(path: str, instance: Instance) -> None:
     stored = created()
     instance.refusing = {path}
 
-    with pytest.raises(requests.HTTPError, match=f'{path} answered {REFUSED}'):
+    with pytest.raises(RuntimeError, match=f'{path} answered {REFUSED}'):
         _ = configured_provider().read('an-id', stored)
 
 
@@ -1357,7 +1357,7 @@ def test_a_refused_login_sends_one_credentialed_request(operation: str, instance
     stored = checked()
     provider = configured_provider('not-the-password')
 
-    with pytest.raises(api.Unusable, match=r'refused the login.*15 minutes.*reset'):
+    with pytest.raises(RuntimeError, match=adguard.PASSWORD_CONFIG):
         match operation:
             case 'read':
                 _ = provider.read('an-id', stored)
@@ -1499,7 +1499,7 @@ def test_a_row_in_the_rewrite_list_refuses_the_rule_list_naming_the_row_and_ever
     instance.entries = [{'domain': 'tube.ucw.phd', 'answer': '192.168.71.9'}]
     instance.user_rules = ['||hand.example^']
 
-    with pytest.raises(user_rules.RewriteListNotEmpty, match=r'tube\.ucw\.phd -> 192\.168\.71\.9'):
+    with pytest.raises(RuntimeError, match=r'tube\.ucw\.phd -> 192\.168\.71\.9'):
         _ = created()
 
     assert instance.user_rules == ['||hand.example^']
@@ -1701,7 +1701,7 @@ def test_adds_come_before_removes(instance: Instance) -> None:
 
 
 def test_a_list_that_cannot_be_fetched_fails_the_write(instance: Instance) -> None:
-    with pytest.raises(requests.HTTPError, match='add_url answered 400'):
+    with pytest.raises(RuntimeError, match='add_url answered 400'):
         _ = created(_lists([{'url': LIST_TWO, 'name': 'two', 'enabled': True}]))
 
 
@@ -1837,29 +1837,17 @@ def test_a_configure_answering_500_is_not_retried(first_run: Instance) -> None:
     """The instance is half-applied: it refuses every later configure, so a retry would only bury the reason."""
     first_run.writable = False
 
-    with pytest.raises(configuration.HalfApplied, match=r'500: Couldn.t write config.*half-applied.*restarts'):
+    with pytest.raises(RuntimeError, match="500: Couldn't write config"):
         _ = created()
 
     assert written(first_run) == ['install/configure']
-
-
-def test_a_half_applied_instance_is_refused_naming_the_restart_it_needs(first_run: Instance) -> None:
-    """After a `500` the instance looks like first run to the next command, and refuses its configure."""
-    first_run.writable = False
-    with pytest.raises(configuration.HalfApplied, match='Restart the machine or container'):
-        _ = created()
-
-    with pytest.raises(
-        configuration.SetupRefused, match=r'400: .*address already in use.*half-applied.*restart the machine'
-    ):
-        _ = created()
 
 
 def test_a_refused_configure_raises_with_the_instances_reason_and_leaves_first_run(first_run: Instance) -> None:
     elsewhere = {**LISTEN, 'web': {'ip': '10.0.5.99', 'port': API_PORT}}
     news = configured_provider().check({}, declared(endpoint='http://10.0.5.99:80', listen=elsewhere)).inputs
 
-    with pytest.raises(configuration.SetupRefused, match=r'400: checking address 10\.0\.5\.99:80.*has applied nothing'):
+    with pytest.raises(RuntimeError, match=r'400: checking address 10\.0\.5\.99:80'):
         _ = configured_provider().create(news)
 
     assert first_run.wizard == SETUP_PORT
@@ -1905,7 +1893,7 @@ def test_the_setup_never_retries_an_answer_to_the_login(first_run: Instance) -> 
     """An answer is final, because every refused login counts toward the instance's limiter."""
     first_run.refusing = {'status'}
 
-    with pytest.raises(api.Unusable, match='took its configure, but'):
+    with pytest.raises(RuntimeError, match=f'{ENDPOINT}/control/status .* {REFUSED}'):
         _ = created()
 
     assert [call.path for call in first_run.credentialed()] == ['status']
@@ -1927,9 +1915,9 @@ def test_an_instance_down_on_both_ports_raises(setup_port: str, instance: Instan
     provider = configured_provider()
     stored = checked()
 
-    with pytest.raises(api.Unusable, match='unreachable'):
+    with pytest.raises(RuntimeError, match=f'{ENDPOINT}.*{SETUP_ENDPOINT}'):
         _ = provider.read('an-id', stored)
-    with pytest.raises(api.Unusable, match='unreachable'):
+    with pytest.raises(RuntimeError, match=f'{ENDPOINT}.*{SETUP_ENDPOINT}'):
         _ = provider.create(stored)
     assert instance.credentialed() == []
 
@@ -1947,7 +1935,7 @@ def test_an_instance_with_no_account_raises(instance: Instance) -> None:
     """Every path answers it without credentials, so anyone who reaches it can configure it."""
     instance.accounts = []
 
-    with pytest.raises(api.Unusable, match='holds no account'):
+    with pytest.raises(RuntimeError, match=ENDPOINT):
         _ = configured_provider().read('an-id', checked())
     assert instance.credentialed() == []
 
@@ -1956,12 +1944,13 @@ def test_a_redirect_is_a_refusal_naming_where_it_points(first_run: Instance) -> 
     """A first-run instance redirects every path but its install routes, and following them ends nowhere useful."""
     stored = {'instance': INSTANCE, 'endpoint': SETUP_ENDPOINT, 'setup_endpoint': SETUP_ENDPOINT}
 
-    with pytest.raises(api.Unusable, match=r'answered 302 to /control/install\.html'):
+    with pytest.raises(RuntimeError, match=r'answered 302 to /control/install\.html'):
         _ = configured_provider().read('an-id', stored)
+    assert first_run.credentialed() == []
 
 
 def test_a_redirect_answering_a_credentialed_request_is_a_refusal(first_run: Instance) -> None:
-    with pytest.raises(requests.HTTPError, match=r'GET /control/status answered 302 to /control/install\.html'):
+    with pytest.raises(RuntimeError, match=r'GET /control/status answered 302 to /control/install\.html'):
         _ = api.Api(SETUP_ENDPOINT, USERNAME, PASSWORD).get('status')
 
 

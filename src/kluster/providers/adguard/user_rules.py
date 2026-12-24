@@ -34,7 +34,6 @@ __all__ = (
     'REWRITES',
     'REWRITES_ENABLED',
     'RULES',
-    'RewriteListNotEmpty',
     'read',
     'rows',
     'rules',
@@ -51,10 +50,6 @@ REWRITES = 'rewrites'
 
 #: The rewrite list's switch, which the declaration holds off.
 REWRITES_ENABLED = 'rewrites_enabled'
-
-
-class RewriteListNotEmpty(RuntimeError):
-    """The instance's rewrite list holds a row, which outranks the rules once the list is switched on."""
 
 
 def read(get: Get) -> dict[str, Any]:
@@ -85,7 +80,7 @@ def write_rules(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) 
     """The rule list, refused while the rewrite list holds a row."""
     if held_rows := cast('list[dict[str, Any]]', held[REWRITES]):
         listed = ', '.join(f'{row.get("domain")} -> {row.get("answer")}' for row in held_rows)
-        raise RewriteListNotEmpty(
+        raise RuntimeError(
             f'the rewrite list holds {listed}. It outranks every user rule once the rewrite list is switched on, '
             'and nothing declares it: remove the rows in the instance\'s "DNS rewrites" page, then run again.'
         )

@@ -79,7 +79,7 @@ import pulumi
 import pulumi.dynamic as dynamic
 
 from kluster.providers.adguard import clients, dns_server, filter_lists, filtering, log_settings, user_rules
-from kluster.providers.adguard.api import UNANSWERED, Api, Unusable, Verdict, classify, described
+from kluster.providers.adguard.api import UNANSWERED, Api, Verdict, classify, described
 from kluster.providers.adguard.clients import Client
 from kluster.providers.adguard.dns_server import AccessLists, DnsSettings
 from kluster.providers.adguard.filter_lists import FilterList
@@ -104,10 +104,8 @@ __all__ = (
     'AdGuardConfigurationProvider',
     'Address',
     'Configuration',
-    'HalfApplied',
     'Listen',
     'Section',
-    'SetupRefused',
     'normal',
     'read_instance',
     'unknown_anywhere',
@@ -218,14 +216,6 @@ SECTIONS: tuple[Section, ...] = (
 
 #: Every property a section holds.
 PROPERTIES = tuple(prop for section in SECTIONS for prop in section.normal)
-
-
-class SetupRefused(RuntimeError):
-    """The instance refused `configure`: one in first run applied nothing, a half-applied one needs a restart."""
-
-
-class HalfApplied(RuntimeError):
-    """`configure` failed after adding the account: the instance refuses every `configure` until a restart."""
 
 
 def normal(props: Mapping[str, Any]) -> dict[str, Any]:
@@ -414,7 +404,7 @@ class AdGuardConfigurationProvider(ConfiguredProvider):
         body = {**listen, 'username': self.username, 'password': self.password}
         response = Api(setup).answer('POST', 'install/configure', body)
         if response.status_code in (400, 422):
-            raise SetupRefused(
+            raise RuntimeError(
                 f'{instance}: POST {setup}/control/install/configure answered {described(response)}. An instance '
                 'in first run that refuses configure has applied nothing. One whose earlier configure answered 500 '
                 'is half-applied instead: it answers DNS on its defaults with no account, and refuses every '
@@ -422,14 +412,14 @@ class AdGuardConfigurationProvider(ConfiguredProvider):
                 'that 500, restart the machine or container that runs the instance, then run again.'
             )
         if response.status_code == 500:
-            raise HalfApplied(
+            raise RuntimeError(
                 f'{instance}: POST {setup}/control/install/configure answered {described(response)}. The '
                 'instance added the account and started its DNS server before it failed, so it is half-applied: '
                 'it refuses every configure until its machine restarts, and comes back in first run. Restart the '
                 'machine or container that runs the instance, then run again.'
             )
         if response.status_code != 200:
-            raise SetupRefused(f'{instance}: POST {setup}/control/install/configure answered {described(response)}')
+            raise RuntimeError(f'{instance}: POST {setup}/control/install/configure answered {described(response)}')
         self._await_login(props)
         pulumi.log.info(f'{instance} answers the login at {self._endpoint(props)}: configured')
 
@@ -452,7 +442,7 @@ class AdGuardConfigurationProvider(ConfiguredProvider):
                 answered = session.answer('GET', 'status')
             except UNANSWERED as exc:
                 if time.monotonic() + POLL_INTERVAL > deadline:
-                    raise Unusable(
+                    raise RuntimeError(
                         f'{props[INSTANCE]} took its configure but {endpoint} did not answer within '
                         f'{REBIND_TIMEOUT}s; last: {exc}'
                     ) from exc
@@ -460,7 +450,7 @@ class AdGuardConfigurationProvider(ConfiguredProvider):
                 time.sleep(POLL_INTERVAL)
                 continue
             if answered.status_code != 200:
-                raise Unusable(
+                raise RuntimeError(
                     f'{props[INSTANCE]} took its configure, but GET {endpoint}/control/status with the login '
                     f'answered {described(answered)}'
                 )

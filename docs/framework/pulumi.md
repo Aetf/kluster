@@ -1550,6 +1550,32 @@ Four ways to get this wrong, each measured:
     file on the far side on every credential rotation, which is the
     opposite of what the mechanism is for.
 
+**What a provider raises reaches the engine as text.** The provider host
+wraps `check`, `diff`, `create`, `read`, `update` and `delete` alike in one
+`except Exception`, and the load of the provider and its `configure` run
+inside the first of them. Whatever it catches, it answers with one gRPC
+status and the formatted traceback as the message. So an exception's class
+crosses only as the name that leads the traceback's last line, its fields
+do not cross, and an exception it was raised from crosses ahead of it,
+sentence and all. The engine does the same with every such answer: the
+operation fails, the resource's record in the state stays as it was, and
+the text is printed (§5.3 E14). The host has no way to say that a resource
+was made and then failed, so a `create` that raises after it has written
+its target leaves the write there and no resource in the state. What is no
+`Exception`, such as a `SystemExit`, the host does not catch: the operation
+is never answered, and the run hangs. What `check` returns as a
+`CheckFailure` is printed without a traceback, on one line: the property's
+name, its value and the reason.
+
+**The engine hides a secret in that text only where the configuration
+holds it.** A value the stack's configuration holds as a secret at that run
+reads `[secret]` wherever it stands whole, and everything else is printed as
+it came. So a secret input the configuration does not hold is printed in
+the clear, and so is a part of any secret. After a rotation, so is the
+credential recorded in the state, which a refresh is served with (§5.3 E13,
+E15). The value a `CheckFailure` prints reads `[secret]` also where the
+program marked that input secret.
+
 One thing to keep enabled: `pulumi:disable-default-providers` lists the
 packages a program builds providers for rather than saying `*`, because
 dynamic resources depend on the `pulumi-python` default provider and
@@ -1634,6 +1660,32 @@ provider here is subject to:
     command keeps sending it after the configuration is right again, and
     only a plain `pulumi up` records the current one. So a credential's
     rotation ends with a plain `up`.
+
+Two more, measured against Pulumi 3.274.1:
+
+-   **E14 — an operation that raises fails, and the resource's record
+    stays as it was.** Each operation was made to raise from another
+    exception, and each run exited 1 with both tracebacks as the
+    resource's diagnostic, and no local variable's value. A `configure`
+    that raised failed the resource's `check` the same way. After a
+    `create` that had already written its target, the state held neither
+    the resource nor a pending operation; after an `update`, a `read` in a
+    refresh and a `delete`, it held the resource as before. A `check` that
+    raised `SystemExit` left `pulumi preview` without an answer for the
+    60 s it was given. The `CheckFailure`s of one `check` were printed in
+    one run, each as
+    `property <name> value {<value>} has a problem: <reason>`.
+-   **E15 — which secrets the engine hides in an error's text.** The
+    raised sentence held the login `configure` had read, a secret input
+    the program had read from the configuration, and a secret input the
+    configuration did not hold. `preview`, `preview --json`, `up` and
+    `refresh` printed the first two as `[secret]` and the third in the
+    clear, and a part of the login in the clear too. Once the login was
+    changed in the configuration, a refresh and a delete were served with
+    the one recorded in the state, and printed it in the clear. A
+    `CheckFailure` printed `[secret]` for an input the program marked
+    secret, and for an unmarked one whose value the configuration held as
+    a secret.
 
 ## 6. Rendered Configuration
 
