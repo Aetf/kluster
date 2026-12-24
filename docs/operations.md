@@ -5875,7 +5875,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The sign-in gate and its canary (a request the gate let through, a run it did not refuse, or a canary gone stale) | §10.2 here |
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
-| The mail relay's own alert (a queue that holds a message through two retries) | §10.5 here |
+| The mail relay's own alert (a queue that holds a message through two retry intervals) | §10.5 here |
 | The GPU canary (a run that was not handed the GPU, or could not do its work on it, or a canary gone stale), and whether an application's work ran on the GPU | §11 here |
 | The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
@@ -8357,10 +8357,11 @@ scrape. A relay whose pod restarts, or is short of its replica, is the
 workloads' (§13).
 
 **A restart of the relay's pod drops its queue**, which is in the pod's own
-`emptyDir`, and the senders are not told. So a stuck queue is repaired
-and drained, never cleared by a restart, and whatever makes a new pod,
-the repair of a Secret among it, is done with the queue read first: what
-it lists is what its senders have to send again.
+`emptyDir`, and the senders are not told. So a restart is no repair for a
+stuck queue. Whatever makes a new pod, the repair of a Secret
+and a move of either image among it, is done with the queue read first:
+what it lists is what its senders have to send again. After a repair that
+leaves the pod in place, exim delivers what the queue holds.
 
 -   **`MailQueueStuck`**, `routine`: the queue has held a message for half
     an hour on end, which is two of the intervals exim retries at. Mail is
@@ -8383,10 +8384,16 @@ it lists is what its senders have to send again.
         -   **A frozen message** is most often a bounce to a sender that
             cannot be reached. Once its log is read, it is removed:
             `mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -Mrm <id>`.
-    3.  Once the cause is repaired, exim delivers the queue at its next
-        retry, and at once with
-        `mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -qff`,
-        which tries the frozen messages too.
+    3.  Repair the cause. What becomes of the queue depends on the repair:
+        -   **After a repair that makes a new pod**, what step 1 listed is
+            gone: its senders send it again. The empty queue step 4 then
+            reads is no sign that any of it was delivered. The repair of
+            either Secret, `exim` or `dkim-exim`, is one, and so is a landed
+            change of the relay's configuration or images.
+        -   **After a repair that leaves the pod in place**, exim delivers
+            the queue at its next retry, and at once with
+            `mise x -- kubectl -n mail-system exec deploy/exim -c exim -- exim -qff`,
+            which tries the frozen messages too.
     4.  Confirm: `max(exim_queue{job="exim"})` reads 0 in Grafana's
         Explore, and the alert resolves.
 

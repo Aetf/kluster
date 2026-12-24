@@ -4586,7 +4586,7 @@ EXIM_TARGET = {JOB_LABEL: exim.METRICS.job, 'instance': '10.0.0.1:9636'}
 
 
 def _exim(group: Group) -> Iterator[Case]:
-    """The relay's queue, holding a message through two retries, and emptied once within them.
+    """The relay's queue, holding a message through two retry intervals, and emptied once within them.
 
     A scrape fails in the middle of the first, which writes a staleness
     marker, and the queue holds the message on.

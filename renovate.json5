@@ -646,14 +646,18 @@
       // exim and the exporter of its queue. The exporter counts the files of
       // exim's spool by the form of their names, and counts a directory it
       // cannot read, or a name it does not know, as an empty queue, so a bump
-      // of either can leave the queue's alert silent with nothing red. The
-      // note joins the pull request of the in-cluster group.
+      // of either can leave the queue's alert silent with nothing red. The two
+      // run in one pod, whose queue goes with it, and the exporter can read each
+      // message in the spool. The notes join the pull request of the
+      // in-cluster group.
       matchDepNames: [
         'docker.io/devture/exim-relay',
         'docker.io/gvengel/exim_exporter',
       ],
       prBodyNotes: [
-        'This moves exim or the exporter of its queue. After the `up`, hold a message in the queue and read it back, as docs/operations.md §10.5 describes: an exporter that no longer reads exim\'s spool reports an empty queue, and `MailQueueStuck` never fires.',
+        'This moves exim or the exporter of its queue. Before the merge, list the relay\'s queue with `exim -bp`, as step 1 of docs/operations.md §10.5 gives it: the apply makes a new pod, which drops what the old one holds, and what the list shows is what its senders have to send again.',
+        'The exporter can read every message the relay carries. Where this moves the exporter, read its release for what it changed.',
+        'After the `up`, hold a message in the queue and read it back, as docs/operations.md §10.5 describes: an exporter that no longer reads exim\'s spool reports an empty queue, and `MailQueueStuck` never fires.',
       ],
     },
     {

@@ -5,10 +5,10 @@ password resets and enrollments, and later immich's and Grafana's. A
 sending component puts `conventions.MAIL_SENDER_LABEL` on its own pods, and
 the pods carrying it are the only pods of another namespace that reach the
 relay; exim itself relays for the cluster's pod ranges, in both
-families, and for no other address. It relays every message to Gmail's
-submission port under the relay's account. It serves no certificate, so it
-offers no STARTTLS, and its senders speak to it in the clear (`HOST`,
-`PORT`).
+families, less its own pod's addresses, and for no other address. It relays
+every message to Gmail's submission port under the relay's account. It serves
+no certificate, so it offers no STARTTLS, and its senders speak to it in the
+clear (`HOST`, `PORT`).
 
 **The DKIM key is carried, not minted** (declarative/workloads.md §5). Every
 mail zone publishes the public half under the selector `k8s`
@@ -28,10 +28,11 @@ legacy relay's, which the DKIM key's row names too.
 The configuration is `templates/exim.conf.j2`, rendered with the pod ranges,
 the primary zone, the smarthost and the DKIM selector and key path. Its pod is
 held to amd64 nodes (`CONSTRAINTS`), since the pinned images are built for amd64
-alone (rfc-008 §5.2), and holds no data: a queued message lives in the spool, an `emptyDir`, until
-it is delivered. The image's user is a name, `exim`, so the pod states its
-number (rfc-008 §10.2); exim starts its daemon for an administrative user
-alone, and that one is.
+alone (rfc-008 §5.2), and holds no data: a queued message lives in the spool,
+an `emptyDir`, until it is delivered, so whatever makes a new pod drops the
+queue, a move of either image's pin included. The image's user is a name,
+`exim`, so the pod states its number (rfc-008 §10.2); exim starts its daemon
+for an administrative user alone, and that one is.
 
 **The queue's length says whether mail is leaving**, and `exim_exporter`
 beside exim serves it, as `exim_queue`: the message header files under the
@@ -42,14 +43,17 @@ that series alone, and its alert, `MailQueueStuck`, fires once the queue has
 held a message for two retry intervals on end, which operations.md §10.5
 answers.
 
-**The exporter is given the spool, read-only, and nothing else of exim's.**
-It runs as exim's user, which is who may read the queue, and exim's
-environment holds the relay's app password. So the pod's containers share no
-process namespace, in which one user's process reads the environment of
-another of the same user, and none of the exporter's process readings, its
-`exim_up` among them, says anything here. It counts a directory it cannot
-read as an empty queue, so its path is written from the spool's own mount
-path (`_INPUT`), and a queue held by hand is what shows the reading live
+**The exporter reaches the spool, read-only, and the pod's network, and
+nothing else of exim's.** The spool holds every message the relay carries,
+its text included, from its arrival to its delivery. No network policy stands
+between two containers of one pod, so exim itself refuses mail from its own
+pod's addresses. The exporter runs as exim's user, which is who may read the
+queue, and exim's environment holds the relay's app password. So the pod's
+containers share no process namespace, in which one user's process reads the
+environment of another of the same user, and none of the exporter's process
+readings, its `exim_up` among them, says anything here. It counts a directory
+it cannot read as an empty queue, so its path is written from the spool's own
+mount path (`_INPUT`), and a queue held by hand is what shows the reading live
 (operations.md §10.5). It shares exim's pod because the spool is that pod's
 `emptyDir`. A pod is ready only while each of its containers is, so an
 exporter that stops takes the relay's one endpoint away until the kubelet
@@ -213,10 +217,10 @@ _CONFIG_FILE = 'exim.conf'
 def relay_configuration() -> str:
     """exim's configuration, rendered.
 
-    It relays for the cluster's pod ranges, both families, and refuses every
-    other client. It signs as the primary zone, which is the name it greets
-    the smarthost with too, under `DKIM_SELECTOR`, with the key mounted from
-    the sealed value.
+    It relays for the cluster's pod ranges, both families, less its own pod's
+    addresses, and refuses every other client. It signs as the primary zone,
+    which is the name it greets the smarthost with too, under `DKIM_SELECTOR`,
+    with the key mounted from the sealed value.
     """
     return templates.render(
         'kluster.components.apps.exim',
@@ -322,14 +326,16 @@ CONSTRAINTS: Constraints = on_architecture('amd64', 'runs images built for amd64
 
 
 class Exim(Component, pulumi_type='kluster:apps:Exim'):
-    """The relay's namespace, its two Secrets, its configuration, its Deployment and Service, who may send, and its queue's scrape.
+    """The mail relay, who may send through it, and its queue's scrape.
 
-    `image` is the pin it runs; `exporter` the pin its queue's exporter runs; `smtp` and `dkim` are the ciphertexts
+    It declares the relay's namespace, its two Secrets, its configuration, its
+    Deployment and its Service. `image` is the pin it runs; `exporter` the pin
+    its queue's exporter runs; `smtp` and `dkim` are the ciphertexts
     `kluster.lib.k8s.sealed_ciphertext` reads for the ported credential,
     `SMTP`, and for the DKIM key, `conventions.sealed.DKIM_EXIM`. Who may
     send is the pods carrying `conventions.MAIL_SENDER_LABEL`, which each
-    sending component puts on its own. The Kubernetes provider arrives in `opts`. It has no exposure:
-    its senders are in the cluster.
+    sending component puts on its own. The Kubernetes provider arrives in
+    `opts`. It has no exposure: its senders are in the cluster.
     """
 
     namespace: ApplicationNamespace
@@ -435,8 +441,8 @@ def _senders(
     peer asks for the namespace label to exist, which selects in every
     namespace
     ([`kubernetes.rst` L216-219](https://github.com/cilium/cilium/blob/v1.20.1/Documentation/security/policy/kubernetes.rst#L216-L219)).
-    exim relays for any address of the pod ranges; this is what keeps a pod
-    that is not a sender from sending as the relay's account.
+    exim relays for any other pod's address of the pod ranges; this is what
+    keeps a pod that is not a sender from sending as the relay's account.
     """
     return crds.cilium.v2.CiliumNetworkPolicy(
         f'{name}-senders',
