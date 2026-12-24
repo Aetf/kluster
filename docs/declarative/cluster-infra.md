@@ -1247,7 +1247,23 @@ All decided behavior from architecture.md §3, expressed as config:
     `maxUnavailable: 1` in the `updateStrategy` of each where the chart's
     default is two, so that neither pulls its image on two control planes
     at once (cluster/nodes.md §1.2; operations.md §2.2 says how long a
-    roll takes and what stops one).
+    roll takes and what stops one). **Envoy's pod carries a 128 Mi
+    memory request and no limit.** On a node short of memory, Talos' OOM
+    handler takes a pod with neither before any other, and Envoy is that
+    node's front door. With the request, the handler takes another pod
+    that has neither, such as the Cilium operator's, and on a node with
+    none, the largest that has a request and no limit. On a control plane
+    that is the API server, whose loss the front door outlasts
+    (cluster/nodes.md §1), and on the worker the Cilium agent, whose loss
+    takes the routes to the `lan` addresses with it, those of `lan-gw`
+    and `media-gw` among them, until it is back. That is more than
+    Envoy's own loss would take, and the request stands on the worker as
+    well: the chart has one value for every node, and the worker is the
+    node with the most memory (cluster/nodes.md §4.2). The request is an
+    estimate over what Envoy read on the empty cluster (cluster/nodes.md
+    §1.1), until a reading under traffic replaces it. A limit would have
+    the kernel all but stop the front door at the threshold under it
+    (physical.md §2).
 -   **No `NodePort`** (Aetf/kluster-ops#397): whatever the datapath
     answers on a node's own address is internet-facing on a cloud
     node, because the subnet narrows no TCP or UDP port in either

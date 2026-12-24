@@ -105,6 +105,15 @@ CLEAN_STATE_CAPABILITIES = ('NET_ADMIN', 'SYS_ADMIN', 'SYS_RESOURCE')
 #: its image on two control planes at once (cluster/nodes.md §1.2).
 ONE_NODE_AT_A_TIME = {'rollingUpdate': {'maxUnavailable': 1}}
 
+#: What each node's Envoy requests of memory. The chart gives it no resources,
+#: and a pod with neither a request nor a limit is in the class Talos' OOM
+#: handler takes its victim from first (`DefaultOOMStrictCgroupClassOrdering`,
+#: `pkg/machinery/constants/constants.go` at v1.13.9). An estimate: the 0.1 GiB
+#: Envoy read on the empty cluster (cluster/nodes.md §1.1), rounded up, until a
+#: reading of it under traffic replaces it. cluster-infra.md §2 says what the
+#: handler takes in Envoy's place, and why the pod has no limit.
+ENVOY_MEMORY_REQUEST = '128Mi'
+
 #: Where Talos mounts the control-group hierarchy, which the agent reuses
 #: rather than mounting its own.
 CGROUP_ROOT = '/sys/fs/cgroup'
@@ -218,6 +227,7 @@ def chart_values() -> dict[str, Any]:
             'rollOutPods': True,
             'updateStrategy': ONE_NODE_AT_A_TIME,
             'prometheus': {'enabled': True},
+            'resources': {'requests': {'memory': ENVOY_MEMORY_REQUEST}},
             # The chart's default, stated so that a moved default cannot pass
             # a backend's timeouts held above it (cluster-infra.md §2).
             'idleTimeoutDurationSeconds': conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT // dt.timedelta(seconds=1),

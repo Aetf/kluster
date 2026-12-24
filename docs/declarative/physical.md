@@ -640,13 +640,15 @@ machine_secrets
     while the whole node is, its `memory_full_avg10` over 75. One
     container of a quiet node that outgrows its threshold meets the
     second. The handler then kills another pod, since it passes over any
-    whose containers all have a memory limit: on a control plane first
-    `cilium-envoy`, which has no request and no limit, and the front door
-    on that node with it; with no such pod left, the largest that has a
-    request and no limit, such as the API server. The document's
-    `triggerExpression` is the first case alone (`OOM_TRIGGER`). A node
-    that is short of memory still has that case, the kubelet's eviction
-    and the kernel's own OOM killer.
+    whose containers all have a memory limit: first the largest that has
+    no request and no limit, such as the Cilium operator's; on a node with
+    none, the largest that has a request and no limit, which is the API
+    server on a control plane and the Cilium agent on the worker, whose
+    BGP session announces the home front door's addresses. `cilium-envoy`
+    has a request so that it is in the second group (cluster-infra.md §2).
+    The document's `triggerExpression` is the first case alone
+    (`OOM_TRIGGER`). A node that is short of memory still has that case,
+    the kubelet's eviction and the kernel's own OOM killer.
 
     The threshold reaches a container when the container is created; one
     that runs keeps what it was created with. `talosctl validate` passes a
@@ -703,9 +705,13 @@ machine_secrets
         `GOMEMLIMIT`, and the test then fits both under the limit;
     -   in `components.coredns`, the paragraph on the memory figures of
         Talos' manifest;
+    -   in `components.cilium`, what the comment of `ENVOY_MEMORY_REQUEST`
+        says of a limit, and in `tests/test_cilium.py` the assertion that
+        Envoy has none;
     -   in cluster-infra.md §1, item 6, the clause on the kubelet slowing
-        the recent store, and in operations.md §6.5, the threshold in its
-        last paragraph.
+        the recent store, in its §2, the sentence on why Envoy's pod has no
+        memory limit, and in operations.md §6.5, the threshold in its last
+        paragraph.
 -   **The Talos ingress firewall is the only filter on ports.** It is a
     `NetworkDefaultActionConfig` of `block` plus a `NetworkRuleConfig`
     per opening, and the subnet in front of it narrows no port (§1;

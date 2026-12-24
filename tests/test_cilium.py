@@ -41,6 +41,7 @@ from k8s_base_installation import (
     applied,
     declare,
 )
+from k8s_quantity import quantity
 from mock_monitor import Declaration
 from node_selection import labelled, matches, selected
 from pulumi.output import UNKNOWN
@@ -211,6 +212,17 @@ def test_every_metrics_port_the_node_firewall_opens_has_its_server_switched_on(a
     assert opened
     for path in opened:
         assert _at(values, (*path, 'enabled')) is True, path
+
+
+def test_the_front_door_is_not_what_a_node_short_of_memory_loses_first(applied: Run) -> None:
+    """Envoy's pod requests memory: Talos' OOM handler takes a pod that states neither a request nor a limit before any other.
+
+    It states no limit (cluster-infra.md §2 says why).
+    """
+    resources = applied.values('cilium')['envoy']['resources']
+
+    assert quantity(resources['requests']['memory']) > 0
+    assert 'limits' not in resources
 
 
 def test_both_families_are_on_where_a_pool_hands_out_both(applied: Run) -> None:
