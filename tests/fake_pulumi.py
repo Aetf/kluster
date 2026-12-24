@@ -42,9 +42,6 @@ class RecordedPulumi:
         match list(args):
             case ['stack', 'ls', '--json']:
                 return json.dumps([{'name': name} for name in self.stacks])
-            case ['stack', 'init', name, '--no-select']:
-                self.stacks.append(name)
-                return ''
             case ['config', 'set', _, '--secret', '--config-file', _, '--stack', _]:
                 if self.salted_under is not None and env.get(PASSPHRASE_ENV) != self.salted_under:
                     raise SlotRefused('`pulumi config set` failed: error: incorrect passphrase')

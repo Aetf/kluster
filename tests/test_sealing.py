@@ -57,7 +57,7 @@ from memory_kit import MemoryKit
 from oci_conventions import with_recorded_compartment, with_tenancy_ocid
 from oci_tenancy import ROOT_USER, TENANCY, Tenancy
 from pulumi.runtime import rpc
-from scratch_projects import cli_directories, scrubbed
+from scratch_projects import cli_directories, made, scrubbed
 
 from kluster import conventions
 from kluster.lib import bundle, pulumi_cli
@@ -436,7 +436,7 @@ def test_the_write_is_held_to_what_the_real_cli_accepts(
         passphrase=lambda: 'probe-passphrase', url=state.as_uri(), physical=lambda: 'probe-physical-passphrase'
     )
     stack = pulumi_config.Stack(name=value.stack, directory=project, environment=environment)
-    stack.ensure()
+    _ = made(stack)
     sealer = sealing.Sealer(open_stack=lambda _name: stack, run=shaped_like_kubeseal)
 
     sealer.deliver(value, dict.fromkeys(value.keys, 'a-value'))
@@ -873,22 +873,6 @@ def test_a_record_whose_declaring_stack_does_not_exist_writes_neither_end(
     # Refused before the gateway's end is written, for the reason a refused
     # seal is: the two ends are one value.
     assert stacks.runner(PHYSICAL).config == {}
-
-
-def test_a_password_recorded_before_physical_exists_creates_it_and_writes_the_sealed_copy(
-    stacks: Stacks, tmp_path: Path
-) -> None:
-    """The declaring stack is held to exist before the console steps; the row's own is not, and its fill creates it."""
-    secret = tmp_path / 'password'
-    _ = secret.write_text('a-drawn-password\n')
-    stacks.runner(PHYSICAL).stacks.clear()
-    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
-
-    _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=sealer)
-
-    assert stacks.runner(PHYSICAL).stacks == [PHYSICAL]
-    assert stacks.runner(PHYSICAL).config == {physical.GATEWAY_BGP_PASSWORD: 'a-drawn-password'}
-    assert written(stacks, conventions.sealed.BGP_PASSWORD) == {'password': 'AgB-sealed-a-drawn-password'}
 
 
 def test_seal_writes_the_worker_s_copy_of_what_the_gateway_s_stack_holds(

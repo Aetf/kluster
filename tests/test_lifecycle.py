@@ -1657,9 +1657,9 @@ def test_re_encrypting_the_stacks_on_the_stack_passphrase_on_a_machine_with_no_b
 # -- `derived <row> record` finds its stack before it prints the console steps -
 #
 # The steps send the operator to a console that shows the credential once, so
-# whatever would refuse the fill -- no backend to reach the stack in, no
-# passphrase to open it with -- refuses before them (`devices.deliver`), on
-# the environment a `credentials` run builds.
+# whatever would refuse the fill -- no backend to reach the stack in, no stack
+# there, no passphrase that opens it -- refuses before them
+# (`devices.deliver`), on the environment a `credentials` run builds.
 
 
 @needs_age
@@ -1699,33 +1699,39 @@ def test_recording_the_admin_token_with_no_operator_passphrase_is_refused_before
 
 
 @needs_age
-@pytest.mark.parametrize('member', [member for member, device in devices.DEVICES.items() if device.sealed is None])
-def test_a_rows_first_record_creates_its_stack_rather_than_being_refused_for_its_absence(
-    kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, member: str
+@pytest.mark.parametrize(
+    'backend',
+    [
+        pytest.param(RecordedPulumi(), id='a-backend-owed-a-restore'),
+        pytest.param(
+            RecordedPulumi(stacks=[pulumi_config.PHYSICAL], salted_under='another-generation'),
+            id='a-passphrase-of-another-generation',
+        ),
+    ],
+)
+def test_recording_a_row_into_a_stack_that_cannot_take_it_is_refused_before_its_console_steps(
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    backend: RecordedPulumi,
 ) -> None:
-    """What is found before the console steps is how to open the stack, not the stack: its first fill creates it."""
+    """The backend answers and a passphrase is found: what is missing is the stack, or the passphrase it is under."""
     _escrow_the_stack_passphrases(kit, registry)
-    slots.mkdir(parents=True)
-    _ = (slots / stack_environment.OPERATOR_PASSPHRASE_SLOT).write_text('from-the-slot\n')
-    bundle = tmp_path / 'bundle'
-    bundle.mkdir()
-    _ = (bundle / 'backend-url').write_text('postgres://operator@192.0.2.10:5432/pulumi_state\n')
-    device = devices.DEVICES[member]
-    secret = tmp_path / 'a-secret'
-    _ = secret.write_text('a-recorded-secret\n')
-    given = {field.name: str(secret) if field.secret else 'a-recorded-value' for field in device.fields}
-    backend = RecordedPulumi()
+    device = devices.DEVICES['unifi']
     stack = pulumi_config.Stack(
         name=device.stack,
         directory=pulumi_config.project_dir(),
-        environment=lifecycle.environment(kit, bundle, registry),
+        environment=lifecycle.environment(kit, _with_a_bundle(tmp_path), registry),
         run=backend,
     )
+    _unasked(monkeypatch)
 
-    _ = devices.deliver(device, stack=stack, given=given, prompt=_refuse)
+    with pytest.raises(pulumi_config.SlotRefused):
+        _ = devices.deliver(device, stack=stack, prompt=_refuse)
 
-    assert backend.stacks == [device.stack]
-    assert set(backend.config) == {field.key for field in device.fields}
+    _unprinted(device, caplog)
 
 
 # -- a sealed row finds its declaring stack first -----------------------------
@@ -1835,15 +1841,12 @@ def test_recording_a_sealed_row_before_its_declaring_stack_exists_is_refused_bef
     caplog: pytest.LogCaptureFixture,
     member: str,
 ) -> None:
-    """Every stack opens, and the backend holds none: the declaring stack is refused for its absence, the row's own is not.
-
-    The session password's own stack is `physical`, absent here as well, and
-    what refuses is `k8s-base`: a row's first `record` creates its own stack,
-    while the stack its sealed copy is written into has to be there already.
-    """
+    """Every stack opens, and the backend holds every one but the stack the sealed copy is written into."""
     _escrow_the_stack_passphrases(kit, registry)
     environment = lifecycle.environment(kit, _with_a_bundle(tmp_path), registry)
-    backend = RecordedPulumi()
+    sealed = _sealed_row(member).sealed
+    assert sealed is not None
+    backend = RecordedPulumi(stacks=[name for name in conventions.STACK_NAMES if name != sealed.stack])
     _unasked(monkeypatch)
 
     with pytest.raises(pulumi_config.SlotRefused):
@@ -1854,6 +1857,5 @@ def test_recording_a_sealed_row_before_its_declaring_stack_exists_is_refused_bef
             ),
         )
 
-    assert backend.stacks == []
     assert backend.config == {}
     _unshown(member, caplog)

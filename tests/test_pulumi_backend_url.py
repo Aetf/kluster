@@ -10,8 +10,8 @@ for the Python side: every path that starts `pulumi` from a slot, and every
 tool `state` runs.
 `mise.toml`'s spelling of the same rule is `tests/test_mise_env.py`'s, and a
 real `pulumi` against the pinned Postgres through the URL it is given is
-`tests/test_state_roles.py`'s, whose `credentials` run against `github`
-creates a stack and reads it back through `BackendEnvironment.variables`.
+`tests/test_state_roles.py`'s, whose runs against `github` start from
+`BackendEnvironment.variables`.
 """
 
 from __future__ import annotations

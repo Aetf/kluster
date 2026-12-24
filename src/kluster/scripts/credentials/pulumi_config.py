@@ -348,9 +348,9 @@ class Stack:
         included. A run against an operator stack starts from the
         environment the `operator-stack` driver starts
         (`stack_environment.process`): the caller's own, less every variable
-        that can steer `pulumi` or its backend, plus the stack's. So it
-        writes the stack's state as the driver does, whatever `mise.toml` or
-        a shell exports. A run against any other stack is laid over the
+        that can steer `pulumi` or its backend, plus the stack's. So nothing
+        `mise.toml` or a shell exports steers it, as nothing steers the
+        driver's. A run against any other stack is laid over the
         caller's environment, from which it takes the compression `mise.toml`
         sets and, for a stack in the estate's backend, the bundle's files.
 
@@ -397,16 +397,15 @@ class Stack:
         (`_salt_verifies`), so one scratch-copy run answers whatever the
         configuration holds, and a slot holding the passphrase is named in the
         refusal as it is in a run's (`BackendEnvironment.slot_holding`).
-        Nothing is asked of a stack with no `Pulumi.<stack>.yaml`, which has
-        no salt to verify, or of one the backend does not hold, which the run
-        that creates it makes under that salt; nor of a stack given no
-        passphrase.
+        A stack the backend does not hold is refused as that first
+        (`require_held`): it opens under no passphrase. Nothing is asked of
+        a stack with no `Pulumi.<stack>.yaml`, which has no salt to verify, or
+        of one given no passphrase.
         """
         env = self._started_with()
+        self.require_held()
         given = env.get(PASSPHRASE_ENV)
         if given is None or not (self.directory / f'Pulumi.{self.name}.yaml').is_file():
-            return
-        if not self.exists():
             return
         log.info('checking that the passphrase found for the %s stack verifies its stack file', self.name)
         if self._salt_verifies(given):
@@ -426,7 +425,7 @@ class Stack:
         """The names in `pulumi stack ls --json` output, or a refusal quoting it.
 
         The boundary for that command. A silent empty answer here reads as "no
-        such stack", which makes `ensure` try to create one that exists.
+        such stack", which sends an operator to restore or make one that exists.
         """
         try:
             listing: object = json.loads(printed or '[]')
@@ -444,38 +443,48 @@ class Stack:
 
     @property
     def restore_or_create(self) -> str:
-        """What brings this stack, one CI deploys, to a backend that does not hold it, as sentences of a refusal.
+        """What brings this stack to an estate's backend that does not hold it, as sentences of a refusal.
 
         The restore is first because a stack made ahead of it is in its way:
         `state-backend restore` refuses a backend that serves any stack. An
         empty stack is the remedy only for one that no dump holds.
 
-        `ci-stack` (framework/pulumi.md §3.4) starts `pulumi` under the
-        stack's own passphrase. A direct `pulumi` under `mise x` starts under
+        `ci-stack`, and `operator-stack` for an operator stack
+        (framework/pulumi.md §3.4), starts `pulumi` under the stack's own
+        passphrase. A direct `pulumi` under `mise x` starts under
         the stack passphrase whatever the stack, so it would make `physical`
         under that one. `stack init` keeps the salt of a stack file the
         checkout holds and checks the passphrase against it, so where that salt
         was made under another passphrase it refuses and creates nothing.
         """
+        run = (
+            f'operator-stack {self.name} pulumi'
+            if self.name in conventions.OPERATOR_STACKS
+            else f'ci-stack {self.name}'
+        )
         return (
             'If the backend serves no stack at all, restore it first, with `state-backend restore <file>` '
             '(docs/physical/state-backend.md §7), which refuses once any stack is made. If no dump holds '
-            f'{self.name}, `mise x uv -- uv run ci-stack {self.name} stack init --no-select` from the checkout makes '
-            'it, empty.'
+            f'{self.name}, `mise x uv -- uv run {run} stack init --no-select` from the checkout makes it, empty.'
         )
 
-    def ensure(self) -> None:
-        """Create the stack if the backend has none of that name.
+    def require_held(self) -> None:
+        """Refuse this stack unless its backend holds it; nothing here makes one.
 
-        `--no-select` because a credentials run is not a development session:
-        which stack the operator had selected is theirs, and a push must not
-        change it under them.
+        A backend owed a restore and one no stack was ever made in answer
+        alike: both serve nothing, and the checkout can hold the stack's file,
+        salt and all, beside either. A stack made in the first is in the
+        restore's way (`restore_or_create`), so making one is an operator's
+        command and not a side effect of filling it. `fill` asks this before
+        it writes, and `require_passphrase` ahead of an act that is no
+        `pulumi` run.
         """
         log.info('checking the state backend for the %s stack', self.name)
-        if self.exists():
-            return
-        log.info('no %s stack yet; creating it', self.name)
-        _ = self._pulumi('stack', 'init', self.name, '--no-select')
+        if not self.exists():
+            raise SlotRefused(
+                f'the state backend holds no {self.name} stack, and no `credentials` command makes one. '
+                f'{self.restore_or_create} Then run this again'
+            )
 
     def get(self, key: str) -> str:
         return self._pulumi('config', 'get', key, '--stack', self.name).strip()
@@ -655,14 +664,14 @@ class Stack:
         """Fill this stack's committed configuration, and say what has to be committed.
 
         Every register row delivered to a stack closes the same way, and the
-        closing is the half an operator acts on: the stack has to exist before
-        it has a configuration to set, the secret half goes in encrypted and the
+        closing is the half an operator acts on: the stack has to be there
+        already (`require_held`), the secret half goes in encrypted and the
         plain half readable, and the run ends by naming the file that publishes
         the slot. A push that stopped at `pulumi config set` would leave the
         credential live in the provider and invisible to everyone else's
         checkout.
         """
-        self.ensure()
+        self.require_held()
         for key, value in secret.items():
             self.set_secret(key, value)
         for key, value in plain.items():

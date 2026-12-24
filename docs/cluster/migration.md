@@ -391,7 +391,9 @@ platform's values are [credentials.md](../credentials.md) §4.1, stages
     subvolume (the pool on it is `physical`'s), libvirt SSH identity,
     NFS exports — physical/homelab-host.md §4). The state backend is a
     precondition and not a manual one: the `state-backend` stack applied
-    (physical/state-backend.md). The Talos image is not among them:
+    (physical/state-backend.md), and then each stack the backend holds
+    made in it by the operator, before any credential is minted into one
+    (credentials.md §4.1 stage 6). The Talos image is not among them:
     the stack builds it through the Image Factory and imports it itself
     (declarative/physical.md §1). ZeroTier Central config is
     Pulumi-managed (architecture.md §5.3).

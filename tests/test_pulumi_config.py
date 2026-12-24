@@ -4,9 +4,9 @@ Two levels, because they answer different questions. A recorded runner says
 which `pulumi` invocations a push makes and how their output is used — that is
 this repository's logic. A real `pulumi` against a temporary file backend says
 those invocations mean what they are believed to mean: that a secret handed
-over on standard input arrives whole, that reading it back decrypts, and that
-creating a stack twice is not an error. The second is skipped where the pinned
-CLI is not installed, which is neither CI nor a workstation with `mise`.
+over on standard input arrives whole, and that reading it back decrypts. The
+second is skipped where the pinned CLI is not installed, which is neither CI
+nor a workstation with `mise`.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import socket
 import sys
@@ -32,12 +33,14 @@ from credentials_command_tree import named_leaves
 from fake_gh import RecordedGh
 from fake_pulumi import RecordedPulumi
 from memory_kit import MemoryKit
-from scratch_projects import cli_directories, scratch_project
+from scratch_projects import cli_directories, made, scratch_project
 
 from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
+from kluster.scripts import ci_stack, manual_run
 from kluster.scripts.credentials import cli, devices, escrow, pulumi_config, slots
 from kluster.scripts.credentials.github_secrets import Forge
+from kluster.scripts.operator_stack import cli as operator_stack_cli
 
 STACK = 'dns'
 SECRET = 'a-minted-token'
@@ -94,26 +97,37 @@ def recorded(tmp_path: Path) -> tuple[pulumi_config.Stack, RecordedPulumi]:
     return pulumi_config.Stack(name=STACK, directory=tmp_path, run=runner), runner
 
 
-def test_a_missing_stack_is_created_and_not_selected(recorded: tuple[pulumi_config.Stack, RecordedPulumi]) -> None:
+def test_a_fill_of_a_stack_the_backend_does_not_hold_makes_none(
+    recorded: tuple[pulumi_config.Stack, RecordedPulumi],
+) -> None:
+    """The backend owed a restore: a stack made in it, empty, is one the restore refuses over."""
     stack, runner = recorded
 
-    stack.ensure()
+    with pytest.raises(pulumi_config.SlotRefused):
+        stack.fill(secret={QUALIFIED_KEY: SECRET}, plain={}, holds='a secret')
 
-    # `--no-select` because which stack the operator had selected is theirs;
-    # a credentials run must not change it under them.
-    assert runner.stacks == [STACK]
-    assert ['stack', 'init', STACK, '--no-select'] in runner.invocations
+    assert runner.config == {}
 
 
-def test_an_existing_stack_is_left_alone(recorded: tuple[pulumi_config.Stack, RecordedPulumi]) -> None:
-    stack, runner = recorded
-    runner.stacks.append(STACK)
+@pytest.mark.parametrize(
+    'name',
+    [name for name in conventions.STACK_NAMES if stack_environment.home(name) is not conventions.StateHome.COMMITTED],
+)
+def test_the_command_a_refusal_gives_to_make_a_stack_is_one_its_tool_runs(name: str, tmp_path: Path) -> None:
+    """`ci-stack` refuses an operator stack and `operator-stack` every other, and each refuses a word that names a stack."""
+    (words,) = re.findall(r'uv run ([^`]*)`', pulumi_config.Stack(name=name, directory=tmp_path).restore_or_create)
+    tool, *given = shlex.split(words)
 
-    stack.ensure()
-
-    # Idempotence at the level that matters for a re-run: a second push into a
-    # live stack must not try to create it again.
-    assert [args for args in runner.invocations if args[:2] == ['stack', 'init']] == []
+    if name in conventions.OPERATOR_STACKS:
+        assert tool == 'operator-stack'
+        args = operator_stack_cli.build_parser().parse_args(given)
+    else:
+        assert tool == 'ci-stack'
+        assert name in ci_stack.stacks()
+        args = ci_stack.build_parser().parse_args(given)
+    assert args.stack == name
+    manual_run.preflight(tmp_path, passthrough=(name, args.args))
+    assert args.args[:2] == ['stack', 'init']
 
 
 def test_a_secret_is_written_and_read_back(recorded: tuple[pulumi_config.Stack, RecordedPulumi]) -> None:
@@ -245,8 +259,7 @@ def live_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pulumi_config
 
 @real_cli
 def test_the_real_cli_takes_a_secret_on_standard_input(live_stack: pulumi_config.Stack) -> None:
-    live_stack.ensure()
-    live_stack.ensure()
+    _ = made(live_stack)
 
     live_stack.set_secret(QUALIFIED_KEY, SECRET)
     live_stack.set('anIdentifier', 'account-1')
@@ -290,7 +303,7 @@ def test_the_real_cli_lists_a_key_the_stack_holds_and_no_other(live_stack: pulum
     """
     assert not live_stack.has(QUALIFIED_KEY)
 
-    live_stack.ensure()
+    _ = made(live_stack)
     live_stack.set_secret(QUALIFIED_KEY, SECRET)
     live_stack.set('anIdentifier', 'account-1')
 
@@ -729,7 +742,7 @@ def test_an_environment_holds_a_backend_or_why_it_has_none_and_not_both() -> Non
 #: backend check by `test_a_stack_starts_pulumi_only_where_its_backend_is_checked`.
 STARTING_PULUMI: Mapping[str, Callable[[pulumi_config.Stack], object]] = {
     'exists': lambda stack: stack.exists(),
-    'ensure': lambda stack: stack.ensure(),
+    'require_held': lambda stack: stack.require_held(),
     'get': lambda stack: stack.get(QUALIFIED_KEY),
     'has': lambda stack: stack.has(QUALIFIED_KEY),
     'holds': lambda stack: stack.holds(QUALIFIED_KEY, SECRET),
@@ -931,7 +944,7 @@ def _state_secret(stack: pulumi_config.Stack, passphrase: str) -> str:
 def _applied_under_former(project: Path, url: str) -> pulumi_config.Stack:
     """`physical` under the former passphrase, with a secret in its configuration and one in its state."""
     stack = _physical_under(project, url, FORMER)
-    stack.ensure()
+    _ = made(stack)
     stack.set_secret(QUALIFIED_KEY, SECRET)
     _ = _under(stack, FORMER, 'up', '--yes', '--skip-preview')
     assert STATE_SECRET in _state_secret(stack, FORMER)
@@ -968,7 +981,7 @@ def test_a_configuration_with_no_secret_is_moved_rather_than_called_moved(physic
     """
     project, url = physical_project
     plain = _physical_under(project, url, FORMER)
-    plain.ensure()
+    _ = made(plain)
     plain.set('anIdentifier', 'account-1')
     salt_before = _salt(plain)
     moving = _physical_under(project, url, OWN, former=FORMER)
@@ -1048,9 +1061,9 @@ def test_the_real_cli_holds_the_passphrase_found_to_the_stack_files_salt_before_
 ) -> None:
     """`require_passphrase`: one that opens the stack passes, one that does not is refused, naming its slot.
 
-    A backend that holds no stack of that name is not asked about its salt,
-    though the checkout holds the stack file: the run that creates it makes
-    it under that salt.
+    A backend that holds no stack of that name refuses it for its absence,
+    though the checkout holds the stack file and the passphrase does not open
+    it: no passphrase would bring the stack there.
     """
     project, url = physical_project
     _ = _applied_under_former(project, url)
@@ -1069,7 +1082,9 @@ def test_the_real_cli_holds_the_passphrase_found_to_the_stack_files_salt_before_
 
     elsewhere = tmp_path / 'another-backend'
     elsewhere.mkdir()
-    _physical_under(project, elsewhere.as_uri(), OWN).require_passphrase()
+    with pytest.raises(pulumi_config.SlotRefused) as absent:
+        _physical_under(project, elsewhere.as_uri(), OWN).require_passphrase()
+    assert not isinstance(absent.value, pulumi_config.MachineRefused)
 
 
 def test_a_move_refused_under_a_passphrase_a_slot_holds_is_not_put_down_to_that_slot(tmp_path: Path) -> None:
@@ -1118,7 +1133,7 @@ def test_a_move_refused_under_a_passphrase_a_slot_holds_is_not_put_down_to_that_
 def test_a_stack_already_under_its_own_passphrase_is_left_alone(physical_project: tuple[Path, str]) -> None:
     project, url = physical_project
     already = _physical_under(project, url, OWN, former=FORMER)
-    already.ensure()
+    _ = made(already)
     already.set_secret(QUALIFIED_KEY, SECRET)
     _ = _under(already, OWN, 'up', '--yes', '--skip-preview')
     committed = _stack_file(already).read_text()
@@ -1134,7 +1149,7 @@ def test_a_stack_is_moved_from_whichever_former_passphrase_opens_it(physical_pro
     """A rotation's case: the stack is under an earlier generation, not the first candidate tried."""
     project, url = physical_project
     earlier = _physical_under(project, url, 'an-earlier-generation')
-    earlier.ensure()
+    _ = made(earlier)
     earlier.set_secret(QUALIFIED_KEY, SECRET)
     moving = _physical_under(project, url, OWN, former=FORMER)
 
@@ -1146,7 +1161,7 @@ def test_a_stack_is_moved_from_whichever_former_passphrase_opens_it(physical_pro
 def test_a_stack_under_a_passphrase_nobody_named_is_refused(physical_project: tuple[Path, str]) -> None:
     project, url = physical_project
     stranger = _physical_under(project, url, 'a-passphrase-nobody-holds')
-    stranger.ensure()
+    _ = made(stranger)
     stranger.set_secret(QUALIFIED_KEY, SECRET)
     committed = _stack_file(stranger).read_text()
 
@@ -1241,7 +1256,7 @@ def _rotation_estate(project: Path, url: str) -> dict[str, pulumi_config.Stack]:
         stack = pulumi_config.Stack(
             name=name, directory=project, environment=_on_stack_passphrase(url, EARLIER_GENERATION)
         )
-        stack.ensure()
+        _ = made(stack)
         if name == PLAIN_ONLY:
             stack.set(PLAIN_KEY, 'a-public-value')
         else:
@@ -1393,7 +1408,7 @@ def test_a_state_written_back_under_the_earlier_passphrase_is_refused_and_the_na
     """
     project, url = physical_project
     earlier = _physical_under(project, url, FORMER)
-    earlier.ensure()
+    _ = made(earlier)
     earlier.set_secret(QUALIFIED_KEY, SECRET)
     before = _stack_file(earlier).read_text()
     moving = _physical_under(project, url, OWN, former=FORMER)
@@ -1504,7 +1519,7 @@ def test_a_move_that_wrote_nothing_is_not_counted_because_nothing_holds_a_secret
     """
     project, url = physical_project
     plain = _physical_under(project, url, FORMER)
-    plain.ensure()
+    _ = made(plain)
     plain.set('anIdentifier', 'account-1')
     committed = _stack_file(plain).read_text()
     moving = _physical_under(project, url, OWN, former=FORMER)
@@ -1531,7 +1546,7 @@ def test_a_stack_file_left_between_its_two_saves_is_refused_naming_the_recovery(
     """
     project, url = physical_project
     made_under_former = _physical_under(project, url, FORMER)
-    made_under_former.ensure()
+    _ = made(made_under_former)
     made_under_former.set_secret(QUALIFIED_KEY, SECRET)
     before = _stack_file(made_under_former).read_text()
     moving = _physical_under(project, url, OWN, former=FORMER)
@@ -1558,12 +1573,6 @@ def _scratch_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: Mappin
     return checkout
 
 
-def _committed_files(checkout: Path, stack: str) -> list[str]:
-    """The files a `file://` backend under `checkout` holds for `stack` in its `stacks/` directory."""
-    stacks = checkout / stack_environment.CHECKPOINTS / '.pulumi' / 'stacks'
-    return sorted(path.name for path in stacks.rglob(f'{stack}.*'))
-
-
 #: The operator stack whose state is committed, and the environment a
 #: `credentials` run against it is given on a workstation holding the operator
 #: passphrase.
@@ -1572,47 +1581,18 @@ OPERATOR_ENVIRONMENT = pulumi_config.BackendEnvironment(operator=lambda: 'probe-
 
 
 @real_cli
-@pytest.mark.parametrize(
-    'switch',
-    [
-        {'PULUMI_DIY_BACKEND_ZSTD': 'true'},
-        {'PULUMI_SELF_MANAGED_STATE_GZIP': 'true'},
-        {'PULUMI_DIY_BACKEND_RETAIN_CHECKPOINTS': 'true'},
-    ],
-)
-def test_a_credentials_run_against_an_operator_stack_writes_its_checkpoint_without_the_callers_switches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch: dict[str, str]
-) -> None:
-    # `mise.toml` exports the compression switch to every process it starts,
-    # a `credentials` run included. Its run against an operator stack starts
-    # from `stack_environment.process`, which leaves the switch out, so
-    # `stack init` of a committed operator stack still writes the one
-    # checkpoint the checks read, where the switch alone would have
-    # compressed it or kept a copy beside it.
-    stack = COMMITTED_OPERATOR_STACK
-    assert stack_environment.home(stack) is conventions.StateHome.COMMITTED
-    checkout = _scratch_cli(tmp_path, monkeypatch, switch)
-
-    pulumi_config.Stack(name=stack, directory=checkout, environment=OPERATOR_ENVIRONMENT).ensure()
-
-    assert _committed_files(checkout, stack) == [f'{stack}.json', f'{stack}.json.bak']
-
-
-@real_cli
 def test_a_credentials_run_against_an_operator_stack_keeps_none_of_the_callers_cli_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The caller's variables are taken out of the run, not set empty: the CLI
-    # reads some of its variables by presence, and `PULUMI_OPTION_<flag>` is a
-    # flag's value, so an empty one is a flag set to nothing (`unsupported
-    # color option`). With it removed the run is the one the
-    # `operator-stack` driver starts, and works.
-    stack = COMMITTED_OPERATOR_STACK
-    checkout = _scratch_cli(tmp_path, monkeypatch, {'PULUMI_OPTION_COLOR': 'never'})
+    # `PULUMI_OPTION_<flag>` is a flag's value, and the CLI refuses this one,
+    # and an empty one as well (`unsupported color option`). So the run
+    # answers only where the caller's variable is taken out of it, neither
+    # passed on nor set empty.
+    checkout = _scratch_cli(tmp_path, monkeypatch, {'PULUMI_OPTION_COLOR': 'no-such-color'})
 
-    pulumi_config.Stack(name=stack, directory=checkout, environment=OPERATOR_ENVIRONMENT).ensure()
-
-    assert _committed_files(checkout, stack) == [f'{stack}.json', f'{stack}.json.bak']
+    assert not pulumi_config.Stack(
+        name=COMMITTED_OPERATOR_STACK, directory=checkout, environment=OPERATOR_ENVIRONMENT
+    ).exists()
 
 
 @real_cli
@@ -1631,7 +1611,7 @@ def test_a_credentials_run_against_a_stack_ci_deploys_keeps_the_callers_compress
     state.mkdir()
     environment = pulumi_config.BackendEnvironment(passphrase=lambda: 'probe-passphrase', url=state.as_uri())
 
-    pulumi_config.Stack(name=stack, directory=checkout, environment=environment).ensure()
+    _ = made(pulumi_config.Stack(name=stack, directory=checkout, environment=environment))
 
     written = sorted(path.name for path in (state / '.pulumi' / 'stacks').rglob(f'{stack}.*'))
     assert f'{stack}.json.zst' in written

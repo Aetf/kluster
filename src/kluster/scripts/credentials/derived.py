@@ -17,10 +17,11 @@ A row appears here when it has a slot to be delivered into: a mint with no
 slot would be exactly the parked secret the register rules out.
 
 **A row that mints into a stack finds that stack's passphrase and backend
-first**: the environment finds a passphrase only when a stack asks for it,
-and a mint that went first would leave its credential live at the provider
-when the passphrase is then refused, or when the fill finds no backend to
-write to (`_stack_in_reach`; a seal's declaring stack is held to the same
+first**, and that the backend holds the stack: the environment finds a
+passphrase only when a stack asks for it, and a mint that went first would
+leave its credential live at the provider when the passphrase is then
+refused, or when the fill finds no backend, or no stack, to write to
+(`_stack_in_reach`; a seal's declaring stack is held to the same
 before it is read).
 
 Which slot a row is pushed into follows from what consumes it. A stack's
@@ -134,10 +135,8 @@ from .kdbx import KdbxStore
 log = logging.getLogger(__name__)
 
 
-#: The stack that manages the installation's DNS records: the zones token's own
-#: stack, which the row's first mint creates. The token is delivered into every
-#: stack the slot map's zones row names, and this is the one of them that may
-#: not exist yet.
+#: The stack that manages the installation's DNS records, one of the stacks the
+#: slot map's zones row delivers its token into.
 ZONES_STACK = conventions.STACK_NAMES.dns
 
 #: The stack that declares the forge itself, and therefore the slot the GitHub
@@ -323,7 +322,7 @@ B2_SEED_ENTRY = entries.SEEDS['b2'].entry
 
 
 def _stack_in_reach(stack: pulumi_config.Stack) -> None:
-    """Find the passphrase and the backend `stack` is opened with, refusing as the stack itself would, before a mint.
+    """Find `stack`, and the passphrase and the backend it is opened with, refusing as it would itself, before a mint.
 
     The environment looks for a stack's passphrase only when that stack is
     first asked for (`lifecycle.environment`), so whatever it refuses for that
@@ -343,33 +342,25 @@ def _stack_in_reach(stack: pulumi_config.Stack) -> None:
     slot written before a rotation filed on another workstation gives the
     earlier generation, which the fill would meet as `incorrect passphrase`.
     So the passphrase is held to the stack file's salt as well
-    (`pulumi_config.Stack.require_passphrase`), which asks the backend
-    whether it holds the stack and nothing of a stack it does not, so a stack
-    the row's first mint creates is not refused for being absent.
+    (`pulumi_config.Stack.require_passphrase`), which first refuses a stack
+    the backend does not hold: no mint makes a stack
+    (`pulumi_config.Stack.require_held`).
     """
     log.info('finding the passphrase and the backend the %s stack is opened with', stack.name)
     stack.require_backend()
     stack.require_passphrase()
 
 
-def _deliverable(stack: pulumi_config.Stack, *, own: str) -> None:
+def _deliverable(stack: pulumi_config.Stack) -> None:
     """Refuse a delivery aimed anywhere but a stack of this project that is there to take it.
 
     The zones row is the one row delivered into more than one stack, and the
     mint retires every other token of the row's name once the new one is in
-    all of them: a stack that cannot take it would fail the run part-way, and
-    one created by mistake would be filled with a credential nothing reads. So
+    all of them: a stack that cannot take it would fail the run part-way. So
     the name has to be one the project declares (`conventions.STACK_NAMES`),
-    and any stack but the row's own has to exist already -- a mint fills
-    configuration, and creating a stack is that stack's own bring-up rather
-    than a side effect of delivering a token to it. The row's own stack is the
-    exception because its first mint *is* its bring-up (credentials.md §4.1):
-    nothing else creates it, so the push cannot assume it exists.
-
-    Each stack's passphrase and backend are found here too
-    (`_stack_in_reach`), the row's own stack's included. All of it runs before
-    the seed is read and before anything is minted, so a refusal here leaves
-    no token live at the provider and no stack in the backend.
+    and the stack has to be there and open (`_stack_in_reach`). Both are asked
+    before the seed is read and before anything is minted, so a refusal here
+    leaves no token live at the provider.
     """
     if stack.name not in conventions.STACK_NAMES:
         raise pulumi_config.SlotRefused(
@@ -377,11 +368,6 @@ def _deliverable(stack: pulumi_config.Stack, *, own: str) -> None:
             f'the stacks are {", ".join(sorted(conventions.STACK_NAMES))}'
         )
     _stack_in_reach(stack)
-    if stack.name != own and not stack.exists():
-        raise pulumi_config.SlotRefused(
-            f'the {stack.name} stack does not exist in the state backend, and a mint creates no stack but '
-            f"this row's own ({own}). {stack.restore_or_create}"
-        )
 
 
 def cloudflare_zones(
@@ -410,7 +396,7 @@ def cloudflare_zones(
     if not stacks:
         raise pulumi_config.SlotRefused(f'the {ZONES_ROW} row names no stack to deliver its token into')
     for stack in stacks:
-        _deliverable(stack, own=ZONES_STACK)
+        _deliverable(stack)
     zones = conventions.ALL_ZONES
     log.info('opening the Cloudflare seed from the kit')
     session = cloudflare.Session.from_entry(kit, seed_entry)
@@ -1331,9 +1317,8 @@ def _require_initialized(stack: pulumi_config.Stack) -> None:
     The stack keeps its state committed, so its existence is a file of the
     checkout rather than an answer from a backend, and it is created by a
     `stack init` through the driver, which checks the working copy first and
-    lands the checkpoint it writes (framework/pulumi.md §3.3). A `pulumi config set` here would otherwise meet no stack, or,
-    through `Stack.fill`, create one past the driver's checks. Before anything
-    is minted, so a refusal leaves nothing live at a provider.
+    lands the checkpoint it writes (framework/pulumi.md §3.3). Asked before
+    anything is minted, so a refusal leaves nothing live at a provider.
     """
     if stack_environment.checkpoint(stack.directory, stack.name) is None:
         raise pulumi_config.SlotRefused(

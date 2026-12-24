@@ -51,13 +51,7 @@ FULLY_EQUIPPED = pulumi_config.BackendEnvironment(
 
 
 def stack(name: str) -> tuple[pulumi_config.Stack, RecordedPulumi]:
-    runner = RecordedPulumi()
-    slot = pulumi_config.Stack(name=name, directory=pulumi_config.project_dir(), environment=FULLY_EQUIPPED, run=runner)
-    return slot, runner
-
-
-def listed(name: str) -> tuple[pulumi_config.Stack, RecordedPulumi]:
-    """A stack the recorded backend holds, as `stack` makes one, whose keys it lists."""
+    """A stack the recorded backend holds, with nothing in its configuration."""
     runner = RecordedPulumi(stacks=[name])
     slot = pulumi_config.Stack(name=name, directory=pulumi_config.project_dir(), environment=FULLY_EQUIPPED, run=runner)
     return slot, runner
@@ -212,21 +206,8 @@ def test_every_delivered_field_takes_the_encrypted_channel(typed: None) -> None:
     # way of an upstream defect. Every field on every row today is a
     # credential -- the one identifier a row used to carry beside one, the
     # overlay network's id, is a constant in `conventions` (rfc-002 §11).
-    secret = [args[2] for args in runner.invocations if args[:2] == ['config', 'set'] and '--secret' in args]
-    plain = [args[2] for args in runner.invocations if args[:2] == ['config', 'set'] and '--secret' not in args]
-    assert secret, 'the row delivers nothing'
-    assert secret == [field.key for field in ZEROTIER.fields if field.secret]
-    assert plain == [field.key for field in ZEROTIER.fields if not field.secret]
-
-
-def test_the_stack_is_created_when_the_backend_has_none(typed: None) -> None:
-    slot, runner = stack(UNIFI.stack)
-
-    _ = devices.deliver(UNIFI, stack=slot)
-
-    # A workstation that has never selected this stack is the ordinary case at
-    # bring-up, so the push cannot assume one exists.
-    assert runner.stacks == [UNIFI.stack]
+    assert set(runner.config) == {field.key for field in ZEROTIER.fields}
+    assert runner.secrets == {field.key for field in ZEROTIER.fields if field.secret}
 
 
 def test_a_push_that_does_not_read_back_is_refused(typed: None) -> None:
@@ -271,7 +252,7 @@ def test_an_answer_left_blank_is_refused_and_nothing_is_pushed(monkeypatch: pyte
 
     # Every value is collected before the first one is pushed, so a run
     # abandoned at a prompt leaves the stack as it was rather than half filled.
-    assert runner.invocations == []
+    assert runner.config == {}
 
 
 def test_a_file_whose_producer_failed_is_refused(tmp_path: Path, typed: None) -> None:
@@ -286,7 +267,7 @@ def test_a_file_whose_producer_failed_is_refused(tmp_path: Path, typed: None) ->
     with pytest.raises(KdbxError):
         _ = devices.deliver(UNIFI, stack=slot, given={field.name: str(empty)})
 
-    assert runner.invocations == []
+    assert runner.config == {}
 
 
 def test_a_value_handed_in_under_a_name_no_field_has_is_refused() -> None:
@@ -296,7 +277,7 @@ def test_a_value_handed_in_under_a_name_no_field_has_is_refused() -> None:
     # exactly the prompt the caller meant to answer.
     with pytest.raises(KdbxError):
         _ = devices.deliver(UNIFI, stack=slot, given={'apikey': 'a-value'})
-    assert runner.invocations == []
+    assert runner.config == {}
 
 
 def test_the_delivery_names_the_file_to_commit(typed: None, caplog: pytest.LogCaptureFixture) -> None:
@@ -361,7 +342,7 @@ def test_reading_back_a_stack_that_has_no_such_key_names_the_command_that_fills_
     delivered with. Naming the `record` command is what keeps the answer in the
     error rather than in a second investigation.
     """
-    slot, runner = listed(GITHUB_ADMIN.stack)
+    slot, runner = stack(GITHUB_ADMIN.stack)
     runner.config['anotherKey'] = 'a-value'
 
     with pytest.raises(pulumi_config.SlotRefused) as refused:
@@ -377,7 +358,7 @@ def unmade(directory: Path, name: str) -> pulumi_config.Stack:
 
 
 def test_a_stack_neither_the_backend_nor_the_checkout_holds_has_no_record_either(tmp_path: Path) -> None:
-    """A stack not yet made anywhere, the fresh install: the record is absent, and `record`'s fill makes the stack."""
+    """A stack not yet made anywhere, the fresh install, holds no record: the refusal names `record`."""
     slot = unmade(tmp_path, GITHUB_ADMIN.stack)
 
     with pytest.raises(pulumi_config.SlotRefused) as refused:
@@ -428,7 +409,7 @@ def test_a_state_backend_that_does_not_answer_is_not_told_the_credential_is_miss
 
 def test_a_key_the_stack_holds_but_cannot_be_read_is_not_told_it_is_missing() -> None:
     """A stack that answers that it holds the key has not said the record is absent, whatever the read was refused for."""
-    slot, runner = listed(GITHUB_ADMIN.stack)
+    slot, runner = stack(GITHUB_ADMIN.stack)
     runner.undecryptable.add(GITHUB_ADMIN.fields[0].key)
 
     with pytest.raises(pulumi_config.SlotRefused) as refused:

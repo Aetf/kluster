@@ -916,9 +916,9 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             'Open the Cloudflare seed in the kit, look up the ids of the zones this installation owns, '
             'mint a token scoped to exactly those, and write it as an encrypted value into the config of '
-            f'every stack the slot map names for the row ({", ".join(zones_stacks)}); any of them but '
-            f'{derived.ZONES_STACK} must already exist. The account those zones live in is not written '
-            'beside it: that is a fact this program holds in `conventions`, and the mint holds the account it minted in against it and '
+            f'every stack the slot map names for the row ({", ".join(zones_stacks)}), each of which must '
+            'already exist. The account those zones live in is not written beside it: that is a fact this '
+            'program holds in `conventions`, and the mint holds the account it minted in against it and '
             'refuses on a mismatch. The push is read back before the run succeeds, and the committed '
             'files are the delivery, so the change has to be committed afterwards. A live token of the '
             'same name is retired once its successor is verified and every config has taken it, so a push '

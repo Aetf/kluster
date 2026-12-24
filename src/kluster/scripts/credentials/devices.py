@@ -439,21 +439,22 @@ def deliver(
 ) -> tuple[str, ...]:
     """Find how `stack` is opened, print the console steps, collect the values, push them. Returns the keys written.
 
-    The passphrase and the backend `stack` is opened with are found first
-    (`pulumi_config.Stack.require_backend`), before the console steps are
+    The backend `stack` is opened with is found first
+    (`pulumi_config.Stack.require_backend`), and that the backend holds it
+    under the passphrase this machine gives
+    (`pulumi_config.Stack.require_passphrase`), before the console steps are
     printed or any of the row's values is asked for; finding them may itself
     ask, for the kit's master password or the operator passphrase, which open
     the stack and make nothing. Where the console shows the credential once
     -- UniFi's API key, ZeroTier Central's token, GitHub's personal access
-    token -- a machine that cannot open the stack, with no client bundle or no
-    passphrase for it, refused only at the fill after the steps, would leave
-    the credential made at its console and in no slot. Finding them starts no `pulumi`, so a row's first `record`, whose
-    fill creates the stack, is not refused because the stack is absent.
+    token -- a machine that cannot open the stack, with no client bundle, no
+    passphrase for it or an earlier generation of it, or a backend that holds
+    no such stack, refused only at the fill after the steps, would leave the
+    credential made at its console and in no slot.
 
     For a row the cluster needs too (`Device.sealed`), `sealer` seals the
-    values in the same run. The stack that declares the sealed copy is found
-    before the console steps too (`sealing.Sealer.stack`), and that one has
-    to exist already: the seal fills it, and creating it is its own bring-up.
+    values in the same run. The stack that declares the sealed copy is held to
+    the same before the console steps (`sealing.Sealer.stack`).
     The values are sealed before the configuration is written, so a seal
     that is refused leaves both slots as they were, and the ciphertext
     is written after it. Such a row is refused without a `sealer`, since the
@@ -465,6 +466,7 @@ def deliver(
     stack.require_backend()
     if device.sealed is not None and sealer is not None:
         _ = sealer.stack(device.sealed)
+    stack.require_passphrase()
     announce(device)
     values = _collect(device.title, device.fields, given, prompt)
     sealed: tuple[sealing.Sealer, conventions.sealed.SealedValue, dict[str, str]] | None = None

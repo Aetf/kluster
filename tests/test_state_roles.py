@@ -98,7 +98,7 @@ import process_sessions
 import psutil
 import pytest
 from root_credentials import fake
-from scratch_projects import cli_directories, write_project
+from scratch_projects import cli_directories, made, write_project
 
 from kluster import conventions
 from kluster.components.monitoring import state_backend as monitored
@@ -2338,7 +2338,7 @@ def test_a_credentials_run_against_an_operator_stack_in_the_box_reaches_it_with_
     slot = pulumi_config.Stack(name=stack, directory=project, environment=environment)
 
     assert not slot.exists()
-    slot.ensure()
+    _ = made(slot)
     assert slot.exists()
 
 
@@ -2349,14 +2349,13 @@ def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`github`, created by a `credentials` run and updated by the `operator-stack` driver, whatever its caller exports.
+    """`github`, made and updated under the `operator-stack` driver's environment, whatever its caller exports.
 
-    The `credentials` run's `stack init` stores the checkpoint compressed, as
-    `<stack>.json.zst`, and the update the driver starts adds an update record
-    under `history/` and no copy under `backups/`: what `mise.toml` makes of
-    every writer of a stack CI deploys. The caller exports the opposite of
-    each switch, and neither run keeps it, so what the stack is given is the
-    module's to give.
+    Its checkpoint is stored compressed, as `<stack>.json.zst`, and the update
+    adds an update record under `history/` and no copy under `backups/`: what
+    `mise.toml` makes of every writer of a stack CI deploys. The caller exports
+    the opposite of each switch, and neither run keeps it, so what the stack is
+    given is the module's to give.
     """
     stack = conventions.STACK_NAMES.github
     assert stack_environment.home(stack) is conventions.StateHome.BACKEND
@@ -2375,22 +2374,11 @@ def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
     shutil.copytree(clients / settings.OPERATOR_ROLE, slots / stack_environment.BUNDLE_SLOT)
     _ = (slots / stack_environment.BUNDLE_SLOT / bundle.URL_FILE).write_text(operator.url + '\n')
     _ = (slots / stack_environment.OPERATOR_PASSPHRASE_SLOT).write_text(fake(pulumi_config.PASSPHRASE_ENV) + '\n')
-    environment = pulumi_config.BackendEnvironment(
-        operator=lambda: fake(pulumi_config.PASSPHRASE_ENV),
-        url=operator.url,
-        bundle_dir=slots / stack_environment.BUNDLE_SLOT,
-    )
     stored = f'{settings.DATABASE}/{BACKEND_STACKS}{checkout.name}/'
 
-    pulumi_config.Stack(name=stack, directory=checkout, environment=environment).ensure()
-
-    checkpoints = {key for key in _keys(box) if table.kind(key, settings.DATABASE) is table.Kind.CHECKPOINT}
-    assert checkpoints == {f'{stored}{stack}.json.zst'}
-
     run = driver.Run.open(stack, checkout, helm_homes=tmp_path / 'helm')
-    _ = pulumi_config.run_pulumi(
-        ['up', '--yes', '--skip-preview', '--stack', stack], cwd=checkout, env=run.env, stdin=None
-    )
+    for args in (['stack', 'init', '--no-select'], ['up', '--yes', '--skip-preview']):
+        _ = pulumi_config.run_pulumi([*args, '--stack', stack], cwd=checkout, env=run.env, stdin=None)
 
     keys = _keys(box)
     checkpoints = {key for key in keys if table.kind(key, settings.DATABASE) is table.Kind.CHECKPOINT}

@@ -39,6 +39,8 @@ from pathlib import Path
 
 import process_sessions
 
+from kluster.scripts.credentials import pulumi_config
+
 #: The project around a program. A `uv` environment has no `pip`, which the
 #: language host asks for unless it runs under `uv` (the `toolchain` option, or
 #: a `uv.lock` above the project), and then it asks for the lock beside the
@@ -140,6 +142,16 @@ def write_project(directory: Path, program: str, *, name: str, venv: Path) -> No
         PYPROJECT.format(major=sys.version_info.major, minor=sys.version_info.minor)
     )
     _ = process_sessions.run(['uv', 'lock', '-q', '--offline'], cwd=directory, timeout=SETUP_TIMEOUT, check=True)
+
+
+def made(stack: pulumi_config.Stack) -> pulumi_config.Stack:
+    """`stack`, made in its backend by the `stack init` an operator runs before anything fills it.
+
+    Started as every run against the stack is, under the environment and the
+    passphrase that open it.
+    """
+    _ = stack._pulumi('stack', 'init', '--no-select', '--stack', stack.name)  # pyright: ignore[reportPrivateUsage]
+    return stack
 
 
 def scratch_project(

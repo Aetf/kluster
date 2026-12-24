@@ -57,7 +57,7 @@ from oci_clock import SimulatedClock
 from oci_conventions import with_recorded_compartment, with_tenancy_ocid, with_unrecorded_compartment
 from oci_tenancy import KEY_LISTINGS, ROOT_USER, TENANCY, Tenancy
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
-from scratch_projects import cli_directories
+from scratch_projects import cli_directories, made
 
 from kluster import conventions
 from kluster.lib import config as lib_config
@@ -161,7 +161,7 @@ def kit(api: FakeApi) -> KdbxStore:
 
 @pytest.fixture
 def stack() -> tuple[pulumi_config.Stack, RecordedPulumi]:
-    runner = RecordedPulumi()
+    runner = RecordedPulumi(stacks=[STACK])
     return pulumi_config.Stack(name=STACK, directory=pulumi_config.project_dir(), run=runner), runner
 
 
@@ -204,22 +204,6 @@ def test_a_seed_from_another_account_is_refused_before_anything_is_minted(
     assert _live(api) == []
 
 
-def test_the_stack_is_created_when_the_backend_has_none(
-    kit: KdbxStore, stack: tuple[pulumi_config.Stack, RecordedPulumi]
-) -> None:
-    slot, runner = stack
-
-    derived.cloudflare_zones(kit, stacks=[slot])
-
-    # A workstation that has never selected this stack is the ordinary case at
-    # bring-up, so the push cannot assume one exists.
-    assert runner.stacks == [STACK]
-
-
-def _inits(runner: RecordedPulumi) -> list[list[str]]:
-    return [args for args in runner.invocations if args[:2] == ['stack', 'init']]
-
-
 def test_a_stack_no_program_declares_is_refused_naming_the_census(api: FakeApi, kit: KdbxStore) -> None:
     runner = RecordedPulumi()
     slot = pulumi_config.Stack(name='dsn', directory=pulumi_config.project_dir(), run=runner)
@@ -227,9 +211,9 @@ def test_a_stack_no_program_declares_is_refused_naming_the_census(api: FakeApi, 
     with pytest.raises(pulumi_config.SlotRefused, match='dsn') as refusal:
         derived.cloudflare_zones(kit, stacks=[slot])
 
-    # A misspelled stack would otherwise be created in the backend and
-    # filled, with the real stack's token retired by name on the way. Refused
-    # before the seed is opened: no `pulumi` runs, nothing is minted.
+    # A stack of that name in the backend would otherwise be filled, with the
+    # real stack's token retired by name on the way. Refused before the seed
+    # is opened: no `pulumi` runs, nothing is minted.
     assert all(name in str(refusal.value) for name in conventions.STACK_NAMES)
     assert runner.invocations == []
     assert _live(api) == []
@@ -308,13 +292,10 @@ def test_a_stack_that_does_not_exist_refuses_the_mint_before_anything_is_created
     with pytest.raises(pulumi_config.SlotRefused):
         derived.cloudflare_zones(kit, stacks=[dns_slot, slot])
 
-    # The row's own stack is created by its first mint, which is bring-up;
-    # any other stack is brought up on its own, and a mint aimed there fills
-    # it or refuses -- and refuses before the row's own stack is created or
-    # anything is minted, so a refusal leaves nothing half-delivered.
-    assert _inits(runner) == [] and _inits(dns_runner) == []
-    assert runner.stacks == [] and dns_runner.stacks == []
+    # The stack that is there is not filled either: a refusal leaves nothing
+    # live at the provider and nothing half-delivered.
     assert _live(api) == []
+    assert dns_runner.config == {}
 
 
 def test_a_mint_with_no_stack_to_deliver_into_is_refused(api: FakeApi, kit: KdbxStore) -> None:
@@ -385,7 +366,7 @@ def live_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[pulum
         # own passphrase out of it by its own name.
         environment=pulumi_config.BackendEnvironment(passphrase=lambda: 'probe-passphrase', url=state.as_uri()),
     )
-    return stack, name
+    return made(stack), name
 
 
 #: The bound the real-CLI case below runs under. Each `pulumi` command it
@@ -610,7 +591,7 @@ PHYSICAL_EQUIPPED = pulumi_config.BackendEnvironment(physical=lambda: 'the-physi
 
 @pytest.fixture
 def physical_stack() -> tuple[pulumi_config.Stack, RecordedPulumi]:
-    runner = RecordedPulumi()
+    runner = RecordedPulumi(stacks=[derived.PHYSICAL_STACK])
     return (
         pulumi_config.Stack(
             name=derived.PHYSICAL_STACK,
@@ -708,10 +689,8 @@ def test_every_part_of_the_signing_configuration_is_a_secret(
     # because it identifies the key, and the user OCID because it is the class
     # of fact the kit itself keeps protected. Nothing about this credential is
     # plain, which is why the plain half is empty rather than merely small.
-    secret = [args[2] for args in runner.invocations if args[:2] == ['config', 'set'] and '--secret' in args]
-    plain = [args[2] for args in runner.invocations if args[:2] == ['config', 'set'] and '--secret' not in args]
-    assert set(secret) == set(runner.config)
-    assert plain == []
+    assert runner.config
+    assert runner.secrets == set(runner.config)
 
 
 def test_the_compartment_comes_from_conventions_when_no_flag_names_one(
