@@ -127,11 +127,12 @@ whose cluster is selected by the namespace of its Service, read as its
 application's key in `conventions.routes.EXPOSURES`.
 
 **The control plane is read across the cluster, at every moment**, by rule 6's
-control-plane item: quorum, from each member's `etcd_server_has_leader`, and
-an API server answering, from the `up` vmagent writes of each server's
-scrape, which reads the servers rather than the balancer, since no store holds
-the balancer's view. Each budget holds `throughout`: the control plane's
-objective holds through a peak and a planned stop, so neither suspends it.
+control-plane item: quorum, from the `etcd_server_has_leader` of the members
+that are read (`QUORUM_HELD`), and an API server answering, from the `up`
+vmagent writes of each server's scrape, which reads the servers rather than
+the balancer, since no store holds the balancer's view. Each budget holds
+`throughout`: the control plane's objective holds through a peak and a planned
+stop, so neither suspends it.
 Both are read by vmagent, which is held at the home site; from there a spell
 of the home uplink down reads nothing of the control plane: every server's
 `up` is 0, and every member's series is stale, which leaves the quorum no
@@ -208,6 +209,7 @@ __all__ = (
     'KUBESPAN',
     'LEADERS',
     'MEMBERS',
+    'MEMBERS_READ',
     'NODE_HEALTH',
     'OCI_WINDOW',
     'PLATFORM_NAMESPACES',
@@ -528,15 +530,34 @@ def _past(histogram: str, edge: str, window: dt.timedelta) -> str:
 MEMBERS = len(conventions.CLOUD_NODES)
 _QUORUM = MEMBERS // 2 + 1
 
-#: How many of etcd's members have a leader, at an instant. Each member counts
-#: once, by its node, whatever series it is read under, and a member with no
-#: value, down or unscraped, counts as one without a leader; where no member
-#: has a value there is none.
-LEADERS = f'sum(max by (node) ({series("etcd_server_has_leader", job=ETCD_JOB)}))'
+#: Whether each member that is read has a leader, once by its node, whatever
+#: series it is read under. A member that is down or out of vmagent's sight has
+#: no value.
+_LED = f'max by (node) ({series("etcd_server_has_leader", job=ETCD_JOB)})'
 
-#: 1 where a quorum of etcd's members has a leader, and 0 where it has not, at
-#: an instant, counted as `LEADERS` counts them.
-QUORUM_HELD = f'{LEADERS} >= bool {_QUORUM}'
+#: How many of etcd's members are read, and how many of those have a leader, at
+#: an instant; where none is read, neither has a value.
+MEMBERS_READ = f'count({_LED})'
+LEADERS = f'sum({_LED})'
+
+#: 1 where every member of etcd that is read has a leader, or a majority of all
+#: of them has one, which reads as a quorum held, and 0 where neither is so, at
+#: an instant. A member that is not read says nothing of the quorum, and where
+#: none is read there is no value.
+#:
+#: A member that reads 0 is believed over one that reads 1. A voter whose raft
+#: loop runs loses its leader within two election timeouts of losing the
+#: majority (`components.talos`, `ETCD_ELECTION_TIMEOUT_MS`): etcd sets raft's
+#: `CheckQuorum` (`raftConfig`, `server/etcdserver/bootstrap.go` at etcd
+#: v3.6.14), under which a leader that a majority has not answered steps down,
+#: and a follower that has not heard its leader stands for election
+#: (`stepLeader` and `tickElection`, `raft.go` at raft v3.6.0), and either sets
+#: the gauge to 0. A 1 can outlast the quorum in a member whose disk hangs,
+#: since the loop that sets the gauge is the one that writes the WAL
+#: (`raftNode.start`, `server/etcdserver/raft.go`), and in a learner, which
+#: never stands for election (`promotable`). So a 1 settles nothing beside a 0,
+#: unless a majority reads it.
+QUORUM_HELD = f'{LEADERS} >= bool clamp_max({MEMBERS_READ}, {_QUORUM})'
 
 
 def _at_every_scrape(expr: str, window: dt.timedelta) -> str:
@@ -549,10 +570,10 @@ def _at_every_scrape(expr: str, window: dt.timedelta) -> str:
 
 
 def _quorum(window: dt.timedelta) -> str:
-    """1 where a quorum of etcd's members had a leader at every scrape interval of the window, and 0 where one did not.
+    """1 where etcd held its quorum at every scrape interval of the window (`QUORUM_HELD`), and 0 where it did not at one.
 
-    A scrape interval at which no member has a value is none of the window
-    (`QUORUM_HELD`), so a window in which every member is silent reads none.
+    A scrape interval at which no member has a value is none of the window, so
+    a window in which every member is silent reads none.
     """
     return _at_every_scrape(QUORUM_HELD, window)
 
@@ -583,9 +604,9 @@ def _etcd() -> tuple[Reading, ...]:
                 throughout=True,
             ),
             note=(
-                "1 where a majority of etcd's members had a leader at every scrape of the five minutes, and 0 where "
-                'one did not; a member down or unscraped counts as one without a leader, and where none is read, as '
-                'while the home uplink is down, there is no value.'
+                "1 where, at every scrape of the five minutes, every member that is read or a majority of etcd's "
+                'members had a leader, and 0 where at one neither did; a member down or unscraped says nothing, and '
+                'where none is read, as while the home uplink is down, there is no value.'
             ),
         ),
         Reading(

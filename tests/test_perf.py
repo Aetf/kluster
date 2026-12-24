@@ -1456,35 +1456,26 @@ def _leaderless(gone: Callable[[int], bool]) -> Member:
     return Member(led=lambda s: int(not gone(s)))
 
 
-def _unscraped(gone: Callable[[int], bool]) -> Member:
-    return Member(etcd=lambda s: not gone(s))
-
-
 @pytest.mark.parametrize(
-    ('lost', 'how', 'verdict'),
-    [
-        (('cp2',), _leaderless, gate.Verdict.HELD),
-        (('cp2', 'cp3'), _leaderless, gate.Verdict.BREACHED),
-        (('cp2', 'cp3'), _unscraped, gate.Verdict.BREACHED),
-    ],
-    ids=['one-member', 'two-members', 'two-members-unscraped'],
+    ('lost', 'verdict'),
+    [(('cp2',), gate.Verdict.HELD), (('cp1', 'cp2', 'cp3'), gate.Verdict.BREACHED)],
+    ids=['one-member', 'every-member'],
 )
 def test_quorum_is_judged_through_an_excluded_peak(
     store: Store,
     proxied: Proxied,
     lost: Sequence[str],
-    how: Callable[[Callable[[int], bool]], Member],
     verdict: gate.Verdict,
 ) -> None:
-    """Members without a leader, or unscraped, for two minutes inside the excluded peak: one leaves a quorum, two do not, and the peak suspends neither.
+    """Members without a leader for two minutes inside the excluded peak: one leaves a quorum, all of them have none, and the peak suspends neither.
 
-    A member that is not read counts as one without a leader. Where no member
-    is read at all, a scrape interval is none of the window, so a silence of
-    every member is no value rather than quorum lost (the uplink's case below).
+    Where no member is read at all, a scrape interval is none of the window,
+    so a silence of every member is no value rather than quorum lost (the
+    uplink's case below).
     """
     gone = _between(275, 277)
     quorum = _reading('etcd_quorum')
-    members = {node: how(gone) for node in lost}
+    members = {node: _leaderless(gone) for node in lost}
     judged = _judged(store, proxied, members, readings=[quorum])
     assert _line(judged, quorum.record, '-').verdict is verdict
 

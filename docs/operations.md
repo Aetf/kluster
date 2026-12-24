@@ -7947,11 +7947,43 @@ reading.
 
 **Trigger: `EtcdNoLeader`**, at one of two tiers.
 
--   **`urgent`**: fewer members have had a leader than make a quorum,
-    for a minute, a member that reports nothing counted as one
-    without: every write the cluster makes has stopped, which is the
-    control plane's objective breached (nodes.md §1). Step 3 reads why,
-    and two members down is §3.6's.
+-   **`urgent`**: for a minute a member that is read has had no leader,
+    and those that have one are no majority of etcd's members: every
+    write the cluster makes has stopped, which is the control plane's
+    objective breached (nodes.md §1). Step 3 reads why, and two members
+    down is §3.6's. A member that is not read, down or out of vmagent's
+    sight, says nothing of the quorum: where every member that is read
+    has a leader, nothing is raised. The reading says how many members
+    were read, and how many of them have a leader.
+
+    **It can fire with the quorum held**, where a member cut off from
+    its peers is read and a peer of it is not. etcd's own list of its
+    members tells the two apart:
+    `timeout 20 mise x -- talosctl -n <node> etcd members`, run against
+    each control plane. One that prints the list has the quorum behind
+    it, since etcd answers it only once a majority has confirmed the
+    leader, so a single list is enough, and the cut is then step 3's. A
+    member with no quorum behind it refuses or does not answer, which
+    `timeout` ends. Step 2's `etcd status` does not settle it: a member
+    whose gauge is stuck (below) names its last leader there with no
+    error, so every peer can name the same leader with no quorum left.
+    The balancer places each call on one control plane, and one placed
+    on the member that is cut off reaches none of its peers, so a node
+    that prints no list is asked again before the quorum is read as
+    lost.
+
+    **It can stay silent on a quorum lost**, since a member's gauge can
+    stay at 1 with no leader behind it. A disk that hangs stops etcd
+    ahead of the line that sets the gauge, for as long as the write
+    hangs, and `EtcdDiskStall` counts a write once it returns; and a
+    learner, as a member is from its join to its promotion (§3.1), never
+    gives up its leader. Where no member that is read is at 0, this
+    alert is silent at both tiers: `ScrapeTargetDown` on `etcd` (§6.4),
+    which is `routine`, says where members are not read, and
+    `up{job="etcd"}` names them. Where every disk hangs, every member is
+    read, so that alert is silent too. Where a majority of the gauges is
+    at 1 beside a member at 0, the `routine` tier alone fires, on that
+    member, and the list above says whether the quorum holds.
 -   **`routine`**, naming the member by its `node`: the member has had
     no leader for a minute, while its peers keep the cluster writing.
     The requests its own API server takes fail meanwhile. Step 2 reads

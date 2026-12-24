@@ -535,11 +535,12 @@ classes its objects fall into (§1.2):
     member's database file, `routine` past half of what the hourly
     snapshot has room for and `urgent` past half of etcd's quota
     (cluster/nodes.md §1.2). Beside them, `EtcdNoLeader` reads etcd's own
-    series of whether each member has a leader: `urgent` where too few
-    of etcd's members have a
-    leader to make a quorum, by the quorum reading's own expression at
-    an instant, which is the control plane's objective
-    breached, and `routine` for one member without one
+    series of whether each member has a leader: `urgent` where a member
+    that is read has none and those that have one are no majority of
+    etcd's members, which is quorum lost, by the quorum reading's own
+    expression at an instant, and so the control plane's objective
+    breached, and `routine` for a member without one while the quorum
+    holds
     ([operations.md](../operations.md) §8.1, §8.2, §8.8). A
     reading whose inputs the history does not keep is drawn from its
     record: the API server's request latency, whose histogram is the

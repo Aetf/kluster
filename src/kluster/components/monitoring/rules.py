@@ -67,8 +67,8 @@ second, the disk path's marker. `EtcdStoreFilling` is the largest member's
 database file, `routine` past half of what the hourly snapshot has room for
 and `urgent` past half of its quota, at which every write the cluster makes
 stops (nodes.md §1.2). Beside them, `EtcdNoLeader` reads etcd's own
-series of whether each member has a leader, urgent where too few have one to
-make a quorum.
+series of whether each member has a leader, urgent where they show its
+quorum lost.
 
 **Every backed claim's last copy is watched for being empty, beside its
 freshness** (`BACKUP_SIZE_GROUP`), over the files the backup-sizes reader
@@ -700,21 +700,23 @@ _TEN = dt.timedelta(minutes=10)
 #: Whether each member has a leader, 1 or 0, as its own listener reports it.
 _HAS_LEADER = readings.series('etcd_server_has_leader', job=ETCD_JOB)
 
-#: Fewer members have a leader than make a quorum, so every write the cluster
-#: makes has stopped: the quorum the gate reads (`readings.QUORUM_HELD`) at an
+#: A member that is read has no leader, and those that have one are no majority
+#: of etcd's members, so etcd has no quorum and every write the cluster makes
+#: has stopped: the quorum the gate reads (`readings.QUORUM_HELD`) at an
 #: instant, so the alert's hold, and not a reading's window, decides when it
-#: fires. A member whose series is absent, down or unscraped, counts as one
-#: without a leader, so two members down read as quorum lost whatever the
-#: third reports; a job no member of which reports is the scrape-target
-#: family's.
+#: fires. A member whose series is absent, down or unscraped, says nothing, so
+#: the members that are read decide. One cut off from its peers raises it as
+#: well where one of those is not read, though they hold the quorum, since
+#: its reading is that of a survivor. A job no member of which reports is the
+#: scrape-target family's.
 _QUORUM_LOST = f'({readings.QUORUM_HELD}) == 0'
 
-#: How many of etcd's members have a leader, of how many there are: the count
-#: `_QUORUM_LOST`'s value, 0, does not hold, read by a query of its own, and
-#: nothing where no member reports.
-_LEADERS_READING = (
-    f'{{{{ with query `{readings.LEADERS}` }}}}{readings.MEMBERS} 个成员中 {{{{ . | first | value }}}} 个有领导者'
-    '{{ end }}'
+#: How many of etcd's members are read, of how many there are, and how many of
+#: them have a leader: the counts `_QUORUM_LOST`'s value, 0, does not hold, each
+#: read by a query of its own, and nothing where no member reports.
+_MEMBERS_READING = (
+    f'{{{{ with query `{readings.MEMBERS_READ}` }}}}{readings.MEMBERS} 个成员中读到 {{{{ . | first | value }}}} 个{{{{ end }}}}'
+    f'{{{{ with query `{readings.LEADERS}` }}}}，{{{{ . | first | value }}}} 个有领导者{{{{ end }}}}'
 )
 
 #: Each member's store: its database file, which etcd counts against its
@@ -848,7 +850,7 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 title='集群停写：数据库失去多数',
                 meaning='集群的一切改动都停了，不能部署、调度或重启应用；正在跑的应用暂时不受影响。',
                 first_step='看三台控制面还有几台在运行；两台都停了，按「法定人数丢失」那一节处理。',
-                reading=_LEADERS_READING,
+                reading=_MEMBERS_READING,
                 playbook=Citation(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
             ),

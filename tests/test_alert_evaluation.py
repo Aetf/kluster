@@ -3593,12 +3593,11 @@ def _member(node: str, index: int, slow: dt.timedelta | None, until: dt.timedelt
 
 
 def etcd(group: Group) -> Iterator[Case]:
-    """Three members healthy; one turning slow beside two healthy; two turning slow; the legacy cluster's series alone; and a database that fills.
+    """Every member healthy; one turning slow beside healthy peers; members no longer read; the legacy cluster's series alone; and a database that fills.
 
     A member's stall over a second raises `EtcdDiskStall` on it; one member
-    without a leader raises the routine `EtcdNoLeader` on it, and two of the
-    three, which is quorum lost, the urgent one alone. The quorum reads 1
-    while a member is without a leader, and 0 once two are.
+    without a leader raises the routine `EtcdNoLeader` on it, and the quorum
+    reads 1 while its peers have one.
     """
     until = _minutes(40)
     at = _minutes(20)
@@ -3644,7 +3643,6 @@ def etcd(group: Group) -> Iterator[Case]:
     slow = _minutes(10)
     late = slow + _minutes(10)
     stall = group.rule('EtcdDiskStall')
-    lost = group.rule('EtcdNoLeader', tier=Tier.URGENT.value)
     alone = group.rule('EtcdNoLeader', tier=Tier.ROUTINE.value)
     fired = slow + _minutes(5) + 2 * MARGIN
     first = nodes[0]
@@ -3683,22 +3681,64 @@ def etcd(group: Group) -> Iterator[Case]:
         ],
     )
     yield Case(
-        'two members of three turn slow',
-        members(*nodes[:2], at_minute=slow),
-        [
-            Check(slow + _pending(lost) - MARGIN, lost['alert']),
-            Check(fired, lost['alert'], [Alert(lost, reading=f'{len(nodes)} 个成员中 1 个有领导者')]),
-        ],
-        samples=[Sample(late, group.record('etcd_quorum'), [({}, 0)])],
-    )
-    yield Case(
         "the legacy cluster's members alone",
         _legacy(inputs),
         _quiet(group, late),
         samples=_empty(group, late),
     )
+    yield from _etcd_unread(group)
     yield from _etcd_gap(group)
     yield from _etcd_store(group)
+
+
+def _etcd_unread(group: Group) -> Iterator[Case]:
+    """Every member but one no longer read, the last keeping its leader, and losing it; and one that loses it beside one whose gauge stays at 1.
+
+    A member reads alike whether it is down or only out of vmagent's sight, so
+    the members that are read decide. Where each has a leader, nothing is
+    raised. One without a leader has lost the quorum with those not read,
+    which raises the urgent `EtcdNoLeader` alone, and a peer that still reads
+    1, as one whose disk hangs does, does not outvote it.
+    """
+    until, gone = _minutes(40), _minutes(10)
+    late = gone + _minutes(10)
+    lost = group.rule('EtcdNoLeader', tier=Tier.URGENT.value)
+    nodes = conventions.CLOUD_NODES
+
+    def has_leader(node: str, then: Point) -> Series:
+        labels = {JOB_LABEL: ETCD_JOB, 'node': node}
+        after = {gone + SCRAPE_INTERVAL: None} if then == STALE else {}
+        return series('etcd_server_has_leader', labels, {dt.timedelta(0): 1, gone: then, **after}, until)
+
+    def left(*read: Point) -> list[Series]:
+        """Every member, the last ones read as `read` from `gone` on, and the others not at all."""
+        unread: list[Point] = [STALE] * (len(nodes) - len(read))
+        states: list[Point] = [*unread, *read]
+        return [has_leader(node, then) for node, then in zip(nodes, states, strict=True)]
+
+    yield Case(
+        'one member read, which has a leader',
+        left(1),
+        _quiet(group, late),
+        samples=[Sample(late, group.record('etcd_quorum'), [({}, 1)])],
+    )
+    for name, read, counts in (
+        ('one member read, which loses its leader', (0,), '读到 1 个，0 个有领导者'),
+        (
+            "two members read, one losing its leader and the other's gauge staying at 1",
+            (1, 0),
+            '读到 2 个，1 个有领导者',
+        ),
+    ):
+        yield Case(
+            name,
+            left(*read),
+            [
+                Check(gone + _pending(lost) - MARGIN, lost['alert']),
+                Check(late, lost['alert'], [Alert(lost, reading=f'{len(nodes)} 个成员中{counts}')]),
+            ],
+            samples=[Sample(late, group.record('etcd_quorum'), [({}, 0)])],
+        )
 
 
 def _etcd_store(group: Group) -> Iterator[Case]:

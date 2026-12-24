@@ -855,10 +855,11 @@ delivery.** The payload convention carries it, as
 **An alert is `urgent` only by the operator's ruling**, which each
 rule records as its tier where it is declared
 (`kluster.components.monitoring.rules`, for the cluster's), so that is
-where the tier's members are read. Today they are `NodeNotReady`; `EtcdNoLeader` where too few of
-etcd's members have a leader to make a quorum, which is `routine` for
-one member without one; `EtcdStoreFilling` past half of etcd's quota,
-which is `routine` from a smaller size; `WorkloadShort`, `GateOpen`,
+where the tier's members are read. Today they are `NodeNotReady`;
+`EtcdNoLeader` where etcd's members show its quorum lost, which is
+`routine` for a member without a leader while the quorum holds;
+`EtcdStoreFilling` past half of etcd's quota, which is `routine` from a
+smaller size; `WorkloadShort`, `GateOpen`,
 `GateCheckErrors`, `RouteErrors`, `ScraperDown` and `HathOffline`; and
 `HostRootDiskRunningOut` and `HostPoolUnavailable` for the homelab
 host. **Every alert that is neither `urgent` nor `heartbeat` is delivered as an
