@@ -78,7 +78,7 @@ def _refuse_unparented(
     that is already registered, not a declaration, and passes. That is how the
     SDK rehydrates a resource reference it finds in a registration's outputs,
     such as the ``resources`` of a ``Chart`` or a ``ConfigGroup``: in pulumi
-    3.274.1, ``rpc.deserialize_resource`` (``pulumi/runtime/rpc.py`` line 1032)
+    3.281.0, ``rpc.deserialize_resource`` (``pulumi/runtime/rpc.py`` line 1055)
     hands the reference's URN to the package's ``construct``, which for
     ``pulumi-kubernetes`` 4.34.2 is ``TheClass(name,
     pulumi.ResourceOptions(urn=urn))`` (``pulumi_kubernetes/_utilities.py`` line
@@ -88,13 +88,13 @@ def _refuse_unparented(
     ``opts.urn`` sends the object to ``get_resource`` (lines 1129–1131), whose
     one request is the ``pulumi:pulumi:getResource`` invoke carrying the URN
     alone, with no parent and no provider (``pulumi/runtime/resource.py`` lines
-    598–614): nothing is registered, so there is no parent to name and no
+    601–617): nothing is registered, so there is no parent to name and no
     provider to inherit. And it runs during the registration whose outputs held
     the reference, which keeps the scope of the component that declared it.
 
     ``opts.id`` is not exempt. It makes the object a read (``pulumi/resource.py``
     lines 1132–1141), whose request carries a parent and a provider
-    (``pulumi/runtime/resource.py`` lines 875–876): the engine records it in the
+    (``pulumi/runtime/resource.py`` lines 851–852): the engine records it in the
     stack's state under the parent the options name, read through the provider
     that parent hands down, so an unparented ``.get`` inside a component is the
     same mistake as an unparented declaration.

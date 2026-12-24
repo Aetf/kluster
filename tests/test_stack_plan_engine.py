@@ -93,6 +93,9 @@ SECRET_INPUT = 'an-input-nobody-may-read'
 SECRET_OUTPUT = 'an-output-nobody-may-read'
 SECRET_COMPONENT_OUTPUT = 'a-component-output-nobody-may-read'
 
+#: What the program refuses to run with under `PROBE_CHANGE=refused`.
+REFUSAL = 'the program names this reason'
+
 PROGRAM = f"""\
 import os
 
@@ -100,6 +103,9 @@ import pulumi
 from pulumi.dynamic import CreateResult, Resource, ResourceProvider
 
 CHANGE = os.environ.get('PROBE_CHANGE', '')
+
+if CHANGE == 'refused':
+    raise pulumi.RunError({REFUSAL!r})
 
 
 class Provider(ResourceProvider):
@@ -271,6 +277,19 @@ def test_the_bare_preview_still_exits_0_on_a_change_no_step_carries(launched: En
         'every change of STATE_ONLY is the one that removes the layer; one that refuses some of them leaves '
         'the command answering for the rest, and the tripwire lists only those.'
     )
+
+
+def test_a_program_that_refuses_is_reported_by_its_own_reason_alone(launched: Engine) -> None:
+    """The CLI's `pulumi-language-python-exec` catches what a program raises by names it takes from the locked SDK.
+
+    Where that SDK is older than the CLI and lacks one, the run ends on the
+    handler's own `AttributeError`, which names the wrong fault.
+    """
+    planned = launched.stack_plan('refused')
+
+    assert planned.returncode == cli.NO_ANSWER, _ran(planned)
+    assert f'error: {REFUSAL}' in _ran(planned)
+    assert 'Traceback' not in _ran(planned), _ran(planned)
 
 
 def test_a_plan_that_rewrites_a_secret_prints_no_secret(launched: Engine) -> None:

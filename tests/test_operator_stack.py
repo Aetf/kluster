@@ -1734,6 +1734,12 @@ def test_a_pending_operation_whose_dependencies_moved_only_their_order_is_the_sa
     assert not checkpoint.same_deployment(pending(['urn:a', 'urn:c']), pending(['urn:a']))
 
 
+def test_a_resource_whose_inputs_depend_on_nothing_is_the_same_deployment_without_the_field() -> None:
+    listed: dict[str, Any] = {'urn': 'urn:a', 'propertyDependencies': {'value': [], 'token': []}}
+
+    assert checkpoint.same_deployment(_export([listed]), _export([{'urn': 'urn:a'}]))
+
+
 def test_a_value_too_short_to_identify_and_pem_armor_are_not_searched_for() -> None:
     found = checkpoint.needles(
         {'config k': '-----BEGIN KEY-----\nshort\n' + 'x' * 40 + '\n-----END KEY-----\n', 'config t': 'true'}

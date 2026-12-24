@@ -98,7 +98,7 @@ import process_sessions
 import psutil
 import pytest
 from root_credentials import fake
-from scratch_projects import cli_directories
+from scratch_projects import cli_directories, write_project
 
 from kluster import conventions
 from kluster.components.monitoring import state_backend as monitored
@@ -902,6 +902,7 @@ def clients(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for variable, directory in cli_directories(tmp_path).items():
         monkeypatch.setenv(variable, directory)
     monkeypatch.setenv('PULUMI_SKIP_UPDATE_CHECK', 'true')
+    monkeypatch.setenv('UV_OFFLINE', '1')
     directory = tmp_path / 'clients'
     directory.mkdir()
     return directory
@@ -940,10 +941,16 @@ def _psql(target: table.Connection, sql: str) -> str:
     return done.stdout.strip()
 
 
+def _write_empty_project(project: Path) -> None:
+    """A project named for its directory, whose program declares nothing."""
+    write_project(project, 'import pulumi\n', name=project.name, venv=project.with_name(f'{project.name}-venv'))
+
+
 def _stack_init(target: table.Connection, project: Path, stack: str, env: dict[str, str] | None = None) -> None:
     """Write a stack into the backend: what `pulumi` does with it, not a row. `env` is overlaid on the run's."""
-    project.mkdir(parents=True, exist_ok=True)
-    _ = (project / 'Pulumi.yaml').write_text(f'name: {project.name}\nruntime: yaml\n')
+    if not project.exists():
+        project.mkdir(parents=True)
+        _write_empty_project(project)
     _pulumi(target, project, ['stack', 'init', stack], env)
 
 
@@ -2360,7 +2367,7 @@ def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
     box = reused.unopened()
     checkout = tmp_path / 'kluster'
     checkout.mkdir()
-    _ = (checkout / 'Pulumi.yaml').write_text(f'name: {checkout.name}\nruntime: yaml\n')
+    _write_empty_project(checkout)
     # The checkout's slots, as `state-backend bundle operator` and the
     # operator passphrase's `recover` fill them, the URL naming the box's port.
     slots = workstation.slots(checkout)

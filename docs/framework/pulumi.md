@@ -960,7 +960,9 @@ such a stack:
     The deployment is read from `pulumi stack export --show-secrets`
     before and after, compared without `manifest.time` and `metadata`,
     with the resources in one canonical order and with each resource's
-    dependency lists by their members (`kluster.lib.dependency_sets`),
+    dependency lists by their members, an input that depends on nothing
+    counting the same whether its list is empty or left out
+    (`kluster.lib.dependency_sets`),
     and where it is the one the command started from the previous bytes
     are put back.
     That export carries each secret's envelope beside its plaintext, so a
@@ -1237,7 +1239,7 @@ release and the manifest's path — and generated into `sdks/crds` by
 ([ci.md](ci.md) §3). Its classes carry the extension's package in their
 type token, `crds:<group>/<version>:<Kind>`, and are served by the
 `kubernetes` provider a program hands them, explicit providers included
-(pulumi/pulumi#24702, from 3.266.0, the `pulumi` floor in
+(pulumi/pulumi#24702, from 3.266.0, below the `pulumi` floor in
 `pyproject.toml`). The generated SDK is excluded from the type-annotation standard the
 handwritten code holds to — it is not ours to annotate.
 

@@ -21,10 +21,12 @@ requires-python = ">= 3.12"
 # The workspace members under `[tool.uv.sources]` are this repository's own and
 # carry no range.
 dependencies = [
-    # The first release whose SDK gives a resource of an extension package --
-    # a `crds:` resource of the kubernetes provider's CRD extension -- the
-    # explicit provider it is handed (pulumi/pulumi#24702, in 3.266.0).
-    "pulumi>=3.266.0,<4",
+    # The first release whose SDK has the exception that the CLI's
+    # `pulumi-language-python-exec`, from the same release on, catches around
+    # the program (`_ErrorAlreadyReported` in `pulumi/runtime/settings.py`):
+    # under an older SDK a program that fails dies in that handler instead, and
+    # its own error is buried in the trace.
+    "pulumi>=3.279.0,<4",
     # Exact, where its neighbors are ranges: `sdks/crds` is generated against
     # one provider version and registers each of its resources at that version,
     # so the program has to install the same one -- two versions would be two

@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-import os
 import shutil
 import socket
 import time
@@ -34,7 +33,7 @@ from pathlib import Path
 import host_ports
 import process_sessions
 import pytest
-from scratch_projects import PASSPHRASE, cli_directories, scrubbed
+from scratch_projects import scratch_project
 
 from kluster.lib import bundle, stack_environment
 from kluster.lib.state_backend import settings, state, table
@@ -193,19 +192,10 @@ def _leave_lock(box: Box, root: Path) -> Left:
     lock's delete the one statement of the update that fails.
     """
     stack = f'release-{uuid.uuid4().hex[:8]}'
-    project = root / stack
-    project.mkdir(parents=True)
-    _ = (project / 'Pulumi.yaml').write_text('name: probe\nruntime: yaml\n')
-    env = (
-        scrubbed(os.environ)
-        | cli_directories(root / f'{stack}-cli')
-        | stack_environment.state_switches()
-        | {
-            'PULUMI_BACKEND_URL': bundle.pulumi_url(box.url(WRITER)),
-            'PULUMI_CONFIG_PASSPHRASE': PASSPHRASE,
-            'PULUMI_SKIP_UPDATE_CHECK': 'true',
-        }
-    )
+    (root / stack).mkdir(parents=True)
+    scratch = scratch_project(root / stack, 'import pulumi\n')
+    project = scratch.directory
+    env = scratch.env | stack_environment.state_switches() | {'PULUMI_BACKEND_URL': bundle.pulumi_url(box.url(WRITER))}
     pulumi = shutil.which('pulumi')
     assert pulumi is not None
     # `stack init` takes the stack's lock too, so it runs while the role may

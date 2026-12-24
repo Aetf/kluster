@@ -32,7 +32,7 @@ from credentials_command_tree import named_leaves
 from fake_gh import RecordedGh
 from fake_pulumi import RecordedPulumi
 from memory_kit import MemoryKit
-from scratch_projects import cli_directories
+from scratch_projects import cli_directories, scratch_project
 
 from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
@@ -873,20 +873,15 @@ def physical_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[P
     """A throwaway project and file backend for a stack named `physical`, driven by the real CLI."""
     if shutil.which('pulumi') is None:
         pytest.skip('the pinned pulumi CLI is not on PATH')
-    project = tmp_path / 'project'
-    project.mkdir()
-    # A YAML program with no resource and one secret output: an `up` puts a
-    # secret into the state with no provider to install, so the state has
-    # something of its own to move.
-    _ = (project / 'Pulumi.yaml').write_text(
-        f'name: {PROJECT}\nruntime: yaml\ndescription: slot probe\noutputs:\n  held:\n    fn::secret: {STATE_SECRET}\n'
+    # A program with no resource and one secret output: an `up` puts a secret
+    # into the state with no provider to install, so the state has something of
+    # its own to move.
+    scratch = scratch_project(
+        tmp_path, f"import pulumi\n\npulumi.export('held', pulumi.Output.secret({STATE_SECRET!r}))\n", name=PROJECT
     )
-    state = tmp_path / 'state'
-    state.mkdir()
-    for variable, directory in cli_directories(tmp_path).items():
-        monkeypatch.setenv(variable, directory)
-    monkeypatch.setenv('PULUMI_SKIP_UPDATE_CHECK', 'true')
-    return project, state.as_uri()
+    for variable in ('PULUMI_HOME', 'TMPDIR', 'PULUMI_SKIP_UPDATE_CHECK', 'UV_OFFLINE'):
+        monkeypatch.setenv(variable, scratch.env[variable])
+    return scratch.directory, scratch.env['PULUMI_BACKEND_URL']
 
 
 def _physical_under(project: Path, url: str, own: str, *, former: str | None = None) -> pulumi_config.Stack:

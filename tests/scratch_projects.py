@@ -122,6 +122,26 @@ def scrubbed(environ: Mapping[str, str]) -> dict[str, str]:
     return {key: value for key, value in environ.items() if not key.startswith(('PULUMI_', 'PG'))}
 
 
+def write_project(directory: Path, program: str, *, name: str, venv: Path) -> None:
+    """`program` as the `__main__.py` of a project named `name` in `directory`, on an environment made at `venv`.
+
+    For a case whose directory, backend and environment are its own; the
+    runs against the project then need `UV_OFFLINE` set, which
+    `scratch_project`'s environment carries.
+    """
+    _ = process_sessions.run(
+        ['uv', 'venv', '-q', '--python', sys.executable, str(venv)], timeout=SETUP_TIMEOUT, check=True
+    )
+    (site_packages,) = venv.glob('lib/python*/site-packages')
+    _ = (site_packages / 'test_run.pth').write_text('\n'.join(site.getsitepackages()) + '\n')
+    _ = (directory / '__main__.py').write_text(program)
+    _ = (directory / 'Pulumi.yaml').write_text(PROJECT.format(name=name, venv=venv))
+    _ = (directory / 'pyproject.toml').write_text(
+        PYPROJECT.format(major=sys.version_info.major, minor=sys.version_info.minor)
+    )
+    _ = process_sessions.run(['uv', 'lock', '-q', '--offline'], cwd=directory, timeout=SETUP_TIMEOUT, check=True)
+
+
 def scratch_project(
     root: Path, program: str, *, name: str = 'probe', providers: Mapping[str, str] | None = None
 ) -> ScratchProject:
@@ -136,26 +156,17 @@ def scratch_project(
     project = root / 'project'
     project.mkdir()
     venv = root / 'venv'
-    _ = process_sessions.run(
-        ['uv', 'venv', '-q', '--python', sys.executable, str(venv)], timeout=SETUP_TIMEOUT, check=True
-    )
-    (site_packages,) = venv.glob('lib/python*/site-packages')
-    _ = (site_packages / 'test_run.pth').write_text('\n'.join(site.getsitepackages()) + '\n')
-    _ = (project / '__main__.py').write_text(program)
-    declared = PROJECT.format(name=name, venv=venv)
+    write_project(project, program, name=name, venv=venv)
     if providers:
-        declared += PLUGINS
+        declared = PLUGINS
         for plugin, served in providers.items():
             directory = root / 'plugins' / plugin
             directory.mkdir(parents=True)
             _ = (directory / '__main__.py').write_text(served)
             _ = (directory / 'PulumiPlugin.yaml').write_text(PLUGIN.format(venv=venv))
             declared += PROVIDER.format(name=plugin, path=directory)
-    _ = (project / 'Pulumi.yaml').write_text(declared)
-    _ = (project / 'pyproject.toml').write_text(
-        PYPROJECT.format(major=sys.version_info.major, minor=sys.version_info.minor)
-    )
-    _ = process_sessions.run(['uv', 'lock', '-q', '--offline'], cwd=project, timeout=SETUP_TIMEOUT, check=True)
+        with (project / 'Pulumi.yaml').open('a') as written:
+            _ = written.write(declared)
     (root / 'state').mkdir()
     env = (
         scrubbed(os.environ)

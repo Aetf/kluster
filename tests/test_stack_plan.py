@@ -349,12 +349,21 @@ def test_a_state_field_the_program_moved_is_a_state_only_rewrite(
             {'propertyDependencies': {'value': ['b', 'a'], 'token': []}},
             id='the dependencies of an input',
         ),
+        pytest.param(
+            {'propertyDependencies': {'value': ['a'], 'token': []}},
+            {'propertyDependencies': {'value': ['a']}},
+            id='an input that depends on nothing, left out',
+        ),
     ],
 )
-def test_the_same_dependencies_in_another_order_would_write_nothing(
+def test_the_same_dependencies_written_another_way_would_write_nothing(
     plan: Callable[[Scenario], Plan], old: dict[str, object], new: dict[str, object]
 ) -> None:
-    """The engine lists a set's members in no fixed order, so a converged stack lists them afresh on every preview."""
+    """The engine lists a set's members in no fixed order, so a converged stack lists them afresh on every preview.
+
+    Whether an input with no members is listed at all is the release's that
+    wrote the state.
+    """
     planned = plan(Scenario(old=STATE | old, new=STATE | new))
 
     assert planned.status == cli.NOTHING, planned.out + planned.err

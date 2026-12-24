@@ -17,20 +17,33 @@ from typing import cast
 #: registrations of the same members list them in different orders, and no
 #: `up` settles one. They compare by their members; every other list in a
 #: state, those inside `inputs` among them, is a value whose order counts.
+#: An input that depends on nothing is an empty list in a state 3.274.1 wrote
+#: and absent from one 3.281.0 wrote (`extractPropertyDependencies` in
+#: `pkg/resource/deploy/step_generator.go`), and the engine reads both alike,
+#: so neither is a member to compare.
 DEPENDENCIES = 'dependencies'
 PROPERTY_DEPENDENCIES = 'propertyDependencies'
 
 
 def by_members(state: Mapping[str, object]) -> Mapping[str, object]:
-    """`state` with `DEPENDENCIES` and each list of `PROPERTY_DEPENDENCIES` in one order, and each member once."""
+    """`state` with its dependency lists comparable by their members.
+
+    `DEPENDENCIES` and each list of `PROPERTY_DEPENDENCIES` come in one order,
+    each member once, and no input that depends on nothing.
+    """
     ordered = dict(state)
     if isinstance(listed := ordered.get(DEPENDENCIES), list):
         ordered[DEPENDENCIES] = _members(cast('list[object]', listed))
     if isinstance(mapped := ordered.get(PROPERTY_DEPENDENCIES), dict):
-        ordered[PROPERTY_DEPENDENCIES] = {
+        held = {
             key: _members(cast('list[object]', value)) if isinstance(value, list) else value
             for key, value in cast('dict[str, object]', mapped).items()
+            if value != []
         }
+        if held:
+            ordered[PROPERTY_DEPENDENCIES] = held
+        else:
+            del ordered[PROPERTY_DEPENDENCIES]
     return ordered
 
 
