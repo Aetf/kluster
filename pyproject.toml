@@ -47,6 +47,12 @@ dependencies = [
     # so the gate checks that Python against the client it runs with
     # (framework/ci.md §4).
     "PyGithub>=2.11.0,<3",
+    # The Model Context Protocol server for Python that runs in the cluster,
+    # and the YAML parser that Python reads front matter with: the `mcp-sdk`
+    # image installs a release of each inside these ranges
+    # (`docker/mcp-sdk.conf`), as `github-sdk` does PyGithub.
+    "fastmcp-slim[server]>=4.2.6,<5",
+    "PyYAML>=6.0.3,<7",
     "pulumi-oci>=5.1.0,<6",
     "pulumiverse-talos>=0.8.1,<0.9",
     "pykeepass>=4.2.0,<5",
