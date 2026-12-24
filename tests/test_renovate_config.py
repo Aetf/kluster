@@ -253,14 +253,22 @@ TOOLS_FILE = 'tool = siderolabs/talos 1.13.9\ntool = aetf/unversioned\ntool = Fi
 
 
 def test_a_custom_managers_pin_is_each_match_with_a_name_a_data_source_and_a_version() -> None:
-    """A match of any of the match strings is one, and one with neither version nor digest is dropped."""
+    """A match of any of the match strings is one, and one with neither version nor digest is dropped.
+
+    A digest alone is enough, and a package's name alone is the pin's name. A
+    class is ASCII's, so the first match string captures no version after a
+    name with an accent in it.
+    """
+    by_digest = r'image = (?<packageName>\S+)@(?<currentDigest>\S+)'
     another = r'tool = (?<depName>FiloSottile/age) (?<currentValue>\S+)'
-    pins = pins_read({**TOOLS, 'matchStrings': [*TOOLS['matchStrings'], another]}, TOOLS_FILE)
+    text = f'{TOOLS_FILE}tool = siderolabs/tal\u00f3s 1.0\nimage = example.invalid/app@sha256:ab\n'
+    pins = pins_read({**TOOLS, 'matchStrings': [*TOOLS['matchStrings'], another, by_digest]}, text)
 
     assert [(pin.datasource, pin.name, pin.package, pin.value, pin.digest) for pin in pins] == [
         ('github-releases', 'siderolabs/talos', 'siderolabs/talos', '1.13.9', None),
         ('github-releases', 'FiloSottile/age', 'FiloSottile/age', '1.2.1', None),
         ('github-releases', 'FiloSottile/age', 'FiloSottile/age', '1.2.1', None),
+        ('github-releases', 'example.invalid/app', 'example.invalid/app', None, 'sha256:ab'),
     ]
     assert pins_read({key: value for key, value in TOOLS.items() if key != 'datasourceTemplate'}, TOOLS_FILE) == []
 
@@ -294,6 +302,8 @@ def test_a_recursive_managers_pins_are_the_last_patterns_matches_inside_the_firs
         {'packageNameTemplate': '{{{absent}}}'},
         {'matchStrings': [r'tool = (?!aetf)(?<depName>\S+) (?<currentValue>\S+)']},
         {'matchStrings': [r'tool = (?<depName>\S+) (?<currentValue>\S+)$']},
+        {'matchStrings': [r'tool = (?<depName>\S++) (?<currentValue>\S+)']},
+        {'matchStrings': [r'tool = (?<depName>\S+) (?<currentValue>\d[\d.]{,3})']},
     ],
     ids=[
         'another-type',
@@ -303,6 +313,8 @@ def test_a_recursive_managers_pins_are_the_last_patterns_matches_inside_the_firs
         'a-group-not-captured',
         're2-refuses',
         'an-end-of-text',
+        'a-possessive-quantifier',
+        'a-bound-with-no-lower-end',
     ],
 )
 def test_a_manager_the_reading_does_not_hold_fails_it(setting: Json5Object) -> None:

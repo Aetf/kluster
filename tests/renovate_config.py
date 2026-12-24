@@ -89,10 +89,14 @@ def _regex(pattern: str) -> tuple[str, re.RegexFlag] | None:
 
 
 #: Regular-expression syntax renovate's engine and Python's do not read
-#: alike: lookaround and backreferences, which RE2 refuses (renovate then
-#: reads the pattern as a glob), and a POSIX class, which RE2 reads as a
-#: class and Python as a set followed by a literal `]`.
-_UNSETTLED_REGEX = re.compile(r'\(\?<?[=!]|\\[1-9]|\[:')
+#: alike. RE2 refuses lookaround, backreferences, atomic groups and possessive
+#: quantifiers, a comment, a conditional and `\Z`: renovate then reads a match
+#: pattern as a glob, and refuses the whole configuration over a match string.
+#: Two it reads otherwise: a POSIX class, which Python reads as a set followed
+#: by a literal `]`, and `{,n}`, which is literal text to RE2. The groups that
+#: are read alike are listed instead, `(?:...)` and `(?<name>...)`, so any other
+#: `(?` is taken as one the engines part on.
+_UNSETTLED_REGEX = re.compile(r'\(\?(?!:|<\w)|\\[1-9Z]|\[:|[*+?}]\+|\{,')
 
 
 def _settled(pattern: str, value: str) -> bool | None:

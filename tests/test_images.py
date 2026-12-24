@@ -797,6 +797,12 @@ def _read_by_renovate(image: str) -> list[Pin]:
 HINT = re.compile(r'^# renovate: (.+)\n(?:\w+=([^\s@]+))?', re.MULTILINE)
 
 
+def _hinted(image: str) -> list[tuple[dict[str, str], str]]:
+    """Each hint of an image's conf, by the fields it names, and the version under it."""
+    hints = HINT.findall((DOCKER / f'{image}.conf').read_text())
+    return [(dict(field.split('=', 1) for field in hint.split()), value) for hint, value in hints]
+
+
 @pytest.mark.parametrize('image', _images())
 def test_renovate_reads_every_hinted_pin_as_its_hint_says(image: str) -> None:
     """Every pin under a `# renovate:` hint is read once, with each field the hint names and the version whole.
@@ -806,8 +812,7 @@ def test_renovate_reads_every_hinted_pin_as_its_hint_says(image: str) -> None:
     by another scheme than the hint was written for, or none.
     """
     written: list[tuple[str, ...]] = []
-    for hint, value in HINT.findall((DOCKER / f'{image}.conf').read_text()):
-        fields = dict(field.split('=', 1) for field in hint.split())
+    for fields, value in _hinted(image):
         named = [fields.pop(field, '') for field in ('datasource', 'depName', 'versioning', 'extractVersion')]
         assert not fields, f'the hint names {sorted(fields)}, which no case here holds renovate to'
         written.append((*named, value))
@@ -886,12 +891,14 @@ class PypiPin:
 
 
 def _pypi_pins(image: str) -> list[PypiPin]:
-    """The `pypi` pins of the image's conf, as renovate reads them."""
-    return [
-        PypiPin(pin.name, pin.value)
-        for pin in _read_by_renovate(image)
-        if pin.datasource == 'pypi' and pin.value is not None
-    ]
+    """The `pypi` pins of the image's conf, off their hints.
+
+    Cases are parametrized by these, so they are not read through renovate's
+    managers: a manager the reading refuses would fail the module's
+    collection, and every case with it. That renovate reads each as its hint
+    says is `test_renovate_reads_every_hinted_pin_as_its_hint_says`.
+    """
+    return [PypiPin(fields['depName'], value) for fields, value in _hinted(image) if fields['datasource'] == 'pypi']
 
 
 def _declared() -> dict[str, Requirement]:

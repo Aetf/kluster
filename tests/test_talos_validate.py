@@ -339,6 +339,7 @@ def test_renovate_moves_both_pins_in_one_pull_request() -> None:
     config = renovate_config()
 
     (pin,) = [pin for pin in pins_off(config, 'Pulumi.yaml') if pin.text.startswith('versions:talos:')]
+    assert pin.value == pinned_release()
     depname = pin.name
     datasource = pin.datasource
 
