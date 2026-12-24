@@ -126,10 +126,9 @@ async def test_the_two_artifacts_do_not_share_a_schematic() -> None:
 
 @pytest.mark.asyncio
 async def test_the_worker_schematic_asks_for_exactly_the_worker_roll() -> None:
-    # Day 0, deliberately (physical/homelab-host.md §3): the Wave C cutover
-    # adds a PCI device to a running domain and must touch no OS image, so the
-    # schematic the disk is written from already asks for every extension the
-    # worker's artifact declares, with no GPU anywhere in sight.
+    # The extensions are part of the image (physical/homelab-host.md §3), so
+    # the schematic the disk is written from asks for every one the worker's
+    # artifact declares.
     worker = official_extensions(await build_worker().schematic.schematic.future())
     assert worker == list(image.HOMELAB_EXTENSIONS)
 
