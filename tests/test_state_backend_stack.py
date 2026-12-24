@@ -26,6 +26,7 @@ import inspect
 import ipaddress
 import json
 import lzma
+import random
 import re
 import shlex
 import socket
@@ -62,7 +63,7 @@ from kluster.components.state_backend import hooks
 from kluster.lib import bundle, stack_environment
 from kluster.lib.state_backend import committed, permission, render, settings, state, table
 from kluster.providers import oci_objects, postgres_tls
-from kluster.scripts.credentials import derived, escrow, pki
+from kluster.scripts.credentials import age, derived, escrow, pki
 from kluster.stacks import state_backend as program
 
 NAME = conventions.STATE_BACKEND
@@ -83,6 +84,11 @@ DUMP_KEY = 'a-fake-dump-key-that-writes-nothing'
 #: Where the Ignition writes the dump's environment, the dump key among it.
 DUMP_ENV_FILE = '/etc/kluster/state-dump.env'
 DUMP_BUCKET_ID = 'a-fake-dump-bucket-id'
+#: Where the Ignition writes the recipients the dump is encrypted to.
+RECIPIENTS_FILE = '/etc/kluster/age-recipients.txt'
+
+#: The alphabet of an age recipient's data part.
+BECH32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
 
 #: Recipients in the form `age-keygen` draws, which is all a program reader
 #: holds one to.
@@ -332,8 +338,48 @@ def test_metadata_carries_the_ignition_and_nothing_else(run: Appliance) -> None:
     metadata = _one(run, INSTANCE)['metadata']['value']
 
     assert set(metadata) == {'user_data'}
-    ignition = json.loads(base64.b64decode(metadata['user_data']))
-    assert DUMP_KEY_ID in _file(ignition, DUMP_ENV_FILE)
+    assert DUMP_KEY_ID in _file(_booted(metadata), DUMP_ENV_FILE)
+
+
+def _booted(metadata: dict[str, str]) -> dict[str, Any]:
+    """The machine an instance's `metadata` boots, read as Ignition reads it: the document `replace` names in it."""
+    document = json.loads(base64.b64decode(metadata['user_data']))
+    return json.loads(_contents(document['ignition']['config']['replace']))
+
+
+def _post_quantum_recipients(count: int) -> tuple[str, ...]:
+    """Strings the size of post-quantum age recipients, and as hard to compress."""
+    drawn = random.Random(count)
+    prefix = f'{age.PUBLIC_PREFIX}pq1'
+    return tuple(prefix + ''.join(drawn.choices(BECH32, k=1959 - len(prefix))) for _ in range(count))
+
+
+def test_a_box_with_three_post_quantum_recipients_fits_its_metadata(tmp_path: Path) -> None:
+    """The backup window and the drill's identity, each a recipient of the larger kind, leave the box within the bound."""
+    recipients = _post_quantum_recipients(3)
+    machine = dataclasses.replace(_render_machine(_machine(tmp_path).keys), age_recipients=recipients)
+
+    metadata = component.launch_metadata(machine)
+
+    assert _file(_booted(metadata), RECIPIENTS_FILE).split() == list(recipients)
+
+
+@pytest.mark.asyncio
+async def test_a_box_over_the_metadata_bound_is_refused_before_anything_is_declared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OCI would refuse the launch after the old box is gone, so the plan refuses it, whatever it knows of the keys."""
+    machine = _machine(tmp_path)
+    monitor = Appliance()
+
+    def many() -> tuple[str, ...]:
+        return _post_quantum_recipients(20)
+
+    monkeypatch.setattr(committed, 'age_recipients', many)
+    with _files_in(monkeypatch, machine.directory), pytest.raises(ValueError, match='extendedMetadata'):
+        _ = await _run(monitor, machine)
+
+    assert {declared.typ for declared in monitor.declared if not declared.typ.startswith(PROVIDER)} == set()
 
 
 def test_the_bill_of_materials_is_in_the_clear_and_names_no_secret(run: Appliance, tmp_path: Path) -> None:
@@ -796,11 +842,16 @@ def _image(argv: list[str]) -> str:
     return image
 
 
+def _contents(resource: dict[str, Any]) -> str:
+    """The text an Ignition resource holds in its `data:` URL, decompressed where it says so."""
+    head, _, body = str(resource['source']).partition(',')
+    raw = base64.b64decode(body) if head.endswith(';base64') else urllib_parse.unquote_to_bytes(body)
+    return (gzip.decompress(raw) if resource.get('compression') == 'gzip' else raw).decode()
+
+
 def _file(ignition: dict[str, Any], path: str) -> str:
     (entry,) = [entry for entry in ignition['storage']['files'] if entry['path'] == path]
-    head, _, body = str(entry['contents']['source']).partition(',')
-    raw = base64.b64decode(body) if head.endswith(';base64') else urllib_parse.unquote_to_bytes(body)
-    return (gzip.decompress(raw) if entry['contents'].get('compression') == 'gzip' else raw).decode()
+    return _contents(entry['contents'])
 
 
 def _host_path(argv: list[str], inside: str) -> str:

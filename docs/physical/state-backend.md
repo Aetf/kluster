@@ -107,6 +107,26 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     The Butane digest is over the template's text as committed,
     comments included, so a comment-only edit moves that digest in
     place and replaces nothing.
+-   **The Ignition travels compressed.** What `user_data` holds is a
+    small Ignition document whose `ignition.config.replace` names the
+    machine, compressed with `gzip` in a `data:` URL that the Butane
+    pinned in `mise.toml` writes (`render.user_data`). Another build of
+    Butane can compress to other bytes, which replaces the box, and a
+    plain `up`, which says what moved, then names the `metadata` input
+    with no digest beside it.
+    Ignition fetches `user_data` on this platform, `oraclecloud`, takes
+    it out of its base64, and then runs what `replace` names,
+    decompressed, in the document's place. So OCI is handed a form it
+    need not know, and nothing in the template unpacks it.
+    `state-backend render` prints the same form, so a scratch box boots
+    what the appliance does.
+-   **The box's instance metadata is held to OCI's bound at plan.** OCI
+    bounds `metadata` and `extendedMetadata` together, and refuses the
+    launch of an instance over it. The old box is deleted before the new
+    one is launched, so that refusal would come with no box left. The
+    component therefore measures both maps and refuses before it declares
+    anything, naming the size and the bound
+    (`kluster.components.state_backend.launch_metadata`).
 -   **First contact with the box is not trust-on-first-use.** The
     address is reserved, and the box is cattle, so every replacement
     hands the same address a machine — and the one machine whose
@@ -1619,9 +1639,10 @@ failure is cheap:
     outside the checkout: it is every stack's state.
 2.  **Render the scratch box.** `state-backend render --address
     127.0.0.1 > <scratch>/scratch.ign` — the command prints the
-    Ignition rather than placing it. The address is the server
-    certificate's SAN, and the drill reaches the box through an SSH
-    tunnel so that the connection is `sslmode=verify-full` against a SAN
+    Ignition rather than placing it, compressed as the appliance's is
+    (§1), so a scratch box that comes up is also the proof of that form.
+    The address is the server certificate's SAN, and the drill reaches
+    the box through an SSH tunnel so that the connection is `sslmode=verify-full` against a SAN
     that matches — the alternative, an ephemeral public IP no
     certificate names, would prove the restore under a weaker mode than
     the one every real client uses. A rendered Ignition carries

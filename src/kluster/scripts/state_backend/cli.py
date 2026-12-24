@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     actions = parser.add_subparsers(dest='action', required=True)
 
-    render = actions.add_parser('render', help="render a scratch box's Ignition config without touching the cloud")
+    render = actions.add_parser('render', help="print a scratch box's Ignition, in the form the appliance's takes")
     _ = render.add_argument('--address', default='192.0.2.10', help='address to issue the server certificate for')
 
     # Diagnosis only: the box is never configured by hand (state-backend.md
@@ -266,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
             case 'render':
                 store = kit()
                 print(
-                    render.render_ignition(
+                    render.user_data(
                         config.machine(
                             config.Roots.recover(escrow.Vault.open(store, registry())),
                             address=args.address,

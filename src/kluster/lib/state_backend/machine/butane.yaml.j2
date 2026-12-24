@@ -1,9 +1,9 @@
 # The state-backend appliance, whole (docs/physical/state-backend.md).
 #
-# Rendered to Ignition by the `state-backend` stack and delivered as OCI
-# user_data: the box is defined here and nowhere else, and a change to it is
-# applied by replacing the box. Nothing on it is mutated in place, so anything
-# missing from this file does not exist on the machine.
+# Rendered to Ignition by the `state-backend` stack and delivered, compressed,
+# as OCI user_data: the box is defined here and nowhere else, and a change to
+# it is applied by replacing the box. Nothing on it is mutated in place, so
+# anything missing from this file does not exist on the machine.
 #
 # Secrets ride Ignition deliberately (§1): no untrusted workload runs here, so
 # instance metadata is readable only by the instance itself and by OCI
@@ -437,7 +437,7 @@ systemd:
     # age is fetched once and pinned by hash: FCOS has no package-manager path
     # this design would accept, and the encryptor must exist before the first
     # dump runs. The pin is `settings.AGE_VERSION`, `AGE_URL` and `AGE_SHA256`
-    # in scripts/state_backend/settings.py, rendered in below; a custom regex
+    # in lib/state_backend/settings.py, rendered in below; a custom regex
     # manager in renovate.json5 moves the version there, not here. A oneshot
     # has no start timeout unless it asks for one, and a download that
     # stalls on a connection nothing closes would hold the dump that requires

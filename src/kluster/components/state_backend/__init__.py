@@ -14,12 +14,12 @@ run that finds none writes nothing:
     uploaded to the image bucket (`kluster.providers.oci_objects`) and
     imported from there.
 -   **The box**, whose options are each one of the traps of rfc-006 §4.2
-    closed: `metadata` carries the Ignition and is secret, and a change to it
-    replaces the box, old one first; the image the box boots from is
-    ignored once launched, since Zincati keeps the running box current; and
-    the hooks around a replacement (`hooks`). `extendedMetadata` carries the
-    bill of materials in the clear, so a planned replacement names what
-    moved.
+    closed: `metadata` carries the Ignition, compressed, and is secret, and a
+    change to it replaces the box, old one first; the image the box boots
+    from is ignored once launched, since Zincati keeps the running box
+    current; and the hooks around a replacement (`hooks`). `extendedMetadata`
+    carries the bill of materials in the clear, so a planned replacement
+    names what moved.
 -   **The reserved address**, protected and held to `settings.ADDRESS`,
     pointed at the box's primary private address, so re-pointing it at a new
     box is an ordinary update.
@@ -55,13 +55,17 @@ here (`kluster.lib.state_backend.committed`).
 out of step: a host key whose public half is not the committed one, a server
 key that does not open its certificate, or a committed file absent. Each is
 what a failed `credentials derived` run can leave, and each would boot a box
-nobody can reach or whose dumps nobody can open, so nothing is planned.
+nobody can reach or whose dumps nobody can open, so nothing is planned. It
+refuses there too where the box's instance metadata is over OCI's bound:
+the old box is deleted before the new one is launched, so OCI's own refusal
+would come with no box left.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,12 +88,14 @@ from putils import Component, async_output, resolve
 __all__ = (
     'ANYWHERE',
     'DUMP_KEY_CAPABILITIES',
+    'METADATA_BOUND',
     'RULES',
     'SERVER_ROW',
     'Keys',
     'Rule',
     'StateBackend',
     'certificate_expiry',
+    'launch_metadata',
     'refuse_out_of_step',
 )
 
@@ -255,6 +261,47 @@ def refuse_out_of_step(keys: Keys) -> None:
         )
 
 
+#: The most bytes OCI takes in an instance's `metadata` and `extendedMetadata`
+#: together: "The combined size of the `metadata` and `extendedMetadata`
+#: objects can be a maximum of 32,000 bytes" (`pulumi_oci.core.Instance`, on
+#: `extended_metadata`).
+METADATA_BOUND = 32_000
+
+#: Stand-ins for the two halves of the dump key, as long as the ones B2 issues
+#: and as hard to compress, for a box measured before its key is minted.
+_UNMINTED_KEY_ID = '0050f3a91c7be2400000000d6'
+_UNMINTED_KEY = 'nOtAkEyq7Zr2Xw9LbVh4TsJc8PdGm3f'
+
+
+def _machine(keys: Keys, recipients: tuple[str, ...], *, dump_key_id: str, dump_key: str) -> render.Machine:
+    return render.machine(
+        ca_cert=keys.ca_certificate,
+        server_cert=keys.server_certificate,
+        server_key=keys.server_key,
+        ssh_host_key=keys.ssh_host_key,
+        age_recipients=recipients,
+        dump_key_id=dump_key_id,
+        dump_key=dump_key,
+    )
+
+
+def launch_metadata(machine: render.Machine) -> dict[str, str]:
+    """The `metadata` the box launches with, refused where OCI would refuse it.
+
+    The bound covers `extendedMetadata` too, the machine's bill of materials,
+    so the two are measured together, as the JSON a launch sends them in.
+    """
+    metadata = {'user_data': base64.b64encode(render.user_data(machine).encode()).decode()}
+    sent = {'metadata': metadata, 'extendedMetadata': render.bill_of_materials(machine)}
+    size = len(json.dumps(sent, separators=(',', ':')).encode())
+    if size > METADATA_BOUND:
+        raise ValueError(
+            f"the box's `metadata` and `extendedMetadata` come to {size} bytes, and OCI launches no instance with "
+            f'more than {METADATA_BOUND}: the machine {render.TEMPLATE} renders has to shrink first'
+        )
+    return metadata
+
+
 class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
     """The appliance, whole: its network, image, box, address, readiness, dump bucket and dump key."""
 
@@ -281,6 +328,10 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
         """
         refuse_out_of_step(keys)
         recipients = committed.age_recipients()
+        # `_metadata` measures the box it hands the instance, and in the plan
+        # of a run that mints a dump key it has none to measure. So the box is
+        # measured here first, around stand-ins for the key.
+        _ = launch_metadata(_machine(keys, recipients, dump_key_id=_UNMINTED_KEY_ID, dump_key=_UNMINTED_KEY))
         super().__init__(name, opts=opts)
         self.compartment_id = compartment_id
         self.keys = keys
@@ -499,28 +550,18 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
 
         self.register_outputs({})
 
-    def _machine(self, *, dump_key_id: str, dump_key: str) -> render.Machine:
-        return render.machine(
-            ca_cert=self.keys.ca_certificate,
-            server_cert=self.keys.server_certificate,
-            server_key=self.keys.server_key,
-            ssh_host_key=self.keys.ssh_host_key,
-            age_recipients=self.replacement.recipients,
-            dump_key_id=dump_key_id,
-            dump_key=dump_key,
-        )
-
     async def _metadata(self) -> dict[str, str]:
         dump_key_id, dump_key = await resolve(self.dump_key.application_key_id, self.dump_key.application_key)
-        machine = self._machine(dump_key_id=dump_key_id, dump_key=dump_key)
-        ignition = await asyncio.to_thread(render.render_ignition, machine)
-        return {'user_data': base64.b64encode(ignition.encode()).decode()}
+        machine = _machine(self.keys, self.replacement.recipients, dump_key_id=dump_key_id, dump_key=dump_key)
+        return await asyncio.to_thread(launch_metadata, machine)
 
     async def _bill_of_materials(self) -> dict[str, str]:
         # The dump key's secret is not resolved: the map reads it through its
         # id, and resolving a secret here would mark the whole map secret.
         dump_key_id = await resolve(self.dump_key.application_key_id)
-        return render.bill_of_materials(self._machine(dump_key_id=dump_key_id, dump_key=''))
+        return render.bill_of_materials(
+            _machine(self.keys, self.replacement.recipients, dump_key_id=dump_key_id, dump_key='')
+        )
 
     async def _namespace(self) -> str:
         found = await resolve(

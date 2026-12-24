@@ -209,16 +209,10 @@ def butane(values: Machine) -> str:
     )
 
 
-def render_ignition(values: Machine) -> str:
-    """Butane in, validated Ignition out.
-
-    Takes the machine rather than building one, so the Ignition and the bill
-    of materials beside it (`bill_of_materials`) describe the one machine.
-    """
-    document = butane(values)
-    log.info('handing %s to butane for validation and conversion to Ignition', TEMPLATE)
+def _to_ignition(document: str) -> str:
+    """One Butane document, validated and converted by the pinned `butane`."""
     proc = sp.run(
-        ['butane', '--strict', '--pretty'],
+        ['butane', '--strict'],
         input=document,
         capture_output=True,
         text=True,
@@ -227,6 +221,32 @@ def render_ignition(values: Machine) -> str:
     if proc.returncode != 0:
         raise RuntimeError(f'butane rejected the config:\n{proc.stderr}')
     return proc.stdout
+
+
+def render_ignition(values: Machine) -> str:
+    """The machine as Ignition: Butane in, validated Ignition out.
+
+    Takes the machine rather than building one, so the Ignition and the bill
+    of materials beside it (`bill_of_materials`) describe the one machine.
+    """
+    document = butane(values)
+    log.info('handing %s to butane for validation and conversion to Ignition', TEMPLATE)
+    return _to_ignition(document)
+
+
+def user_data(values: Machine) -> str:
+    """The document a box boots from: the machine's Ignition, compressed.
+
+    An Ignition document whose only content is `ignition.config.replace`,
+    which holds the machine (`render_ignition`) as gzip in a `data:` URL that
+    Butane writes. Ignition decompresses it and runs it in the document's
+    place. The cloud bounds an instance's metadata, and the machine is most
+    of it.
+    """
+    machine = render_ignition(values)
+    # JSON is YAML, so the machine goes in as one quoted string.
+    outer = {'variant': 'fcos', 'version': '1.5.0', 'ignition': {'config': {'replace': {'inline': machine}}}}
+    return _to_ignition(json.dumps(outer))
 
 
 def host_public_key(values: Machine) -> str:
