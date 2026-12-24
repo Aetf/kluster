@@ -12,28 +12,26 @@ the run's, read out of them. The bucket is a local S3 server
 account's endpoint and the reader key's two halves replaced by the server's
 own. The ports are the other thing remapped beyond the paths: a pod has a
 loopback of its own, and the cases share the host's, so each run takes ports
-no other holds.
+held for it (`fixture_etcd.held_ports`).
 
-Each snapshot is real: the image's `etcd`, started on the host's loopback,
-written `KEY` (or, for the keyless one, a key of its own), and saved with
-`etcdctl snapshot save`, as a member's snapshot is streamed with etcd's hash
-at its end. It is encrypted by the image's `age`, and named in the bucket as
-the snapshot job names it, from the prefix and cluster the declared
-`etcd-snapshot` CronJob hands `talos-backup`.
+Each snapshot is real: the image's `etcd`, started on the host's loopback
+by `fixture_etcd`, written `KEY` (or, for the keyless one, a key of its
+own), and saved with `etcdctl snapshot save`, as a member's snapshot is
+streamed with etcd's hash at its end. It is encrypted by the image's `age`,
+and named in the bucket as the snapshot job names it, from the prefix and
+cluster the declared `etcd-snapshot` CronJob hands `talos-backup`.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import shutil
-import socket
 import subprocess
-import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import fixture_etcd
 import image_busybox
 import process_sessions
 import pytest
@@ -86,8 +84,6 @@ SHELL = '/bin/sh'
 RUN_TIMEOUT = 45
 #: The bound on each other command a case runs, every one local.
 COMMAND_TIMEOUT = 15
-#: How long the fixtures' etcd may take to answer healthy: a stop-loss.
-START_TIMEOUT = 20.0
 
 #: How far inside the window a snapshot the cases call current is stamped,
 #: and how far outside it a stale one is: far beyond the case bound, so the
@@ -269,56 +265,12 @@ def bucket_image_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytes
     return _image(request, tmp_path_factory, BUCKET_PIN, BUCKET_BINARIES)
 
 
-def _free_ports(count: int) -> list[int]:
-    """Ports nothing on the host's loopback holds, each asked of the kernel."""
-    held: list[socket.socket] = []
-    try:
-        for _ in range(count):
-            bound = socket.socket()
-            bound.bind(('127.0.0.1', 0))
-            held.append(bound)
-        return [it.getsockname()[1] for it in held]
-    finally:
-        for it in held:
-            it.close()
-
-
-def _wait_healthy(image: Image, endpoint: str) -> None:
-    """Until the etcd at `endpoint` answers healthy, with a stop-loss bound."""
-    bound = time.monotonic() + START_TIMEOUT
-    while (
-        process_sessions.run(
-            [image.binary('etcdctl'), '--endpoints', endpoint, 'endpoint', 'health'], timeout=COMMAND_TIMEOUT
-        ).returncode
-        != 0
-    ):
-        assert time.monotonic() < bound, f'the fixture etcd at {endpoint} did not answer healthy'
-        time.sleep(0.1)
-
-
 def _snapshot(image: Image, into: Path, key: str) -> Path:
     """A snapshot of a fresh etcd holding `key`, saved as `etcdctl` streams a member's, its hash at the end."""
-    client, peer = (f'http://127.0.0.1:{port}' for port in _free_ports(2))
-    data, saved = into / 'data', into / 'snapshot.db'
-    etcdctl = [image.binary('etcdctl'), '--endpoints', client]
-    with process_sessions.started(
-        [
-            image.binary('etcd'),
-            '--name=fixture',
-            f'--data-dir={data}',
-            f'--listen-client-urls={client}',
-            f'--advertise-client-urls={client}',
-            f'--listen-peer-urls={peer}',
-            f'--initial-advertise-peer-urls={peer}',
-            f'--initial-cluster=fixture={peer}',
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ):
-        _wait_healthy(image, client)
-        _ = process_sessions.run([*etcdctl, 'put', key, 'a value'], timeout=COMMAND_TIMEOUT, check=True)
-        _ = process_sessions.run([*etcdctl, 'snapshot', 'save', str(saved)], timeout=COMMAND_TIMEOUT, check=True)
-    shutil.rmtree(data)
+    saved = into / 'snapshot.db'
+    with fixture_etcd.serving(into, etcd=image.binary('etcd'), etcdctl=image.binary('etcdctl')) as member:
+        _ = member.ctl('put', key, 'a value')
+        _ = member.ctl('snapshot', 'save', str(saved))
     return saved
 
 
@@ -429,8 +381,8 @@ class Verify:
         fetched = self._run(self.fetch, self.bucket_image)
         if fetched.returncode != 0:
             return fetched
-        client, peer = _free_ports(2)
-        verified = self._run(self.container, self.image, CLIENT_PORT=str(client), PEER_PORT=str(peer))
+        with fixture_etcd.held_ports(2) as (client, peer):
+            verified = self._run(self.container, self.image, CLIENT_PORT=str(client), PEER_PORT=str(peer))
         return subprocess.CompletedProcess(
             verified.args, verified.returncode, fetched.stdout + verified.stdout, fetched.stderr + verified.stderr
         )
@@ -591,9 +543,9 @@ def test_a_bucket_that_does_not_answer_fails_at_the_listing(
     verify: Verify, snapshots: Mapping[str, Path], identities: tuple[age.Identity, age.Identity]
 ) -> None:
     _ = verify.upload(snapshots['whole'], _now() - dt.timedelta(minutes=5), [identities[0].public])
-    (port,) = _free_ports(1)
-    verify.endpoint = f'http://{s3_server.HOST}:{port}'
+    with fixture_etcd.held_ports(1) as (port,):
+        verify.endpoint = f'http://{fixture_etcd.HOST}:{port}'
 
-    run = verify.run()
+        run = verify.run()
 
     _failed(run, 'list', f'{verify.object_stem.rpartition("/")[0]}/')

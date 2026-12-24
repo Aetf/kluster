@@ -6,30 +6,34 @@ configures: only the endpoint, the server's, and the key, one it holds,
 differ from what a run against B2 hands it. A snapshot the bucket hides is
 an upload under a delete marker, as B2's lifecycle rule leaves one over S3.
 
-Each snapshot is real: the pinned `etcd`, started on the loopback, written a
-few keys and saved with `etcdctl snapshot save`, which ends the file in
-etcd's sha256 trailer as a member's snapshot stream does. Its revision is
-read off the member before the save, apart from anything the command reads.
+Each snapshot is real: the pinned `etcd`, started on the loopback by
+`fixture_etcd`, written a few keys and saved with `etcdctl snapshot save`,
+which ends the file in etcd's sha256 trailer as a member's snapshot stream
+does. Its revision is read off the member before the save, apart from
+anything the command reads.
 It is encrypted by the pinned `age` to an identity the case draws, and named
 as `talos-backup` names its objects. `fetch` checks and reads it with the
-pinned `etcdutl`.
+pinned `etcdutl`. The cases of `fixture_etcd` itself are here too: one runs
+the pinned `etcd`.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import json
-import shutil
+import math
+import os
 import socket
-import subprocess
+import struct
 import tempfile
-import time
 import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import fixture_etcd
 import pinned_tools
 import process_sessions
 import pytest
@@ -49,8 +53,12 @@ ROOT = Path(__file__).parent.parent
 
 #: The bound on each command a fixture runs, every one local: a stop-loss.
 COMMAND_TIMEOUT = 15
-#: How long the fixture's etcd may take to answer healthy: a stop-loss.
-START_TIMEOUT = 20.0
+
+#: The socket option that narrows the ports one socket is handed to a range,
+#: its low port in the low half and its high port in the high one
+#: (`linux/in.h`), which `socket` has no name for. Linux has it from 6.3, and
+#: an older kernel refuses it with `ENOPROTOOPT`.
+IP_LOCAL_PORT_RANGE = 51
 
 #: Three names of `talos-backup`'s form, in order: an hour apart, then half an
 #: hour.
@@ -104,20 +112,6 @@ def bucket_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
         yield Bucket(server)
 
 
-def _free_ports(count: int) -> list[int]:
-    """Ports nothing on the host's loopback holds, each asked of the kernel."""
-    held: list[socket.socket] = []
-    try:
-        for _ in range(count):
-            bound = socket.socket()
-            bound.bind(('127.0.0.1', 0))
-            held.append(bound)
-        return [it.getsockname()[1] for it in held]
-    finally:
-        for it in held:
-            it.close()
-
-
 @dataclass(frozen=True)
 class Snapshot:
     """A snapshot file, and the revision its member read when it was saved."""
@@ -126,18 +120,9 @@ class Snapshot:
     revision: int
 
 
-def _revision(etcdctl: list[str]) -> int:
+def _revision(member: fixture_etcd.Member) -> int:
     """The member's current revision, off the header of a read."""
-    read = process_sessions.run([*etcdctl, 'get', 'x', '-w', 'json'], text=True, timeout=COMMAND_TIMEOUT, check=True)
-    return int(json.loads(read.stdout)['header']['revision'])
-
-
-def _wait_healthy(etcdctl: list[str]) -> None:
-    """Until the fixture's etcd answers healthy, with a stop-loss bound."""
-    bound = time.monotonic() + START_TIMEOUT
-    while process_sessions.run([*etcdctl, 'endpoint', 'health'], timeout=COMMAND_TIMEOUT).returncode != 0:
-        assert time.monotonic() < bound, 'the fixture etcd did not answer healthy'
-        time.sleep(0.1)
+    return int(json.loads(member.ctl('get', 'x', '-w', 'json').stdout)['header']['revision'])
 
 
 @pytest.fixture(scope='module', name='snapshots')
@@ -145,34 +130,15 @@ def snapshots_fixture(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Sna
     """`older` and `newer`, two snapshots of one member, the second after more writes."""
     pinned_tools.require('etcd', 'etcdctl', fetch.ETCDUTL)
     into = tmp_path_factory.mktemp('etcd')
-    client, peer = (f'http://127.0.0.1:{port}' for port in _free_ports(2))
-    etcdctl = ['etcdctl', '--endpoints', client]
     saved: dict[str, Snapshot] = {}
-    with process_sessions.started(
-        [
-            'etcd',
-            '--name=fixture',
-            f'--data-dir={into / "data"}',
-            f'--listen-client-urls={client}',
-            f'--advertise-client-urls={client}',
-            f'--listen-peer-urls={peer}',
-            f'--initial-advertise-peer-urls={peer}',
-            f'--initial-cluster=fixture={peer}',
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ):
-        _wait_healthy(etcdctl)
+    with fixture_etcd.serving(into) as member:
         for label, keys in (('older', 2), ('newer', 5)):
             for index in range(keys):
-                _ = process_sessions.run(
-                    [*etcdctl, 'put', f'/registry/{label}/{index}', 'a value'], timeout=COMMAND_TIMEOUT, check=True
-                )
-            revision = _revision(etcdctl)
+                _ = member.ctl('put', f'/registry/{label}/{index}', 'a value')
+            revision = _revision(member)
             path = into / f'{label}.db'
-            _ = process_sessions.run([*etcdctl, 'snapshot', 'save', str(path)], timeout=COMMAND_TIMEOUT, check=True)
+            _ = member.ctl('snapshot', 'save', str(path))
             saved[label] = Snapshot(path, revision)
-    shutil.rmtree(into / 'data')
     return saved
 
 
@@ -367,6 +333,48 @@ def test_the_command_prints_the_object_when_it_was_uploaded_and_the_snapshots_re
     assert printed[0] == f'fetched {NEWER}, uploaded {bucket.uploaded(NEWER)}, to {output}'
     assert f'revision {snapshots["newer"].revision},' in printed[1]
     assert printed[1].startswith('snapshot info: hash ')
+
+
+def _handed(port: int) -> socket.socket:
+    """A socket the kernel can hand no port but `port`, by a bind of port 0 or a `connect()`.
+
+    Fails the calling case, naming the kernel, where it has no such option.
+    """
+    narrowed = socket.socket()
+    narrowed.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        narrowed.setsockopt(socket.IPPROTO_IP, IP_LOCAL_PORT_RANGE, struct.pack('=I', port << 16 | port))
+    except OSError as refused:
+        narrowed.close()
+        if refused.errno != errno.ENOPROTOOPT:
+            raise
+        pytest.fail(
+            f'Linux {os.uname().release} has no IP_LOCAL_PORT_RANGE, which this case needs and which came in 6.3'
+        )
+    return narrowed
+
+
+def test_a_held_port_is_handed_to_no_bind_of_port_0_and_to_no_connection() -> None:
+    """So no other worker's server or client can take a port between the pick and the bind of the `etcd` it is for."""
+    with fixture_etcd.held_ports(1) as (port,), socket.create_server((fixture_etcd.HOST, 0)) as listening:
+        with _handed(port) as server, pytest.raises(OSError) as bound:
+            server.bind((fixture_etcd.HOST, 0))
+        with _handed(port) as client, pytest.raises(OSError) as connected:
+            client.connect(listening.getsockname())
+    assert (bound.value.errno, connected.value.errno) == (errno.EADDRINUSE, errno.EADDRNOTAVAIL)
+
+
+def test_a_fixture_etcd_that_ends_before_it_answers_fails_with_what_it_printed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no bound left to end the wait, only the end of `etcd` can, so a wait that missed it hangs to the case bound."""
+    pinned_tools.require('etcd')
+    monkeypatch.setattr(fixture_etcd, 'START_TIMEOUT', math.inf)
+    # A file where the member's data directory goes, which `etcd` exits on.
+    _ = (tmp_path / 'data').write_text('')
+    with pytest.raises(AssertionError) as failed, fixture_etcd.serving(tmp_path):
+        pytest.fail('a member with no data directory answered healthy')
+    assert 'not a directory' in str(failed.value)
 
 
 def test_etcdutls_minor_is_no_earlier_than_the_etcd_the_pinned_talos_release_runs() -> None:
