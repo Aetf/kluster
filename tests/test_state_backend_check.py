@@ -52,7 +52,7 @@ import s3_server
 from credentials_command_tree import commands, named_leaves
 from cryptography import x509
 from fences import prose
-from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
+from k8s_base_installation import AUTONAME_SUFFIX, VERSIONS_CONFIG, Run, applied
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.iam.models import iam_backends
 from section_numbers import sections
@@ -380,15 +380,12 @@ def test_the_certificate_check_says_what_it_checks_before_the_handshake(
 
 # -- The dumps, run ----------------------------------------------------------------------
 
-#: The pin the dumps container runs, and where its image keeps `rclone`
-#: beside its busybox.
-DUMPS_PIN = 'state-backend-dumps'
+#: Where the dumps container's image keeps `rclone` beside its busybox.
 BINARY_DIR = '/usr/local/bin'
 #: The shell the container's command names, the image's busybox.
 SHELL = '/bin/sh'
-#: The bound on one run of the script, which lists a few names or retries a
-#: server that does not answer: a stop-loss under the case bound, which
-#: nothing asserts on.
+#: The bound on one run of the script, which lists a few names: a stop-loss
+#: under the case bound, which nothing asserts on.
 RUN_TIMEOUT = 45
 
 #: Where each kind of finding sends the reader.
@@ -459,9 +456,11 @@ class Image:
 
 
 @pytest.fixture(scope='module', name='image')
-def image_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Image:
+def image_fixture(applied: Run, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Image:
+    """The files of the pin the dumps container's `image` comes from."""
+    (container,) = _dumps_pod(applied)['containers']
     cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    pinned = image_busybox.pinned(DUMPS_PIN)
+    pinned = image_busybox.pinned(image_busybox.pins_of(VERSIONS_CONFIG)[container['image']])
     applets = image_busybox.applets(image_busybox.extracted(pinned, cache), tmp_path_factory.mktemp('busybox'))
     binaries = tmp_path_factory.mktemp('binaries')
     (binaries / 'rclone').symlink_to(image_busybox.copied(pinned, f'{BINARY_DIR}/rclone', cache))
@@ -502,7 +501,8 @@ class Dumps:
         self.server.put(self.bucket, name, b'')
         return name
 
-    def run(self) -> sp.CompletedProcess[str]:
+    def run(self, **extra: str) -> sp.CompletedProcess[str]:
+        """The declared container's run, `extra` set over its declared environment."""
         sealed = derived._freshness_data(self.key)  # pyright: ignore[reportPrivateUsage] -- the writer the Secret's keys are held to
         environment = {'PATH': self.image.path}
         for it in self.container['env']:
@@ -513,7 +513,7 @@ class Dumps:
             else:
                 environment[it['name']] = self.here(it['value'])
         argv = [str(self.image.applets / 'sh') if arg == SHELL else self.here(arg) for arg in self.container['command']]
-        return process_sessions.run(argv, env=environment, text=True, timeout=RUN_TIMEOUT)
+        return process_sessions.run(argv, env=environment | extra, text=True, timeout=RUN_TIMEOUT)
 
 
 @pytest.fixture(name='server')
@@ -680,7 +680,7 @@ def test_b2_not_answering_goes_to_the_monitoring_section(dumps: Dumps) -> None:
         port = bound.getsockname()[1]
     dumps.endpoint = f'http://{s3_server.HOST}:{port}'
 
-    (verdict,) = _verdicts(dumps.run())
+    (verdict,) = _verdicts(dumps.run(**s3_server.NO_BACKOFF))
 
     assert verdict.playbook == MONITORING_PLAYBOOK
     assert 'did not answer' in verdict.observed

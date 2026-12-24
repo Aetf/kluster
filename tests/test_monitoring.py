@@ -2917,9 +2917,8 @@ os.execv(os.environ['FAKE_RCLONE'], ['rclone', *sys.argv[1:]])
 #: the fake store takes it.
 SNAPSHOT_KEY = 'theStoresSnapshotKey0123456789'
 
-#: The bound on one script's run: a fraction of a second, or a few retries of a
-#: bucket that does not answer. A stop-loss under the case bound, which
-#: nothing asserts on.
+#: The bound on one script's run, which takes a fraction of a second: a
+#: stop-loss under the case bound, which nothing asserts on.
 SHELL_TIMEOUT = 45
 
 #: The shell a script container's command names, which is its image's busybox.
@@ -2934,14 +2933,6 @@ SCRIPT_IMAGES = (BUCKET_PIN, 'metrics-snapshot', 'metrics-restore', 'metrics-bac
 
 #: Where rclone's image keeps `rclone`, beside its busybox.
 RCLONE_BINARY = '/usr/local/bin/rclone'
-
-#: The pin each image reference the installation is configured with comes from,
-#: so a container's `image` names the pin whose busybox it runs its script under.
-IMAGE_PINS = {
-    value: key.removeprefix('versions:image-')
-    for key, value in VERSIONS_CONFIG.items()
-    if key.startswith('versions:image-')
-}
 
 
 @pytest.fixture(scope='module', name='shells')
@@ -3001,8 +2992,14 @@ class _ExpositionServer(http.server.ThreadingHTTPServer):
 
 @dataclasses.dataclass(frozen=True)
 class Stand:
-    """What a pod's containers reach beside the files: the bucket, a local S3 server, and the store's `/metrics`."""
+    """What a pod's containers reach beside the files: the bucket, a local S3 server, and the store's `/metrics`.
 
+    `pins` is the pin each image reference the installation is configured with
+    comes from, so a container's `image` names the pin whose busybox, of
+    `shells`, it runs its script under.
+    """
+
+    pins: Mapping[str, str]
     shells: Mapping[str, Path]
     rclone: Path
     server: s3_server.S3Server
@@ -3016,38 +3013,10 @@ def stand_fixture(shells: Mapping[str, Path], rclone: Path, tmp_path: Path) -> I
         serving = threading.Thread(target=store.serve_forever, daemon=True)
         serving.start()
         try:
-            yield Stand(shells, rclone, server, store)
+            yield Stand(image_busybox.pins_of(VERSIONS_CONFIG), shells, rclone, server, store)
         finally:
             store.shutdown()
             serving.join()
-
-
-@pytest.mark.parametrize('kind', ['restore', 'backup'])
-def test_each_script_runs_under_the_busybox_of_its_containers_own_image(
-    applied: Run, tmp_path: Path, stand: Stand, kind: str
-) -> None:
-    """The `/bin/sh` a container runs a script under is its image's `/bin/busybox` and the loader it names, byte for byte.
-
-    The files are the ones the pod launches for the container's `/bin/sh`,
-    and the sums are the ones the container's own pinned image computes
-    itself, so they are read apart from the copy the suite runs.
-    """
-    pod = (_restore_pod if kind == 'restore' else _backup_pod)(applied, 'history', tmp_path, stand)
-    scripted = [it for it in pod.containers if SHELL in it['command']]
-    assert scripted, f'the {kind} pod runs no script'
-
-    for container in scripted:
-        image = image_busybox.pinned(IMAGE_PINS[container['image']])
-        argv = pod.argv(container)
-        *loader, binary = image_busybox.launched(Path(argv[list(container['command']).index(SHELL)]))
-        interpreter = image_busybox.interpreter(binary.read_bytes())
-        named = [image_busybox.BINARY, *([interpreter] if interpreter is not None else [])]
-
-        in_image = image_busybox.sums_in(image, *named)
-
-        assert [image_busybox.sha256(it) for it in (binary, *loader)] == [in_image[it] for it in named], (
-            f'{container["name"]} runs its script under files {image} does not carry'
-        )
 
 
 class Pod:
@@ -3069,7 +3038,8 @@ class Pod:
     account's endpoint as the S3 server's (`endpoint`), a path no volume of
     the container's is mounted at as one that is not there, a store's address as
     the stand's (`store`), and each half of the writer key as the server's
-    key's (`halves`). Each Secret volume of `volumes` is laid out as the
+    key's (`halves`), and a case may set variables over them
+    (`environment`). Each Secret volume of `volumes` is laid out as the
     kubelet lays it out, a file per item, holding `SNAPSHOT_KEY`, and a
     container sees it at its mount path. `scripts` holds the files of the
     ConfigMap the pod mounts, by name; a restore's pod mounts none.
@@ -3133,12 +3103,13 @@ class Pod:
         self.endpoint = stand.server.endpoint
         self.store = stand.store.url
         self.halves = {'AWS_ACCESS_KEY_ID': stand.server.key.id, 'AWS_SECRET_ACCESS_KEY': stand.server.key.secret}
+        self.environment: Mapping[str, str] = {}
 
     def _shell(self, container: Mapping[str, Any]) -> Path | None:
         """The applets of the busybox in `container`'s image, `None` for an image whose busybox is not read."""
         image = container['image']
-        assert image in IMAGE_PINS, f'{container["name"]} runs {image}, which no `versions:image-*` pin configures'
-        shell = self.stand.shells.get(IMAGE_PINS[image])
+        assert image in self.stand.pins, f'{container["name"]} runs {image}, which no `versions:image-*` pin configures'
+        shell = self.stand.shells.get(self.stand.pins[image])
         assert shell is not None or SHELL not in container['command'], (
             f'{container["name"]} names {SHELL} in {image}, whose busybox the suite does not read'
         )
@@ -3156,7 +3127,7 @@ class Pod:
         return value.replace(SHELL, str(shell / 'sh')) if shell is not None else value
 
     def _env(self, container: Mapping[str, Any], shell: Path | None) -> dict[str, str]:
-        tools = [self.fakes, *([self.rclone] if IMAGE_PINS[container['image']] == BUCKET_PIN else []), shell]
+        tools = [self.fakes, *([self.rclone] if self.stand.pins[container['image']] == BUCKET_PIN else []), shell]
         return {
             'PATH': ':'.join(str(it) for it in tools if it is not None),
             'FAKE_STATE': str(self.state),
@@ -3168,6 +3139,7 @@ class Pod:
                 else self.halves[it['valueFrom']['secretKeyRef']['key']]
                 for it in container.get('env', [])
             },
+            **self.environment,
         }
 
     def argv(self, container: Mapping[str, Any]) -> list[str]:
@@ -3304,6 +3276,7 @@ def test_a_backup_that_cannot_be_read_keeps_the_store_from_starting(
     _backed_up(pod, _prefix(pod))
     if failure == 'bucket down':
         pod.endpoint = pod.unreachable()
+        pod.environment = s3_server.NO_BACKOFF
     elif failure == 'key refused':
         pod.halves = {**pod.halves, 'AWS_SECRET_ACCESS_KEY': 'not-the-key'}
     elif failure == 'restore fails':
@@ -3401,6 +3374,7 @@ def test_the_history_store_is_not_backed_up_where_its_record_does_not_clear_it(
         pod.put(_record(pod), held)
     if failure == 'bucket down':
         pod.endpoint = pod.unreachable()
+        pod.environment = s3_server.NO_BACKOFF
     elif failure == 'key refused':
         pod.halves = {**pod.halves, 'AWS_SECRET_ACCESS_KEY': 'not-the-key'}
     elif failure == 'store down':

@@ -37,7 +37,7 @@ import process_sessions
 import pytest
 import pytest_asyncio
 import s3_server
-from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
+from k8s_base_installation import AUTONAME_SUFFIX, VERSIONS_CONFIG, Run, applied
 from k8s_quantity import MIB, quantity
 
 from kluster import conventions
@@ -63,13 +63,9 @@ COMPONENT = 'kluster:backup:EtcdRestoreVerify'
 READER = conventions.sealed.ETCD_READER_KEY
 IDENTITY = conventions.sealed.ETCD_DRILL_IDENTITY
 
-#: The pins the CronJob's two images are configured from: the run's, the
-#: `etcd-age` image, and the fetch's, rclone's.
-PIN = 'etcd-verify'
-BUCKET_PIN = 'etcd-verify-bucket'
-#: Where each image keeps the binaries the scripts run beside its busybox:
-#: those `etcd-age` adds to curl's (`docker/etcd-age.Containerfile`), and
-#: rclone's own.
+#: Where each of the CronJob's two images keeps the binaries its script runs
+#: beside its busybox: the run's, those `etcd-age` adds to curl's
+#: (`docker/etcd-age.Containerfile`), and the fetch's, rclone's own.
 BINARY_DIR = '/usr/local/bin'
 BINARIES = ('etcd', 'etcdctl', 'etcdutl', 'age')
 BUCKET_BINARIES = ('rclone',)
@@ -77,9 +73,8 @@ BUCKET_BINARIES = ('rclone',)
 SHELL = '/bin/sh'
 
 #: The bound on one run of each script: the fetch, which downloads a small
-#: snapshot or retries a server that does not answer, and the run, which
-#: restores it and starts one etcd. A stop-loss under the case bound, which
-#: nothing asserts on.
+#: snapshot, and the run, which restores it and starts one etcd. A stop-loss
+#: under the case bound, which nothing asserts on.
 RUN_TIMEOUT = 45
 #: The bound on each other command a case runs, every one local.
 COMMAND_TIMEOUT = 15
@@ -230,8 +225,6 @@ def test_every_container_requests_and_is_limited_in_cpu_and_memory(applied: Run)
 class Image:
     """An image's busybox applets, and a directory of the binaries named of it."""
 
-    pin: str
-    names: tuple[str, ...]
     applets: Path
     binaries: Path
 
@@ -245,27 +238,33 @@ class Image:
 
 
 def _image(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, pin: str, names: tuple[str, ...]
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    container: Mapping[str, Any],
+    names: tuple[str, ...],
 ) -> Image:
+    """The files of the pin `container`'s `image` comes from, with `names` of its binaries."""
     cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    pinned = image_busybox.pinned(pin)
+    pinned = image_busybox.pinned(image_busybox.pins_of(VERSIONS_CONFIG)[container['image']])
     applets = image_busybox.applets(image_busybox.extracted(pinned, cache), tmp_path_factory.mktemp('busybox'))
     binaries = tmp_path_factory.mktemp('binaries')
     for name in names:
         (binaries / name).symlink_to(image_busybox.copied(pinned, f'{BINARY_DIR}/{name}', cache))
-    return Image(pin, names, applets, binaries)
+    return Image(applets, binaries)
 
 
 @pytest.fixture(scope='module', name='image')
-def image_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Image:
+def image_fixture(applied: Run, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Image:
     """The run's image, `etcd-age`."""
-    return _image(request, tmp_path_factory, PIN, BINARIES)
+    return _image(request, tmp_path_factory, _container(applied), BINARIES)
 
 
 @pytest.fixture(scope='module', name='bucket_image')
-def bucket_image_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Image:
+def bucket_image_fixture(
+    applied: Run, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Image:
     """The fetch's image, rclone's."""
-    return _image(request, tmp_path_factory, BUCKET_PIN, BUCKET_BINARIES)
+    return _image(request, tmp_path_factory, _fetch(applied), BUCKET_BINARIES)
 
 
 def _snapshot(image: Image, into: Path, key: str) -> Path:
@@ -379,9 +378,12 @@ class Verify:
         argv = [str(image.applets / 'sh') if arg == SHELL else self.here(arg) for arg in container['command']]
         return process_sessions.run(argv, env=environment, text=True, timeout=RUN_TIMEOUT)
 
-    def run(self) -> subprocess.CompletedProcess[str]:
-        """The fetch, and the run where the fetch succeeded, their output joined and the exit status the last one's."""
-        fetched = self._run(self.fetch, self.bucket_image)
+    def run(self, **fetching: str) -> subprocess.CompletedProcess[str]:
+        """The fetch, and the run where the fetch succeeded, their output joined and the exit status the last one's.
+
+        `fetching` is set over the fetch's declared environment.
+        """
+        fetched = self._run(self.fetch, self.bucket_image, **fetching)
         if fetched.returncode != 0:
             return fetched
         with fixture_etcd.held_ports(2) as (client, peer):
@@ -429,26 +431,6 @@ def _failed(run: subprocess.CompletedProcess[str], step: str, *named: str) -> st
     for it in named:
         assert it in line, line
     return line
-
-
-@pytest.mark.parametrize('which', ['fetch', 'run'])
-def test_each_script_runs_under_the_busybox_and_binaries_of_its_containers_own_image(
-    image: Image, bucket_image: Image, which: str
-) -> None:
-    """The files the suite runs are each image's own, byte for byte, by the sums the image computes itself."""
-    ran = bucket_image if which == 'fetch' else image
-    pin = image_busybox.pinned(ran.pin)
-    *loader, binary = image_busybox.launched(ran.applets / 'sh')
-    interpreter = image_busybox.interpreter(binary.read_bytes())
-    named = {
-        image_busybox.BINARY: binary,
-        **({interpreter: loader[0]} if interpreter is not None and loader else {}),
-        **{f'{BINARY_DIR}/{it}': (ran.binaries / it).resolve() for it in ran.names},
-    }
-
-    in_image = image_busybox.sums_in(pin, *named)
-
-    assert {path: image_busybox.sha256(local) for path, local in named.items()} == in_image
 
 
 def test_the_newest_snapshot_restores_and_the_line_names_it(
@@ -549,6 +531,6 @@ def test_a_bucket_that_does_not_answer_fails_at_the_listing(
     with fixture_etcd.held_ports(1) as (port,):
         verify.endpoint = f'http://{fixture_etcd.HOST}:{port}'
 
-        run = verify.run()
+        run = verify.run(**s3_server.NO_BACKOFF)
 
     _failed(run, 'list', f'{verify.object_stem.rpartition("/")[0]}/')

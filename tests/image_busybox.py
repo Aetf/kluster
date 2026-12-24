@@ -21,22 +21,33 @@ itself differs from the pod in two files no script reads: `/proc/<pid>/exe`
 is the loader, and `/proc/<pid>/cmdline` carries the loader's and the
 binary's paths ahead of the applet's.
 
-Each file is read by a container of the image that writes it to its standard
-output and ends, started with `--rm`, a `--timeout` and the module's label as
-every container a case starts is, and named for the teardown that removes it,
-armed before the `podman run` (framework/testing.md §1.2).
-
-The image is the pin's, pulled by its digest, and the reading runs where
-podman is on `PATH`, both as `pinned_image` has them: the bytes the scripts
-run under are the images' only by being read out of them.
-
-**A file of an image with no busybox** is read out by `copied`, from a
-container of the image created and never started: the history store's own
-binary, which `tests/test_perf.py` runs as the store it imports into, so
+**Any other file of an image** is read out by `copied`: the history store's
+own binary, which `tests/test_perf.py` runs as the store it imports into, so
 that store is the one the pin deploys.
 
-The files are cached under pytest's cache directory (`cached`), keyed by the
-image's digest, and by the path too for `copied`, so the pull and the read
+**The files a suite runs are its image's, by how they are read**, so no case
+compares the two:
+
+-   The image is the pin's, pulled by its digest as `pinned_image` has it, and
+    the files are kept under that digest (`cached`), with the path beside it
+    for `copied`. One image's file is never found under another's key.
+-   A file is copied out whole, under the name of the path asked for, or the
+    reading fails. `podman cp` copies a tar archive, whose header states the
+    file's length, so a copy that ends early is an error, where a file read off
+    a container's standard output ends early as it ends whole. A key's
+    directory takes its name once every file is in it.
+-   A suite reads the pin it names. One that looks the pin up by a declared
+    container's `image` (`pins_of`) follows the container to another pin. One
+    that names its pin itself does not: its script goes on running under the
+    files of the pin it names.
+
+The files are copied out of a container of the image created and never
+started, with `--rm` and the module's label as every container a case creates
+has, and named for the teardown that removes it, armed before the `podman
+create` (framework/testing.md §1.2). The reading runs where podman is on
+`PATH`, as `pinned_image` has it.
+
+They are kept under pytest's cache directory, so the pull and the read
 happen once for a pin, and a worker that finds another reading waits for
 it. A run with that cache turned off, as
 framework/testing.md §6's mutation runs are, reads into a temporary
@@ -50,12 +61,13 @@ import hashlib
 import shutil
 import struct
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 import process_sessions
 import pytest
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, pulled, require_podman
 
 # Reached through this module by the suites that read a pinned image's busybox.
 from pinned_image import pinned as pinned
@@ -70,7 +82,7 @@ BINARY = '/bin/busybox'
 #: from the applets on `PATH`.
 IMAGE = 'image'
 
-#: The label a container started here carries, and so the census of what a run
+#: The label a container created here carries, and so the census of what a run
 #: has left: `podman ps --all --filter label=kluster-test=image_busybox`.
 LABEL = f'kluster-test={Path(__file__).stem}'
 
@@ -99,51 +111,51 @@ def interpreter(binary: bytes) -> str | None:
     return None
 
 
-def _podman(*args: str, timeout: float = COMMAND_TIMEOUT) -> bytes:
-    done = process_sessions.run(['podman', *args], timeout=timeout)
+def pins_of(config: Mapping[str, str]) -> dict[str, str]:
+    """The name of the pin each image reference `config` configures an installation with comes from, by the reference.
+
+    A suite's installation is configured with references of its own, which no
+    registry serves, so the name is what a declared container's `image` and the
+    pin its files are read from (`pinned`) have in common. Two pins at one
+    reference are refused, since the reference then names neither.
+    """
+    prefix = 'versions:image-'
+    images = {key.removeprefix(prefix): value for key, value in config.items() if key.startswith(prefix)}
+    names: dict[str, str] = {}
+    for name, reference in images.items():
+        first = names.setdefault(reference, name)
+        assert first == name, f'the image pins {first} and {name} are both configured as {reference}'
+    return names
+
+
+def _podman(*args: str) -> None:
+    done = process_sessions.run(['podman', *args], timeout=COMMAND_TIMEOUT)
     if done.returncode != 0:
         raise AssertionError(f'podman {" ".join(args[:2])} failed: {done.stderr.decode().strip()}')
-    return done.stdout
 
 
-def in_image(image: ImagePin, *argv: str) -> bytes:
-    """What `argv`, an applet of the image's own busybox, writes to its standard output in a container of `image`."""
-    require_podman(WHY)
-    name = f'kluster-test-busybox-{uuid.uuid4().hex[:12]}'
+@contextmanager
+def _created(image: ImagePin) -> Generator[Callable[[str, Path], Path]]:
+    """A container of `image`, created and never started: the function that copies a file of it into a directory and returns the copy."""
+    name = f'kluster-test-copied-{uuid.uuid4().hex[:12]}'
+
+    def copy(path: str, into: Path) -> Path:
+        # The destination is named: into a directory, `podman cp` names the
+        # copy of a symbolic link after the link's target.
+        found = into / PurePosixPath(path).name
+        _podman('cp', f'{name}:{path}', str(found))
+        return found
+
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        return _podman(
-            'run',
-            '--rm',
-            '--timeout',
-            str(CONTAINER_TIMEOUT),
-            '--label',
-            LABEL,
-            process_sessions.LOG_TO_FILE,
-            '--name',
-            name,
-            '--network',
-            'none',
-            '--entrypoint',
-            BINARY,
-            pulled(image),
-            *argv,
-        )
-
-
-def _read_out(image: ImagePin, into: Path) -> None:
-    """`BINARY` and its interpreter, read out of `image` into `into` under their own names."""
-    binary = into / PurePosixPath(BINARY).name
-    _ = binary.write_bytes(in_image(image, 'cat', BINARY))
-    loader = interpreter(binary.read_bytes())
-    if loader is not None:
-        _ = (into / PurePosixPath(loader).name).write_bytes(in_image(image, 'cat', loader))
+        _podman('create', '--rm', '--label', LABEL, process_sessions.LOG_TO_FILE, '--name', name, pulled(image))
+        yield copy
 
 
 def cache_directory(config: pytest.Config, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Where `extracted` keeps the files: pytest's cache directory, or the run's temporary one where that is turned off."""
     if config.pluginmanager.has_plugin('cacheprovider'):
-        return config.cache.mkdir('image-busybox')
-    return tmp_path_factory.mktemp('image-busybox')
+        return config.cache.mkdir('image-files')
+    return tmp_path_factory.mktemp('image-files')
 
 
 def cached(cache: Path, key: str, fill: Callable[[Path], None]) -> Path:
@@ -170,25 +182,28 @@ def cached(cache: Path, key: str, fill: Callable[[Path], None]) -> Path:
 def extracted(image: ImagePin, cache: Path) -> Path:
     """The directory under `cache` holding `image`'s busybox and its interpreter, read on the first call for the digest."""
     require_podman(WHY)
-    return cached(cache, image.digest.removeprefix('sha256:'), lambda into: _read_out(image, into))
+
+    def fill(into: Path) -> None:
+        with _created(image) as copy:
+            loader = interpreter(copy(BINARY, into).read_bytes())
+            if loader is not None:
+                _ = copy(loader, into)
+
+    return cached(cache, image.digest.removeprefix('sha256:'), fill)
 
 
 def copied(image: ImagePin, path: str, cache: Path) -> Path:
     """The file `path` of `image`, read out under `cache` on the first call for the digest and the path.
 
-    For an image that carries no busybox to read a file out with: a container
-    of the image is created, never started, under the teardown that removes
-    it, and the file copied out of it. Its key is the digest and the path, so
-    it never shares a directory with `extracted`'s, or with another path's.
+    Its key is the digest and the path, so it never shares a directory with
+    `extracted`'s, or with another path's.
     """
     require_podman(WHY)
     key = f'{image.digest.removeprefix("sha256:")}-{hashlib.sha256(path.encode()).hexdigest()[:12]}'
 
     def fill(into: Path) -> None:
-        name = f'kluster-test-copied-{uuid.uuid4().hex[:12]}'
-        with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-            _ = _podman('create', '--rm', '--label', LABEL, process_sessions.LOG_TO_FILE, '--name', name, pulled(image))
-            _ = _podman('cp', f'{name}:{path}', str(into))
+        with _created(image) as copy:
+            _ = copy(path, into)
 
     return cached(cache, key, fill) / PurePosixPath(path).name
 
@@ -214,22 +229,3 @@ def applets(files: Path, into: Path) -> Path:
         _ = script.write_text(line)
         script.chmod(0o755)
     return into
-
-
-def launched(applet: Path) -> list[Path]:
-    """The files the kernel runs for `applet`: those its interpreter line names, or the file it resolves to."""
-    with applet.open('rb') as file:
-        first = file.readline()
-    if not first.startswith(b'#!'):
-        return [applet.resolve()]
-    return [Path(it) for it in first[2:].decode().split()]
-
-
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def sums_in(image: ImagePin, *paths: str) -> dict[str, str]:
-    """The sha256 of each of `paths` inside `image`, computed by the image's own busybox."""
-    listed = in_image(image, 'sha256sum', *paths).decode()
-    return {path: digest for digest, path in (line.split() for line in listed.splitlines())}

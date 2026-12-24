@@ -43,6 +43,12 @@ HOST = '127.0.0.1'
 #: served all the same; the scripts sign for the account's.
 REGION = 'us-east-1'
 
+#: What a case about a bucket that does not answer sets over the environment
+#: the pod declares: the SDK's attempts at each request, at one instead of the
+#: pod's (`bucket.LOW_LEVEL_RETRIES`). The script reads that the call failed
+#: and not after how many tries, and the SDK waits seconds between two.
+NO_BACKOFF = {'RCLONE_LOW_LEVEL_RETRIES': '1'}
+
 #: The user the server's key belongs to, and what it may do.
 _USER = 'kluster-test'
 _POLICY = json.dumps({'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': 's3:*', 'Resource': '*'}]})
