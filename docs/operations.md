@@ -862,20 +862,27 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
         after it keep the change for their next boot.
 
     **A node that refuses an apply** stops `up-physical` within seconds.
-    The provider does not ask again, and the run prints the error under
-    the node's resource, `<cluster>-<node>-config`, with the lines that
-    differ and three around them:
+    The provider does not ask again, and the run prints the error without
+    the lines that differ, which can carry the node's secrets
+    (declarative/physical.md §2):
 
+        error: [ERROR] rpc error: code = InvalidArgument desc = this config change can't be applied in immediate mode
+        withheld: the rest of an answer that can quote a configuration and the secrets in it; docs/operations.md §2.7 says how to find the lines
         error: Error applying configuration: rpc error: code = InvalidArgument desc = this config change can't be applied in immediate mode
-        diff:
+        withheld: the rest of an answer that can quote a configuration and the secrets in it; docs/operations.md §2.7 says how to find the lines
+
+    The error names no node. The timing at the end of the step's log does:
+    the last `ConfigurationApply` it lists is the refused one,
+    `<cluster>-<node>-config`.
 
     Nothing was written on that node, and no node after it was asked.
     The nodes before it, the control planes in order and the worker last,
     have taken the new document. No node was rebooted, and no stack after
     `physical` was applied. A step of the plan that does not wait on the
     applies may have been made, and a Kubernetes upgrade that ran ahead
-    of the `up` stands (§2.9). The diff is from what the node runs to
-    what it was given, and this says which of two cases it is:
+    of the `up` stands (§2.9). The lines that differ are of a change the
+    node holds for its next boot, or of the change that merged, and this
+    says which of the two it is:
 
         mise x -- talosctl -n <node> get machineconfig persistent -o jsonpath='{.spec}' | mise x -- talosctl -n <node> apply-config --mode no-reboot --dry-run -f /dev/stdin
 
@@ -884,17 +891,26 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     secrets, so it stays on the terminal.
 
     -   **It prints the same refusal**: the node holds a staged change,
-        whose reboot is outstanding. Every node is asked, and each that
-        refuses is rebooted by the steps above. Then the chain runs again
-        from `main`, `mise x -- gh workflow run deploy.yml --repo
-        Aetf/kluster`, and its `up-physical` is approved. The node takes
-        the document it refused, unless the merge changes such a field
-        itself, which the command then says, and the nodes after it are
-        asked.
+        whose reboot is outstanding, and the lines are in this answer.
+        Every node is asked, and each that refuses is rebooted by the
+        steps above. Then the chain runs again from `main`, `mise x --
+        gh workflow run deploy.yml --repo Aetf/kluster`, and its
+        `up-physical` is approved. The node takes the document it
+        refused, unless the merge changes such a field itself, which the
+        command then says, and the nodes after it are asked.
     -   **It prints `Applied configuration without a reboot (skipped in
-        dry-run)`**, or `no configuration data read` under a `persistent`
-        that is not found: the node holds nothing staged, and the change
-        that merged is itself one Talos takes only at boot. A pull
+        dry-run)`**, or `no configuration data read` under a
+        `persistent` that is not found: the node holds nothing staged,
+        and the change that merged is itself one Talos takes only at
+        boot, so the lines are those it changed. Where the pull request
+        does not show them, as for a pin that moved the base the provider
+        generates, this marks each field that moved, with its old value
+        and its new one:
+
+            mise x uv -- uv run ci-stack physical preview --diff --show-secrets
+
+        It prints every secret of the plan as well, so it runs on the
+        operator's own terminal alone, and never in CI. Then a pull
         request sets the mode to `staged`, as above, or takes the change
         back.
     -   **Anything else**, such as `Unavailable` ahead of `no

@@ -1,16 +1,18 @@
-"""`stack-up`'s timing of its `pulumi up`, and its release of the lock that left, against a stand-in `pulumi`.
+"""`stack-up`'s timing of its `pulumi up`, what it prints of its output, and its release of the lock that left, against a stand-in `pulumi`.
 
 The stand-in is an executable first on `PATH` that logs its own pid, the
 time it started and the arguments it was given, writes the events the case
-gives it to the `--event-log` path, if it was given one, then exits with the status the case gives
-it or ends itself with the signal the case names. The release
+gives it to the `--event-log` path, if it was given one, runs the shell
+lines the case gives it, then exits with the status the case gives it or
+ends itself with the signal the case names. The release
 is replaced by one that records what it was handed and answers as the case
 says; what it does with that against a backend is
 `tests/test_release_lock.py`'s.
 
 One case runs the pinned `pulumi` over a scratch stack: only the engine shows
 that its events reach the file the command hands it, in the shape the
-command reads (framework/testing.md §8).
+command reads, and that it prints an error in the form the command withholds
+the rest of (framework/testing.md §8).
 """
 
 from __future__ import annotations
@@ -22,9 +24,12 @@ import shlex
 import shutil
 import signal
 import sys
-from collections.abc import Iterable
+import textwrap
+from collections.abc import Generator, Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 
 import process_sessions
 import pytest
@@ -45,6 +50,7 @@ if [ $# -gt 0 ]; then
   readlink "$2" >> "$EVENT_LOG_SEEN"
   [ -z "$UP_EVENTS" ] || cat "$UP_EVENTS" > "$2"
 fi
+eval "$UP_LINES"
 [ -z "$UP_SIGNAL" ] || kill -s "$UP_SIGNAL" $$
 exit "$UP_EXIT"
 """
@@ -102,13 +108,26 @@ class Setup:
     events: Path
 
     def run(
-        self, *argv: str, up_exit: int = 0, signal: str = '', events: Iterable[object] | None = None
+        self,
+        *argv: str,
+        up_exit: int = 0,
+        signal: str = '',
+        events: Iterable[object] | None = None,
+        says: Mapping[str, str] | None = None,
     ) -> tuple[int, list[Ran]]:
-        """`stack-up argv`, the stand-in writing `events`, then exiting with `up_exit` or ending itself with `signal`; its status and runs."""
+        """`stack-up argv`, the stand-in writing `events`, and what `says` gives each of its `stdout` and `stderr`, then exiting with `up_exit` or ending itself with `signal`; its status and runs."""
         self.monkeypatch.setenv('UP_EXIT', str(up_exit))
         self.monkeypatch.setenv('UP_SIGNAL', signal)
         if events is not None:
             _ = self.events.write_bytes(_lines(events))
+        for stream, said in (says or {}).items():
+            _ = self.events.with_name(stream).write_text(said)
+        self.monkeypatch.setenv(
+            'UP_LINES',
+            '\n'.join(
+                f'cat {shlex.quote(str(self.events.with_name(stream)))} > /dev/{stream}' for stream in says or {}
+            ),
+        )
         self.monkeypatch.setenv('UP_EVENTS', '' if events is None else str(self.events))
         status = stack_up.main(list(argv))
         runs = [line.split(' ', 2) for line in self.log.read_text().splitlines()]
@@ -530,6 +549,191 @@ def test_the_event_log_is_private_and_has_no_name_to_be_left_under(setup: Setup)
     assert path.endswith(' (deleted)')
 
 
+#: What Talos v1.13.9 quotes of a control plane's configuration, whose token
+#: changed, in the refusal of an apply. Every value is made up. The last line
+#: of context reads as the start of a message of `pulumi`'s but for its sign.
+QUOTED = """\
+--- a
++++ b
+@@ -1,9 +1,9 @@
+ version: v1alpha1
+ persist: true
+ machine:
+     type: controlplane
+-    token: made-up-old-token
++    token: made-up-new-token
+     ca:
+         crt: made-up-certificate
+
+         key: made-up-private-key
+ error: made-up-context
+"""
+REFUSED = "this config change can't be applied in immediate mode"
+STATUS = 'rpc error: code = InvalidArgument desc = '
+#: The two errors the pinned `pulumi` prints one such refusal as, from the
+#: pinned `pulumiverse-talos`: the provider's own diagnostic, whose detail
+#: comes ahead of its summary, and what its call returned.
+LOGGED = f'[ERROR] {STATUS}{REFUSED}\ndiff:\n{QUOTED}: Error applying configuration'
+RETURNED = f'Error applying configuration: {STATUS}{REFUSED}\ndiff:\n{QUOTED}'
+#: The refusal as an item of a list of errors, which is how a provider on the
+#: bridge's older protocol reports one.
+LISTED = f'1 error occurred:\n\t* updating urn:pulumi:{STACK}::kluster::a:b:C::cp1: {RETURNED}'
+
+
+def _withheld(printed: str) -> None:
+    """Nothing of `QUOTED` is in `printed`, and what stands in its place names the runbook."""
+    assert 'made-up' not in printed
+    assert not {line.strip() for line in QUOTED.splitlines() if line.strip()} & {
+        line.strip() for line in printed.splitlines()
+    }
+    assert 'docs/operations.md §2.7' in printed
+
+
+def test_a_refused_configuration_is_kept_out_of_the_errors_beside_the_diff(
+    setup: Setup, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Under `--diff`, `pulumi` prints each error to standard error as it comes, flush left."""
+    diff = '+ talos:machine/configurationApply:ConfigurationApply: (create)\n'
+
+    status, _ = setup.run(
+        '--stack',
+        STACK,
+        up_exit=1,
+        says={
+            'stdout': diff,
+            'stderr': f'an ordinary line\nerror: {LOGGED}\nerror: {RETURNED}\nerror: update failed\nlast\n',
+        },
+    )
+
+    assert status == 1
+    printed = capfd.readouterr()
+    assert printed.out.startswith(diff)
+    _withheld(printed.err)
+    kept = [line for line in printed.err.splitlines() if 'withheld' not in line]
+    assert kept[:4] == [
+        'an ordinary line',
+        f'error: [ERROR] {STATUS}{REFUSED}',
+        f'error: Error applying configuration: {STATUS}{REFUSED}',
+        'error: update failed',
+    ]
+    assert 'last' in kept
+
+
+@pytest.mark.parametrize('red', ['', '\x1b[31m'], ids=['plain', 'colored'])
+def test_a_refused_configuration_is_kept_out_of_the_progress_and_the_diagnostics(
+    setup: Setup, capfd: pytest.CaptureFixture[str], red: str
+) -> None:
+    """Without `--diff`, `pulumi` prints a row for the resource, then its errors at the end, all indented under it."""
+    reset = '\x1b[0m' if red else ''
+    row = ' +  talos:machine:ConfigurationApply cp1-config creating (0s) '
+    rows = f'{row}{red}error: {reset}{RETURNED.splitlines()[0]}\n{row}\n'
+    errors = [f'{red}error: {reset}{message}\n' for message in (LOGGED, RETURNED)]
+    after = '\n  pulumi:pulumi:Stack (probe-apps):\n    an ordinary line\n\nResources:\n    2 errored\n'
+    diagnostics = 'Diagnostics:\n  talos:machine:ConfigurationApply (cp1-config):\n'
+
+    _ = setup.run(
+        '--stack',
+        STACK,
+        up_exit=1,
+        says={'stdout': rows + diagnostics + textwrap.indent(''.join(errors), '    ') + after},
+    )
+
+    printed = capfd.readouterr().out
+    _withheld(printed)
+    assert printed.startswith(rows + diagnostics)
+    for error in errors:
+        assert f'    {error.splitlines()[0]}\n' in printed
+    assert after.lstrip('\n') in printed
+
+
+@pytest.mark.parametrize('stream', ['stderr', 'stdout'], ids=['flush left', 'under its resource'])
+@pytest.mark.parametrize(
+    'message',
+    [
+        pytest.param(
+            f'error: Error applying configuration: the node says no\n{QUOTED}', id="the provider's name for it alone"
+        ),
+        pytest.param(f'error: [ERROR] {STATUS}the node says no\n{QUOTED}', id='the status alone'),
+        pytest.param(
+            'error: [ERROR] rpc error: code = FailedPrecondition desc = this change needs a reboot\n'
+            f'diff:\n{QUOTED}: Error applying configuration',
+            id='another status and sentence, the name after the quote',
+        ),
+        pytest.param(f'error: {REFUSED}\n{QUOTED}', id="Talos's sentence alone"),
+        pytest.param(f'error: {REFUSED}\nmachine:\n    token: made-up-new-token', id='the document without a diff'),
+        pytest.param(f'error: {STATUS}2 errors occurred:\n\t* one\n\n{QUOTED}', id='after a list'),
+        pytest.param(f'error: {LISTED}', id='in a list'),
+        pytest.param(
+            f'error: {STATUS}1 error occurred:\n\t* {REFUSED} diff: {json.dumps(QUOTED)}', id="on an item's own line"
+        ),
+        pytest.param(f'error: {REFUSED} diff: {json.dumps(QUOTED)}', id="on the error's own line"),
+        pytest.param(f'error: {REFUSED}\n{textwrap.indent(QUOTED, chr(9))}', id='indented by a tab'),
+        pytest.param(
+            f'error: Program failed:\nTraceback (most recent call last):\n  RunError: {RETURNED}',
+            id='on a later line of the error',
+        ),
+        pytest.param(f'error:\n{RETURNED}', id='under a prefix alone on its line'),
+        pytest.param(
+            f'error: 1 error occurred:\n  a:b:C (cp1):\n    {RETURNED}',
+            id="under a line that reads as a resource's header",
+        ),
+        pytest.param(RETURNED, id='without a prefix'),
+        pytest.param(f'info: {RETURNED}', id='with a prefix of another kind'),
+    ],
+)
+def test_an_answer_the_command_does_not_know_is_withheld_as_well(
+    setup: Setup, capfd: pytest.CaptureFixture[str], message: str, stream: str
+) -> None:
+    """A release of Talos, of the provider or of its bridge can word or lay out a refusal anew."""
+    said = f'{message}\nerror: update failed\n'
+    if stream == 'stdout':
+        said = f'Diagnostics:\n  a:b:C (cp1):\n{textwrap.indent(said, "    ")}\nResources:\n    1 errored\n'
+
+    _ = setup.run('--stack', STACK, up_exit=1, says={stream: said})
+
+    printed = capfd.readouterr()
+    text = printed.err if stream == 'stderr' else printed.out
+    _withheld(text)
+    assert 'error: update failed\n' in text
+    assert ('Resources:\n    1 errored\n' in text) == (stream == 'stdout')
+
+
+def test_a_row_that_carries_the_whole_refusal_is_cut_at_the_quote(
+    setup: Setup, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`pulumi` ends a row at its message's first line, and a release that does not would print the rest under it."""
+    row = ' +  talos:machine:ConfigurationApply cp1-config creating (0s) error: '
+
+    _ = setup.run('--stack', STACK, up_exit=1, says={'stdout': f'{row}{RETURNED}\nerror: update failed\n'})
+
+    printed = capfd.readouterr().out
+    _withheld(printed)
+    assert printed.startswith(f'{row}{RETURNED.splitlines()[0]}\n')
+    assert 'error: update failed\n' in printed
+
+
+@pytest.mark.parametrize(
+    'said',
+    [
+        pytest.param(
+            f'error: Error applying configuration: {STATUS}2 errors occurred:\n\t* one\n\t* two\n\nerror: update failed\n',
+            id='the errors of a document Talos finds invalid',
+        ),
+        pytest.param(
+            'error: update failed\ndiff:\n  ~ data: {\n      - a: "b"\n      + a: "c"\n    }\n',
+            id='a diff no node answered with',
+        ),
+        pytest.param('a line\n\n\t indented\r\nand one that ends the run', id='a last line without an end'),
+    ],
+)
+def test_everything_else_pulumi_prints_is_printed_as_it_is(
+    setup: Setup, capfd: pytest.CaptureFixture[str], said: str
+) -> None:
+    _ = setup.run('--stack', STACK, says={'stderr': said})
+
+    assert capfd.readouterr().err.startswith(said)
+
+
 #: A program of one custom resource, whose create waits a second, in a
 #: component. Its provider is dynamic, so the engine fetches nothing for it.
 PROGRAM = """\
@@ -562,12 +766,86 @@ RELEASED = (
 )
 
 
+@contextmanager
+def _running(
+    lines: str, *, stderr: process_sessions.Stream | None = None
+) -> Generator[tuple[process_sessions.Command, IO[str]]]:
+    """`stack-up` as a process of its own over a stand-in that runs `lines`, and what it prints.
+
+    It leads a session and a process group of its own, which the stand-in is
+    in, and Python buffers its output as it does by default.
+    """
+    environ = {key: value for key, value in os.environ.items() if key != 'PYTHONUNBUFFERED'}
+    read, write = os.pipe()
+    with (
+        open(read, encoding='utf-8') as printed,
+        open(write, 'w', encoding='utf-8') as out,
+        process_sessions.started(
+            [sys.executable, '-c', RELEASED, '--stack', STACK],
+            env=environ | {'UP_LINES': lines, 'UP_EVENTS': '', 'UP_SIGNAL': '', 'UP_EXIT': '3'},
+            stdout=out,
+            stderr=stderr,
+        ) as command,
+    ):
+        out.close()
+        yield command, printed
+
+
+def test_a_line_is_printed_as_it_comes(setup: Setup) -> None:
+    """The stand-in ends only once the case has read its line: a run of twenty minutes shows where it is."""
+    seen = setup.runner_temp / 'seen'
+    with _running(f'echo here; while [ ! -e {seen} ]; do sleep 0.05; done; echo there') as (command, printed):
+        assert printed.readline() == 'here\n'
+        seen.touch()
+        assert printed.readline() == 'there\n'
+        assert command.wait(timeout=COMMAND_TIMEOUT) == 3
+
+
+@pytest.mark.parametrize('sent', [signal.SIGINT, signal.SIGTERM])
+def test_an_interrupt_is_pulumis_to_answer(setup: Setup, sent: signal.Signals) -> None:
+    """A signal to the process group, as a terminal's ^C is, reaches `pulumi`, whose cancel is printed and whose status is kept."""
+    name = sent.name.removeprefix('SIG')
+    lines = f"trap 'echo cancelling; exit 8' {name}; echo here; while :; do sleep 0.05; done"
+    with _running(lines) as (command, printed):
+        assert printed.readline() == 'here\n'
+        os.killpg(command.pid, sent)
+        assert printed.readline() == 'cancelling\n'
+        assert command.wait(timeout=COMMAND_TIMEOUT) == 8
+
+
+@pytest.mark.parametrize('sent', [signal.SIGINT, signal.SIGTERM])
+def test_a_signal_to_the_command_alone_leaves_the_update_its_reader(setup: Setup, sent: signal.Signals) -> None:
+    """A `pulumi` whose reader is gone dies at its next line, partway through the update."""
+    seen = setup.runner_temp / 'seen'
+    with _running(f'echo here; while [ ! -e {seen} ]; do sleep 0.05; done; echo there') as (command, printed):
+        assert printed.readline() == 'here\n'
+        os.kill(command.pid, sent)
+        seen.touch()
+        assert printed.readline() == 'there\n'
+        assert command.wait(timeout=COMMAND_TIMEOUT) == 3
+
+
+@pytest.mark.usefixtures('setup')
+def test_a_process_pulumi_leaves_behind_holds_nothing_up() -> None:
+    """What `pulumi` wrote is printed whole beside a plugin that keeps a stream open, and one that never stops writing to it."""
+    lines = f'yes >&2 & sleep {2 * CASE_TIMEOUT} & seq 5000'
+    with _running(lines, stderr=process_sessions.DEVNULL) as (command, printed):
+        numbers = [int(line) for line in printed if line.strip().isdigit()]
+        assert command.wait(timeout=COMMAND_TIMEOUT) == 3
+    assert numbers == list(range(1, 5001))
+
+
 @pytest.mark.skipif(
     shutil.which('pulumi') is None or shutil.which('uv') is None, reason='the pinned pulumi CLI or uv is not on PATH'
 )
 @pytest.mark.timeout(CASE_TIMEOUT)
 def test_the_pinned_pulumi_writes_the_events_the_timing_reads(tmp_path: Path) -> None:
-    """The step's own form: a preview, then the update, whose events alone the log then holds."""
+    """The step's own form: a preview, then the update, whose events alone the log then holds.
+
+    Then the same stack under a program that ends in the errors of a
+    refusal, in each of the engine's displays, which print an error each in
+    its own form.
+    """
     scratch = scratch_project(tmp_path, PROGRAM)
     summary = tmp_path / 'summary.md'
     env = scratch.env | {'GITHUB_STEP_SUMMARY': str(summary), 'RUNNER_TEMP': scratch.env['TMPDIR']}
@@ -591,3 +869,19 @@ def test_the_pinned_pulumi_writes_the_events_the_timing_reads(tmp_path: Path) ->
     assert int(took) >= 1
     assert not [line for line in timed.splitlines() if line.endswith(' part')]
     assert 'slow-stand' in summary.read_text()
+
+    _ = (scratch.directory / '__main__.py').write_text(
+        PROGRAM + ''.join(f'pulumi.log.error({message!r}, part)\n' for message in (LOGGED, RETURNED, LISTED))
+    )
+    for display in ([], ['--diff']):
+        done = process_sessions.run(
+            [sys.executable, '-c', RELEASED, '--stack', STACK, '--yes', '--skip-preview', *display],
+            cwd=scratch.directory,
+            env=env,
+            text=True,
+            timeout=COMMAND_TIMEOUT,
+        )
+        printed = done.stdout + done.stderr
+        _withheld(printed)
+        for message in (LOGGED, RETURNED, LISTED):
+            assert f'error: {message.splitlines()[0]}\n' in printed

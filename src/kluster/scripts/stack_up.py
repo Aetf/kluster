@@ -39,6 +39,24 @@ the actor is code the installation runs and did not write (threat-model.md
 that code already runs with the stack's passphrase and the backend's
 credentials in its environment, which open the whole state.
 
+**What a node answers a configuration it refuses is kept out of the log**
+(`Withholding`). The log is public, and such an answer can quote the node's
+secrets, which the engine does not hide (declarative/physical.md §2,
+framework/pulumi.md §5.2). So `pulumi` writes to this command, which prints
+each line as it comes, `pulumi`'s two streams each to its own. A message that
+carries a node's answer it prints up to the line that names the failure, and
+then the items of a list of errors. In place of the rest, whatever it holds,
+stands one line that says where to look for it (operations.md §2.7). Two
+things stay open, since an answer is known by its wording. An error whose
+lines ahead of the quote hold none of what is looked for (`ANSWERED`) is
+printed whole. And one that quotes with no `diff:` ahead of it has the quote
+printed in three places: on the answer's own line; under an answer that reads
+as a row of the progress display; and, in an error printed flush left, under
+an answer that stands below a line that reads as a resource's header.
+
+`pulumi` therefore has no terminal to write to, and shows its progress as it
+does in a log. Started from a terminal, it refuses to run without `--yes`.
+
 **Once `pulumi` has exited by itself, failed or not, the lock it still
 holds on the stack is deleted** (`kluster.scripts.state_backend.locks`). The
 lock is there when the backend did not answer `pulumi`'s own delete, or when
@@ -56,7 +74,15 @@ lock it may have left (framework/ci.md §3.3).
 SIGTERM during an update, cancels and exits by itself, so the signal that
 ends one is a signal it does not trap, in practice SIGKILL: a killed apply,
 which never tried its own delete, and whose lock is left for the hand
-procedure of framework/ci.md §3.3.
+procedure of framework/ci.md §3.3. This command outlives a SIGINT and a
+SIGTERM while `pulumi` runs (`outliving_interrupts`): a `pulumi` whose reader
+is gone dies at the next line it writes, partway through its update. A
+SIGKILL of this command alone, such as the kernel's when memory runs out,
+does that to it.
+
+A process `pulumi` started can outlive it and hold its streams open. The
+command waits for none: once `pulumi` has exited, it prints what is already
+written and goes on.
 
 The command exits as `pulumi` did, as a shell reports it: its own status,
 or 128 plus the number of the signal that ended it. A release that could
@@ -67,20 +93,23 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fcntl
 import itertools
 import json
 import logging
 import os
+import re
+import selectors
 import signal
 import socket
 import subprocess as sp
 import sys
 import tempfile
-from collections.abc import Generator, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any, cast
+from typing import IO, Any, BinaryIO, cast
 
 from kluster.lib import Refused, pulumi_engine
 from kluster.lib.state_backend import state, table
@@ -92,6 +121,46 @@ log = logging.getLogger(__name__)
 #: What a shell adds to the number of the signal that ended a command, which
 #: is how the step reports such an end.
 SIGNALLED = 128
+
+#: What a node's answer to a configuration it does not take is printed with:
+#: the provider's name for the failure (`Error applying configuration`,
+#: `terraform-provider-talos` v0.11.0), a gRPC error, which is how any answer
+#: of the node reaches the provider, whatever its status, and the refusal that
+#: quotes the document (`CanApplyImmediate`, `v1alpha1_runtime.go`, Talos
+#: v1.13.9). `pulumi` prints one refusal as two errors, and in the first the
+#: provider's name comes after the quote (`[ERROR] <detail>: <summary>`,
+#: `formatDiagnosticMessage`, `pulumi-terraform-bridge` v3.129.0). So the
+#: other two alone start the withholding there, and the gRPC error is the one
+#: of them that Talos does not word.
+ANSWERED = re.compile(r"Error applying configuration|rpc error: code = |can't be applied in immediate mode")
+
+#: The prefix `pulumi` opens an error or a warning with.
+MESSAGE = re.compile(r'(?:error|warning):(?: |$)')
+
+#: The line `pulumi` puts over the messages of one resource, `<type> (<name>):`,
+#: and how far it indents every line of those messages. Outside such a list it
+#: prints a message flush left.
+HEADER = re.compile(r'  \S+ \(.*\):')
+MARGIN = 4
+
+#: A row of the progress display, `<operation> <type> <name> …`, that ends in
+#: the first line of a message. `pulumi` prints no more of the message there.
+ROW = re.compile(r' *(?:\S{1,2} +)?[\w./-]+:[\w./-]+:[\w./-]+ .*(?:error|warning): ')
+
+#: What Talos sets ahead of the lines it quotes.
+QUOTE = 'diff:'
+
+#: A terminal's control sequence, such as a color.
+CONTROL = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+
+#: What stands in the log in place of the lines withheld.
+WITHHELD = (
+    'withheld: the rest of an answer that can quote a configuration and the secrets in it; '
+    'docs/operations.md §2.7 says how to find the lines'
+)
+
+#: The most one read of a stream takes, in bytes.
+CHUNK = 65536
 
 #: How many steps, and how many stretches, the job's summary names.
 SUMMARIZED = 20
@@ -135,17 +204,161 @@ def event_log(stack: str) -> Generator[IO[bytes] | None]:
         yield events
 
 
+class Withholding:
+    """One stream of `pulumi`'s output, line by line, without what a node's answer quotes of its configuration.
+
+    Any line that carries such an answer (`ANSWERED`) starts it, wherever in
+    its message the line stands and whether the message has a prefix or not.
+    That line is printed. Of the lines after it, an item of a list of errors
+    is printed, which opens with a tab and an asterisk, and everything else is
+    withheld, whatever it is, until a line that is no part of the message.
+    That is a line that opens the next error or warning, or one that stands
+    further left. No line `pulumi` prints of the document reads as either: it
+    indents every line of a message alike, and a line of a diff opens with
+    its sign, a space included.
+
+    A row of the progress display (`ROW`) starts nothing by itself, since
+    other rows follow it. But once any line has carried an answer, a line that
+    opens with `QUOTE` starts the withholding too, whatever the layout: under
+    a row that carries its whole message, or where a line inside a message
+    reads as a `HEADER` and the quote then stands left of the margin.
+    """
+
+    def __init__(self) -> None:
+        #: How far the messages of the list being printed are indented.
+        self._margin = 0
+        #: Whether the message being printed carries an answer, and whether what follows of it is being withheld.
+        self._answer = False
+        self._withheld = False
+        #: Whether any line so far has carried an answer.
+        self._answered = False
+
+    def __call__(self, line: str) -> str:
+        """What to print of `line`, which is all of it, nothing, or the line that says something is withheld."""
+        plain = CONTROL.sub('', line).rstrip()
+        text = plain.lstrip(' ')
+        indent = len(plain) - len(text)
+        if self._answer and text:
+            opens = indent == self._margin and MESSAGE.match(text) is not None
+            self._answer = not opens and indent >= self._margin
+        if self._answer:
+            if self._withheld:
+                return ''
+            if not text or (plain.startswith('\t* ', self._margin) and QUOTE not in plain):
+                return line
+            self._withheld = True
+            return f'{" " * self._margin}{WITHHELD}\n'
+        if HEADER.fullmatch(plain):
+            self._margin = MARGIN
+        elif text and indent < self._margin:
+            self._margin = 0
+        if ANSWERED.search(plain) is None and not (self._answered and text.startswith(QUOTE)):
+            return line
+        self._answered = True
+        if ROW.match(plain) is None:
+            self._answer = True
+        # The quote can stand on this very line.
+        before, quoted, _ = plain.partition(QUOTE)
+        self._withheld = bool(quoted)
+        return f'{before}{WITHHELD}\n' if quoted else line
+
+
+class Relay:
+    """What `pulumi` writes to one of its streams, printed to `out` by whole lines, each as soon as it ends."""
+
+    def __init__(self, out: BinaryIO) -> None:
+        self._out = out
+        self._withholding = Withholding()
+        self._begun = b''
+
+    def feed(self, chunk: bytes) -> None:
+        *whole, self._begun = (self._begun + chunk).split(b'\n')
+        self._print(line + b'\n' for line in whole)
+
+    def close(self) -> None:
+        """Print the last line, which no line end closed."""
+        if self._begun:
+            self._print([self._begun])
+
+    def _print(self, lines: Iterable[bytes]) -> None:
+        for line in lines:
+            _ = self._out.write(
+                self._withholding(line.decode(errors='surrogateescape')).encode(errors='surrogateescape')
+            )
+        self._out.flush()
+
+
+def relay(child: sp.Popen[bytes], relays: Mapping[int, Relay]) -> None:
+    """Feed each of `relays` what `child` writes to the pipe it is keyed by, until `child` exits.
+
+    What ends it is the exit and not the end of the pipes, which a process
+    `child` started can hold open. What `child` wrote is then in the pipes
+    already, and no more than a pipe holds.
+    """
+    exited = os.pidfd_open(child.pid)
+    try:
+        with selectors.DefaultSelector() as selector:
+            for fd in (exited, *relays):
+                _ = selector.register(fd, selectors.EVENT_READ)
+            while exited not in (ready := [key.fd for key, _ in selector.select()]):
+                for fd in ready:
+                    if chunk := os.read(fd, CHUNK):
+                        relays[fd].feed(chunk)
+                    else:
+                        _ = selector.unregister(fd)
+    finally:
+        os.close(exited)
+    for fd, each in relays.items():
+        os.set_blocking(fd, False)
+        left = fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)
+        with suppress(BlockingIOError):
+            while left > 0 and (chunk := os.read(fd, min(left, CHUNK))):
+                each.feed(chunk)
+                left -= len(chunk)
+        each.close()
+
+
+@contextmanager
+def outliving_interrupts() -> Generator[None]:
+    """In the block, a SIGINT or a SIGTERM does not end this process, and one a child is sent is the child's to answer.
+
+    Neither is passed on. A terminal's ^C reaches the child as well, and a
+    second signal has `pulumi` give up the cancel that the first one began.
+    Each is caught rather than ignored, since a child inherits what is
+    ignored.
+    """
+    previous = {
+        number: signal.signal(number, lambda _number, _frame: None) for number in (signal.SIGINT, signal.SIGTERM)
+    }
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            _ = signal.signal(number, handler)
+
+
 def up(stack: str, options: Sequence[str], events: IO[bytes] | None) -> tuple[locks.Start, int]:
-    """`pulumi up --stack <stack> <options>`, its events written to `events`, if any: what proves the lock its process took, and its return code."""
+    """`pulumi up --stack <stack> <options>`, its events written to `events`, if any, and its output relayed: what proves the lock its process took, and its return code."""
     inherited = [] if events is None else [events.fileno()]
     logged = [] if events is None else ['--event-log', f'/dev/fd/{events.fileno()}']
     at = dt.datetime.now(dt.UTC)
     sys.stdout.flush()
-    with sp.Popen(
-        ['pulumi', 'up', '--stack', stack, *logged, *options],
-        env=os.environ | {pulumi_engine.DEBUG_COMMANDS_ENV: 'true'},
-        pass_fds=inherited,
-    ) as child:
+    with (
+        outliving_interrupts(),
+        sp.Popen(
+            ['pulumi', 'up', '--stack', stack, *logged, *options],
+            env=os.environ | {pulumi_engine.DEBUG_COMMANDS_ENV: 'true'},
+            pass_fds=inherited,
+            stdout=sp.PIPE,
+            stderr=sp.PIPE,
+        ) as child,
+    ):
+        assert child.stdout is not None
+        assert child.stderr is not None
+        relay(
+            child,
+            {child.stdout.fileno(): Relay(sys.stdout.buffer), child.stderr.fileno(): Relay(sys.stderr.buffer)},
+        )
         returncode = child.wait()
     return locks.Start(pid=child.pid, at=at), returncode
 

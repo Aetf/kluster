@@ -1015,16 +1015,25 @@ machine_secrets
         every other change is stored as well, and waits for a reboot or
         for the `up` that sets the mode back, and each run warns that the
         mode is `staged`.
-    -   **A refusal prints the lines that differ, and three lines around
-        them, in the run's log, which is public.** `machine.files` and
-        `machine.features` stand clear of every secret. The head of the
-        document does not: a changed `machine.token` prints itself and the
-        private key of the Talos API's CA below it, and a changed
-        `persist` or `machine.type` prints the token. So no apply changes
-        any of the three, in either mode, since the `up` that sets the
-        mode back prints them on a node that has not rebooted. The token
-        comes from the secrets resource alone, which is protected, and
-        changes only with every root, by a rebuild (credentials.md §5.5).
+    -   **A refusal quotes the lines that differ, and three lines around
+        them, and the deploy's log, which is public, shows none of
+        them.** `machine.files` and `machine.features` stand clear of
+        every secret. The head of the document does not: a changed
+        `machine.token` is quoted with the private key of the Talos
+        API's CA below it, and a changed `persist` or `machine.type`
+        with the token. Pulumi hides in a provider's error only a value
+        the stack's configuration holds as a secret (framework/pulumi.md
+        §5.2), and these stand in the state alone. So `stack-up`,
+        through which every deploy job runs its `pulumi up`, prints a
+        refusal up to the line that names the failure and withholds what
+        it quotes (`src/kluster/scripts/stack_up.py`); operations.md
+        §2.7 says how to find the lines. It knows a refusal by its
+        wording, which a release can change. So no apply changes any of
+        the three, in either mode, since a node that has not rebooted
+        refuses the `up` that sets the mode back and quotes them. The
+        token comes from the secrets resource alone, which is protected,
+        and changes only with every root, by a rebuild (credentials.md
+        §5.5).
     -   **The applies run one after another so that a refusal stops the run
         at the first node.** An apply waits for no reboot and for no
         health, so the order protects no quorum by itself.
