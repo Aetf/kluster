@@ -48,9 +48,10 @@ the module docstring's paragraph on the queue watchdog, the import of
 `watchdog`, the watchdog's mention in the class's docstring, the server's
 `SERVER_ENV` entries, the `job_slot_watchdog` call, the watchdog's clause of the namespace's API
 clients, and the comments on `USER` and `REDIS` that name it; and in the
-tests, the import of `watchdog_layer`, `SCRIPT`, `KUBELET_SET`, `CONFIG_MAP`,
-`ROLE`, `ROLE_BINDING` and `VMRULE`, `watchdog_pod` and `every_pod`'s use of
-it, `selected`, the watchdog's line and the drill's filter in
+tests, the imports of `watchdog_layer` and `AUTONAME_SUFFIX`, the `Autonaming`
+monitor, `SCRIPT`, `KUBELET_SET`, `CONFIG_MAP`, `ROLE`, `ROLE_BINDING` and
+`VMRULE`, `watchdog_pod` and `every_pod`'s use of it, `selected`, the
+watchdog's line and the drill's filter in
 `test_each_workload_runs_the_pin_it_is_handed`, and `called_verbs` and the
 cases under "the watchdog".
 """
@@ -76,6 +77,7 @@ from kluster.lib.k8s import (
     Estimate,
     Memory,
     Resources,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
 )
@@ -95,7 +97,7 @@ __all__ = (
     'watchdog_job',
 )
 
-#: The CronJob's name, and its role's, service account's and script's.
+#: The CronJob's name, and its role's and service account's.
 NAME = 'immich-job-slot-watchdog'
 
 #: What the server's container takes in its environment: no connection is
@@ -193,9 +195,9 @@ def job_slot_watchdog(
         since it reaches the server and its Redis through their Services
         wherever they run.
     """
-    script = k8s.core.v1.ConfigMap(
+    script = immutable_config_map(
         f'{resource_name}-script',
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=NAME, namespace=namespace),
+        namespace=namespace,
         data={SCRIPT: templates.load(__name__.rpartition('.')[0], f'templates/{SCRIPT}')},
         opts=opts,
     )
@@ -256,7 +258,9 @@ def job_slot_watchdog(
         init_containers=starts_after(redis),
         containers=[container],
         volumes=[
-            k8s.core.v1.VolumeArgs(name='script', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)),
+            k8s.core.v1.VolumeArgs(
+                name='script', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=script.metadata.name)
+            ),
         ],
     )
     job = watchdog_job(namespace)

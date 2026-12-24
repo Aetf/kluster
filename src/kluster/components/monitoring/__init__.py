@@ -1373,11 +1373,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                 )
             )
         )
-        self.oci_pull_program = k8s.core.v1.ConfigMap(
+        self.oci_pull_program = immutable_config_map(
             f'{name}-oci-pull',
-            metadata=k8s.meta.v1.ObjectMetaArgs(
-                name=oci_metrics.PULL_CONFIGMAP, namespace=self.namespace.metadata.name
-            ),
+            namespace=self.namespace.metadata.name,
             data={oci_metrics.PROGRAM_FILE: oci_metrics.PROGRAM, oci_metrics.SETTINGS_FILE: settings},
             opts=self.child_opts(depends_on=[self.namespace]),
         )
@@ -1387,15 +1385,15 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=schedule.OCI_METRICS_PULL.cronjob, namespace=self.namespace.metadata.name
             ),
-            spec=oci_metrics.cronjob_spec(image=oci_sdk_image, constraints=UNCONSTRAINED),
+            spec=oci_metrics.cronjob_spec(
+                image=oci_sdk_image, program=self.oci_pull_program.metadata.name, constraints=UNCONSTRAINED
+            ),
             opts=self.child_opts(depends_on=[self.chart, self.history, self.oci_pull_program, self.metrics_reader_key]),
         )
 
-        self.state_backend_checks = k8s.core.v1.ConfigMap(
+        self.state_backend_checks = immutable_config_map(
             f'{name}-state-backend-checks',
-            metadata=k8s.meta.v1.ObjectMetaArgs(
-                name=state_backend.CHECKS_CONFIGMAP, namespace=self.namespace.metadata.name
-            ),
+            namespace=self.namespace.metadata.name,
             data=state_backend.checks_files(),
             opts=self.child_opts(depends_on=[self.namespace]),
         )
@@ -1405,7 +1403,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=schedule.STATE_BACKEND_CERTIFICATE.cronjob, namespace=self.namespace.metadata.name
             ),
-            spec=state_backend.certificate_cronjob_spec(image=oci_sdk_image, constraints=UNCONSTRAINED),
+            spec=state_backend.certificate_cronjob_spec(
+                image=oci_sdk_image, checks=self.state_backend_checks.metadata.name, constraints=UNCONSTRAINED
+            ),
             opts=self.child_opts(depends_on=[self.state_backend_checks]),
         )
         # Behind the sealing controller, whose chart defines the kind, and the
@@ -1422,7 +1422,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=schedule.STATE_BACKEND_DUMPS.cronjob, namespace=self.namespace.metadata.name
             ),
-            spec=state_backend.dumps_cronjob_spec(image=dumps_image, constraints=UNCONSTRAINED),
+            spec=state_backend.dumps_cronjob_spec(
+                image=dumps_image, checks=self.state_backend_checks.metadata.name, constraints=UNCONSTRAINED
+            ),
             opts=self.child_opts(depends_on=[self.state_backend_checks, self.freshness_key]),
         )
         # Behind the sealing controller, whose chart defines the kind, and the
@@ -1439,7 +1441,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=schedule.STATE_BACKEND_CHECKPOINT.cronjob, namespace=self.namespace.metadata.name
             ),
-            spec=state_backend.checkpoint_cronjob_spec(image=oci_sdk_image, constraints=UNCONSTRAINED),
+            spec=state_backend.checkpoint_cronjob_spec(
+                image=oci_sdk_image, checks=self.state_backend_checks.metadata.name, constraints=UNCONSTRAINED
+            ),
             opts=self.child_opts(depends_on=[self.state_backend_checks, self.address_reader_key]),
         )
 

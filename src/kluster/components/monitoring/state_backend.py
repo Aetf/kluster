@@ -14,9 +14,9 @@ CronJob its name, its period and the deadline a run is cut off at, and whose
 rules report a failed run and a stale one, both into §6, which routes the
 finding the run's log names.
 
-**The ConfigMap (`CHECKS_CONFIGMAP`) carries every check's code**, so the
-images carry no code of this repository, and the code and its settings reach
-the cluster in the `up` of `k8s-base` that carries a change to them:
+**One ConfigMap carries every check's code**, so the images carry no code of
+this repository, and the code and its settings reach the cluster in the `up`
+of `k8s-base` that carries a change to them:
 
 -   The dumps check is a script, `state-backend-dumps.sh` (`DUMPS_SCRIPT`),
     run by the busybox of rclone's image, which is the client it lists the
@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import json
 
+import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
@@ -77,7 +78,6 @@ __all__ = (
     'BACKOFF_LIMIT',
     'CHECKPOINT_PROGRAM_FILE',
     'CHECKPOINT_SETTINGS_FILE',
-    'CHECKS_CONFIGMAP',
     'CHECK_USER',
     'CREDENTIALS_DIR',
     'DUMPS_SCRIPT',
@@ -100,9 +100,8 @@ _DUMPS_MINUTE = 20
 _CHECKPOINT_MINUTE = 40
 _CERTIFICATE_MINUTE = 50
 
-#: The ConfigMap carrying every check's code and the programs' settings, where
-#: each pod mounts it, and the files in it.
-CHECKS_CONFIGMAP = 'state-backend-checks'
+#: Where each pod mounts the ConfigMap carrying every check's code and the
+#: programs' settings, and the files in it.
 PROGRAM_DIR = '/opt/kluster/state-backend-checks'
 PROGRAM_FILE = 'state_backend_check.py'
 SETTINGS_FILE = 'settings.json'
@@ -201,21 +200,29 @@ def checkpoint_settings() -> str:
     )
 
 
-def dumps_cronjob_spec(*, image: ImagePin, constraints: Constraints) -> k8s.batch.v1.CronJobSpecArgs:
-    """The dump-age check every hour, at its minute, in rclone's `image`, under the freshness key, placed under `constraints`."""
-    return _cronjob_spec(STATE_BACKEND_DUMPS, minute=_DUMPS_MINUTE, pod=_dumps_pod(image, constraints))
+def dumps_cronjob_spec(
+    *, image: ImagePin, checks: pulumi.Input[str], constraints: Constraints
+) -> k8s.batch.v1.CronJobSpecArgs:
+    """The dump-age check every hour, at its minute, its script from the ConfigMap `checks`, in rclone's `image`, under the freshness key, placed under `constraints`."""
+    return _cronjob_spec(STATE_BACKEND_DUMPS, minute=_DUMPS_MINUTE, pod=_dumps_pod(image, checks, constraints))
 
 
-def certificate_cronjob_spec(*, image: ImagePin, constraints: Constraints) -> k8s.batch.v1.CronJobSpecArgs:
-    """The certificate check every hour, at its minute, with no credential, placed under `constraints`."""
+def certificate_cronjob_spec(
+    *, image: ImagePin, checks: pulumi.Input[str], constraints: Constraints
+) -> k8s.batch.v1.CronJobSpecArgs:
+    """The certificate check every hour, at its minute, its program from the ConfigMap `checks`, with no credential, placed under `constraints`."""
     return _cronjob_spec(
-        STATE_BACKEND_CERTIFICATE, minute=_CERTIFICATE_MINUTE, pod=_certificate_pod(image, constraints)
+        STATE_BACKEND_CERTIFICATE, minute=_CERTIFICATE_MINUTE, pod=_certificate_pod(image, checks, constraints)
     )
 
 
-def checkpoint_cronjob_spec(*, image: ImagePin, constraints: Constraints) -> k8s.batch.v1.CronJobSpecArgs:
-    """The checkpoint reading every hour, at its minute, under the address reader's key, placed under `constraints`."""
-    return _cronjob_spec(STATE_BACKEND_CHECKPOINT, minute=_CHECKPOINT_MINUTE, pod=_checkpoint_pod(image, constraints))
+def checkpoint_cronjob_spec(
+    *, image: ImagePin, checks: pulumi.Input[str], constraints: Constraints
+) -> k8s.batch.v1.CronJobSpecArgs:
+    """The checkpoint reading every hour, at its minute, its program from the ConfigMap `checks`, under the address reader's key, placed under `constraints`."""
+    return _cronjob_spec(
+        STATE_BACKEND_CHECKPOINT, minute=_CHECKPOINT_MINUTE, pod=_checkpoint_pod(image, checks, constraints)
+    )
 
 
 def _cronjob_spec(row: ScheduledJob, *, minute: int, pod: k8s.core.v1.PodSpecArgs) -> k8s.batch.v1.CronJobSpecArgs:
@@ -251,8 +258,9 @@ def _dumps_environment() -> list[k8s.core.v1.EnvVarArgs]:
     ]
 
 
-def _dumps_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
+def _dumps_pod(image: ImagePin, checks: pulumi.Input[str], constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
     return _pod(
+        checks,
         constraints,
         _container(
             'dumps',
@@ -270,8 +278,9 @@ def _dumps_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpec
     )
 
 
-def _certificate_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
+def _certificate_pod(image: ImagePin, checks: pulumi.Input[str], constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
     return _pod(
+        checks,
         constraints,
         _container(
             'certificate',
@@ -287,8 +296,9 @@ def _certificate_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.P
     )
 
 
-def _checkpoint_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
+def _checkpoint_pod(image: ImagePin, checks: pulumi.Input[str], constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
     return _pod(
+        checks,
         constraints,
         _container(
             'checkpoint',
@@ -344,13 +354,14 @@ def _container(
 
 
 def _pod(
+    checks: pulumi.Input[str],
     constraints: Constraints,
     container: k8s.core.v1.ContainerArgs,
     *,
     volumes: list[k8s.core.v1.VolumeArgs],
     fs_group: int | None = None,
 ) -> k8s.core.v1.PodSpecArgs:
-    """A check's pod: `container` as `CHECK_USER`, with no token, the ConfigMap beside `volumes`, given to `fs_group`."""
+    """A check's pod: `container` as `CHECK_USER`, with no token, the ConfigMap `checks` beside `volumes`, given to `fs_group`."""
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         # It speaks to the box, B2, the forge or OCI, and never to Kubernetes.
@@ -361,7 +372,7 @@ def _pod(
         volumes=[
             k8s.core.v1.VolumeArgs(
                 name='program',
-                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=CHECKS_CONFIGMAP, default_mode=_PROGRAM_MODE),
+                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=checks, default_mode=_PROGRAM_MODE),
             ),
             *volumes,
         ],

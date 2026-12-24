@@ -6,12 +6,12 @@
     runs it"). Its status is non-zero when the delete passed over a row it
     listed or a value is over the ceiling, and the log names which
     (state-backend.md §7.6).
--   **The program is `table` as it is on disk**, in a ConfigMap
-    (`PROGRAM_CONFIGMAP`) beside a settings file rendered from
+-   **The program is `table` as it is on disk**, in a ConfigMap beside a
+    settings file rendered from
     `kluster.lib.state_backend.state.table_settings`. It imports the standard
     library alone, so the image supplies the interpreter and the Postgres
-    client and nothing of this repository
-    (declarative/cluster-infra.md §1, item 10).
+    client and nothing of this repository (declarative/cluster-infra.md §1,
+    item 10).
 -   **It reaches the state backend as the role `upkeep`**
     (state-backend.md §2), with the bundle sealed for it
     (`conventions.sealed.STATE_UPKEEP_BUNDLE`, credentials.md §3). The
@@ -34,7 +34,15 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.conventions.schedule import STATE_UPKEEP
 from kluster.lib import templates
-from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, namespace, restricted_container, restricted_pod, sealed_value
+from kluster.lib.k8s import (
+    UNCONSTRAINED,
+    Ciphertext,
+    immutable_config_map,
+    namespace,
+    restricted_container,
+    restricted_pod,
+    sealed_value,
+)
 from kluster.lib.state_backend import state
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -46,7 +54,6 @@ __all__ = (
     'MEMORY',
     'MEMORY_REQUEST',
     'PROGRAM',
-    'PROGRAM_CONFIGMAP',
     'PROGRAM_DIR',
     'PROGRAM_FILE',
     'SETTINGS',
@@ -66,9 +73,8 @@ _HOUR = 6
 _MINUTE = 15
 _TIME_ZONE = 'Etc/UTC'
 
-#: The ConfigMap carrying the program and its settings, where the pod mounts
-#: it, and the two files in it.
-PROGRAM_CONFIGMAP = 'state-upkeep-program'
+#: Where the pod mounts the ConfigMap carrying the program and its settings,
+#: and the two files in it.
 PROGRAM_DIR = '/opt/kluster/state-upkeep'
 PROGRAM_FILE = 'table.py'
 SETTINGS_FILE = 'settings.json'
@@ -108,13 +114,13 @@ CPU_REQUEST = '50m'
 CPU = '250m'
 
 
-def cronjob_spec(*, image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
+def cronjob_spec(*, image: ImagePin, program: pulumi.Input[str]) -> k8s.batch.v1.CronJobSpecArgs:
     """The upkeep once a day, its row's period, one run at a time, started and cut off by its row's deadlines.
 
     A failed run is not retried: the next day's takes what it did not
     (physical/state-backend.md §7.6). The pod runs as `UPKEEP_USER` on a
-    read-only root, with no capability, and reads the program, its settings
-    and the bundle from what it mounts.
+    read-only root, with no capability, and reads the program and its settings
+    from the ConfigMap `program`, and the bundle from its Secret.
     """
     return k8s.batch.v1.CronJobSpecArgs(
         schedule=f'{_MINUTE} {_HOUR} * * *',
@@ -127,13 +133,13 @@ def cronjob_spec(*, image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
             spec=k8s.batch.v1.JobSpecArgs(
                 backoff_limit=0,
                 active_deadline_seconds=int(STATE_UPKEEP.deadline.total_seconds()),
-                template=k8s.core.v1.PodTemplateSpecArgs(spec=_pod(image)),
+                template=k8s.core.v1.PodTemplateSpecArgs(spec=_pod(image, program)),
             ),
         ),
     )
 
 
-def _pod(image: ImagePin) -> k8s.core.v1.PodSpecArgs:
+def _pod(image: ImagePin, program: pulumi.Input[str]) -> k8s.core.v1.PodSpecArgs:
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         # It speaks to Postgres alone, and never to Kubernetes.
@@ -168,7 +174,7 @@ def _pod(image: ImagePin) -> k8s.core.v1.PodSpecArgs:
         volumes=[
             k8s.core.v1.VolumeArgs(
                 name='program',
-                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=PROGRAM_CONFIGMAP, default_mode=_PROGRAM_MODE),
+                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=program, default_mode=_PROGRAM_MODE),
             ),
             k8s.core.v1.VolumeArgs(
                 name='bundle',
@@ -210,9 +216,9 @@ class StateUpkeep(Component, pulumi_type='kluster:state_upkeep:StateUpkeep'):
             name=STATE_UPKEEP.namespace,
             opts=self.child_opts(depends_on=list(after)),
         )
-        self.program = k8s.core.v1.ConfigMap(
+        self.program = immutable_config_map(
             f'{name}-program',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=PROGRAM_CONFIGMAP, namespace=self.namespace.metadata.name),
+            namespace=self.namespace.metadata.name,
             data={PROGRAM_FILE: PROGRAM, SETTINGS_FILE: SETTINGS},
             opts=self.child_opts(depends_on=[self.namespace]),
         )
@@ -228,7 +234,7 @@ class StateUpkeep(Component, pulumi_type='kluster:state_upkeep:StateUpkeep'):
         self.cronjob = k8s.batch.v1.CronJob(
             f'{name}-{STATE_UPKEEP.cronjob}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=STATE_UPKEEP.cronjob, namespace=self.namespace.metadata.name),
-            spec=cronjob_spec(image=image),
+            spec=cronjob_spec(image=image, program=self.program.metadata.name),
             opts=self.child_opts(depends_on=[self.program, self.bundle]),
         )
 

@@ -1135,11 +1135,11 @@ shell on it:
     `state_backend_checkpoint`) in the `oci-sdk` image, and the dumps
     check a script (`components/monitoring/state-backend-dumps.sh`) in
     `rclone`'s image, the client every program here reads a bucket with
-    (`kluster.lib.bucket`); one `ConfigMap`, `state-backend-checks`,
+    (`kluster.lib.bucket`); one `ConfigMap`, whose name is generated,
     carries each. They are the cluster's under ci.md §3's rule, since
-    none gives an unmerged ref's runs anything they do not already
-    hold. Each is a row of the
-    scheduled-job family (`conventions.schedule.STATE_BACKEND_CERTIFICATE`,
+    none gives an unmerged ref's runs anything they do not already hold.
+    Each is a row of the scheduled-job family
+    (`conventions.schedule.STATE_BACKEND_CERTIFICATE`,
     `STATE_BACKEND_DUMPS` and `STATE_BACKEND_CHECKPOINT`, operations.md
     §4), so its two alerts, both `routine`, are the family's:
     `StateBackendCertificateFailed`, `StateBackendDumpsFailed` and
@@ -1301,8 +1301,9 @@ the CronJob `state-backend-certificate`, the certificate check above.
     without the address in its SAN, and §7.3 for a box that did not
     complete the handshake.
 2.  **A run with no verdict line** is a pod that never started: it
-    waits on the `ConfigMap` `state-backend-checks`, which carries the
-    program and its settings, or on its image.
+    waits on the checks' `ConfigMap`, whose name is generated
+    (operations.md §4) and which carries the program and its settings,
+    or on its image.
     `mise x -- kubectl -n monitoring describe pod -l job-name=<run>`
     names which, and the `up` of `k8s-base` declares both.
 3.  **Stale, with no failed run**: no run was scheduled after the last
@@ -1323,8 +1324,8 @@ the CronJob `state-backend-certificate`, the certificate check above.
     prints above the verdict name the S3 error code or the network
     error.
 2.  **A run with no verdict line** is a pod that never started: it
-    waits on the `ConfigMap` `state-backend-checks`, or on the Secret
-    `b2-freshness-dumps`, which a SealedSecret the controller cannot
+    waits on the checks' `ConfigMap`, as for the certificate, or on the
+    Secret `b2-freshness-dumps`, which a SealedSecret the controller cannot
     open never creates and the mint above seals again.
     `mise x -- kubectl -n monitoring describe pod -l job-name=<run>`
     names which.
@@ -1349,8 +1350,8 @@ CronJob `state-backend-checkpoint`, the checkpoint reading above.
     state-backend plan` names, or a policy that does not reach the
     state backend's compartment, which the mint converges again.
 2.  **A run with no verdict line** is a pod that never started: it
-    waits on the `ConfigMap` `state-backend-checks`, or on the Secret
-    `oci-address-reader`, which a SealedSecret the controller cannot
+    waits on the checks' `ConfigMap`, as for the certificate, or on the
+    Secret `oci-address-reader`, which a SealedSecret the controller cannot
     open never creates and the mint above seals again.
     `mise x -- kubectl -n monitoring describe pod -l job-name=<run>`
     names which.

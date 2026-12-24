@@ -5379,7 +5379,7 @@ With the setup above:
 
         kub -n <namespace> get cronjob <name>-restore-drill -o jsonpath='{range .spec.jobTemplate.spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep -E '^(DATABASE|TABLE)='
         kub -n <namespace> patch cronjob <name>-restore-drill -p '{"spec":{"suspend":true}}'
-        kub -n <namespace> get configmap <name>-restore-drill -o jsonpath='{.data.cluster\.json}' | mise x -- jq --argjson target '<target>' '.spec.bootstrap.recovery.recoveryTarget = $target' | kub create -f -
+        kub -n <namespace> get configmap "$(kub -n <namespace> get cronjob <name>-restore-drill -o jsonpath='{.spec.jobTemplate.spec.template.spec.volumes[?(@.name=="drill")].configMap.name}')" -o jsonpath='{.data.cluster\.json}' | mise x -- jq --argjson target '<target>' '.spec.bootstrap.recovery.recoveryTarget = $target' | kub create -f -
         kub -n <namespace> wait --for=condition=Ready cluster/<name>-drill --timeout=1h
         kub -n <namespace> exec <name>-drill-1 -c postgres -- psql -U postgres -d <database> -tAc 'select count(*) from "<table>"'
 
@@ -5825,6 +5825,16 @@ timer per job would need every job to post to Home Assistant itself,
 which duplicates alertmanager. What notices a cluster that can no
 longer report a stopped job is the cluster's check-in, a timer outside
 it (the alert contract below).
+
+**A `ConfigMap` that a run mounts under a generated name is the one
+written with its CronJob's template.** An apply that changes its content
+creates it anew under another name, updates the template to that name,
+and deletes the old object at its end. A run of the old template whose
+pod had not mounted the old object by then waits on it with a
+`FailedMount` event and fails at its deadline. The next run is the new
+template's, and nothing is to be repaired. A run started by hand clears
+the alert where the next one is far off, as the monthly restore drill's
+is.
 
 **Rule: a renewal made with nobody acting is watched for its failure,
 not for its date, and a certificate's date is read where the certificate
@@ -6544,8 +6554,8 @@ one-minute data for seven days.
    log ends in names which.
 4. **A pod that never started.** It waits on what it mounts: the key's
    Secret, `oci-metrics`, which a SealedSecret the controller cannot
-   open never creates, as step 4 of §6.2 says; or the `ConfigMap`,
-   `oci-metrics-pull`.
+   open never creates, as step 4 of §6.2 says; or the `ConfigMap` that
+   carries the program and its settings, whose name is generated (§4).
    `mise x -- kubectl -n monitoring describe pod` names which.
 5. **A store did not answer.** The log reads `<series> stopped reading
    the newest <series> the history store holds` or `<series> stopped
@@ -6580,11 +6590,13 @@ one-minute data for seven days.
    `oci_vcn` of `physical`'s compartment and nothing else
    (credentials.md §3). A request that names neither is refused by the
    policy's condition, as is one for another compartment: compare the
-   namespaces and the compartment in the run's settings, the
-   `settings.json` of the `ConfigMap`, with `conventions`. Every request
-   of one namespace refused while the other's pass is a policy minted
-   before that namespace was in it. The mint renders the policy from
-   the checkout it runs in, so re-running
+   namespaces and the compartment in the run's settings with
+   `conventions`. The settings are the `settings.json` of the
+   `ConfigMap` that
+   `mise x -- kubectl -n monitoring get cronjob oci-metrics-pull -o jsonpath='{.spec.jobTemplate.spec.template.spec.volumes[?(@.name=="program")].configMap.name}'`
+   names. Every request of one namespace refused while the other's pass
+   is a policy minted before that namespace was in it. The mint renders
+   the policy from the checkout it runs in, so re-running
    `credentials derived oci-metrics mint` from one whose `conventions`
    name the namespace corrects the statement, and rotates the key with
    it: the key the cluster holds is retired once the new ciphertext is
@@ -7025,8 +7037,8 @@ restore.
 3. **A pod that never started.** It waits on what it mounts or reads:
    the reader key's Secret, `reader-etcd`, or the identity's,
    `etcd-drill`, each of which a SealedSecret the controller cannot open
-   never creates, or the scripts' `ConfigMap`,
-   `etcd-restore-verify-shell`; or an image that does not pull.
+   never creates, or the scripts' `ConfigMap`, whose name is generated
+   (§4); or an image that does not pull.
    `mise x -- kubectl -n etcd-backup describe pod` names which. Where
    the cluster lacks the escrowed key, `credentials derived sealing-key
    restore` opens both (credentials.md §4). A ciphertext that does not
@@ -7987,7 +7999,7 @@ reached the archive's end: one the store cut short still holds rows
    `passed: <database> recovered, <table> holds <n> rows`. The steps
    below go by those lines.
 3. **A pod that never started.** It waits on the drill's `ConfigMap`,
-   `<name>-restore-drill`, or on an image that does not pull;
+   whose name is generated (§4), or on an image that does not pull;
    `mise x -- kubectl -n <namespace> describe pod` names which.
 4. **`FAIL: <name>-drill could not be applied: …`, `FAIL: the pods of
    <name>-drill could not be listed: …`.** The API refused the drill,
@@ -7996,7 +8008,7 @@ reached the archive's end: one the store cut short still holds rows
    it with `mise x -- kubectl -n <namespace> get role <name>-restore-drill -o yaml`
    against what the component declares. A refusal by the operator's
    admission webhook is the drill's manifest, `cluster.json` in the
-   `ConfigMap` `<name>-restore-drill`, which a CNPG release no longer
+   `ConfigMap` the drill's pod mounts, which a CNPG release no longer
    accepts: the line names the field, and the component's manifest
    follows the release. A refusal naming
    `ValidatingAdmissionPolicy 'database-restore-drill'` is the policy
@@ -8006,10 +8018,13 @@ reached the archive's end: one the store cut short still holds rows
    that differs from the manifest, read against the parameters the policy
    holds the drill to, `mise x -- kubectl -n <namespace> get configmap <name>-restore-drill-admission -o yaml`,
    where every key but `account` and `name` is a map the policy holds,
-   one `<key>=<value>` line per entry. Parameters that differ from `cluster.json`
-   are a `ConfigMap` changed outside the program. A manifest that matches
-   them and is refused all the same is a cluster changed on its way to
-   the policy: the operator's webhook runs before it, so a release that
+   one `<key>=<value>` line per entry. Parameters that differ from
+   `cluster.json` are an apply that stopped before it updated the
+   CronJob, whose runs still mount the earlier manifest (§4), and the
+   next apply that completes ends that; or, with no such apply, a
+   `ConfigMap` changed outside the program. A manifest that matches them
+   and is refused all the same is a cluster changed on its way to the
+   policy: the operator's webhook runs before it, so a release that
    adds a label to a `Cluster` there makes the policy refuse every drill,
    and the drill's manifest, which the parameters are derived from,
    follows that release. An expression the server cannot evaluate
@@ -8170,7 +8185,7 @@ is the module's docstring.
    layer's `POSTGRES_PACKAGE` follows the image.
 5. **A pod that never started**, `ImmichJobSlotWatchdogStale` with no
    run behind it. It waits on its `ConfigMap`,
-   `immich-job-slot-watchdog`, or on an image it runs, the server's or
+   whose name is generated (§4), or on an image it runs, the server's or
    the one `wait-immich-redis` runs;
    `mise x -- kubectl -n immich describe pod` names which.
    `mise x -- kubectl -n immich get cronjob immich-job-slot-watchdog`

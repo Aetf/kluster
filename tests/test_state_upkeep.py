@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest_asyncio
-from k8s_base_installation import SEALED, Run, applied
+from k8s_base_installation import AUTONAME_SUFFIX, SEALED, Run, applied
 from k8s_quantity import quantity
 from node_selection import CLOUD, schedulable
 
@@ -61,14 +61,18 @@ _URL = 'postgres://upkeep@192.0.2.1:5432/pulumi_state?sslmode=verify-full\n'
 def _pod_tree(run: Run, root: Path) -> None:
     """The files the upkeep's container sees under its mounts, written beneath `root` as the kubelet writes them.
 
-    A ConfigMap's volume holds a file per key of the ConfigMap the program
-    declares under the volume's name, with that key's data; a Secret's
-    holds a file per key the SealedSecret of that name opens into. A
-    Secret's file holds a stand-in, but the connection string's, which holds
-    a string `table.Settings.client` reads as one.
+    A ConfigMap's volume holds a file per key of the ConfigMap the provider
+    generates the volume's name for, with that key's data; a Secret's holds a
+    file per key the SealedSecret of that name opens into. A Secret's file
+    holds a stand-in, but the connection string's, which holds a string
+    `table.Settings.client` reads as one.
     """
     pod, container = _container(run)
-    config_maps = {it['metadata']['name']: it['data'] for it in _in_namespace(run, CONFIGMAP)}
+    config_maps = {
+        f'{it.name}-{AUTONAME_SUFFIX}': it.inputs['data']
+        for it in run.monitor.of_type(CONFIGMAP)
+        if 'name' not in it.inputs['metadata'] and it.inputs['metadata']['namespace'] == STATE_UPKEEP.namespace
+    }
     secrets = {it['metadata']['name']: it['spec']['encryptedData'] for it in _in_namespace(run, SEALED_SECRET)}
     volumes = {it['name']: it for it in pod['volumes']}
     for mount in container['volumeMounts']:

@@ -4235,12 +4235,21 @@ def _named(run: Run, typ: str, name: str) -> list[dict[str, Any]]:
     return [it.inputs for it in run.monitor.of_type(typ) if it.inputs.get('metadata', {}).get('name') == name]
 
 
+def _mounted_config_map(run: Run, pod: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The pod's one ConfigMap volume, by its name in the pod, and the ConfigMap under a generated name it is of."""
+    (volume,) = [it for it in pod['volumes'] if 'configMap' in it]
+    (config_map,) = [
+        it.inputs
+        for it in run.monitor.of_type(CONFIGMAP)
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
+    ]
+    return volume['name'], config_map
+
+
 def _pull(run: Run) -> tuple[dict[str, Any], dict[str, Any]]:
     """The pull's CronJob spec and its ConfigMap's data."""
-    from kluster.components.monitoring import oci_metrics
-
     (job,) = _named(run, CRONJOB, schedule.OCI_METRICS_PULL.cronjob)
-    (program,) = _named(run, CONFIGMAP, oci_metrics.PULL_CONFIGMAP)
+    _, program = _mounted_config_map(run, job['spec']['jobTemplate']['spec']['template']['spec'])
     return job['spec'], program['data']
 
 
@@ -4275,12 +4284,10 @@ def test_the_pull_runs_its_pin_on_the_program_and_settings_its_config_map_carrie
     from kluster.components.monitoring import oci_metrics, oci_pull
 
     pod = _pull_pod(applied)
-    _, data = _pull(applied)
+    volume, config_map = _mounted_config_map(applied, pod)
+    data = config_map['data']
     (container,) = pod['containers']
-    (program_volume,) = [
-        it for it in pod['volumes'] if it.get('configMap', {}).get('name') == oci_metrics.PULL_CONFIGMAP
-    ]
-    (mount,) = [it for it in container['volumeMounts'] if it['name'] == program_volume['name']]
+    (mount,) = [it for it in container['volumeMounts'] if it['name'] == volume]
     files = [arg for arg in container['command'] if arg.startswith(f'{mount["mountPath"]}/')]
 
     assert container['image'] == VERSIONS_CONFIG['versions:image-oci-sdk']
@@ -4468,12 +4475,9 @@ def test_each_check_runs_its_pin_on_the_code_its_config_map_carries(
         state_backend.CHECKPOINT_SETTINGS_FILE: state_backend_checkpoint.Settings.read,
     }
     pod = _check_pod(applied, row)
-    (configmap,) = _named(applied, CONFIGMAP, state_backend.CHECKS_CONFIGMAP)
+    volume, configmap = _mounted_config_map(applied, pod)
     (container,) = pod['containers']
-    (program_volume,) = [
-        it for it in pod['volumes'] if it.get('configMap', {}).get('name') == state_backend.CHECKS_CONFIGMAP
-    ]
-    (mount,) = [it for it in container['volumeMounts'] if it['name'] == program_volume['name']]
+    (mount,) = [it for it in container['volumeMounts'] if it['name'] == volume]
     files = [Path(arg).name for arg in container['command'] if arg.startswith(f'{mount["mountPath"]}/')]
     source = Path(state_backend.__file__).parent
 

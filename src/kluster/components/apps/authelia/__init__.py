@@ -1064,8 +1064,9 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
 
 
 def _canary_job(
-    image: ImagePin, *, host: str, portal: str, constraints: Constraints
+    image: ImagePin, *, run: pulumi.Input[str], host: str, portal: str, constraints: Constraints
 ) -> k8s.batch.v1.JobTemplateSpecArgs:
+    """The canary's run in curl's `image`: the script the ConfigMap `run` holds, asking `host` for the canary's path, a redirect held to `portal`."""
     container = k8s.core.v1.ContainerArgs(
         name='canary',
         image=str(image),
@@ -1104,7 +1105,7 @@ def _canary_job(
                     volumes=[
                         k8s.core.v1.VolumeArgs(
                             name='run',
-                            config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=AUTH_CANARY.cronjob),
+                            config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=run),
                         )
                     ],
                 ),
@@ -1349,9 +1350,9 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             ),
             opts=self.child_opts(),
         )
-        self.canary_run = k8s.core.v1.ConfigMap(
+        self.canary_run = immutable_config_map(
             f'{name}-canary',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=AUTH_CANARY.cronjob, namespace=canary_namespace),
+            namespace=canary_namespace,
             data={_CANARY_SCRIPT: templates.load('kluster.components.apps.authelia', f'templates/{_CANARY_SCRIPT}')},
             opts=self.child_opts(),
         )
@@ -1365,7 +1366,13 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                 starting_deadline_seconds=int(starting.total_seconds()) if starting is not None else None,
                 successful_jobs_history_limit=1,
                 failed_jobs_history_limit=3,
-                job_template=_canary_job(canary_image, host=canary_host, portal=portal, constraints=self.constraints),
+                job_template=_canary_job(
+                    canary_image,
+                    run=self.canary_run.metadata.name,
+                    host=canary_host,
+                    portal=portal,
+                    constraints=self.constraints,
+                ),
             ),
             opts=self.child_opts(depends_on=[self.canary_run]),
         )

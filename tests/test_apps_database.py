@@ -36,7 +36,7 @@ import pytest
 import pytest_asyncio
 import yaml
 from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, typed, until
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT
 from talos_images import default_images
@@ -131,7 +131,7 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
     """An empty database, a migrated one, one of its own archive, a free one, two in one namespace, and the drills' policy."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         declare(
             'ledger',
@@ -175,14 +175,26 @@ def archive_path(monitor: Recorder, namespace: str, parameters: Mapping[str, str
     return f'{store["spec"]["configuration"]["destinationPath"]}/{parameters["serverName"]}'
 
 
+def drill_files(monitor: Recorder, cronjob: dict[str, Any]) -> dict[str, str]:
+    """The drill's script and manifest, off the ConfigMap under a generated name that its pod mounts."""
+    (mounted,) = (it['configMap']['name'] for it in drill_pod(cronjob)['spec']['volumes'] if 'configMap' in it)
+    (files,) = (
+        it.inputs
+        for it in monitor.of_type(CONFIGMAP)
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == mounted
+    )
+    assert files['metadata']['namespace'] == cronjob['metadata']['namespace']
+    return files['data']
+
+
 def drill_manifest(monitor: Recorder, namespace: str, database: str | None = None) -> dict[str, Any]:
     """The cluster the drill of the namespace's one database recovers, or of `database` where the namespace holds two."""
     cronjob = drill_cronjob(monitor, namespace, database)
-    files = named(monitor, CONFIGMAP, namespace, cronjob['metadata']['name'])
+    files = drill_files(monitor, cronjob)
     container = drill_container(cronjob)
     manifest = environment(container)['MANIFEST']
     (mount,) = (it for it in container['volumeMounts'] if manifest.startswith(f'{it["mountPath"]}/'))
-    return json.loads(files['data'][manifest.removeprefix(f'{mount["mountPath"]}/')])
+    return json.loads(files[manifest.removeprefix(f'{mount["mountPath"]}/')])
 
 
 def drill_cronjob(monitor: Recorder, namespace: str, database: str | None = None) -> dict[str, Any]:
@@ -839,7 +851,7 @@ class DrillContainer:
         cronjob = one(declared, CRONJOB, 'ledger')
         container = drill_container(cronjob)
         user = drill_pod(cronjob)['spec']['securityContext']
-        files = named(declared, CONFIGMAP, 'ledger', cronjob['metadata']['name'])['data']
+        files = drill_files(declared, cronjob)
         mounts = {it['name']: it['mountPath'] for it in container['volumeMounts']}
         written = {f'{mounts["drill"]}/{name}': text for name, text in files.items()} | {
             f'{FAKE}/kubectl': FAKE_KUBECTL

@@ -185,11 +185,11 @@ def env(container: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def config_map(monitor: Recorder, name: str) -> dict[str, Any]:
-    """The ConfigMap a pod names `name`: by the name the program states, or the one the provider generates."""
+    """The ConfigMap a pod names `name`: the name the provider generates for one the program states none for."""
     (found,) = [
         it.inputs
         for it in monitor.of_type(CONFIG_MAP)
-        if it.inputs['metadata'].get('name', f'{it.name}-{AUTONAME_SUFFIX}') == name
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == name
     ]
     return found
 

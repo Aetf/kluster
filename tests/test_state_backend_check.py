@@ -52,7 +52,7 @@ import s3_server
 from credentials_command_tree import commands, named_leaves
 from cryptography import x509
 from fences import prose
-from k8s_base_installation import Run, applied
+from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.iam.models import iam_backends
 from section_numbers import sections
@@ -413,10 +413,12 @@ def _dumps_pod(run: Run) -> dict[str, Any]:
 
 
 def _script(run: Run) -> str:
+    """The dumps check's script, off the ConfigMap under a generated name that its pod mounts."""
+    (mounted,) = [it['configMap']['name'] for it in _dumps_pod(run)['volumes'] if 'configMap' in it]
     (configmap,) = [
         it.inputs
         for it in run.monitor.of_type(CONFIGMAP)
-        if it.inputs.get('metadata', {}).get('name') == state_backend.CHECKS_CONFIGMAP
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == mounted
     ]
     return configmap['data'][state_backend.DUMPS_SCRIPT]
 

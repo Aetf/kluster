@@ -37,7 +37,7 @@ import process_sessions
 import pytest
 import pytest_asyncio
 import s3_server
-from k8s_base_installation import Run, applied
+from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
 from k8s_quantity import MIB, quantity
 
 from kluster import conventions
@@ -48,7 +48,6 @@ from kluster.components.backup.etcd import (
     VERIFY_KEY,
     VERIFY_PROCESS_MEMORY_MIB,
     VERIFY_SHELL,
-    VERIFY_SHELL_CONFIGMAP,
     VERIFY_SHELL_DIR,
     VERIFY_WORK_DIR,
 )
@@ -158,14 +157,18 @@ def test_the_identity_the_script_reads_is_the_key_of_the_secret_its_sealed_secre
 
 @pytest.mark.parametrize('which', ['fetch', 'run'])
 def test_each_script_is_the_config_map_its_command_runs_from(applied: Run, which: str) -> None:
+    """The volume names the ConfigMap by the name the provider generates, so a run reads the scripts written with its template."""
     pod = _pod(applied)
     container = _fetch(applied) if which == 'fetch' else _container(applied)
-    (shell,) = _named(applied, CONFIGMAP, VERIFY_SHELL_CONFIGMAP)
     script = container['command'][-1]
     directory, _, name = script.rpartition('/')
     volume = _volume(pod, container, directory)
+    (shell,) = [
+        it.inputs
+        for it in applied.monitor.of_type(CONFIGMAP)
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
+    ]
 
-    assert volume['configMap']['name'] == shell['metadata']['name']
     assert shell['metadata']['namespace'] == ETCD_RESTORE_VERIFY.namespace
     assert name in shell['data']
 

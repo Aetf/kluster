@@ -14,9 +14,9 @@ cluster reads them under a key whose one statement reads those namespaces of
 vmagent, which writes them to both stores; the history keeps them
 (`stores.HISTORY_CLASS`).
 
-**The program is `oci_pull`**, rendered into a ConfigMap (`PULL_CONFIGMAP`)
-with the run's settings beside it, and run by the `oci-sdk` image, which
-carries the interpreter and the SDK and no code of this repository
+**The program is `oci_pull`**, rendered into a ConfigMap with the run's
+settings beside it, and run by the `oci-sdk` image, which carries the
+interpreter and the SDK and no code of this repository
 (framework/ci.md §4). The settings name every target by its namespace, its
 OCID, its node, and a volume by its name there (`targets`); the SDK's key
 opens into a Secret the pod mounts, so no rendered object and no process
@@ -48,6 +48,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
@@ -62,7 +63,6 @@ __all__ = (
     'PROGRAM',
     'PROGRAM_DIR',
     'PROGRAM_FILE',
-    'PULL_CONFIGMAP',
     'PULL_USER',
     'SETTINGS_FILE',
     'Target',
@@ -74,9 +74,8 @@ __all__ = (
 #: The minute of each hour it runs at: apart from the stores' backups.
 _PULL_MINUTE = 30
 
-#: The ConfigMap carrying the program and its settings, where the pod mounts
-#: it, and the two files in it.
-PULL_CONFIGMAP = 'oci-metrics-pull'
+#: Where the pod mounts the ConfigMap carrying the program and its settings,
+#: and the two files in it.
 PROGRAM_DIR = '/opt/kluster/oci-pull'
 PROGRAM_FILE = 'oci_pull.py'
 SETTINGS_FILE = 'settings.json'
@@ -172,14 +171,16 @@ def settings(found: Mapping[str, Target], *, compartment: str, history: str, imp
     )
 
 
-def cronjob_spec(*, image: ImagePin, constraints: Constraints) -> k8s.batch.v1.CronJobSpecArgs:
+def cronjob_spec(
+    *, image: ImagePin, program: pulumi.Input[str], constraints: Constraints
+) -> k8s.batch.v1.CronJobSpecArgs:
     """The pull every hour, its row's period, at its minute, one run at a time, cut off at its row's deadline.
 
     A failed run is left to the next hour's, which reads from the newest
     sample the stores hold and so fills what the failed one missed. The pod
     runs as `PULL_USER` on a read-only root, with no capability, and reads the
-    program, its settings and the key from what it mounts. It is placed under
-    `constraints`.
+    program and its settings from the ConfigMap `program`, and the key from its
+    Secret. It is placed under `constraints`.
     """
     return k8s.batch.v1.CronJobSpecArgs(
         schedule=f'{_PULL_MINUTE} * * * *',
@@ -188,13 +189,13 @@ def cronjob_spec(*, image: ImagePin, constraints: Constraints) -> k8s.batch.v1.C
             spec=k8s.batch.v1.JobSpecArgs(
                 backoff_limit=0,
                 active_deadline_seconds=int(OCI_METRICS_PULL.deadline.total_seconds()),
-                template=k8s.core.v1.PodTemplateSpecArgs(spec=_pod(image, constraints)),
+                template=k8s.core.v1.PodTemplateSpecArgs(spec=_pod(image, program, constraints)),
             ),
         ),
     )
 
 
-def _pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
+def _pod(image: ImagePin, program: pulumi.Input[str], constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         **constraints.pod_fields(),
@@ -224,7 +225,7 @@ def _pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
         volumes=[
             k8s.core.v1.VolumeArgs(
                 name='program',
-                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=PULL_CONFIGMAP, default_mode=_PROGRAM_MODE),
+                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=program, default_mode=_PROGRAM_MODE),
             ),
             k8s.core.v1.VolumeArgs(
                 name='key',

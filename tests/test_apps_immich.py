@@ -48,7 +48,7 @@ from apps_immich import (
     arguments,
 )
 from k8s_base_installation import VERSIONS_CONFIG
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from pinned_image import (
     COMMAND_TIMEOUT,
     CONTAINER_TIMEOUT,
@@ -110,7 +110,7 @@ KUBELET_SET = frozenset({'KUBERNETES_SERVICE_HOST', 'KUBERNETES_SERVICE_PORT'})
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
     """immich, as the `apps` program declares it."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Immich('immich', **arguments())
@@ -577,8 +577,14 @@ def test_a_run_of_the_watchdog_starts_after_the_redis_it_reads(declared: Recorde
 def test_the_watchdogs_script_is_given_every_setting_it_reads(declared: Recorder) -> None:
     """The script stops at its first unset variable, so each it reads is set on its container or by the kubelet."""
     read = set(re.findall(r"""env\('([A-Z_]+)'\)""", SCRIPT.read_text()))
-    container = only(watchdog_pod(declared))
-    (script,) = [it for it in in_namespace(declared, CONFIG_MAP) if it['metadata']['name'] == watchdog_layer.NAME]
+    pod = watchdog_pod(declared)
+    container = only(pod)
+    (mounted,) = [it['configMap']['name'] for it in pod['spec']['volumes'] if 'configMap' in it]
+    (script,) = [
+        it.inputs
+        for it in declared.of_type(CONFIG_MAP)
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == mounted
+    ]
 
     assert read
     assert read <= set(environment(container)) | KUBELET_SET

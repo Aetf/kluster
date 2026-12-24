@@ -119,6 +119,7 @@ from kluster.lib.k8s import (
     Resources,
     SecretTemplate,
     Start,
+    immutable_config_map,
     on_architecture,
     restricted_container,
     restricted_pod,
@@ -1223,9 +1224,9 @@ def _drill(
     namespace = job.namespace
     resource = f'{resource_name}-restore-drill'
     metadata = k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace)
-    files = k8s.core.v1.ConfigMap(
+    files = immutable_config_map(
         resource,
-        metadata=metadata,
+        namespace=namespace,
         data={_DRILL_SCRIPT: _DRILL_PY, _DRILL_MANIFEST: json.dumps(manifest, indent=2, sort_keys=True)},
         opts=opts,
     )
@@ -1283,7 +1284,8 @@ def _drill(
         ],
         volumes=[
             k8s.core.v1.VolumeArgs(
-                name='drill', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=job.cronjob, default_mode=0o444)
+                name='drill',
+                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=files.metadata.name, default_mode=0o444),
             ),
             k8s.core.v1.VolumeArgs(name='scratch', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit='64Mi')),
         ],

@@ -102,6 +102,7 @@ from kluster.lib.k8s import (
     Estimate,
     Memory,
     Resources,
+    immutable_config_map,
     namespace,
     restricted_container,
     restricted_pod,
@@ -129,7 +130,6 @@ __all__ = (
     'VERIFY_PEER_PORT',
     'VERIFY_PROCESS_MEMORY_MIB',
     'VERIFY_SHELL',
-    'VERIFY_SHELL_CONFIGMAP',
     'VERIFY_SHELL_DIR',
     'VERIFY_SHELL_MODE',
     'VERIFY_START_BOUND',
@@ -236,9 +236,8 @@ _RESOURCES = Resources(
 #: The restore-verify's scripts, every file under `shell/` by its name, as its
 #: ConfigMap carries them: among them the fetch's and the run's.
 VERIFY_SHELL: Mapping[str, str] = templates.render_tree('kluster.components.backup', 'shell')
-#: The ConfigMap holding them, where its pod mounts it, and the mode the
-#: scripts are mounted with: readable and executable.
-VERIFY_SHELL_CONFIGMAP = f'{ETCD_RESTORE_VERIFY.cronjob}-shell'
+#: Where its pod mounts that ConfigMap, and the mode the scripts are mounted
+#: with: readable and executable.
 VERIFY_SHELL_DIR = '/opt/kluster/etcd-restore-verify'
 VERIFY_SHELL_MODE = 0o555
 #: The scripts the two containers run, each one of `VERIFY_SHELL`.
@@ -503,15 +502,17 @@ class EtcdSnapshots(Component, pulumi_type='kluster:backup:EtcdSnapshots'):
         self.register_outputs({})
 
 
-def verify_cronjob_spec(*, image: ImagePin, bucket_image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
+def verify_cronjob_spec(
+    *, image: ImagePin, bucket_image: ImagePin, shell: pulumi.Input[str]
+) -> k8s.batch.v1.CronJobSpecArgs:
     """The restore-verify daily, its row's period, one run at a time, cut off at its row's deadline.
 
-    `image` is the run's, and `bucket_image` the fetch's. A call to the bucket
-    that fails is tried again inside the run (`kluster.lib.bucket`), so a run
-    fails on what it found or on a bucket that stayed out of reach for
-    minutes. A failed run is left to the next day's: what it found holds for
-    every snapshot after it until it is repaired, and the failed alert has
-    reported it.
+    `image` is the run's, `bucket_image` the fetch's, and `shell` the name of
+    the ConfigMap holding both scripts. A call to the bucket that fails is
+    tried again inside the run (`kluster.lib.bucket`), so a run fails on what
+    it found or on a bucket that stayed out of reach for minutes. A failed run
+    is left to the next day's: what it found holds for every snapshot after it
+    until it is repaired, and the failed alert has reported it.
     """
     return k8s.batch.v1.CronJobSpecArgs(
         schedule=f'{_VERIFY_MINUTE} {_VERIFY_HOUR} * * *',
@@ -525,7 +526,7 @@ def verify_cronjob_spec(*, image: ImagePin, bucket_image: ImagePin) -> k8s.batch
             spec=k8s.batch.v1.JobSpecArgs(
                 backoff_limit=0,
                 active_deadline_seconds=int(ETCD_RESTORE_VERIFY.deadline.total_seconds()),
-                template=k8s.core.v1.PodTemplateSpecArgs(spec=_verify_pod(image, bucket_image)),
+                template=k8s.core.v1.PodTemplateSpecArgs(spec=_verify_pod(image, bucket_image, shell)),
             ),
         ),
     )
@@ -593,7 +594,7 @@ def _verify_container(
     )
 
 
-def _verify_pod(image: ImagePin, bucket_image: ImagePin) -> k8s.core.v1.PodSpecArgs:
+def _verify_pod(image: ImagePin, bucket_image: ImagePin, shell: pulumi.Input[str]) -> k8s.core.v1.PodSpecArgs:
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         # It speaks B2's API and its own loopback, and never Kubernetes'.
@@ -623,9 +624,7 @@ def _verify_pod(image: ImagePin, bucket_image: ImagePin) -> k8s.core.v1.PodSpecA
         volumes=[
             k8s.core.v1.VolumeArgs(
                 name='shell',
-                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(
-                    name=VERIFY_SHELL_CONFIGMAP, default_mode=VERIFY_SHELL_MODE
-                ),
+                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=shell, default_mode=VERIFY_SHELL_MODE),
             ),
             k8s.core.v1.VolumeArgs(
                 name='identity',
@@ -683,17 +682,17 @@ class EtcdRestoreVerify(Component, pulumi_type='kluster:backup:EtcdRestoreVerify
             ciphertext=identity,
             opts=self.child_opts(depends_on=[*after, namespace]),
         )
-        self.shell = k8s.core.v1.ConfigMap(
+        self.shell = immutable_config_map(
             f'{name}-shell',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=VERIFY_SHELL_CONFIGMAP, namespace=namespace.metadata.name),
-            data=dict(VERIFY_SHELL),
+            namespace=namespace.metadata.name,
+            data=VERIFY_SHELL,
             opts=self.child_opts(depends_on=[namespace]),
         )
         # Behind what its pod mounts and reads.
         self.cronjob = k8s.batch.v1.CronJob(
             f'{name}-{ETCD_RESTORE_VERIFY.cronjob}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=ETCD_RESTORE_VERIFY.cronjob, namespace=namespace.metadata.name),
-            spec=verify_cronjob_spec(image=image, bucket_image=bucket_image),
+            spec=verify_cronjob_spec(image=image, bucket_image=bucket_image, shell=self.shell.metadata.name),
             opts=self.child_opts(depends_on=[*after, self.shell, self.reader_key, self.identity]),
         )
 
