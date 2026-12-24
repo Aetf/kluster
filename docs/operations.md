@@ -8523,8 +8523,52 @@ alike in this. The restart empties every entry, and it is the step:
 The server's Deployment is `Recreate`, so the portal answers nothing
 until the new pod is ready, and the sessions survive it, since they live
 in the Redis beside it. Disabling or deleting the user, a ban, and a
-change of groups or rules need no restart: each takes effect on the
-next request.
+change of groups or rules need no restart at the gate: each takes effect
+there on the next request.
+
+**What the gate reads at each request, an application's own sign-in and an
+agent surface's refresh do not** (Authelia v4.39.4):
+
+-   A browser signed in at the portal keeps, for the applications that
+    sign in through it, the groups its session last read: those of its
+    sign-in, or of its last request through the gate. So a group taken
+    away still admits that browser to them, and a group given does not
+    yet, until its session reads them again: a sign-in at the portal, or
+    a request through the gate
+    (`internal/handlers/handler_oauth2_authorization_consent_core.go`,
+    L32). `mise x -- kubectl -n serving-system rollout restart deploy/authelia-redis`
+    signs every browser out. A user who is disabled or deleted is
+    refused there at once.
+-   A refresh token goes on working whatever is done to the account, its
+    password included, and Authelia has no command that ends one:
+    `authelia storage` manages second factors, bans and identifiers, and
+    the revocation endpoint takes the token itself, which only its holder
+    has. An agent surface is cut off as threat-model.md §2.10 says. The
+    portal's database still holds its grant, which works again if the
+    connector gets its client secret or its row back. The grant ends for
+    good once it has gone unused for `CONNECTOR_REFRESH_TOKEN`. A row
+    back under another name is another client to the portal, which the
+    grant does not serve.
+
+**An account signs an agent surface in to the memory service from the
+group `memory-users`**, which the connectors' policy in
+`conventions.sso.CONNECTORS` names and the users file alone gives to an
+account. It belongs to the operator's account alone. To give it, add it
+to the account's `groups` in the file, then read what the server made of
+the file and who has the group:
+
+    mise x -- kubectl -n serving-system exec -it deploy/authelia -- vi /storage/users.yaml
+    mise x -- kubectl -n serving-system logs deploy/authelia | grep users.yaml | tail -n 1
+    mise x -- kubectl -n serving-system exec deploy/authelia -- grep -oE '^ +[^ :]+:|memory-users' /storage/users.yaml
+
+The second prints `Reloaded successfully`. `Error occurred during reload`
+is a file that does not parse: the server goes on with the users it had,
+and the file is repaired before the server next starts and reads it
+again. The third prints the file's keys with no value but the group,
+which stands under the operator's account and no other. Then sign out of
+the portal and in again. It took when the surface's own sign-in returns
+to the surface connected, where an account without the group is sent
+back with `access_denied`.
 
 **A server whose log says `open /storage/users.yaml: no such file or
 directory` has a claim with no users file**, and it exits so at each

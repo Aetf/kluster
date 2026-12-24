@@ -697,8 +697,18 @@ per-app number:
     portal's)**: its callers are agent surfaces, the connectors of
     `conventions.sso.CONNECTORS`. A connector signs a person in at the
     portal, is issued a token, and calls the application with it for
-    that person. The portal registers no connector yet, so it issues no
-    such token and every call is answered `401`. The application is
+    that person. The portal registers each connector from its row as a
+    confidential client of its own, whose identifier is its name:
+    its policy admits the row's groups and denies everyone else, a
+    sign-in carries a proof key for code exchange (S256), and what it is
+    issued is an access token, a JWT signed with RS256 for the one
+    application its row names, and a refresh token
+    (`kluster.components.apps.authelia`, whose `CONNECTOR_ACCESS_TOKEN`
+    and `CONNECTOR_REFRESH_TOKEN` say how long each works). The digest
+    of its secret, and its redirect address where the census says that
+    one is sealed, are of `conventions.sealed.CONNECTOR_SECRETS`. What a
+    connector reaches, and how one is cut off, is
+    [threat-model.md](../threat-model.md) §2.10. The application is
     no client of the portal's and holds no credential of its own: it
     checks the token against the portal's published keys, that the
     portal issued it, that it has not expired, and that it is for this

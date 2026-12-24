@@ -403,7 +403,8 @@ A compromise planted to outlast the waiting period is accepted.
 
 GitHub (the repositories, Actions and their secrets), OCI, Cloudflare,
 Backblaze B2, ZeroTier Central, the Sidero discovery service, Anthropic,
-whose models the agent sessions run on, and Mend, which runs Renovate
+whose models the agent sessions run on, Google, whose agents call the
+memory service as Anthropic's do (§2.10), and Mend, which runs Renovate
 (§2.4). **Their compromise is accepted, and their loss is in scope.** Each
 already holds whatever an attacker would want from it. An outage or a
 closed account is an availability event, answered by backups kept off the
@@ -564,6 +565,68 @@ Grouped by who controls their software:
     until it is. If that token is also `physical`'s `zerotierApiToken`,
     `physical`'s is rotated first, and any earlier rotation of it cuts
     the legacy CI off.
+
+### 2.10 Agent surfaces that call a service here
+
+Agent sessions that call a resource server here through a connector the
+operator adds to them: today the rows of `conventions.sso.CONNECTORS`,
+which call the memory service
+([declarative/workloads.md](declarative/workloads.md) §4). Most run at
+their vendor and hold the connector's client secret and tokens there.
+Antigravity's CLI runs on the operator's machines and holds them in its
+own configuration file there (credentials.md §3). **In scope as
+steerable, as a workstation session is (§2.3), and bounded by what a
+token reaches**: they read the web, as sessions do, and write the same
+notes. The vendor itself is a platform (§2.6).
+
+-   **What one reaches** is the whole of the notes' directory on the NAS
+    (`kluster.components.apps.memhub.NOTES`), to read and to write: the
+    rules every surface loads first, the memories, and the notes other
+    agents keep there. It reaches nothing else of the NAS or of the
+    installation.
+-   **Who may hold a token.** A connector's first tokens take an
+    authorization at the portal, in a browser signed in with two factors
+    to an account in the group `memory-users`, which the portal's users
+    file gives to the operator's account alone
+    (the steps are [operations.md](operations.md) §10.3). That is the
+    only time the account is read. A refresh reads neither the account
+    nor the group, so an account taken out of the group,
+    disabled, deleted or given a new password keeps every grant it made
+    (`RefreshTokenGrantHandler` in `authelia.com/provider/oauth2`
+    v0.2.13, which Authelia v4.39.4 builds against). An account taken out
+    of the group still makes new ones from a browser it signed in before
+    (operations.md §10.3). The client secret starts nothing without that
+    authorization (credentials.md §3).
+-   **How long one works.** The memory service checks an access token by
+    the portal's published keys and does not ask the portal, so nothing
+    short of replacing the portal's signing key ends one before it
+    expires (`CONNECTOR_ACCESS_TOKEN` in
+    `kluster.components.apps.authelia`). A refresh token is replaced at
+    each use, and one left unused for `CONNECTOR_REFRESH_TOKEN` expires.
+    So a surface in use is never asked to sign in again.
+-   **How one is cut off.** Its client secret is drawn again and pasted
+    nowhere
+    (`credentials derived connector-secrets generate --only <connector>`),
+    or its row is deleted, and `apps` is applied. From then on the portal
+    refuses its refresh token, and an access token already issued works
+    until it expires. The portal keeps the grant until it has gone unused
+    for `CONNECTOR_REFRESH_TOKEN`. In that time it works again, with no
+    sign-in, once the portal has the old secret's digest back, and a row
+    put back under its name brings its digest back with it (operations.md
+    §10.3). So a surface cut off because another may hold its secret has
+    the secret drawn again before its row is deleted. A secret drawn
+    again and pasted into the surface is the rotation, under which its
+    refresh token goes on working. Nothing done to the account cuts a
+    connector off.
+-   **What is left of a write.** A note written through the service names
+    in `source` the connector whose token wrote it, whatever the caller
+    sent; a file with no front matter, the rules' among them, names none.
+    The service logs each write with the connector, the path and the hash
+    written, and the log is kept for
+    `kluster.components.monitoring.logs.RETENTION`. Neither the service
+    nor the NAS keeps the note a write replaces, and syncthing carries
+    the new one to the operator's devices. A note is data to whoever
+    reads it.
 
 ## 3. What is defended
 

@@ -2,7 +2,8 @@
 
 The portal is declared with a route row, image pins and ciphertexts of the
 test's own, so what is held is how the component composes what it is handed;
-its clients are the census's, since the configuration is rendered from it.
+its clients and connectors are the census's, since the configuration is
+rendered from it.
 The configuration is the one the declared ConfigMap carries. Read here, it is
 YAML once each `secret` expression of Authelia's template filter stands as
 the file it names. The cases that need Authelia to read it run the image
@@ -45,6 +46,7 @@ import pytest_asyncio
 import yaml
 from apps_authelia import (
     CONFIG_DATA,
+    CONNECTOR_DATA,
     EXPOSURE,
     GATED,
     SECRETS_DATA,
@@ -70,6 +72,8 @@ from kluster.components.apps.authelia import (
     CANARY_PATH,
     CONFIG_SECRETS,
     CONFIGURATION,
+    CONNECTOR_ACCESS_TOKEN,
+    CONNECTOR_REFRESH_TOKEN,
     NAMESPACE,
     SECRETS,
     AccessRule,
@@ -82,6 +86,7 @@ from kluster.components.apps.authelia import (
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, route
+from kluster.components.apps.memhub import server
 from kluster.components.apps.storage import claim_name
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.routes import PROXIED, REWRITE, Direct, Exposure, Gate, Proxied, Route
@@ -350,7 +355,12 @@ def test_the_namespaces_enforce_restricted_and_the_portals_is_the_one_the_ported
     for found in namespaces.values():
         assert found['metadata']['labels']['pod-security.kubernetes.io/enforce'] == 'restricted'
     assert PORTAL.namespace == NAMESPACE
-    for value in (SECRETS, CONFIG_SECRETS, conventions.sealed.AUTHELIA_STORAGE_KEY):
+    for value in (
+        SECRETS,
+        CONFIG_SECRETS,
+        conventions.sealed.CONNECTOR_SECRETS,
+        conventions.sealed.AUTHELIA_STORAGE_KEY,
+    ):
         assert sealed_secret(portal, value.name)['metadata']['namespace'] == NAMESPACE == value.namespace
 
 
@@ -490,20 +500,29 @@ def test_every_secret_the_server_reads_from_a_variable_is_a_key_of_a_secret_it_m
         assert name == f'AUTHELIA_{path.rsplit("/", 1)[1]}_FILE'
 
 
-def test_every_secret_the_configuration_reads_is_a_key_of_the_ported_configuration_secret(portal: Recorder) -> None:
+def test_the_configuration_reads_every_key_of_the_ported_configuration_secret_and_of_the_connectors(
+    portal: Recorder,
+) -> None:
+    """A file it names that no Secret holds stops the server at its start, and a key it does not read is a client it does not register."""
     read = {secret_file(portal, path) for path in SECRET.findall(raw_configuration(portal))}
 
-    assert read == {(CONFIG_SECRETS.name, key) for key in CONFIG_SECRETS.keys}
+    assert read == {
+        (value.name, key) for value in (CONFIG_SECRETS, conventions.sealed.CONNECTOR_SECRETS) for key in value.keys
+    }
 
 
-def test_the_ported_secrets_are_declared_namespace_wide_and_the_storage_key_strict(portal: Recorder) -> None:
+def test_the_ported_secrets_are_declared_namespace_wide_and_the_ones_sealed_here_strict(portal: Recorder) -> None:
     for value, data in ((SECRETS, SECRETS_DATA), (CONFIG_SECRETS, CONFIG_DATA)):
         declared = sealed_secret(portal, value.name)
         assert declared['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
         assert declared['spec']['encryptedData'] == data
-    storage = sealed_secret(portal, conventions.sealed.AUTHELIA_STORAGE_KEY.name)
-    assert storage['metadata']['annotations'] == {'sealedsecrets.bitnami.com/strict': 'true'}
-    assert storage['spec']['encryptedData'] == STORAGE_KEY_DATA
+    for value, data in (
+        (conventions.sealed.AUTHELIA_STORAGE_KEY, STORAGE_KEY_DATA),
+        (conventions.sealed.CONNECTOR_SECRETS, CONNECTOR_DATA),
+    ):
+        declared = sealed_secret(portal, value.name)
+        assert declared['metadata']['annotations'] == {'sealedsecrets.bitnami.com/strict': 'true'}
+        assert declared['spec']['encryptedData'] == data
 
 
 def test_the_stacks_configuration_holds_every_key_the_ported_secrets_are_read_with(
@@ -585,9 +604,74 @@ def test_every_client_is_rendered_from_its_census_row(portal: Recorder, client: 
         assert 'claims_policy' not in rendered
 
 
-@pytest.mark.parametrize('client', conventions.sso.CLIENTS, ids=lambda client: client.name)
+@pytest.mark.parametrize('connector', conventions.sso.CONNECTORS, ids=lambda connector: connector.name)
+def test_every_connector_is_rendered_from_its_census_row(
+    portal: Recorder, connector: conventions.sso.Connector
+) -> None:
+    """Its identifier is its name in the clear, and what is sealed of it is read from its own keys of the connectors' Secret."""
+    oidc = configuration(portal)['identity_providers']['oidc']
+    (rendered,) = [it for it in oidc['clients'] if it['client_id'] == connector.name]
+
+    def sealed(key: str) -> str:
+        (path,) = [
+            path
+            for path in SECRET.findall(raw_configuration(portal))
+            if secret_file(portal, path) == (conventions.sealed.CONNECTOR_SECRETS.name, key)
+        ]
+        return f'secret:{path}'
+
+    assert rendered['client_secret'] == sealed(conventions.sealed.connector_digest_key(connector))
+    if connector.redirects is conventions.sso.Redirects.SEALED:
+        assert rendered['redirect_uris'] == [sealed(conventions.sealed.connector_redirect_key(connector))]
+    else:
+        assert rendered['redirect_uris'] == list(connector.redirects)
+    assert rendered['token_endpoint_auth_method'] == connector.token_endpoint_auth.value
+    assert (rendered['public'], rendered['require_pkce'], rendered['pkce_challenge_method']) == (False, True, 'S256')
+
+
+@pytest.mark.parametrize('connector', conventions.sso.CONNECTORS, ids=lambda connector: connector.name)
+def test_every_connectors_tokens_are_ones_its_resource_server_takes(
+    portal: Recorder, connector: conventions.sso.Connector
+) -> None:
+    """The memory service's own check and challenge are the other side: the algorithm it verifies, the audience it is handed, the scopes it has a caller ask for.
+
+    The portal grants an audience the request does not name only in the
+    implicit mode, and issues a refresh token only to a client with its grant.
+    A scope beyond the ones the service asks for is one nothing here needs.
+    """
+    oidc = configuration(portal)['identity_providers']['oidc']
+    (rendered,) = [it for it in oidc['clients'] if it['client_id'] == connector.name]
+    assert connector.resource == conventions.sso.MEMORY_APPLICATION, 'a resource server this case does not know'
+    audience = conventions.sso.audience(conventions.routes.EXPOSURES[connector.resource])
+    taking = server.Tokens(issuer=conventions.sso.issuer(EXPOSURE).url, audience=audience)
+
+    assert rendered['access_token_signed_response_alg'] == taking.algorithm
+    assert rendered['audience'] == [taking.audience]
+    assert rendered['requested_audience_mode'] == 'implicit'
+    assert sorted(rendered['scopes']) == sorted(server.SCOPES)
+    assert {'authorization_code', 'refresh_token'} <= set(rendered['grant_types'])
+
+
+@pytest.mark.parametrize('connector', conventions.sso.CONNECTORS, ids=lambda connector: connector.name)
+def test_every_connector_is_under_a_lifespan_the_configuration_defines(
+    portal: Recorder, connector: conventions.sso.Connector
+) -> None:
+    """One it names and does not find stops the server at its start, and one it does not name leaves it the default, whose refresh token is gone between two conversations."""
+    oidc = configuration(portal)['identity_providers']['oidc']
+    (rendered,) = [it for it in oidc['clients'] if it['client_id'] == connector.name]
+    lifespan = oidc['lifespans']['custom'][rendered['lifespan']]
+
+    assert lifespan == {
+        'access_token': conventions.duration(CONNECTOR_ACCESS_TOKEN),
+        'refresh_token': conventions.duration(CONNECTOR_REFRESH_TOKEN),
+    }
+
+
+@pytest.mark.parametrize(
+    'client', (*conventions.sso.CLIENTS, *conventions.sso.CONNECTORS), ids=lambda client: client.name
+)
 def test_every_clients_policy_admits_its_grants_in_order_and_denies_everyone_else(
-    portal: Recorder, client: conventions.sso.Client
+    portal: Recorder, client: conventions.sso.Client | conventions.sso.Connector
 ) -> None:
     """Authelia's own default is `two_factor`, which would admit any subject the portal knows."""
     oidc = configuration(portal)['identity_providers']['oidc']
@@ -992,12 +1076,13 @@ EOF
 
 #: Writes a test value into every file the configuration and the server's
 #: variables read, as the pod's Secrets would: a key pair for the provider, a
-#: client identifier and a hashed secret for each client, and `TEST_SECRET`
-#: for each of the server's own secrets. The configuration's `secret` paths are
+#: client identifier and a hashed secret for each client, a hashed secret for
+#: each connector and an address for each whose own is sealed, and
+#: `TEST_SECRET` for each of the server's own secrets. The configuration's `secret` paths are
 #: rewritten to where the values are written, since the root is read-only, and
 #: so is the Redis it dials, to `REDIS_AT`.
 FILL = """set -eu
-mkdir -p /tmp/config-secrets /tmp/secrets
+mkdir -p /tmp/config-secrets /tmp/connector-secrets /tmp/secrets
 cd /tmp/config-secrets
 authelia crypto pair rsa generate --directory . >/dev/null
 mv private.pem {jwks}
@@ -1006,12 +1091,18 @@ for key in {secrets}; do
   authelia crypto hash generate pbkdf2 --variant sha512 --password "secret-$key" --no-confirm \\
     | sed 's/^Digest: //' | tr -d '\\n' > "$key"
 done
+cd /tmp/connector-secrets
+for key in {digests}; do
+  authelia crypto hash generate pbkdf2 --variant sha512 --password "secret-$key" --no-confirm \\
+    | sed 's/^Digest: //' | tr -d '\\n' > "$key"
+done
+for key in {redirects}; do printf %s "https://vendor.example/$key" > "$key"; done
 for variable in {variables}; do
   file=/tmp/secrets/$variable
   printf %s "$TEST_SECRET" > "$file"
   export "$variable=$file"
 done
-sed -e 's#{directory}/#/tmp/config-secrets/#g' -e "s#{redis}#$REDIS_AT#" {configuration} > /tmp/configuration.yml
+sed -e 's#{config}/#/tmp/config-secrets/#g' -e 's#{connectors}/#/tmp/connector-secrets/#g' -e "s#{redis}#$REDIS_AT#" {configuration} > /tmp/configuration.yml
 """
 
 
@@ -1022,14 +1113,24 @@ def users_file(monitor: Recorder) -> str:
 def _server_script(monitor: Recorder, then: str) -> str:
     variables = env(container_of(monitor))
     keys = CONFIG_SECRETS.keys
-    (directory,) = {path.rsplit('/', 1)[0] for path in SECRET.findall(raw_configuration(monitor))}
+    # Where the configuration reads each Secret's files.
+    directories = {
+        secret_file(monitor, path)[0]: path.rsplit('/', 1)[0] for path in SECRET.findall(raw_configuration(monitor))
+    }
     return (
         FILL.format(
             jwks='OIDC_JWKS_ISSUER_PRIVATE_KEY',
             ids=' '.join(key for key in keys if key.endswith('_ID')),
             secrets=' '.join(key for key in keys if key.endswith('_SECRET')),
             variables=' '.join(name for name in variables if name.endswith('_FILE')),
-            directory=directory,
+            digests=' '.join(conventions.sealed.connector_digest_key(it) for it in conventions.sso.CONNECTORS),
+            redirects=' '.join(
+                conventions.sealed.connector_redirect_key(it)
+                for it in conventions.sso.CONNECTORS
+                if it.redirects is conventions.sso.Redirects.SEALED
+            ),
+            config=directories[CONFIG_SECRETS.name],
+            connectors=directories[conventions.sealed.CONNECTOR_SECRETS.name],
             redis=configuration(monitor)['session']['redis']['host'],
             configuration=CONFIGURATION,
         )

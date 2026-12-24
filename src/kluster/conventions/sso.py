@@ -67,8 +67,8 @@ cluster goes to a Service by its name in the cluster.
 server here with a token the portal issues for it. None of what makes a
 `Client` holds of one. Its redirect addresses are at the vendor's host, it is
 no application of the installation, and every connector calls one resource
-server, where a client has an application of its own. The portal registers none
-of them yet: its component reads `CLIENTS` alone.
+server, where a client has an application of its own. The portal registers each
+of them beside the clients (`kluster.components.apps.authelia`).
 
 Authelia's access-control rules for the applications behind the gate are its
 own configuration and stay in its component: they are keyed by route, not by
@@ -383,7 +383,7 @@ def issuer(exposure: Exposure) -> Issuer:
 _ADMINS = 'admins'
 _USERS = 'users'
 
-#: Every client the portal registers.
+#: Every application the portal signs people in to.
 CLIENTS: tuple[Client, ...] = (
     Client(
         'immich',

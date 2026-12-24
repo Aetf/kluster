@@ -1,7 +1,8 @@
 """The portal: Authelia, its sessions' Redis, and the authentication canary with its target (rfc-008 §5.2).
 
 Authelia is two things to the installation. It is the OpenID Connect provider
-every client of `conventions.sso.CLIENTS` signs in through, and it is the
+every client of `conventions.sso.CLIENTS` and every connector of
+`conventions.sso.CONNECTORS` signs in through, and it is the
 portal the gate asks (`kluster.components.apps.exposure.PORTAL`): the ExternalAuth filter on a
 gated route asks one of its `ExtAuthz` endpoints before the request goes on.
 This component serves what `PORTAL` names -- its namespace, the Service and
@@ -15,9 +16,10 @@ portal's own route does not publish to the internet already.
 **The namespace is the legacy server's**, `serving-system`, because the
 ported ciphertexts open there alone (rfc-008 §4.6): `SECRETS`, the server's
 own secrets, and `CONFIG_SECRETS`, the OpenID Connect provider's key and each
-client's identifier and secret, both ported as they are; and the storage
+client's identifier and secret, both ported as they are; the storage
 encryption key, `conventions.sealed.AUTHELIA_STORAGE_KEY`, sealed strict from
-the escrow and read from a Secret of its own. The server reads its own secrets
+the escrow and read from a Secret of its own; and the connectors' values,
+`conventions.sealed.CONNECTOR_SECRETS`, in one of their own too. The server reads its own secrets
 as `AUTHELIA_<key>_FILE` variables naming a mounted file each, and the
 provider's through its configuration's `secret` template function, which
 reads a mounted file the same way: the configuration, a ConfigMap, holds no
@@ -32,6 +34,14 @@ access-control rules, denying by default, one for each gated row of the
 census (`access_rules`) and the canary's; and the notifier, plain SMTP to the
 relay (`kluster.components.apps.exim`), whose admission of a sender is the label
 the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
+
+**A connector is a client whose token another server here checks**
+(declarative/workloads.md §4, "Resource server"). Each is rendered from its row
+of the census, and how long its tokens last is `CONNECTOR_ACCESS_TOKEN` and
+`CONNECTOR_REFRESH_TOKEN`. The policy is read at authorization alone: a refresh
+token outlives any change to the account that signed in (threat-model.md
+§2.10). The server reads the values of `CONNECTOR_SECRETS` at its start, so a
+secret drawn again reaches it by the restart the changed Secret makes.
 
 **What the gate does not guard is held here** (`Portal`):
 
@@ -166,6 +176,7 @@ claim's release Job does (`claim`).
 from __future__ import annotations
 
 import datetime as dt
+import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -222,6 +233,8 @@ __all__ = (
     'CANARY_USER',
     'CONFIGURATION',
     'CONFIG_SECRETS',
+    'CONNECTOR_ACCESS_TOKEN',
+    'CONNECTOR_REFRESH_TOKEN',
     'DATA',
     'EVENT_WINDOW',
     'FIND_TIME',
@@ -299,6 +312,7 @@ CONFIG_SECRETS = PortedSecret(
 #: Where each Secret is mounted, a directory of one file per data key.
 _SECRETS_DIRECTORY = '/secrets/authelia'
 _CONFIG_SECRETS_DIRECTORY = '/secrets/authelia-config'
+_CONNECTOR_SECRETS_DIRECTORY = '/secrets/connector-secrets'
 _STORAGE_KEY_DIRECTORY = '/secrets/storage-key'
 
 #: Where the configuration is mounted, and the file it lands under in its
@@ -450,6 +464,18 @@ _REQUEST_WAIT = conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT + dt.timedelta(seconds
 #: docstring, under what the gate does not guard. A Basic client's requests
 #: come in bursts, and each verification is an argon2id of the stored hash.
 BASIC_CACHE = dt.timedelta(minutes=5)
+
+#: How long an access token of a connector is good for. Its resource server
+#: checks it without asking the portal, so this is also how long one already
+#: issued works after its connector is cut off. It is Authelia's own default,
+#: stated because that bound is relied on (threat-model.md §2.10).
+CONNECTOR_ACCESS_TOKEN = dt.timedelta(hours=1)
+
+#: How long a connector may go unused before a person signs it in again: the
+#: life of a refresh token, which the portal replaces at each refresh with one
+#: that has the whole of it ahead. Authelia's default, an hour and a half, is
+#: shorter than the time between two conversations.
+CONNECTOR_REFRESH_TOKEN = dt.timedelta(days=30)
 
 #: The window an alert on single events counts over: one event fires it, and
 #: it resolves one window after the last.
@@ -705,18 +731,34 @@ class _Client:
     redirect_uris: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _Connector:
+    name: str
+    secret: str
+    grants: tuple[_Grant, ...]
+    audience: str
+    token_endpoint_auth: str
+    redirect_uris: tuple[str, ...]
+    """Each as the YAML value the template writes, since one may be an
+    expression that reads a file."""
+
+
 #: Where the template puts a value under a key of an item of `clients` or of
 #: `jwks`: the indentation a value of several lines is given as a block.
 _ITEM_VALUE_INDENT = 10
 
 
-def _secret(key: str) -> str:
-    """The template expression Authelia replaces with the file of `CONFIG_SECRETS`' `key`, as a value of an item.
+def _secret(key: str, directory: str = _CONFIG_SECRETS_DIRECTORY) -> str:
+    """The template expression Authelia replaces with the file `key` of the Secret mounted at `directory`, as a value of an item.
 
     `mindent` makes a value of several lines a block scalar at
     `_ITEM_VALUE_INDENT`, and `msquote` quotes a value of one line.
     """
-    return f'{{{{ secret "{_CONFIG_SECRETS_DIRECTORY}/{key}" | mindent {_ITEM_VALUE_INDENT} "|" | msquote }}}}'
+    return f'{{{{ secret "{directory}/{key}" | mindent {_ITEM_VALUE_INDENT} "|" | msquote }}}}'
+
+
+def _grants(policy: Iterable[conventions.sso.Grant]) -> tuple[_Grant, ...]:
+    return tuple(_Grant(grant.factor.value, _subject(Group(grant.group))) for grant in policy)
 
 
 def _client(client: conventions.sso.Client) -> _Client:
@@ -725,7 +767,7 @@ def _client(client: conventions.sso.Client) -> _Client:
         name=client.name,
         id=_secret(_client_key(client, 'ID')),
         secret=_secret(_client_key(client, 'SECRET')),
-        grants=tuple(_Grant(grant.factor.value, _subject(Group(grant.group))) for grant in client.policy),
+        grants=_grants(client.policy),
         id_token=tuple(claim.value for claim in client.id_token),
         pkce=client.pkce,
         token_endpoint_auth=client.token_endpoint_auth.value,
@@ -734,6 +776,21 @@ def _client(client: conventions.sso.Client) -> _Client:
         # that may use the refresh grant.
         grant_types=('refresh_token', 'authorization_code') if refresh else ('authorization_code',),
         redirect_uris=conventions.sso.redirect_uris(client),
+    )
+
+
+def _connector(connector: conventions.sso.Connector) -> _Connector:
+    if connector.redirects is conventions.sso.Redirects.SEALED:
+        redirects = (_secret(conventions.sealed.connector_redirect_key(connector), _CONNECTOR_SECRETS_DIRECTORY),)
+    else:
+        redirects = tuple(json.dumps(address) for address in connector.redirects)
+    return _Connector(
+        name=connector.name,
+        secret=_secret(conventions.sealed.connector_digest_key(connector), _CONNECTOR_SECRETS_DIRECTORY),
+        grants=_grants(connector.policy),
+        audience=conventions.sso.audience(conventions.routes.EXPOSURES[connector.resource]),
+        token_endpoint_auth=connector.token_endpoint_auth.value,
+        redirect_uris=redirects,
     )
 
 
@@ -800,6 +857,9 @@ def portal_configuration(exposure: Exposure, *, redis_host: str, redis_port: str
         jwks_key=_secret(_JWKS_KEY),
         clients=clients,
         claims=tuple(client for client in clients if client.id_token),
+        connectors=tuple(_connector(connector) for connector in conventions.sso.CONNECTORS),
+        connector_access_token=conventions.duration(CONNECTOR_ACCESS_TOKEN),
+        connector_refresh_token=conventions.duration(CONNECTOR_REFRESH_TOKEN),
     )
 
 
@@ -830,6 +890,7 @@ def _server(
     config: pulumi.Input[str],
     secrets: pulumi.Input[str],
     config_secrets: pulumi.Input[str],
+    connector_secrets: pulumi.Input[str],
     storage: Claim,
     redis: Store,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
@@ -919,6 +980,9 @@ def _server(
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=CONFIGURATION, sub_path=_CONFIG_FILE, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='secrets', mount_path=_SECRETS_DIRECTORY, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='config-secrets', mount_path=_CONFIG_SECRETS_DIRECTORY, read_only=True),
+            k8s.core.v1.VolumeMountArgs(
+                name='connector-secrets', mount_path=_CONNECTOR_SECRETS_DIRECTORY, read_only=True
+            ),
             k8s.core.v1.VolumeMountArgs(name='storage-key', mount_path=_STORAGE_KEY_DIRECTORY, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='storage', mount_path=DATA),
         ],
@@ -937,6 +1001,7 @@ def _server(
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
             _secret_volume('secrets', secrets),
             _secret_volume('config-secrets', config_secrets),
+            _secret_volume('connector-secrets', connector_secrets),
             _secret_volume('storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY.name),
             storage,
         ],
@@ -1125,8 +1190,9 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     `image`, `redis_image`, `canary_image` and `target_image` are the pins of
     the server, its Redis, the canary's curl and its target. `secrets`
     and `config_secrets` are the ciphertexts `kluster.lib.k8s.sealed_ciphertext`
-    reads for the ported `SECRETS` and `CONFIG_SECRETS`, `storage_key` the one
-    it reads for `conventions.sealed.AUTHELIA_STORAGE_KEY`, and `writer_key` the
+    reads for the ported `SECRETS` and `CONFIG_SECRETS`, `connector_secrets` and
+    `storage_key` the ones it reads for `conventions.sealed.CONNECTOR_SECRETS`
+    and `conventions.sealed.AUTHELIA_STORAGE_KEY`, and `writer_key` the
     ciphertext of the namespace's sealed writer key, which the claim's backups
     carry. `gated` is each namespace whose routes the gate guards, which the
     grant names beside the canary's. `fronts` is what the program read for
@@ -1138,6 +1204,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     canary_namespace: ApplicationNamespace
     secrets: crds.bitnami.v1alpha1.SealedSecret
     config_secrets: crds.bitnami.v1alpha1.SealedSecret
+    connector_secrets: crds.bitnami.v1alpha1.SealedSecret
     storage_key: crds.bitnami.v1alpha1.SealedSecret
     config: k8s.core.v1.ConfigMap
     data: Claim
@@ -1165,6 +1232,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         target_image: ImagePin,
         secrets: Ciphertext,
         config_secrets: Ciphertext,
+        connector_secrets: Ciphertext,
         storage_key: Ciphertext,
         writer_key: Ciphertext,
         gated: Sequence[str],
@@ -1190,6 +1258,12 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         self.secrets = sealed_value(f'{name}-secrets', SECRETS, ciphertext=secrets, opts=behind)
         self.config_secrets = sealed_value(
             f'{name}-config-secrets', CONFIG_SECRETS, ciphertext=config_secrets, opts=behind
+        )
+        self.connector_secrets = sealed_value(
+            f'{name}-connector-secrets',
+            conventions.sealed.CONNECTOR_SECRETS,
+            ciphertext=connector_secrets,
+            opts=behind,
         )
         self.storage_key = sealed_value(
             f'{name}-storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY, ciphertext=storage_key, opts=behind
@@ -1259,6 +1333,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                     self.config.metadata.name,
                     self.secrets.metadata.name,
                     self.config_secrets.metadata.name,
+                    self.connector_secrets.metadata.name,
                     self.data,
                     sessions,
                 ),

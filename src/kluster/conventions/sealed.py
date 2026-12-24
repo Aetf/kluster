@@ -456,7 +456,6 @@ CONNECTOR_SECRETS = SealedValue(
     ),
     stack=STACK_NAMES.apps,
     sealed_by=SealingCommand('connector-secrets', 'generate'),
-    unread='the portal registers no connector until the memory service they call is deployed and every key is sealed',
 )
 
 

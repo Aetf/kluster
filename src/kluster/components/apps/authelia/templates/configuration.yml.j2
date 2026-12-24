@@ -149,8 +149,15 @@ identity_providers:
         - revocation
         - introspection
         - userinfo
+    # How long a connector's tokens last. The other clients keep Authelia's
+    # defaults, as does every token this leaves out.
+    lifespans:
+      custom:
+        connector:
+          access_token: {{ connector_access_token | tojson }}
+          refresh_token: {{ connector_refresh_token | tojson }}
     authorization_policies:
-{%- for client in clients %}
+{%- for client in clients + connectors %}
       {{ client.name }}:
         default_policy: deny
         rules:
@@ -186,4 +193,29 @@ identity_providers:
         scopes: {{ client.scopes | tojson }}
         grant_types: {{ client.grant_types | tojson }}
         redirect_uris: {{ client.redirect_uris | tojson }}
+{%- endfor %}
+{%- for connector in connectors %}
+      - client_id: {{ connector.name | tojson }}
+        client_name: {{ connector.name | tojson }}
+        client_secret: {{ connector.secret }}
+        public: false
+        authorization_policy: {{ connector.name | tojson }}
+        require_pkce: true
+        pkce_challenge_method: S256
+        token_endpoint_auth_method: {{ connector.token_endpoint_auth | tojson }}
+        response_types: ["code"]
+        scopes: ["openid", "offline_access"]
+        grant_types: ["refresh_token", "authorization_code"]
+        # An algorithm here makes the access token a JWT, which the resource
+        # server checks by the published keys; the default is an opaque one.
+        access_token_signed_response_alg: RS256
+        audience: [{{ connector.audience | tojson }}]
+        # `explicit`, the default, would grant the audience only to a request
+        # with an `audience` parameter, which MCP clients do not send.
+        requested_audience_mode: implicit
+        lifespan: connector
+        redirect_uris:
+{%- for address in connector.redirect_uris %}
+          - {{ address }}
+{%- endfor %}
 {%- endfor %}

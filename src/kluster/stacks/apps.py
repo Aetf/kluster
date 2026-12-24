@@ -214,6 +214,7 @@ async def main() -> None:
         target_image=versions.image['auth-canary-target'],
         secrets=sealed_ciphertext(authelia.SECRETS, sealed),
         config_secrets=sealed_ciphertext(authelia.CONFIG_SECRETS, sealed),
+        connector_secrets=sealed_ciphertext(conventions.sealed.CONNECTOR_SECRETS, sealed),
         storage_key=sealed_ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, sealed),
         writer_key=_writer_key(authelia.NAMESPACE, sealed),
         gated=[
