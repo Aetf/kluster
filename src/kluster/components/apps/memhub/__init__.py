@@ -2,7 +2,8 @@
 
 One pod runs this package's two other modules, which are a program of their
 own: `store` keeps the directory, which says which paths are notes, how one is
-replaced, what its front matter must hold, and the search; `server` is the MCP
+changed, what its front matter must hold, what the index leads to, and the
+search; `server` is the MCP
 server over it, the tools, the token check and the health answer. Neither
 imports anything of `kluster`: the component renders both files into one
 ConfigMap (`PROGRAM`), and the image is the runtime alone, the interpreter with
@@ -19,19 +20,19 @@ says, whether the NAS answers, is the kubelet's to read and nobody's outside.
 **It reaches one directory of the NAS** (`NOTES`), mounted alone, so the rest
 of the vault and of the export is outside the mount. The directory holds the
 rules every surface loads first (`RULES`), the memories, and the notes other
-agents keep there, and whoever the service admits reads and writes them all,
-the rules among them. The service runs at the home site, as every pod that
-mounts the export does. The export squashes every client, so what the pod
-writes is the anonymous user's whatever it runs as; it runs as the owner's
-number (`USER`), so that the worker's own checks of who owns a file agree with
-the server's.
+agents keep there. Whoever the service admits reads and writes them all, the
+rules among them, and deletes any but the index and the rules' own file. The
+service runs at the home site, as every pod that mounts the export does. The
+export squashes every client, so what the pod writes is the anonymous user's
+whatever it runs as; it runs as the owner's number (`USER`), so that the
+worker's own checks of who owns a file agree with the server's.
 
-**One server at a time, but for a moment.** A replacement of a note is a
+**One server at a time, but for a moment.** A change of a note is a
 compare-and-swap that is exact within one process, so a rollout stops the old
 pod before it starts the new one, and waits for the calls the old one has in
 hand (`GRACE_PERIOD`). A pod deleted or evicted is replaced at once, while it
-ends the calls it has in hand, so for at most `store.DEADLINE` a write in each
-may compare without the other, as a write here and one syncthing brings may at
+ends the calls it has in hand, so for at most `store.DEADLINE` a change in each
+may compare without the other, as a change here and one syncthing brings may at
 any time.
 
 **While the NAS is away** a call answers that the directory did not, the
@@ -323,7 +324,7 @@ class Memhub(Component, pulumi_type='kluster:apps:Memhub'):
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=1,
                 # A rollout runs no two servers over the directory, which would
-                # each compare and replace a note without the other.
+                # each compare and change a note without the other.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
                 template=k8s.core.v1.PodTemplateSpecArgs(

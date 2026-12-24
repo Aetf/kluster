@@ -580,9 +580,11 @@ token reaches**: they read the web, as sessions do, and write the same
 notes. The vendor itself is a platform (§2.6).
 
 -   **What one reaches** is the whole of the notes' directory on the NAS
-    (`kluster.components.apps.memhub.NOTES`), to read and to write: the
-    rules every surface loads first, the memories, and the notes other
-    agents keep there. It reaches nothing else of the NAS or of the
+    (`kluster.components.apps.memhub.NOTES`), to read, to write and to
+    delete: the rules every surface loads first, the memories and their
+    index, and the notes other agents keep there. The index and the
+    rules' own file are the two it cannot delete, and it can empty both
+    by a write. It reaches nothing else of the NAS or of the
     installation.
 -   **Who may hold a token.** A connector's first tokens take an
     authorization at the portal, in a browser signed in with two factors
@@ -618,15 +620,17 @@ notes. The vendor itself is a platform (§2.6).
     again and pasted into the surface is the rotation, under which its
     refresh token goes on working. Nothing done to the account cuts a
     connector off.
--   **What is left of a write.** A note written through the service names
+-   **What is left of a write or a deletion.** A note written through the service names
     in `source` the connector whose token wrote it, whatever the caller
     sent; a file with no front matter, the rules' among them, names none.
     The service logs each write with the connector, the path and the hash
-    written, and the log is kept for
-    `kluster.components.monitoring.logs.RETENTION`. Neither the service
-    nor the NAS keeps the note a write replaces, and syncthing carries
-    the new one to the operator's devices. A note is data to whoever
-    reads it.
+    written, and each deletion with the hash the note had, and the log is
+    kept for `kluster.components.monitoring.logs.RETENTION`. Of a deletion
+    that line is all that is left. Neither the service nor the NAS keeps
+    a note that was replaced or deleted, and syncthing carries the change
+    to the operator's devices. A surface that asks before a
+    destructive call can ask before each, since the tools say that they
+    are (`destructiveHint`). A note is data to whoever reads it.
 
 ## 3. What is defended
 

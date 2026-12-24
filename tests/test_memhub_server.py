@@ -32,7 +32,7 @@ from packaging.requirements import Requirement
 from starlette.testclient import TestClient
 
 from kluster.components.apps.memhub import server
-from kluster.components.apps.memhub.store import CUT, Store
+from kluster.components.apps.memhub.store import CUT, INDEX_FILE, Store
 
 AUDIENCE = 'https://memory.example.org/notes'
 CONNECTOR = 'a-connector'
@@ -92,7 +92,7 @@ def root(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def service(root: Path, issuer: Issuer) -> Generator[TestClient]:
-    app = server.application(Store(root, deadline=3600), rules='rules.md', issuer=issuer.address, audience=AUDIENCE)
+    app = server.application(Store(root, rules='rules.md', deadline=3600), issuer=issuer.address, audience=AUDIENCE)
     with TestClient(app, base_url='https://memory.example.org') as client:
         yield client
 
@@ -197,6 +197,7 @@ def test_a_surface_loads_the_memory_and_finds_reads_and_replaces_a_note(
         'rules': f'{RULES}An imported rule.\n@missing.md\n',
         'files': ['rules.md', 'imported.md'],
         'left': [{'path': 'missing.md', 'why': 'there is no note missing.md'}],
+        'index': '',
         'conflicts': ['a.sync-conflict-20261224-101010-ABCDEFG.md'],
         'notes': [{'path': 'a.md', 'name': 'a note', 'description': 'what it says'}],
         'omitted': 0,
@@ -214,12 +215,40 @@ def test_a_surface_loads_the_memory_and_finds_reads_and_replaces_a_note(
     assert 'The text.' in again['content']
 
 
-def test_an_answer_over_its_bound_loses_the_end_of_the_index_and_nothing_of_the_rules(
-    root: Path, service: TestClient, issuer: Issuer, monkeypatch: pytest.MonkeyPatch
+def test_a_surface_gives_a_note_its_line_in_the_index_and_takes_both_away(
+    root: Path, service: TestClient, issuer: Issuer
 ) -> None:
-    monkeypatch.setattr(server, 'MAX_ANSWER', 2000)
+    (root / 'memory').mkdir()
+    (root / INDEX_FILE).write_text('# Index\n')
+    token = issuer.token()
+
+    created = call(service, token, 'write', path='memory/a.md', content=NOTE)['structuredContent']
+    loose = call(service, token, 'bootstrap')['structuredContent']
+    line = '- [A note](a.md)\n'
+    lined = call(service, token, 'edit', path=INDEX_FILE, old_text='# Index\n', new_text=f'# Index\n{line}')
+    led = call(service, token, 'bootstrap')['structuredContent']
+    deleted = call(service, token, 'delete', path='memory/a.md', expected_hash=created['hash'])['structuredContent']
+    call(service, token, 'edit', path=INDEX_FILE, old_text=line, new_text='')
+
+    assert created['todo']
+    assert [each['path'] for each in loose['notes']] == ['memory/a.md']
+    assert lined['structuredContent']['source'] is None
+    assert (led['index'], led['notes']) == (f'# Index\n{line}', [])
+    assert deleted == {'path': 'memory/a.md', 'linked_from': [INDEX_FILE]}
+    assert (root / INDEX_FILE).read_text() == '# Index\n'
+    assert not (root / 'memory' / 'a.md').exists()
+
+
+@pytest.mark.parametrize(('lines', 'cut'), [(10, False), (300, True)], ids=['the notes', 'the index too'])
+def test_an_answer_over_its_bound_loses_the_notes_first_then_the_index_and_nothing_of_the_rules(
+    root: Path, service: TestClient, issuer: Issuer, monkeypatch: pytest.MonkeyPatch, lines: int, cut: bool
+) -> None:
+    monkeypatch.setattr(server, 'MAX_ANSWER', 3000)
     (root / 'rules.md').write_text(f'{RULES}@imported.md\n')
     (root / 'imported.md').write_text('"Quoted."\n' * 50)
+    (root / 'memory').mkdir()
+    index = 'A "line".\n' * lines
+    (root / INDEX_FILE).write_text(index)
     paths = [f'{number}.md' for number in range(10, 60)]
     for path in paths:
         (root / path).write_text(NOTE)
@@ -227,29 +256,17 @@ def test_an_answer_over_its_bound_loses_the_end_of_the_index_and_nothing_of_the_
     answer = call(service, issuer.token(), 'bootstrap')
     loaded = answer['structuredContent']
 
-    assert len(answer['content'][0]['text']) <= 2000
+    assert len(answer['content'][0]['text']) <= 3000
     assert loaded['rules'] == RULES + '"Quoted."\n' * 50
+    if cut:
+        assert loaded['index'].endswith(CUT)
+        assert index.startswith(loaded['index'].removesuffix(CUT))
+    else:
+        assert loaded['index'] == index
     kept = [each['path'] for each in loaded['notes']]
-    assert kept
+    assert bool(kept) is not cut
     assert kept == paths[: len(kept)]
     assert loaded['omitted'] == len(paths) - len(kept)
-
-
-def test_an_index_with_no_room_for_whole_descriptions_keeps_the_start_of_each(
-    root: Path, service: TestClient, issuer: Issuer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(server, 'MAX_ANSWER', 2000)
-    paths = [f'{number}.md' for number in range(10, 20)]
-    for path in paths:
-        (root / path).write_text(NOTE.replace('what it says', 'what it says ' * 20))
-
-    loaded = call(service, issuer.token(), 'bootstrap')['structuredContent']
-
-    assert [each['path'] for each in loaded['notes']] == paths
-    (described,) = {each['description'] for each in loaded['notes']}
-    assert described.startswith('what it says')
-    assert described.endswith(CUT)
-    assert loaded['omitted'] == 0
 
 
 def test_a_file_without_front_matter_is_replaced_without_a_source(
@@ -274,16 +291,23 @@ def test_a_note_says_which_connector_wrote_it_whatever_it_was_sent_with(
     assert re.findall('^source: .*$', (root / 'a.md').read_text(), re.MULTILINE) == ['source: "the-writer"']
 
 
-def test_a_write_over_a_note_that_changed_is_told_its_current_hash(
+def test_what_an_edit_answers_lets_its_caller_change_no_text_it_has_not_read(
     root: Path, service: TestClient, issuer: Issuer
 ) -> None:
-    (root / 'a.md').write_text(NOTE)
-    current = call(service, issuer.token(), 'read', path='a.md')['structuredContent']['hash']
+    (root / 'a.md').write_text(NOTE.replace('The body.', 'One. Two.'))
+    a, b = issuer.token(), issuer.token({'client_id': 'another-connector'})
 
-    refused = call(service, issuer.token(), 'write', path='a.md', content=NOTE, expected_hash='0' * 64)
+    known = call(service, a, 'read', path='a.md')['structuredContent']['hash']
+    call(service, b, 'edit', path='a.md', old_text='Two.', new_text='Theirs.')
+    edited = call(service, a, 'edit', path='a.md', old_text='One.', new_text='Mine.')
+    refused = told(call(service, a, 'delete', path='a.md', expected_hash=known))
 
-    assert current in told(refused)
-    assert (root / 'a.md').read_text() == NOTE
+    # Whatever A was answered that could pass for a hash.
+    held = {known, *re.findall('[0-9a-f]{64}', json.dumps(edited) + refused)}
+    for each in held:
+        told(call(service, a, 'write', path='a.md', content=NOTE, expected_hash=each))
+        told(call(service, a, 'delete', path='a.md', expected_hash=each))
+    assert 'Mine. Theirs.' in (root / 'a.md').read_text()
 
 
 def test_a_call_in_a_session_the_server_does_not_know_is_answered(service: TestClient, issuer: Issuer) -> None:
@@ -317,7 +341,7 @@ def test_health_says_whether_the_directory_answers_and_a_call_says_that_it_does_
 def test_an_audience_the_metadata_would_spell_otherwise_is_refused(root: Path, audience: str) -> None:
     with pytest.raises(ValueError, match=re.escape(repr(audience))):
         server.application(
-            Store(root, deadline=3600), rules='rules.md', issuer='https://auth.example.org', audience=audience
+            Store(root, rules='rules.md', deadline=3600), issuer='https://auth.example.org', audience=audience
         )
 
 

@@ -1,10 +1,10 @@
-"""The memory service: an MCP server over HTTP whose tools read, search and write the notes of one directory.
+"""The memory service: an MCP server over HTTP whose tools read, search, write, edit and delete the notes of one directory.
 
     python -m <package>.server --directory /memory --rules rules/rules.md --issuer https://auth.example --audience https://memory.example/mcp --port 8080 --keep-alive 75
 
-The tools are `bootstrap`, `search`, `read` and `write`, over `store.Store`,
-which holds what a note is and how one is replaced. The server keeps no
-session and no state, so a restart loses a caller nothing.
+Each tool is a call of `store.Store`, which holds what a note is, what may be
+done to one, and what the index leads to. The server keeps no session and no
+state, so a restart loses a caller nothing.
 
 **It is a resource server and nothing more.** A caller presents an access
 token that the issuer signed, and the server checks its signature by the
@@ -15,14 +15,16 @@ with a challenge that names the metadata document, which names the issuer.
 metadata document says the resource is, and what a token has to be for.
 
 **`bootstrap` hands over the rules first**: the rules' file, with the files it
-imports in place, and then the index of every other note. The answer is
-bounded (`MAX_ANSWER`), and the index gives way before anything of the rules:
-its descriptions first, cut to the one length that fits, and only then the
-last notes by path.
+imports in place. Then come the index and the notes it does not lead to. The
+answer is bounded (`MAX_ANSWER`), and room is given in that order: the notes
+give way first, the last by path before the others, then the end of the index,
+and only then anything of the rules.
 
-**A note says which connector wrote it.** `write` hands the store the client
-the token was issued to, whatever the note it was sent says. A file with no
-front matter has nowhere to say it, and is replaced without.
+**A note says which connector wrote it.** `write` and `edit` hand the store
+the client the token was issued to, whatever the text they were sent says. A
+file with no front matter has nowhere to say it, and is written without. The
+log names the connector, the path and the hash of every change, a deletion
+among them.
 
 **Without a token** a caller learns the issuer, this server's address and the
 scopes to ask for, from the challenge and the metadata document, and from
@@ -33,7 +35,6 @@ scopes to ask for, from the challenge and the metadata document, and from
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import logging
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -59,6 +60,7 @@ from .store import (
     DEADLINE,
     MAX_DESCRIPTION,
     MAX_NAME,
+    Deleted,
     Document,
     Found,
     Left,
@@ -66,13 +68,12 @@ from .store import (
     Refused,
     Store,
     Unavailable,
-    cut,
-    has_front_matter,
+    Written,
     note_segments,
     weight,
 )
 
-__all__ = ('HEALTH_PATH', 'Bootstrap', 'Tokens', 'Written', 'application', 'main')
+__all__ = ('HEALTH_PATH', 'Bootstrap', 'Edited', 'Tokens', 'application', 'main')
 
 log = logging.getLogger('memhub')
 
@@ -114,36 +115,43 @@ _AS_WRITTEN = TypeAdapter(AnyHttpUrl, config=ConfigDict(url_preserve_empty_path=
 
 @dataclass(frozen=True)
 class Bootstrap:
-    """The rules the operator sets, every other note by its front matter, and the conflict copies there are.
+    """The rules the operator sets, the index of the notes, the notes it does not lead to, and the conflict copies there are.
 
-    `files` are the files the rules are made of, in order, for `read` and
-    `write`. `left` are the imports among them that could not be put in place.
+    `files` are the files the rules are made of, in order, for `read` and the
+    tools that change a note. `left` are the imports among them that could not
+    be put in place.
 
-    A conflict copy is a version of a note that lost to another written at
-    the same time. It is read like a note, and is in no index and no search.
+    `index` is the text of memory/MEMORY.md, empty where there is none. One
+    there is no room for is cut, and ends in ` […]`.
 
-    Where the index has no room for whole descriptions, each is cut to the one
-    length that fits, and marked (`CUT`). With room for none, every note is
-    listed without one, and only then are the last by path left out. `read`
-    and `search` still reach all of it. `omitted` is how many entries of the
-    four lists were left out.
+    A conflict copy is a version of a note that lost to another change of it
+    made at the same time, which may have been its deletion. It is read like a
+    note, and is found by no search.
+
+    `omitted` is how many entries of `files`, `left`, `conflicts` and `notes`
+    there was no room for.
     """
 
     rules: str
     files: list[str]
     left: list[Left]
+    index: str
     conflicts: list[str]
     notes: list[Listed]
     omitted: int
 
 
 @dataclass(frozen=True)
-class Written:
-    """A note as it was written: its hash, for the next write of it, and the `source` its front matter now carries, none where it has no front matter."""
+class Edited:
+    """A note as an `edit` left it: the `source` its front matter now carries, none where it has no front matter, and what the edit leaves to do, if anything.
+
+    It gives no hash. The rest of the note may have changed since it was
+    read, so `read` it again before a `write` or a `delete` of it.
+    """
 
     path: str
-    hash: str
     source: str | None
+    todo: str | None
 
 
 class Tokens(JWTVerifier):
@@ -187,12 +195,9 @@ def _connector() -> str:
     return access.client_id
 
 
-def _bootstrap(store: Store, path: str) -> Bootstrap:
-    """The rules at `path` and the index beside them, in at most `MAX_ANSWER` characters."""
-    index = store.index()
-    room = MAX_ANSWER - weight(Bootstrap('', [], [], [], [], 10**9))
-    rules = store.rules(path, room)
-    room -= weight(rules.text)
+def _bootstrap(store: Store) -> Bootstrap:
+    """The rules, the index and the notes it does not lead to, in at most `MAX_ANSWER` characters."""
+    room = MAX_ANSWER - weight(Bootstrap('', [], [], '', [], [], 10**9))
     omitted = 0
 
     def fitting[T](entries: list[T]) -> list[T]:
@@ -204,34 +209,22 @@ def _bootstrap(store: Store, path: str) -> Bootstrap:
                 return entries[:count]
         return entries
 
-    files, left, conflicts = fitting(rules.files), fitting(rules.left), fitting(index.conflicts)
-    notes = [note for note in index.notes if note.path not in rules.files]
-
-    def described(longest: int) -> list[Listed]:
-        """`notes`, each description cut to `longest` characters, and left out where that is none."""
-        return [
-            dataclasses.replace(note, description=cut(note.description, longest) if longest else None) for note in notes
-        ]
-
-    # The longest every description may keep for all of them to fit: each note keeps the start of its own.
-    low, high = 0, MAX_DESCRIPTION
-    while low < high:
-        middle = (low + high + 1) // 2
-        if sum(weight(note) + len(', ') for note in described(middle)) <= room:
-            low = middle
-        else:
-            high = middle - 1
-    notes = fitting(described(low))
-    return Bootstrap(rules.text, files, left, conflicts, notes, omitted)
+    rules = store.rules(room)
+    room -= weight(rules.text)
+    files, left = fitting(rules.files), fitting(rules.left)
+    index = store.index(room)
+    room -= weight(index.text)
+    conflicts = fitting(index.conflicts)
+    notes = fitting([note for note in index.notes if note.path not in rules.files])
+    return Bootstrap(rules.text, files, left, index.text, conflicts, notes, omitted)
 
 
-def application(store: Store, *, rules: str, issuer: str, audience: str) -> Starlette:
+def application(store: Store, *, issuer: str, audience: str) -> Starlette:
     """The server over `store`, answering at `audience` and at `HEALTH_PATH`.
 
-    `rules` is the path of the rules' file (`Store.rules`). `issuer` is the
-    issuer as its tokens name it. `ValueError` where `audience` is not an
-    address a token can be compared with: `scheme://host/path`, written the
-    way it is normalized.
+    `issuer` is the issuer as its tokens name it. `ValueError` where
+    `audience` is not an address a token can be compared with:
+    `scheme://host/path`, written the way it is normalized.
     """
     address = urlsplit(audience)
     if not address.path.strip('/') or str(AnyHttpUrl(audience)) != audience or audience.endswith('/'):
@@ -255,9 +248,9 @@ def application(store: Store, *, rules: str, issuer: str, audience: str) -> Star
         meta={'anthropic/maxResultSizeChars': MAX_ANSWER},
     )
     def bootstrap() -> Bootstrap:
-        """Load the memory: the rules the operator sets, and the path, name and description of every other note. Where the index has no room for whole descriptions, each is cut to the one length that fits, and marked; with room for none, every note is listed without one, and only then are the last by path left out. Call this first in every conversation."""
+        """Load the memory: the rules the operator sets, then the index of the notes. Call this first in every conversation. `index` is the text of memory/MEMORY.md. Its links are relative to memory/, while `read` takes a path from the top: a link to `a.md` there is memory/a.md, and one to `../b.md` is b.md. `notes` lists the notes the index does not lead to. `conflicts` lists the versions of notes that lost to another change made at the same time. Read each: it may be the only text left. Put what is worth keeping into its note, or into a new note of that name where the note is gone, and only then delete the copy. What there is no room for is left out: the last of `notes` first, and then the end of `index`, which then ends in ` […]`. `omitted` counts the entries left out of the lists: `search` still finds those notes."""
         with _told():
-            return _bootstrap(store, rules)
+            return _bootstrap(store)
 
     @mcp.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
     def search(
@@ -271,9 +264,9 @@ def application(store: Store, *, rules: str, issuer: str, audience: str) -> Star
 
     @mcp.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
     def read(
-        path: Annotated[str, Field(description='The path of a note, as `bootstrap` or `search` gives it.')],
+        path: Annotated[str, Field(description='The path of a note from the top, as `search` gives it.')],
     ) -> Document:
-        """Read one note whole, with the hash that `write` asks for to replace it."""
+        """Read one note whole, with the hash that `write` asks for to replace it, and `delete` to take it away."""
         with _told():
             return store.read(path)
 
@@ -296,16 +289,60 @@ def application(store: Store, *, rules: str, issuer: str, audience: str) -> Star
         expected_hash: Annotated[
             str | None,
             Field(
-                description='The hash `read` or `write` gave for the note this replaces. Leave it out to create a note.'
+                description=(
+                    'The hash the last `read` or `write` of the note gave, to replace it. An `edit` gives none: '
+                    'read the note again after one. Leave it out to create a note.'
+                )
             ),
         ] = None,
     ) -> Written:
-        """Create a note, or replace one. A replacement is refused where the note has changed since it was read: read it again, and merge."""
+        """Create a note, or replace one whole. To change a passage of a note, use `edit`. A replacement is refused where the note has changed since it was read: read it again, and merge. Where the answer has a `todo`, do it."""
         source = _connector()
         with _told():
             written = store.write(path, content, source=source, expected_hash=expected_hash)
-        log.info('%s wrote %s: %s', source, path, written)
-        return Written(path, written, source if has_front_matter(content) else None)
+        log.info('%s wrote %s: %s', source, path, written.hash)
+        return written
+
+    @mcp.tool(annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
+    def edit(
+        path: Annotated[str, Field(description='The path of the note, which exists.')],
+        old_text: Annotated[
+            str,
+            Field(
+                description=(
+                    'The passage to replace, exactly as `read` gives it, line breaks and spaces included. '
+                    'It has to be in the note once: take in as much of the text around it as that needs.'
+                )
+            ),
+        ],
+        new_text: Annotated[str, Field(description='What stands there instead. Empty to take the passage out.')],
+    ) -> Edited:
+        """Replace one passage of a note, and leave the rest as it is. Refused where the passage is not in the note, as when it has changed since it was read: read the note again. Refused where the passage is there more than once: give more of the text around it. The front matter stays valid, as `write` asks. Where the answer has a `todo`, do it."""
+        source = _connector()
+        with _told():
+            written = store.edit(path, old_text, new_text, source=source)
+        log.info('%s edited %s: %s', source, path, written.hash)
+        return Edited(written.path, written.source, written.todo)
+
+    @mcp.tool(annotations={'readOnlyHint': False, 'destructiveHint': True, 'openWorldHint': False})
+    def delete(
+        path: Annotated[str, Field(description='The path of the note, or of a conflict copy.')],
+        expected_hash: Annotated[
+            str,
+            Field(
+                description=(
+                    'The hash the last `read` or `write` of the note gave. '
+                    'An `edit` gives none: read the note again after one.'
+                )
+            ),
+        ],
+    ) -> Deleted:
+        """Delete a note for good: nothing keeps a copy. Refused where the note has changed since it was read: read it again, and see that it should still go. Refused for the index, and for the first of the `files` of the rules: edit those instead. Read a conflict copy first: it may be the only text left. `linked_from` in the answer names the files that still link to the note: edit each, but leave a wiki link that another note of the same name answers."""
+        source = _connector()
+        with _told():
+            deleted = store.delete(path, expected_hash)
+        log.info('%s deleted %s: %s', source, path, expected_hash)
+        return deleted
 
     @mcp.custom_route(HEALTH_PATH, methods=['GET'])
     async def health(_request: Request) -> Response:
@@ -341,7 +378,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         note_segments(arguments.rules)
         app = application(
-            Store(arguments.directory), rules=arguments.rules, issuer=arguments.issuer, audience=arguments.audience
+            Store(arguments.directory, rules=arguments.rules), issuer=arguments.issuer, audience=arguments.audience
         )
     except (Refused, ValueError) as error:
         parser.error(str(error))

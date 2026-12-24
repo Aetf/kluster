@@ -203,14 +203,15 @@ Vendor's page:
 Give the surface its standing instructions first (§5). Then ask it, in a
 new conversation:
 
-> Call `bootstrap` of the memory connector and tell me how many notes the
-> index lists. Then write a note `connector-check.md`, at the top of the
-> notes, that says which surface you are, and read it back.
+> Call `bootstrap` of the memory connector and tell me the first line of
+> the index. Then write a note `connector-check.md`, at the top of the
+> notes, that says which surface you are, read it back, show me what came
+> back, and delete it. The note is a test and is gone at the end, so leave
+> the index alone, whatever the answer to the write says.
 
 It works when the note comes back with a `source` line that names the
-connector. The service writes that line itself, from the token. Then
-delete the note on a machine that syncs the vault, since the service has
-no tool that deletes.
+connector, and the deletion says that no file links to it. The service
+writes that line itself, from the token.
 
 ## 3. Add a connector that is not there yet
 
@@ -342,13 +343,35 @@ Where that is:
 
 The tools:
 
--   `bootstrap` returns the operator's rules, then the path, name and
-    description of every other note.
+-   `bootstrap` returns the operator's rules, then the index of the
+    notes, `memory/MEMORY.md`, and the path, name and description of each
+    note the index does not lead to. The index leads to the notes it
+    links to, and to those that an entry note links to, which is a note
+    whose line there is marked `【入口`.
 -   `search` finds the notes that hold every word of a query.
 -   `read` returns one note whole, with its hash.
--   `write` creates a note, or replaces one when it is given the hash
-    `read` returned. A new note opens with front matter that has a `name`
-    and a `description`.
+-   `write` creates a note, or replaces one whole when it is given the
+    hash `read` returned. A new note opens with front matter that has a
+    `name` and a `description`.
+-   `edit` replaces one passage of a note, given the passage as it stands.
+    Another agent may have changed the rest of the note meanwhile, so the
+    answer gives no hash: `read` the note again before a `write` or a
+    `delete` of it.
+-   `delete` takes a note away for good, given the hash `read` returned.
+    Its answer names the files that still link to the note. A wiki link
+    names a note by its name alone, so one of them may mean another note of
+    that name, and stays.
+
+The index is written like any other note. The answer to a `write` or an
+`edit` says what is left to do. Where nothing leads to the note, it is to
+give it a line in the index, or, for a rule every surface has to load, an
+import in the rules' file. For the index itself, the answer says how full
+it is, and to shorten it only where a session of Claude Code would not
+load it whole: the lines of one subject move into an entry note, which
+one line leads to.
+
+**A surface connected before a tool was added learns of it by the refresh
+its settings offer**, with no new connection and no new secret.
 
 ## 6. Cut one off
 
@@ -420,11 +443,15 @@ says which connector wrote what:
 | The same, and the log says `client registration does not allow this method` | The surface sends the secret the other way | Change `token_endpoint_auth` in the row. The secret stays |
 | It worked, and now asks to sign in again | It was not used for 30 days (`CONNECTOR_REFRESH_TOKEN`), or its secret was drawn again | Sign in again, or paste the new secret |
 | It asks to sign in again every hour | It did not ask for `offline_access`, so it holds no refresh token | Enter the scopes of §1 where the surface has a field for them |
-| `write` answers ``the front matter needs `name` `` or `description` | A new note needs both, a line each, of at most 100 and 1,000 characters | The agent adds them and writes again |
-| `write` answers that the note is over the bytes a note may have | A note is at most 128 KiB | Split it |
-| `write` answers `has changed since it was read` | Another agent or machine wrote the note meanwhile | The agent reads it again, merges, and writes with the new hash |
+| The surface has no `edit` or `delete` | It keeps the list of tools it read before they were there | Refresh the connector's tools in the surface's settings (§5) |
+| `write` or `edit` answers ``the front matter needs `name` `` or `description` | A note with front matter needs both, a line each, of at most 100 and 1,000 characters | The agent adds them and tries again |
+| `write` or `edit` answers that the note is over the bytes a note may have | A note is at most 128 KiB | Split it |
+| `write` or `delete` answers `has changed since it was read` | Another agent or machine changed the note meanwhile, or the agent itself did, by an `edit` | The agent reads it again. It merges and writes with the new hash, or deletes with it if the note should still go |
+| `edit` answers that `old_text` is not in the note, or is there more than once | The passage was changed since it was read, or was not copied exactly, its line ends among it; or it does not tell one place from another | The agent reads the note again and copies the passage, and a longer one where it is there more than once |
+| `write` or `edit` answers `is a conflict copy` | A conflict copy is read and deleted, and not written | The agent reads it, puts what is worth keeping into its note, or into a new note of that name where the note is gone, and only then deletes it |
+| `delete` answers `is loaded by every surface` | The index and the rules' own file are not deleted | The agent edits the file |
 | `write` answers `there is no directory` | The service makes no directories | Use one that exists, or make it on a machine that syncs the vault |
-| A tool answers `the memory directory did not answer` | The NAS is away or slow | Try again later. After a write, read the note back first |
+| A tool answers `the memory directory did not answer` | The NAS is away or slow | Try again later. After a `write`, an `edit` or a `delete`, read the note first |
 
 ## 8. An agent on a machine that syncs the vault
 
@@ -438,8 +465,9 @@ machine. They amount to two settings: the rules, imported at the start of
 a session, and `autoMemoryDirectory`, which makes `Notes/Claude/memory/`
 the directory its own memory feature writes. Any other agent that can
 read files is told two things: start with `global/GLOBAL.md` and the
-files it imports, which are what `bootstrap` returns first, and look for
-notes by the `description` in their front matter.
+files it imports, and then `memory/MEMORY.md`, which is what `bootstrap`
+returns, in that order; and look for other notes by the `description` in
+their front matter.
 
 **Let it use one way.** Claude Code signed in with the claude.ai account
 has the connector's tools as well (§2.3), and the service tells whatever
@@ -455,36 +483,52 @@ very notes, and that text tells it not to use one.
 
 **How the two ways meet.** The service writes the same files, on the NAS,
 and the vault's sync carries them to each machine, in seconds while both
-are online. Three things to know there:
+are online. What to know there:
 
--   **A note the service creates has no line in `memory/MEMORY.md`.**
-    That file is the index Claude Code loads at the start of a session.
-    The service never writes it, since two writers of one file end in
-    conflict copies. `bootstrap` lists every note without it, but a
-    session on the machine finds a new note by searching, or after
-    someone has added its line. To see which notes have none, in
-    `Notes/Claude/memory/`:
-
-        for note in *.md; do
-          case $note in MEMORY.md | *.sync-conflict-*) continue ;; esac
-          grep -qF "($note)" MEMORY.md || echo "$note"
-        done
-
-    A note elsewhere under `Notes/Claude/`, as the check of §2.6 writes,
-    is in no index the session loads, and a search of the whole directory
-    finds it.
--   **No write sees an edit the sync has not carried yet.** The service
-    refuses to replace a note that changed on the NAS since it was read.
-    Two edits of one note on two sides, the second made before the sync
-    carried the first across, leave one of them in a copy named
+-   **Both keep the one index**, `memory/MEMORY.md`. It is the file
+    Claude Code loads at the start of a session, its first 200 lines or
+    25 KB, whichever comes first
+    ([How Claude remembers your project](https://code.claude.com/docs/en/memory),
+    "How it works"), and the one `bootstrap` returns. Whoever creates a
+    note gives it a line there, or links it from its entry note, and
+    whoever loads the index may tidy it. A connector is told of a note
+    that has neither when it writes it, and `bootstrap` lists each such
+    note; nothing tells an agent on a machine.
+-   **No change sees one the sync has not carried yet.** Two changes of one
+    note on two sides, the second made before the sync carried the first
+    across, leave the older of them in a copy named
     `<note>.sync-conflict-<date>-<time>-<device>.md`, whichever sides made
     them. `bootstrap` names such copies, and so does
-    `find . -name '*.sync-conflict-*'` in `Notes/Claude/`. Merge one by
-    hand and delete it.
+    `find . -name '*.sync-conflict-*'` in `Notes/Claude/`. An agent on
+    either side reads the copy, puts what is worth keeping into its note,
+    and deletes it. **The note may be gone**, where the newer change was a
+    deletion. The copy is then the only text left: it is read first, and
+    kept as the note, under the note's own name, where it is worth keeping.
+-   **On the NAS's own host there is no copy.** An agent there works on the
+    very files the service writes, so the last change of a note replaces
+    the one before it, and nothing says so. The service refuses to
+    replace or delete a note that changed there since it was read, and an
+    `edit` is made in the note as it stands. It looks at the note once more
+    right before it changes it, so what it can still lose is a change made
+    between that look and its own, which is one read of the note and one
+    rename. No lock closes that, since no other program takes one.
 -   **Nothing checks the front matter of a note written there.**
     `bootstrap` lists a note without a `name` and a `description` by its
-    path alone, and `search` finds it only by the words of its body.
+    path alone, where the index does not lead to it, and `search` finds it
+    only by the words of its body. A connector's `write` or `edit` of a
+    note whose front matter lacks either is refused until it has both.
 
-A note is deleted here and nowhere else, since the service has no tool
-for it. Take its line out of `memory/MEMORY.md` with it, where it has
-one.
+**A deletion through the service is final**: neither it nor the NAS keeps
+the note, and the sync carries the deletion to each machine. A machine
+that holds a change of the note the sync has not carried yet is the
+exception: the newer of the two is kept, so the note comes back, or its
+text is left in a conflict copy
+([`WinsConflict`](https://github.com/syncthing/syncthing/blob/v2.1.2/lib/protocol/bep_fileinfo.go#L210-L227)
+in syncthing's source).
+
+On either side, whoever deletes a note takes its line out of
+`memory/MEMORY.md` and out of any other note that links to it. `delete`
+names those files. On a machine this lists the ones that spell the name
+out, from inside `Notes/Claude/`:
+
+    grep -rlF '<name of the file, without .md>' --include='*.md' .
