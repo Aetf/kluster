@@ -3,7 +3,8 @@
 The driver runs the preview (`driver.Run`) and acts on what it planned; the
 `state-backend` stack's gate reads its steps, the outputs its refresh read,
 and the engine's diagnostics (`appliance`). Both read the one `Preview` this
-module makes of the events.
+module makes of the events. A preview that failed planned nothing to read,
+and its events are read for why (`show_failure`).
 """
 
 from __future__ import annotations
@@ -59,14 +60,31 @@ class Preview:
     read: Mapping[str, Mapping[str, object]] = field(default_factory=dict[str, Mapping[str, object]])
     #: The stack's outputs as the program computes them.
     stack_outputs: Mapping[str, object] = field(default_factory=dict[str, object])
-    #: What the engine reported beside the steps, warnings and errors, each
-    #: with the URN it is about (empty for none).
+    #: What the engine reported beside the steps, each message with the URN it
+    #: is about, empty for none (`_diagnostic`).
     diagnostics: tuple[tuple[str, str], ...] = ()
 
     @property
     def stepped(self) -> bool:
         """Whether the preview plans a step the engine's `HasChanges` counts."""
         return any(count for op, count in self.changes.items() if op not in NO_CHANGE)
+
+
+def _diagnostic(event: Mapping[str, Any]) -> tuple[str, str] | None:
+    """The message `event` reports, as `pulumi` words it, after the URN it is about, empty for none; `None` where it reports none.
+
+    A debug message is none, nor is an ephemeral one, a status `pulumi` shows
+    while a step runs: the preview's JSON document leaves the same two out
+    (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/backend/display/json.go#L190-L204).
+    What `pulumi` words is the severity's prefix and the message. A secret in
+    either stands as it does in `pulumi`'s own display, hidden only where
+    framework/pulumi.md §5.2 says the engine hides one.
+    """
+    reported = cast('dict[str, Any] | None', event.get('diagnosticEvent'))
+    if reported is None or reported.get('severity') == 'debug' or reported.get('ephemeral'):
+        return None
+    message = f'{reported.get("prefix", "")}{reported.get("message", "")}'
+    return str(reported.get('urn') or ''), message.rstrip()
 
 
 def read_preview(printed: str) -> Preview:
@@ -115,8 +133,8 @@ def read_preview(printed: str) -> Preview:
             elif metadata.get('op') in READS:
                 new = cast('dict[str, Any]', metadata.get('new') or {})
                 read[str(metadata.get('urn'))] = cast('dict[str, object]', new.get('outputs') or {})
-        if (diagnostic := event.get('diagnosticEvent')) is not None and diagnostic.get('severity') != 'debug':
-            diagnostics.append((str(diagnostic.get('urn') or ''), str(diagnostic.get('message', '')).rstrip()))
+        if (diagnostic := _diagnostic(event)) is not None:
+            diagnostics.append(diagnostic)
         if (ended := event.get('summaryEvent')) is not None:
             summary = cast('dict[str, Any]', ended).get('resourceChanges')
     if summary is None:
@@ -143,9 +161,33 @@ def read_preview(printed: str) -> Preview:
 
 def show(preview: Preview) -> None:
     """Print what the refreshed `preview` planned: the engine's messages, each changing step, and the count."""
-    for _, message in preview.diagnostics:
-        print(message)
+    for diagnostic in preview.diagnostics:
+        _show(diagnostic)
     for step in preview.details:
         if step.op not in NO_CHANGE:
             print(f'  {step.op:>20}  {step.urn}')
     print('  ' + ', '.join(f'{count} {op}' for op, count in sorted(preview.changes.items())), flush=True)
+
+
+def show_failure(printed: str) -> None:
+    """Print why a preview failed: each message among the events it `printed`, in the order the engine reported them.
+
+    Every message is shown, and not the errors alone: where the language host
+    cannot start the program, the error says only that it exited, and the
+    cause is in what it wrote to its standard error, which the engine reports
+    as messages of a lesser severity. A line that is no event is passed over,
+    as the last one of a killed run can be: the caller refuses the run
+    whatever is shown here.
+    """
+    for line in printed.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and (diagnostic := _diagnostic(cast('dict[str, Any]', event))) is not None:
+            _show(diagnostic)
+
+
+def _show(diagnostic: tuple[str, str]) -> None:
+    urn, message = diagnostic
+    print(f'{urn}: {message}' if urn else message, flush=True)

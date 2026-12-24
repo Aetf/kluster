@@ -61,7 +61,7 @@ from kluster.lib.secret import Secret
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import appliance, checkpoint, landing, progress
-from kluster.scripts.operator_stack.preview import Preview, read_preview, show
+from kluster.scripts.operator_stack.preview import Preview, read_preview, show, show_failure
 
 log = logging.getLogger(__name__)
 
@@ -562,8 +562,13 @@ class Run:
         """Run the refreshed preview, show what it planned, and return it.
 
         Read from `pulumi preview --json` with its events streamed
-        (`STREAMING_JSON_ENV`), the documented machine-readable form; the
-        engine's own messages, and `pulumi`'s errors, reach the terminal.
+        (`STREAMING_JSON_ENV`), the documented machine-readable form. What the
+        engine reports as it runs is an event on that standard output, the
+        errors of a preview that fails among them: the messages are shown from
+        the events, ahead of the refusal where it failed. An error that is no
+        event `pulumi` writes to standard error, which is the terminal's: a
+        passphrase or a backend it refuses, or a provider it cannot load for
+        the refresh.
         """
         doing = f'previewing the {self.stack} stack with a refresh'
         log.info('%s', doing)
@@ -575,6 +580,7 @@ class Run:
             doing=doing,
         )
         if code != 0:
+            show_failure(printed)
             raise Refused(f'the preview of the {self.stack} stack failed (exit {code})')
         preview = read_preview(printed)
         show(preview)

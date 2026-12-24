@@ -1999,6 +1999,29 @@ def test_the_real_preview_is_read_for_what_it_plans(scratch: Scratch) -> None:
 
 @needs_pulumi
 @engine_bound
+def test_a_real_preview_that_fails_says_why_before_it_is_refused(
+    scratch: Scratch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The refresh's read of the box opens a file that is not there, so its
+    # provider refuses it: an error the engine reports as an event of its own,
+    # with the resource beside it.
+    missing = scratch.checkout.parent / 'missing'
+    scratch.base.update({'PROBE_HOLD_OP': 'read', 'PROBE_HOLD': str(missing)})
+    _ = capsys.readouterr()
+
+    with pytest.raises(Refused):
+        _ = scratch.run.plan()
+
+    shown = capsys.readouterr().out
+    (named,) = [line for line in shown.splitlines() if line.startswith('urn:') and '::box: error: ' in line]
+    assert 'Traceback' in named, shown
+    # Once, and as text: the provider's message, and none of the events.
+    assert shown.count(f"FileNotFoundError: [Errno 2] No such file or directory: '{missing}'") == 1, shown
+    assert 'diagnosticEvent' not in shown, shown
+
+
+@needs_pulumi
+@engine_bound
 def test_a_real_change_to_a_resources_protect_alone_is_planned_and_applied(scratch: Scratch) -> None:
     # The engine counts the step `same`; the state it writes carries the
     # option all the same, and `protect` refuses a replacement only once the
