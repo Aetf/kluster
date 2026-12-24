@@ -961,12 +961,22 @@ def _step(op: str) -> dict[str, Any]:
         _events({'summaryEvent': {'resourceChanges': {}}}),
         _events({'summaryEvent': {'resourceChanges': ['same']}}),
         _events(_step('update'), {'summaryEvent': {'resourceChanges': {'same': 2}}}),
+        # An old copy's delete, which no summary counts, explains none of the other steps.
+        _events(_step('delete-replaced'), _step('replace'), {'summaryEvent': {'resourceChanges': {'same': 2}}}),
         # A line that is not an event, among a stream that is otherwise whole.
         _events(_step('same'))
         + 'Previewing update (probe):\n'
         + _events({'summaryEvent': {'resourceChanges': {'same': 1}}}),
     ],
-    ids=['no-summary', 'summary-without-counts', 'counts-nothing', 'not-a-count', 'disagrees', 'not-events'],
+    ids=[
+        'no-summary',
+        'summary-without-counts',
+        'counts-nothing',
+        'not-a-count',
+        'disagrees',
+        'disagrees-beside-a-delete',
+        'not-events',
+    ],
 )
 def test_a_preview_whose_plan_cannot_be_read_is_refused(printed: str) -> None:
     # "Nothing planned" is the answer that stays quiet, so every way the
@@ -3541,6 +3551,76 @@ def test_a_real_replacement_of_the_box_names_only_the_digest_that_moved_and_wait
 
     assert run.up(yes=True, force=True) == driver.NOTHING_PLANNED
     assert run.plan() == driver.NOTHING_PLANNED
+
+
+#: A resource whose replacement is created before its old copy is deleted, and
+#: whose delete fails where the run's environment says: the engine then keeps
+#: the old copy in the state, marked for deletion.
+REPLACED = """\
+import json
+import os
+import pathlib
+
+import pulumi
+from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
+
+
+class Box(ResourceProvider):
+    def create(self, props):
+        return CreateResult(id_='box-' + props['gen'], outs=dict(props))
+
+    def diff(self, _id, olds, news):
+        replaces = ['gen'] if olds.get('gen') != news.get('gen') else []
+        return DiffResult(changes=bool(replaces), replaces=replaces, delete_before_replace=False)
+
+    def delete(self, _id, _props):
+        if os.environ.get('PROBE_REFUSE_DELETE'):
+            raise Exception('the delete does not go through')
+
+
+class BoxResource(Resource):
+    def __init__(self, name, gen):
+        super().__init__(Box(), name, {'gen': gen})
+
+
+BoxResource('box', json.loads(pathlib.Path('settings.json').read_text())['gen'])
+"""
+
+
+@needs_pulumi
+@engine_bound
+def test_a_real_replacement_cut_before_its_old_copys_delete_is_finished_by_the_next_up(
+    repository: Repository, committed: str, tmp_path: Path
+) -> None:
+    """The engine plans the old copy's delete alone and counts nothing for it, which is a plan and no disagreement.
+
+    Where the old copy is the appliance's instance, the gate holds its delete for `--force`.
+    """
+    made = _initialized(repository, committed, tmp_path, REPLACED)
+
+    def copies() -> dict[str, bool]:
+        """Each copy of the box the state holds, by id, and whether it is marked for deletion."""
+        held = checkpoint.resources(json.loads(made.path.read_text()))
+        return {str(r['id']): bool(r.get('delete')) for r in held if str(r['urn']).endswith('::box')}
+
+    made.settings(gen='g1')
+    assert made.run.up(yes=True) == driver.NOTHING_PLANNED
+    made.settings(gen='g2')
+    cut = replace(made.run, base=made.base | {'PROBE_REFUSE_DELETE': '1'})
+    assert cut.up(yes=True) != driver.NOTHING_PLANNED
+    assert copies() == {'box-g1': True, 'box-g2': False}
+
+    gate = appliance.Gate(served=Backend().served, now=lambda: NOW)
+    pulumi = AsTheBox()
+    gated = replace(made.run, pulumi=pulumi, gate=gate)
+    assert gated.up(yes=True) == driver.PLANNED
+    assert preview.read_preview(pulumi.printed[-1]).stepped
+    assert copies() == {'box-g1': True, 'box-g2': False}
+
+    assert made.run.plan() == driver.PLANNED
+    assert made.run.up(yes=True) == driver.NOTHING_PLANNED
+    assert copies() == {'box-g2': False}
+    assert made.run.plan() == driver.NOTHING_PLANNED
 
 
 def test_a_pending_delete_of_the_box_waits_for_force_and_says_so(repository: Repository) -> None:

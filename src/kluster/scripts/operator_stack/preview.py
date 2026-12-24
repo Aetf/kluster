@@ -21,6 +21,18 @@ from kluster.lib import Refused, pulumi_engine
 #: refresh's own steps are not in the summary at all.
 NO_CHANGE = frozenset({'same', 'read', 'discard', 'read-replacement'})
 
+#: The delete of a replaced resource's old copy, which no summary counts. The
+#: engine counts a step only where its `Logical` is true
+#: (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/engine/update.go#L1682-L1704),
+#: and of a replacement's steps that is the `replace` alone: this delete's is
+#: false (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/deploy/step.go#L718).
+#: A replacement cut between its create and this delete leaves the old copy in
+#: the state, marked for deletion, and the next run plans the delete with no
+#: `replace` beside it
+#: (https://github.com/pulumi/pulumi/blob/v3.281.0/pkg/resource/deploy/step_generator.go#L2525-L2577),
+#: so a preview that plans nothing else counts no change.
+OLD_COPY_DELETE = 'delete-replaced'
+
 #: The operations whose outputs are what the provider answers now: a refresh's
 #: read of a resource the state holds, and an import's of one it does not. Each
 #: is on the step's `resOutputsEvent`, which a preview emits for every step once
@@ -66,8 +78,13 @@ class Preview:
 
     @property
     def stepped(self) -> bool:
-        """Whether the preview plans a step the engine's `HasChanges` counts."""
-        return any(count for op, count in self.changes.items() if op not in NO_CHANGE)
+        """Whether the preview plans a step that changes something: one the engine's `HasChanges` counts, or an `OLD_COPY_DELETE`."""
+        return _counts_a_change(self.changes) or any(step.op == OLD_COPY_DELETE for step in self.details)
+
+
+def _counts_a_change(changes: Mapping[str, int]) -> bool:
+    """The engine's own `HasChanges` over a summary's counts."""
+    return any(count for op, count in changes.items() if op not in NO_CHANGE)
 
 
 def _diagnostic(event: Mapping[str, Any]) -> tuple[str, str] | None:
@@ -96,7 +113,8 @@ def read_preview(printed: str) -> Preview:
     summary (`pulumi` writes one at the end of every preview that ran), a
     summary with no count of steps or one that counts none (a real preview
     counts the stack itself), and a summary that counts no change while a
-    step event names one.
+    step event names one other than an `OLD_COPY_DELETE`, which no summary
+    counts.
     """
     details: list[Step] = []
     read: dict[str, Mapping[str, object]] = {}
@@ -146,17 +164,16 @@ def read_preview(printed: str) -> Preview:
     changes = cast('dict[str, int]', summary)
     if sum(changes.values()) == 0:
         raise Refused('the preview counted no step at all, not even the stack, so what it planned is unknown')
-    preview = Preview(
+    changing = [step for step in details if step.op not in NO_CHANGE and step.op != OLD_COPY_DELETE]
+    if changing and not _counts_a_change(changes):
+        raise Refused(f'the preview names {len(changing)} changing steps and its summary counts none')
+    return Preview(
         changes=changes,
         details=tuple(details),
         read=read,
         stack_outputs=stack_outputs,
         diagnostics=tuple(diagnostics),
     )
-    changing = [step for step in details if step.op not in NO_CHANGE]
-    if changing and not preview.stepped:
-        raise Refused(f'the preview names {len(changing)} changing steps and its summary counts none')
-    return preview
 
 
 def show(preview: Preview) -> None:

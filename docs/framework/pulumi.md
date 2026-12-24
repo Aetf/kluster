@@ -631,7 +631,13 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     streamed (`PULUMI_ENABLE_STREAMING_JSON_PREVIEW`, which the flag's
     own help names), and the driver prints the steps and the count it
     read from them. What is planned is counted off that preview the way
-    the engine's own `HasChanges` counts it. Where it counts no step, a
+    the engine's own `HasChanges` counts it, with one step added that the
+    engine's summary leaves out: the delete of a replaced resource's old
+    copy. The summary counts a replacement once, by its `replace` step, so
+    where a run was cut before that delete and the state still holds the
+    old copy, the next preview plans the delete and counts nothing for it.
+    `plan` answers 1 there, and `up` asks and finishes the delete. Where
+    the preview plans neither a step it counts nor such a delete, a
     second preview, without a refresh, reads what an `up` would write
     with no step — a resource option moved on a `same` step, `dependsOn`
     and the aliases among them, and an output of a resource, a component
@@ -661,14 +667,15 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     where the stack's state is committed (below). The reading fails
     closed: events that are not events, no summary, a summary that
     counts no step at all, or one that counts no change while a step
-    names one are each a refusal rather than an empty plan, and so is a
-    second preview that exits with anything but 0 or a step's refusal,
-    or records a document or an event log that does not say what an `up`
-    would write; its event log goes in a temporary directory of its own,
-    and one inside the checkout refuses the run. A test over the pinned
-    CLI plans a real resource's change and each change no step carries,
-    and plans none for an output only the refresh moved, so a release
-    that moves the summary or the second preview's record fails there.
+    other than an old copy's delete names one are each a refusal rather
+    than an empty plan, and so is a second preview that exits with
+    anything but 0 or a step's refusal, or records a document or an
+    event log that does not say what an `up` would write; its event log
+    goes in a temporary directory of its own, and one inside the
+    checkout refuses the run. A test over the pinned CLI plans a real
+    resource's change and each change no step carries, and plans none
+    for an output only the refresh moved, so a release that moves the
+    summary or the second preview's record fails there.
 -   **`up` refreshes, previews, asks, and applies**, and `--yes` skips
     the question. With nothing planned it runs no `up` at all and exits
     as `plan` does.
