@@ -63,9 +63,10 @@ TIMEOUT = 600
 #: after the second asking before its group is killed.
 GRACE = 30
 
-#: How long one step of the wait on a run may last before the wait reads
-#: the signals recorded and the deadline again: how late a signal is passed
-#: on, at most. A stop-loss on that latency, not a measure of a run.
+#: How long one step of a wait on a run may last before the wait reads its
+#: deadline again, and `_wait` the signals recorded: how late a signal is
+#: passed on, at most, and how late a deadline replaced by a case is seen. A
+#: stop-loss on that latency, not a measure of a run.
 STEP = 0.5
 
 #: The signals the command passes on to the run it is waiting on, each as the
@@ -79,6 +80,17 @@ class Signalled(BaseException):
     def __init__(self, signum: int) -> None:
         super().__init__(f'received {signal.Signals(signum).name}')
         self.signum: int = signum
+
+
+class Deadline:
+    """The instant `seconds` after it is made: what a wait on a run counts down, and all that reads the clock here."""
+
+    def __init__(self, seconds: float) -> None:
+        self._at = time.monotonic() + seconds
+
+    def left(self) -> float:
+        """The seconds until it comes, zero or less once it has."""
+        return self._at - time.monotonic()
 
 
 def run(args: Sequence[str], *, env: Mapping[str, str] | None = None, captured: bool = False) -> tuple[int, str]:
@@ -153,7 +165,7 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
     """
     asked = 0
     sent = signal.SIGTERM
-    due = time.monotonic() + TIMEOUT
+    deadline = Deadline(TIMEOUT)
     at_bound = False
     while True:
         for signum in received.new():
@@ -161,11 +173,11 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
             _signal(child, sent)
             if asked == 0:
                 asked = 1
-                due = time.monotonic() + GRACE
+                deadline = Deadline(GRACE)
         try:
-            printed, _ = child.communicate(timeout=min(STEP, max(0.0, due - time.monotonic())))
+            printed, _ = child.communicate(timeout=min(STEP, max(0.0, deadline.left())))
         except sp.TimeoutExpired:
-            if time.monotonic() < due:
+            if deadline.left() > 0:
                 continue
             if asked < 2:
                 if asked == 0:
@@ -173,7 +185,7 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
                     at_bound = True
                 _signal(child, sent)
                 asked += 1
-                due = time.monotonic() + GRACE
+                deadline = Deadline(GRACE)
                 continue
             _signal(child, signal.SIGKILL)
             printed, _ = child.communicate()
@@ -183,7 +195,11 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
 
 
 def _stop(child: sp.Popen[str], signum: int, *, asked: int) -> None:
-    """Ask the run to stop until it has been asked twice, `GRACE` apart, and kill its group past the last."""
+    """Ask the run to stop until it has been asked twice, `GRACE` apart, and kill its group past the last.
+
+    It reads the run's output as it goes, so that a run that writes as it
+    stops is not held on a full pipe.
+    """
     while child.poll() is None:
         if asked >= 2:
             _signal(child, signal.SIGKILL)
@@ -191,8 +207,11 @@ def _stop(child: sp.Popen[str], signum: int, *, asked: int) -> None:
             return
         _signal(child, signum)
         asked += 1
-        with suppress(sp.TimeoutExpired):
-            _ = child.communicate(timeout=GRACE)
+        deadline = Deadline(GRACE)
+        while (left := deadline.left()) > 0:
+            with suppress(sp.TimeoutExpired):
+                _ = child.communicate(timeout=min(STEP, left))
+                break
 
 
 def _signal(child: sp.Popen[str], signum: int) -> None:

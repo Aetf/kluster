@@ -31,8 +31,11 @@ the steps of its refreshed preview as the engine's `HasChanges` does, which
 is what `--expect-no-changes` refuses on.
 
 One case runs another program, `WAITING`, whose provider call never returns,
-and holds that a signal to the command leaves no process of the run behind:
-only the real CLI shows what a run asked to stop does with its plugins.
+and no command: it asks `pulumi` itself to stop, twice, and holds that no
+process of the run is left, which is what `kluster.scripts.stack_plan.preview`
+rests its stop on. Only the real CLI shows what a run asked to stop does with
+its plugins; the stand-in of `tests/test_stack_plan.py` copies it, and holds
+when the command asks.
 
 The command runs as its console script, the one `pyproject.toml` installs,
 and every command leads a POSIX session of its own that ends with it
@@ -48,6 +51,7 @@ import signal
 import subprocess as sp
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -60,8 +64,7 @@ from kluster.scripts.stack_plan import cli
 #: How long one case may take: its project's set-up and every command it runs
 #: against the engine. On 24 cores at a load average between 5 and 12, with the
 #: module's cases spread over six workers, the slowest case took 20 s, its
-#: set-up included, but for the signal cases, which wait out `GRACE` by design
-#: and took 40 s. Twice `COMMAND_TIMEOUT`, so a stalled command fails naming
+#: set-up included. Twice `COMMAND_TIMEOUT`, so a stalled command fails naming
 #: itself before this fires; a stop-loss, which nothing asserts on.
 CASE_TIMEOUT = 240
 
@@ -313,43 +316,55 @@ Stand('waits', {'value': 'as it was'})
 """
 
 
-@pytest.mark.parametrize('signum', [signal.SIGTERM, signal.SIGHUP], ids=lambda signum: signum.name)
-def test_a_signal_to_the_command_leaves_no_process_of_the_run_behind(tmp_path: Path, signum: signal.Signals) -> None:
+#: What the pinned CLI prints as it takes the first asking: the event the
+#: second asking waits for, since one sent before it may count as part of the
+#: first.
+ACKNOWLEDGED = 'send SIGTERM again'
+
+
+def _wait_until(condition: Callable[[], bool], failure: Callable[[], str]) -> None:
+    """Poll until `condition` holds, and fail with `failure` at the stop-loss."""
+    stop_loss = time.monotonic() + COMMAND_TIMEOUT
+    while not condition():
+        assert time.monotonic() < stop_loss, failure()
+        time.sleep(0.1)
+
+
+def test_a_run_asked_twice_to_stop_leaves_no_process_behind(tmp_path: Path) -> None:
     """The run waits on a provider call, so it ends only on a second asking, and stops its plugins as it does.
 
-    Whatever is left in the command's POSIX session once the command has died
-    is a process of the run: `pulumi` itself, its language host or its
-    provider.
+    Whatever is left in the POSIX session of `pulumi` once it has died is a
+    process of the run: its language host or its provider.
     """
     scratch = scratch_project(tmp_path, WAITING)
     engine = Engine(project=scratch.directory, env=scratch.env)
     initialized = engine.pulumi('stack', 'init', STACK)
     assert initialized.returncode == 0, initialized.stderr
     engine.up()
-    waiting = tmp_path / 'waiting'
-    # `process_sessions.members` reads the session from the leader's own
-    # `Popen`, and `process_sessions.end` ends the session after the case.
-    command = sp.Popen(  # noqa: TID251 -- the case reads the session once its leader has died
-        # SIGHUP at its default whatever this process inherited: a suite
-        # launched under `nohup` hands its children SIGHUP ignored, which the
-        # command keeps ignoring.
-        ['env', '--default-signal=HUP', str(STACK_PLAN), '--stack', STACK],
-        cwd=engine.project,
-        env=engine.env | {'PROBE_WAITING': str(waiting)},
-        stdin=sp.DEVNULL,
-        stdout=sp.DEVNULL,
-        stderr=sp.DEVNULL,
-        start_new_session=True,
-    )
+    waiting, printed = tmp_path / 'waiting', tmp_path / 'printed'
+    with printed.open('w') as output:
+        # `process_sessions.members` reads the session from the leader's own
+        # `Popen`, and `process_sessions.end` ends the session after the case.
+        run = sp.Popen(  # noqa: TID251 -- the case reads the session once its leader has died
+            ['pulumi', 'preview', '--stack', STACK, '--diff', '--expect-no-changes'],
+            cwd=engine.project,
+            env=engine.env | {'PROBE_WAITING': str(waiting)},
+            stdin=sp.DEVNULL,
+            stdout=output,
+            stderr=sp.STDOUT,
+            start_new_session=True,
+        )
     try:
-        deadline = time.monotonic() + COMMAND_TIMEOUT
-        while not waiting.exists():
-            assert time.monotonic() < deadline, 'the preview never reached the provider call'
-            time.sleep(0.1)
+        _wait_until(waiting.exists, lambda: f'the preview never reached the provider call: {printed.read_text()}')
 
-        os.kill(command.pid, signum)
+        os.killpg(run.pid, signal.SIGTERM)
+        _wait_until(
+            lambda: ACKNOWLEDGED in printed.read_text(),
+            lambda: f'`pulumi` never printed {ACKNOWLEDGED!r} on the first asking: {printed.read_text()}',
+        )
+        os.killpg(run.pid, signal.SIGTERM)
 
-        assert command.wait(timeout=COMMAND_TIMEOUT) == -signum
-        assert [str(member) for member in process_sessions.members(command)] == []
+        _ = run.wait(timeout=COMMAND_TIMEOUT)
+        assert [str(member) for member in process_sessions.members(run)] == []
     finally:
-        _ = process_sessions.end(command)
+        _ = process_sessions.end(run)

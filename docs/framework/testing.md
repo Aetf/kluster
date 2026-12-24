@@ -1446,23 +1446,59 @@ fix, and the diff is the only artifact that disagrees.
     reason there, and the pulls of the pinned images a case runs or reads a
     file out of, by digest, through `tests/pinned_image.py`, each with its
     reason in the module whose cases make it.
-5.  **No Wall-Clock Budgets**: A unit case's outcome never depends on how
-    much real time passes. A budget measured against the real clock is also
+5.  **No Wall Clock**: A case's outcome never depends on the wall clock, and
+    a case never waits for time to pass. That rules out a budget ("within N
+    seconds"), a verdict read from silence ("nothing came for N seconds"), a
+    pause that lets the code under test reach a step, and a duration the code
+    under test waits out: a grace period, a timeout, the pause between two
+    tries. A budget measured against the real clock is also
     a budget on the *process*: a machine stalled past it -- swap, a
     contended runner -- fails the case with a failure that names nothing
     distinguishing the stall from the defect, and a failure that names
     nothing is a flake nobody can aim a fix at (Aetf/kluster-ops#243 is the
-    record). Two forms replace it:
-    -   A **bounded wait** in the code under test gets a clock the wait
-        itself advances: the module under test's own `time` name is replaced
-        by a clock whose `sleep` moves its `monotonic`, so the wait's own
-        sleeps move the clock, and a deadline is still reachable without a
-        second of wall time. The name in that module rather than the
-        process-wide `time` module, so that everything else a case runs —
-        a child process's poll loop, the per-case bound — keeps the real clock.
-        `oci_clock`, installed as `unhurried` by every suite that reaches
-        `oci_iam`'s waits, is the form.
-    -   A **hang guard** is bounded in turns of the event loop --
+    record). What stands in its place:
+    -   **A duration the code under test waits out is the case's to drive.**
+        The code takes its clock, its sleep or its deadline through a name a
+        case can replace in its own process: a parameter whose default is the
+        real one, or a name of its own module. Never through a flag or an
+        environment variable, which would change what the command does where
+        it ships. The case hands it a clock the wait itself moves, or a
+        deadline that comes when the case has seen the event it follows
+        (`_Deadlines` in `tests/test_stack_plan.py`), or sets the duration to
+        zero. Time in such a case jumps from one event to the next.
+
+        A clock the wait moves replaces the module under test's own `time`
+        name by one whose `sleep` moves its `monotonic`, so a deadline is
+        still reachable without a second of wall time. The name in that
+        module rather than the process-wide `time` module, so that everything
+        else a case runs — a child process's poll loop, the per-case bound —
+        keeps the real clock. `oci_clock`, installed as `unhurried` by every
+        suite that reaches `oci_iam`'s waits, is the form.
+    -   **A wait on something real waits for its condition, not for a
+        duration**: a process the case started prints a line, writes a file,
+        answers on its port, exits. The case blocks on the event where there
+        is one, and polls where there is not. The pause between two polls
+        changes how soon the case goes on, never what it finds.
+    -   **A timeline a third party's engine steps is stepped at the coarsest
+        step every instant of the case falls on.** `vmalert-tool` evaluates
+        at one interval and cannot jump, so a case that runs for days sets
+        the interval by what it reads (`tests/test_alert_evaluation.py`,
+        `_clock`).
+    -   **The date is an input.** Code of this repository that reads the date
+        takes it as a parameter, and a case passes one. Where the reader is
+        not ours to hand a date, a shell script's `date` or a third party's
+        check of a certificate, the fixture is stamped from the real date and
+        stands farther from every edge the case reads than the case's bound.
+    -   **The exception is a hang guard**: a bound the passing path never
+        reaches, which ends a wait on something real that never came, and
+        fails naming what it waited for. The run's bounds (§1), a case's
+        own (§8), the `timeout=` of a wait on a process (§1.2) and the
+        deadline of a poll are hang guards. Each sits several times above the
+        worst measured, and nothing asserts on one. A case whose subject is a
+        bound, what the code does when it is reached, sets that bound to zero
+        against something that never answers, or fires it as it fires any
+        other deadline, and does not wait for it.
+    -   **A hang guard on the event loop** is bounded in turns of the loop --
         `asyncio.sleep(0)` yields exactly once, whatever the machine is doing
         -- or left to the bounds the gate already runs under (item 3).
         Never `asyncio.wait_for(…, seconds)`: a guard in turns fails as "not
@@ -1474,15 +1510,15 @@ fix, and the diff is the only artifact that disagrees.
         awaits a registered resource's output the turns run out in
         microseconds while the thread is still working, and the guard fails
         by how loaded the machine is -- the flake in a new shape. That path
-        is left to the gate's bounds. The per-case bound among them is the
-        one real-clock bound a case runs under, and it is admitted because
+        is left to the gate's bounds. The per-case bound among them is on the
+        real clock, and it is admitted because
         it fails differently: an order of magnitude above every case it
         bounds, and with the stack the case hung in, which is what tells a
         stall from a hang (§1).
-        A guard that stays in seconds is a wait the loop does not run,
+        A guard that stays in seconds is on a wait the loop does not run,
         where nothing yields to count -- the `timeout=` handed to
         the helper's `run` and `wait` (§1.2), or to `subprocess.run` or
-        `Popen.wait`, a thread's wait on an event --
+        `Popen.wait`, a thread's wait on an event, the deadline of a poll --
         and it fails naming what it waited for, which is a failure with a
         name.
 
@@ -1605,7 +1641,7 @@ change an `up` writes on a `same` step -- a resource option, aliases
 among them, and an output of the stack or of a component -- so the
 command reads each as one an `up` would write, and as nothing once an
 `up` has written it. An unchanged program reads as nothing, and a plan
-that rewrites a secret prints no secret. It runs the command as the
+that rewrites a secret prints no secret. Those cases run the command as the
 console script the package installs. The operator driver reads the same
 reading, through its second preview, and its own real-engine cases in
 `tests/test_operator_stack.py` plan, show and apply one such change from
@@ -1613,9 +1649,13 @@ each surface of that preview, a state field and a component's output.
 The module also holds the layer's tripwire, a workaround's in the sense
 of the bullet above, for the command and the driver both: the bare
 preview under `--expect-no-changes` still exits 0 on each of those
-changes. And it holds that a signal to the command, while its preview
-waits on a provider call that never returns, leaves no process of the
-run behind: not the CLI, its language host or its provider.
+changes. And it holds what the command's stop rests on, by asking the
+pinned CLI itself: a preview that waits on a provider call that never
+returns, asked to stop a second time once it has printed that it is
+cancelling, exits and leaves no process of the run behind, not its
+language host or its provider. When the command asks, and what it does
+with a signal it is sent, is held against a stand-in, in
+`tests/test_stack_plan.py`.
 
 `tests/test_refresh_before_update_engine.py` holds what
 `refresh-before-update` leans on, a workaround layer's detour

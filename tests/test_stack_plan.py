@@ -10,8 +10,14 @@ pinned CLI does, refuses `--event-log` as an unknown flag unless
 release; `tests/test_stack_plan_engine.py` holds the command to the real ones.
 A run the scenario gives a behavior rather than a status runs until it is
 stopped, as the pinned CLI does on a program or a provider call that does
-not return (`BEHAVIORS`), and writes its pid and its plugin's beside the
-scenario once it is ready for a signal.
+not return (`BEHAVIORS`), writes its pid and its plugin's beside the
+scenario once it is ready for a signal, and writes a file there for each
+signal it takes.
+
+A case about a grace or a bound runs `preview` in this process, on deadlines
+that come when the case says (`_Deadlines`): the bound once the run is ready,
+a grace once the run has taken the asking before it. The cases that start the
+command as its console script and signal it reach no deadline.
 """
 
 from __future__ import annotations
@@ -41,7 +47,6 @@ import os
 import signal
 import subprocess
 import sys
-import time
 
 scenario = json.loads(open(os.environ['STACK_PLAN_SCENARIO']).read())
 args = sys.argv[1:]
@@ -59,26 +64,23 @@ def behave(behavior):
         plugin = subprocess.Popen(
             [sys.executable, '-c', 'import time\\nwhile True: time.sleep(60)'], process_group=0
         )
-    asked = []
-
-    def answer(signum, frame):
-        asked.append(signum)
-        if behavior in ('cancels on the second signal', 'drops the second asking') and len(asked) == 1:
-            open(written + '.asked', 'w').close()
-            return
-        if behavior == 'drops the second asking' and len(asked) == 2:
-            return
-        os.killpg(plugin.pid, signal.SIGKILL)
-        plugin.wait()
-        sys.exit(1)
-
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(signum, signal.SIG_IGN if behavior == 'stuck' else answer)
+    ends_on = {{'cancels on one signal': 1, 'cancels on the second signal': 2, 'drops the second asking': 3}}
+    # Blocked and waited for, not handled under a sleep: a signal that lands
+    # after Python last looked for one, and before the sleep starts, would not
+    # be taken until the sleep ends.
+    askings = {{signal.SIGINT, signal.SIGTERM}}
+    signal.pthread_sigmask(signal.SIG_BLOCK, askings)
     with open(written + '.pid.part', 'w') as pids:
         json.dump({{'pulumi': os.getpid(), 'plugin': None if plugin is None else plugin.pid}}, pids)
     os.rename(written + '.pid.part', written + '.pid')
-    while True:
-        time.sleep(60)
+    asked = 0
+    while asked != ends_on.get(behavior):
+        signal.sigwait(askings)
+        asked += 1
+        open(f'{{written}}.asked.{{asked}}', 'w').close()
+    os.killpg(plugin.pid, signal.SIGKILL)
+    plugin.wait()
+    sys.exit(1)
 
 
 if '--json' not in args:
@@ -145,21 +147,24 @@ RESOURCE_OUTPUTS = outputs_event(URN, {'value': 'as it was'}, {'value': 'as it w
 SUMMARY: dict[str, object] = {'summaryEvent': {'resourceChanges': {'same': 2}}}
 
 
-#: What a run the scenario gives no status does, as the pinned CLI does.
+#: What a run the scenario gives no status does, as the pinned CLI does. Each
+#: that takes a signal writes `.asked.<n>` beside the scenario as it takes its
+#: n-th.
 BEHAVIORS = {
     #: Ends on the first SIGINT or SIGTERM, stopping its plugin: a `pulumi`
     #: whose program does not return. SIGHUP, which it does not handle, kills
     #: it and leaves the plugin.
     'cancels on one signal',
-    #: Cancels on the first SIGINT or SIGTERM and keeps waiting, writing
-    #: `.asked` beside the scenario; ends on the second, stopping its plugin:
-    #: a `pulumi` waiting on a provider call that does not return.
+    #: Cancels on the first SIGINT or SIGTERM and keeps waiting; ends on the
+    #: second, stopping its plugin: a `pulumi` waiting on a provider call that
+    #: does not return.
     'cancels on the second signal',
     #: As `cancels on the second signal`, but takes the second asking for
     #: part of the first and ends on the third: a `pulumi` sent two askings
     #: microseconds apart, which it counts as one.
     'drops the second asking',
-    #: Ignores SIGINT and SIGTERM and starts no plugin: only a kill ends it.
+    #: Takes every SIGINT and SIGTERM and answers none, and starts no plugin:
+    #: only a kill ends it.
     'stuck',
     #: Reads its standard input, and fails at once, naming what it wanted, at its end.
     'reads the terminal',
@@ -243,7 +248,7 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     scenario = tmp_path / 'scenario.json'
     yield scenario
     # A case that fails leaves what it started: the run, and its plugin.
-    written = scenario.with_name(scenario.name + '.pid')
+    written = _ready(scenario)
     if written.exists():
         for pid in json.loads(written.read_text()).values():
             if pid is not None:
@@ -501,17 +506,37 @@ class Hung:
         return all(_gone(pid) for pid in (self.pulumi, self.plugin) if pid is not None)
 
 
-def _written(path: Path) -> None:
-    deadline = time.monotonic() + WAIT
-    while not path.exists():
-        assert time.monotonic() < deadline, f'the stand-in never wrote {path.name}'
+def _ready(scenario: Path) -> Path:
+    """The file the stand-in writes its pids to once it is ready for a signal."""
+    return scenario.with_name(f'{scenario.name}.pid')
+
+
+def _asked(scenario: Path, nth: int) -> Path:
+    """The file the stand-in writes as it takes its `nth` signal."""
+    return scenario.with_name(f'{scenario.name}.asked.{nth}')
+
+
+def _until(condition: Callable[[], bool], failure: str) -> Iterator[None]:
+    """Yield until `condition` holds, and fail with `failure` at the stop-loss."""
+    stop_loss = time.monotonic() + WAIT
+    while not condition():
+        assert time.monotonic() < stop_loss, failure
+        yield
+
+
+def _written(path: Path) -> Iterator[None]:
+    return _until(path.exists, f'the stand-in never wrote {path.name}')
+
+
+def _wait_for(path: Path) -> None:
+    for _ in _written(path):
         time.sleep(0.05)
 
 
 def _hung(scenario: Path) -> Hung:
     """The stand-in's run, once it is ready for a signal."""
-    written = scenario.with_name(scenario.name + '.pid')
-    _written(written)
+    written = _ready(scenario)
+    _wait_for(written)
     pids = json.loads(written.read_text())
     return Hung(pulumi=pids['pulumi'], plugin=pids['plugin'])
 
@@ -548,7 +573,7 @@ def test_a_second_signal_asks_the_run_again_rather_than_killing_it(stand_in: Pat
     with _started(Scenario(plain='cancels on the second signal'), stand_in) as command:
         hung = _hung(stand_in)
         os.kill(command.pid, signal.SIGTERM)
-        _written(stand_in.with_name(stand_in.name + '.asked'))
+        _wait_for(_asked(stand_in, 1))
 
         os.kill(command.pid, signal.SIGTERM)
 
@@ -556,18 +581,86 @@ def test_a_second_signal_asks_the_run_again_rather_than_killing_it(stand_in: Pat
         assert hung.gone()
 
 
-@pytest.mark.timeout(4 * preview.GRACE)
-def test_a_second_signal_does_not_bring_the_kill_forward(stand_in: Path) -> None:
+class _Deadlines:
+    """`preview.Deadline` in the case's hands: each deadline a wait makes comes when its script ends, not with time.
+
+    The scripts are the deadlines' in the order the wait makes them. A
+    script goes on to its next `yield` each time the wait reads its deadline,
+    so what it does between two of them -- a signal to this process, say --
+    lands inside the wait. A deadline past the last script has come as it is
+    made, and `durations`, how long each was made for, shows it. A script
+    that fails at its stop-loss fails the wait with it, and every deadline
+    has come from then on, so the wait's own way out kills the run.
+    """
+
+    def __init__(self, *scripts: Iterator[None]) -> None:
+        self.durations: list[float] = []
+        self._scripts = iter(scripts)
+        self._failed = False
+
+    def __call__(self, seconds: float) -> SimpleNamespace:
+        self.durations.append(seconds)
+        script = next(self._scripts, iter(()))
+        return SimpleNamespace(left=lambda: self._left(script))
+
+    def _left(self, script: Iterator[None]) -> float:
+        if self._failed:
+            return 0.0
+        try:
+            next(script)
+        except StopIteration:
+            return 0.0
+        except AssertionError:
+            self._failed = True
+            raise
+        return 1.0
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, *scripts: Iterator[None]) -> _Deadlines:
+    """Put `preview`'s waits on `scripts`, for a run whose output is not captured.
+
+    A step is of no length, so a wait that did not hold to its deadline
+    leaves the run no time to answer before the kill. A step of no length
+    never reads a captured run's output, nor sees that run end.
+    """
+    deadlines = _Deadlines(*scripts)
+    monkeypatch.setattr(preview, 'Deadline', deadlines)
+    monkeypatch.setattr(preview, 'STEP', 0)
+    return deadlines
+
+
+def _never() -> Iterator[None]:
+    """The script of a deadline the run ends ahead of."""
+    return _until(lambda: False, 'the run never ended')
+
+
+def _graces(scenario: Path, behavior: str) -> tuple[Iterator[None], Iterator[None]]:
+    """The two graces of a run asked by the command alone: each comes once the run has taken the asking before it."""
+    return _written(_asked(scenario, 1)), _written(_asked(scenario, 2)) if behavior == 'stuck' else _never()
+
+
+def test_a_second_signal_does_not_bring_the_kill_forward(stand_in: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The run takes the second asking for part of the first, and ends on the one sent at `GRACE`, not on a kill."""
-    with _started(Scenario(plain='drops the second asking'), stand_in) as command:
-        hung = _hung(stand_in)
-        os.kill(command.pid, signal.SIGTERM)
-        _written(stand_in.with_name(stand_in.name + '.asked'))
 
-        os.kill(command.pid, signal.SIGTERM)
+    def signalled_once_ready() -> Iterator[None]:
+        yield from _written(_ready(stand_in))
+        signal.raise_signal(signal.SIGTERM)
+        yield from _never()
 
-        assert command.wait(timeout=3 * preview.GRACE) == -signal.SIGTERM
-        assert hung.gone()
+    def signalled_again_once_asked() -> Iterator[None]:
+        yield from _written(_asked(stand_in, 1))
+        signal.raise_signal(signal.SIGTERM)
+        yield from _written(_asked(stand_in, 2))
+
+    deadlines = _install(monkeypatch, signalled_once_ready(), signalled_again_once_asked(), _never())
+    Scenario(plain='drops the second asking').write(stand_in)
+
+    with pytest.raises(preview.Signalled) as signalled:
+        _ = preview.run(['preview', '--stack', STACK])
+
+    assert signalled.value.signum == signal.SIGTERM
+    assert _hung(stand_in).gone()
+    assert deadlines.durations == [preview.TIMEOUT, preview.GRACE, preview.GRACE]
 
 
 class _SignalInsideTheWaitLock:
@@ -624,7 +717,7 @@ def test_a_signal_handled_inside_the_wait_still_lets_the_run_be_reaped(
     monkeypatch.setattr(
         subprocess,
         'threading',
-        SimpleNamespace(Lock=lambda: _SignalInsideTheWaitLock(stand_in.with_name(stand_in.name + '.pid'), raised)),
+        SimpleNamespace(Lock=lambda: _SignalInsideTheWaitLock(_ready(stand_in), raised)),
     )
     Scenario(plain='cancels on one signal').write(stand_in)
 
@@ -636,16 +729,25 @@ def test_a_signal_handled_inside_the_wait_still_lets_the_run_be_reaped(
     assert _hung(stand_in).gone()
 
 
-@pytest.mark.timeout(4 * preview.GRACE)
-def test_a_signal_the_run_does_not_answer_is_sent_again_once_the_grace_has_passed(stand_in: Path) -> None:
+def test_a_signal_the_run_does_not_answer_is_sent_again_once_the_grace_has_passed(
+    stand_in: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The run keeps waiting on the first asking, and ends on the one sent at `GRACE`."""
-    with _started(Scenario(plain='cancels on the second signal'), stand_in) as command:
-        hung = _hung(stand_in)
 
-        os.kill(command.pid, signal.SIGTERM)
+    def signalled_once_ready() -> Iterator[None]:
+        yield from _written(_ready(stand_in))
+        signal.raise_signal(signal.SIGTERM)
+        yield from _never()
 
-        assert command.wait(timeout=3 * preview.GRACE) == -signal.SIGTERM
-        assert hung.gone()
+    deadlines = _install(monkeypatch, signalled_once_ready(), _written(_asked(stand_in, 1)), _never())
+    Scenario(plain='cancels on the second signal').write(stand_in)
+
+    with pytest.raises(preview.Signalled) as signalled:
+        _ = preview.run(['preview', '--stack', STACK])
+
+    assert signalled.value.signum == signal.SIGTERM
+    assert _hung(stand_in).gone()
+    assert deadlines.durations == [preview.TIMEOUT, preview.GRACE, preview.GRACE]
 
 
 def test_a_signal_the_command_was_started_ignoring_stays_ignored(stand_in: Path) -> None:
@@ -690,10 +792,47 @@ def test_a_run_still_going_at_its_bound_is_stopped_and_no_answer(
     plan: Callable[[Scenario], Plan], monkeypatch: pytest.MonkeyPatch, stand_in: Path, behavior: str
 ) -> None:
     """Asked twice, `GRACE` apart, so it stops its plugins; killed past the second asking where it answers neither."""
-    monkeypatch.setattr(preview, 'TIMEOUT', 0.5)
-    monkeypatch.setattr(preview, 'GRACE', 0.5)
+    deadlines = _install(monkeypatch, _written(_ready(stand_in)), *_graces(stand_in, behavior))
 
     planned = plan(Scenario(plain=behavior))
 
     assert planned.status == cli.NO_ANSWER, planned.out + planned.err
     assert _hung(stand_in).gone()
+    assert deadlines.durations == [preview.TIMEOUT, preview.GRACE, preview.GRACE]
+
+
+def test_a_deadline_comes_once_the_clock_has_moved_by_its_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The deadline `preview` counts down where it ships, on a clock the case moves."""
+    now = 100.0
+    monkeypatch.setattr(preview, 'time', SimpleNamespace(monotonic=lambda: now))
+    deadline = preview.Deadline(preview.GRACE)
+
+    now += preview.GRACE - 1
+    assert deadline.left() > 0
+
+    now += 1
+    assert deadline.left() <= 0
+
+
+class _CommandFailed(Exception):
+    """An exception of the command's own, raised into its wait on a run."""
+
+
+@pytest.mark.parametrize('behavior', ['cancels on the second signal', 'stuck'])
+def test_an_exception_that_leaves_the_wait_stops_the_run_before_it_goes_on(
+    stand_in: Path, monkeypatch: pytest.MonkeyPatch, behavior: str
+) -> None:
+    """Stopped as a run at its bound is: asked twice, `GRACE` apart, and killed past the second where it answers neither."""
+
+    def fails_once_ready() -> Iterator[None]:
+        yield from _written(_ready(stand_in))
+        raise _CommandFailed
+
+    deadlines = _install(monkeypatch, fails_once_ready(), *_graces(stand_in, behavior))
+    Scenario(plain=behavior).write(stand_in)
+
+    with pytest.raises(_CommandFailed):
+        _ = preview.run(['preview', '--stack', STACK])
+
+    assert _hung(stand_in).gone()
+    assert deadlines.durations == [preview.TIMEOUT, preview.GRACE, preview.GRACE]
