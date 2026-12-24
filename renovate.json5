@@ -1334,7 +1334,7 @@
       matchDepNames: [
         'docker.io/library/golang',
       ],
-      allowedVersions: '/^1\\.26[.-]/',
+      allowedVersions: '/^1\\.27[.-]/',
     },
     {
       // The syncthing release `docker/syncthing.conf` builds, read off

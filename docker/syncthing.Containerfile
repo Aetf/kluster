@@ -19,7 +19,7 @@
 # `.github/workflows/build-syncthing.yaml`), held there by a renovate bound.
 # Alpine's, so the C compiler, linker and libc cgo uses are Alpine's gcc and
 # musl.
-FROM docker.io/library/golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
+FROM docker.io/library/golang:1.27-alpine@sha256:eb61c3873c97416fff0116553fff65d67a3549f72e11d9758849a689cdd8b523 AS build
 RUN apk add --no-cache gcc musl-dev gpgv
 
 # The release's source tarball and its detached signature, fetched by the
