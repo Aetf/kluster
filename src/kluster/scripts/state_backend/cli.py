@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import ipaddress
 import logging
 import sys
 import tempfile
@@ -48,7 +49,12 @@ def build_parser() -> argparse.ArgumentParser:
     actions = parser.add_subparsers(dest='action', required=True)
 
     render = actions.add_parser('render', help="print a scratch box's Ignition, in the form the appliance's takes")
-    _ = render.add_argument('--address', default='192.0.2.10', help='address to issue the server certificate for')
+    _ = render.add_argument(
+        '--address',
+        type=ipaddress.ip_address,
+        default='192.0.2.10',
+        help='address to issue the server certificate for',
+    )
 
     # Diagnosis only: the box is never configured by hand (state-backend.md
     # §1). Needs no offline database and no OCI credential.
@@ -269,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
                     render.user_data(
                         config.machine(
                             config.Roots.recover(escrow.Vault.open(store, registry())),
-                            address=args.address,
+                            address=str(args.address),
                             dump_key_id='rendered-without-a-key',
                             dump_key='rendered-without-a-key',
                         )

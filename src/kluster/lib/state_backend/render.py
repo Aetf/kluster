@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from kluster import conventions
-from kluster.lib import bucket, templates
+from kluster.lib import Refused, bucket, templates
 from kluster.lib import config as lib_config
 from kluster.lib.secret import Secret, marked
 
@@ -59,7 +59,10 @@ def operator_keys() -> tuple[str, ...]:
     after an image import and a launch.
     """
     with resources.as_file(resources.files(PACKAGE).joinpath(MACHINE, OPERATOR_KEYS)) as path:
-        return lib_config.lines(path, 'the appliance operator keys')
+        try:
+            return lib_config.lines(path, 'the appliance operator keys')
+        except (FileNotFoundError, ValueError) as exc:
+            raise Refused(str(exc)) from None
 
 
 @dataclass(frozen=True)
@@ -210,7 +213,7 @@ def butane(values: Machine) -> str:
 
 
 def _to_ignition(document: str) -> str:
-    """One Butane document, validated and converted by the pinned `butane`."""
+    """One Butane document, validated and converted by the pinned `butane`, or refused in `butane`'s words."""
     proc = sp.run(
         ['butane', '--strict'],
         input=document,
@@ -219,7 +222,7 @@ def _to_ignition(document: str) -> str:
         timeout=120,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f'butane rejected the config:\n{proc.stderr}')
+        raise Refused(f'butane rejected the config:\n{proc.stderr}')
     return proc.stdout
 
 

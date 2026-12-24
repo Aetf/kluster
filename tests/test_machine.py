@@ -34,7 +34,7 @@ from memory_kit import MemoryKit
 
 from kluster.lib.state_backend import render, settings
 from kluster.scripts.credentials import age, derived, escrow, pki
-from kluster.scripts.state_backend import config
+from kluster.scripts.state_backend import cli, config
 
 
 @pytest.fixture
@@ -354,6 +354,52 @@ def test_the_ignition_carries_every_recipient_the_roots_name_one_per_line() -> N
     ignition = render.render_ignition(built)
 
     assert _delivered(ignition, RECIPIENTS_FILE).split() == [RECIPIENT, 'age1second', DRILL_RECIPIENT]
+
+
+@needs_age
+@needs_butane
+@pytest.mark.parametrize(
+    ('name', 'content'),
+    [
+        pytest.param(render.OPERATOR_KEYS, None, id='no-operator-keys'),
+        pytest.param(render.OPERATOR_KEYS, '# nobody yet\n', id='empty-operator-keys'),
+        pytest.param(render.TEMPLATE, '', id='empty-template'),
+    ],
+)
+def test_a_render_the_machines_files_cannot_give_is_refused_without_a_traceback(
+    name: str,
+    content: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """`state-backend render` answers operator keys missing or empty, and a document `butane` rejects, as refusals."""
+    caplog.set_level(logging.ERROR)
+    kit = MemoryKit()
+    registry = escrow.Registry.open(tmp_path / 'escrow')
+    _ = escrow.init(kit, registry)
+    _escrowed(escrow.Vault.open(kit, registry))
+
+    def the_kit(path: Path | None = None) -> MemoryKit:
+        del path
+        return kit
+
+    monkeypatch.setattr(cli.KdbxStore, 'from_env', the_kit)
+    machine = tmp_path / 'machine'
+    _ = shutil.copytree(Path(render.__file__).with_name(render.MACHINE), machine)
+    # Absolute, so it stands wherever the package's own directory is joined ahead of it.
+    monkeypatch.setattr(render, 'MACHINE', str(machine))
+    if content is None:
+        (machine / name).unlink()
+    else:
+        _ = (machine / name).write_text(content)
+
+    assert cli.main(['--escrow', str(registry.root), 'render']) == 1
+
+    assert capsys.readouterr().out == ''
+    [record] = caplog.records
+    assert record.exc_info is None
 
 
 #: Where the Butane template puts the files that decide who may connect as whom.
