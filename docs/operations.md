@@ -745,12 +745,14 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
         among them, announces again when the `Reannounce-After` it was
         answered with runs out, 55 to 60 minutes after that announcement
         at v2.1.2 (`cmd/stdiscosrv/main.go`), so the database fills over
-        the hour. A device announces sooner when it starts, when its own
-        addresses change, or five minutes after an announcement that
-        reached no server (`lib/discover/global.go`); one the server
-        refused is made again after 25 to 30 minutes, as its
-        `Retry-After` says. Nothing at the server brings an announcement
-        forward. The reading is taken once the instance has announced.
+        the hour. A device announces sooner when it starts, when the
+        addresses it announces change, or five minutes after an
+        announcement that reached no server (`lib/discover/global.go`).
+        One the server refused is made again after 25 to 30 minutes, as
+        its `Retry-After` says, which the pinned syncthing waits out even
+        where its addresses change. Nothing at the server brings an
+        announcement forward. The reading is taken once the instance has
+        announced.
 
         Until a device has announced, a lookup of it answers `404`, which
         is no reading. A client that looks it up in that time keeps the

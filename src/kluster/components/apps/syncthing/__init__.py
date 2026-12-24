@@ -387,17 +387,30 @@ _READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
 #: (syncthing#10913), so on it the memory outside the Go heap grows with
 #: SQLite's work and no limit holds it.
 #:
-#: On the pinned image, the memory outside the Go heap is SQLite's page caches: a
-#: main database and one per folder, each with up to six idle connections at
-#: SQLite's default 2000 KiB, about 12 MiB a folder. The limit has room for the Go
-#: heap at `_GOMEMLIMIT`, those caches and the runtime, about 400 to 450 MiB
-#: at worst, and keeps the rest for the index's own pages, so they are not
-#: refaulted from disk. The request is what the instance runs at once its
-#: index is settled: the working set's p99 of the pod that ran the soak's last
-#: 49.5 hours, 69.0 MiB rounded up, at a 59.9 MiB median. The limit covers the
-#: first pod after the cut, which ran at a 187 MiB median over 12.6 hours, and
-#: the soak's 313.2 MiB peak. The CPU limit is the burst of each restart's
-#: index exchange, and the runtime sizes `GOMAXPROCS` from it.
+#: On the pinned image, the memory outside the Go heap is SQLite's page
+#: caches, one for each connection, of SQLite's default 2000 KiB at most. The
+#: instance has a main database and one per folder, and each keeps up to four
+#: idle connections (`maxIdleConns` in syncthing's
+#: `internal/db/sqlite/db_open.go`), about 8 MiB a database. The Go heap at
+#: `_GOMEMLIMIT`, those caches and the runtime come to about 400 MiB at worst.
+#:
+#: A connection past the idle ones gives its cache back when its query ends. A
+#: database opens up to `max(16, 4 * NumCPU)` connections, 64 on the worker,
+#: since `NumCPU` counts the node's 16 vCPU (cluster/nodes.md §4.2) and not
+#: the CPU limit. A folder's pull can open them all: it looks up every block
+#: it has in flight, each in a goroutine of its own. `maxFolderConcurrency`
+#: holds how many folders pull at once. syncthing reads the 0 the template
+#: renders as `GOMAXPROCS`, which the runtime sizes from the CPU limit, two at
+#: this one. Two databases with every cache full add about 230 MiB. The sum,
+#: about 630 MiB, is under the threshold from which the kernel slows the
+#: container, about 698 MiB at this limit, and what is left goes to the
+#: index's own pages, so they are not refaulted from disk.
+#:
+#: The request is what the instance runs at once its index is settled: the
+#: working set's p99 of the pod that ran the soak's last 49.5 hours, 69.0 MiB
+#: rounded up, at a 59.9 MiB median. The limit covers the first pod after the
+#: cut, which ran at a 187 MiB median over 12.6 hours, and the soak's
+#: 313.2 MiB peak. The CPU limit is the burst of each restart's index exchange.
 _RESOURCES = Resources(
     Memory(request=72, limit=768),
     Cpu(request=100, limit=1000),
@@ -411,6 +424,7 @@ _RESOURCES = Resources(
         nodes=(NodeClass.WORKER,),
         window=_READ_OVER,
         source=_READ_IN,
+        note='The pods read, and the start, ran syncthing 2.1.2, which kept six idle connections a database',
         start=Start.bounded(
             binary=28.3,
             heap=52.1,

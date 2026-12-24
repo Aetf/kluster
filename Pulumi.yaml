@@ -216,7 +216,7 @@ config:
   # red where the names no longer reach the server. Where the new syncthing
   # takes an option that states an address to announce, the component renders
   # that option in place of the named addresses (operations.md §2.6).
-  versions:image-syncthing: ghcr.io/aetf/syncthing:2.1.2-129e35b5cbd3@sha256:84223999ba11193b592e1cf7a16de7f75a436f5e6b837252a28fe941764d6c78
+  versions:image-syncthing: ghcr.io/aetf/syncthing:2.2.0-470302c1766b@sha256:29a262741972cd85d6fa64a006e84c4d6fd36f9030a804a88aa7de78ee63c60e
   versions:image-syncthing-config: docker.io/mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e
   versions:image-webdav: docker.io/sigoden/dufs:v0.47.0@sha256:e5152c04e41d5a9d785546278b632bf035c8a08c52d7e8d35f4b59681f5ff35a
   # The discovery server keeps an announced address's hostname as it is, which
