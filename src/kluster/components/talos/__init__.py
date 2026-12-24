@@ -940,9 +940,13 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
 
         self.secrets = machine.Secrets(
             f'{name}-secrets',
+            # The contract the roots are generated under. The provider reads it
+            # when it creates them and never again, yet it replaces the
+            # resource, and with it every root, once the version falls. So a
+            # move of the pin, up or down, is ignored.
             talos_version=talos_version,
             # Regenerating cluster PKI is a rebuild, not an update.
-            opts=self.child_opts(protect=True, import_=secrets_import),
+            opts=self.child_opts(protect=True, import_=secrets_import, ignore_changes=['talos_version']),
         )
         # Part of the workaround layer at the end of this module.
         self._machine_secrets = self.secrets.machine_secrets.apply(_machine_secrets_input)

@@ -1126,6 +1126,17 @@ machine_secrets
     resources don't bridge to Pulumi, so `machine_secrets` (cluster PKI)
     lives in Pulumi state — passphrase-encrypted, in the TLS-guarded
     Postgres backend (ci.md §1).
+-   **A move of the Talos pin leaves the roots alone.** The secrets
+    resource's `talos_version` is the version contract its roots are
+    generated under, and the provider reads it when it creates them and
+    never again. It still plans an update when that version rises, and
+    when it falls a replacement, which would draw every root anew. So
+    the program ignores a change of it: a new cluster's roots are
+    generated under `versions:talos`, and a later move of the pin, up or
+    down, plans nothing on them. An import records a version of the
+    provider's own there, which nothing reads
+    (`talos_machine_secrets_resource.go` in `terraform-provider-talos`
+    v0.11.0).
 -   **Roots are adopted from a bundle.** A rotation of the cluster's
     certificate authorities on the nodes (`talosctl rotate-ca`) leaves
     the state's `machine_secrets` holding roots the nodes no longer
