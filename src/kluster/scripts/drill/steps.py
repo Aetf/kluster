@@ -663,7 +663,10 @@ def _deployment(ctx: Context) -> Deployment:
     """`physical`'s whole state as it stands, its secrets readable; refused where it is not read.
 
     Every resource with every field, and the operations left pending, less the
-    manifest, whose time each write moves.
+    two blocks that describe the last write and not the state: the manifest,
+    whose time each write moves, and `metadata`, which names the command that
+    last edited the state by hand, this run's own among them, and the error of
+    a write that broke the state. What either did is in what is left.
     """
     export = ctx.pulumi(PHYSICAL, 'stack', 'export', '--show-secrets', secret=True)
     if not export.ok:
@@ -671,7 +674,7 @@ def _deployment(ctx: Context) -> Deployment:
     if not scope.resources(export.out):
         raise Refused(readings.NOT_AN_EXPORT.why)
     deployment = cast('Deployment', json.loads(export.out)['deployment'])
-    return {key: value for key, value in deployment.items() if key != 'manifest'}
+    return {key: value for key, value in deployment.items() if key not in ('manifest', 'metadata')}
 
 
 def _entries(held: Deployment) -> list[dict[str, Any]]:
@@ -956,7 +959,8 @@ def _say_the_way_after_a_loss(ctx: Context) -> None:
     put_back = (
         f"`physical`'s state as step 1 found it is in {STATE_KEPT}. Hold it to a fresh `stack export`: that lacks the "
         f"day-1 chain, or the protection of the worker's disks, which this run took out{refreshed}. A difference in "
-        'anything else but the times is a change of somebody else. Put it back with '
+        "anything else but the times and `metadata`, `pulumi`'s note of the last edit, is a change of somebody else. "
+        'Put it back with '
         f'`mise x uv -- uv run ci-stack physical stack import --file {STATE_KEPT}`, and only then'
         if ctx.record.fact(STATE_CHANGED)
         else "`physical`'s state is as the run found it, so"

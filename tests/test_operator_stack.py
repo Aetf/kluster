@@ -513,8 +513,13 @@ def _checkpoint(checkout: Path, resources: list[dict[str, Any]], *, time: str = 
     return path
 
 
-def _export(resources: list[dict[str, Any]], *, time: str = 't0') -> dict[str, Any]:
-    return {'version': 3, 'deployment': {'manifest': {'time': time}, 'resources': resources}}
+def _export(
+    resources: list[dict[str, Any]], *, time: str = 't0', metadata: Mapping[str, object] | None = None
+) -> dict[str, Any]:
+    return {
+        'version': 3,
+        'deployment': {'manifest': {'time': time}, 'resources': resources, 'metadata': metadata or {}},
+    }
 
 
 def _ciphertext(text: str) -> dict[str, str]:
@@ -1689,15 +1694,32 @@ def test_a_failed_git_is_quoted_whole(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------
 
 
-def test_an_export_that_moved_only_its_timestamp_and_resource_order_is_the_same_deployment() -> None:
+#: What `pulumi` from 3.280.0 on records in `metadata` of an edit by hand.
+MANUAL_EDIT = {'manual_edit': {'command': 'pulumi state repair', 'flags': ['--stack', '--yes']}}
+
+
+def test_an_export_that_moved_only_its_timestamp_metadata_and_resource_order_is_the_same_deployment() -> None:
     first = {'urn': 'urn:a', 'outputs': {'s': _plaintext('x')}}
     second: dict[str, Any] = {'urn': 'urn:b', 'outputs': {}}
 
-    assert checkpoint.same_deployment(_export([first, second], time='t0'), _export([second, first], time='t1'))
+    assert checkpoint.same_deployment(
+        _export([first, second], time='t0'), _export([second, first], time='t1', metadata=MANUAL_EDIT)
+    )
     # A property that became secret is a change, although its value is not.
     assert not checkpoint.same_deployment(
         _export([{'urn': 'urn:a', 'outputs': {'s': 'x'}}]),
         _export([{'urn': 'urn:a', 'outputs': {'s': _plaintext('x')}}]),
+    )
+
+
+def test_a_repair_that_only_sorts_the_resources_is_another_deployment() -> None:
+    needed: dict[str, Any] = {'urn': 'urn:a'}
+    needing = {'urn': 'urn:b', 'dependencies': ['urn:a']}
+    # `pulumi state repair` leaves the record of what was broken, which the next `up` clears.
+    broken = {'integrity_error': {'command': 'pulumi up', 'error': 'urn:a comes after it'}}
+
+    assert not checkpoint.same_deployment(
+        _export([needing, needed], metadata=broken), _export([needed, needing], metadata=broken | MANUAL_EDIT)
     )
 
 

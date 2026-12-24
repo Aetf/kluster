@@ -490,6 +490,12 @@ order:
     its plaintext, so a file re-encrypted because a property became
     secret counts as a change and keeps its new bytes.
 
+    > **Updated:** 2026-12-24. The comparison leaves out more than the
+    > time, because the engine reorders what did not change, and
+    > `pulumi` from 3.280.0 on names an edit by hand in `metadata`.
+    > [framework/pulumi.md](../framework/pulumi.md) §3.3 says what is
+    > left out, and when the new bytes are kept all the same.
+
 Beside those:
 
 *   **A stack with no checkpoint on `main` yet** starts with `stack init`

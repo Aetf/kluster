@@ -21,7 +21,7 @@ file is still private:
 -   **Around a run**, that a run which changed no part of the deployment
     leaves the file's bytes as they were (`same_deployment`), since every
     write moves the manifest's timestamp and re-encrypts every secret under a
-    fresh nonce.
+    fresh nonce, and one by hand can be named in `metadata`.
 """
 
 from __future__ import annotations
@@ -144,16 +144,33 @@ def conflicted(checkpoint: Path) -> bool:
 def same_deployment(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     """Whether two `pulumi stack export --show-secrets` documents hold the same deployment.
 
-    Compared without the manifest's timestamp, which every write moves; with
-    the resources in one canonical order, since the engine does not keep
-    theirs between runs when resources register concurrently; and with each
-    resource state's dependency lists by their members
-    (`dependency_sets.by_members`), since the engine lists those in a fresh
-    order on every registration -- a resource's own, and the one a pending
-    operation holds. The export carries each secret's envelope beside its
-    plaintext rather than a ciphertext, so a re-encryption under a fresh
-    nonce is no difference, and a property that became secret is one.
+    Compared without the manifest's timestamp, which every write moves, and
+    without `metadata`, which describes a write (below); with the resources in
+    one canonical order, since the engine does not keep theirs between runs
+    when resources register concurrently; and with each resource state's
+    dependency lists by their members (`dependency_sets.by_members`), since
+    the engine lists those in a fresh order on every registration -- a
+    resource's own, and the one a pending operation holds. The export carries
+    each secret's envelope beside its plaintext rather than a ciphertext, so a
+    re-encryption under a fresh nonce is no difference, and a property that
+    became secret is one.
+
+    **`metadata` describes writes, and is no part of the deployment**
+    (`SnapshotMetadataV1` in Pulumi's `sdk/go/common/apitype/core.go`).
+    `manual_edit`, from release 3.280.0 on, is the command that last edited
+    the state by hand and the names of its flags, which the next `up` clears.
+    `integrity_error` is the error a write found in the state it left, with
+    the command and the `PULUMI_` variables it ran under. What an edit
+    changed, and what is broken, is in what is compared, with one exception:
+    a resource listed ahead of what it depends on, which the canonical order
+    hides, as it hides the `pulumi state repair` that only sorts the
+    resources. So no deployment is the same as one recorded broken, whose
+    bytes, put back, would undo the repair. The record is enough to ask for:
+    the engine writes it whenever a write of its own leaves the state broken,
+    and the driver refuses an import.
     """
+    if _member(before, 'deployment', 'metadata', 'integrity_error') is not None:
+        return False
     return _normal(before) == _normal(after)
 
 
@@ -162,6 +179,7 @@ def _normal(export: Mapping[str, Any]) -> object:
     deployment = cast('dict[str, Any]', document.get('deployment') or {})
     manifest = cast('dict[str, Any]', deployment.get('manifest') or {})
     _ = manifest.pop('time', None)
+    _ = deployment.pop('metadata', None)
     resources = [_state_by_members(resource) for resource in cast('list[object]', deployment.get('resources') or [])]
     deployment['resources'] = sorted(resources, key=lambda resource: json.dumps(resource, sort_keys=True))
     for operation in cast('list[object]', deployment.get('pending_operations') or []):

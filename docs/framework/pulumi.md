@@ -955,13 +955,19 @@ such a stack:
     each resource's dependencies in the iteration order of the map it
     gathers them in, a fresh one on every registration, so a run that
     changed nothing would otherwise still be a change and a pull request.
+    So would an edit by hand that changed nothing: `pulumi` from 3.280.0
+    on names its command in the deployment's `metadata`.
     The deployment is read from `pulumi stack export --show-secrets`
-    before and after, compared without `manifest.time`, with the
-    resources in one canonical order and with each resource's dependency
-    lists by their members (`kluster.lib.dependency_sets`), and where it
-    is the one the command started from the previous bytes are put back.
+    before and after, compared without `manifest.time` and `metadata`,
+    with the resources in one canonical order and with each resource's
+    dependency lists by their members (`kluster.lib.dependency_sets`),
+    and where it is the one the command started from the previous bytes
+    are put back.
     That export carries each secret's envelope beside its plaintext, so a
-    property that became secret is a change and keeps its new bytes.
+    property that became secret is a change and keeps its new bytes. So
+    does any write over a state whose `metadata` records it as broken,
+    since `pulumi state repair` can change the order of the resources
+    alone, which the comparison does not see.
 4.  **After the command, the stack has no file under
     `checkpoints/.pulumi/stacks/` but its checkpoint and that one's
     `.bak`.** Any other file named for it is its state in a form the

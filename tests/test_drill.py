@@ -250,8 +250,10 @@ def _resources(*, private_ip_id: str = '') -> list[dict[str, Any]]:
     return [volume, *instances, vip, *day1, image, *disks, network, provider]
 
 
-def _exported(resources: list[dict[str, Any]], argv: tuple[str, ...]) -> Completed:
-    printed = json.dumps({'deployment': {'resources': resources}})
+def _exported(
+    resources: list[dict[str, Any]], argv: tuple[str, ...], *, metadata: Mapping[str, object] | None = None
+) -> Completed:
+    printed = json.dumps({'deployment': {'resources': resources, 'metadata': metadata or {}}})
     return done(printed.replace(CIPHERTEXT, SECRET) if '--show-secrets' in argv else printed)
 
 
@@ -261,16 +263,25 @@ class State:
 
     checkout: Path
     resources: list[dict[str, Any]] = field(default_factory=_resources)
+    #: The deployment's `metadata`, where `pulumi` from 3.280.0 on notes the last edit by hand.
+    metadata: dict[str, object] = field(default_factory=dict[str, object])
 
     def install(self, stand: Estate) -> None:
         stand.answer('pulumi', 'preview', '--stack', steps.PHYSICAL, reply=self._preview)
         stand.answer('pulumi', 'stack', '--show-urns', reply=self._listed)
-        stand.answer('pulumi', 'stack', 'export', reply=lambda argv: _exported(self.resources, argv))
+        stand.answer('pulumi', 'stack', 'export', reply=self.exported)
         stand.answer('pulumi', 'stack', 'import', reply=self._imported)
         stand.answer('pulumi', 'state', 'delete', reply=self.deleted)
         stand.answer('pulumi', 'state', 'unprotect', reply=self.unprotected)
         stand.answer('pulumi', 'preview', '--json', '--stack', steps.PHYSICAL, reply=self._planned)
         stand.answer('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL, reply=self.upped)
+
+    def exported(self, argv: tuple[str, ...]) -> Completed:
+        return _exported(self.resources, argv, metadata=self.metadata)
+
+    def _edited(self, command: str, argv: tuple[str, ...]) -> None:
+        flags = sorted(word for word in argv if word.startswith('--'))
+        self.metadata = {'manual_edit': {'command': f'pulumi {command}', 'flags': flags}}
 
     def _refused(self, argv: tuple[str, ...]) -> Completed | None:
         """The engine's refusal where `argv` replaces a resource the state protects."""
@@ -287,6 +298,7 @@ class State:
         if (refused := self._refused(argv)) is not None:
             return refused
         self.remake(*(word.removeprefix('--replace=') for word in argv if word.startswith('--replace=')))
+        self.metadata = {}
         return done()
 
     def remake(self, *urns: str) -> None:
@@ -314,6 +326,7 @@ class State:
     def _imported(self, argv: tuple[str, ...]) -> Completed:
         kept = json.loads((self.checkout / argv[argv.index('--file') + 1]).read_text())
         self.resources = kept['deployment']['resources']
+        self._edited('stack import', argv)
         return done('Import complete.')
 
     def deleted(self, argv: tuple[str, ...]) -> Completed:
@@ -322,6 +335,8 @@ class State:
         if absent := targets - {each['urn'] for each in self.resources}:
             return done(exit=255, err=f'error: No such resource {absent} exists in the current state')
         self.resources = [each for each in self.resources if each['urn'] not in targets]
+        # The name the CLI notes; `delete` is its alias.
+        self._edited('state remove', argv)
         return done(f'{len(targets)} resources deleted')
 
     def unprotected(self, argv: tuple[str, ...]) -> Completed:
@@ -330,6 +345,7 @@ class State:
             {key: value for key, value in each.items() if key != 'protect'} if each['urn'] in argv else each
             for each in self.resources
         ]
+        self._edited('state unprotect', argv)
         return done()
 
 
@@ -2116,7 +2132,7 @@ def test_a_state_that_does_not_answer_at_step_1_is_no_reading_and_not_a_change(
     def export(argv: tuple[str, ...]) -> Completed:
         # The step reads the state itself ahead of its baselines.
         whole = ('--show-secrets' in argv) != bool(flags) or (bool(flags) and next(answers) == 0)
-        return _exported(drill.state.resources, argv) if whole else _no_answer(argv)
+        return drill.state.exported(argv) if whole else _no_answer(argv)
 
     drill.stand.answer('pulumi', 'stack', 'export', reply=export)
 

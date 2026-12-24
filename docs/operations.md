@@ -3596,7 +3596,10 @@ With the setup above:
     instances and the volume's attachment, and differ in what the
     refresh read into the reserved IP and the balancer's backends, which
     stay, and in the stack's outputs. A difference in anything else but
-    the times is somebody else's change, and is read before the import.
+    the times and `metadata` is somebody else's change, and is read
+    before the import. `metadata` differs by the drill's own edits:
+    `pulumi` from 3.280.0 on names there the command that last edited
+    the state by hand.
     A record deleted without the import leaves a state that no run after
     a loss gets through: after step 4 it names no instance, so no loss
     is read, and after an earlier step it lacks what steps 1 and 2 took
@@ -3840,15 +3843,17 @@ With the setup above:
 
     **The import takes back nobody else's change.** Ahead of each
     command that changes the state, the drill records a digest of the
-    whole state as the command meets it and as the command leaves it, so
-    that a drill killed at the command still knows both sides of it. The
-    import runs only where the state, read right ahead of it, is one of
-    the two. Over any other state it is refused, however the run was
-    killed, resumed or stood down. The applications and the backups are
-    given back all the same, and `deploy.yml` stays disabled, since the
-    chain's next run would apply `physical` as it stands. The drill
-    names the file, to compare with the state, and the command that
-    imports it by hand.
+    state as the command meets it and as the command leaves it, so that a
+    drill killed at the command still knows both sides of it. The digest
+    covers the export's `deployment` but for `manifest`, which says when
+    the last write was made, and `metadata`, which names the last edit by
+    hand. The import runs only where the state, read right ahead of it,
+    is one of the two. Over any other state it is refused, however the
+    run was killed, resumed or stood down. The applications and the
+    backups are given back all the same, and `deploy.yml` stays disabled,
+    since the chain's next run would apply `physical` as it stands. The
+    drill names the file, to compare with the state, and the command
+    that imports it by hand.
 
     **A write that lands inside one of the drill's own is lost, and
     nothing shows it.** `pulumi` locks the stack for its write alone, so
