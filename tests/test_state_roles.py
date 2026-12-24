@@ -198,14 +198,6 @@ TIMED_OUT = 124
 #: the condition decides, and `COMMAND_TIMEOUT` is the stop-loss.
 POLL_INTERVAL = 0.1
 
-#: How many zero bytes `test_podman_cp_reads_a_stream_past_its_end_of_archive_blocks`
-#: puts after its probe's end-of-archive blocks: sixteen times what the pipe
-#: between podman and its copier holds, 64 KiB, the kernel's default, which
-#: Go's `os.Pipe` keeps. So a copier that stops at the blocks fails that copy
-#: whatever the timing, where the padding `tarfile` writes, under one 10 KiB
-#: record, fails it only when the copier wins a race.
-PAST_THE_END = 1 << 20
-
 
 pytestmark = [
     pytest.mark.skipif(shutil.which('butane') is None, reason='butane is not on PATH (mise x -- ...)'),
@@ -408,7 +400,8 @@ def _unit_container(
     name, and a pooler created after its Postgres container ended would make
     one; `--volumes-from` a container that is gone fails the `create`
     instead, and records no dependency that would hold either container's
-    `--rm` (`test_a_box_left_without_its_teardown_goes_with_its_volume`).
+    `--rm`. That a box left behind leaves nothing is
+    `test_a_box_left_without_its_teardown_goes_with_its_volume`'s to hold.
     `--volumes-from` mounts each volume at the path the source mounts it on,
     so the two units name the same path.
     """
@@ -542,17 +535,6 @@ def _await_ready(name: str, *, timeout: float = COMMAND_TIMEOUT) -> None:
     _await_log(name, (INIT_DONE, READY), timeout=timeout)
 
 
-def _remove(name: str) -> None:
-    """Remove a container these cases started, and any anonymous volume it mounted that no other container does.
-
-    The volume a box's two containers share (`_unit_container`) goes with
-    whichever of them is removed last, and the `--volumes` every removal
-    carries is the guard for one the image's `VOLUME`s would add if
-    `IMAGE_VOLUMES` fell behind them (`process_sessions.remove`).
-    """
-    process_sessions.remove(name, timeout=COMMAND_TIMEOUT)
-
-
 def _removing(*names: str) -> AbstractContextManager[None]:
     """Arm the removal of the containers `names` for a block that creates them, under this module's command bound."""
     return process_sessions.removing(*names, timeout=COMMAND_TIMEOUT)
@@ -609,11 +591,11 @@ def _network(name: str) -> tuple[str, int]:
     returns it, so no box is created on a port nothing holds.
 
     The path rather than `--network container:<name>`, because the second
-    makes the box a dependent of this container, and podman removes no
-    container another depends on, whether `--rm` or `podman rm` asks: this
-    one, which starts first and so ends first, would outlive its own `--rm`,
-    and a teardown that removes it first would be refused.
-    `test_a_network_is_removed_while_a_box_joined_to_it_exists` holds it.
+    makes the box a dependent of this container, which podman then does not
+    remove while the box exists, whether `--rm` or `podman rm` asks
+    (framework/testing.md §1.2): this one, which starts first and so ends
+    first, would outlive its own `--rm`, and a teardown that removes it
+    first would be refused.
     """
     with host_ports.reserved(ADDRESS) as port:
         _ = _podman(*_network_container(name, port))
@@ -1045,19 +1027,20 @@ def test_every_container_ends_by_itself_and_mounts_no_named_volume(ignition: dic
 
 
 def test_a_box_left_without_its_teardown_goes_with_its_volume(ignition: dict[str, Any]) -> None:
-    """A box whose run was killed before its teardown leaves no container and no volume once its containers end.
+    """A box whose run was killed before its teardown leaves nothing on the machine once its containers have ended: no container, no volume.
 
     A kill -- SIGKILL, or the outer `timeout`'s SIGTERM -- runs no teardown,
-    so here the launcher that started the box is never closed. Each of the
-    box's containers is then ended the way its `--timeout` ends it, a kill
-    of its process, which conmon answers by removing the container (`--rm`)
-    whoever sent the kill; the timer itself is held by
+    so what the box leaves is decided by how the suite makes it: `--rm` on
+    each container, a network joined by its path, and a shared directory
+    that is an anonymous volume mounted with `--volumes-from`. Here the
+    launcher that started the box is never closed, and each container is
+    ended by a kill of its process, as its `--timeout` ends it. That each
+    carries the `--timeout` is held by
     `test_every_container_ends_by_itself_and_mounts_no_named_volume`.
 
-    The Postgres container ends first, while its pooler runs: `--volumes-from`
-    records no dependency that would refuse its removal, and the volume the
-    two share stays for the pooler. The volume goes with the pooler, the
-    last container that mounts it.
+    The Postgres container ends while its pooler runs, the order their
+    `--timeout`s give, since it starts first. So the case also meets the
+    state between the two, in which the volume is still the pooler's.
     """
     left = Launcher()
     try:
@@ -1181,21 +1164,6 @@ def test_remove_the_reserved_ports_once_podman_holds_the_port_it_picks() -> None
     _runners_verdict(found, 'the reserved ports, the workaround layer `host_ports` lists, and this case')
 
 
-def test_a_network_is_removed_while_a_box_joined_to_it_exists() -> None:
-    """A box records no dependency on the container whose network it joins, so that container's `--rm` stands.
-
-    podman removes no container another depends on, whether `--rm` or
-    `podman rm` asks. The box is only created, which is where podman records
-    a dependency.
-    """
-    network = f'kluster-test-pgnetwork-{uuid.uuid4().hex[:12]}'
-    box = f'{network}-box'
-    with _removing(box, network):
-        netns, _ = _network(network)
-        _ = _podman(*_named(_joined(_superusers(), netns), box))
-        _remove(network)
-
-
 def test_a_container_whose_start_never_comes_goes_with_its_teardown() -> None:
     """A container left `Created`, as a `podman run` killed between its create and its start leaves it, goes with the teardown armed for its name.
 
@@ -1212,34 +1180,6 @@ def test_a_container_whose_start_never_comes_goes_with_its_teardown() -> None:
 
     assert status == ['created']
     assert not _exists('container', name)
-
-
-def test_podman_cp_reads_a_stream_past_its_end_of_archive_blocks() -> None:
-    """A stream with bytes after its end-of-archive blocks goes into a box whole, and the copy succeeds.
-
-    `_archive`'s stream ends with the padding `tarfile` writes up to a whole
-    record, and so does every stream the suite hands `podman cp -`. A copier
-    that stops reading at the blocks (containers/buildah#6573, fixed in
-    buildah 1.44 by containers/buildah#6678) fails such a copy with
-    `write |1: broken pipe` whenever it exits before podman has written the
-    rest. The padding fits a pipe, so with it alone that failure is a race;
-    `PAST_THE_END` does not, so a copier that stops at the blocks fails this
-    copy every time. The probe file is read back as well, so a copy that
-    succeeds without the archive is not taken for one that took it. On CI's
-    runner the podman is the one `mise.ci.toml` pins.
-    """
-    name = f'kluster-test-drain-{uuid.uuid4().hex[:12]}'
-    path, content = PurePosixPath('/kluster-drain-probe'), b'probe\n'
-    probe = _archive([File(path, content)]) + bytes(PAST_THE_END)
-    with _removing(name):
-        _ = _podman(*_named(_superusers(), name))
-        _ = _podman('cp', '--archive=false', '-', f'{name}:/', stdin=probe)
-        read = _podman('cp', f'{name}:{path}', '-')
-
-    with tarfile.open(fileobj=io.BytesIO(read), mode='r:') as tar:
-        extracted = tar.extractfile(path.name)
-        assert extracted is not None
-        assert extracted.read() == content
 
 
 def _on_ci_runner() -> bool:

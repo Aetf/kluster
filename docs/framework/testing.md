@@ -505,8 +505,32 @@ removes it by name, which a killed run never does. A directory two
 containers share is an anonymous volume of one of them, which the other
 mounts with `--volumes-from`: podman removes an anonymous volume with the
 last container that mounts it, the removal `--rm` makes at the container's
-`--timeout` included. `tests/test_state_roles.py` holds both halves for the
-directory its box shares with the pooler.
+`--timeout` included. `tests/test_state_roles.py` does so for the directory
+its box shares with the pooler, and holds that a box whose run was killed
+leaves no container and no volume once its containers have ended.
+
+**A container that another depends on is not removed by its own `--rm`.**
+`--network container:<name>` makes the container that joins a dependent of
+`<name>`, and podman refuses to remove a container while a dependent of it
+exists, the removal `--rm` makes included (`removeContainer` in podman
+6.2.0's `libpod/runtime_ctr.go`). So where a run is killed and the
+container `<name>` ends first, as it does when the two carry one
+`--timeout`, it stays, in the `Exited` state, until something removes it by
+name. A network namespace joined by its path, `--network ns:<path>`,
+records no dependency. `tests/test_state_roles.py` joins its boxes to their
+networks that way, so each container's `--rm` removes it whichever ends
+first, and a teardown may remove them in any order.
+
+**A stream a case copies into a container, `podman cp -`, is read to its
+end from podman 6.0.0 on.** `tarfile` pads an archive with zeros to a whole
+record, past the two blocks that mark its end. The copier podman hands the
+stream to is buildah's, and before buildah 1.44, which podman 6.0.0 is the
+first to carry, it exits at those two blocks. podman then fails the copy
+with `broken pipe` if it has not written the padding yet
+(containers/buildah#6573). CI's podman is the one `mise.ci.toml` pins, a
+later release than that. A workstation runs its own, and on an older one a
+case that copies a stream in fails now and then with `broken pipe`, which
+says nothing about the change.
 
 **A container a case publishes a port from is published on a port the case
 reserved through `tests/host_ports.py`, never on one podman picks**, for as
