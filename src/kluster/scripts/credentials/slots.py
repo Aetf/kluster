@@ -1239,7 +1239,7 @@ ROWS: dict[str, Row] = {
         escrow.GATES_KEY,
         # **The workstation alone, and that is the row.** `dispatch gates` runs
         # on the dispatcher's workstation and asks the model gates from there,
-        # and no CI job runs a gate (dispatch.md §3), so no GitHub secret holds
+        # and no CI job runs a gate (model-gates.md §1.5), so no GitHub secret holds
         # it: a pull request's run can spend nothing. `record` escrows it and
         # `recover` lands it in the store, or in the slot where there is none.
     ),

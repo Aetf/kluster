@@ -22,7 +22,7 @@ leaves the one already there
 The record holds no sample's reason; the command prints each one. A pytest
 case holds every record's hashes against its gate in the tree, so an edit to
 a prompt, a model, a canonical section or the example selection turns the
-gate red until it is measured again (dispatch.md §3).
+gate red until it is measured again (model-gates.md §3.7).
 
 The bar is this repository's, not the canon's, and moving it re-derives
 every status at once.

@@ -100,7 +100,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="check a pull request's content against its dispatch, and ask the model gates about it",
         description=(
             'Check a pull request: its paths, its host names and its sweep, then the model gates its paths '
-            'trigger, whose findings it posts in one comment (dispatch.md §3). The steps below keep the model '
+            'trigger, whose findings it posts in one comment (model-gates.md §2.1). The steps below keep the model '
             'gates honest.'
         ),
         usage='dispatch gates <pr> | calibrate <gate> | harvest <pr>... | appeal <pr> <report>',
@@ -121,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
             'model, that gate is asked beside it in the same run; where it measured another harness or example '
             "selection, the record's score stands in for it; and the record is written only where the gate as the "
             'checkout holds it does no worse. A run in which a sample answered nothing, that made a finding no case '
-            'confirms, or that did worse writes none and refuses (dispatch.md §3).'
+            'confirms, or that did worse writes none and refuses (model-gates.md §3).'
         ),
     )
     _ = calibrating.add_argument('gate', help='the gate, by the name of its directory with - for _')
@@ -130,7 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="record the cases the reviews and rulings on pull requests tag in each gate's history",
         description=(
             "Record each place a review or a ruling tags [gate:<name>] or [gate:<name> clean] in that gate's cases, "
-            'replacing the case held there as dispatch.md §3 says.'
+            'replacing the case held there as model-gates.md §3.2 says.'
         ),
     )
     _ = harvesting.add_argument('prs', type=int, nargs='+', metavar='pr')

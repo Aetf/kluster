@@ -7,7 +7,7 @@ returns none. What each precondition is, and the section of
 dispatch.md it comes from, is `Precondition`'s.
 
 Every brief, whatever its role, is then asked about whole by each model
-gate whose trigger names it (`ask_about_brief`, dispatch.md §2.1), and by
+gate whose trigger names it (`ask_about_brief`, model-gates.md §2.2), and by
 none where no trigger does, each gate's canon read from the dispatcher's
 checkout and its tools reading the repository at the commit that checkout
 is at. Their verdicts land in the dispatcher's log, which is where the

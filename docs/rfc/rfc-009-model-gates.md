@@ -3,12 +3,14 @@
 *   **Status:** Implemented, 2026-11-27. Every slice of §13 is merged,
     a calibration of each gate among them. The text below is kept as
     the accepted proposal rather than as a description of the system.
-    What the system *is* lives in the documents §12 names: how a pull
-    request and a brief are put to the gates, and a verdict on a brief
-    refusing nothing, in [framework/dispatch.md](../framework/dispatch.md)
-    §2.1; what a gate is asked and over what, its history of cases, its
-    examples, its measurement against past reviews, the regression check
-    and what makes it blocking, in dispatch.md §3; §4's rule in
+    What the system *is* lives in
+    [framework/model-gates.md](../framework/model-gates.md): what a gate
+    is asked and over what, how a pull request and a brief are put to the
+    gates, a verdict on a brief refusing nothing, the history of cases,
+    the examples, the measurement against past reviews, the regression
+    check, what makes a gate blocking, and what a finding owes whom;
+    where a dispatch meets the gates, in
+    [framework/dispatch.md](../framework/dispatch.md) §3; §4's rule in
     [style/README.md](../style/README.md), under "A rule a model gate
     quotes holds its heading alone"; a gate's parts in the package
     documentation of `src/kluster/scripts/dispatch/gates/`, with the bar
@@ -20,8 +22,8 @@
     repository included, and what was built records a case only from a
     review or a ruling on a pull request of this repository, an
     operator's ruling entering as the dispatcher's relay of it, tagged
-    `operator`; dispatch.md §3 holds it. Accepted 2026-11-26, a promoted
-    design of 2026-11-21.
+    `operator`; model-gates.md §3.1 and §3.2 hold it. Accepted
+    2026-11-26, a promoted design of 2026-11-21.
 *   **Created:** 2026-11-26
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md) and `docs/style/`.
@@ -58,6 +60,10 @@ that same history.
 | Every pull request merges after an independent review (dispatch.md §3) | A gate adds findings ahead of the review and replaces none of it (§3) |
 | A rule is stated once, in its canonical document | A gate quotes its rule from the tree at the head (§4) |
 | A reviewer tags a finding with the gate whose rule it breaks (dispatch.md §3) | Those tags are a gate's answers and its measurement (§6) |
+
+> **Updated:** 2026-12-24. The tags were in dispatch.md §3 at acceptance,
+> and are in [framework/model-gates.md](../framework/model-gates.md) §4.
+> The review itself is still in dispatch.md §3.
 
 ## 3. What a gate is for
 
@@ -112,6 +118,10 @@ each finding of the run it measured that stands unconfirmed — a replay
 on reviews older than the gate, or a finding fixed at a head no reviewer
 read — and writes no record while one does; the dispatcher tags them in
 the calibration pull request. The operator's tag replaces any other.
+
+> **Updated:** 2026-12-24. The tag was in dispatch.md §3 at acceptance,
+> and is in [framework/model-gates.md](../framework/model-gates.md) §4,
+> with this confirmation in its §3.5.
 
 **The score** is the review findings recovered over the whole history,
 and the false findings per pull request the gate ran on. The bar of
@@ -195,6 +205,10 @@ rule stays with the reviewer.
 | The package documentation of `src/kluster/scripts/dispatch/gates/` | A gate's parts, the bar, the example selection |
 | [credentials.md](../credentials.md) §3 | The key. Landed |
 
+> **Updated:** 2026-12-24. What landed in dispatch.md §2.1 and §3 is in
+> [framework/model-gates.md](../framework/model-gates.md). dispatch.md §3
+> keeps what a dispatch owes the gates.
+
 ## 13. How we get there
 
 Every gate stays in shadow until slice 4, so nothing half-built blocks a
@@ -205,11 +219,20 @@ review.
     blocking nothing as §14 decides; dispatch.md §2.1 and §3 say so.
     Done when a run on a recorded change posts findings by line and
     calls no extractor, and no verdict refuses a claim.
+
+    > **Updated:** 2026-12-24. What dispatch.md §2.1 and §3 said of the
+    > ask and of the brief is in
+    > [framework/model-gates.md](../framework/model-gates.md) §1 and §2.2.
+
 2.  **Cases as places, scored per pull request.** Today's cases convert
     to places, `harvest` records places, `calibrate` scores as §6 says,
     the bar moves to §6's, and what §10 retires is deleted. dispatch.md
     §3 states the measurement, and style/README.md the new rule of §4.
     Done when every gate's history measures from places alone.
+
+    > **Updated:** 2026-12-24. The measurement dispatch.md §3 stated is in
+    > [framework/model-gates.md](../framework/model-gates.md) §3.
+
 3.  **Examples and the regression check**, as §7 says. Done when no
     pull request is scored by a prompt holding its own cases, and
     `calibrate` writes no record that does worse on the history.
@@ -227,6 +250,11 @@ gate reads one, and the brief is rewritten before the agent is spawned
 whichever way the verdict reads. This reverses dispatch.md §2.1, where
 a gate whose calibration earns `blocking` refuses the claim; §12 names
 the change to that rule, and slice 1 makes it.
+
+> **Updated:** 2026-12-24. At acceptance, dispatch.md §2.1 held the
+> rule this passage reverses. The rule as slice 1 changed it, that a
+> verdict on a brief refuses nothing, is in
+> [framework/model-gates.md](../framework/model-gates.md) §2.2.
 
 The alternative, briefs gaining cases harvested from the claim's log
 into a history kept outside this repository, loses: it keeps a second

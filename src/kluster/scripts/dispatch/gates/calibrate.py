@@ -76,7 +76,7 @@ call showed (`Unanswered`); and one in which a finding of either gate
 stands unconfirmed, since the score cannot say whether it is false
 (`Unconfirmed`), which lists each such finding as
 `#<pr> <path>:<lines> at <head>`, the form a ruling names it by for
-`harvest` to record it at that pull request and head (dispatch.md §3).
+`harvest` to record it at that pull request and head (model-gates.md §3.5).
 
 Why the gate judged each place as it did is the run's `Judgement`, one for
 each gate asked, which the command prints (`report`) and the record leaves
@@ -519,7 +519,7 @@ def calibrate(gate: Gate, checkout: Path, model: Callable[[], Model], forge: Gat
             f'{gate.name}: {len(unconfirmed)} findings no case confirms or refutes, so '
             f'{gate.directory / RECORD} is left as it was. A comment headed `## Ruling` on any pull request of '
             'this repository rules on each, a line for each place as it stands below, with the tag of the gate '
-            "and the ruling's verdict beside it (dispatch.md §3); `dispatch gates harvest` of that pull request "
+            "and the ruling's verdict beside it (model-gates.md §3.5); `dispatch gates harvest` of that pull request "
             f'records it.{places}',
             judgement,
             standing,

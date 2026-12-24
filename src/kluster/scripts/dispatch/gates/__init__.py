@@ -1,6 +1,6 @@
 """The model gates of `dispatch gates`: one rule each, asked of a change as a reviewer reads it.
 
-A gate is a directory of this package holding `prompt.md` (docs/framework/dispatch.md §3):
+A gate is a directory of this package holding `prompt.md` (docs/framework/model-gates.md §1):
 
 -   its `__init__.py` declares `GATE`, a `gate.Spec`: the canonical section
     the prompt quotes, read from the tree under review at run time and never

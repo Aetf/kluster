@@ -1,9 +1,9 @@
 """The one pull-request comment a run of the model gates leaves: its findings, and the evidence behind them.
 
 The comment opens `## Gate findings (head <sha>)`, and a run at the same
-head edits it in place, while a run at a new head posts another (dispatch.md
-§3). Under the findings it carries the run's whole record as a fenced `json`
-block: every gate that ran, with its status and why, its model and the link
+head edits it in place, while a run at a new head posts another
+(model-gates.md §2.1). Under the findings it carries the run's whole record
+as a fenced `json` block: every gate that ran, with its status and why, its model and the link
 to its canonical section; and every place any of its samples found, and
 every stretch its samples left undecided (`ask.matched`), by its place,
 with one letter for each sample's word there and any appeal of it. A place
@@ -291,7 +291,7 @@ def _body(evidence: Evidence, keep: str, listed: bool) -> str:
         '',
         f'{findings} findings and {len(listing) - findings} places left undecided, {blocking} of them under a '
         'blocking gate. A shadow gate is advisory: it has not been measured at the bar a blocking gate meets '
-        '(docs/framework/dispatch.md §3).',
+        '(docs/framework/model-gates.md §3).',
         '',
     ]
     if listed:

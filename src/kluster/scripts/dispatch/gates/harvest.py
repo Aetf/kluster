@@ -1,7 +1,7 @@
 """`dispatch gates harvest <pr>...`: the places the reviews and rulings of pull requests tag, recorded in each gate's history.
 
 A review rules on a gate's family of findings with a tag beside the place
-it names (dispatch.md §3):
+it names (model-gates.md §4):
 
 -   `[gate:<name>]` on a finding: the place breaks the rule `<name>` asks
     about, so the case is a finding the gate should make. A rejected appeal

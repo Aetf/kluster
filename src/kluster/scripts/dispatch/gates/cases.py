@@ -2,7 +2,7 @@
 
 A case is a place in a recorded change and how it was ruled: the pull
 request and the head the ruling read, the path and lines at that head, the
-verdict, and the comment the verdict came from (dispatch.md §3). A
+verdict, and the comment the verdict came from (model-gates.md §3.1). A
 `finding` is one the gate should find there; a `pass` is a place held to the
 rule, which a gate finding there is false against. A case holds no text: the
 head is the forge's, and the change is that head against its merge base

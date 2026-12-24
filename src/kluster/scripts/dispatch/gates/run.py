@@ -19,7 +19,7 @@ answers are dropped, and the comment says why.
 A pull request's run draws each gate's examples from every case of its
 history (`examples`). The claim asks about a brief without them: its
 verdict blocks nothing, and no record measures how a gate reads a brief
-(dispatch.md §2.1), so nothing would show whether examples help it.
+(model-gates.md §2.2), so nothing would show whether examples help it.
 
 The comment of a run at the head the pull request already has a comment of
 is edited in place, keeping the appeals that comment records; a run at a new

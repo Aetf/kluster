@@ -109,7 +109,7 @@ TRIGGER_KEY = 'github/trigger-key'
 #: the alert producer reads.
 ALERTS_KEY = 'github/alerts-key'
 #: The Console API key the model gates are asked their questions with
-#: (docs/framework/dispatch.md §3), from the organization the Max plan's monthly
+#: (docs/framework/model-gates.md §1.5), from the organization the Max plan's monthly
 #: API credit is linked to. Escrowed for the App keys' reason: the Console shows
 #: a key once, so a lost slot is a re-recovery rather than a new key.
 GATES_KEY = 'anthropic/gates-key'
