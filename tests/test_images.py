@@ -1,18 +1,20 @@
-"""The self-built images: what they are built from, and that a published tag never moves.
+"""The self-built images: what they are built from, and which build each of their tags serves.
 
 `images.yml` builds `docker/<image>.Containerfile` with the build args its
 `.conf` resolves to, and publishes the result under a tag the image-conf action
-derives. Two properties keep a tag the cluster pins serving what was reviewed,
-and the cases below hold both (framework/ci.md §4):
+derives. The cases below hold these properties of it (framework/ci.md §4):
 
 - **What an image is built from is written down whole.** Every base is pinned
   by digest, so a rebuild pulls what the files name rather than what a tag
   upstream points to that day, and every `ADD` names the bytes it fetches, or
   is listed as a signed fetch, whose publisher's signature the recipe checks.
-- **A published tag is never pushed again.** The tag carries a fingerprint of
+- **A build's tag is never pushed again.** The tag carries a fingerprint of
   those files, so a change to what the image is built from moves the tag and a
   comment edit does not; and a push run whose tag the registry already serves
-  pushes nothing for that image.
+  pushes no build for that image.
+- **The version's tag never goes back.** The conf's `TAG` alone names the build
+  of the recipe `main` holds, so only a run whose recipe is still `main`'s
+  points it.
 
 An image that runs this repository's Python is held besides to the
 interpreter line and the package ranges that code is checked against, and
@@ -114,6 +116,7 @@ def _runner(tree: Path) -> images.Runner:
 @dataclass(frozen=True)
 class Conf:
     ref: str
+    version_ref: str
     args: dict[str, str]
 
 
@@ -121,7 +124,7 @@ def _run_conf(tree: Path, image: str, *, arch: str = '') -> Conf:
     """`image`'s reference and build arguments, as the conf step resolves them from `tree`."""
     found = images.conf(tree, _runner(tree), image, arch, OWNER)
     args = dict(line.split('=', 1) for line in found.args.splitlines())
-    return Conf(found.ref, args)
+    return Conf(found.ref, found.version_ref, args)
 
 
 def _copy_docker(tmp_path: Path) -> Path:
@@ -403,15 +406,18 @@ def _conf_tag(tree: Path, image: str) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize('image', _images())
-def test_the_tag_is_the_conf_tag_and_a_fingerprint(image: str) -> None:
-    """One reference per image, whatever the architecture: the manifest stitches the two under it."""
+def test_the_tags_are_the_conf_tag_with_a_fingerprint_and_alone(image: str) -> None:
+    """One pair of references per image, whatever the architecture: the manifest stitches the two builds under the first."""
     name, tag = _conf_tag(ROOT, image)
-    refs = {_run_conf(ROOT, image, arch=arch).ref for arch in ['', *_architectures()]}
-    (ref,) = refs
+    refs = {
+        (conf.ref, conf.version_ref) for conf in (_run_conf(ROOT, image, arch=arch) for arch in ['', *_architectures()])
+    }
+    ((ref, version_ref),) = refs
     found = FINGERPRINTED.match(ref)
     assert found is not None, ref
     assert found.group('name') == f'ghcr.io/{OWNER.lower()}/{name}'
     assert found.group('tag') == tag
+    assert version_ref == f'{found.group("name")}:{tag}'
 
 
 def _edit(path: Path, old: str, new: str) -> None:
@@ -539,7 +545,7 @@ def _changed(tmp_path: Path, changed: str) -> Path:
     for path in ['docker/alpha.Containerfile', 'docker/beta.Containerfile', *MACHINE_FILES]:
         (tree / path).parent.mkdir(parents=True, exist_ok=True)
         (tree / path).write_text('FROM scratch\n')
-    _git(tree, 'init', '-q')
+    _git(tree, 'init', '-q', '-b', 'main')
     _git(tree, 'add', '-A')
     _git(tree, 'commit', '-qm', 'base')
     (tree / changed).write_text((tree / changed).read_text() + '# changed\n')
@@ -609,6 +615,37 @@ def test_the_selection_run_by_path_writes_its_output(tmp_path: Path) -> None:
         check=True,
     )
     assert output.read_text() == 'images=["beta"]\n'
+
+
+#: What `main` changed after the commit a run was started for, and whether the
+#: run's `alpha` is still the one `main` builds.
+MOVES_OF_MAIN = {
+    "the image's own file": ('docker/alpha.Containerfile', 'false'),
+    "another image's file": ('docker/beta.Containerfile', 'true'),
+    'the machinery': (MACHINE_FILES[-1], 'false'),
+}
+
+
+@pytest.mark.parametrize('case', MOVES_OF_MAIN)
+def test_a_run_behind_main_sees_whether_its_recipe_still_stands(
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A re-run builds the commit it was first run for, and must not point the version's tag back at its recipe.
+
+    The checkout is the runner's: one commit deep, `main` past it known to the
+    remote alone.
+    """
+    changed, expected = MOVES_OF_MAIN[case]
+    remote = _changed(tmp_path, changed)
+    _git(remote, 'branch', 'started-for', 'HEAD^1')
+    checkout = tmp_path / 'checkout'
+    _git(tmp_path, 'clone', '-q', '--depth=1', '--branch=started-for', remote.as_uri(), str(checkout))
+    output = tmp_path / 'output'
+    monkeypatch.chdir(checkout)
+
+    code = images.main(['current', 'alpha'], runner=_runner(checkout), environ={'GITHUB_OUTPUT': str(output)})
+
+    assert (code, output.read_text()) == (0, f'current={expected}\n')
 
 
 # --------------------------------------------------------------------------
@@ -684,7 +721,7 @@ def test_the_conf_step_writes_what_the_action_reads(
 
     written = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
     expected = images.conf(ROOT, _runner(ROOT), 'emailproxy', 'amd64', OWNER)
-    assert written['ref'] == expected.ref
+    assert (written['ref'], written['version-ref']) == (expected.ref, expected.version_ref)
     assert Path(written['args-file']).read_text() == expected.args
     if answer == 'unreachable':
         assert (code, set(written)) == (1, named - {'published'})
@@ -693,10 +730,16 @@ def test_the_conf_step_writes_what_the_action_reads(
         assert written['published'] == ('true' if answer == 'serves' else 'false')
 
 
-#: What pushes a tag, in a step of the workflow.
-PUSH = re.compile(r'\bbuildah\s+(?:manifest\s+)?push\b')
+#: What pushes a tag, in a line of a step's script.
+PUSH = re.compile(r'\b(?:buildah\s+(?:manifest\s+)?push|skopeo\s+copy)\b')
+#: The last word of such a line, which is the reference it pushes.
+DESTINATION = re.compile(r'\s"(?:docker://)?(?P<reference>[^"\s]+)"\s*$')
 #: The conf step's answer to whether the registry serves the tag already.
 PUBLISHED = 'steps.conf.outputs.published'
+#: The answer to whether `main` still builds the image from what the run does.
+CURRENT = 'steps.main.outputs.current'
+#: The one tag a push may move, as a push's destination names it.
+VERSION_REF = '${{ steps.conf.outputs.version-ref }}'
 REF = 'github.ref'
 MAIN = 'refs/heads/main'
 #: A value no condition compares a path with, standing for every such value.
@@ -707,6 +750,8 @@ UNNAMED = 'a value no condition names'
 class Push:
     job: str
     step: str
+    #: The reference it pushes, the step's `env:` substituted.
+    destination: str
     after_conf: bool
     #: Its job's condition and its own, both of which GitHub requires to run it.
     conditions: tuple[Condition, Condition]
@@ -744,31 +789,53 @@ def _pushes() -> list[Push]:
         for step in cast(list[dict[str, Any]], job.get('steps', [])):
             if step.get('uses') == './.github/actions/image-conf' and step.get('id') == 'conf':
                 after_conf = True
-            if PUSH.search(cast(str, step.get('run', ''))):
+            env = cast(dict[str, str], step.get('env', {}))
+            for line in CONTINUED.sub(' ', cast(str, step.get('run', ''))).splitlines():
+                if not PUSH.search(line):
+                    continue
+                pushed = DESTINATION.search(line)
+                assert pushed is not None, f'{name}: a push whose destination is not read here: {line}'
+                destination = _substituted(pushed.group('reference'), env)
                 where = f'images.yml: {name}'
                 conditions = (
                     Condition(str(job.get('if', '')), where),
                     Condition(str(step.get('if', '')), f'{where}: {step.get("name", "")}'),
                 )
-                found.append(Push(name, cast(str, step.get('name', '')), after_conf, conditions))
+                found.append(Push(name, cast(str, step.get('name', '')), destination, after_conf, conditions))
     return found
 
 
-def test_every_push_is_held_by_the_published_check() -> None:
-    """Every step that pushes runs only when its job's conf step found the tag unpublished.
+def test_every_push_of_a_build_is_held_by_the_published_check() -> None:
+    """Every step that pushes runs only when its job's conf step found the tag unpublished, the version's tag aside.
 
-    Read off the workflow rather than trusted to the two steps written today,
-    and read as GitHub evaluates the job's condition and the step's: no value
-    of anything else they read lets a push run on a tag the registry already
+    Read off the workflow rather than trusted to the steps written today, and
+    read as GitHub evaluates the job's condition and the step's: no value of
+    anything else they read lets a push run on a tag the registry already
     serves. A push added to the build step, whose condition names the check
     beside an `||` that lets every pull request through, would push over a
     published tag.
     """
-    pushes = _pushes()
+    pushes = [push for push in _pushes() if push.destination != VERSION_REF]
     assert len(pushes) >= 2, 'the census found neither the per-architecture push nor the manifest push'
     for push in pushes:
         assert push.after_conf, f'{push.job}: a push before the conf step: {push.step}'
         assert not push.runs_with(PUBLISHED, 'true'), f'{push.job}: a push not held by the published check: {push.step}'
+
+
+def test_the_versions_tag_moves_only_to_the_recipe_main_holds() -> None:
+    """Every step that points the version's tag runs only where the run's recipe was found to be `main`'s still.
+
+    A re-run of an older run would otherwise point the tag back at the older
+    build, and renovate would offer that one as the newest. It runs for a
+    build published already too: that is what repairs a run that failed
+    before the copy, and what follows a recipe that went back.
+    """
+    pushes = [push for push in _pushes() if push.destination == VERSION_REF]
+    assert pushes, "the census found no push of the version's tag"
+    for push in pushes:
+        assert push.runs_with(PUBLISHED, 'true'), f'{push.job}: a published build leaves the tag behind: {push.step}'
+        behind = [value for value in push.values(CURRENT) if value != 'true' and push.runs_with(CURRENT, value)]
+        assert behind == [], f'{push.job}: points the tag behind main: {push.step}'
 
 
 def test_only_main_publishes() -> None:

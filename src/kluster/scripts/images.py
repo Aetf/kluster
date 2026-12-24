@@ -1,33 +1,42 @@
-"""`images`: which self-built images a run builds, and each one's reference, build arguments and published state.
+"""`images`: which self-built images a run builds, each one's references and build arguments, and what is published.
 
     python3 -I -S src/kluster/scripts/images.py select <event> [<base>]
     python3 -I -S src/kluster/scripts/images.py conf <image> [--arch <arch>]
+    python3 -I -S src/kluster/scripts/images.py current <image>
 
-Run from the root of a checkout. Both write their results to the file
+Run from the root of a checkout. Each writes its results to the file
 `GITHUB_OUTPUT` names, one `<name>=<value>` line each, which is how a step of
-`images.yml` hands a value to the steps and jobs after it. What the two
+`images.yml` hands a value to the steps and jobs after it. What the
 subcommands decide, and why, is framework/ci.md §4.
 
 **`select`** writes `images`, a JSON array of the `docker/*.Containerfile`
 basenames the run builds. A pull request (`<event>` `pull_request`) builds the
 images whose own files the commits from `<base>` to `HEAD` changed: a
-published tag is a function of the image's own `.conf` and `.Containerfile`,
-so an image the change does not touch keeps the tag it has. Every other event
-builds every image, and the published check skips each one the registry
-already serves: a push cannot narrow by its diff, because the workflow's
-concurrency group keeps one run waiting and a newer push cancels it, so an
-image changed only by the cancelled run would be selected by no run at all. A
-pull request whose `<base>` names no commit, or that changes the machinery
-(`MACHINERY`), which has to be proven against every image, builds every image
-too.
+fingerprinted tag is a function of the image's own `.conf` and
+`.Containerfile`, so an image the change does not touch keeps the tag it has.
+Every other event builds every image, and the published check skips each one
+the registry already serves: a push cannot narrow by its diff, because the
+workflow's concurrency group keeps one run waiting and a newer push cancels it,
+so an image changed only by the cancelled run would be selected by no run at
+all. A pull request whose `<base>` names no commit, or that changes the
+machinery (`MACHINERY`), which has to be proven against every image, builds
+every image too.
 
-**`conf`** writes `ref`, the ghcr reference to build and publish;
-`args-file`, the conf reduced to build arguments for `buildah
+**`conf`** writes `ref`, the ghcr reference to build and publish, whose tag is
+the conf's `TAG` and a fingerprint; `version-ref`, the same image at `TAG`
+alone; `args-file`, the conf reduced to build arguments for `buildah
 --build-arg-file`, written under `RUNNER_TEMP`; and `published`, `true` when
 the registry already serves `ref` and `false` when it answers that the tag is
 unknown. Any other answer from the registry fails the run without writing
 `published`, because reading it as absent would push over whatever the tag
 serves.
+
+**`current`** writes `current`, `true` when `main` as the remote holds it now
+has the image's files and the machinery as `HEAD` has them, and `false` when
+it does not. A run builds the commit it was started for, which a run started
+or re-run late can find behind `main`; every change to those files on `main`
+starts a run of its own, so the image at `main`'s recipe is that run's to
+name.
 
 The conf is a shell file and is *sourced* by `bash`, because a value may be an
 expression over the other keys (`TAG="${PG_TAG%-*}-${VECTORCHORD_SEMVER}"`),
@@ -77,6 +86,9 @@ MACHINERY = (
     '.github/actions/image-conf/',
     'src/kluster/scripts/images.py',
 )
+
+#: The branch whose recipes the versions' tags follow.
+MAIN = 'refs/heads/main'
 
 #: The conf's keys that address the registry rather than the Containerfile.
 RESERVED = ('IMAGE', 'TAG')
@@ -132,23 +144,38 @@ def _machinery(path: str) -> bool:
     return any(path.startswith(entry) if entry.endswith('/') else path == entry for entry in MACHINERY)
 
 
+def _changed(runner: Runner, before: str, after: str) -> list[str]:
+    return _checked(runner, ['git', 'diff', '--name-only', '-z', before, after]).split('\0')
+
+
+def _rebuilds(image: str, changed: Sequence[str]) -> bool:
+    """Whether a change to the paths `changed` is one to build `image` for: its own files, or the machinery."""
+    return any(_machinery(path) or path.startswith(f'{DOCKER}/{image}.') for path in changed)
+
+
 def selected(checkout: Path, runner: Runner, event: str, base: str) -> list[str]:
     """The images a run of `event` builds, a pull request's narrowed to what the commits from `base` changed."""
     images = every_image(checkout)
     if event != 'pull_request' or not base or runner(['git', 'cat-file', '-e', f'{base}^{{commit}}']).returncode:
         return images
-    changed = _checked(runner, ['git', 'diff', '--name-only', '-z', base, 'HEAD']).split('\0')
-    if any(_machinery(path) for path in changed):
-        return images
-    return [image for image in images if any(path.startswith(f'{DOCKER}/{image}.') for path in changed)]
+    changed = _changed(runner, base, 'HEAD')
+    return [image for image in images if _rebuilds(image, changed)]
+
+
+def current(runner: Runner, image: str) -> bool:
+    """Whether `main`, fetched from the remote now, builds `image` from what `HEAD` does."""
+    _ = _checked(runner, ['git', 'fetch', '--quiet', 'origin', MAIN])
+    return not _rebuilds(image, _changed(runner, 'HEAD', 'FETCH_HEAD'))
 
 
 @dataclass(frozen=True)
 class Conf:
     """An image's reference and build arguments, as its files resolve them."""
 
-    #: The ghcr reference to build and publish, tag included.
+    #: The ghcr reference to build and publish: the conf's `TAG` and the fingerprint.
     ref: str
+    #: The version's reference: the same image at the conf's `TAG` alone.
+    version_ref: str
     #: The build-argument file's content, one `<key>=<value>` line each.
     args: str
 
@@ -190,7 +217,7 @@ def resolved(runner: Runner, conf: Path, names: Sequence[str]) -> dict[str, str]
 
 
 def conf(checkout: Path, runner: Runner, image: str, arch: str, owner: str) -> Conf:
-    """`image`'s reference under `owner`'s ghcr namespace, and its build arguments for `arch` (none for empty).
+    """`image`'s references under `owner`'s ghcr namespace, and its build arguments for `arch` (none for empty).
 
     A key ending in the architecture's name, upper-cased, reaches that
     architecture's build a second time without the suffix, after the
@@ -206,7 +233,8 @@ def conf(checkout: Path, runner: Runner, image: str, arch: str, owner: str) -> C
         suffix = f'_{arch.upper()}'
         args += ''.join(f'{key.removesuffix(suffix)}={values[key]}\n' for key in built if key.endswith(suffix))
     # ghcr paths are lowercase and an owner's login need not be.
-    return Conf(ref=f'ghcr.io/{owner.lower()}/{values["IMAGE"]}:{values["TAG"]}-{digest}', args=args)
+    version_ref = f'ghcr.io/{owner.lower()}/{values["IMAGE"]}:{values["TAG"]}'
+    return Conf(ref=f'{version_ref}-{digest}', version_ref=version_ref, args=args)
 
 
 def published(runner: Runner, ref: str) -> bool:
@@ -233,7 +261,7 @@ def _conf(environ: Mapping[str, str], runner: Runner, image: str, arch: str) -> 
     found = conf(checkout, runner, image, arch, environ['GITHUB_REPOSITORY_OWNER'])
     args_file = Path(environ['RUNNER_TEMP']) / f'{image}.build-args'
     _ = args_file.write_text(found.args)
-    _write_outputs(environ, {'ref': found.ref, 'args-file': str(args_file)})
+    _write_outputs(environ, {'ref': found.ref, 'version-ref': found.version_ref, 'args-file': str(args_file)})
     print(f'Checking whether {found.ref} is already published...', flush=True)
     if published(runner, found.ref):
         print(f'{found.ref} is already published; a push run leaves it alone.', flush=True)
@@ -241,6 +269,18 @@ def _conf(environ: Mapping[str, str], runner: Runner, image: str, arch: str) -> 
     else:
         print(f'{found.ref} is not published yet.', flush=True)
         _write_outputs(environ, {'published': 'false'})
+
+
+def _current(environ: Mapping[str, str], runner: Runner, image: str) -> None:
+    print(f'Fetching main to compare its {image} recipe with this run...', flush=True)
+    if current(runner, image):
+        print(f'main builds {image} from what this run does.', flush=True)
+        _write_outputs(environ, {'current': 'true'})
+    else:
+        print(
+            f'main has changed what {image} is built from since this commit; its own run names the build.', flush=True
+        )
+        _write_outputs(environ, {'current': 'false'})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -252,12 +292,14 @@ def build_parser() -> argparse.ArgumentParser:
         'base', nargs='?', default='', help="the commit a pull request's change is diffed against"
     )
     resolving = commands.add_parser(
-        'conf', help="write an image's reference and build arguments, and whether it is published"
+        'conf', help="write an image's references and build arguments, and whether it is published"
     )
     _ = resolving.add_argument('image', help='the docker/<image>.conf basename')
     _ = resolving.add_argument(
         '--arch', default='', help='the architecture being built; empty for a job that builds nothing'
     )
+    comparing = commands.add_parser('current', help='write whether main still builds the image from what HEAD does')
+    _ = comparing.add_argument('image', help='the docker/<image>.conf basename')
     return parser
 
 
@@ -269,6 +311,8 @@ def main(argv: list[str] | None = None, runner: Runner = run, environ: Mapping[s
                 images = selected(Path.cwd(), runner, cast('str', arguments.event), cast('str', arguments.base))
                 print(f'building {", ".join(images) or "no image"}', flush=True)
                 _write_outputs(environ, {'images': json.dumps(images, separators=(',', ':'))})
+            case 'current':
+                _current(environ, runner, cast('str', arguments.image))
             case _:
                 _conf(environ, runner, cast('str', arguments.image), cast('str', arguments.arch))
     except Refused as refused:

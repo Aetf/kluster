@@ -1,8 +1,8 @@
 name: Image conf
 description: >
-  Derive an image's ghcr reference and build-arg file from its docker/*.conf
-  and Containerfile, so the build and the manifest jobs read the tag from one
-  place, and say whether that reference is already published.
+  Derive an image's ghcr references and build-arg file from its docker/*.conf
+  and Containerfile, so the build and the manifest jobs read the tags from one
+  place, and say whether the fingerprinted one is already published.
 
 inputs:
   image:
@@ -18,8 +18,13 @@ inputs:
 
 outputs:
   ref:
-    description: The ghcr reference to build and publish, tag included.
+    description: >
+      The ghcr reference to build and publish: the conf's `TAG` and a
+      fingerprint of what the image is built from.
     value: ${{ steps.conf.outputs.ref }}
+  version-ref:
+    description: The version's reference, the conf's `TAG` with no fingerprint.
+    value: ${{ steps.conf.outputs.version-ref }}
   args-file:
     description: The conf reduced to build args, for `buildah --build-arg-file`.
     value: ${{ steps.conf.outputs.args-file }}

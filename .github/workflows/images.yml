@@ -10,10 +10,12 @@ name: images
 # rebuild under an unchanged version is moved to by hand. Publishing is where
 # this workflow stops — it never deploys.
 #
-# A published tag is never pushed again. The tag carries a fingerprint of what
+# A build's tag is never pushed again. The tag carries a fingerprint of what
 # the image is built from (the image-conf action), so a change to that moves
 # the tag and a comment edit does not, and a push run whose tag the registry
-# already serves builds and pushes nothing for that image.
+# already serves builds and pushes nothing for that image. The version's tag,
+# the conf's `TAG` alone, does move: a run on `main` points it at the build of
+# the recipe `main` holds.
 #
 # Multi-arch is mandatory (the cloud pool is arm64) and is done by building
 # each architecture on its own native runner and stitching a manifest, never by
@@ -42,7 +44,9 @@ on:
 # Renovate rebases push in quick succession; don't stack stale runs. A running
 # push to main is not canceled — an interrupted publish would leave a manifest
 # half stitched — but a waiting one is, by the next push to queue behind it,
-# which is why a push selects every image (select-images).
+# which is why a push selects every image (select-images). One run on `main` at
+# a time is also half of what keeps the version's tag from going back; the
+# other half is the manifest job's comparison with `main`.
 concurrency:
   group: images-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -190,7 +194,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -225,6 +229,31 @@ jobs:
             "docker://$REF-amd64" \
             "docker://$REF-arm64"
           buildah manifest push --all "$REF" "docker://$REF"
+
+      # A run builds the commit it was started for, and a re-run of an older
+      # one builds that commit still, so which recipe `main` holds is read here,
+      # right before the tag moves. A change to the recipe that `main` takes after
+      # this reading starts a run of its own, which this workflow's concurrency
+      # group holds until this one has ended.
+      - name: Compare the recipe with main's
+        timeout-minutes: 5
+        id: main
+        env:
+          IMAGE_NAME: ${{ matrix.image }}
+        run: python3 -I -S src/kluster/scripts/images.py current "$IMAGE_NAME"
+
+      # Not held by the published check: a run that finds its build published
+      # still points the tag, which is what repairs a run that failed between
+      # the two and what follows a recipe that went back to an earlier state.
+      # `--preserve-digests` fails the copy where the index would not arrive as
+      # it is, and `--all` takes every manifest it lists.
+      - name: Point the version's tag at the build
+        timeout-minutes: 5
+        if: steps.main.outputs.current == 'true'
+        env:
+          REF: ${{ steps.conf.outputs.ref }}
+          VERSION_REF: ${{ steps.conf.outputs.version-ref }}
+        run: skopeo copy --all --preserve-digests "docker://$REF" "docker://$VERSION_REF"
 
   # The alert job (framework/ci.md §3); its playbook is §3.1 there.
   alert:

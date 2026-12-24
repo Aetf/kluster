@@ -1347,11 +1347,19 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the second, and open a pull request that fixes the tree for the first.
     A job that no runner took, shown as `cancelled` with no step run, says
     nothing of the change, and its run is re-run whole.
-    An `images` failure leaves a tag missing or half stitched until the
-    next run on `main`: every one selects every image and builds and
-    publishes whichever tag is missing (§4), but a push triggers it only
-    when it touches `docker/**` or the workflow. So once the cause is
-    gone, re-run the failed jobs, or dispatch the workflow from `main`.
+    An `images` failure leaves a build's tag missing or half stitched, and
+    the version's tag on an earlier build, until the next run on `main`:
+    every one selects every image, publishes whichever build is missing
+    and points the version's tag (§4), but a push triggers it only when it
+    touches `docker/**` or the machinery. So once the cause is gone, re-run
+    the failed jobs of the newest run on `main`, or dispatch the workflow
+    from `main`. An older run builds the commit it was started for, so where
+    `main` has changed an image's recipe since, a re-run of it leaves that
+    image's version tag alone (§4), and the build of `main`'s recipe is as
+    missing as it was. It also takes the group's one waiting place, and
+    cancels a newer push's run that has not started. That raises no alert
+    and leaves the newer recipe with no build, so dispatch the workflow
+    from `main` after it.
 -   **Version control is `jj`, and nothing here notices**: the forge
     sees git objects, so every workflow, check and merge behaves as it
     would under git. A merge the forge makes, by `noop-automerge` or in its
@@ -2069,7 +2077,7 @@ As built, `images.yml` is three jobs and the `alert` job (§3).
 **`select-images`** discovers the image set by globbing
 `docker/*.Containerfile`. On a pull request it narrows the set to the
 images whose own files moved — safe in a way the preview path-filter is
-not, because a published tag is a function of the image's own `.conf`
+not, because a build's tag is a function of the image's own `.conf`
 and `.Containerfile` (below), so an image the change does not touch
 keeps the tag it has; a change to the machinery — the workflow, the
 `image-conf` action, or the script the two of them run — selects
@@ -2078,17 +2086,19 @@ selects every image, and the published check (below) skips each one
 the registry already serves. A push cannot narrow by its diff: the
 concurrency group keeps one run waiting, a newer push cancels it, and
 an image changed only by the cancelled run would never be selected.
-The selection, and the `image-conf` action's whole step, are
-`kluster.scripts.images` (`select` and `conf`), run by path from the
-checkout under the runner's own `python3` and its standard library,
-since none of these jobs has an environment of this project's.
+The selection, the `image-conf` action's whole step, and the comparison
+with `main` (below) are `kluster.scripts.images` (`select`, `conf` and
+`current`), run by path from the checkout under the runner's own
+`python3` and its standard library, since none of these jobs has an
+environment of this project's.
 Its name is distinct from `preview.yml`'s `changes` on purpose: a job
 name is a check-run name, and `changes` is a required context (§5) that
 this workflow's filtered trigger would otherwise fill a second time on
-the pull requests that touch `docker/**`. **`build`** is a matrix of image × architecture, each
-entry on its native runner (`ubuntu-26.04`, `ubuntu-26.04-arm`),
-publishing `:<tag>-amd64` / `:<tag>-arm64`. **`manifest`** stitches
-those two into the tag the cluster actually pins. Only a run on `main`
+the pull requests that touch `docker/**`. **`build`** is a matrix of
+image × architecture, each entry on its native runner (`ubuntu-26.04`,
+`ubuntu-26.04-arm`), publishing `:<tag>-amd64` / `:<tag>-arm64`.
+**`manifest`** stitches those two into the tag the cluster actually
+pins, and points the version's tag at it (below). Only a run on `main`
 publishes: a PR builds both architectures and publishes nothing, and so
 does a dispatch from any other branch, which would otherwise publish an
 unreviewed image under a well-formed tag, or race `main`'s own run for
@@ -2111,9 +2121,9 @@ an architecture's name (`PGVECTO_RS_AMD64`) also reaches that
 architecture's build without the suffix, for an upstream published as
 one image per architecture.
 
-**A published tag is never pushed again, and a rebuild pulls what the
-files name.** Two rules hold that, and `tests/test_images.py` holds
-both:
+**A build's tag is never pushed again, a rebuild pulls what the files
+name, and the version's tag is the build of `main`'s recipe.** These
+rules hold that, and `tests/test_images.py` holds each:
 
 -   **Every base is pinned by digest, and every `ADD` names the bytes it
     fetches or is a signed fetch.** A base is `FROM <image>:<tag>@<digest>`
@@ -2137,8 +2147,8 @@ both:
     sign again under the same version, and what a `RUN` step fetches — an
     `apt-get install`, a `pip install` of the pinned release's
     dependencies — so a rebuild is not bit-for-bit; the next rule is what
-    keeps that from reaching a tag.
--   **The published tag is the conf's `TAG` and a fingerprint** —
+    keeps that from reaching a build's tag.
+-   **A build's tag is the conf's `TAG` and a fingerprint** —
     `<TAG>-<12 hex digits>`, of the `.Containerfile` without its
     comments and blank lines and of every resolved build argument. A
     change to what the image is built from moves the tag, a comment edit
@@ -2155,8 +2165,26 @@ both:
     tags are the exception, because the check reads the manifest: a
     run that failed before stitching leaves them behind, and the next
     run pushes them again from the same inputs. Nothing pins them.
+-   **The version's tag, `<TAG>` alone, is the build of the recipe `main`
+    holds.** It moves, so only the fingerprinted tag says which build a
+    digest is. Each run on `main` ends by copying every image's
+    fingerprinted tag to it with
+    `skopeo copy --all --preserve-digests`, which gives both tags one
+    digest, the index's, or fails. The copy runs even where the run built
+    nothing. So a run that failed after its build was published is repaired
+    by the next one, and a recipe that goes back to an earlier state, whose
+    build is published already, takes the tag back with it.
+    **A run points the tag only where its own recipe is still
+    `main`'s.** Runs on `main` go one at a time, in the workflow's
+    concurrency group, but not always in the order of the commits: a
+    re-run builds the commit it was first started for. Right before the copy,
+    the job therefore fetches `main` and compares the image's files and
+    the machinery with those of its checkout, and where they differ it
+    leaves the tag alone. That difference is a push that started a run of
+    its own, and that run points the tag, unless an older run, such as a
+    re-run, took its waiting place and cancelled it (§3.1).
 
-A consumer therefore pins a tag that never changes under it. The
+A consumer pins a build's tag, which never changes under it. The
 fingerprint is the last dash-separated part of the tag, which the
 `docker` versioning renovate applies by default reads as a suffix, and
 it only offers updates within one suffix: a consumer's renovate follows
