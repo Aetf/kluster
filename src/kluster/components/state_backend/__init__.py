@@ -12,7 +12,9 @@ run that finds none writes nothing:
     no public address of its own and no network security group.
 -   **The image**: the pinned Fedora CoreOS release's `oraclecloud` artifact,
     uploaded to the image bucket (`kluster.providers.oci_objects`) and
-    imported from there.
+    imported from there. The artifact and the image are each named for the
+    release, so a moved pin is another pair beside the one the box was
+    launched from.
 -   **The box**, whose options are each one of the traps of rfc-006 §4.2
     closed: `metadata` carries the Ignition, compressed, and is secret, and a
     change to it replaces the box, old one first; the image the box boots
@@ -400,8 +402,14 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
             # (rfc-006 §3.3).
             opts=self.child_opts(protect=True, additional_secret_outputs=['createdBy']),
         )
+        # The release is in the artifact's name and the image's, so a moved pin
+        # declares a pair the state does not hold. A run targeted at it only
+        # creates, and leaves the pair the box was launched from
+        # (physical/state-backend.md §7.5); a run that replaces the box
+        # deletes that one as it ends, the engine deleting what is no longer
+        # declared after every other step.
         self.artifact = ArtifactObject(
-            f'{name}-fcos',
+            f'{name}-fcos-{settings.FCOS_RELEASE}',
             url=settings.FCOS_ARTIFACT_URL,
             sha256=settings.FCOS_ARTIFACT_SHA256,
             region=region,
@@ -414,7 +422,7 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
             opts=self.child_opts(),
         )
         self.image = oci.core.Image(
-            f'{name}-image',
+            f'{name}-image-{settings.FCOS_RELEASE}',
             compartment_id=compartment_id,
             display_name=f'{settings.NAME}-fcos-{settings.FCOS_RELEASE}',
             launch_mode='PARAVIRTUALIZED',
