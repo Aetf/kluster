@@ -26,6 +26,10 @@ opened it left it with a holder (`kept`).
 
 A step runs by name only once every step before it is recorded as a pass, and
 one of `UP_TO_THE_REBUILD` only until it or the loss is.
+
+**A run after an actual loss takes the same steps** (`after_a_loss`). A part
+that only one kind of run has says so (`Part.only`), and what such a run
+cannot compare it names rather than judges (`_not_judged`).
 """
 
 from __future__ import annotations
@@ -58,8 +62,8 @@ from kluster.scripts.credentials import workstation as slots
 from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
 from kluster.scripts.drill import budget, capacity, chain, jobs, readings, record, scope, stores
 from kluster.scripts.drill.kept import Generations, Holder, Identity, NotKept
-from kluster.scripts.drill.readings import NoReading, Reading
-from kluster.scripts.drill.record import Record, Verdict, now
+from kluster.scripts.drill.readings import Baseline, NoReading, NotTaken, Reading
+from kluster.scripts.drill.record import Record, RunMode, Verdict, now
 from kluster.scripts.drill.tools import Background, Completed, Mode, Session, stop_left
 from kluster.scripts.make_again import cli as make_again
 from kluster.scripts.make_again.declared import Declared
@@ -311,6 +315,8 @@ class Part:
 
     name: str
     act: Callable[[Context], Verdict]
+    #: The one mode whose runs have it, or None where every run does.
+    only: RunMode | None = None
 
 
 @dataclass(frozen=True)
@@ -322,6 +328,27 @@ class Step:
     parts: tuple[Part, ...]
     #: What the step does once it has stopped short of a pass.
     on_stop: Callable[[Context], None] | None = None
+
+    def parts_of(self, mode: RunMode) -> tuple[Part, ...]:
+        """The parts a run in `mode` has."""
+        return tuple(part for part in self.parts if part.only in (None, mode))
+
+
+def after_a_loss(ctx: Context) -> bool:
+    """Whether this run is the one after an actual loss, by its record."""
+    return ctx.record.mode is RunMode.LOSS
+
+
+def _not_judged(ctx: Context, what: str, why: str) -> None:
+    """Name what the run does not judge, for want of what it would be held to: in the transcript now, and at the close."""
+    said = f'{what}: {why}'
+    ctx.note(f'not judged: {said}')
+    if said not in (others := _unjudged(ctx)):
+        ctx.record.keep_fact(NOT_JUDGED, [*others, said])
+
+
+def _unjudged(ctx: Context) -> list[str]:
+    return cast('list[str]', ctx.record.fact(NOT_JUDGED) or [])
 
 
 def _verdict(ok: bool) -> Verdict:
@@ -419,17 +446,25 @@ def _baselines(ctx: Context) -> list[tuple[readings.Kind[Any], Callable[[Context
     ]
 
 
-def baseline[T](ctx: Context, kind: readings.Kind[T]) -> Reading[T]:
+def baseline[T](ctx: Context, kind: readings.Kind[T]) -> Baseline[T]:
     return kind.restore(ctx.record.baseline(kind.name))
 
 
+def _takes(ctx: Context, kind: readings.Kind[Any]) -> bool:
+    """Whether the run takes the baseline `kind`: after a loss, none that is read through the cluster."""
+    return not (after_a_loss(ctx) and kind.through_the_cluster)
+
+
 def unwhole_baselines(ctx: Context) -> list[str]:
-    """Every baseline that is not whole, each with why: what refuses the go."""
-    return [
-        f'{kind.name}: {why}'
-        for kind, _ in _baselines(ctx)
-        if (why := kind.why_not_whole(baseline(ctx, kind))) is not None
-    ]
+    """Every baseline that is not whole, or is not left alone where the run takes none, each with why: what refuses the go."""
+
+    def why_not(kind: readings.Kind[Any]) -> str | None:
+        kept = baseline(ctx, kind)
+        if _takes(ctx, kind):
+            return kind.why_not_whole(kept)
+        return None if isinstance(kept, NotTaken) else f'not recorded as not taken ({kind.shown(kept)})'
+
+    return [f'{kind.name}: {why}' for kind, _ in _baselines(ctx) if (why := why_not(kind)) is not None]
 
 
 def _compare[T](ctx: Context, kind: readings.Kind[T], reading: Reading[T]) -> bool:
@@ -569,8 +604,11 @@ def _give_back(ctx: Context) -> list[Completed]:
 
 def _stand_down(ctx: Context) -> None:
     """A run that does not go: what its record says it stopped, suspended or changed given back, and `deploy.yml` enabled."""
+    workflows = ' and '.join(FROZEN_WORKFLOWS)
     ctx.note(
-        "the run does not go: giving back what it stopped, suspended or changed in `physical`'s state, and enabling "
+        f'the run does not go: enabling {workflows}, which is all it changed'
+        if after_a_loss(ctx)
+        else "the run does not go: giving back what it stopped, suspended or changed in `physical`'s state, and enabling "
         'deploy.yml'
     )
     # The next run starts at the freeze again, asks for the word again, and
@@ -607,7 +645,11 @@ def _stand_down(ctx: Context) -> None:
     if left:
         ctx.note(f'still frozen, since these did not take; put each right by hand: {"; ".join(left)}')
         return
-    ctx.note('the applications have their counts, deploy.yml is enabled, and every backup is on its schedule')
+    ctx.note(
+        f'{workflows} are enabled'
+        if after_a_loss(ctx)
+        else 'the applications have their counts, deploy.yml is enabled, and every backup is on its schedule'
+    )
 
 
 # --------------------------------------------------------------------------
@@ -652,14 +694,14 @@ def _keep_state(ctx: Context) -> Verdict:
     if pending := cast('list[object]', held.get('pending_operations') or []):
         # An import drops them, and with them the record of what a killed create may have made.
         ctx.note(
-            f"`physical`'s state holds {len(pending)} operation(s) pending. {BACK_TO_THE_BASELINES} once "
+            f"`physical`'s state holds {len(pending)} operation(s) pending. {_back_to_the_baselines(ctx)} once "
             'framework/ci.md §3.3 has settled them'
         )
         return FAIL
     # Step 6 holds the state to the baselines, and past the loss nothing takes them again.
     moved = _nothing_else_moved(ctx)
     if moved is FAIL:
-        ctx.note(f"`physical`'s state does not read as its baselines do. {BACK_TO_THE_BASELINES}")
+        ctx.note(f"`physical`'s state does not read as its baselines do. {_back_to_the_baselines(ctx)}")
     if moved is not PASS:
         return moved
     ctx.record.keep_fact(STATE_FOUND, _digest(held))
@@ -776,6 +818,8 @@ LAST_TAG = 'last tag'
 KEPT = 'kept databases'
 #: What each store that came back short of its last copy lacks, as the operator accepted it.
 ACCEPTED = 'accepted shortfalls'
+#: What a run after a loss did not judge, each with why.
+NOT_JUDGED = 'not judged'
 #: What each plan read in step 5 planned outside the scope, by URN. One that planned any was not applied.
 SCOPE_CHECKS = 'scope checks'
 
@@ -786,10 +830,20 @@ UP_TO_THE_REBUILD = ('1', '2', LOSS, '4')
 
 #: The answer that stands a stopped run down.
 STAND_DOWN = 'stand down'
-#: What a state changed ahead of the run's own change of it leads to.
+#: What a state changed ahead of the run's own change of it leads to, where the run can be stood down.
 BACK_TO_THE_BASELINES = f'Answer `{STAND_DOWN}`, which leaves it as it is, and step 0 takes the baselines again'
 #: Why a state that is neither side of the run's last change of it is left as it is.
 SOMEBODY_ELSES = "it is not one the drill's last change of it met or leaves, so an import may take back a change"
+
+
+def _back_to_the_baselines(ctx: Context) -> str:
+    """The way on from a state that changed ahead of the run's own change of it, and so with nothing of the run's in it."""
+    if after_a_loss(ctx):
+        return (
+            f'This run has changed nothing in it: `rm -r {record.DIRECTORY}` ends the run, its transcripts kept first, '
+            'and `drill rebuild --loss` takes the baselines again'
+        )
+    return BACK_TO_THE_BASELINES
 
 
 def _enable(ctx: Context) -> list[Completed]:
@@ -798,8 +852,42 @@ def _enable(ctx: Context) -> list[Completed]:
     return [done for done in enabled if not done.ok]
 
 
+def held_by(kept: Record) -> list[str]:
+    """What the run recorded in `kept` has frozen, stopped or changed, and not given back, ahead of the loss."""
+    held = [
+        said
+        for fact, said in (
+            (DISABLED, f'{" and ".join(FROZEN_WORKFLOWS)} are disabled'),
+            (SUSPENDED, "the metrics stores' backup schedules are suspended"),
+            (TAGGED, "the backed claims' sources are off their schedules"),
+            (STATE_CHANGED, "the day-1 chain, or the protection of the worker's disks, is out of `physical`'s state"),
+        )
+        if kept.fact(fact)
+    ]
+    if stopped := cast('list[object]', kept.fact(STOPPED) or []):
+        held.append(f'the applications are stopped, {len(stopped)} workload(s) held at zero')
+    return held
+
+
+def rebuild_begun(kept: Record) -> bool:
+    """Whether step 5 of the run recorded in `kept` has started an `up`, which it does behind each plan inside the scope alone."""
+    return [] in cast('list[list[str]]', kept.fact(SCOPE_CHECKS) or [])
+
+
 def _still_frozen(ctx: Context) -> None:
-    """A step that stops between the freeze and the loss: what the run still holds, and the offer to give it back now."""
+    """A step that stops between the freeze and the loss: what the run still holds, and the offer to give it back now.
+
+    After an actual loss the offer ends with step 0: from there nothing the
+    run holds would bring back what the loss took.
+    """
+    if after_a_loss(ctx) and ctx.record.verdict(STEPS[0].key) is PASS:
+        _say_the_way_after_a_loss(ctx)
+        return
+    _offer_it_back(ctx, 'leave it and run `drill rebuild` to go on from where it stopped')
+
+
+def _offer_it_back(ctx: Context, otherwise: str) -> None:
+    """The offer to stand the run down, where it holds something and no instance has ended; `otherwise` is what another answer leaves."""
     # No instance is terminated before the last copies are recorded.
     if _last(ctx):
         try:
@@ -810,28 +898,82 @@ def _still_frozen(ctx: Context) -> None:
         if ended:
             ctx.note(f'the way is forward only: {", ".join(ended)} ended')
             return
-    frozen = [
-        said
-        for fact, said in (
-            (DISABLED, f'{" and ".join(FROZEN_WORKFLOWS)} are disabled'),
-            (SUSPENDED, "the metrics stores' backup schedules are suspended"),
-            (TAGGED, "the backed claims' sources are off their schedules"),
-            (STATE_CHANGED, "the day-1 chain, or the protection of the worker's disks, is out of `physical`'s state"),
-        )
-        if ctx.record.fact(fact)
-    ]
-    if stopped := cast('list[object]', ctx.record.fact(STOPPED) or []):
-        frozen.append(f'the applications are stopped, {len(stopped)} workload(s) held at zero')
+    frozen = held_by(ctx.record)
     if not frozen:
         return
-    got = ctx.answer(
-        f'{"; ".join(frozen)}. Type `{STAND_DOWN}` to undo that now, or leave it and run `drill rebuild` to go on '
-        'from where it stopped:'
-    )
+    got = ctx.answer(f'{"; ".join(frozen)}. Type `{STAND_DOWN}` to undo that now, or {otherwise}:')
     if got == STAND_DOWN:
         _stand_down(ctx)
     else:
         ctx.note(f'left frozen: {"; ".join(frozen)}')
+
+
+def stand_down_ahead_of_a_loss(ctx: Context) -> None:
+    """What `--loss` does over the record of a deliberate run: offer to stand it down, and say how its record ends; it goes on with nothing."""
+    ctx.note(
+        f'{record.DIRECTORY} is the record of a deliberate run, which does not become the run after a loss, and is not '
+        'gone on with here'
+    )
+    delete = (
+        f'Once the OCI console shows that every instance has ended, and not before, `rm -r {record.DIRECTORY}` ends the '
+        'record, its transcripts kept first, and `drill rebuild --loss` starts'
+    )
+    if rebuild_begun(ctx.record):
+        ctx.note(f'its rebuild has begun, and `drill rebuild` goes on with that, ending no instance any more. {delete}')
+        return
+    _offer_it_back(ctx, 'anything else to leave it as it is')
+    if _last(ctx):
+        ctx.note(
+            'its record alone names the last copies of the stores, so it is not deleted. A plain `drill rebuild` goes on '
+            'from them: IT ENDS EVERY INSTANCE THAT STILL RUNS, WITH NO FURTHER QUESTION. It is the run to go on with '
+            'only where the cluster is lost, or where that run itself had begun to end it'
+        )
+    elif ctx.record.fact(STATE_CHANGED):
+        ctx.note(
+            f"its record holds the only copy of `physical`'s state from before, {STATE_KEPT}, so it is not deleted while "
+            f'that state is not back: `drill rebuild --loss` offers `{STAND_DOWN}` again. A plain `drill rebuild` goes on '
+            'to the termination: IT ENDS EVERY INSTANCE, WITH NO FURTHER QUESTION'
+        )
+    else:
+        held = held_by(ctx.record)
+        ctx.note(f'{f"it still holds this, which nothing else names: {'; '.join(held)}. " if held else ""}{delete}')
+
+
+def _say_the_way_after_a_loss(ctx: Context) -> None:
+    """That nothing is offered back, and how the run is ended by hand while no node has been made."""
+    if rebuild_begun(ctx.record):
+        ctx.note(
+            f"the way is forward only: step 5's `up` has started, so {STATE_KEPT} is no longer true of the cloud and is "
+            'never imported. `drill rebuild` goes on from where the run stands'
+        )
+        return
+    refreshed = (
+        ". Step 4's refresh has started, so it can lack the instances and the volume's attachment too, and differ in "
+        f"what the refresh read into {VIP} and the balancer's backends, and in the stack's outputs"
+        if ctx.record.times('4')[0] is not None
+        else ''
+    )
+    put_back = (
+        f"`physical`'s state as step 1 found it is in {STATE_KEPT}. Hold it to a fresh `stack export`: that lacks the "
+        f"day-1 chain, or the protection of the worker's disks, which this run took out{refreshed}. A difference in "
+        'anything else but the times is a change of somebody else. Put it back with '
+        f'`mise x uv -- uv run ci-stack physical stack import --file {STATE_KEPT}`, and only then'
+        if ctx.record.fact(STATE_CHANGED)
+        else "`physical`'s state is as the run found it, so"
+    )
+    ctx.note(
+        'nothing is offered back in a run after a loss: `drill rebuild` goes on from where the run stands. Until step '
+        "5's `up` the run can also be ended by hand. "
+        f'{put_back} `rm -r {record.DIRECTORY}` ends it, its transcripts kept first. operations.md §3.7 can follow, where '
+        f'a snapshot restores after all, or `drill rebuild --loss` from its start. {" and ".join(FROZEN_WORKFLOWS)} stay '
+        'disabled until each is enabled'
+    )
+
+
+def _past_the_loss(ctx: Context) -> None:
+    """A stop of step 4 or 5: after an actual loss, the way that is left; a deliberate run made its loss itself, and goes on."""
+    if after_a_loss(ctx):
+        _say_the_way_after_a_loss(ctx)
 
 
 # --------------------------------------------------------------------------
@@ -854,6 +996,9 @@ def _freeze(ctx: Context) -> Verdict:
 
 
 def _converged(ctx: Context) -> Verdict:
+    if after_a_loss(ctx):
+        # The others' programs read the cluster, and a preview of `physical` would plan the loss itself.
+        return _verdict(_preview(ctx, DNS))
     # Every preview runs, so that a diff in one does not hide another's.
     clean = [_preview(ctx, stack) for stack in (PHYSICAL, DNS, K8S_BASE, APPS)]
     if not all(clean):
@@ -864,7 +1009,7 @@ def _converged(ctx: Context) -> Verdict:
 
 def _take_baselines(ctx: Context) -> Verdict:
     for kind, read in _baselines(ctx):
-        reading = read(ctx)
+        reading = read(ctx) if _takes(ctx, kind) else NotTaken('it is read through the cluster, which is lost')
         ctx.record.keep_baseline(kind.name, kind.keep(reading))
         ctx.note(kind.shown(reading))
     unwhole = unwhole_baselines(ctx)
@@ -993,10 +1138,6 @@ def _issued(ctx: Context, zone: str) -> Reading[list[budget.Issued]]:
         if not read:
             return found
         found += read
-
-
-def _databases(ctx: Context) -> list[Ref]:
-    return [stores.named(DATABASE, it) for it in cast('list[str]', ctx.record.fact(DATABASES) or [])]
 
 
 def _carried(ctx: Context, held: Live) -> tuple[tuple[Ref, ...], tuple[Ref, ...]]:
@@ -1151,10 +1292,16 @@ def _word_refusal(ctx: Context) -> str | None:
 
 def _ask_the_word(ctx: Context) -> bool:
     names = ', '.join(_display(node) for node in conventions.CLOUD_NODES)
+    licensed = (
+        "the stacks' state is rewritten, the worker is replaced with its disks, and the cluster is built from an empty "
+        'etcd and the newest copy its schedules left of each store'
+        if after_a_loss(ctx)
+        else f"the applications stop, the instances {names} are terminated, the stacks' state is rewritten, and the "
+        'cluster is rebuilt from its last copies'
+    )
     got = ctx.answer(
-        f'Type `{GO}` to license the rest of the run, with no further question unless something fails: the '
-        f"applications stop, the instances {names} are terminated, the stacks' state is rewritten, and the cluster is "
-        'rebuilt from its last copies. Anything else licenses nothing:'
+        f'Type `{GO}` to license the rest of the run, with no further question unless something fails: {licensed}. '
+        'Anything else licenses nothing:'
     )
     if got != GO:
         return False
@@ -1166,8 +1313,8 @@ def _ask_the_word(ctx: Context) -> bool:
 GO = 'go'
 
 
-def _go(ctx: Context) -> Verdict:
-    """The opening: everything the operator gives, ahead of anything that stops."""
+def _baselines_whole(ctx: Context) -> bool:
+    """Every baseline shown as it is recorded, and whether each is what the go stands on."""
     for kind, _ in _baselines(ctx):
         ctx.note(kind.shown(baseline(ctx, kind)))
     if unwhole := unwhole_baselines(ctx):
@@ -1175,6 +1322,12 @@ def _go(ctx: Context) -> Verdict:
             f'the go is refused while a baseline is not whole: {"; ".join(unwhole)}. '
             f'`drill rebuild {STEPS[0].key}` takes them again'
         )
+    return not unwhole
+
+
+def _go(ctx: Context) -> Verdict:
+    """The opening: everything the operator gives, ahead of anything that stops."""
+    if not _baselines_whole(ctx):
         return NO_READING
     _legacy_at_the_opening(ctx)
     if not _ready_for_the_keys(ctx):
@@ -1196,8 +1349,9 @@ def at_start(ctx: Context) -> Verdict:
     _legacy_at_the_opening(ctx)
     if not _ready_for_the_keys(ctx):
         return NO_READING
-    if 'stop' in ctx.record.passed_parts(LOSS):
-        # The word and the reading licensed the stop, and what they licensed runs on to the termination.
+    if after_a_loss(ctx) or 'stop' in ctx.record.passed_parts(LOSS):
+        # The word and the reading licensed the stop, and what they licensed runs on to the termination. After an
+        # actual loss there is neither, and the word stands for the run.
         return PASS
     # Whether the reading passes is judged where something stands on it.
     if not _report_capacity(ctx) and _capacity_refusal(ctx) is not None:
@@ -1206,8 +1360,14 @@ def at_start(ctx: Context) -> Verdict:
 
 
 def keep_recorder(ctx: Context, step: str) -> None:
-    """The peak recorder, running from step 1 until step 9 imports what it recorded; one that ended is named and started again."""
+    """The peak recorder, running from step 1 until step 9 imports what it recorded; one that ended is named and started again.
+
+    After an actual loss it runs from step 6, which starts it over the nodes
+    step 5 made: until then there is no control plane for it to read.
+    """
     if step in (STEPS[0].key, PASS_READINGS_KEY) or 'peaks' in ctx.record.passed_parts(STEP_9):
+        return
+    if after_a_loss(ctx) and 'recorder' not in ctx.record.passed_parts(STEP_6):
         return
     if (running := ctx.sitting.recorder) is not None:
         if (how := running.ended()) is None:
@@ -1284,7 +1444,7 @@ def _day1(ctx: Context) -> Verdict:
     if selected is None:
         return FAIL
     if _digest(held) != ctx.record.fact(STATE_FOUND):
-        ctx.note(f"nothing is run: `physical`'s state is not the one this step kept. {BACK_TO_THE_BASELINES}")
+        ctx.note(f"nothing is run: `physical`'s state is not the one this step kept. {_back_to_the_baselines(ctx)}")
         return FAIL
     leaves = [each for each in _entries(held) if each.get('urn') not in selected]
     taken = _change_state(ctx, held, leaves, 'state', 'delete', *selected)
@@ -1332,6 +1492,12 @@ def _capacity_refusal(ctx: Context) -> str | None:
     return 'no reading is recorded' if kept is None else kept.refusal(ctx.clock(), required)
 
 
+#: What the cloud answers for a resource it no longer holds, which is also what it answers a key that may not read it.
+ABSENT = 'absent'
+#: The states of a resource that has ended.
+GONE = frozenset({oci_recovery.TERMINATED, ABSENT})
+
+
 @dataclass(frozen=True)
 class Instance:
     """One control plane's instance, as `physical`'s state names it and the cloud answers for it."""
@@ -1342,7 +1508,7 @@ class Instance:
 
     @property
     def terminated(self) -> bool:
-        return self.state in {oci_recovery.TERMINATED, 'absent'}
+        return self.state in GONE
 
     @property
     def ended(self) -> bool:
@@ -1350,14 +1516,19 @@ class Instance:
 
 
 def _cloud(ctx: Context, ocids: Sequence[str]) -> dict[str, list[str]]:
-    """The words of the cloud's answer for each of `ocids`, its state the fourth; refused where one has none."""
+    """The words of the cloud's answer for each of `ocids`, from its state on; refused where one has none.
+
+    A line is the resource's kind, its name, its OCID and those words, and a
+    name may hold spaces: OCI calls a boot volume `<instance> (Boot Volume)`.
+    """
     read = ctx.run(['credentials', 'derived', 'oci-physical', 'read', *ocids])
     if not read.ok:
         raise Refused(readings.failed(read, 'the reading of the cloud').why)
-    lines = {words[2]: words for line in read.out.splitlines() if len(words := line.split()) >= 4}
-    if silent := [ocid for ocid in ocids if ocid not in lines]:
+    lines = [line.split() for line in read.out.splitlines()]
+    answered = {ocid: words[words.index(ocid) + 1 :] for ocid in ocids for words in lines if ocid in words}
+    if silent := [ocid for ocid in ocids if not answered.get(ocid)]:
         raise Refused(f'the cloud was not read for {", ".join(silent)}')
-    return {ocid: lines[ocid] for ocid in ocids}
+    return answered
 
 
 def _instances(ctx: Context) -> list[Instance]:
@@ -1367,7 +1538,7 @@ def _instances(ctx: Context) -> list[Instance]:
     if ocids is None:
         raise Refused("the instances are not read off `physical`'s state")
     answered = _cloud(ctx, ocids)
-    return [Instance(name, ocid, answered[ocid][3]) for name, ocid in zip(names, ocids, strict=True)]
+    return [Instance(name, ocid, answered[ocid][0]) for name, ocid in zip(names, ocids, strict=True)]
 
 
 def _copies_stand(ctx: Context) -> bool:
@@ -1439,7 +1610,11 @@ def _last_copies(ctx: Context) -> Verdict:
 
 
 def _last(ctx: Context) -> dict[str, dict[str, object]]:
-    return cast('dict[str, dict[str, object]]', ctx.record.fact(LAST_COPIES) or {})
+    return _last_of(ctx.record)
+
+
+def _last_of(kept: Record) -> dict[str, dict[str, object]]:
+    return cast('dict[str, dict[str, object]]', kept.fact(LAST_COPIES) or {})
 
 
 def _still_last(ctx: Context) -> bool:
@@ -1530,9 +1705,178 @@ def _left(ctx: Context) -> Verdict:
         return FAIL
     answered = _cloud(ctx, [*vip, *held])
     reserved = _unassigned(answered[vip[0]])
-    detached = all(answered[ocid][3] == 'AVAILABLE' and 'attached-to=-' in answered[ocid] for ocid in held)
+    detached = all(answered[ocid][0] == 'AVAILABLE' and 'attached-to=-' in answered[ocid] for ocid in held)
     ctx.note(f'{VIP} reserved and unassigned: {reserved}; every node volume available and detached: {detached}')
     return _verdict(reserved and detached)
+
+
+# --------------------------------------------------------------------------
+# Steps 0 and 3 of a run after an actual loss: the loss is read, and never made.
+# --------------------------------------------------------------------------
+
+
+def _instance_entries(export: Completed) -> list[dict[str, Any]]:
+    return [each for each in scope.resources(export.out) or [] if each.get('type') == INSTANCE]
+
+
+def _recorded_instances(ctx: Context) -> tuple[list[Instance], list[str]]:
+    """Every instance `physical`'s state records, read off the cloud now, and the control planes it records none of; refused where one is not read.
+
+    A node volume, which the loss leaves, is read by the same call: where OCI
+    answers for none, it does not say that it holds no instance either, since
+    one policy statement gives the key both.
+    """
+    export = ctx.export()
+    recorded = {str(each.get('id')): str(scope.displayed(each)) for each in _instance_entries(export)}
+    names = [_display(node) for node in conventions.CLOUD_NODES]
+    here = [name for name in names if name in recorded.values()]
+    volumes = _one_each(ctx, export, VOLUME, [_display(volume) for volume in readings.volumes()])
+    if volumes is None or _one_each(ctx, export, INSTANCE, here) is None:
+        raise Refused("the instances and the node volumes are not read off `physical`'s state")
+    answered = _cloud(ctx, [*recorded, *volumes])
+    found = [Instance(name, ocid, answered[ocid][0]) for ocid, name in recorded.items()]
+    if any(each.state == ABSENT for each in found) and any(answered[ocid][0] == ABSENT for ocid in volumes):
+        raise Refused(
+            f'OCI answers `{ABSENT}` for the node volume as well, as it does to a key that may not read either, so this '
+            'is no reading of the instances. Where the volume is gone too, this is not the loss that is rebuilt here '
+            '(operations.md §3.5, "What is kept")'
+        )
+    return found, [name for name in names if name not in here]
+
+
+def _all_ended(ctx: Context) -> Verdict:
+    """Whether every control plane has ended, by the cloud's word alone; where not, what was read, and the runbook that begins by reading the rest."""
+    read, unrecorded = _recorded_instances(ctx)
+    ctx.note(
+        '\n'.join(
+            [
+                *(f'{each.name} {each.ocid} {each.state}' for each in read),
+                *(f"{name}: `physical`'s state records none, so it is not read" for name in unrecorded),
+            ]
+        )
+    )
+    if up := [each for each in read if not each.ended]:
+        ctx.note(
+            f'not every instance has ended: {", ".join(each.name for each in up)} did not. {_runbook_of(up, read)}'
+        )
+        return FAIL
+    if ending := [each.name for each in read if not each.terminated]:
+        ctx.note(f'not ended yet: {", ".join(ending)}. That is no reading of a loss, and is read again')
+        return NO_READING
+    if unrecorded:
+        ctx.note(
+            f"every instance `physical`'s state records has ended, and it records no {', '.join(unrecorded)}, as after a "
+            'refresh that read it gone. Whether that has ended is not read then, however often this is run. Where step 4 '
+            f'of a run of this drill dropped it, the {STATE_KEPT.name} of that run puts it back, imported while no `up` '
+            'has run since. Otherwise operations.md §3.7 is taken from its start, whose step 1 reads each control plane'
+        )
+        return NO_READING
+    ctx.note(f"every instance `physical`'s state records has ended, as OCI answers at {record.stamp(ctx.clock())}")
+    return PASS
+
+
+def _runbook_of(up: Sequence[Instance], read: Sequence[Instance]) -> str:
+    """Where a cluster belongs of whose instances `up` have not ended: by the quorum over the control planes declared, whether the state records each or not."""
+    names = [_display(node) for node in conventions.CLOUD_NODES]
+    serving = [each for each in up if each.name in names]
+    if any(each.state in ('STOPPING', 'STOPPED') for each in up):
+        return 'An instance that is stopped keeps its data, and is started from the console (operations.md §3.4)'
+    if not serving:
+        return 'It is no control plane the program declares, and the OCI console says what it is'
+    if len(serving) == len(names) and len(up) == len(read):
+        return (
+            'There is no loss. A cluster that does not answer over them may only be out of reach, and one whose etcd '
+            'is gone is recovered by operations.md §3.6 or §3.7'
+        )
+    if 2 * len(serving) > len(names):
+        return 'Etcd has its quorum in them, and operations.md §3.1 replaces what is lost'
+    return 'What is left may hold the data of etcd, and operations.md §3.6 recovers from it'
+
+
+def _lost(ctx: Context) -> Verdict:
+    """The reading that admits the run, ahead of anything it would freeze."""
+    return _ahead_of_the_freeze(ctx, _all_ended(ctx))
+
+
+def _nothing_holds_on(ctx: Context) -> Verdict:
+    """The reserved address and the node volumes free, which an instance that runs unknown to the state would hold; what its reading of the instances alone cannot see."""
+    read = _left(ctx)
+    if read is FAIL:
+        ctx.note(
+            'what the instances held is not free. Where an instance holds it, a cluster runs that the state does not '
+            'name, as under a state older than its last rebuild: it is not lost, and the state is what is put right, by '
+            'what the OCI console shows. Where the node volume has ended too, this is not the loss that is rebuilt here'
+        )
+    return _ahead_of_the_freeze(ctx, read)
+
+
+def _ahead_of_the_freeze(ctx: Context, read: Verdict) -> Verdict:
+    """`read`, with how a run it refuses ends, which has nothing to give back."""
+    if read is FAIL and not ctx.record.fact(DISABLED):
+        ctx.note(f'this run has changed nothing. `rm -r {record.DIRECTORY}` ends it, where another runbook is the one')
+    return read
+
+
+def _go_after_a_loss(ctx: Context) -> Verdict:
+    """The opening after an actual loss, over a reading of the loss made now: what the run does not read is said, and the kit and the word are given."""
+    if (read := _all_ended(ctx)) is not PASS:
+        return read
+    if not _baselines_whole(ctx):
+        return NO_READING
+    _legacy_at_the_opening(ctx)
+    if not _ready_for_the_keys(ctx):
+        return NO_READING
+    _not_judged(
+        ctx,
+        f'what `{APPS}` declares each store to start from',
+        "that is read through the cluster. A database whose declared origin is a land's bootstrap comes back as it "
+        'landed, and a claim that names a restore point starts from that one',
+    )
+    compared = ', '.join(kind.name for kind, _ in _baselines(ctx) if not _takes(ctx, kind))
+    ctx.note(
+        'THIS RUN IS AFTER AN ACTUAL LOSS. It starts from an empty etcd and replaces the worker with its disks. What a '
+        'claim on the worker holds past the newest copy its schedule took is lost. operations.md §3.7 keeps that, and '
+        'every object, and comes first wherever a snapshot in the backup bucket restores'
+    )
+    ctx.note(
+        f'nothing is compared with a baseline of {compared}, and no store with a last copy: there is none. What '
+        "Let's Encrypt still issues is not read either: a set of names it has nothing left for holds step 9 up until "
+        'the time its `Order` names'
+    )
+    if not _ask_the_word(ctx):
+        _stand_down(ctx)
+        return FAIL
+    return PASS
+
+
+#: What the operator reads where the boot volumes were not read once the instances had ended.
+BOOT_VOLUMES_OWED = 'whether the loss left a boot volume behind, which was not read after it'
+
+
+def _gone(ctx: Context) -> Verdict:
+    """The loss read again where the state is about to record it, and each boot volume it left, which is the operator's to remove."""
+    if (read := _all_ended(ctx)) is not PASS:
+        return read
+    recorded = _instance_entries(ctx.export())
+    volumes = {
+        str(volume): str(scope.displayed(each))
+        for each in recorded
+        if (volume := cast('dict[str, Any]', each.get('outputs') or {}).get('bootVolumeId'))
+    }
+    try:
+        answered = _cloud(ctx, list(volumes)) if volumes else {}
+    except Refused as exc:
+        ctx.note(f'the boot volumes are not read, which holds nothing up: {exc}')
+        answered = {}
+    _owe(ctx, BOOT_VOLUMES_OWED, still=not recorded or len(answered) < len(recorded))
+    for volume, words in answered.items():
+        ctx.note(f'the boot volume of {volumes[volume]}, {volume}: {words[0]}')
+        _owe(
+            ctx,
+            f'the boot volume {volume} of {volumes[volume]}, which the loss left, to be removed in the OCI console',
+            still=words[0] not in GONE,
+        )
+    return PASS
 
 
 # --------------------------------------------------------------------------
@@ -1959,10 +2303,14 @@ def _volume_ids(ctx: Context) -> Verdict:
     ok = True
     for volume in readings.volumes():
         kind = readings.ids_kind(volume)
-        rebuilt = _ids(ctx, volume)
+        rebuilt, kept = _ids(ctx, volume), baseline(ctx, kind)
         ctx.record.keep_fact(f'{kind.name} rebuilt', kind.keep(rebuilt))
-        passes = readings.ids_pass(baseline(ctx, kind), rebuilt)
-        ctx.note(f'baseline  {kind.shown(baseline(ctx, kind))}')
+        if isinstance(kept, NotTaken):
+            _not_judged(ctx, f'{kind.name} against its baseline', kept.why)
+            passes = readings.ids_alone(rebuilt)
+        else:
+            passes = readings.ids_pass(kept, rebuilt)
+        ctx.note(f'baseline  {kind.shown(kept)}')
         ctx.note(f'rebuilt   {kind.shown(rebuilt)}')
         ctx.note(f'ids {volume} {"pass" if passes else "fail"}')
         ok = ok and passes
@@ -2369,7 +2717,7 @@ def _say_recoveries(ctx: Context) -> None:
     cluster = ctx.cluster()
     try:
         held = cluster.read()
-        for database in _databases(ctx):
+        for database in stores.archived(held):
             if not held.ready(database) and (job := held.gave_up(database)) is not None:
                 ctx.note(
                     f'the recovery of {stores.key(database)} gave up, and nothing tries it again by itself. Put right '
@@ -2450,8 +2798,13 @@ def _keep(ctx: Context, value: str) -> dict[str, str]:
     except argparse.ArgumentTypeError as exc:
         ctx.note(str(exc))
         return {}
-    if database not in _databases(ctx):
-        ctx.note(f'{database} is no database `{APPS}` declares')
+    try:
+        held = stores.archived(ctx.cluster().read())
+    except Refused as exc:
+        ctx.note(f'whether {database} is a database of the cluster is not read: {exc}')
+        return {}
+    if database not in held:
+        ctx.note(f'{database} is no database the cluster holds')
         return {}
     return {stores.key(database): timeline}
 
@@ -2524,6 +2877,13 @@ def _came_back(ctx: Context) -> Verdict:
     The operator is asked about a short store only where no other reading
     stops the step, and is asked nothing more once an answer stops it.
     """
+    if after_a_loss(ctx):
+        _not_judged(
+            ctx,
+            'every claim, database and metrics store against its last copy',
+            'none was taken, so each started from the newest one its schedule had left',
+        )
+        return PASS
     last, cluster = _last(ctx), ctx.cluster()
     if not last:
         ctx.note('no last copy is recorded to hold the stores to')
@@ -2609,6 +2969,12 @@ def _history(ctx: Context) -> Verdict:
     read = _metrics(ctx)
     ctx.note(f'baseline  {readings.METRICS.shown(kept)}')
     ctx.note(f'now       {readings.METRICS.shown(read)}')
+    if isinstance(kept, NotTaken):
+        _not_judged(ctx, f'{readings.METRICS.name}, its earliest sample and its rows, against its baseline', kept.why)
+        begun = cast('str', ctx.record.times(STEPS[0].key)[0])
+        back = readings.history_predates(read, dt.datetime.fromisoformat(begun))
+        ctx.note(f'the history holds a sample of before this run began, at {begun}: {back}')
+        return _verdict(back)
     back = readings.history_back(kept, read, at=ctx.clock())
     if back and not readings.history_unmoved(kept, read):
         ctx.note(
@@ -2884,7 +3250,7 @@ def _pressure_through(ctx: Context) -> Verdict:
 
 
 def summary(ctx: Context) -> str:
-    """The table of steps, verdicts and times that goes on the issue recording the run, with what each store accepted as short lacks and each plan refused."""
+    """The table of steps, verdicts and times that goes on the issue recording the run, with what was not judged, what each store accepted as short lacks and each plan refused."""
     rows = ['| Step | Verdict | Started | Ended |', '| --- | --- | --- | --- |']
     for step in SEQUENCE:
         started, ended = ctx.record.times(step.key)
@@ -2893,6 +3259,9 @@ def summary(ctx: Context) -> str:
         )
     if (url := record.as_mapping(ctx.record.fact('dispatched')).get('url')) is not None:
         rows.append(f'\nThe dispatched run: {url}')
+    if after_a_loss(ctx):
+        rows += ['\nA run after an actual loss (`drill rebuild --loss`). Not judged:\n']
+        rows += [f'- {each}' for each in _unjudged(ctx)]
     if accepted := _acceptances(ctx):
         rows += ['\nCame back short of the last copy, and accepted:\n']
         rows += [f'- the {store} lacks {it["lacks"]}' for store, it in sorted(accepted.items())]
@@ -2907,6 +3276,8 @@ def _close(ctx: Context) -> Verdict:
         'an `urgent` alert reaching the phone, which the operator alone sees (credentials.md §4.1 stage 11)',
         *cast('list[str]', ctx.record.fact(OWED) or []),
     ]
+    if unjudged := _unjudged(ctx):
+        ctx.note(f'Not judged by this run: {"; ".join(unjudged)}.')
     ctx.note(f'Still owed: {"; ".join(owed)}.')
     ctx.note(KEEP_THEN_DELETE)
     return PASS
@@ -2918,9 +3289,8 @@ KEEP_THEN_DELETE = (
     f'`rm -r {record.DIRECTORY}`. The next rebuild starts once it is gone.'
 )
 
-#: Where the run after an actual loss is designed, which step 0 cannot take.
-LOSS_MODE = 'Aetf/kluster-ops#903'
-
+#: The step that starts the peak recorder over the rebuilt control planes.
+STEP_6 = '6'
 #: The step that gives the cluster its sealing keys.
 KEYS = '8'
 #: The step a dispatch starts over.
@@ -2934,15 +3304,18 @@ STEPS: tuple[Step, ...] = (
         '0',
         'the baseline, and the go',
         (
+            Part('loss', _lost, only=RunMode.LOSS),
+            Part('left', _nothing_holds_on, only=RunMode.LOSS),
             Part('freeze', _freeze),
             Part('converged', _converged),
             Part('baselines', _take_baselines),
-            Part('sealing', _serves_committed),
-            Part('declared', _declared),
+            Part('sealing', _serves_committed, only=RunMode.DELIBERATE),
+            Part('declared', _declared, only=RunMode.DELIBERATE),
             Part('gateway-health', _gateway_at_the_opening),
-            Part('budget', _budget),
-            Part('go', _go),
-            Part('first copies', _first_copies),
+            Part('budget', _budget, only=RunMode.DELIBERATE),
+            Part('go', _go, only=RunMode.DELIBERATE),
+            Part('go', _go_after_a_loss, only=RunMode.LOSS),
+            Part('first copies', _first_copies, only=RunMode.DELIBERATE),
         ),
         on_stop=_still_frozen,
     ),
@@ -2962,18 +3335,24 @@ STEPS: tuple[Step, ...] = (
         LOSS,
         'the loss',
         (
-            Part('stop', _stop_applications),
-            Part('last copies', _last_copies),
-            Part('terminate', _terminate),
+            Part('stop', _stop_applications, only=RunMode.DELIBERATE),
+            Part('last copies', _last_copies, only=RunMode.DELIBERATE),
+            Part('terminate', _terminate, only=RunMode.DELIBERATE),
+            Part('gone', _gone, only=RunMode.LOSS),
             Part('left', _left),
             Part('gateway-health', _gateway_still_clean),
         ),
         on_stop=_still_frozen,
     ),
-    Step('4', 'the state records the loss', (Part('refresh', _refresh_loss), Part('recorded', _loss_recorded))),
-    Step('5', 'the rebuild', (Part('rebuild', _rebuild), Part('ephemeral', _ephemeral))),
     Step(
-        '6',
+        '4',
+        'the state records the loss',
+        (Part('refresh', _refresh_loss), Part('recorded', _loss_recorded)),
+        on_stop=_past_the_loss,
+    ),
+    Step('5', 'the rebuild', (Part('rebuild', _rebuild), Part('ephemeral', _ephemeral)), on_stop=_past_the_loss),
+    Step(
+        STEP_6,
         '`physical` converges',
         (
             Part('recorder', _restart_recorder),

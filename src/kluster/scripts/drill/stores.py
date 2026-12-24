@@ -165,21 +165,24 @@ def sources(held: Live) -> tuple[Ref, ...]:
     )
 
 
-def carried(held: Live, *, claims: Sequence[str], databases: Sequence[str]) -> tuple[tuple[Ref, ...], tuple[Ref, ...]]:
-    """The source of each of `claims`, and each of `databases`; refused where the cluster backs up any other, or lacks one.
-
-    `claims` and `databases` are what the program declares. A store that
-    either reading passed over would be ended with no last copy of it.
-    """
-    found = sources(held)
-    # A restore drill's throwaway cluster archives nothing, and is no store.
-    archiving = tuple(
+def archived(held: Live) -> tuple[Ref, ...]:
+    """Every database the cluster archives, one that still recovers among them; a restore drill's throwaway one archives nothing, and is no store."""
+    return tuple(
         sorted(
             ref
             for ref, it in held.objects.items()
             if ref.kind == DATABASE and any(at(each, 'isWALArchiver') for each in items(it, 'spec', 'plugins'))
         )
     )
+
+
+def carried(held: Live, *, claims: Sequence[str], databases: Sequence[str]) -> tuple[tuple[Ref, ...], tuple[Ref, ...]]:
+    """The source of each of `claims`, and each of `databases`; refused where the cluster backs up any other, or lacks one.
+
+    `claims` and `databases` are what the program declares. A store that
+    either reading passed over would be ended with no last copy of it.
+    """
+    found, archiving = sources(held), archived(held)
     for what, declared, read in (('backed claim', claims, found), ('database', databases, archiving)):
         here = {key(it) for it in read}
         if not declared or here != set(declared):

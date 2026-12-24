@@ -8,6 +8,11 @@ baseline taken from a failed read never agrees with a later read that failed
 the same way, and step 0 refuses the go while any baseline holds one
 (`Kind.unwhole`).
 
+**A baseline the run does not take is a third value**, `NotTaken`: a decision,
+and never what a read that failed leaves. No comparison here passes against
+one, so a comparison that has none is left unmade by whoever would make it,
+who says so (`steps._not_judged`).
+
 Each baseline is one `Kind`: how a reading of it is kept in `run.json`, shown
 where it is taken, and judged whole. The readings are parsed here from what
 the commands printed, and nothing here starts a command.
@@ -35,16 +40,24 @@ class NoReading:
     why: str
 
 
+@dataclass(frozen=True)
+class NotTaken:
+    """A baseline the run does not take, and why."""
+
+    why: str
+
+
 type Reading[T] = T | NoReading
+type Baseline[T] = Reading[T] | NotTaken
 
 
 def failed(done: Completed, what: str) -> NoReading:
     return NoReading(f'{what} failed: {done.said}')
 
 
-def same[T](baseline: Reading[T], reading: Reading[T]) -> bool:
+def same[T](baseline: Baseline[T], reading: Reading[T]) -> bool:
     """Whether a reading is its baseline: both whole, and equal."""
-    return not isinstance(baseline, NoReading) and not isinstance(reading, NoReading) and baseline == reading
+    return not isinstance(baseline, NoReading | NotTaken) and not isinstance(reading, NoReading) and baseline == reading
 
 
 def json_stream(text: str) -> list[object]:
@@ -206,14 +219,14 @@ def ids(volume: str, done: Completed) -> Reading[Ids]:
     )
 
 
-def ids_pass(baseline: Reading[Ids], rebuilt: Reading[Ids]) -> bool:
+def ids_pass(baseline: Baseline[Ids], rebuilt: Reading[Ids]) -> bool:
     """operations.md §3.5 step 7's rule for a node volume's partition, before and after the rebuild.
 
     Both find one partition with the same GPT GUID, and the rebuilt node reads
     a filesystem UUID, the baseline's wherever the baseline holds one. A
     baseline with none was read on the boot that provisioned the volume.
     """
-    if isinstance(baseline, NoReading) or isinstance(rebuilt, NoReading):
+    if isinstance(baseline, NoReading | NotTaken) or isinstance(rebuilt, NoReading):
         return False
     if baseline.found != 1 or rebuilt.found != 1:
         return False
@@ -223,6 +236,14 @@ def ids_pass(baseline: Reading[Ids], rebuilt: Reading[Ids]) -> bool:
     if after.uuid is None:
         return False
     return before.uuid is None or after.uuid == before.uuid
+
+
+def ids_alone(rebuilt: Reading[Ids]) -> bool:
+    """What `ids_pass` holds the rebuilt node to by itself: one partition, with a GPT GUID and a filesystem UUID."""
+    if isinstance(rebuilt, NoReading) or rebuilt.found != 1:
+        return False
+    (found,) = rebuilt.partitions
+    return found.partition_uuid is not None and found.uuid is not None
 
 
 # --------------------------------------------------------------------------
@@ -274,14 +295,14 @@ def metrics(exposition: Completed, earliest: Completed) -> Reading[Metrics]:
     return Metrics(rows=round(rows), earliest=sample)
 
 
-def history_unmoved(baseline: Reading[Metrics], reading: Reading[Metrics]) -> bool:
+def history_unmoved(baseline: Baseline[Metrics], reading: Reading[Metrics]) -> bool:
     """Whether the history holds its baseline's earliest sample, and no fewer rows."""
-    if isinstance(baseline, NoReading) or isinstance(reading, NoReading):
+    if isinstance(baseline, NoReading | NotTaken) or isinstance(reading, NoReading):
         return False
     return reading.earliest == baseline.earliest and reading.rows >= baseline.rows
 
 
-def history_back(baseline: Reading[Metrics], reading: Reading[Metrics], *, at: dt.datetime) -> bool:
+def history_back(baseline: Baseline[Metrics], reading: Reading[Metrics], *, at: dt.datetime) -> bool:
     """Whether the history came back: unmoved from its baseline, or reaching as far back as its retention keeps `at` the reading.
 
     Once the store holds `conventions.HISTORY_RETENTION`, its earliest sample
@@ -290,12 +311,22 @@ def history_back(baseline: Reading[Metrics], reading: Reading[Metrics], *, at: d
     whether it is whole is the reading of the bytes it restored
     (`stores.metrics_back`).
     """
-    if isinstance(baseline, NoReading) or isinstance(reading, NoReading):
+    if isinstance(baseline, NoReading | NotTaken) or isinstance(reading, NoReading):
         return False
     if history_unmoved(baseline, reading):
         return True
     reaches = at.timestamp() - float(reading.earliest)
     return reaches >= (conventions.HISTORY_RETENTION - SCRAPED_NOTHING).total_seconds()
+
+
+def history_predates(reading: Reading[Metrics], moment: dt.datetime) -> bool:
+    """Whether the store holds a sample older than `moment`, which one that started without a restore does not."""
+    if isinstance(reading, NoReading):
+        return False
+    try:
+        return float(reading.earliest) < moment.timestamp()
+    except ValueError:
+        return False
 
 
 #: The outputs of `physical` a consumer outside the cluster holds: the
@@ -364,32 +395,42 @@ class Kind[T]:
     """One baseline: how its reading is kept, shown, and judged whole."""
 
     name: str
+    #: Whether it is read through the cluster, its nodes or its stores, so that no reading of it outlives a loss.
+    through_the_cluster: bool
     dump: Callable[[T], object]
     load: Callable[[Any], T]
     show: Callable[[T], str]
     #: Why a whole read of it is still not a baseline, or None.
     unwhole: Callable[[T], str | None] = lambda _: None
 
-    def keep(self, reading: Reading[T]) -> object:
+    def keep(self, reading: Baseline[T]) -> object:
+        if isinstance(reading, NotTaken):
+            return {'not taken': reading.why}
         if isinstance(reading, NoReading):
             return {'no reading': reading.why}
         return {'reading': self.dump(reading)}
 
-    def restore(self, kept: object) -> Reading[T]:
+    def restore(self, kept: object) -> Baseline[T]:
         if not isinstance(kept, dict):
             return NoReading('not taken')
         entry = cast('dict[str, Any]', kept)
         if 'reading' in entry:
             return self.load(entry['reading'])
+        if 'not taken' in entry:
+            return NotTaken(str(entry['not taken']))
         return NoReading(str(entry.get('no reading', 'not taken')))
 
-    def shown(self, reading: Reading[T]) -> str:
+    def shown(self, reading: Baseline[T]) -> str:
+        if isinstance(reading, NotTaken):
+            return f'{self.name}: not taken ({reading.why})'
         if isinstance(reading, NoReading):
             return f'{self.name}: no reading ({reading.why})'
         return f'{self.name}: {self.show(reading)}'
 
-    def why_not_whole(self, reading: Reading[T]) -> str | None:
+    def why_not_whole(self, reading: Baseline[T]) -> str | None:
         """Why `reading` is no baseline, or None where it is one."""
+        if isinstance(reading, NotTaken):
+            return f'not taken ({reading.why})'
         return reading.why if isinstance(reading, NoReading) else self.unwhole(reading)
 
 
@@ -434,13 +475,15 @@ def _load_ids(kept: Any) -> Ids:
 
 PROTECTED = Kind[frozenset[str]](
     'protected',
+    through_the_cluster=False,
     dump=sorted,
     load=lambda kept: frozenset(cast('list[str]', kept)),
     show=lambda urns: f'{len(urns)} resources',
 )
-OUTSIDE = Kind[str]('outside', dump=str, load=str, show=str)
+OUTSIDE = Kind[str]('outside', through_the_cluster=False, dump=str, load=str, show=str)
 ANCHOR_READINGS = Kind[tuple[Anchor, ...]](
     'anchors',
+    through_the_cluster=False,
     dump=lambda anchors: [
         [each.name, each.kind, None if each.addresses is None else list(each.addresses)] for each in anchors
     ],
@@ -453,12 +496,14 @@ ANCHOR_READINGS = Kind[tuple[Anchor, ...]](
 )
 METRICS = Kind[Metrics](
     'metrics',
+    through_the_cluster=True,
     dump=lambda read: {'rows': read.rows, 'earliest': read.earliest},
     load=lambda kept: Metrics(rows=int(kept['rows']), earliest=str(kept['earliest'])),
     show=lambda read: f'rows {read.rows}; earliest {read.earliest}',
 )
 OUTPUT_READINGS = Kind[dict[str, str]](
     'outputs',
+    through_the_cluster=False,
     dump=dict,
     load=lambda kept: {str(name): str(value) for name, value in cast('dict[str, Any]', kept).items()},
     show=lambda values: '; '.join(f'{name} {value}' for name, value in values.items()),
@@ -469,6 +514,7 @@ def ids_kind(volume: str) -> Kind[Ids]:
     """The baseline of one node volume's partition, of each row of `conventions.NODE_VOLUMES`."""
     return Kind[Ids](
         f'ids {volume}',
+        through_the_cluster=True,
         dump=lambda found: [[each.name, each.uuid, each.partition_uuid] for each in found.partitions],
         load=_load_ids,
         show=_show_ids,

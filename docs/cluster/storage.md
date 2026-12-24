@@ -670,7 +670,8 @@ the most room.
     record goes with the volumes. A rebuild of the whole cluster
     replaces it, since the new cluster knows none of the volumes it
     holds, which would keep the pool's room; the claims come back from
-    the last copies that `drill rebuild` takes ahead of it
+    the last copies that `drill rebuild` takes ahead of it, or, after an
+    actual loss, from the newest that their schedules left
     (operations.md §3.5). A dataset that has to outlive the cluster's
     record of it is therefore no claim of `local`. It is a directory of a
     node volume, which a static volume names (§6).
@@ -1120,7 +1121,8 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     is judged by its age and by not being empty (item 2); its restore is
     proven by the change that alters the restore's path, and by the
     whole-cluster rebuild drill, which holds each claim to the snapshot
-    it took last. The rule, and the restores that are drilled on a
+    it took last, except where it drills the run after an actual loss.
+    The rule, and the restores that are drilled on a
     clock, etcd's, the databases' and the state backend's, are
     operations.md §4.
 

@@ -67,8 +67,8 @@ from kluster.scripts.drill import (
     stores,
     tools,
 )
-from kluster.scripts.drill.readings import NoReading
-from kluster.scripts.drill.record import Verdict
+from kluster.scripts.drill.readings import NoReading, NotTaken
+from kluster.scripts.drill.record import RunMode, Verdict
 from kluster.scripts.drill.tools import Completed, Mode
 from kluster.scripts.make_again.declared import Claim, Database, Declared, Resource
 from kluster.scripts.make_again.objects import (
@@ -207,6 +207,8 @@ SYSTEM_DISK_URN, POOL_DISK_URN = (
 #: How a state holds a secret value, and an export without `--show-secrets` prints it.
 CIPHERTEXT = 'v1:ciphertext'
 VOLUME_OCID = 'ocid1.volume.hath-cache'
+#: Each instance's boot volume, by the instance's name.
+BOOT_VOLUMES = {name: f'ocid1.bootvolume.{name}' for name in INSTANCES}
 DYNAMIC_PROVIDER_URN = f'urn:pulumi:physical::kluster{readings.DYNAMIC_PROVIDER_SUFFIX}'
 
 
@@ -219,7 +221,12 @@ def _resources(*, private_ip_id: str = '') -> list[dict[str, Any]]:
             'urn': f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/instance:Instance::{name}',
             'type': steps.INSTANCE,
             'id': f'ocid1.instance.{name}',
-            'outputs': {'displayName': name, 'availabilityDomain': domain, 'value': CIPHERTEXT},
+            'outputs': {
+                'displayName': name,
+                'availabilityDomain': domain,
+                'bootVolumeId': BOOT_VOLUMES[name],
+                'value': CIPHERTEXT,
+            },
         }
         for name, domain in zip(INSTANCES, DOMAINS, strict=True)
     ]
@@ -332,6 +339,11 @@ class Cloud:
 
     states: dict[str, str] = field(default_factory=lambda: {f'ocid1.instance.{name}': 'RUNNING' for name in INSTANCES})
 
+    #: ... and of the node volume, and of each boot volume.
+    volume: str = 'AVAILABLE'
+    volume_attached: str = '-'
+    boot_volumes: dict[str, str] = field(default_factory=lambda: dict.fromkeys(BOOT_VOLUMES, 'TERMINATED'))
+
     #: The private IP OCI answers the reserved address is assigned to, `-` where it is on none.
     vip_assigned: str = '-'
 
@@ -347,23 +359,29 @@ class Cloud:
         stand.answer('credentials', 'derived', 'oci-physical', 'capacity', reply=lambda _: self.capacity)
 
     def _read(self, argv: tuple[str, ...]) -> Completed:
-        others = {
-            VIP_OCID: oci_recovery.Reading(
-                'public-ip',
-                VIP_OCID,
-                steps.VIP,
-                'AVAILABLE',
-                ('address=203.0.113.20', 'lifetime=RESERVED', f'assigned={self.vip_assigned}'),
+        """The lines `oci-physical read` prints, each name as OCI gives it; one OCI no longer holds has neither a name nor details."""
+
+        def line(kind: str, ocid: str, name: str, state: str, *details: str) -> str:
+            held = state != 'absent'
+            return oci_recovery.Reading(kind, ocid, name if held else '-', state, details if held else ()).line()
+
+        size = ('shape=VM.Standard.A1.Flex', 'ocpus=4', 'memory-gb=24')
+        address = ('address=203.0.113.20', 'lifetime=RESERVED', f'assigned={self.vip_assigned}')
+        lines = {
+            VIP_OCID: line('public-ip', VIP_OCID, steps.VIP, 'AVAILABLE', *address),
+            VOLUME_OCID: line(
+                'volume', VOLUME_OCID, f'kluster-{VOLUME}', self.volume, f'attached-to={self.volume_attached}'
             ),
-            VOLUME_OCID: oci_recovery.Reading(
-                'volume', VOLUME_OCID, f'kluster-{VOLUME}', 'AVAILABLE', ('attached-to=-',)
-            ),
+            **{
+                BOOT_VOLUMES[name]: line('boot-volume', BOOT_VOLUMES[name], f'{name} (Boot Volume)', state)
+                for name, state in self.boot_volumes.items()
+            },
+            **{
+                ocid: line('instance', ocid, ocid.rpartition('.')[2], state, *size)
+                for ocid, state in self.states.items()
+            },
         }
-        instances = {
-            ocid: oci_recovery.Reading('instance', ocid, ocid.rpartition('.')[2], state)
-            for ocid, state in self.states.items()
-        }
-        return done('\n'.join((others | instances)[ocid].line() for ocid in argv if ocid.startswith('ocid1.')) + '\n')
+        return done('\n'.join(lines[ocid] for ocid in argv if ocid.startswith('ocid1.')) + '\n')
 
     def terminated(self, argv: tuple[str, ...]) -> Completed:
         self.states |= {ocid: 'TERMINATED' for ocid in argv if ocid in self.states}
@@ -880,11 +898,15 @@ class Drill:
         require_main: Callable[[Path], None] = lambda _: None,
         base: dict[str, str] = BASE,
         legacy: str | None = None,
+        loss: bool = False,
     ) -> int:
-        named = [] if legacy is None else ['--legacy-context', legacy]
+        given = cli.build_parser().parse_args(
+            ['rebuild', *(['--loss'] if loss else []), *([] if legacy is None else ['--legacy-context', legacy])]
+        )
         return cli.rebuild(
             self.checkout,
             step,
+            loss=given.loss,
             base=base,
             helm=self.checkout / 'helm',
             ask=self.person,
@@ -894,7 +916,7 @@ class Drill:
             require_main=require_main,
             configure=self.configure,
             sitting=steps.Sitting(
-                legacy=cli.build_parser().parse_args(['rebuild', *named]).legacy_context,
+                legacy=given.legacy_context,
                 # A kit nobody has opened, as each process finds it.
                 kit=lambda: KdbxStore(path=self.kit.path),
                 restore=self._restore,
@@ -909,7 +931,7 @@ class Drill:
         for key in keys:
             kept.started(key, NOW)
             for step in steps.STEPS:
-                for part in step.parts if step.key == key else ():
+                for part in step.parts_of(kept.mode or RunMode.DELIBERATE) if step.key == key else ():
                     kept.part_passed(key, part.name)
             if key == '0':
                 kept.keep_fact(steps.WORD, NOW.isoformat())
@@ -1166,9 +1188,15 @@ def test_the_go_is_refused_over_each_kind_of_reading_that_is_not_whole(drill: Dr
     assert not drill.stand.ran('kubectl', 'create', 'job')
 
 
+def _up_to_the_go(drill: Drill) -> None:
+    """Every part of step 0 passed that comes ahead of the go, in the mode of the record."""
+    parts = [part.name for part in steps.STEPS[0].parts_of(drill.record().mode or RunMode.DELIBERATE)]
+    drill.passed(parts={'0': parts[: parts.index('go')]})
+
+
 def test_a_baseline_not_whole_refuses_the_go_however_the_step_resumes(drill: Drill) -> None:
     """The go reads the kept baselines itself, so a resume that skips the readings meets the same refusal."""
-    drill.passed(parts={'0': [part.name for part in steps.STEPS[0].parts if part.name not in ('go', 'first copies')]})
+    _up_to_the_go(drill)
     _whole_baselines(drill)
     drill.kept(readings.OUTSIDE, NoReading('the export of physical with its secrets failed'))
 
@@ -2284,6 +2312,673 @@ def test_a_resume_refused_from_behind_main_offers_the_stand_down(drill: Drill) -
 
     assert {it: drill.stores.count(it) for it in COUNTS} == COUNTS
     assert not drill.record().fact(steps.DISABLED)
+
+
+# --------------------------------------------------------------------------
+# The run after an actual loss.
+# --------------------------------------------------------------------------
+
+#: What reads the cluster: every read of it a step makes starts one of them.
+CLUSTER_TOOLS = ('kubectl', 'kubeseal', 'talosctl', 'make-again')
+
+
+def _lose(drill: Drill, *states: str) -> None:
+    """The control planes lost ahead of any run, each instance in the state `states` gives, and the cluster silent."""
+    drill.cloud.states = dict(zip(drill.cloud.states, states or ['TERMINATED'] * len(INSTANCES), strict=True))
+    _cluster_away(drill)
+    for tool in CLUSTER_TOOLS:
+        drill.stand.answer(tool, reply=_no_answer)
+
+
+def _after_a_loss(drill: Drill, *passed: str) -> None:
+    """The record of a run after a loss, with the steps `passed` behind it."""
+    kept = drill.record()
+    _ = kept.begin(RunMode.LOSS)
+    kept.save()
+    drill.passed(*passed)
+
+
+def _baselines_of_a_loss(drill: Drill) -> None:
+    """The baselines as step 0 of such a run records them, of an estate whose state nothing has moved since."""
+    _whole_baselines(drill)
+    for kind in (readings.METRICS, readings.ids_kind(VOLUME)):
+        drill.kept(kind, NotTaken('lost with the cluster'))
+
+
+@pytest.mark.parametrize(
+    'states',
+    [('TERMINATED',) * 3, ('absent',) * 3, ('TERMINATED', 'absent', 'TERMINATED')],
+    ids=['terminated', 'gone', 'some of each'],
+)
+def test_a_cluster_that_is_lost_is_admitted_and_nothing_of_it_is_read(drill: Drill, states: tuple[str, ...]) -> None:
+    _lose(drill, *states)
+
+    assert drill.run('0', loss=True) == cli.DONE
+
+    assert [drill.stand.ran(tool) for tool in CLUSTER_TOOLS] == [[]] * len(CLUSTER_TOOLS)
+    assert [call.argv[-1] for call in drill.stand.ran('pulumi', 'preview')] == [steps.DNS]
+    assert [f'Type `{steps.GO}`' in question for question in drill.person.asked] == [True]
+    # What the run would bring back unread is named with the word, and kept for the close.
+    assert any('declares each store to start from' in each for each in _unjudged(drill))
+
+
+def _unjudged(drill: Drill) -> list[str]:
+    return cast('list[str]', drill.record().fact(steps.NOT_JUDGED) or [])
+
+
+def _volume_away(drill: Drill) -> None:
+    drill.cloud.volume = 'absent'
+
+
+def _cloud_silent(drill: Drill) -> None:
+    drill.stand.answer('credentials', 'derived', 'oci-physical', 'read', reply=_no_answer)
+
+
+def _another_instance(drill: Drill) -> None:
+    """An instance the state records beside the control planes, which runs."""
+    beside = {'urn': f'{IN_SCOPE_URN}-beside', 'type': steps.INSTANCE, 'id': 'ocid1.instance.beside'}
+    drill.state.resources.append(beside | {'outputs': {'displayName': 'beside'}})
+    drill.cloud.states['ocid1.instance.beside'] = 'RUNNING'
+
+
+def _address_assigned(drill: Drill) -> None:
+    drill.cloud.vip_assigned = 'ocid1.privateip.unknown-to-the-state'
+
+
+def _volume_attached(drill: Drill) -> None:
+    drill.cloud.volume_attached = 'ocid1.instance.unknown-to-the-state'
+
+
+def _volume_ended(drill: Drill) -> None:
+    drill.cloud.volume = 'TERMINATED'
+
+
+#: What the loss leaves, held by an instance the state does not name, or gone as well.
+NOT_LEFT = [_address_assigned, _volume_attached, _volume_ended]
+
+
+def _out_of_state(*names: str) -> Callable[[Drill], None]:
+    """The instances `names` in the state no more, as after a refresh that read them gone."""
+    gone = {f'ocid1.instance.{name}' for name in names}
+
+    def change(drill: Drill) -> None:
+        drill.state.resources = [each for each in drill.state.resources if each.get('id') not in gone]
+
+    return change
+
+
+#: Each reading that is no loss: what OCI answers for the instances, what else is so, how the step ends, and the
+#: runbook it is sent to.
+NO_LOSS: dict[str, tuple[tuple[str, ...], Callable[[Drill], None] | None, Verdict, str | None]] = {
+    'every instance runs': (('RUNNING',) * 3, None, Verdict.FAIL, '§3.7'),
+    'one is lost': (('RUNNING', 'TERMINATED', 'RUNNING'), None, Verdict.FAIL, '§3.1'),
+    'two are lost': (('absent', 'TERMINATED', 'RUNNING'), None, Verdict.FAIL, '§3.6'),
+    'one is stopped': (('TERMINATED', 'STOPPED', 'TERMINATED'), None, Verdict.FAIL, '§3.4'),
+    'a state nobody names': (('TERMINATED', 'TERMINATED', 'MOVING'), None, Verdict.FAIL, '§3.6'),
+    'one is still ending': (('TERMINATED', 'TERMINATING', 'TERMINATED'), None, Verdict.NO_READING, None),
+    'one beside them runs': (('TERMINATED',) * 3, _another_instance, Verdict.FAIL, None),
+    'OCI does not answer': (('TERMINATED',) * 3, _cloud_silent, Verdict.NO_READING, None),
+    'OCI answers as to a key that may read nothing': (('absent',) * 3, _volume_away, Verdict.NO_READING, None),
+    'an instance the state does not name holds the address': (
+        ('TERMINATED',) * 3,
+        _address_assigned,
+        Verdict.FAIL,
+        None,
+    ),
+    'an instance the state does not name holds the node volume': (
+        ('absent',) * 3,
+        _volume_attached,
+        Verdict.FAIL,
+        None,
+    ),
+    'the node volume has ended too': (('TERMINATED',) * 3, _volume_ended, Verdict.FAIL, None),
+    'two run, and the state records the third no longer': (
+        ('TERMINATED', 'RUNNING', 'RUNNING'),
+        _out_of_state(INSTANCES[0]),
+        Verdict.FAIL,
+        '§3.1',
+    ),
+    'one runs, and the state records no other': (
+        ('TERMINATED', 'TERMINATED', 'RUNNING'),
+        _out_of_state(*INSTANCES[:2]),
+        Verdict.FAIL,
+        '§3.6',
+    ),
+    'one runs of the two the state records': (
+        ('TERMINATED', 'RUNNING', 'TERMINATED'),
+        _out_of_state(INSTANCES[0]),
+        Verdict.FAIL,
+        '§3.6',
+    ),
+    'the state records one no longer': (('TERMINATED',) * 3, _out_of_state(INSTANCES[0]), Verdict.NO_READING, '§3.7'),
+}
+
+
+@pytest.mark.parametrize('case', list(NO_LOSS))
+def test_a_cluster_that_is_not_read_as_lost_is_refused_with_nothing_changed(drill: Drill, case: str) -> None:
+    states, change, verdict, runbook = NO_LOSS[case]
+    _lose(drill, *states)
+    if change is not None:
+        change(drill)
+
+    assert drill.run(loss=True) == cli.STOPPED
+
+    assert drill.record().verdict('0') is verdict
+    assert set(drill.record().passed_parts('0')) <= {'loss'}
+    assert {call.argv[0] for call in drill.stand.calls} <= {'pulumi', 'credentials'}
+    assert {call.argv[1:3] for call in drill.stand.ran('pulumi')} == {('stack', 'export')}
+    assert not _terminated(drill)
+    assert drill.person.asked == []
+    # What this run has not read may run, so it hands out nothing that ends an instance or makes one.
+    assert not any('terminate`' in line or 'physical up' in line for line in drill.said)
+    # The state from before is offered only where nothing that is read runs.
+    assert any(steps.STATE_KEPT.name in line for line in drill.said) is (case == 'the state records one no longer')
+    assert runbook is None or any(f'operations.md {runbook}' in line or f'or {runbook}' in line for line in drill.said)
+
+
+def test_an_instance_that_runs_by_the_go_refuses_it(drill: Drill) -> None:
+    """The part that admitted the run may have passed hours before."""
+    _after_a_loss(drill)
+    _baselines_of_a_loss(drill)
+    _up_to_the_go(drill)
+    _lose(drill, 'TERMINATED', 'RUNNING', 'TERMINATED')
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.FAIL
+    assert not any(f'Type `{steps.GO}`' in question for question in drill.person.asked)
+
+
+@pytest.mark.parametrize('case', [case for case in NOT_WHOLE if case.split(':')[0] not in ('ids', 'metrics')])
+def test_the_go_after_a_loss_is_refused_over_each_baseline_that_outlives_the_cluster(drill: Drill, case: str) -> None:
+    _lose(drill)
+    if case.startswith('protected'):
+        # The instances are read off the same export, so what protects them is what is gone from it.
+        drill.state.resources = [each | {'protect': False} for each in drill.state.resources]
+    else:
+        needle, reply = NOT_WHOLE[case]
+        drill.stand.answer(*needle, reply=reply)
+
+    assert drill.run('0', loss=True) == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.NO_READING
+    assert not any(f'Type `{steps.GO}`' in question for question in drill.person.asked)
+
+
+@pytest.mark.parametrize(
+    ('loss', 'reading'),
+    [(True, NoReading('the cluster did not answer')), (False, NotTaken('nobody took it'))],
+    ids=['a failed read after a loss', 'a baseline not taken in a deliberate run'],
+)
+def test_a_reading_that_failed_and_one_not_taken_never_stand_in_for_each_other(
+    drill: Drill, loss: bool, reading: object
+) -> None:
+    if loss:
+        _lose(drill)
+    assert drill.run('0', loss=loss) == cli.DONE
+    drill.person.asked.clear()
+    drill.record().forget('0')
+    _up_to_the_go(drill)
+    drill.kept(readings.METRICS, reading)
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.NO_READING
+    assert not any(f'Type `{steps.GO}`' in question for question in drill.person.asked)
+
+
+def test_a_run_after_a_loss_is_one_by_its_record_whatever_the_later_runs_are_given(drill: Drill) -> None:
+    _lose(drill)
+    assert drill.run('0', loss=True) == cli.DONE
+    # A day and more later, with no capacity to be read: neither the word nor a reading licenses anything here.
+    drill.now = NOW + 2 * steps.WORD_LASTS
+    drill.cloud.refuses_the_report()
+
+    assert drill.run('1') == cli.DONE
+    assert drill.run('2', loss=True) == cli.DONE
+    _ = drill.run()
+
+    assert drill.record().verdict('3') is Verdict.PASS
+    assert len(drill.person.asked) == 1
+    assert [drill.stand.ran(tool) for tool in CLUSTER_TOOLS] == [[]] * len(CLUSTER_TOOLS)
+    assert not _terminated(drill)
+    assert drill.recorders == [], 'a recorder was started with no control plane to read'
+
+
+@pytest.mark.parametrize('names_its_mode', [True, False])
+def test_the_record_of_a_deliberate_run_is_not_gone_on_with_after_a_loss(drill: Drill, names_its_mode: bool) -> None:
+    assert drill.run('0') == cli.DONE
+    if not names_its_mode:
+        kept = drill.record()
+        del kept.data['mode']
+        kept.save()
+    _lose(drill)
+    before, ran = (drill.directory / record.RUN).read_text(), len(drill.stand.calls)
+
+    assert drill.run(loss=True) == cli.REFUSED
+
+    assert _offered(drill)
+    assert len(drill.stand.calls) == ran
+    assert (drill.directory / record.RUN).read_text() == before
+
+
+def _flagged(drill: Drill) -> list[str]:
+    """What `--loss` says over the record of a deliberate run, which it goes on with in nothing."""
+    drill.said.clear()
+    drill.person.asked.clear()
+    states, ran = dict(drill.cloud.states), len(drill.stand.calls)
+    assert drill.run(loss=True) == cli.REFUSED
+    assert not any(line.startswith('-- ') for line in drill.said), 'a part of the deliberate run was taken'
+    assert drill.cloud.states == states
+    assert not any('terminate' in call.argv for call in drill.stand.calls[ran:])
+    # No text names a plain run without what it does to a cluster that runs.
+    assert not any(
+        'drill rebuild`' in line and 'ENDS EVERY INSTANCE' not in line for line in [*drill.said, *drill.person.asked]
+    )
+    return [line for line in drill.said if not line.startswith('running: ')]
+
+
+def test_the_flag_over_a_deliberate_run_offers_all_it_holds_back(drill: Drill) -> None:
+    assert drill.run('0') == cli.DONE
+    held = steps.held_by(drill.record())
+    assert len(held) == 3, 'the workflows, the schedules of the metrics stores and those of the claims'
+
+    said = _flagged(drill)
+
+    (question,) = drill.person.asked
+    assert all(each in question and each in said[-1] for each in held)
+
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+    _ = _flagged(drill)
+
+    assert steps.held_by(drill.record()) == []
+
+
+def test_the_flag_over_a_deliberate_run_with_its_last_copies_stands_it_down_while_every_instance_runs(
+    drill: Drill,
+) -> None:
+    """Days after the word, which nothing asks for again once the applications have stopped."""
+    _ask_to_terminate(drill, ended=0)
+    drill.now = NOW + 9 * steps.WORD_LASTS
+
+    said = _flagged(drill)
+
+    assert _offered(drill)
+    assert 'ENDS EVERY INSTANCE' in said[-1]
+    assert not any('rm -r' in line for line in said)
+
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+    _ = _flagged(drill)
+
+    assert {it: drill.stores.count(it) for it in COUNTS} == COUNTS
+    assert drill.state.resources == _resources()
+    assert set(drill.cloud.states.values()) == {'RUNNING'}
+
+
+@pytest.mark.parametrize('silent', [False, True], ids=['one has ended', 'the cloud does not answer'])
+def test_the_flag_over_a_deliberate_run_offers_nothing_back_once_the_copies_may_be_all_there_is(
+    drill: Drill, silent: bool
+) -> None:
+    _ask_to_terminate(drill, ended=0 if silent else 1)
+    if silent:
+        _cloud_silent(drill)
+
+    said = _flagged(drill)
+
+    assert not _offered(drill)
+    assert not any('rm -r' in line for line in said)
+    # The state from before is no way back once an instance has ended, so it is not named as one.
+    assert not any(str(steps.STATE_KEPT) in line for line in said)
+
+
+def test_the_flag_over_a_deliberate_run_that_changed_the_state_keeps_its_record(drill: Drill) -> None:
+    _before_the_loss(drill)
+
+    said = _flagged(drill)
+
+    # The deletion would take the one copy of the state with it.
+    assert str(steps.STATE_KEPT) in said[-1]
+    assert not any('rm -r' in line for line in said)
+
+
+def test_the_flag_over_a_deliberate_run_that_rebuilds_offers_nothing_of_the_cluster_it_ended(drill: Drill) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    for fact in (steps.SUSPENDED, steps.STATE_CHANGED):
+        drill.record().keep_fact(fact, True)
+    drill.record().keep_fact(steps.LAST_COPIES, LAST)
+    drill.record().keep_fact(steps.SCOPE_CHECKS, [['urn:a-plan-that-was-refused'], []])
+
+    assert drill.run(loss=True) == cli.REFUSED
+
+    assert drill.person.asked == []
+    assert drill.stand.calls == []
+    assert 'rm -r' in drill.said[-1]
+
+
+def _types_nothing(_: str) -> str:
+    return ''
+
+
+def test_the_flag_on_the_command_line_is_what_the_run_goes_by(
+    drill: Drill, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert drill.run('0') == cli.DONE
+    before = (drill.directory / record.RUN).read_text()
+    monkeypatch.setattr(workstation, 'repo_root', lambda: drill.checkout)
+    monkeypatch.setattr('builtins.input', _types_nothing)
+
+    assert cli.main(['rebuild', '--loss']) == cli.REFUSED
+
+    # The deliberate run goes on at its step 1, which the flag does not reach.
+    assert steps.STEPS[1].title not in capsys.readouterr().out
+    assert (drill.directory / record.RUN).read_text() == before
+
+
+def test_a_stop_of_the_opening_after_a_loss_enables_the_workflows_and_reaches_for_no_cluster(drill: Drill) -> None:
+    _lose(drill)
+    drill.stand.answer('pulumi', 'preview', reply=done(exit=1, err='1 change planned'))
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run(loss=True) == cli.STOPPED
+
+    assert _offered(drill)
+    assert {call.argv[3] for call in drill.stand.ran('gh', 'workflow', 'enable')} == set(steps.FROZEN_WORKFLOWS)
+    assert drill.stand.ran('kubectl') == []
+    assert not any('still frozen' in line for line in drill.said)
+    # What is run next starts over, and is still the run after a loss.
+    drill.stand.answer('pulumi', 'preview', reply=done())
+    assert drill.run('0') == cli.DONE
+    assert drill.stand.ran('kubectl') == []
+
+
+def test_a_word_not_given_after_a_loss_stands_the_run_down_and_holds_no_key(drill: Drill) -> None:
+    _lose(drill)
+    drill.person.answers[f'Type `{steps.GO}`'] = ['no']
+
+    assert drill.run(loss=True) == cli.STOPPED
+
+    assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
+    assert not drill.holders.holding
+    assert drill.record().passed_parts('0') == ()
+
+
+def test_a_stop_past_the_opening_after_a_loss_offers_nothing_back(drill: Drill) -> None:
+    _lose(drill)
+    drill.stand.answer('pulumi', 'state', 'unprotect', reply=done(exit=1, err='HTTP 500'))
+
+    assert drill.run(loss=True) == cli.STOPPED
+
+    # The kit was opened at the opening, ahead of the first change of the state.
+    (deleted,) = [at for at, call in enumerate(drill.stand.calls) if 'delete' in call.argv]
+    assert [at < deleted for at in drill.prompts] == [True]
+    assert drill.holders.holding
+    assert drill.record().verdict('2') is Verdict.FAIL
+    assert not _offered(drill)
+    assert drill.stand.ran('gh', 'workflow', 'enable') == []
+    assert not _names_the_address(drill)
+    # The state is put back by hand alone, from the file the run kept.
+    assert any('stack import' in line and str(steps.STATE_KEPT) in line for line in drill.said)
+    assert (drill.checkout / steps.STATE_KEPT).is_file()
+
+
+def test_a_state_that_moved_ahead_of_step_1_after_a_loss_is_met_by_a_run_from_the_start(drill: Drill) -> None:
+    """The way a deliberate run has from there, its stand-down, is not offered, so it is not what is named either."""
+    _lose(drill)
+    assert drill.run('0', loss=True) == cli.DONE
+    drill.state.resources.append(_resource(f'{PROTECTED_URN}-beside', protect=True))
+    held = list(drill.state.resources)
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('1') is Verdict.FAIL
+    assert drill.state.resources == held
+    assert not any(steps.BACK_TO_THE_BASELINES in line for line in drill.said)
+    assert any(f'rm -r {record.DIRECTORY}' in line for line in drill.said)
+    shutil.rmtree(drill.directory)
+    drill.person.answers.update(operator().answers)
+    assert drill.run('0', loss=True) == cli.DONE
+    assert drill.run('1') == cli.DONE
+
+
+def _imports_by_hand(drill: Drill) -> bool:
+    """Whether the last run said how the state is put back by hand."""
+    return any('stack import' in line and str(steps.STATE_KEPT) in line for line in drill.said)
+
+
+def _names_the_address(drill: Drill) -> bool:
+    """Whether what the kept state may differ in from an export names the reserved address."""
+    return any(steps.VIP in line and str(steps.STATE_KEPT) in line for line in drill.said)
+
+
+def _to_step_4_after_a_loss(drill: Drill) -> None:
+    """Steps 0 to 3 of a run after a loss taken, and a refresh that drops the instances from the state."""
+    _lose(drill)
+    for step in ('0', '1', '2', '3'):
+        assert drill.run(step, loss=True) == cli.DONE
+    drill.said.clear()
+
+
+def _drops_the_instances(drill: Drill) -> None:
+    drill.state.resources = [each for each in drill.state.resources if each.get('type') != steps.INSTANCE]
+
+
+def test_a_stop_of_step_4_after_a_loss_says_how_the_run_is_ended_and_that_way_leads_to_another(drill: Drill) -> None:
+    _to_step_4_after_a_loss(drill)
+    _drops_the_instances(drill)
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('4') is Verdict.FAIL
+    assert _imports_by_hand(drill)
+    # The refresh writes what it read into the address, so a difference there is the run's own.
+    assert _names_the_address(drill)
+    assert not _offered(drill)
+    # By hand, in the order the stop gives: the import, and then the deletion of the record that holds the file.
+    drill.state.resources = json.loads((drill.checkout / steps.STATE_KEPT).read_text())['deployment']['resources']
+    shutil.rmtree(drill.directory)
+    drill.person.answers.update(operator().answers)
+    assert drill.run('0', loss=True) == cli.DONE
+
+
+#: Each way step 5 stops at its `up`: the command that ends so, its answer, and whether nothing was applied by then.
+STEP_5_STOPS: dict[str, tuple[tuple[str, ...], Reply, bool]] = {
+    'no plan': (('pulumi', 'preview', '--json'), _no_answer, True),
+    'a plan outside the scope': (
+        ('pulumi', 'preview', '--json'),
+        done(json.dumps({'steps': [{'op': 'update', 'urn': PROTECTED_URN}]})),
+        True,
+    ),
+    'an `up` that failed': (('pulumi', 'up'), done(exit=1, err='OUT_OF_HOST_CAPACITY'), False),
+}
+
+
+@pytest.mark.parametrize('case', list(STEP_5_STOPS))
+def test_a_stop_of_step_5_after_a_loss_is_ended_by_hand_only_while_nothing_was_applied(drill: Drill, case: str) -> None:
+    command, reply, by_hand = STEP_5_STOPS[case]
+    _to_step_4_after_a_loss(drill)
+    drill.passed('4')
+    drill.stand.answer(*command, reply=reply)
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('5') is not Verdict.PASS
+    assert _imports_by_hand(drill) is by_hand
+    # Without this, an import of the file would name a fleet that is not the one the `up` made.
+    assert any('never imported' in line for line in drill.said) is not by_hand
+
+
+def test_a_deliberate_run_that_stops_past_its_loss_says_nothing_of_an_import(drill: Drill) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    drill.record().keep_fact(steps.STATE_CHANGED, True)
+    drill.stand.answer('pulumi', 'preview', '--json', reply=_no_answer)
+
+    assert drill.run() == cli.STOPPED
+
+    assert not _imports_by_hand(drill)
+
+
+def test_step_3_after_a_loss_reads_it_and_stops_copies_and_terminates_nothing(drill: Drill) -> None:
+    _after_a_loss(drill, '0', '1', '2')
+    _lose(drill)
+    left = BOOT_VOLUMES[INSTANCES[1]]
+    drill.cloud.boot_volumes |= {INSTANCES[0]: 'absent', INSTANCES[1]: 'AVAILABLE'}
+
+    assert drill.run('3') == cli.DONE
+
+    assert [drill.stand.ran(tool) for tool in CLUSTER_TOOLS] == [[]] * len(CLUSTER_TOOLS)
+    assert not _terminated(drill)
+    assert drill.stand.ran('credentials', 'derived', 'oci-physical', 'capacity') == []
+    (owed,) = _owed(drill)
+    assert left in owed
+
+
+def test_boot_volumes_that_are_not_read_hold_nothing_up_and_are_owed(drill: Drill) -> None:
+    _after_a_loss(drill, '0', '1', '2')
+    _lose(drill)
+    drill.stand.answer('credentials', 'derived', 'oci-physical', 'read', *BOOT_VOLUMES.values(), reply=_no_answer)
+
+    assert drill.run('3') == cli.DONE
+
+    assert _owed(drill) == [steps.BOOT_VOLUMES_OWED]
+
+
+def test_an_instance_that_runs_by_step_3_after_a_loss_stops_it(drill: Drill) -> None:
+    _after_a_loss(drill, '0', '1', '2')
+    _lose(drill, 'TERMINATED', 'TERMINATED', 'RUNNING')
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.record().verdict('3') is Verdict.FAIL
+    assert not _terminated(drill)
+    assert not _offered(drill)
+
+
+@pytest.mark.parametrize('change', NOT_LEFT)
+def test_what_the_loss_does_not_leave_free_stops_step_3_after_a_loss(
+    drill: Drill, change: Callable[[Drill], None]
+) -> None:
+    _after_a_loss(drill, '0', '1', '2')
+    _lose(drill)
+    change(drill)
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.record().verdict('3') is Verdict.FAIL
+    assert drill.record().passed_parts('3') == ('gone',)
+
+
+def test_the_recorder_after_a_loss_starts_once_the_nodes_are_made(drill: Drill) -> None:
+    _after_a_loss(drill, '0', '1', '2', '3', '4', '5')
+
+    _ = drill.run('6')
+
+    assert '-- converged' in drill.said
+    assert len(drill.recorders) == 1
+
+
+@pytest.mark.parametrize(
+    ('reply', 'passes'),
+    [
+        (done(_discovered('fs', 'gpt')), True),
+        (done(_discovered(None, 'gpt')), False),
+        (done(_discovered('fs', None)), False),
+        (done(_discovered('fs', 'gpt', label='other')), False),
+        (_no_answer, False),
+    ],
+    ids=['whole', 'no filesystem', 'no GUID', 'none found', 'not read'],
+)
+def test_a_node_volume_with_no_baseline_is_judged_alone_and_named_as_not_compared(
+    drill: Drill, reply: Reply, passes: bool
+) -> None:
+    _after_a_loss(drill, '0', '1', '2', '3', '4', '5', '6')
+    _baselines_of_a_loss(drill)
+    parts = [part.name for part in steps.STEPS[7].parts]
+    drill.passed(parts={'7': parts[: parts.index('ids')]})
+    drill.stand.answer('talosctl', 'get', 'discoveredvolumes', reply=reply)
+
+    _ = drill.run()
+
+    assert ('ids' in drill.record().passed_parts('7')) is passes
+    assert [f'ids {VOLUME}' in each for each in _unjudged(drill)] == [True]
+
+
+def _earliest_sample(at: dt.datetime) -> Completed:
+    return done(json.dumps({'data': {'result': [{'value': [0, str(at.timestamp())]}]}}))
+
+
+#: What the history answers for its earliest sample, beside `NOW`, when the run began.
+PREDATES: dict[str, tuple[Reply, bool]] = {
+    'older than the run': (_earliest_sample(NOW - dt.timedelta(seconds=1)), True),
+    "the rebuilt cluster's own": (_earliest_sample(NOW + dt.timedelta(seconds=1)), False),
+    'no sample': (done('{"data":{"result":[]}}'), False),
+    'not read': (_no_answer, False),
+}
+
+
+@pytest.mark.parametrize('case', list(PREDATES))
+def test_a_history_with_no_baseline_is_held_to_the_start_of_the_run(drill: Drill, case: str) -> None:
+    _step_9_after_a_loss(drill)
+    reply, passes = PREDATES[case]
+    drill.stand.answer('kubectl', 'get', '--raw', cluster.history(readings.EARLIEST_QUERY), reply=reply)
+
+    assert drill.run('9') == (cli.DONE if passes else cli.STOPPED)
+
+    assert ('history' in drill.record().passed_parts('9')) is passes
+    assert [readings.METRICS.name in each.split(',')[0] for each in _unjudged(drill)][:1] == [True]
+
+
+def _step_9_after_a_loss(drill: Drill) -> None:
+    """Steps 0 to 8 of a run after a loss passed, and the rebuilt estate, with nothing of the stores in the record."""
+    _after_a_loss(drill)
+    _step_9_estate(drill)
+    _baselines_of_a_loss(drill)
+    for fact in (steps.DATABASES, steps.LAST_COPIES):
+        drill.record().keep_fact(fact, None)
+
+
+def test_stores_with_no_last_copy_are_not_judged_and_the_close_names_what_was_not(drill: Drill) -> None:
+    _estate_to_the_close(drill)
+    taken = drill.record().data['baselines']
+    shutil.rmtree(drill.directory)
+    _step_9_after_a_loss(drill)
+    for kind in (readings.PROTECTED, readings.OUTSIDE, readings.ANCHOR_READINGS, readings.OUTPUT_READINGS):
+        drill.record().keep_baseline(kind.name, taken[kind.name])
+    # Short of any copy a deliberate run would hold them to, which nobody is asked about here.
+    drill.stores.restored = dict.fromkeys(schedule.METRICS_BACKUPS, 1)
+
+    assert drill.run() == cli.DONE
+
+    assert drill.person.asked == []
+    unjudged = _unjudged(drill)
+    assert any('against its last copy' in each for each in unjudged)
+    (summary,) = [line for line in drill.said if line.startswith('| Step |')]
+    (close,) = [line for line in drill.said if line.startswith('Not judged')]
+    assert all(each in summary and each in close for each in unjudged)
+    assert '--loss' in summary
+
+
+def test_a_recovery_that_gave_up_is_named_in_a_run_whose_record_names_no_database(drill: Drill) -> None:
+    _step_9_after_a_loss(drill)
+    Chain(drill.stand, ['failure'], [], errored=None).install()
+    drill.stores.objects[DB]['metadata']['uid'] = 'the-database'
+    drill.stores.objects[DB]['status'] = {}
+    _gives_up(drill)
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert any('delete job db-1-full-recovery' in line for line in drill.said)
+
+
+def test_a_database_is_kept_by_the_name_the_cluster_holds_it_under(drill: Drill) -> None:
+    _step_9_after_a_loss(drill)
+    keep = ('--keep', 'ledger/db@00000003')
+    drill.stand.answer('make-again', reply=done('db stopped SHORT of its archive', exit=1))
+    drill.stand.answer('make-again', *keep, reply=done())
+    drill.person.answers['make-again left'] = ['--keep ledger/another@00000003', ' '.join(keep)]
+
+    assert drill.run('9') == cli.DONE
+
+    assert drill.record().fact(steps.KEPT) == {'ledger/db': '00000003'}
 
 
 # --------------------------------------------------------------------------

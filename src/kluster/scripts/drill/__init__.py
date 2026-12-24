@@ -4,6 +4,8 @@
 each step changes, why, what it reads and how the reading is judged, and what
 a failure leaves; this package holds the commands, and `tests/test_drill.py`
 holds the two to one list of steps (style/README.md, "Comments and docs").
+`drill rebuild --loss` is the same steps after an actual loss, which the run
+reads and does not make.
 
 -   `steps`: one `Step` per step of §3.5, and the pass readings after them.
 -   `readings`: the baselines and the readings compared with them, a read

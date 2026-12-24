@@ -4,12 +4,13 @@ Both live in the run's directory, `.claude/drill/` in the checkout that holds
 `.credentials/` (operations.md §3.5), which `.gitignore` covers. The run ends
 by naming the command that deletes it.
 
--   **`run.json`** holds each step's verdict with its start and end, the parts
-    of a step that passed, the baselines step 0 took, and the facts a later
-    step reads back: the capacity reading, the run the dispatch created. It
-    is rewritten whole after every change, through a file beside it renamed
-    over it, so a run stopped at any point leaves the last change or the one
-    before, never half of one.
+-   **`run.json`** holds which kind of run it is of (`RunMode`), each step's
+    verdict with its start and end, the parts of a step that passed, the
+    baselines step 0 took, and the facts a later step reads back: the
+    capacity reading, the run the dispatch created. It is rewritten
+    whole after every change, through a file beside it renamed over it, so a
+    run stopped at any point leaves the last change or the one before, never
+    half of one.
 -   **`step-<key>.log`** is the transcript of one step: each line stamped in
     UTC, each command with its exit and what it printed. A step run again
     appends to its transcript.
@@ -42,6 +43,15 @@ class Verdict(enum.StrEnum):
     NO_READING = 'no reading'
 
 
+class RunMode(enum.StrEnum):
+    """Which rebuild a run is: a record is of one, and no run goes on with the record of the other."""
+
+    #: The drill makes the loss itself, in step 3.
+    DELIBERATE = 'deliberate'
+    #: Every control plane was lost before the run began.
+    LOSS = 'loss'
+
+
 def now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
 
@@ -68,6 +78,19 @@ class Record:
         staged = self.path.with_name(f'.{self.path.name}.new')
         _ = staged.write_text(json.dumps(self.data, indent=2, sort_keys=True) + '\n')
         os.replace(staged, self.path)
+
+    @property
+    def mode(self) -> RunMode | None:
+        """The mode of the run recorded here, or None where none is; a record that names none is of a deliberate run."""
+        if (named := self.data.get('mode')) is not None:
+            return RunMode(named)
+        return RunMode.DELIBERATE if self.data else None
+
+    def begin(self, mode: RunMode) -> RunMode:
+        """The mode of the run recorded here, or `mode` where none is, which the record then names from its first change on."""
+        found = self.mode or mode
+        self.data['mode'] = str(found)
+        return found
 
     # -- steps --------------------------------------------------------------
 
