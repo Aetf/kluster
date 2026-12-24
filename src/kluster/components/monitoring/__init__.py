@@ -876,7 +876,7 @@ CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
 
 #: The pods of TopoLVM's node DaemonSet, by the labels its chart gives them
 #: (`topolvm.selectorLabels` and the component label of
-#: `templates/node/daemonset.yaml` at TopoLVM v0.42.1).
+#: `templates/node/daemonset.yaml` at TopoLVM v0.43.0).
 TOPOLVM_NODE_LABELS: Mapping[str, str] = {
     'app.kubernetes.io/name': 'topolvm',
     'app.kubernetes.io/component': 'node',

@@ -743,7 +743,7 @@ replica, no live detach and no RWX, so §3.2's criteria are untouched, and
 Longhorn, adopted by them, brings snapshots of its own, which would
 retire this driver.
 
-**Facts of the pinned release**, as of 2026-12: `TopoLVM` v0.42.1
+**Facts of the pinned release**, as of 2026-12: `TopoLVM` v0.43.0
 supports Kubernetes 1.34–1.36. Talos does not load `dm_thin_pool` on
 demand, so a node with a thin pool names it in `machine.kernel.modules`
 (declarative/physical.md §2). What each container of the driver requests

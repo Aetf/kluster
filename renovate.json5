@@ -697,7 +697,9 @@
       // pinned version compares equal and is not, which leaves that refresh
       // to a person (ci.md §4). The plain tags the legacy repository
       // published and the per-architecture tags `images.yml` leaves beside
-      // each build do not match, so they are never offered.
+      // each build do not match, so they are never offered. TopoLVM's pin
+      // carries its version's tag, a release alone, so it is read under docker
+      // versioning and is given none here: a rebuild moves its digest.
       //
       // emailproxy's calendar versions, read as `images.yml` tags them.
       matchDepNames: [
@@ -799,16 +801,6 @@
       // hand.
       matchDepNames: [
         'ghcr.io/aetf/syncthing',
-      ],
-      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
-    },
-    {
-      // TopoLVM, tagged with the upstream release it is built from
-      // (`docker/topolvm.conf`), a semantic version. A move of a base is a
-      // rebuild under that version, which compares equal and is moved to by
-      // hand.
-      matchDepNames: [
-        'ghcr.io/aetf/topolvm',
       ],
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
     },

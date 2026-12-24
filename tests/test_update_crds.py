@@ -1616,11 +1616,8 @@ def test_the_topolvm_chart_travels_with_the_image_it_runs() -> None:
 def test_the_topolvm_chart_is_of_the_release_the_image_is_built_from() -> None:
     """Red on a pull request that moves one of the two before the other."""
     started = app_versions_written()[f'versions:{CHART}-topolvm']['appVersion']
-    tag = Versions(ProjectFile(project_config())).image['topolvm'].tag
 
-    release, _, fingerprint = tag.rpartition('-')
-    assert fingerprint
-    assert release == started
+    assert Versions(ProjectFile(project_config())).image['topolvm'].tag == started
 
 
 def test_the_mise_action_rule_outranks_the_github_actions_group() -> None:

@@ -3904,6 +3904,12 @@
       "controller.additionalContainers",
       "controller.affinity",
       "controller.args",
+      "controller.csiProvisioner",
+      "controller.csiProvisioner.args",
+      "controller.csiResizer",
+      "controller.csiResizer.args",
+      "controller.csiSnapshotter",
+      "controller.csiSnapshotter.args",
       "controller.initContainers",
       "controller.labels",
       "controller.leaderElection",
@@ -4028,6 +4034,8 @@
       "node.additionalVolumes",
       "node.affinity",
       "node.args",
+      "node.csiRegistrar",
+      "node.csiRegistrar.args",
       "node.initContainers",
       "node.kubeletWorkDirectory",
       "node.labels",
@@ -4057,6 +4065,7 @@
       "node.securityContext.privileged",
       "node.tolerations",
       "node.updateStrategy",
+      "node.volumeHealth",
       "node.volumeMounts",
       "node.volumeMounts.topolvmNode",
       "node.volumes",
@@ -4124,7 +4133,7 @@
       "webhook.podMutatingWebhook.objectSelector",
       "webhook.secretName"
     ],
-    "version": "17.3.1"
+    "version": "17.4.0"
   },
   "versions:chart-victoria-metrics-k8s-stack": {
     "free-form": [

@@ -70,7 +70,7 @@ config:
   # `appVersion`, which a test holds, and the two move in one pull request.
   # Every node with a thin pool runs it, on either architecture, so the digest
   # is the image index's.
-  versions:image-topolvm: ghcr.io/aetf/topolvm:0.42.1-1e8e862b5c23@sha256:9e44e6cf0166a237b329cfedbbf505e6b2c55f35615e14d1b51f4d1093709fb4
+  versions:image-topolvm: ghcr.io/aetf/topolvm:0.43.0@sha256:15935f9e40419f76d855fad7643e91b5a42adccfa044a9841c846e29e023ad01
 
   # The hourly etcd snapshot, Sidero's `talos-backup`: it takes the snapshot
   # through the Talos API, encrypts it to the escrowed backup generations and
@@ -180,7 +180,8 @@ config:
   # fingerprint of what each was built from (framework/ci.md §4), and a
   # published tag never changes: a new build of the pinned version is a new
   # tag, which compares equal under the image's versioning, so the pin is moved
-  # to it by hand.
+  # to it by hand. TopoLVM's pin, above, names the version's tag instead,
+  # which follows the recipe `main` holds, so a rebuild moves its digest alone.
 
   # Wave A1. exim's pods are held to amd64 (`on_architecture`), so its image
   # and the exporter's of its queue, which runs beside it, may publish amd64
@@ -412,7 +413,7 @@ config:
   versions:chart-topolvm:
     value:
       repository: https://topolvm.github.io/topolvm
-      version: 17.3.1
+      version: 17.4.0
       definitions: true
 
   # The Gateway API definitions, which are no chart (cluster-infra.md §1

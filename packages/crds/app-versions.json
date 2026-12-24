@@ -28,8 +28,8 @@
     "version": "2.19.3"
   },
   "versions:chart-topolvm": {
-    "appVersion": "0.42.1",
-    "version": "17.3.1"
+    "appVersion": "0.43.0",
+    "version": "17.4.0"
   },
   "versions:chart-victoria-metrics-k8s-stack": {
     "appVersion": "v1.150.0",

@@ -171,6 +171,14 @@ def chart_values(image: ImagePin) -> Mapping[str, object]:
             'nodeSelector': {conventions.THIN_POOL_LABEL: conventions.THIN_POOL_VOLUME},
             'priorityClassName': conventions.NODE_AGENT_PRIORITY_CLASS,
             'initContainers': [_thin_pool_builder(image)],
+            # The condition of a volume, which the driver otherwise reads with
+            # LVM commands for each mounted claim whenever the kubelet asks for
+            # its figures. The kubelet uses it only under the feature gate
+            # `CSIVolumeHealth`, which the cluster leaves off, and a command
+            # that fails there takes the claim's usage with it, which
+            # `ClaimFilling` reads. A change that turns the gate on sets this
+            # to `True` with it.
+            'volumeHealth': False,
         },
         # A disruption budget over one controller would refuse every drain of
         # its node.

@@ -658,11 +658,9 @@ SCHEMES = {
     'ghcr.io/aetf/syncthing': Scheme(
         ('2.1.2-129e35b5cbd3', '2.1.3-0123456789ab'), ('2.1.2-129e35b5cbd3-amd64', '2.1.2-129e35b5cbd3-arm64')
     ),
-    # topolvm's tag is the release it is built from and the fingerprint of its
-    # build, as syncthing's is.
-    'ghcr.io/aetf/topolvm': Scheme(
-        ('0.42.1-1e8e862b5c23', '0.42.2-0123456789ab'), ('0.42.1-1e8e862b5c23-amd64', '0.42.1-1e8e862b5c23-arm64')
-    ),
+    # topolvm's pin carries the release it is built from alone, the tag that
+    # follows `main`'s recipe. Each build's own tag stands beside it.
+    'ghcr.io/aetf/topolvm': Scheme(('0.42.1', '0.42.2'), ('0.43.0-0657fad78b2a', '0.43.0-0657fad78b2a-amd64')),
     'ghcr.io/aetf/pgcron-cnpg': Scheme(
         ('17.10-standard-trixie-8850f6aa8e37', '17.11-standard-trixie-0123456789ab'),
         ('17.10-standard-trixie-1', '17.10-standard-trixie-8850f6aa8e37-amd64'),
