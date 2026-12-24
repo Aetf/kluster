@@ -171,6 +171,22 @@ classes its objects fall into (§1.2):
     permission on them. Its requests are an estimate beside the
     declaration until a reading on the cluster replaces it. The
     snapshots it acts on are those of `TopoLVM`'s volumes (item 13).
+    VolSync's component also declares the policy that sets the **held
+    class on every mover** (item 11): `volsync-mover-priority`, a
+    `MutatingAdmissionPolicy` with its binding
+    (`components.backup.volsync`), on the Job VolSync makes for each. A
+    mover is owed the class (storage.md §3.1), and VolSync has no field
+    for it. The policy stops no mover. It fails open, so a Job it cannot
+    evaluate is admitted as VolSync wrote it, and its mover runs at 0.
+    The one refusal that does not cover is a 503 while an API server
+    that has just started has not read its own schemas, and VolSync
+    makes the Job again. It matches a Job's creation alone, since the
+    template of a Job that stands cannot change. And it is behind the
+    class, as all of VolSync's component is, since the API server
+    refuses the pods of a Job that names a class it does not hold. It is
+    a removable layer, removed once VolSync takes a mover's class, which
+    a test reading the bundled definitions reports. What the removal
+    deletes is listed where the layer is written.
 6.  **Monitoring**: VictoriaMetrics (vmsingle + vmagent + vmalert) +
     grafana, PromQL-compatible replacement for the legacy
     prometheus-operator stack at ~1/5 the RAM (nodes.md §4.4), from the
@@ -826,17 +842,19 @@ classes its objects fall into (§1.2):
     (`conventions.HELD_PRIORITY_CLASS`, `components.scheduling`), the
     class a pod held by its constraints runs at, by a site or an
     architecture, or kept to one node by a volume or a device
-    (declarative/workloads.md §1). Its value is above 0,
-    the priority of every pod that names no class, since no class is
-    the global default, and below the classes the system reserves, which
-    some charts' pods name (metrics-server's), so the scheduler preempts
-    a free pod that names no class to place a held one that fits nowhere
-    else, and never one of the system's. Without a priority, a free pod
-    that reached the node first would leave the held one pending, since
-    the scheduler fills a node by requests; a preempted free pod starts
-    again on a node it fits. It is behind Cilium, as every component is,
-    and the API server refuses a pod naming a class it does not hold, so
-    monitoring, which renders pods that name it, is installed behind it.
+    (declarative/workloads.md §1), and every VolSync mover (item 5).
+    Its value is above 0, the priority of every pod that names no class,
+    since no class is the global default, and below the classes the
+    system reserves, which some charts' pods name (metrics-server's), so
+    the scheduler preempts a free pod that names no class to place a held
+    one that fits nowhere else, and never one of the system's. Without a
+    priority, a free pod that reached the node first would leave the held
+    one pending, since the scheduler fills a node by requests; a
+    preempted free pod starts again on a node it fits. It is behind
+    Cilium, as every component is, and the API server refuses a pod
+    naming a class it does not hold, so monitoring, which renders pods
+    that name it, is installed behind it, and so is VolSync, whose
+    policy sets it on the movers.
 12. **The cluster's DNS on each site** — server-side-apply patches over
     the `coredns` Deployment and the `kube-dns` Service that Talos'
     bootstrap manifest installs (`components.coredns`), described with

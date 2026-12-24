@@ -1507,9 +1507,12 @@ class Constraints:
     states its hold as a workload's does: pending past its deadline, its run
     fails, and so does each later run for as long as its node is full.
 
-    VolSync renders the pod of each of its movers, and that pod names no
-    priority class, though what it mounts may keep it to one node: VolSync's
-    resources carry a mover's affinity and no field for a class.
+    **Every VolSync mover runs at the held priority too**, a backup's and a
+    restore's alike: what it mounts, or the pod it restores beside, keeps it to
+    one node. VolSync renders the mover's pod, so no `Constraints` reaches it,
+    and VolSync's resources carry a mover's affinity and no field for a class,
+    so an admission policy sets the class on the mover's Job
+    (`kluster.components.backup.volsync`).
 
     **It renders what a pod carries** (`pod_fields`, typed, and
     `pod_fields_json`, for a spec handed over as JSON): its required node

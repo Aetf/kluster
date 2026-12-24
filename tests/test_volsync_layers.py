@@ -1,4 +1,7 @@
-"""The tripwires of the layers `kluster.components.apps.storage` keeps for what VolSync and the scheduler lack.
+"""The tripwires of the layers over what VolSync and the scheduler lack.
+
+`kluster.components.apps.storage` keeps all of them but one, the movers'
+class, which is `kluster.components.backup.volsync`'s.
 
 Each layer answers the behavior of a release, of VolSync (`VOLSYNC_READ`) or
 of Kubernetes (`KUBERNETES_READ`), and goes once a release has what it stands
@@ -38,6 +41,14 @@ Read each passage in the release's source, then add the release to `VOLSYNC_READ
     `ensureJob` and `getDestinationPVCName`), and a Job that is gone is made again at once, the controller watching
     the Jobs it owns (`internal/controller/replicationdestination_controller.go`, `Owns`). Where a destination's mover
     is placed by the node its claim names, the layer goes (`KUBERNETES_READ`).
+-   The movers' class (`_mover_priority` of `kluster.components.backup.volsync`), first whether `MoverConfig` takes a
+    priority class (`api/v1alpha1/common_types.go`); once it does, the layer goes. Until then, what it leans on:
+    whether each mover's Job is still made with the label `app.kubernetes.io/created-by: volsync`
+    (`internal/controller/utils/labels.go`, `SetOwnedByVolSync`, called in the `ensureJob` of
+    `mover/restic/mover.go`), and no Job but a mover's is; and whether `ensureJob` still sets the fields of the
+    pod it knows one by one, `priorityClassName` none of them. One that wrote the pod's spec whole, or that field,
+    would change the template of a Job that stands, and VolSync deletes a Job whose update is refused as immutable
+    (`utils/reconcile.go`, `CreateOrUpdateDeleteOnImmutableErr`), which ends the mover.
 -   What the resume of a held source leans on, which no layer answers (docs/operations.md §3.8, "A source is held"):
     `paused` only sets the mover's Job to no pods (`mover/restic/mover.go`, `ensureJob`), which `Synchronize` reaches
     after it has made the clone; a clone that exists is used and compared with nothing

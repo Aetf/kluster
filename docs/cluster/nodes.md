@@ -348,11 +348,11 @@ took 9 writes a second on a thin volume and 10 on `local-path`
     each control plane beside the claims' pods. The class fails open on
     a device that matches nothing and on a rate that does not parse,
     which a live read of a pod's `io.max` catches on the class's first
-    apply and nothing catches after. VolSync's movers carry no class and
-    are uncapped, which is why a claim of `local-clone`, a mover's
-    alone, takes none. So are a pod's `emptyDir` and writable layer,
-    which the class does not reach; containerd's unpack of a pod's
-    image, which is containerd's own write; and the thin pool's own
+    apply and nothing catches after. VolSync's movers carry no `blockio`
+    class and are uncapped, which is why a claim of `local-clone`, a
+    mover's alone, takes none. So are a pod's `emptyDir` and writable
+    layer, which the class does not reach; containerd's unpack of a
+    pod's image, which is containerd's own write; and the thin pool's own
     writes, which are the kernel's: the zeroing of a chunk first
     written, the copy of one a snapshot or a clone shares, and the
     pool's metadata. Each is an uncapped writer whose effect on etcd is
@@ -1170,8 +1170,9 @@ store's backup, the pull of OCI's series, the state backend's checks —
 runs for minutes of each hour and is in no row; its memory request is
 what a run peaks at where it was read in the image, so the scheduler
 places it where that fits. A store's backup runs on the node of the
-claim it mounts, at the held priority, so where that node has no room
-for it the scheduler preempts a free pod there
+claim it mounts, and a VolSync mover on the node of the claim it copies
+or restores (storage.md §3.1), each at the held priority, so where that
+node has no room for one the scheduler preempts a free pod there
 (declarative/cluster-infra.md §1).
 
 **A CPU figure is the work of one core of the node it was read on**,

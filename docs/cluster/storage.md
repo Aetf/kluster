@@ -308,6 +308,11 @@ which the scheduler writes only for a pod it has placed, and deletes the
 mover's Job where the mover's volume names none. VolSync makes the Job
 again at once, and the new mover is placed at its first try.
 
+The release Job's own pod is a free one, so the mover may preempt it (the
+rule below), and the Job's next pod then looks again. Where the mover still
+waits for the pods it preempted to end, its volume names no node, so it is
+made again a second time. It had restored nothing yet.
+
 The restore does not depend on the release Job: a mover nothing makes
 again is placed by that sweep. And the mover keeps its requirement, so
 nothing is restored for a workload with no pod, whose claim names no node.
@@ -317,10 +322,27 @@ ready, for ten minutes. A restore that takes longer ends the apply
 non-zero there, with nothing to undo. The restore goes on, and the next
 apply waits at the workload again and changes nothing.
 
-**Three layers stand for what VolSync and the scheduler lack**, and the
+**New rule: every mover runs at the held priority**, a backup's and a
+restore's alike. Neither is a free pod (declarative/workloads.md §1): the
+clone a backup's reads is bound on the claim's node, and a restore's runs
+beside the workload's pod, so each can run on one node. At priority 0, free
+pods that fill that node would leave it pending. A pending backup fails
+nothing: every later copy of that claim is missed while it waits, and its
+clone takes room in the node's pool. A pending restore keeps the workload
+down. At the held priority the scheduler preempts free pods on that node
+for it, and never a held pod, the workload's own among them. The class
+orders the kubelet's evictions too: under memory pressure, a mover over its
+request is evicted after the free pods over theirs. A free job's pod that is
+preempted counts as a failed one: a Job with retries left makes another, as
+the release Job does, and a Job with none loses that run. The daily copies
+start together, so on a node with room for some of their movers alone, the
+others preempt free pods rather than wait for the first to end.
+
+**Four layers stand for what VolSync and the scheduler lack**, and the
 rest of the form is what it would be without them.
-`kluster.components.apps.storage` states the extent of each beside what
-removes it (`VOLSYNC_READ`, `KUBERNETES_READ`).
+`kluster.components.apps.storage` states the extent of the first three
+beside what removes each (`VOLSYNC_READ`, `KUBERNETES_READ`), and
+`kluster.components.backup.volsync` that of the last.
 
 -   **The clone's class.** VolSync places the mover of a clone nowhere
     in particular
@@ -348,12 +370,20 @@ removes it (`VOLSYNC_READ`, `KUBERNETES_READ`).
     one object by its name. Once the scheduler raises an event for a pod
     it has placed, or VolSync places a destination's mover by the node
     its claim names, they go.
+-   **The mover's class.** No field of VolSync's names a mover's priority
+    class, so an admission policy that `k8s-base` declares sets the held
+    one on the Job VolSync makes for each mover, by the label VolSync
+    puts on what it makes (declarative/cluster-infra.md §1, item 5). It
+    stops no mover: where the policy cannot be evaluated, the mover runs
+    at 0, and where an API server that has just started answers a Job with
+    a 503, VolSync makes it again. Once VolSync takes a mover's class, the
+    sources and destinations name it, and the policy goes with its binding.
 
 Each answers how a release behaves. `VOLSYNC_READ` names the VolSync
-releases whose source the first two were read at, and `KUBERNETES_READ`
-the Kubernetes versions whose scheduler the third was. A pin outside
-either fails `tests/test_volsync_layers.py`, which says what to read and
-what each finding decides.
+releases whose source the first two and the last were read at, and
+`KUBERNETES_READ` the Kubernetes versions whose scheduler the third was.
+A pin outside either fails `tests/test_volsync_layers.py`, which says what
+to read and what each finding decides.
 
 **A copy is the state a power cut leaves**, which an embedded database, an
 engine the application links and that keeps files of its own on the claim,
@@ -398,7 +428,11 @@ and a restore's, which reaches the claim's namespace, the cluster's DNS and
 the bucket's endpoint, and nothing else. The allow is a narrowing: its
 first egress rule turns default-deny on for the movers' egress, and without
 it a mover is held only by its namespace's own policies. **Unproven live**:
-a restore from a copy that `restore_as_of` names.
+a restore from a copy that `restore_as_of` names; a mover's Job that names
+the held class from its creation, its pod at that class's priority, with
+VolSync logging no `field is immutable` for the Job through the sync; and a
+restore's mover that takes the class when the release Job has it made
+again.
 
 The cost of a claim's change of node is planned downtime for the time of
 its restore, which grows with the volume's size — acceptable because such

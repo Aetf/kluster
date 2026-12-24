@@ -250,11 +250,13 @@ async def main() -> None:
         after=[cilium, snapshots],
         opts=opts,
     )
+    # Its policy sets the held class on every mover, so it is behind the class
+    # too.
     _ = VolSync(
         'volsync',
         chart=versions.chart['volsync'],
         mover=versions.image['volsync-mover'],
-        after=[cert_manager, snapshots],
+        after=[cert_manager, snapshots, held],
         opts=opts,
     )
     grafana_fronts, zones = _grafana_fronts(config, internet=internet_pool, worker_gua=worker_gua)

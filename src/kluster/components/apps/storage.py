@@ -83,8 +83,8 @@ the node it can run nowhere else than. The annotation is its
 (`kluster.lib.k8s.SHARED_DISK_CLASSES`) writes in the blockio class
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
 shares where its node is a control plane (cluster/nodes.md §1.2), and a node
-volume is a disk of its own and takes no class. A mover carries no class:
-VolSync gives it labels alone.
+volume is a disk of its own and takes no class. A mover carries no blockio
+class: VolSync gives its pod labels alone, and no annotation.
 
 **A pod writes to the NAS as the export's anonymous user.** The export squashes
 every client (`conventions.NAS_EXPORT`), so every write arrives as one user
@@ -162,9 +162,9 @@ MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
 #: claim's name as its value: what the restore's mover finds its node by.
 CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
 
-#: The VolSync releases whose source these two layers were read at, which
+#: The VolSync releases whose source the layers over it were read at, which
 #: `tests/test_volsync_layers.py` holds the chart's pin to. Each layer answers
-#: something VolSync lacks, and is whole in its one place here:
+#: something VolSync lacks. Two are here, each whole in its one place:
 #:
 #: -   **The clone's class** (`_restic`): the two storage classes a source
 #:     names. VolSync places the mover of a clone nowhere in particular
@@ -183,6 +183,11 @@ CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
 #:     pool. Removed once VolSync deletes a consumed image, or a
 #:     destination can be told not to keep one, but for what the layer of
 #:     `KUBERNETES_READ` needs of it while that one stands.
+#:
+#: The third is **a mover's class**, which `kluster.components.backup.volsync`
+#: sets on the Job of every mover asked for here (`_mover_priority`). Removed
+#: once VolSync takes a mover's priority class, which `_restic` and
+#: `_restore` then set.
 #:
 #: A runbook step leans on the same releases and has no layer here: a source
 #: resumed from a hold has its clone deleted first (operations.md §3.8, "A

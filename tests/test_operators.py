@@ -11,6 +11,8 @@ manifest, which the database operator declares, and what keeps the GPU plugin in
 NFD's worker and the GPU plugin run at the class the node exporter runs at;
 the plugin's comes from a mutating admission policy, which the API server the
 cluster runs applies here to DaemonSets the way the operator writes its own.
+A VolSync mover runs at the held class, which a policy of the same kind sets
+on the Job VolSync makes for it, applied here by the same API server.
 The operator's serving certificate is held to a subject the chart gives it none
 of, until the chart gives it one.
 
@@ -21,6 +23,7 @@ from a pin is held to that pin.
 
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Awaitable, Iterator, Mapping
 from dataclasses import dataclass
@@ -35,6 +38,8 @@ import yaml
 from control_plane import CASE_TIMEOUT, ApiServer, running, typed, until
 from k8s_base_installation import Run, applied, source_file
 
+from kluster import conventions
+from kluster.components.apps import storage
 from kluster.lib.versions import versions
 
 CHART = 'kubernetes:helm.sh/v4:Chart'
@@ -44,6 +49,7 @@ ADMISSION_POLICY = 'kubernetes:admissionregistration.k8s.io/v1:ValidatingAdmissi
 ADMISSION_BINDING = 'kubernetes:admissionregistration.k8s.io/v1:ValidatingAdmissionPolicyBinding'
 MUTATING_POLICY = 'kubernetes:admissionregistration.k8s.io/v1:MutatingAdmissionPolicy'
 MUTATING_BINDING = 'kubernetes:admissionregistration.k8s.io/v1:MutatingAdmissionPolicyBinding'
+PRIORITY_CLASS = 'kubernetes:scheduling.k8s.io/v1:PriorityClass'
 
 #: The label the GPU plugin chart's `NodeFeatureRule` puts on a node with an
 #: Intel display-class PCI device whose kernel has `i915` or `xe`
@@ -322,9 +328,9 @@ def test_the_database_operator_declares_the_drills_policy_and_its_binding_behind
 # -- The GPU plugin's class -----------------------------------------------------
 
 
-def priority_policy(applied: Run) -> tuple[str, str]:
-    """The logical names of the one mutating admission policy the GPU plugin's component declares, and of its binding."""
-    children = applied.children(INTEL_GPU_PLUGIN)
+def priority_policy(applied: Run, component: str) -> tuple[str, str]:
+    """The logical names of the one mutating admission policy `component` declares, and of its binding."""
+    children = applied.children(component)
     (policy,) = (name for typ, name, _ in children if typ == MUTATING_POLICY)
     (binding,) = (name for typ, name, _ in children if typ == MUTATING_BINDING)
     return policy, binding
@@ -339,7 +345,7 @@ def test_the_plugins_class_policy_matches_the_daemonset_the_operator_creates_for
     the one the plugin's chart installs into, and names it after the
     `GpuDevicePlugin` the chart declares (`operators_daemonset`).
     """
-    policy, binding = priority_policy(applied)
+    policy, binding = priority_policy(applied, INTEL_GPU_PLUGIN)
     match = applied.inputs(MUTATING_POLICY, policy)['spec']['matchConstraints']
     (rule,) = match['resourceRules']
 
@@ -365,7 +371,7 @@ GPU_DEVICE_PLUGINS = 'gpudeviceplugins.deviceplugin.intel.com'
 
 def bundled(name: str) -> dict[str, Any]:
     """The bundled definition `name`, as the cluster installs it."""
-    for document in yaml.safe_load_all(BUNDLE.read_text()):
+    for document in yaml.load_all(BUNDLE.read_text(), Loader=yaml.CSafeLoader):
         if isinstance(document, dict) and cast('dict[str, Any]', document).get('metadata', {}).get('name') == name:
             return cast('dict[str, Any]', document)
     raise AssertionError(f'{BUNDLE} defines no {name}')
@@ -380,18 +386,23 @@ def properties(schema: Mapping[str, Any], path: tuple[str, ...] = ()) -> Iterato
         yield from properties(cast('Mapping[str, Any]', items), path)
 
 
+def priority_fields(definition: str) -> list[tuple[str, str]]:
+    """Each field of the bundled `definition`'s spec named for a priority, by its version and its path."""
+    return [
+        (version['name'], '.'.join(path))
+        for version in bundled(definition)['spec']['versions']
+        for path in properties(version['schema']['openAPIV3Schema']['properties']['spec'])
+        if 'priorit' in path[-1].lower()
+    ]
+
+
 def test_no_gpu_device_plugin_names_a_priority_class_while_the_policy_stands_in() -> None:
     """The class policy's removal condition, red the day the operator's `GpuDevicePlugin` takes a class itself.
 
     Then `gpu_values` sets the class, and the policy and its binding go
     (`components.gpu.plugin_priority` names everything they take with them).
     """
-    found = [
-        (version['name'], '.'.join(path))
-        for version in bundled(GPU_DEVICE_PLUGINS)['spec']['versions']
-        for path in properties(version['schema']['openAPIV3Schema']['properties']['spec'])
-        if 'priorit' in path[-1].lower()
-    ]
+    found = priority_fields(GPU_DEVICE_PLUGINS)
 
     assert found == [], f'{GPU_DEVICE_PLUGINS} now takes a priority class ({found}): remove the class policy'
 
@@ -402,7 +413,7 @@ def test_the_plugins_chart_is_installed_behind_the_policy_and_its_binding(applie
     Writing it orders nothing about when the API server takes it in, which
     `components.gpu.plugin_priority` says.
     """
-    policy, binding = priority_policy(applied)
+    policy, binding = priority_policy(applied, INTEL_GPU_PLUGIN)
     dependencies = applied.dependencies(CHART, INTEL_GPU)
 
     assert applied.urn(MUTATING_POLICY, policy) in dependencies
@@ -443,7 +454,18 @@ def daemonset(name: str, namespace: str) -> dict[str, Any]:
 
 
 def priority_class(document: Mapping[str, Any]) -> str | None:
+    """The class the pod template of `document`, a DaemonSet or a Job, names."""
     return document['spec']['template']['spec'].get('priorityClassName')
+
+
+def policy_documents(applied: Run, component: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The mutating admission policy `component` declares, and its binding, as the API server takes them."""
+    policy, binding = priority_policy(applied, component)
+    group = 'admissionregistration.k8s.io/v1'
+    return (
+        typed(group, 'MutatingAdmissionPolicy', applied.inputs(MUTATING_POLICY, policy)),
+        typed(group, 'MutatingAdmissionPolicyBinding', applied.inputs(MUTATING_BINDING, binding)),
+    )
 
 
 @dataclass(frozen=True)
@@ -464,18 +486,7 @@ def plugin(applied: Run, tmp_path_factory: pytest.TempPathFactory) -> Iterator[P
         namespace = applied.inputs(CHART, INTEL_OPERATOR)['namespace']
         for each in (namespace, ELSEWHERE):
             _ = apiserver.must('create', 'namespace', each)
-        policy, binding = priority_policy(applied)
-        group = 'admissionregistration.k8s.io/v1'
-        _ = apiserver.must(
-            'create',
-            '-f',
-            '-',
-            document=typed(group, 'MutatingAdmissionPolicy', applied.inputs(MUTATING_POLICY, policy)),
-        )
-        _ = apiserver.must(
-            'create', '-f', '-',
-            document=typed(group, 'MutatingAdmissionPolicyBinding', applied.inputs(MUTATING_BINDING, binding)),
-        )  # fmt: skip
+        _ = apiserver.must('create', '-f', '-', document=policy_documents(applied, INTEL_GPU_PLUGIN))
         name = operators_daemonset(applied.values(INTEL_GPU)['name'])
         # The server takes in a policy behind its informers, so the first
         # writes can come before it applies; this is the first it mutates.
@@ -522,3 +533,239 @@ def test_no_other_daemonset_is_given_the_class(plugin: Plugin, name: str | None,
     created = written(plugin.apiserver, 'create', daemonset(name or plugin.name, namespace or plugin.namespace))
 
     assert priority_class(created) is None
+
+
+# -- A mover's class -------------------------------------------------------------
+
+#: The definitions the program asks VolSync for a mover by.
+MOVED_BY = ('replicationsources.volsync.backube', 'replicationdestinations.volsync.backube')
+
+#: The label VolSync puts on each mover's Job (`SetOwnedByVolSync` in its
+#: `internal/controller/utils/labels.go` at v0.16.0).
+MADE_BY_VOLSYNC = {'app.kubernetes.io/created-by': 'volsync'}
+#: The kinds of mover the program asks for.
+MOVERS = ('backup', 'restore')
+
+
+def test_the_movers_class_policy_and_its_binding_are_declared_behind_the_class(applied: Run) -> None:
+    """A mover's pods are refused while the class its Job names is absent, so the class is made first and deleted last."""
+    policy, binding = priority_policy(applied, VOLSYNC_OPERATOR)
+    (declared,) = applied.monitor.of_type(PRIORITY_CLASS)
+    behind = applied.urn(PRIORITY_CLASS, declared.name)
+
+    assert declared.inputs['metadata']['name'] == conventions.HELD_PRIORITY_CLASS
+    assert behind in applied.dependencies(MUTATING_POLICY, policy)
+    assert behind in applied.dependencies(MUTATING_BINDING, binding)
+
+
+@pytest.mark.parametrize('definition', MOVED_BY)
+def test_nothing_volsync_serves_names_a_movers_priority_class_while_the_policy_stands_in(definition: str) -> None:
+    """The movers' class policy's removal condition, red the day VolSync's definitions take a class themselves.
+
+    Then `components.apps.storage` sets the class on each source and
+    destination, and the policy and its binding go
+    (`components.backup.volsync` names everything they take with them).
+    """
+    found = priority_fields(definition)
+
+    assert found == [], f'{definition} now takes a priority class ({found}): remove the class policy'
+
+
+def job(mover: str, namespace: str, labels: Mapping[str, str]) -> dict[str, Any]:
+    """The Job of the `mover` of a claim named `library`, as VolSync writes it but for its own label, which `labels` stands for.
+
+    `ensureJob` of v0.16.0 writes it (`internal/controller/mover/restic/mover.go`).
+    The policy is applied over the Job read whole through the API's schema,
+    and a Job that cannot be read so is admitted without the class, so the
+    shape is the whole one: the fields VolSync sets, with what
+    `kluster.components.apps.storage` asks for of each mover. A restore's
+    carries the affinity that has it run beside the workload's pod. The
+    environment leaves out the optional variables the program's Secret does
+    not hold.
+    """
+    source = mover == 'backup'
+    name = 'volsync-src-library' if source else 'volsync-dst-library'
+    secret = [
+        {'name': key, 'valueFrom': {'secretKeyRef': {'name': 'library', 'key': key, 'optional': optional}}}
+        for key, optional in (
+            ('RESTIC_REPOSITORY', False),
+            ('RESTIC_PASSWORD', False),
+            ('AWS_ACCESS_KEY_ID', True),
+            ('AWS_SECRET_ACCESS_KEY', True),
+        )
+    ]
+    values = {
+        'FORGET_OPTIONS': ' --keep-daily 7' if source else '--keep-last 1',
+        'DATA_DIR': '/data',
+        'RESTIC_CACHE_DIR': '/cache',
+        'RESTORE_AS_OF': '',
+        'SELECT_PREVIOUS': '0',
+        'RESTORE_OPTIONS': '',
+        'PRIVILEGED_MOVER': '0',
+    }
+    pod: dict[str, Any] = {
+        'restartPolicy': 'Never',
+        'serviceAccountName': name,
+        'securityContext': {
+            'runAsUser': 1000,
+            'runAsGroup': 1000,
+            'fsGroup': 1000,
+            'fsGroupChangePolicy': 'OnRootMismatch',
+            'runAsNonRoot': True,
+            'seccompProfile': {'type': 'RuntimeDefault'},
+        },
+        'containers': [
+            {
+                'name': 'restic',
+                'image': 'registry.example.invalid/mover:1',
+                'command': ['/mover-restic/entry.sh'],
+                'args': ['backup', 'prune'] if source else ['restore'],
+                'env': [*({'name': key, 'value': value} for key, value in values.items()), *secret],
+                'resources': storage.MOVER_RESOURCES.rendered(),
+                'securityContext': {
+                    'allowPrivilegeEscalation': False,
+                    'capabilities': {'drop': ['ALL']},
+                    'privileged': False,
+                    'readOnlyRootFilesystem': True,
+                },
+                'volumeMounts': [
+                    {'name': 'data', 'mountPath': '/data'},
+                    {'name': 'cache', 'mountPath': '/cache'},
+                    {'name': 'tempdir', 'mountPath': '/tmp'},
+                ],
+            }
+        ],
+        'volumes': [
+            {
+                'name': 'data',
+                'persistentVolumeClaim': {
+                    'claimName': f'volsync-library-{"src" if source else "dest"}',
+                    'readOnly': False,
+                },
+            },
+            {'name': 'cache', 'persistentVolumeClaim': {'claimName': f'{name}-cache'}},
+            {'name': 'tempdir', 'emptyDir': {'medium': 'Memory'}},
+        ],
+    }
+    if not source:
+        beside = {
+            'labelSelector': {'matchLabels': {storage.CLAIM_LABEL: 'library'}},
+            'topologyKey': 'kubernetes.io/hostname',
+        }
+        pod['affinity'] = {'podAffinity': {'requiredDuringSchedulingIgnoredDuringExecution': [beside]}}
+    owner = '5f0c0e4e-0f5c-4a57-9d2b-6f3f0c1f7a10'
+    return {
+        'apiVersion': 'batch/v1',
+        'kind': 'Job',
+        'metadata': {
+            'name': name,
+            'namespace': namespace,
+            'labels': {**labels, 'volsync.backube/cleanup': owner},
+            'ownerReferences': [
+                {
+                    'apiVersion': 'volsync.backube/v1alpha1',
+                    'kind': 'ReplicationSource' if source else 'ReplicationDestination',
+                    'name': 'library',
+                    'uid': owner,
+                    'controller': True,
+                    'blockOwnerDeletion': True,
+                }
+            ],
+        },
+        'spec': {
+            'backoffLimit': 8,
+            'parallelism': 1,
+            'template': {'metadata': {'name': name, 'labels': {**labels, storage.MOVER_LABEL: 'library'}}, 'spec': pod},
+        },
+    }
+
+
+@pytest.fixture(scope='module')
+def movers(applied: Run, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ApiServer]:
+    """The control plane's API server, holding the held class and the policy that sets it, and two claims' namespaces."""
+    pinned_image.require_podman("the movers' class policy is applied by the API server image the cluster runs")
+    with running(LABEL, tmp_path_factory.mktemp('apiserver')) as apiserver:
+        for namespace in ('media', ELSEWHERE):
+            _ = apiserver.must('create', 'namespace', namespace)
+        (declared,) = applied.monitor.of_type(PRIORITY_CLASS)
+        _ = apiserver.must(
+            'create', '-f', '-', document=typed('scheduling.k8s.io/v1', 'PriorityClass', declared.inputs)
+        )
+        _ = apiserver.must('create', '-f', '-', document=policy_documents(applied, VOLSYNC_OPERATOR))
+        # The server takes in a policy behind its informers, so the first
+        # writes can come before it applies; this is the first it mutates.
+        until(
+            lambda: priority_class(written(apiserver, 'create', job('backup', 'media', MADE_BY_VOLSYNC))) is not None,
+            'the policy was not applied',
+        )
+        yield apiserver
+
+
+@pytest.mark.timeout(CASE_TIMEOUT)
+@pytest.mark.parametrize('mover', MOVERS)
+def test_a_mover_of_every_kind_runs_at_the_held_class_in_any_namespace(movers: ApiServer, mover: str) -> None:
+    """VolSync makes the Job in the claim's namespace, naming no class, and the class is all the policy changes of its pod."""
+    unmatched = written(movers, 'create', job(mover, 'media', {}))['spec']['template']['spec']
+
+    assert [
+        written(movers, 'create', job(mover, namespace, MADE_BY_VOLSYNC))['spec']['template']['spec']
+        for namespace in ('media', ELSEWHERE)
+    ] == [{**unmatched, 'priorityClassName': conventions.HELD_PRIORITY_CLASS}] * 2
+
+
+@pytest.mark.timeout(CASE_TIMEOUT)
+def test_a_job_volsync_did_not_make_is_given_no_class(movers: ApiServer) -> None:
+    """The label tells a mover's Job from every other, one that shares its name included."""
+    other = job('restore', 'media', {'app.kubernetes.io/created-by': 'someone-else'})
+
+    assert priority_class(written(movers, 'create', other)) is None
+
+
+@pytest.mark.timeout(CASE_TIMEOUT)
+def test_an_update_of_a_movers_job_made_before_the_policy_is_admitted(movers: ApiServer) -> None:
+    """A Job's template cannot change, so a policy that set the class on an update would have the update refused.
+
+    VolSync deletes a Job whose update is refused so, which would end the
+    mover. The stored Job here names no class, as one made before the policy
+    does, because it gains the label in the update alone.
+    """
+    unmatched = job('backup', 'media', {})
+    name = unmatched['metadata']['name']
+    _ = movers.must('create', '-f', '-', document=unmatched)
+    try:
+        stored = cast(
+            'dict[str, Any]', json.loads(movers.must('get', 'job', name, '--namespace', 'media', '-o', 'json'))
+        )
+        assert priority_class(stored) is None
+        stored['metadata']['labels'].update(MADE_BY_VOLSYNC)
+
+        assert priority_class(written(movers, 'replace', stored)) is None
+    finally:
+        _ = movers.must('delete', 'job', name, '--namespace', 'media')
+
+
+@pytest.mark.timeout(CASE_TIMEOUT)
+def test_a_movers_job_the_policy_fails_on_is_admitted_as_volsync_wrote_it(applied: Run, movers: ApiServer) -> None:
+    """A policy that fails costs a mover its class, never its Job, so no backup or restore stops for it.
+
+    The policy here is the program's with an expression that fails on a Job
+    without the annotation it reads, and a label of its own to match by, so
+    that the program's own does not answer for it. A Job with the annotation
+    shows the server has taken it in.
+    """
+    policy, binding = copy.deepcopy(policy_documents(applied, VOLSYNC_OPERATOR))
+    label = {'kluster-test/policy': 'failing'}
+    policy['metadata']['name'] = binding['metadata']['name'] = binding['spec']['policyName'] = 'failing'
+    policy['spec']['matchConstraints']['objectSelector'] = {'matchLabels': label}
+    (mutation,) = policy['spec']['mutations']
+    literal = json.dumps(conventions.HELD_PRIORITY_CLASS)
+    assert literal in mutation['applyConfiguration']['expression']
+    mutation['applyConfiguration']['expression'] = mutation['applyConfiguration']['expression'].replace(
+        literal, "object.metadata.annotations['class']"
+    )
+    evaluated = job('backup', 'media', label)
+    evaluated['metadata']['annotations'] = {'class': conventions.HELD_PRIORITY_CLASS}
+    _ = movers.must('create', '-f', '-', document=(policy, binding))
+    until(lambda: priority_class(written(movers, 'create', evaluated)) is not None, 'the policy was not applied')
+
+    assert priority_class(written(movers, 'create', job('backup', 'media', label))) is None

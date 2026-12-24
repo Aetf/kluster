@@ -9205,6 +9205,19 @@ case:
     `volsync-<claim>-dest`, of the same size, with a cache of 1 GiB,
     `volsync-dst-<claim>-cache`. Make room there by step 3, for twice the
     claim's size, since the image of reading 5 takes as much again.
+
+    A mover whose `FailedScheduling` says `Insufficient cpu` or
+    `Insufficient memory` runs at the held priority. The scheduler has
+    free pods on that node deleted to make its room, and places it once
+    they have ended. One still refused minutes later shares its node
+    with pods it cannot preempt, held ones, the node's agents and the
+    system's: `kub describe node <node>` lists what each requests. The
+    room is made by lowering one of those requests in the component that
+    declares it. A mover whose pod is not at that priority,
+    `kub -n <namespace> get pod <mover pod> -o jsonpath='{.spec.priorityClassName}{"\n"}'`
+    reading an empty line instead of `held`, met a policy that did not
+    apply (declarative/cluster-infra.md §1, item 5), and waits for free
+    pods as well.
 4.  **The mover restores.** Its log is the one place that names a
     repository that does not open: `Fatal: wrong password or no key found`
     is a password that is not the repository's, and a bucket out of reach
@@ -9255,8 +9268,9 @@ no run:
 
 -   the text of the scheduler's wait for the claim (step 2);
 -   a destination whose Secret is missing (reading 2), the two refusals for
-    room (readings 3 and 6), and a bucket out of reach and the last mover's
-    log in the destination's status (reading 4);
+    room (readings 3 and 6), a mover that stays pending for CPU or memory
+    (reading 3), and a bucket out of reach and the last mover's log in the
+    destination's status (reading 4);
 -   below, every case of a release Job that leaves its image standing.
 
 **A bound claim whose image still stands.** The Job `<claim>-release` waits
