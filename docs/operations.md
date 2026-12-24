@@ -88,6 +88,14 @@ holds its releases on the dependency dashboard until a person ticks them
 there. Two such sources feed waiting rows: the ZeroTier `deb` index and
 the runner labels.
 
+**A major release waits on the dependency dashboard until a person ticks
+it there, other than a security fix and a release of the state backend's
+Fedora CoreOS.** A security fix opens its pull request at once, whatever
+the release is. A Fedora CoreOS major opens one when it is a week old, as
+a minor does: Zincati takes the running box onto the new major by itself,
+so an approval would hold back only what the next launch boots (the
+state-backend row below).
+
 **A pin that records its bytes holds them; one that names a version
 does not.** A release asset uploaded again under its version moves
 under a pin written as a version alone, so wherever the tool can record

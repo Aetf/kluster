@@ -1081,6 +1081,31 @@
       ],
     },
     {
+      // A Fedora CoreOS release for the appliance is offered as the group's
+      // other releases are, a major one too, in the group's one pull request.
+      // The global block holds a major back for a decision, and here there is
+      // none to make: Zincati takes the running box onto the stream's next
+      // major by itself, and the pin says what the next launch boots. The
+      // pull request is read before it merges either way.
+      //
+      // - `separateMajorMinor: false` keeps a major off
+      //   `renovate/major-state-backend`, where the group's other majors wait.
+      //   One update that needs approval holds its whole branch, so there a
+      //   Fedora CoreOS major could be had only by approving the Postgres
+      //   major beside it. Renovate reads this before an update has a type, so
+      //   the rule matches no update type.
+      // - `dependencyDashboardApproval: false` lifts the global block's
+      //   approval, which a major carries whichever branch it is on.
+      matchDepNames: [
+        'fedora-coreos',
+      ],
+      separateMajorMinor: false,
+      dependencyDashboardApproval: false,
+      prBodyNotes: [
+        'A `Could not determine new digest for update` about `fedora-coreos`, here or on the dependency dashboard, is about the release pinned until now, which the stream no longer lists. The digest in the diff is the new release\'s, read off the stream beside it.',
+      ],
+    },
+    {
       // The local xsltproc's lookup, for the reason the client's rule above
       // gives: the mise manager hands the conda datasource the bare name,
       // `libxslt`, which api.anaconda.org does not answer, so the name is the
@@ -1911,6 +1936,13 @@
     // the sha256 of that release's compressed `oraclecloud` disk, and when
     // the stream last moved, which `minimumReleaseAge` ages it by. Read by
     // the manager for `FCOS_RELEASE` above.
+    //
+    // While the pin is behind the stream, the dependency dashboard and the
+    // pull request carry `Could not determine new digest for update` for it,
+    // and the release is proposed with its digest all the same. The line is
+    // about another update: beside a new version, renovate looks for a new
+    // digest of the pinned one, which it reads off the listed releases, and
+    // the stream lists the current release alone.
     'fedora-coreos-stable': {
       defaultRegistryUrlTemplate: 'https://builds.coreos.fedoraproject.org/streams/stable.json',
       format: 'json',
