@@ -60,7 +60,8 @@ from kluster.scripts.credentials import oci_recovery, pulumi_config
 REMOTE = 'origin'
 MAIN = 'refs/heads/main'
 
-#: How long one `git` or `jj` query may take. `ls-remote` talks to the forge.
+#: How many seconds one `git` or `jj` query may take; one that takes longer is
+#: stopped, and the run refused. `ls-remote` talks to the forge.
 TIMEOUT = 60
 
 #: The prefixes of the caller's variables that steer Helm: Helm's own, read
@@ -151,19 +152,16 @@ def forge_main(checkout: Path) -> str:
     step that is missing. A forge that cannot be read is a refusal too: a
     run that cannot say which `main` is current does not start.
     """
-    listed = _run(['git', 'ls-remote', REMOTE, MAIN], checkout, what="reading the forge's main")
+    listed = _out(['git', 'ls-remote', REMOTE, MAIN], checkout, what="reading the forge's main")
     fields = listed.split()
     if not fields:
         raise CheckRefused(f'`git ls-remote {REMOTE} {MAIN}` names no commit, so there is no main to start from')
     forge_main = fields[0]
     head = working_copy(checkout)
-    answer = sp.run(
+    answer = _run(
         ['git', 'merge-base', '--is-ancestor', forge_main, head],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT,
-        check=False,
+        checkout,
+        what="comparing the working copy with the forge's main",
     )
     # Onto the forge's main as the remote bookmark names it, which is what was
     # checked: a local `main` that does not track it would leave the working
@@ -195,11 +193,24 @@ def working_copy(checkout: Path) -> str:
         command = ['jj', 'log', '--no-graph', '-r', '@', '-T', 'commit_id']
     else:
         command = ['git', 'rev-parse', 'HEAD']
-    return _run(command, checkout, what='reading the working copy').strip()
+    return _out(command, checkout, what='reading the working copy').strip()
 
 
-def _run(command: Sequence[str], cwd: Path, *, what: str) -> str:
-    completed = sp.run(list(command), cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+def _run(command: Sequence[str], cwd: Path, *, what: str) -> sp.CompletedProcess[str]:
+    """`command`, run to an exit of its own, whatever that is; refused where it does not start or outlasts `TIMEOUT`."""
+    try:
+        return sp.run(list(command), cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+    except sp.TimeoutExpired as exc:
+        raise CheckRefused(
+            f'{what} failed: `{" ".join(command)}` did not finish within {TIMEOUT}s and was stopped'
+        ) from exc
+    except OSError as exc:
+        raise CheckRefused(f'{what} failed: `{" ".join(command)}` did not start: {exc}') from exc
+
+
+def _out(command: Sequence[str], cwd: Path, *, what: str) -> str:
+    """What `command` prints; refused, quoting its standard error, where it exits with anything but 0."""
+    completed = _run(command, cwd, what=what)
     if completed.returncode != 0:
         raise CheckRefused(f'{what} failed: `{" ".join(command)}`: {completed.stderr.strip() or completed.returncode}')
     return completed.stdout

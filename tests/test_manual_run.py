@@ -1,7 +1,9 @@
 """The manual-run preflight, CI's Helm environment and the per-stack environment, as `manual_run` gives them.
 
 The preflight's refusals are held here once, over the words a tool would
-pass through to `pulumi` and the checkout it would run from.
+pass through to `pulumi` and the checkout it would run from. So are the main
+check's, over a command of it that hangs and one that is not installed: what
+it makes of a repository's state is held where a tool runs it over one.
 
 The caller of each case carries a Helm configuration of its own, the way a
 workstation's shell does: homes elsewhere, and variables that name one of
@@ -23,6 +25,7 @@ import json
 import os
 import re
 import signal
+import subprocess as sp
 import sys
 import tempfile
 from pathlib import Path
@@ -270,6 +273,41 @@ def test_a_word_that_points_pulumi_at_another_program_or_configuration_is_refuse
 
     with pytest.raises(manual_run.CheckRefused, match=f'`{re.escape(naming)}` points pulumi at another program'):
         manual_run.preflight(tmp_path / 'kluster', passthrough=('k8s-base', args))
+
+
+# --------------------------------------------------------------------------
+# The main check.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('hangs', ['ls-remote', 'rev-parse', 'merge-base'])
+def test_a_command_of_the_main_check_that_hangs_is_a_refusal_naming_it_and_its_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hangs: str
+) -> None:
+    def run(command: list[str], *, timeout: float, **_: object) -> sp.CompletedProcess[str]:
+        if hangs in command:
+            raise sp.TimeoutExpired(command, timeout)
+        return sp.CompletedProcess(command, 0, stdout='c0ffee\n', stderr='')
+
+    monkeypatch.setattr(sp, 'run', run)
+
+    with pytest.raises(manual_run.CheckRefused) as refused:
+        manual_run.require_main(tmp_path)
+
+    assert hangs in str(refused.value)
+    assert str(manual_run.TIMEOUT) in str(refused.value)
+
+
+def test_a_main_check_whose_git_is_not_installed_is_a_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('PATH', str(tmp_path))
+
+    with pytest.raises(manual_run.CheckRefused):
+        manual_run.require_main(tmp_path)
+
+
+# --------------------------------------------------------------------------
+# A command on the operator's terminal.
+# --------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(('code', 'status'), [(0, 0), (1, 1), (-signal.SIGTERM, 128 + signal.SIGTERM)])
