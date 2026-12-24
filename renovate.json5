@@ -113,7 +113,7 @@
   // `mise.toml`'s `min_version` stands at this release or below it; its
   // comment there says why.
   constraints: {
-    uv: '0.13.7',
+    uv: '0.13.17',
     mise: '2026.12.10',
   },
   dockerfile: {
