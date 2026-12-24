@@ -15,10 +15,11 @@ with a challenge that names the metadata document, which names the issuer.
 metadata document says the resource is, and what a token has to be for.
 
 **`bootstrap` hands over the rules first**: the rules' file, with the files it
-imports in place. Then come the index and the notes it does not lead to. The
-answer is bounded (`MAX_ANSWER`), and room is given in that order: the notes
-give way first, the last by path before the others, then the end of the index,
-and only then anything of the rules.
+imports in place. Then come the index, the conflict copies, and the notes the
+index does not lead to. The answer is bounded (`MAX_ANSWER`), and room is given
+in that order: the notes give way first, the last by path before the others,
+then the copies in the same way, then the end of the index, and only then
+anything of the rules.
 
 **A note says which connector wrote it.** `write` and `edit` hand the store
 the client the token was issued to, whatever the text they were sent says. A
@@ -248,7 +249,7 @@ def application(store: Store, *, issuer: str, audience: str) -> Starlette:
         meta={'anthropic/maxResultSizeChars': MAX_ANSWER},
     )
     def bootstrap() -> Bootstrap:
-        """Load the memory: the rules the operator sets, then the index of the notes. Call this first in every conversation. `index` is the text of memory/MEMORY.md. Its links are relative to memory/, while `read` takes a path from the top: a link to `a.md` there is memory/a.md, and one to `../b.md` is b.md. `notes` lists the notes the index does not lead to. `conflicts` lists the versions of notes that lost to another change made at the same time. Read each: it may be the only text left. Put what is worth keeping into its note, or into a new note of that name where the note is gone, and only then delete the copy. What there is no room for is left out: the last of `notes` first, and then the end of `index`, which then ends in ` […]`. `omitted` counts the entries left out of the lists: `search` still finds those notes."""
+        """Load the memory: the rules the operator sets, then the index of the notes. Call this first in every conversation. `index` is the text of memory/MEMORY.md. Its links are relative to memory/, while `read` takes a path from the top: a link to `a.md` there is memory/a.md, and one to `../b.md` is b.md. `notes` lists the notes the index does not lead to. `conflicts` lists the versions of notes that lost to another change made at the same time. Read each: it may be the only text left. Put what is worth keeping into its note, or into a new note of that name where the note is gone, and only then delete the copy. What there is no room for is left out: the last of `notes` first, then the last of `conflicts`, and then the end of `index`, which then ends in ` […]`. `omitted` counts the entries left out of the lists: `search` finds the notes among them, and none of the conflict copies."""
         with _told():
             return _bootstrap(store)
 

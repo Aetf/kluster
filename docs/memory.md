@@ -253,8 +253,8 @@ to do instead with one that cannot.
     In the same change, name the vendor in
     [threat-model.md](threat-model.md) §2.6 where it is a new one, and
     give the surface a section beside §2.3 to §2.5 here, and its name in
-    the rows of §1 and in the list of §5. Nothing else lists the
-    connectors.
+    the opening lines of this page and of §2, in the rows of §1, and in the
+    lists of §5, §6 and §7.
 
 4.  **Draw the secret from this branch**, and paste it into the vendor's
     settings as it is shown:
@@ -370,9 +370,6 @@ it is, and to shorten it only where a session of Claude Code would not
 load it whole: the lines of one subject move into an entry note, which
 one line leads to.
 
-**A surface connected before a tool was added learns of it by the refresh
-its settings offer**, with no new connection and no new secret.
-
 ## 6. Cut one off
 
 **Draw a new secret and paste it nowhere**: draw it (§2.1), and merge
@@ -443,7 +440,7 @@ says which connector wrote what:
 | The same, and the log says `client registration does not allow this method` | The surface sends the secret the other way | Change `token_endpoint_auth` in the row. The secret stays |
 | It worked, and now asks to sign in again | It was not used for 30 days (`CONNECTOR_REFRESH_TOKEN`), or its secret was drawn again | Sign in again, or paste the new secret |
 | It asks to sign in again every hour | It did not ask for `offline_access`, so it holds no refresh token | Enter the scopes of §1 where the surface has a field for them |
-| The surface has no `edit` or `delete` | It keeps the list of tools it read before they were there | Refresh the connector's tools in the surface's settings (§5) |
+| The surface lacks a tool that §5 lists | It keeps the list of tools it read before the service had that one | Have it read the list again, as below the table |
 | `write` or `edit` answers ``the front matter needs `name` `` or `description` | A note with front matter needs both, a line each, of at most 100 and 1,000 characters | The agent adds them and tries again |
 | `write` or `edit` answers that the note is over the bytes a note may have | A note is at most 128 KiB | Split it |
 | `write` or `delete` answers `has changed since it was read` | Another agent or machine changed the note meanwhile, or the agent itself did, by an `edit` | The agent reads it again. It merges and writes with the new hash, or deletes with it if the note should still go |
@@ -452,6 +449,28 @@ says which connector wrote what:
 | `delete` answers `is loaded by every surface` | The index and the rules' own file are not deleted | The agent edits the file |
 | `write` answers `there is no directory` | The service makes no directories | Use one that exists, or make it on a machine that syncs the vault |
 | A tool answers `the memory directory did not answer` | The NAS is away or slow | Try again later. After a `write`, an `edit` or a `delete`, read the note first |
+
+**To have a surface read the list of tools again**, with the sign-in and the
+secret it has:
+
+-   Claude, once for the account (§2.3): on the web, at
+    [your connectors](https://claude.ai/customize/connectors/yours), select
+    the connector, open its three-dot menu and click **Refresh tools list**
+    ([vendor's page](https://claude.com/docs/connectors/building/mcp-apps/entry-points#refresh-the-tools-list-after-you-change-an-entry-point)).
+-   Claude Code on a machine: make that refresh first. A session that was
+    open keeps the tools it started with all the same. In it, run `/mcp`,
+    select the server and choose **Reconnect**.
+-   Antigravity, by the [vendor's page](https://antigravity.google/docs/mcp)
+    alone: in the CLI, run `/mcp`, select the server, press Enter and choose
+    **Restart**, which reconnects and reloads it. In the App, open
+    **Plugins**, then **Installed**, and choose **Restart** under **More
+    actions** beside the server.
+-   Gemini, by the
+    [vendor's page](https://developers.google.com/connected-apps/mcp/dev-mode)
+    alone: on the web, open **Settings**, then **Gemini Apps Developer
+    Mode**, and select the app. Under **Tool Schemas**, click **Sync
+    schema**. The page does not say whether a chat outside that mode then has
+    the tool.
 
 ## 8. An agent on a machine that syncs the vault
 

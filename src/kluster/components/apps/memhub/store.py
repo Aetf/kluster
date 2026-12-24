@@ -18,7 +18,10 @@ the SHA-256 of the note as it stands with the hash their caller read, and
 the note changes meanwhile. The last compare and the change are next to each
 other under a lock: what takes longer, the walk of the directory and the flush
 of a temporary file, comes before them. A replacement is a rename of that file
-over the note. A new note is linked into place instead, which fails where the
+over the note. A new note has no text to compare. Its file is flushed before
+the lock too, and under it the names beside it are compared and the directory
+is walked, so that notes created at once pass neither that check nor
+`MAX_NOTES` together, and the file is linked into place, which fails where the
 name exists. So:
 
 -   Between callers of one `Store` it is exact: of two writers on one hash,
