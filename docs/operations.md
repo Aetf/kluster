@@ -2170,6 +2170,10 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
     -   **`shut off` since the host booted**, with `fast` missing from
         `zpool list`: the pool that holds the worker's pool disk was not
         imported (physical/homelab-host.md §7.3).
+    -   **`shut off` since the host booted**, with no `Kernel driver in
+        use: vfio-pci` in `lspci -nnk -s 03:00.0`: the domain starts only
+        with the A380 on that driver, and nothing on the host tries it
+        again (physical/homelab-host.md §3).
 
 **Where §3.1 takes over**: a control plane whose instance reads
 `TERMINATED` is §3.1's lost node. One that answers the machine API with
@@ -2213,11 +2217,10 @@ minutes later. What kept the scrape away that long is `NodeNotReady`'s,
 or one of §6.4's alerts. vmagent and vmalert run on the worker, so where
 its own boot keeps them away that long, the boot is not reported.
 
-**What it can take for a boot**: a pause or a managed save of the
-worker's domain stops the worker's clock, and once the clock is set
-forward again, the boot time has moved by as much. A worker that had run
-for less than 15 minutes by its own clock can then be reported a second
-time.
+**What it can take for a boot**: a pause of the worker's domain stops the
+worker's clock, and once the clock is set forward again, the boot time has
+moved by as much. A worker that had run for less than 15 minutes by its
+own clock can then be reported a second time.
 
 With the setup above:
 
