@@ -244,11 +244,6 @@ class Metrics:
 ROWS_PREFIX = 'vm_rows{type="storage/'
 
 
-#: How long the history store keeps a sample, as the component declares it
-#: (`HISTORY_RETENTION`, `components/monitoring/stores.py`), which no script
-#: may import. `tests/test_drill.py` holds the two equal.
-HISTORY_RETENTION = dt.timedelta(days=2 * 365)
-
 #: How far short of its retention the history's earliest sample may lie and
 #: still be where the retention put it: the longest the cluster may once have
 #: scraped nothing.
@@ -279,20 +274,28 @@ def metrics(exposition: Completed, earliest: Completed) -> Reading[Metrics]:
     return Metrics(rows=round(rows), earliest=sample)
 
 
-def history_back(baseline: Reading[Metrics], reading: Reading[Metrics], *, now: dt.datetime) -> bool:
-    """Whether the history came back: its baseline's earliest sample and no fewer rows, or all its retention keeps at `now`.
+def history_unmoved(baseline: Reading[Metrics], reading: Reading[Metrics]) -> bool:
+    """Whether the history holds its baseline's earliest sample, and no fewer rows."""
+    if isinstance(baseline, NoReading) or isinstance(reading, NoReading):
+        return False
+    return reading.earliest == baseline.earliest and reading.rows >= baseline.rows
 
-    Once the store holds `HISTORY_RETENTION`, its earliest sample moves with
-    the clock and its rows fall as its oldest parts go, so neither can be the
-    baseline's. A store that reaches back that far then came back, and
+
+def history_back(baseline: Reading[Metrics], reading: Reading[Metrics], *, at: dt.datetime) -> bool:
+    """Whether the history came back: unmoved from its baseline, or reaching as far back as its retention keeps `at` the reading.
+
+    Once the store holds `conventions.HISTORY_RETENTION`, its earliest sample
+    moves with the clock and its rows fall as its oldest parts go, so neither
+    can be the baseline's. A store that reaches back that far then came back, and
     whether it is whole is the reading of the bytes it restored
     (`stores.metrics_back`).
     """
     if isinstance(baseline, NoReading) or isinstance(reading, NoReading):
         return False
-    if reading.earliest == baseline.earliest and reading.rows >= baseline.rows:
+    if history_unmoved(baseline, reading):
         return True
-    return now.timestamp() - float(reading.earliest) >= (HISTORY_RETENTION - SCRAPED_NOTHING).total_seconds()
+    reaches = at.timestamp() - float(reading.earliest)
+    return reaches >= (conventions.HISTORY_RETENTION - SCRAPED_NOTHING).total_seconds()
 
 
 #: The outputs of `physical` a consumer outside the cluster holds: the

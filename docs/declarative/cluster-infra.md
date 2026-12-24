@@ -284,7 +284,9 @@ classes its objects fall into (§1.2):
     holds fewer, since it then started without all of its history and
     would overwrite it. The rows of the months its retention has begun
     to delete are taken off both counts, so what leaves by its age
-    refuses no backup, and a row lost of any later month still does.
+    refuses no backup. Of the later months, a loss refuses it where it is
+    larger than what the store took in since that last backup, which a
+    store that started without its history always is.
     **Each metrics store restores itself before it starts**: a container
     its pod runs first restores the backup into an empty data directory,
     starts an empty store only where the bucket holds no backup, which is

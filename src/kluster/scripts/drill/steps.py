@@ -2606,10 +2606,16 @@ def _metrics_back(ctx: Context, cluster: stores.Kubectl, store: str, copied: obj
 
 def _history(ctx: Context) -> Verdict:
     kept = baseline(ctx, readings.METRICS)
-    now = _metrics(ctx)
+    read = _metrics(ctx)
     ctx.note(f'baseline  {readings.METRICS.shown(kept)}')
-    ctx.note(f'now       {readings.METRICS.shown(now)}')
-    return _verdict(readings.history_back(kept, now, now=ctx.clock()))
+    ctx.note(f'now       {readings.METRICS.shown(read)}')
+    back = readings.history_back(kept, read, at=ctx.clock())
+    if back and not readings.history_unmoved(kept, read):
+        ctx.note(
+            f'the history reaches as far back as it keeps, {conventions.HISTORY_RETENTION.days} days, and deletes what '
+            'is older as it runs: its earliest sample and its rows move, and the bytes it restored say whether it is whole'
+        )
+    return _verdict(back)
 
 
 def _import_peaks(ctx: Context) -> Verdict:

@@ -3059,7 +3059,8 @@ class Pod:
 
     What a container reads from its environment is the declared value, with
     each path of the pod written as the case's directory for it, the
-    account's endpoint as the S3 server's (`endpoint`), a store's address as
+    account's endpoint as the S3 server's (`endpoint`), a path no volume of
+    the container's is mounted at as one that is not there, a store's address as
     the stand's (`store`), and each half of the writer key as the server's
     key's (`halves`). Each Secret volume of `volumes` is laid out as the
     kubelet lays it out, a file per item, holding `SNAPSHOT_KEY`, and a
@@ -3096,13 +3097,17 @@ class Pod:
             binary = directory / name
             _ = binary.write_text(f'#!{sys.executable}\n{text}')
             binary.chmod(0o755)
-        self.local = {
-            stores.SHELL_DIR: str(shell),
-            stores.DATA_DIR: str(self.data),
-            stores.WORK_DIR: str(self.work),
+        self.binaries = {
             '/vmrestore-prod': str(self.fakes / 'vmrestore'),
             '/vmbackup-prod': str(self.fakes / 'vmbackup'),
         }
+        #: Each path a container of the pod may mount, as the case's directory for it.
+        self.mounts = {
+            stores.SHELL_DIR: str(shell),
+            stores.DATA_DIR: str(self.data),
+            stores.WORK_DIR: str(self.work),
+        }
+        self.unmounted = str(tmp_path / 'unmounted')
         secrets = {it['name']: it['secret'] for it in volumes if 'secret' in it}
         for container in containers:
             for mount in container.get('volumeMounts', []):
@@ -3112,7 +3117,7 @@ class Pod:
                 directory.mkdir(parents=True, exist_ok=True)
                 for item in secrets[mount['name']]['items']:
                     _ = (directory / item['path']).write_text(SNAPSHOT_KEY)
-                self.local[mount['mountPath']] = str(directory)
+                self.mounts[mount['mountPath']] = str(directory)
         self.stand = stand
         self.stores = {store.url for store in stores.stores(STACK, STACK_CHART)}
         self.containers = containers
@@ -3130,12 +3135,14 @@ class Pod:
         )
         return shell
 
-    def _here(self, value: str, shell: Path | None) -> str:
+    def _here(self, value: str, shell: Path | None, container: Mapping[str, Any]) -> str:
         if value == conventions.B2_ACCOUNT.s3_endpoint:
             return self.endpoint
         if value in self.stores:
             return self.store
-        for remote, path in self.local.items():
+        mounted = {it['mountPath'] for it in container.get('volumeMounts', [])}
+        paths = {remote: path if remote in mounted else self.unmounted for remote, path in self.mounts.items()}
+        for remote, path in {**self.binaries, **paths}.items():
             value = value.replace(remote, path)
         return value.replace(SHELL, str(shell / 'sh')) if shell is not None else value
 
@@ -3147,7 +3154,7 @@ class Pod:
             'FAKE_SNAPSHOT_KEY': SNAPSHOT_KEY,
             'FAKE_RCLONE': str(self.stand.rclone),
             **{
-                it['name']: self._here(it['value'], shell)
+                it['name']: self._here(it['value'], shell, container)
                 if 'value' in it
                 else self.halves[it['valueFrom']['secretKeyRef']['key']]
                 for it in container.get('env', [])
@@ -3157,7 +3164,7 @@ class Pod:
     def argv(self, container: Mapping[str, Any]) -> list[str]:
         """`container`'s command as the pod launches it here."""
         shell = self._shell(container)
-        return [self._here(arg, shell) for arg in container['command']]
+        return [self._here(arg, shell, container) for arg in container['command']]
 
     def run(self) -> list[subprocess.CompletedProcess[str]]:
         """Each container's run, up to and including the first that fails."""
@@ -3314,7 +3321,8 @@ def test_a_restore_that_did_not_finish_is_run_again_and_never_started_on(
 
 
 def _metrics(pod: Pod, rows: int) -> None:
-    """The store's exposition with `rows` rows across its parts, beside its index's items, which are not rows."""
+    """The store's exposition with `rows` rows across its parts, beside its index's items, which are not rows, and its data, of no month yet."""
+    (pod.data / 'data' / 'small').mkdir(parents=True, exist_ok=True)
     small, big = rows // 3, rows - rows // 3
     _ = pod.stand.store.metrics.write_text(
         f'vm_rows{{type="indexdb/file"}} 999999999\n'
@@ -3407,9 +3415,8 @@ def test_the_history_stores_backup_passes_the_rows_its_age_took_and_no_others(
     The record is each past month's rows beside the sum, from its small parts
     and its big ones.
     """
-    from kluster.components.monitoring import stores
 
-    edge, kept = (_months_back(stores.HISTORY_RETENTION.days - days) for days in (0, 40))
+    edge, kept = (_months_back(conventions.HISTORY_RETENTION.days - days) for days in (0, 40))
     aged = lost == 'of a month its retention deletes'
     pod = _backup_pod(applied, 'history', tmp_path, stand)
     _month(pod, edge, {'small': 10, 'big': 490 if aged else 990})
@@ -3422,13 +3429,42 @@ def test_the_history_stores_backup_passes_the_rows_its_age_took_and_no_others(
     assert pod.held(_record(pod)) == (f'100000\n{edge} 500\n{kept} 2000\n'.encode() if aged else before)
 
 
+@pytest.mark.parametrize('unread', ["a month's list of parts", 'the data'])
+def test_the_history_store_is_not_backed_up_where_its_data_does_not_read(
+    applied: Run, tmp_path: Path, stand: Stand, unread: str
+) -> None:
+    """A month kept has lost rows. The month being deleted, or every month, read as empty would leave the sums saying nothing is lost."""
+    edge, kept = (_months_back(conventions.HISTORY_RETENTION.days - days) for days in (0, 40))
+    pod = _backup_pod(applied, 'history', tmp_path, stand)
+    _metrics(pod, 99_000)
+    _month(pod, edge, {'big': 1_000})
+    _month(pod, kept, {'big': 1_000})
+    pod.put(_record(pod), f'100000\n{edge} 1000\n{kept} 2000\n'.encode())
+    before = pod.held(_record(pod))
+    if unread == 'the data':
+        shutil.rmtree(pod.data / 'data')
+    else:
+        # A directory in its place is what no user may read, root included.
+        listed = pod.data / 'data' / 'small' / edge / 'parts.json'
+        listed.unlink()
+        listed.mkdir()
+
+    assert not pod.succeeded()
+    assert 'could not be read' in pod.stderr
+    assert pod.held(_record(pod)) == before
+
+
 def test_the_backups_check_runs_in_a_pod_made_before_it_read_the_stores_data(
     applied: Run, tmp_path: Path, stand: Stand
 ) -> None:
     """An apply replaces the scripts ahead of the CronJobs, so a run between the two has the new script in the old pod."""
+    from kluster.components.monitoring import stores
+
     pod = _backup_pod(applied, 'history', tmp_path, stand)
     check, *rest = pod.containers
-    pod.containers = [{**check, 'env': [it for it in check['env'] if it['name'] not in ('DATA', 'RETENTION')]}, *rest]
+    env = [it for it in check['env'] if it['name'] not in ('DATA', 'RETENTION')]
+    mounts = [it for it in check['volumeMounts'] if it['mountPath'] != stores.DATA_DIR]
+    pod.containers = [{**check, 'env': env, 'volumeMounts': mounts}, *rest]
     _metrics(pod, 42_000)
     pod.put(_record(pod), b'41000')
 
@@ -3754,12 +3790,11 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
     store's own passes over its parts take minutes to. A month inside the
     retention is then taken out of its data, and the backup refuses.
     """
-    from kluster.components.monitoring import stores
 
     cache = image_busybox.cache_directory(request.config, tmp_path_factory)
     binary = image_busybox.copied(image_busybox.pinned('metrics-history'), STORE_BINARY, cache)
     pod = _backup_pod(applied, 'history', tmp_path, stand)
-    now, edge = time.time(), stores.HISTORY_RETENTION.days
+    now, edge = time.time(), conventions.HISTORY_RETENTION.days
     ages = [edge + 400, edge + 90, *(edge + 0.01 + it / 1000 for it in range(5)), edge - 0.5, edge - 40, 365, 1]
     kept = [it for it in ages if it < edge]
     samples = '\n'.join(f'node_load1{{age="{age}"}} 1 {int((now - age * 86400) * 1000)}' for age in ages)

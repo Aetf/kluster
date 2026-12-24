@@ -4166,18 +4166,18 @@ With the setup above:
     shortfall, and a store that came back with what its last copy did
     not hold was not restored from it.
 
-    **A short history is never accepted**, whether `metrics` reads less
-    than its baseline or its store restored fewer bytes than the last
-    backup. What is done depends on whether the store restored, which
-    the logs of its first pod say: `restore-check` what it decided, and
+    **A short history is never accepted**, whether `metrics` does not
+    pass or its store restored fewer bytes than the last backup.
+    What is done depends on whether the store restored, which the logs of
+    its first pod say: `restore-check` what it decided, and
     `restore` the bytes (§6.2 item 7 has the commands).
 
     -   **It started without restoring.** Its backup refuses it for as
-        long as it lacks rows the last run recorded and its retention
-        keeps, so the bucket's copy is as the last run left it. §6.2 item
-        6 restores the store from that copy, and `drill rebuild` reads it
-        again. Where `restore-check` found no backup under the store's
-        prefix, there is no copy to restore, and step 9 does not pass.
+        long as it holds fewer rows than the last run recorded, those past
+        its retention aside, so the bucket's copy is as the last run left
+        it. §6.2 item 6 restores the store from that copy, and `drill
+        rebuild` reads it again. Where `restore-check` found no backup
+        under the store's prefix, there is no copy to restore, and step 9 does not pass.
     -   **It restored, and is short.** It holds all that the bucket's
         copy did, another restore reads the same copy, and step 9 does
         not pass. What a later backup hid in the bucket stays stored for
@@ -4191,8 +4191,8 @@ With the setup above:
     `deploy.yml` and `noop-automerge.yml` are enabled since step
     8, and the rebuilt cluster's backups run on the schedules the
     program declares, the history's refusing for as long as the store
-    lacks rows that were recorded and are not past its retention. The
-    drill takes none of the pass readings below and prints no summary, so
+    holds fewer rows than were recorded, those past its retention aside.
+    The drill takes none of the pass readings below and prints no summary, so
     both are the operator's to make. Where `metrics` is what stopped it,
     the recording is not imported either, which `mise x uv -- uv run perf
     import .claude/drill/peaks` does.
@@ -6440,7 +6440,14 @@ behind, and a rebuild would restore it only as far as its last success
    store's Service, by the run's `snapshot-create` container, and the
    history store's rows are read there first, by its `backup-check`, so
    a store that is down fails every backup. A store whose pod sits in
-   `Init` is its restore, step 7. The run's `snapshot-delete`
+   `Init` is its restore, step 7. The same `backup-check` reads the rows
+   of each month from the store's claim: `the parts of <month> in
+   /victoria-metrics-data could not be read` in one run is a month whose
+   parts were being merged or deleted for the seconds it tried, and the
+   next run reads it, while in every run, or as `the store's data in
+   /victoria-metrics-data could not be read`, it is a claim the job does
+   not mount or a file its group may not read, which the line above it
+   names. The run's `snapshot-delete`
    container deletes the snapshot after `vmbackup`, whether it
    succeeded or failed, and is the container that fails where
    `vmbackup` failed, its log reading `vmbackup did not back up
@@ -6453,9 +6460,12 @@ behind, and a rebuild would restore it only as far as its last success
    recorded at vm/monitoring/history.rows`. The store deletes a sample
    for its age alone, two years, and `<month>` is the last month it has
    begun to delete, whose rows and those of any before it count on
-   neither side. So a store holding fewer started without all of its
-   history, and its backup would overwrite the history in the bucket.
-   Restore it by giving up its claim. The claim goes only once no pod that
+   neither side. **Wait for the next hourly run before anything is given
+   up**: a single refusal that it clears is a part, or a month, the store
+   deleted between the check's two reads, and nothing is to be done. A
+   store the next run refuses too started without all of its history, and
+   its backup would overwrite the history in the bucket. Restore it by
+   giving up its claim. The claim goes only once no pod that
    names it is left, and a finished backup run's pod names it as the
    store's own does (storage.md §5), so the claim is marked for deletion
    first, which keeps a new pod off it, and then each pod that names it is

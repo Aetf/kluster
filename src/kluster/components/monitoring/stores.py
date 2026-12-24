@@ -3,8 +3,8 @@
 **Two stores** (declarative/cluster-infra.md §1 item 6). The chart's vmsingle
 is the *recent* store: every series vmagent scrapes, kept `RECENT_RETENTION`.
 The *history* store is a second vmsingle the component declares, kept
-`HISTORY_RETENTION`, which vmagent writes only the series of `HISTORY_CLASS`
-to, through a remote write of its own (`history_remote_write`).
+`conventions.HISTORY_RETENTION`, which vmagent writes only the series of
+`HISTORY_CLASS` to, through a remote write of its own (`history_remote_write`).
 VictoriaMetrics' open-source release keeps one retention per instance, so a
 subset kept longer needs an instance of its own.
 
@@ -90,7 +90,6 @@ __all__ = (
     'DATA_DIR',
     'DATA_VOLUME',
     'HISTORY_CLASS',
-    'HISTORY_RETENTION',
     'RECENT_RETENTION',
     'SHELL',
     'SHELL_CONFIGMAP',
@@ -129,32 +128,6 @@ CONSTRAINTS = kept(Keeper.VOLUME, "the store's claim is bound on the node the fi
 #: investigating what a reading of the history flagged (Aetf/kluster-ops#790,
 #: the operator's ruling of 2026-11-17).
 RECENT_RETENTION = dt.timedelta(days=31)
-
-#: How long the history store keeps a sample, every one of them whole: two
-#: years, so that every period of them compares with every other. A year is
-#: 365 days here, as VictoriaMetrics reads its `y` (`PositiveDurationValue`
-#: in its `metricsql` module); a bare number it would read as months of 31.
-#:
-#: What is older is deleted, and nothing brings it back once the bucket has
-#: purged what the backup hid (`BACKUP_VERSION_RETENTION_DAYS`). A store
-#: opened under a shorter retention deletes what it holds past it within
-#: minutes. At v1.150.0 (`lib/storage/`): a query reads nothing older than
-#: this (`table_search.go`, `Init`); a month's data goes once the month's
-#: last moment is older (`table.go`, `retentionWatcher`, each minute), and
-#: until then each of its parts goes once the part's newest sample is
-#: (`partition.go`, `removeStaleParts`, each seven minutes), as do the older
-#: samples of parts that are merged (`merge.go`). A sample written when it is
-#: older already is dropped and counted in
-#: `vm_rows_ignored_total{reason="small_timestamp"}`, and the write succeeds
-#: all the same (`storage.go`, `add`).
-#:
-#: **The first deletion is no earlier than 2028-09-17.** The cluster's own
-#: samples begin on 2026-11-17, and are deleted from 2028-11-16. The legacy
-#: Prometheus's, which cluster/migration.md §2.1 imports, reach back 97 days
-#: from the import at most, its retention of 90 and the week a block lingers.
-#: On 2026-12-24 the import had not run, so they begin on 2026-09-18 at the
-#: earliest.
-HISTORY_RETENTION = dt.timedelta(days=2 * 365)
 
 #: Where the operator mounts a vmsingle's data volume, and that volume's name
 #: in its pod (`internal/controller/operator/factory/vmsingle/vmsingle.go` L37-38
@@ -255,7 +228,8 @@ class Store:
     retention: dt.timedelta
     """How long it keeps a sample."""
     refuses_to_shrink: bool
-    """Whether its backup refuses a store that lost rows its retention still keeps."""
+    """Whether its backup refuses a store that holds fewer rows than its last
+    backup recorded, but for those its retention has deleted."""
 
     @property
     def workload(self) -> str:
@@ -305,7 +279,7 @@ def stores(release: str, chart: str) -> tuple[Store, Store]:
             conventions.HISTORY_STORE,
             METRICS_STORES[conventions.HISTORY_STORE],
             minute=45,
-            retention=HISTORY_RETENTION,
+            retention=conventions.HISTORY_RETENTION,
             refuses_to_shrink=True,
         ),
     )

@@ -3596,11 +3596,7 @@ def test_a_history_whose_retention_deletes_came_back_where_it_reaches_as_far_as_
     baseline = readings.Metrics(rows=1_000, earliest=f'{(NOW - dt.timedelta(days=731)).timestamp():.0f}')
     reading = readings.Metrics(rows=900, earliest=f'{(NOW - dt.timedelta(days=days)).timestamp():.0f}')
 
-    assert readings.history_back(baseline, reading, now=NOW) is back
-
-
-def test_the_drill_reads_the_history_against_the_retention_it_is_declared_with() -> None:
-    assert monitoring_stores.HISTORY_RETENTION == readings.HISTORY_RETENTION
+    assert readings.history_back(baseline, reading, at=NOW) is back
 
 
 #: A store that came back short, and the same one come back from something else or less far.

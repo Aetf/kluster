@@ -323,6 +323,31 @@ RECENT_STORE = 'recent'
 #: (`kluster.lib.monitoring.vmsingle.METRICS_STORES`).
 HISTORY_STORE = 'history'
 
+#: How long the history store keeps a sample, every one of them whole: two
+#: years, so that every period of them compares with every other. A year is
+#: 365 days here, as VictoriaMetrics reads its `y` (`PositiveDurationValue`
+#: in its `metricsql` module); a bare number it would read as months of 31.
+#:
+#: What is older is deleted, and nothing brings it back once the bucket has
+#: purged what the backup hid (`BACKUP_VERSION_RETENTION_DAYS`). A store
+#: opened under a shorter retention deletes what it holds past it within
+#: minutes. At VictoriaMetrics v1.150.0 (`lib/storage/`): a query reads
+#: nothing older than this (`table_search.go`, `Init`); a month's data goes
+#: once the month's last moment is older (`table.go`, `retentionWatcher`,
+#: each minute), and until then each of its parts goes once the part's newest
+#: sample is (`partition.go`, `removeStaleParts`, each seven minutes), as do
+#: the older samples of parts that are merged (`merge.go`). A sample written
+#: when it is older already is dropped and counted in
+#: `vm_rows_ignored_total{reason="small_timestamp"}`, and the write succeeds
+#: all the same (`storage.go`, `add`).
+#:
+#: **The first deletion is no earlier than 2028-09-17.** The cluster's own
+#: samples begin on 2026-11-17, and are deleted from 2028-11-16. The legacy
+#: Prometheus's, which cluster/migration.md §2.1 imports, reach back 97 days
+#: from the import at most, its retention of 90 and the week a block lingers,
+#: so nothing imported from 2026-12-24 on begins before 2026-09-18.
+HISTORY_RETENTION = dt.timedelta(days=2 * 365)
+
 
 class PolicyPeer(NamedTuple):
     """A set of pods as a network policy names a peer: the namespace they run in, and the labels each carries."""

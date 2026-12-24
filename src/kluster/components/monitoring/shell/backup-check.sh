@@ -15,19 +15,28 @@
 # read now and off the count recorded. The store keeps each month's samples
 # in parts of that month alone, under `data/{small,big}/<YYYY_MM>`, and
 # deletes a part once its newest sample is too old, and a month once its last
-# moment is, so no other month ever loses a row to its age. What this does
-# not see is a loss inside a month being deleted.
+# moment is, so no other month ever loses a row to its age.
+#
+# The two counts are sums, so a loss of the months still kept is seen where
+# it is larger than what the store has taken in since the last backup, and a
+# loss inside a month being deleted is not seen. The months are not compared
+# one by one, though the record holds each: a series deleted by hand leaves a
+# kept month with fewer rows once that month's parts are next merged, however
+# much later, and a whole store would be refused then.
 #
 # `/metrics` gives the store's rows as one sum, in memory and on disk. A
 # month's are the sum over the parts its `parts.json` lists, each part's in
 # its `metadata.json`, read from the claim at `DATA`. The running month is
 # left out of the months, since its parts merge all the time and it is never
 # one being deleted. The months are read ahead of the sum: a part deleted
-# between the two then reads as rows missing, which fails this run and not the
-# next. The other way around it would be recorded as rows of months still
+# between the two then reads as rows missing, which refuses this run and not
+# the next. The other way around it would be recorded as rows of months still
 # kept, which every later run would lack. The store answers `/metrics` out of
 # an answer up to a second old (`lib/appmetrics/appmetrics.go` at v1.150.0),
 # so the sum is read two seconds after the months.
+#
+# Data that does not read fails the run, since a month read as empty would let
+# a loss pass, and be recorded so.
 #
 # `WORK/rows` is what `backup-record.sh` records once the backup has
 # succeeded: the store's rows on its first line, then each month and its rows.
@@ -50,15 +59,17 @@ now=$(date +%s)
 running=$(date -u -d "@$now" +%Y_%m)
 oldest=${RETENTION:+$(date -u -d "@$((now - RETENTION))" +%Y_%m)}
 
-# The rows on disk of the month $1, none where it is gone. A part listed and
-# then merged away, or deleted, has no `metadata.json` left, and fails the read.
+# The rows on disk of the month $1, none where it is gone. A month half
+# deleted has no `parts.json` left, and a part listed and then merged away, or
+# deleted, no `metadata.json`: each fails the read.
 rows_of() {
 	total=0
-	[ -e "$DATA/data/small/$1/parts.json" ] || {
+	[ -d "$DATA/data/small/$1" ] || {
 		echo 0
 		return
 	}
-	for part in $(grep -oE '[0-9A-F]{16}' "$DATA/data/small/$1/parts.json"); do
+	listed=$(cat "$DATA/data/small/$1/parts.json") || return 1
+	for part in $(echo "$listed" | grep -oE '[0-9A-F]{16}'); do
 		file=$DATA/data/small/$1/$part/metadata.json
 		[ -e "$file" ] || file=$DATA/data/big/$1/$part/metadata.json
 		held=$(sed -n 's/.*"RowsCount":\([0-9][0-9]*\).*/\1/p' "$file") || return 1
@@ -74,6 +85,10 @@ leaving() {
 }
 
 echo "reading how many rows $STORE holds of each month"
+if [ -n "${RETENTION:-}" ] && ! ls "$DATA/data/small" >/dev/null; then
+	echo "the store's data in $DATA could not be read" >&2
+	exit 1
+fi
 : >"$WORK/months"
 for directory in "$DATA"/data/small/[0-9][0-9][0-9][0-9]_[0-9][0-9]; do
 	month=${directory##*/}

@@ -922,9 +922,9 @@ kill $OLD $NEW
 **A selection is not imported twice over the same days.** The history
 store keeps each sample it is written for its two years, a second copy
 of one already held included (VictoriaMetrics' documentation, "Data
-updates"), and its backup refuses a store that has lost rows the last
-backup recorded (declarative/cluster-infra.md §1 item 6), so
-samples written twice are not deleted once the next hourly backup has
+updates"), and its backup refuses a store that holds fewer rows of
+them than the last backup recorded (declarative/cluster-infra.md §1
+item 6), so samples written twice are not deleted once the next hourly backup has
 counted them. A
 selection that stopped partway is run again from the first day of its
 newest sample in the history, or from `START` where the history holds

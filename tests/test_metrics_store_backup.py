@@ -109,7 +109,7 @@ VMRESTORE = '/vmrestore-prod'
 #: store that never answers is cut off at `COMMAND_TIMEOUT`.
 SNAPSHOT = f"""
 set -eu
-{STORE_BINARY} -storageDataPath="$1" -retentionPeriod={conventions.duration(stores.HISTORY_RETENTION)} >/store.log 2>&1 &
+{STORE_BINARY} -storageDataPath="$1" -retentionPeriod={conventions.duration(conventions.HISTORY_RETENTION)} >/store.log 2>&1 &
 until wget -q -O /dev/null http://127.0.0.1:8428/health 2>/dev/null; do sleep 0.1; done
 wget -q -O /dev/null --post-data='series 1' http://127.0.0.1:8428/api/v1/import/prometheus
 wget -q -O - http://127.0.0.1:8428/snapshot/create

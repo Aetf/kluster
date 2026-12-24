@@ -28,11 +28,10 @@ and with no client it configures no sign-in.
 **Two stores keep what is scraped** (`stores`): the chart's vmsingle, the
 recent store, every series for a month; and the history store, a vmsingle the
 component declares, the series of `stores.HISTORY_CLASS` alone, for two years
-(`stores.HISTORY_RETENTION`), so that every period of them compares with every
-other. vmagent writes the history's
-class to it through a second remote write, and vmalert writes its recording
-rules through vmagent, so they reach both stores the same way. Grafana reads
-the history as a datasource of its own. Each store's volume is of `local`,
+(`conventions.HISTORY_RETENTION`), so that every period of them compares with
+every other. vmagent writes the history's class to it through a second remote
+write, and vmalert writes its recording rules through vmagent, so they reach
+both stores the same way. Grafana reads the history as a datasource of its own. Each store's volume is of `local`,
 which binds on the node the first pod that mounts it is placed on and keeps
 the store there, at the held priority, and each store's pod runs in the blockio class
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
@@ -512,8 +511,9 @@ _SECRETS_DIR = '/etc/vm/secrets'
 #: each, its index counted, 33 MB a day. So this is about half a year of it
 #: below the 85 % at which `ClaimFilling` asks for more, which the operator
 #: gives the claim in place once this is raised. The store stops growing once
-#: it holds `stores.HISTORY_RETENTION`: 24 GB of it at that rate, and at most
-#: a month more in parts not yet deleted, which 28 GiB holds below the 85 %.
+#: it holds `conventions.HISTORY_RETENTION`: 24 GB of it at that rate, and at
+#: most a month more in parts not yet deleted, which 28 GiB holds below the
+#: 85 %.
 HISTORY_SIZE = '8Gi'
 
 #: The recent store's claim, its reservation in its node's pool and the size
@@ -1542,7 +1542,7 @@ def history_store_spec(*, image: ImagePin, restore: Sequence[Mapping[str, Any]])
     """
     return {
         'image': {'repository': image.repository, 'tag': f'{image.tag}@{image.digest}'},
-        'retentionPeriod': conventions.duration(stores.HISTORY_RETENTION),
+        'retentionPeriod': conventions.duration(conventions.HISTORY_RETENTION),
         **_store_pod(),
         'resources': memory.HISTORY_STORE.resources.rendered(),
         'storage': {
