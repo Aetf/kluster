@@ -123,6 +123,25 @@ FIRST = '/first'
 TAKEN = 'fs:///taken'
 AGAIN = 'fs:///again'
 
+#: What each run here of `vmbackup` and `vmrestore` is given so that it starts
+#: no metrics server, which nothing here reads.
+#:
+#: A workaround for an upstream defect, a layer of its own
+#: (docs/style/README.md, "A workaround for an upstream defect is a layer of
+#: its own"). Both binaries start their metrics server in a goroutine and stop
+#: it once the copy is made, and stopping a server that has not registered yet
+#: is a panic (`main` in `app/vmbackup/main.go` and `app/vmrestore/main.go`,
+#: `stop` in `lib/httpserver/httpserver.go`, at v1.150.0). A store of one
+#: sample is copied in milliseconds, so the stop can come first, and the
+#: binary then fails after a whole copy. An empty address is one that `Serve`
+#: and `Stop` both pass over.
+#:
+#: The layer is this argument, at each command that carries it, and its
+#: tripwire, `test_the_pinned_tools_still_panic_on_a_metrics_server_that_never_started`.
+#: It goes once both binaries end a finished copy whether or not their server
+#: had started, which turns the tripwire red.
+NO_SERVER = '-httpListenAddr='
+
 
 @dataclass(frozen=True)
 class Machine:
@@ -201,7 +220,7 @@ def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine
     _ = script.write_text(stores.SHELL['restore.sh'])
 
     snapshot = machine.snapshot(FIRST)
-    _ = machine.must(VMBACKUP, f'-storageDataPath={FIRST}', f'-snapshotName={snapshot}', f'-dst={TAKEN}')
+    _ = machine.must(VMBACKUP, f'-storageDataPath={FIRST}', f'-snapshotName={snapshot}', f'-dst={TAKEN}', NO_SERVER)
 
     # The claim's root as the kubelet gives it to the store's group, and the work volume as the check leaves it.
     given = int(spec['securityContext']['fsGroup'])
@@ -214,7 +233,7 @@ def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine
     )  # fmt: skip
     declared = [f'-src={TAKEN}' if arg.startswith('-src=') else arg for arg in restore['command']]
     settings = [f'{it["name"]}={it["value"]}' for it in restore['env'] if 'value' in it]
-    _ = machine.must('env', *settings, *declared)
+    _ = machine.must('env', *settings, *declared, NO_SERVER)
 
     snapshot = machine.snapshot(stores.DATA_DIR)
     _ = machine.must('install', '-d', '-o', str(user), AGAIN.removeprefix('fs://'))
@@ -223,7 +242,36 @@ def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine
         f'-storageDataPath={stores.DATA_DIR}',
         f'-snapshotName={snapshot}',
         f'-dst={AGAIN}',
+        NO_SERVER,
         user=f'{user}:{group}',
     )
 
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+# -- The metrics server's tripwire ----------------------------------------------
+
+
+@pytest.mark.timeout(CASE_TIMEOUT)
+def test_the_pinned_tools_still_panic_on_a_metrics_server_that_never_started(machine: Machine) -> None:
+    """Each binary fails after a whole copy where its server never registered, which is what `NO_SERVER` answers.
+
+    The server reads its certificate before it registers, and here the
+    certificate is a FIFO nothing writes, so it never does and the panic is
+    certain. A release that waits for its server waits on that FIFO too, and
+    fails this case as the command's `TimeoutExpired`.
+    """
+    snapshot = machine.snapshot(FIRST)
+    source = (f'-storageDataPath={FIRST}', f'-snapshotName={snapshot}')
+    _ = machine.must(VMBACKUP, *source, f'-dst={TAKEN}', NO_SERVER)
+    _ = machine.must('mkfifo', '/certificate')
+    unstarted = ('-tls', '-tlsCertFile=/certificate', '-tlsKeyFile=/certificate')
+
+    for command in (
+        (VMBACKUP, *source, f'-dst={AGAIN}'),
+        (VMRESTORE, f'-src={TAKEN}', '-storageDataPath=/restored'),
+    ):
+        done = machine.exec(*command, *unstarted)
+        assert done.returncode != 0 and 'BUG: there is no server at' in done.stderr, (
+            f'{command[0]} no longer panics on a server that never started: `NO_SERVER` goes from its runs\n{done.stderr}'
+        )
