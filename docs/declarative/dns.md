@@ -914,7 +914,10 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > to the `lan` VIP, and `go`'s bare label and its `home.arpa` form
 > beside it, which `lan-gw` redirects to the name; and `haos`, `spool` and the doors' `game` and
 > `games` are cut, so `apps` publishes their records and `dns` rewrites
-> `haos` and `spool` to the `media` VIP. So is `mon`, the row
+> `haos` and `spool` to the `media` VIP. Beside the waves' it wires the
+> memory service, whose one row, `memory`, no legacy record holds: it is
+> on `internet` alone, so `apps` publishes its record, and home takes
+> the public path. So is `mon`, the row
 > `k8s-base` declares Grafana's route from: `k8s-base` publishes its
 > record, and `dns` rewrites it to the `lan` VIP. The doors' apex in
 > `jiahui.love` publishes no record: it is that zone's apex record,
@@ -942,6 +945,14 @@ behind the proxy, a bare name a value of `lan` on a `Route`, a heard
 side a value of a home field on a `Port`, and one Gateway on a row is
 one field. The rule behind the shape is style/pulumi.md's ("Data").
 
+**A `Route` that names its `paths` is answered at those alone**, each
+matched whole, on every Gateway it sets, gated or not, and any other
+path is answered `404`. It is for an application whose server answers
+something the row is not to publish: the memory service's names the
+endpoint it is called at and the document that says who issues its
+tokens, and leaves out its health answer. A row that names none is
+answered at every path.
+
 **What a type cannot say is refused where the row is constructed**, so
 the module holding a census that breaks it does not load: a row with no
 Gateway set, and an `Exposure` with nothing in it; `lan` and `media` on
@@ -955,8 +966,9 @@ heard; a `PortRedirect` whose port is no TCP `Port` of its `Exposure` that
 serves every Gateway the redirect sets at the redirect's host — at the
 balancer for `internet`, at a `Vip` of that host for a home side —
 since its client would be sent to an address that does not serve the
-port; an empty reason, an empty zone set, and a host that is empty or
-`@`.
+port; a path of a `Route` that no route of the Gateway API matches
+whole, or that is named twice; an empty reason, an empty zone set, and a
+host that is empty or `@`.
 
 **What is a relation between rows is an invariant of the census**, held
 in `tests/test_conventions.py` against the census and against a census

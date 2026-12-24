@@ -815,6 +815,34 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.Route('', internet=routes.PROXIED),
         lambda: routes.Route('www', internet=routes.PROXIED),
     ),
+    'a route at a path with no slash': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('api',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api',)),
+    ),
+    'a route at a path with an empty segment': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api//v1',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/v1',)),
+    ),
+    'a route at a path that ends in a dot segment': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/..',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api/.well-known',)),
+    ),
+    'a route at a path with an encoded slash': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api%2fv1',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api%20v1',)),
+    ),
+    'a route at a path with a fragment': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api#v1',)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api',)),
+    ),
+    'a route at a path longer than a match takes': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/' + 'a' * 1024,)),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/' + 'a' * 1023,)),
+    ),
+    'a route at a path twice': (
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api', '/api')),
+        lambda: routes.Route('photos', internet=routes.PROXIED, paths=('/api', '/api/')),
+    ),
     'the apex as a host': (
         lambda: routes.Route('@', internet=routes.PROXIED),
         lambda: routes.Route('www', internet=routes.PROXIED),

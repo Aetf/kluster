@@ -232,6 +232,7 @@ VERSIONS_CONFIG = {
     'versions:image-golinks': f'registry.example.invalid/golinks:99-{"b" * 12}@sha256:{"b" * 32}{"5" * 32}',
     'versions:image-emailproxy': f'registry.example.invalid/emailproxy:9.41.0-{"c" * 12}@sha256:{"c" * 32}{"5" * 32}',
     'versions:image-spoolman': f'registry.example.invalid/spoolman:9.42.0@sha256:{"d" * 32}{"5" * 32}',
+    'versions:image-memhub': f'registry.example.invalid/mcp-sdk:9.44.0-{"e" * 12}@sha256:{"e" * 32}{"6" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',

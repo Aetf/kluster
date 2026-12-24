@@ -57,7 +57,8 @@ pod at home reaches only through the uplink, as it does the proxy's edge their
 answer names, since the portal's row is proxied. The portal's row therefore carries a home side on `lan`, which the
 `dns` stack rewrites the name to at home (declarative/dns.md §3), and the
 issuer carries the same address for the client's pod to dial the name at: a
-host alias every client's serving pod carries
+host alias every client's serving pod carries, and so does a resource server's,
+which reads the portal's published keys there
 (`kluster.components.apps.issuer_aliases`). Every other call inside the
 cluster goes to a Service by its name in the cluster.
 
@@ -566,12 +567,7 @@ MCP_PATH = '/mcp'
 def resource_row(exposure: Exposure) -> Route:
     """The row a resource server is called at: the one route of its exposure on `internet`, ungated, in the primary zone alone.
 
-    **No gate**, because its callers present a token the portal issued and hold
-    no portal session: a gate would answer them with a sign-in page none of
-    them reads, and what admits a call is the server's own check of the token.
-    One zone and one name, because a token is for one audience: at any other
-    name the server's metadata would name the first, and a caller refuses
-    metadata whose `resource` is not the address it called (RFC 9728 §3.3).
+    Why a resource server's row is held to that is declarative/workloads.md §4.
     """
     rows = [held.row if isinstance(held, Held) else held for held in exposure.routes]
     served = [row for row in rows if isinstance(row, Route) and row.internet is not None]
@@ -595,8 +591,8 @@ def audience(exposure: Exposure) -> str:
 
 
 #: The memory service's application, the resource server the agent surfaces
-#: call: the key its exposure has in `conventions.routes.EXPOSURES` once the
-#: service is deployed. Nothing deploys it yet, and no row is under this key.
+#: call: the key its exposure has in `conventions.routes.EXPOSURES`, and its
+#: namespace.
 MEMORY_APPLICATION = 'memhub'
 
 #: Who signs a connector in to the memory service: a group of its own and

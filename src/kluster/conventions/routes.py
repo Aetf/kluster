@@ -48,6 +48,7 @@ census stands beside them: `Route`, `Port`, `Host`, `Direct`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -208,6 +209,17 @@ class Answers(Enum):
     errors alone."""
 
 
+#: What the Gateway API takes as the path of an exact match (v1.6.1,
+#: `gateway.networking.k8s.io_httproutes.yaml` L3549-3602 of its experimental
+#: definitions): one that starts with a slash, is written in the characters a
+#: path has, each other one percent-encoded, is no longer than this, and holds
+#: nothing that a server or a proxy on the way may normalize away, which are an
+#: empty segment, `.`, `..` and an encoded slash.
+_EXACT_PATH = re.compile(r"/(?:[-A-Za-z0-9/._~!$&'()*+,;=:@]|%[0-9a-fA-F]{2})*")
+_NORMALIZED = re.compile(r'//|/\.{1,2}(?:/|\Z)|%2[fF]')
+_LONGEST_PATH = 1024
+
+
 @dataclass(frozen=True)
 class Route:
     """An application reached over HTTPS by name, on the Gateways it sets."""
@@ -228,6 +240,12 @@ class Route:
     the Services its routes forward to, so the latency leaves out every route
     of that application, and that key is the namespace
     (`kluster.lib.monitoring.readings.HELD_OPEN`)."""
+    paths: tuple[str, ...] = ()
+    """The paths the name is answered at, each matched whole, on every Gateway
+    the row sets, gated or not; any other path is answered `404` there. Empty,
+    as for most applications, admits every path. An application whose server
+    answers something the row is not to publish, a health answer among it,
+    names what it does publish."""
 
     def __post_init__(self) -> None:
         what = f'the route {self.host!r}'
@@ -237,6 +255,11 @@ class Route:
         _refuse_sides(self.lan, self.media, what=what)
         if not self.zones:
             raise ValueError(f'{what} is published in no zone')
+        for path in self.paths:
+            if _EXACT_PATH.fullmatch(path) is None or _NORMALIZED.search(path) or len(path) > _LONGEST_PATH:
+                raise ValueError(f'{what} admits the path {path!r}, which no route of the Gateway API matches whole')
+        if len(set(self.paths)) != len(self.paths):
+            raise ValueError(f'{what} admits a path twice')
 
 
 @dataclass(frozen=True)
@@ -637,6 +660,20 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         'emailproxy': Exposure(ports=(Port('imap', 1993, Transports.TCP, lan=Vip('imap')),)),
         'spoolman': Exposure(
             routes=(Route('spool', internet=Proxied(Gate.SESSION), media=REWRITE, answers=Answers.HELD_OPEN),)
+        ),
+        # The memory service, a resource server of the portal
+        # (declarative/workloads.md §4): through the proxy with no gate, in
+        # the primary zone alone, since its address is what a token for it
+        # names; and at the MCP endpoint and the metadata document that says
+        # who issues those tokens alone, so its health answer stays inside.
+        'memhub': Exposure(
+            routes=(
+                Route(
+                    'memory',
+                    internet=PROXIED,
+                    paths=('/mcp', '/.well-known/oauth-protected-resource/mcp'),
+                ),
+            )
         ),
     }
 )

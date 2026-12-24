@@ -35,7 +35,10 @@ and the discovery server (rfc-008 §5.3), and hath, the Hentai@Home client,
 which serves from the cluster (rfc-008 §5.4). Of Wave B, every
 application is wired but Grafana, which `k8s-base` declares (rfc-008 §5.5): a
 relay for each row of the census that names a device (`DEVICES`); the doors;
-and the three with a store of their own, golinks, emailproxy and spoolman. An
+and the three with a store of their own, golinks, emailproxy and spoolman.
+It wires one of no wave too, the memory service, which the legacy cluster does
+not run: it signs nobody in, and takes a call that carries a token of the
+portal's, whose issuer it is handed with the pods that serve it. An
 application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer, which the
@@ -86,6 +89,7 @@ from kluster.components.apps import (
     golinks,
     hath,
     matrix,
+    memhub,
     splitpro,
     spoolman,
     stdiscosrv,
@@ -99,6 +103,7 @@ from kluster.components.apps.exposure import published_once
 from kluster.components.apps.golinks import Golinks
 from kluster.components.apps.hath import Hath
 from kluster.components.apps.matrix import Matrix
+from kluster.components.apps.memhub import Memhub
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.spoolman import Spoolman
 from kluster.components.apps.startup import SignInPortal
@@ -127,6 +132,7 @@ DOORS = 'doors'
 GOLINKS = 'golinks'
 EMAILPROXY = 'emailproxy'
 SPOOLMAN = 'spoolman'
+MEMHUB = 'memhub'
 
 #: The applications that are a device at home, each answered by a relay to it
 #: (`DeviceRelay`): every exposure of the census that names a device. Today
@@ -152,6 +158,7 @@ NAMESPACES: Mapping[str, str] = {
     GOLINKS: golinks.NAME,
     EMAILPROXY: emailproxy.NAMESPACE,
     SPOOLMAN: spoolman.NAME,
+    MEMHUB: memhub.NAME,
 }
 
 #: The devices the NAS's syncthing instance drops from the configuration it
@@ -331,6 +338,15 @@ async def main() -> None:
             exposure=exposures[SPOOLMAN],
             image=versions.image['spoolman'],
             writer_key=_writer_key(spoolman.NAME, sealed),
+            fronts=fronts,
+            opts=opts,
+        ),
+        Memhub(
+            MEMHUB,
+            exposure=exposures[MEMHUB],
+            issuer=issuer,
+            portal=conventions.PolicyPeer(namespace=authelia.NAMESPACE, labels=authelia.LABELS),
+            image=versions.image['memhub'],
             fronts=fronts,
             opts=opts,
         ),

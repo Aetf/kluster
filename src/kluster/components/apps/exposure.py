@@ -442,6 +442,11 @@ def route(
     the name in the row's first zone over HTTPS, since a bare name has no
     certificate.
 
+    **A row that names its paths is answered at those alone**, matched whole,
+    on each of its Gateways alike, gated or not; the Gateway answers `404` at
+    any other. The redirect of a bare name answers at every path, since it
+    forwards nothing and the name it leads to refuses what the row does.
+
     What the route publishes in DNS is not this helper's: the rewrite is the
     `dns` stack's, from the same row, and this declares no record.
 
@@ -454,6 +459,13 @@ def route(
     :param backend: The Service the row's requests are forwarded to.
     """
     hostnames = [f'{row.host}.{zone}' for zone in row.zones]
+    # Left out where the row names none, which a Gateway reads as every path.
+    matches = [
+        crds.gateway.v1.HTTPRouteSpecRulesMatchesArgs(
+            path=crds.gateway.v1.HTTPRouteSpecRulesMatchesPathArgs(type='Exact', value=path)
+        )
+        for path in row.paths
+    ] or None
     for gateway in row_gateways(row):
         gate = (
             row.internet.gate if gateway == conventions.GATEWAY_INTERNET and isinstance(row.internet, Proxied) else None
@@ -468,6 +480,7 @@ def route(
                 hostnames=hostnames,
                 rules=[
                     crds.gateway.v1.HTTPRouteSpecRulesArgs(
+                        matches=matches,
                         filters=[identity_stripped() if gate is None else gate_filter(gate)],
                         backend_refs=[
                             crds.gateway.v1.HTTPRouteSpecRulesBackendRefsArgs(name=backend.service, port=backend.port)

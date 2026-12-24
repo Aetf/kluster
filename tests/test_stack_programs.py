@@ -554,6 +554,7 @@ APPS_WORKLOAD_PINS = (
     'golinks',
     'emailproxy',
     'spoolman',
+    'memhub',
 )
 
 

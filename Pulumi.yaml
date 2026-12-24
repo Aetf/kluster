@@ -273,6 +273,12 @@ config:
   versions:image-qbittorrent: docker.io/qbittorrentofficial/qbittorrent-nox:5.3.1-1@sha256:e1f616788e97894585e831da5a104aa09c6d91526fd00d5d931fff047dc3d8bf
   versions:image-seedwatch: ghcr.io/aetf/seedwatch:20261128-49c1992-7b3d74c165c8@sha256:f25c5ca61b9510324bab901f446cd83ebfdfdda84ce5a4142e35824384525228
 
+  # The memory service, of no wave. Its image is the runtime alone, the
+  # interpreter with FastMCP and PyYAML, built by this repository
+  # (`docker/mcp-sdk.conf`), with the program a ConfigMap of the component's
+  # (`kluster.components.apps.memhub`). The digest is the image index's.
+  versions:image-memhub: ghcr.io/aetf/mcp-sdk:4.2.6-7bbffba27563@sha256:c8360a916bfcbc1cef6898d7cc0410c13501f815b0017563cde458e4e7ca6752
+
   # The charts `k8s-base` installs (declarative/cluster-infra.md §1), one
   # object per chart, written under `value:` -- the one form Pulumi's project
   # schema accepts for an object. The key's `<name>` is the chart's name in its

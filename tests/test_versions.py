@@ -629,6 +629,12 @@ SCHEMES = {
     'ghcr.io/aetf/github-sdk': Scheme(
         ('2.11.0-0123456789ab', '2.12.0-ba9876543210'), ('2.11.0-82092348f841-amd64', '2.11.0-82092348f841-arm64')
     ),
+    # The Model Context Protocol runtime's tag is the FastMCP release it
+    # installs and the fingerprint of its build, beside a tag per architecture
+    # of each build.
+    'ghcr.io/aetf/mcp-sdk': Scheme(
+        ('4.2.6-0123456789ab', '4.3.0-ba9876543210'), ('4.2.6-0123456789ab-amd64', '4.2.6-0123456789ab-arm64')
+    ),
     # The Postgres client runtime's tag is the client's major, which is the
     # state backend's server major, and the fingerprint of its build.
     'ghcr.io/aetf/postgres-client': Scheme(
