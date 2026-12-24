@@ -828,7 +828,7 @@ rule records as its tier where it is declared
 (`kluster.components.monitoring.rules`, for the cluster's), so that is
 where the tier's members are read. Today they are `NodeNotReady`; `EtcdNoLeader` where too few of
 etcd's members have a leader to make a quorum, which is `routine` for
-one member without one; `WorkloadShort`, `GateCheckErrors`,
+one member without one; `WorkloadShort`, `GateOpen`, `GateCheckErrors`,
 `RouteErrors`, `ScraperDown` and `HathOffline`; and
 `HostRootDiskRunningOut` and `HostPoolUnavailable` for the homelab
 host. **Every alert that is neither `urgent` nor `heartbeat` is delivered as an

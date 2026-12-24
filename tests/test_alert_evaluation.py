@@ -3,10 +3,11 @@
 `tests/test_monitoring.py` holds each rule to the fields it carries and to the
 rows it is derived from; this module holds what each expression does. The
 rule groups are the `VMRule` the `k8s-base` program declares against mocks,
-and each one the `apps` program declares through `scraped`, written out as
-vmalert reads them, and `vmalert-tool unittest` -- vmalert's
-rule engine, from the pinned `vmutils` archive, which is held to the release
-the stack chart runs vmalert at -- evaluates each group over series the cases
+and each one the `apps` program declares with an alert beside the
+scheduled-job family's, written out as vmalert reads them, and
+`vmalert-tool unittest` -- vmalert's rule engine, from the pinned `vmutils`
+archive, which is held to the release the stack chart runs vmalert at --
+evaluates each group over series the cases
 synthesize, at the evaluation interval the component gives vmalert and over
 series sampled at the scrape interval it gives vmagent, but for the families
 whose cases run for days: the backup-freshness family's run on a clock of its
@@ -4120,6 +4121,112 @@ def _portal(group: Group) -> Iterator[Case]:
     )
 
 
+#: The cluster Envoy forwards the canary's route to, its target's, as Envoy
+#: names it; `tests/test_apps_authelia.py` holds the rule to the route.
+CANARY_CLUSTER = f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/auth-canary_auth-canary-target_8080'
+
+#: Envoy's counts, on a cluster, of the requests its router takes, by what
+#: becomes of one: sent on a connection, waiting for one, and with no endpoint
+#: to choose (`configuration/upstream/cluster_manager/cluster_stats` in
+#: Envoy's documentation at v1.39.5).
+SENT = f'{UPSTREAM_REQUESTS}_total'
+WAITING = f'{UPSTREAM_REQUESTS}_pending_total'
+NO_ENDPOINT = 'envoy_cluster_upstream_cx_none_healthy'
+
+
+def _taken(
+    counts: Mapping[str, Mapping[dt.timedelta, Point]], until: dt.timedelta, cluster: str = CANARY_CLUSTER
+) -> list[Series]:
+    """The three counts of one Envoy on a cluster, which exist at 0 from the cluster's creation: each of `counts` at its points, the others at 0."""
+    never: Mapping[dt.timedelta, Point] = {dt.timedelta(0): 0}
+    return [
+        series(metric, _cluster(cluster), counts.get(metric, never), until) for metric in (SENT, WAITING, NO_ENDPOINT)
+    ]
+
+
+def _gate(group: Group) -> Iterator[Case]:
+    """A request let through to the canary's target, each way the router takes one; and what grows beside a gate that is shut."""
+    rule = group.rule('GateOpen')
+    alert = rule['alert']
+    start = dt.timedelta(0)
+    window = _minutes(5)
+    at = _minutes(10)
+    # The last reading that holds the request ends a window after it, and the
+    # alert reads each for as long as `GATE_WINDOW` after.
+    resolves = at + window + authelia.GATE_WINDOW
+    until = resolves + _minutes(5)
+    once: Mapping[dt.timedelta, Point] = {start: 0, at: 1}
+    fires = [
+        Check(at - MARGIN, alert),
+        Check(at + MARGIN, alert, [Alert(rule, count=1)]),
+        Check(resolves - MARGIN, alert, [Alert(rule, count=1)]),
+        Check(resolves + MARGIN, alert),
+    ]
+    for name, counts in (
+        ('is sent to the target', {SENT: once}),
+        ('waits for a connection to a target that never answers', {WAITING: once}),
+        ('finds no endpoint of the target', {NO_ENDPOINT: once}),
+        ('waits for a connection and is then sent, and counts once', {WAITING: once, SENT: once}),
+    ):
+        yield Case(f'a request {name}', _taken(counts, until), fires)
+
+    def silent(name: str, inputs: Sequence[Series], end: dt.timedelta) -> Case:
+        return Case(name, inputs, [Check(_minutes(minute), alert) for minute in range(1, end // _minutes(1))])
+
+    # A run that passes is a refusal the filter charges to the target's
+    # cluster under its code.
+    runs = {start: 1.0, **{_minutes(5 * run): 1.0 + run for run in range(1, 7)}}
+    until = _minutes(35)
+    refused = series(UPSTREAM_REQUESTS, {**_cluster(CANARY_CLUSTER), 'envoy_response_code': '302'}, runs, until)
+    yield silent(
+        "the canary's runs are refused, which the target's cluster counts by code", [*_taken({}, until), refused], until
+    )
+    yield silent(
+        "the gate's check fails, and nothing is let through",
+        [*_taken({}, until), counter(GATE_ERRORS, ENVOY, {start: 1}, until)],
+        until,
+    )
+    yield silent(
+        "requests reach the portal and another route's backend",
+        [
+            *_taken({}, until),
+            *(
+                one
+                for cluster in (GATE_CLUSTER, ROUTE_CLUSTER)
+                for one in _taken(dict.fromkeys((SENT, WAITING, NO_ENDPOINT), runs), until, cluster)
+            ),
+        ],
+        until,
+    )
+    # An Envoy vmagent first reads at `at`. The rule reads a request it takes
+    # after that once a window has passed, and never one already in the count
+    # of the first reading.
+    first: Mapping[dt.timedelta, Point] = {start: None, at: 0, at + _minutes(1): 1}
+    yield Case(
+        'a request is sent a minute after an Envoy is first read, and is read once a window has passed',
+        _taken(dict.fromkeys((SENT, WAITING, NO_ENDPOINT), first), at + 2 * window),
+        [Check(at + _minutes(4), alert), Check(at + _minutes(6), alert, [Alert(rule, count=1)])],
+    )
+    until = at + 3 * window
+    counted: Mapping[dt.timedelta, Point] = {start: None, at: 1}
+    yield silent(
+        'an Envoy is first read with a request already in its count',
+        _taken(dict.fromkeys((SENT, WAITING, NO_ENDPOINT), counted), until),
+        until,
+    )
+    # Envoy's scrape stops for longer than the reading's window and resumes
+    # with the counts it held, past the hour that read the requests they count.
+    for length in (window + SCRAPE_INTERVAL, 4 * window):
+        resumes = at + length
+        until = resumes + 2 * window
+        held: Mapping[dt.timedelta, Point] = {start: 3, at: STALE, resumes: 3}
+        yield silent(
+            f"Envoy's scrape resumes after {conventions.duration(length)} with the counts it held",
+            _taken(dict.fromkeys((SENT, WAITING, NO_ENDPOINT), held), until),
+            until,
+        )
+
+
 #: The labels the exporter of hath's readings writes beside its counters' own, as its scrape writes them.
 HATH_TARGET = {JOB_LABEL: hath.METRICS.job, 'instance': '10.0.0.1:2021'}
 
@@ -4461,6 +4568,7 @@ FAMILIES: Mapping[str, Family] = {
     'load-classes': Family(load_classes),
     'apiserver': Family(api_server),
     authelia.METRICS.job: scraped_family(_portal),
+    authelia.GATE_RULES.name: Family(_gate),
     hath.METRICS.job: scraped_family(_hath),
     exim.METRICS.job: scraped_family(_exim),
 }
@@ -4468,15 +4576,16 @@ FAMILIES: Mapping[str, Family] = {
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='groups')
 async def groups_fixture() -> dict[str, Group]:
-    """Every rule group `k8s-base` declares and every group the `apps` program declares through `scraped`, by name.
+    """Every rule group `k8s-base` declares and every group the `apps` program declares with an alert of its own, by name.
 
     `k8s-base` is configured with a copy of the kubeconfig whose certificate
     expires at `COPY_NOT_AFTER`, in place of the one `k8s_base_installation`
     configures; nothing else of the run differs. The scheduled-job family's
     group carries `MONTHLY`'s rules after the ones the program declares, as
     the program renders a row's. The `apps` program's groups are those that
-    hold a `ScrapeTargetDown`: the ones `scraped` declares, the alerts that
-    read a job beside the alert that watches it.
+    hold a rule whose expression names no `kube_cronjob_` series: a group of
+    the scheduled-job family's two rules over one CronJob is the templates'
+    that family's cases evaluate.
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(k8s_base_installation, 'KUBECONFIG', kubeconfig(certificate_user(COPY_NOT_AFTER)))
@@ -4488,7 +4597,7 @@ async def groups_fixture() -> dict[str, Group]:
             group
             for rule in apps.of_type(VM_RULE)
             for group in rule.inputs['spec']['groups']
-            if any(one.get('alert') == TARGET_DOWN for one in group['rules'])
+            if any('kube_cronjob_' not in one['expr'] for one in group['rules'])
         ),
     ]
     groups: dict[str, Group] = {}

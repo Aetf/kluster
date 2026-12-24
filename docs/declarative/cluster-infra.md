@@ -1516,11 +1516,21 @@ All decided behavior from architecture.md §3, expressed as config:
     a 401 or a 302 to the portal: the target's own answer is the gate
     failing open, and an error status is the gate failing closed without
     the portal, or a fault on the way to the gate. The scheduled-job
-    family's rules over the CronJob are its alerts, the failed one
-    firing on any run that was not refused (operations.md §10.2). So a
-    Cilium upgrade regressing to fail-open alerts instead of silently
-    exposing every gated app, and Cilium bumps merge only with the
-    canary green.
+    family's rules over the CronJob are its alerts, both `routine`, the
+    failed one firing on any run that was not refused. **An open gate is
+    an alert of its own**, `GateOpen`, `urgent`, which Authelia's
+    component declares beside them. A run reads a status, which does not
+    say what answered: a `200` is the portal's own page where the
+    canary's route does not take the request, and a `502` can be
+    Cloudflare's. So the alert reads the gateway instead, where Envoy's
+    router takes a request for the target only once the gate has let it
+    through: any such request vmagent reads within the last hour fires
+    it, whatever came back, and a refusal, a failed check or a request
+    that never reached the gate does not. vmagent reads the Envoys from
+    the home site, so an open gate on a node whose path home is cut goes
+    unseen while the cut lasts (operations.md §10.2). So a Cilium upgrade
+    regressing to fail-open pages instead of silently exposing every
+    gated app, and Cilium bumps merge only with the canary green.
     The gate's check is held to rule 6's bounds on it
     ([cluster/migration.md](../cluster/migration.md) §0), its errors and
     its latency, and the workload family alerts on both (§1 item 6).

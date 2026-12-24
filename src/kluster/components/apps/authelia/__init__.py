@@ -127,10 +127,21 @@ refused: its name's answer is the balancer's own addresses, which Cilium
 answers on the caller's own node (cluster/architecture.md §3.2), and at home
 that node's Envoy answers no visitor of a gated route. A run passes on a
 refusal alone, a 401 or a redirect to the portal, and a request that nothing
-answers is made again within the run (`templates/auth-canary.sh`). The
-scheduled-job family's rules over `AUTH_CANARY` are its alerts, declared
-beside it: a run that was not refused fails, and a canary that stops running
-goes stale.
+answers is made again within the run (`templates/auth-canary.sh`). Its alerts
+are declared beside it, each read in operations.md §10.2:
+
+-   The scheduled-job family's rules over `AUTH_CANARY`: a run that was not
+    refused fails, and a canary that stops running goes stale. Neither says
+    the gate is open, since a run reads a status alone, which the portal's own
+    page and the proxy's errors give too.
+-   `GateOpen` (`GATE_RULES`) reads the open gate where it happens, at the
+    gateway: it fires when any Envoy's router takes a request for the target,
+    whatever answers it, and for no run the gate refused, no check that
+    failed and no request that never reached the gate. The one request the
+    gate lets through rightly is an administrator's, signed in, from outside
+    the home, and it fires for that one too. It sees only the Envoys vmagent
+    reads from the home site: an open gate on a cloud node whose path home
+    is cut goes unseen while the cut lasts, and the canary's run fails there.
 
 **The portal keeps working while the uplink is down**, which it declares
 (`kluster.components.apps.UPLINK_DOWN`): a client at home signs in through an
@@ -195,7 +206,8 @@ from kluster.lib.k8s import (
     restricted_pod,
     sealed_value,
 )
-from kluster.lib.monitoring.jobs import AUTHELIA_JOB
+from kluster.lib.monitoring import readings
+from kluster.lib.monitoring.jobs import AUTHELIA_JOB, CILIUM_ENVOY_JOB, SCRAPE_INTERVAL
 from kluster.lib.versions import ImagePin
 from putils import Component, async_output, resolve
 
@@ -212,6 +224,8 @@ __all__ = (
     'DATA',
     'EVENT_WINDOW',
     'FIND_TIME',
+    'GATE_RULES',
+    'GATE_WINDOW',
     'LABELS',
     'MAX_RETRIES',
     'METRICS',
@@ -530,6 +544,77 @@ _CANARY_GROUP = 101
 _TARGET = f'{AUTH_CANARY.cronjob}-target'
 _TARGET_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': _TARGET}
 _TARGET_PORT = 8080
+
+#: What Envoy counts, on a route's cluster, of the requests its router takes:
+#: one sent on a connection to an endpoint, one that waits for a connection,
+#: and one with no endpoint to choose (`source/common/conn_pool/conn_pool_base.cc`
+#: L276 and L708, and `source/common/upstream/cluster_manager_impl.cc` L2145,
+#: at Envoy v1.39.5). The gate's filter stands ahead of the router
+#: (`operator/pkg/model/translation/envoy_http_connection_manager.go` L108-128
+#: at Cilium v1.20.4) and answers a refusal and a failed check itself, so
+#: none of the three grows for a request it did not let through. The counts
+#: by code do: the filter charges each refusal to the route's cluster under
+#: its code (`source/extensions/filters/http/ext_authz/ext_authz.cc`
+#: L1019-1031 at Envoy v1.39.5), so a canary's run that passes grows
+#: `envoy_cluster_upstream_rq` there, and no alert on the gate reads it.
+_ROUTER_TOOK = (
+    'envoy_cluster_upstream_rq_total',
+    'envoy_cluster_upstream_rq_pending_total',
+    'envoy_cluster_upstream_cx_none_healthy',
+)
+
+#: How long `GateOpen` stays firing after the last reading that holds a
+#: request let through. One open gate among the cloud nodes answers only the
+#: runs that reach its node, and the window is what keeps the alert up between
+#: them.
+GATE_WINDOW = dt.timedelta(hours=1)
+
+#: The window each reading of the counts is taken over, and how long after an
+#: Envoy's first reading, or a gap in it, a request it takes is read
+#: (`_let_through`).
+_GATE_READING = dt.timedelta(minutes=5)
+
+
+def _let_through() -> str:
+    """The most requests the router took for the canary's target in any `_GATE_READING` of the last `GATE_WINDOW`; no value where it took none.
+
+    Each Envoy's count is held to its being read at the reading's start, so a
+    count read again after a gap in its scrape, as across a loss of the home
+    uplink, reads as nothing rather than as requests let through. What that
+    gives up is a request in the count of an Envoy's first reading and one
+    inside a gap longer than the reading. A request in the reading after
+    either one is read once that reading has passed. A request that waited and was then sent is in two
+    of the counts, so the value is the first of them that grew rather than
+    their sum, and may be short of the requests taken.
+    """
+    cluster = readings.route_cluster(conventions.GATEWAY_INTERNET, CANARY_NAMESPACE, _TARGET, _TARGET_PORT)
+    over = conventions.duration(_GATE_READING)
+    counts = (readings.series(metric, cluster, job=CILIUM_ENVOY_JOB) for metric in _ROUTER_TOOK)
+    grew = ' or '.join(f'sum(increase({count}[{over}]) and {count} offset {over}) > 0' for count in counts)
+    return f'max_over_time(({grew})[{conventions.duration(GATE_WINDOW)}:{conventions.duration(SCRAPE_INTERVAL)}])'
+
+
+#: The open gate's alert (the module's docstring, under the canary), `urgent`
+#: (cluster/architecture.md §4.3). It is a group apart from the scheduled-job
+#: family's rules over `AUTH_CANARY`, since it reads the gateway rather than
+#: the CronJob.
+GATE_RULES = RuleGroup(
+    'gate',
+    (
+        AlertRule(
+            alert='GateOpen',
+            expr=_let_through(),
+            tier=Tier.URGENT,
+            subject='the sign-in gate',
+            state="let a request through to the canary's page, so it may stand open",
+            reading=(
+                f'requests let through, the most in any {conventions.duration(_GATE_READING)} of the last '
+                f'{conventions.duration(GATE_WINDOW)}: {{{{ $value | humanize }}}}'
+            ),
+            playbook=AUTH_CANARY.playbook,
+        ),
+    ),
+)
 
 # -- the configuration -----------------------------------------------------------
 
@@ -1276,7 +1361,12 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             f'{name}-canary',
             kind='VMRule',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=AUTH_CANARY.cronjob, namespace=canary_namespace),
-            spec={'groups': [rule_group_spec(RuleGroup(AUTH_CANARY.cronjob, scheduled_job_rules(AUTH_CANARY)))]},
+            spec={
+                'groups': [
+                    rule_group_spec(RuleGroup(AUTH_CANARY.cronjob, scheduled_job_rules(AUTH_CANARY))),
+                    rule_group_spec(GATE_RULES),
+                ]
+            },
             opts=self.child_opts(),
         )
 

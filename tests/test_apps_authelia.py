@@ -86,6 +86,7 @@ from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.routes import PROXIED, REWRITE, Direct, Exposure, Gate, Proxied, Route
 from kluster.conventions.sso import Factor
 from kluster.lib.k8s import REMOTE_NODE_ENTITY, sealed_ciphertext
+from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -742,7 +743,7 @@ def test_the_canarys_rules_watch_the_cronjob_declared_beside_them_and_their_play
     (rules_object,) = [
         it.inputs for it in portal.of_type(VMRULE) if it.inputs['metadata']['name'] == AUTH_CANARY.cronjob
     ]
-    (group,) = rules_object['spec']['groups']
+    (group,) = [it for it in rules_object['spec']['groups'] if it['name'] == AUTH_CANARY.cronjob]
     selector = f'{{namespace="{cronjob["metadata"]["namespace"]}", cronjob="{cronjob["metadata"]["name"]}"}}'
     rules = {rule['alert']: rule for rule in group['rules']}
     (stale,) = (rule for name, rule in rules.items() if name.endswith('Stale'))
@@ -756,6 +757,40 @@ def test_the_canarys_rules_watch_the_cronjob_declared_beside_them_and_their_play
         assert selector in rule['expr'], rule['expr']
         document, section = rule['annotations']['playbook'].split(' §')
         assert section in sections((ROOT / document).read_text())
+
+
+def test_the_open_gates_alert_reads_the_cluster_the_canarys_route_forwards_to(portal: Recorder) -> None:
+    """Every series the rule selects is of the one cluster the declared route forwards to, by the name Cilium gives a backend.
+
+    A name that is off by a word selects no series, and the alert is silent
+    for good. The cluster is the backend's namespace, Service and port, under
+    the Gateway's own configuration object.
+    """
+    found = canary_route(portal)
+    (parent,) = found['spec']['parentRefs']
+    (backend,) = found['spec']['rules'][0]['backendRefs']
+    cluster = (
+        f'{parent["namespace"]}/cilium-gateway-{parent["name"]}/'
+        f'{found["metadata"]["namespace"]}_{backend["name"]}_{int(backend["port"])}'
+    )
+    rules = [
+        rule
+        for it in portal.of_type(VMRULE)
+        for group in it.inputs['spec']['groups']
+        for rule in group['rules']
+        if rule['alert'] == 'GateOpen'
+    ]
+    (rule,) = rules
+    selected = re.findall(r'(\w+)\{([^}]*)\}', rule['expr'])
+
+    assert {metric for metric, _ in selected} == {
+        'envoy_cluster_upstream_rq_total',
+        'envoy_cluster_upstream_rq_pending_total',
+        'envoy_cluster_upstream_cx_none_healthy',
+    }
+    for _, matchers in selected:
+        assert f'envoy_cluster_name="{cluster}"' in matchers.split(', ')
+        assert f'job="{CILIUM_ENVOY_JOB}"' in matchers.split(', ')
 
 
 def test_the_canarys_run_is_the_script_the_cronjob_mounts(portal: Recorder) -> None:

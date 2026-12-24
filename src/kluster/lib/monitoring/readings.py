@@ -227,6 +227,7 @@ __all__ = (
     'Reading',
     'Resource',
     'answered',
+    'route_cluster',
     'series',
 )
 
@@ -1414,6 +1415,17 @@ _CLUSTER = 'envoy_cluster_name'
 #: check of `internet-gw` reads as
 #: `gateways/cilium-gateway-internet-gw/http_serving-system_authelia_9091`.
 _GATEWAYS = f'{_CLUSTER}=~"{conventions.GATEWAY_NAMESPACE}/cilium-gateway-[^/]+/.+"'
+
+
+def route_cluster(gateway: str, namespace: str, service: str, port: int) -> str:
+    """The matcher of the one cluster `gateway`'s Envoy forwards a route's backend to: `port` of `service` in `namespace`, by the name `_GATEWAYS` states.
+
+    The port is the Service's own, the one the route's backend names
+    (`operator/pkg/model/translation/envoy_virtual_host.go` L536 and L557 at
+    Cilium v1.20.4), not the container's behind it.
+    """
+    return f'{_CLUSTER}="{conventions.GATEWAY_NAMESPACE}/cilium-gateway-{gateway}/{namespace}_{service}_{port}"'
+
 
 #: The clusters of the gate's ExternalAuth check, by the prefix Cilium gives
 #: an HTTP ExternalAuth backend rather than by the portal's name.
