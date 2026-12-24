@@ -19,8 +19,10 @@
 #   select its node again and the claim would stay pending for good.
 #   `FailedPrecondition` is a final answer: the provisioner keeps the claim's
 #   node and asks again, at most 5 minutes apart, until room appears, and
-#   stops asking for a claim that was deleted. The refusal comes before
-#   anything is made, so no volume is in progress for a later call to finish.
+#   stops asking for a claim that was deleted. No volume is then in progress
+#   for a later call to finish: the refusal comes before anything is made, or,
+#   for a copy that a restart of the node's driver left at its source's size,
+#   after the driver has asked for that copy's deletion.
 #
 # Each change is a patch the build applies with `git apply`, which applies a
 # hunk, at whatever offset, only where its context and the lines it replaces

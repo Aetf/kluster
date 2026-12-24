@@ -1291,7 +1291,7 @@ CLAIM_FILLING_SHARE = 0.85
 
 #: A node's thin pool as TopoLVM's driver on it serves it: its size, and how
 #: much of its data space and of its metadata space is in use, in percent
-#: (`internal/runners/metrics_exporter.go` at TopoLVM v0.42.1).
+#: (`internal/runners/metrics_exporter.go` at TopoLVM v0.43.0).
 POOL_SIZE = 'topolvm_thinpool_size_bytes'
 POOL_DATA_PERCENT = 'topolvm_thinpool_data_percent'
 POOL_METADATA_PERCENT = 'topolvm_thinpool_metadata_percent'
@@ -1312,7 +1312,7 @@ def _of_driver(metric: str, *matchers: str) -> str:
 
 #: The nodes whose driver has read its pool within `POOL_READ_WINDOW`.
 #:
-#: **A workaround for a defect of TopoLVM**: at v0.42.1 one listing of the
+#: **A workaround for a defect of TopoLVM**: at v0.43.0 one listing of the
 #: node's LVM that fails ends every later one until the driver's pod restarts
 #: (`Watch` in `internal/lvmd/vgservice.go`, whose error
 #: `internal/lvmd/embed.go` logs and drops), while the pod stays ready, its

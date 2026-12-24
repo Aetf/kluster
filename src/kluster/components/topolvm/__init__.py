@@ -147,7 +147,7 @@ def chart_values(image: ImagePin) -> Mapping[str, object]:
     `lvmd` is embedded (`node.lvmdEmbedded`). Why, and what a bump of the
     release reads again, is cluster/storage.md §3.4; the check a separate one
     makes at its start is upstream's
-    [`root.go`](https://github.com/topolvm/topolvm/blob/v0.42.1/cmd/lvmd/app/root.go).
+    [`root.go`](https://github.com/topolvm/topolvm/blob/v0.43.0/cmd/lvmd/app/root.go).
     """
     return {
         # Each container's image is this one unless `image.csi` names
