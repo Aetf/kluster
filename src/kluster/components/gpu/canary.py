@@ -66,6 +66,7 @@ from kluster.lib.k8s import (
     Memory,
     Resources,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
 )
@@ -149,7 +150,10 @@ def _container(
     )
 
 
-def _job(video_image: ImagePin, compute_image: ImagePin, gpu: GpuRequest) -> k8s.batch.v1.JobTemplateSpecArgs:
+def _job(
+    video_image: ImagePin, compute_image: ImagePin, gpu: GpuRequest, *, run: pulumi.Input[str]
+) -> k8s.batch.v1.JobTemplateSpecArgs:
+    """The canary's run: each container works on the GPU `gpu` requests, by its program in the ConfigMap `run`."""
     containers = [
         _container('video', video_image, gpu, ['sh', f'{_DIRECTORY}/{_VIDEO}']),
         _container(
@@ -180,7 +184,7 @@ def _job(video_image: ImagePin, compute_image: ImagePin, gpu: GpuRequest) -> k8s
                     volumes=[
                         k8s.core.v1.VolumeArgs(
                             name='run',
-                            config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=GPU_CANARY.cronjob),
+                            config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=run),
                         )
                     ],
                 ),
@@ -234,9 +238,9 @@ class GpuCanary(Component, pulumi_type='kluster:gpu:GpuCanary'):
         namespace = self.namespace.namespace.metadata.name
 
         self.gpu = gpu_request(f'{name}-gpu', namespace=namespace, opts=self.child_opts())
-        self.run = k8s.core.v1.ConfigMap(
+        self.run = immutable_config_map(
             f'{name}-run',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=GPU_CANARY.cronjob, namespace=namespace),
+            namespace=namespace,
             data={
                 program: templates.load('kluster.components.gpu', f'templates/{program}')
                 for program in (_VIDEO, _COMPUTE)
@@ -253,7 +257,7 @@ class GpuCanary(Component, pulumi_type='kluster:gpu:GpuCanary'):
                 starting_deadline_seconds=int(starting.total_seconds()) if starting is not None else None,
                 successful_jobs_history_limit=1,
                 failed_jobs_history_limit=3,
-                job_template=_job(video_image, compute_image, self.gpu),
+                job_template=_job(video_image, compute_image, self.gpu, run=self.run.metadata.name),
             ),
             opts=self.child_opts(depends_on=[self.run, *after]),
         )

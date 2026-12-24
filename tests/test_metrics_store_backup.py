@@ -201,7 +201,7 @@ def store_spec(run: Run, store: str) -> dict[str, Any]:
 
 @pytest.mark.timeout(CASE_TIMEOUT)
 @pytest.mark.parametrize('store', STORES)
-def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine, tmp_path: Path, store: str) -> None:
+def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine, store: str) -> None:
     """`vmrestore` writes files their owner alone may read, which the store's snapshots link to, and the backup is not their owner.
 
     A `vmbackup` that cannot read one has already deleted the marker that the
@@ -216,8 +216,6 @@ def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine
         "the backup runs as its pod's user"
     )
     user, group = (int(pod['securityContext'][it]) for it in ('runAsUser', 'runAsGroup'))
-    script = tmp_path / 'restore.sh'
-    _ = script.write_text(stores.SHELL['restore.sh'])
 
     snapshot = machine.snapshot(FIRST)
     _ = machine.must(VMBACKUP, f'-storageDataPath={FIRST}', f'-snapshotName={snapshot}', f'-dst={TAKEN}', NO_SERVER)
@@ -225,12 +223,8 @@ def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine
     # The claim's root as the kubelet gives it to the store's group, and the work volume as the check leaves it.
     given = int(spec['securityContext']['fsGroup'])
     _ = machine.must('install', '-d', '-g', str(given), '-m', '2770', stores.DATA_DIR)
-    _ = machine.must('mkdir', '-p', stores.WORK_DIR, stores.SHELL_DIR)
+    _ = machine.must('mkdir', '-p', stores.WORK_DIR)
     _ = machine.must('sh', '-c', f'echo restore >{stores.WORK_DIR}/decision')
-    _ = process_sessions.run(
-        ['podman', 'cp', str(script), f'{machine.name}:{stores.SHELL_DIR}/restore.sh'],
-        timeout=COMMAND_TIMEOUT, check=True,
-    )  # fmt: skip
     declared = [f'-src={TAKEN}' if arg.startswith('-src=') else arg for arg in restore['command']]
     settings = [f'{it["name"]}={it["value"]}' for it in restore['env'] if 'value' in it]
     _ = machine.must('env', *settings, *declared, NO_SERVER)

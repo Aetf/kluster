@@ -544,22 +544,34 @@ holds the provider's mechanism. `reloader` is for a Secret a controller
 in the cluster writes, whose content the program never holds and which
 changes outside a run; as installed here it rolls on an update of an
 object and never on a create. A workload carries the annotation of
-`reloader` only where it reads such a Secret. A reader that ends reads
-the object as it is at its next start: a CronJob's pod, and an entry of
-`initContainers` that carries nothing of the object into what a
-container of the pod then reads: a restore's scripts decide what is
-restored, and the store that then starts reads none of them. An entry of
+`reloader` only where it reads such a Secret. An entry of
 `initContainers` that merges the object into what a container then
-reads leaves that container running on what it read, and its pod is
-within the rule. A reader that follows
-the object needs no roll: a sidecar loading by label, or a process that
-reads a file of the object's mounted directory again as it runs, since
-the kubelet keeps that directory current. A file mounted by `subPath` is
-never updated, so nothing that reads through one follows the object. For
-a `ConfigMap` or Secret a chart renders for such a container, the roll
-is the chart's: the pod template carries a checksum of it, by the
-chart's own switch where it has one, and otherwise by a value the chart
-renders as a template.
+reads leaves that container running on what it read. A reader that
+follows the object needs no roll: a sidecar loading by label, or a
+process that reads a file of the object's mounted directory again as it
+runs, since the kubelet keeps that directory current. A file mounted by
+`subPath` is never updated, so nothing that reads through one follows
+the object. For a `ConfigMap` or Secret a chart renders for such a
+container, the roll is the chart's: the pod template carries a checksum
+of it, by the chart's own switch where it has one, and otherwise by a
+value the chart renders as a template.
+
+**A `ConfigMap` the program writes for a reader that ends is declared
+the same way, though no container is left running on it**: a CronJob's
+pod, and an entry of `initContainers` that carries nothing of the object
+into what a container of the pod then reads. What such an object holds
+is written against the template that names it, a script against the
+variables, the arguments, the mounts and the image its container is
+given. Under a stated name the object is replaced ahead of that
+template, and stays ahead of it for as long as an apply that stopped
+part way is left: a pod of the old template starts on the new script,
+and a script that newly reads a variable runs where none is set. Under
+a generated name each template names the object written with it, and
+the old object stays until a run completes. Where the program digests
+the spec that would name the object, so that the spec holds no value
+known only at the apply, the script is the container's command and no
+object holds it. A Secret is left out, since a credential means the same
+to every template.
 
 **A resource with a stated physical name, on a target that refuses a
 second object under one name or adopts the existing one, is replaced
@@ -723,8 +735,9 @@ The architecture reviewer's standing questions, for the review stage
     ([declarative/workloads.md](../declarative/workloads.md) §1)?
 -   Does every `ConfigMap` or Secret the program writes for a container
     that keeps running on what it read at its start carry no stated
-    name, does the pod template of a chart's workload change with each
-    `ConfigMap` or Secret the chart renders for such a container, and
-    does a workload carry the annotation of `reloader` only for a Secret
-    a controller writes?
+    name, and every `ConfigMap` it writes for a reader that ends, does
+    the pod template of a chart's workload change with each `ConfigMap`
+    or Secret the chart renders for such a container, and does a
+    workload carry the annotation of `reloader` only for a Secret a
+    controller writes?
 -   Do the comments say anything the code already says?

@@ -4,9 +4,8 @@ What both stacks need: checking the kubeconfig their Kubernetes provider is
 opened with and reading when its client certificate expires, installing a
 pinned upstream chart with its objects created in the order they need
 (`kluster.lib.install_order`), reaching into what one rendered, creating a
-namespace at its Pod Security level, declaring the ConfigMap a running
-container reads at its start (`immutable_config_map`), declaring a SealedSecret
-in the shape
+namespace at its Pod Security level, declaring the ConfigMap a pod mounts by a
+generated name (`immutable_config_map`), declaring a SealedSecret in the shape
 [declarative/cluster-infra.md](../../docs/declarative/cluster-infra.md) §1.1
 fixes -- for a row of the sealed census, from the row -- labeling a Service
 into a Cilium load-balancer pool, and stating the constraints on the nodes a
@@ -1069,23 +1068,27 @@ def immutable_config_map(
     """A ConfigMap whose content never changes, under a name the provider generates.
 
     For a container that reads its configuration at its start and keeps
-    running on what it read. The pod names the object by this resource's
-    `metadata.name`, the one name it has, so a change of `data` reaches the
-    pod through its template:
+    running on what it read, and for one that ends, a CronJob's or an init
+    container, whose script is written against the template that runs it. The
+    pod names the object by this resource's `metadata.name`, the one name it
+    has, so a change of `data` reaches the pod through its template:
 
     -   The provider replaces an immutable ConfigMap whose data changes,
         whatever `enableConfigMapMutable` says, so the object never changes
         under its name, and the API server refuses an edit by hand.
     -   With no stated name, the replacement is created under a new
         generated name before the old object is deleted. The pod template
-        that names it changes with it, so the workload rolls onto the new
-        content inside the run, which waits for the rollout, and the old
-        object stays until the pods that read it are gone.
+        that names it changes with it, so a workload rolls onto the new
+        content inside the run, which waits for the rollout, and a CronJob's
+        next run mounts it. The old object is deleted at the end of a run
+        that completes, so until then a pod of the old template reads what
+        was written with it.
 
     Under a stated name the provider deletes the object and creates it
-    again, nothing in the pod template changes, and the pods keep what
-    they read at their start: a controller that rolls a workload on an
-    update of what it reads, as Reloader does, sees no update either.
+    again, and nothing in the pod template changes. The pods that run keep
+    what they read at their start: a controller that rolls a workload on an
+    update of what it reads, as Reloader does, sees no update either. A pod
+    that starts reads the new content, whatever template it was made from.
 
     :param resource_name: The logical name, which carries the declaring
         component's name. It is also the prefix of the generated name.

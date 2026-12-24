@@ -40,10 +40,11 @@ No security context either run declares, a pod's, a container's, a mover's or
 one in a chart's values, states the user or a group the node exporter runs as
 (declarative/cluster-infra.md §0).
 
-Both runs are under the autonaming monitor, and a workload's pod in either
-names each ConfigMap it reads by the name the provider generates for one the
-run declares immutable with no stated name (style/pulumi.md, "Resources and
-their contents").
+Both runs, and one of the GPU canary, which neither declares, are under the
+autonaming monitor. A workload's or a CronJob's pod in any of them names each
+ConfigMap it reads by the name the provider generates for one the run declares
+immutable with no stated name (style/pulumi.md, "Resources and their
+contents").
 
 Literals written here are the upstream projects' contracts: the key the GPU's
 device plugin offers, Kubernetes' and CloudNativePG's field names, VolSync's.
@@ -73,10 +74,14 @@ from kluster import conventions
 from kluster.components import apps
 from kluster.components.apps import UPLINK_DOWN, storage
 from kluster.components.apps.authelia import Authelia
+from kluster.components.apps.database import DRILL_ADMISSION_LABEL
 from kluster.components.gpu import GPU_RESOURCE
+from kluster.components.gpu.canary import GpuCanary
+from kluster.components.monitoring import dashboard
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.sso import Client
 from kluster.lib.k8s import Constraints
+from kluster.lib.versions import ImagePin
 from putils import Component
 
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
@@ -296,6 +301,16 @@ async def program() -> Program:
         [await _declared(monitor, it) for found in declared.values() for it in found],
         monitor,
     )
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def canary() -> Recorder:
+    """The GPU canary, which the `apps` program declares beside its applications."""
+    monitor = await run_with(Autonaming(), stack='apps')
+    image = ImagePin('registry.example.invalid/canary', 'v9.38.0', f'sha256:{"c" * 64}')
+    async with declaring():
+        _ = GpuCanary('gpu-canary', video_image=image, compute_image=image, after=[])
+    return monitor
 
 
 class _OptionalClient:
@@ -737,15 +752,20 @@ WORKLOADS = (DEPLOYMENT, STATEFUL_SET, DAEMON_SET)
 
 
 def config_maps_named(spec: Mapping[str, Any]) -> set[str]:
-    """Every ConfigMap a pod spec names: a volume's, whole or projected, and a source of a container's environment."""
-    containers = [*spec.get('initContainers', []), *spec['containers']]
+    """Every ConfigMap a pod spec, or a store's, names: a volume's, whole or projected, and a source of a container's environment.
+
+    A store's holds the containers it adds to the operator's own, and a list
+    of ConfigMaps the operator mounts, `configMaps`.
+    """
+    containers = [*spec.get('initContainers', []), *spec.get('containers', [])]
     sources = [
         source
         for volume in spec.get('volumes', [])
         for source in (volume, *volume.get('projected', {}).get('sources', []))
     ]
     return (
-        {source['configMap']['name'] for source in sources if 'configMap' in source}
+        set(spec.get('configMaps', []))
+        | {source['configMap']['name'] for source in sources if 'configMap' in source}
         | {
             it['configMapRef']['name']
             for container in containers
@@ -770,32 +790,42 @@ def by_generated_name(monitor: Recorder) -> set[tuple[str, str]]:
     }
 
 
-def test_each_configmap_a_workloads_pod_names_is_one_the_run_declares_immutable_under_a_generated_name(
-    program: Program, applied: Run
-) -> None:
-    """A workload's pod reaches the configuration the program writes for it by the name the provider generates, so a change of content rolls it inside the run.
+def _pod_specs(monitor: Recorder) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
+    """The pod spec of each workload and each CronJob the run declares, by its namespace and name."""
+    for typ in (*WORKLOADS, CRONJOB):
+        for it in monitor.of_type(typ):
+            spec = it.inputs['spec']['jobTemplate']['spec'] if typ == CRONJOB else it.inputs['spec']
+            yield it.inputs['metadata']['namespace'], it.inputs['metadata']['name'], spec['template']['spec']
 
-    The rule is style/pulumi.md's, under "Resources and their contents". Read
-    over the pod template of every Deployment, StatefulSet and DaemonSet of
-    both runs, the `k8s-base` program's node check among them, whichever of
-    its containers reads the ConfigMap: an init container runs at the pod's
-    start alone, and what one merges into the server's configuration is what
-    the server then runs on. Both runs are under the autonaming monitor, so a
-    ConfigMap the program declares with no stated name is named as the
-    provider would name it, and the relation is positive: a pod that names it
-    by anything else, such as the literal a stated name left behind, names no
-    ConfigMap of the run, and neither does a pod that names one the program
-    declares under a stated name, or declares mutable.
+
+def test_each_configmap_a_pod_names_is_one_the_run_declares_immutable_under_a_generated_name(
+    program: Program, applied: Run, canary: Recorder
+) -> None:
+    """A pod reaches what the program writes for it by the name the provider generates, so each template names the object written with it.
+
+    The rule is style/pulumi.md's, under "Resources and their contents": a
+    change of content rolls a workload inside the run, and no run of a
+    CronJob starts on a script written for another template. Read over the
+    pod template of every Deployment, StatefulSet, DaemonSet and CronJob of
+    the runs, and over the spec of each of the stack's stores, whose pod the
+    operator renders from it, whichever of the containers reads the
+    ConfigMap. Every run is under the autonaming monitor, so a ConfigMap the
+    program declares with no stated name is named as the provider would name
+    it, and the relation is positive: a pod that names it by anything else,
+    such as the literal a stated name left behind, names no ConfigMap of the
+    run, and neither does a pod that names one the program declares under a
+    stated name, or declares mutable.
     """
-    runs = {'apps': program.monitor, 'k8s-base': applied.monitor}
+    runs = {'apps': program.monitor, 'k8s-base': applied.monitor, 'gpu canary': canary}
+    specs = {label: list(_pod_specs(monitor)) for label, monitor in runs.items()}
+    specs['k8s-base'] += [
+        (conventions.MONITORING_NAMESPACE, store, _store(applied, store)) for store in ('recent', 'history', 'logs')
+    ]
     named = {
         label: {
-            (it.inputs['metadata']['namespace'], it.inputs['metadata']['name'], config_map)
-            for typ in WORKLOADS
-            for it in monitor.of_type(typ)
-            for config_map in config_maps_named(it.inputs['spec']['template']['spec'])
+            (namespace, name, config_map) for namespace, name, spec in found for config_map in config_maps_named(spec)
         }
-        for label, monitor in runs.items()
+        for label, found in specs.items()
     }
     unnamed = {
         label: sorted(it for it in named[label] if (it[0], it[2]) not in by_generated_name(runs[label]))
@@ -804,6 +834,33 @@ def test_each_configmap_a_workloads_pod_names_is_one_the_run_declares_immutable_
 
     assert all(named.values()), named
     assert unnamed == {label: [] for label in runs}
+
+
+def test_each_configmap_declared_under_a_stated_name_is_one_its_readers_find_by_a_label(
+    program: Program, applied: Run, canary: Recorder
+) -> None:
+    """A ConfigMap a pod reads by name has none stated, however its template carries the name.
+
+    A program may take the name as an argument, as the provisioner of
+    `local-path` does, which no field of its pod's template shows to name a
+    ConfigMap. What states a name carries the label its readers select it by:
+    the sidecar's, on a dashboard Grafana loads, or the admission policy's,
+    on a restore drill's parameters.
+    """
+    stated = [
+        it.inputs['metadata']
+        for monitor in (program.monitor, applied.monitor, canary)
+        for it in monitor.of_type(CONFIG_MAP)
+        if 'name' in it.inputs['metadata']
+    ]
+
+    assert stated
+    assert [
+        it
+        for it in stated
+        if dashboard.SIDECAR_LABEL not in (labels := it.get('labels', {})).items()
+        and DRILL_ADMISSION_LABEL not in labels
+    ] == []
 
 
 #: The fields that give a pod's processes a user or a group: those of a pod's

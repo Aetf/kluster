@@ -6434,8 +6434,8 @@ behind, and a rebuild would restore it only as far as its last success
    sealing-key restore` answers where the cluster lacks the escrowed key
    (credentials.md §4); the stores' keys, `vmsingle-auth-keys`, which
    the program declares beside the stores; or the scripts' `ConfigMap`,
-   `metrics-backup-shell`. `mise x -- kubectl -n monitoring describe
-   pod` names which.
+   whose name is generated (§4). `mise x -- kubectl -n monitoring
+   describe pod` names which.
 5. **The store did not answer.** The snapshot is taken through the
    store's Service, by the run's `snapshot-create` container, and the
    history store's rows are read there first, by its `backup-check`, so

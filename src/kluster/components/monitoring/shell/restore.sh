@@ -10,9 +10,6 @@
 # alone may read. A file's owner and what other users may do with it stay as
 # they were. The store does not start where this fails.
 set -eu
-# A pod made before this script read `DATA` does not set it, and mounts its
-# data where the operator mounts every store's (`stores.DATA_DIR`).
-DATA=${DATA:-/victoria-metrics-data}
 
 decision=$(cat "$WORK/decision")
 case $decision in

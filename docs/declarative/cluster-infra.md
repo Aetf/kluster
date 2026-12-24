@@ -316,8 +316,9 @@ classes its objects fall into (§1.2):
     `CAP_SYS_PTRACE`. The node exporter is neither: it runs as a user
     and group of its own (§0), holds no capability and can gain none.
     What the node exporter still sees of these pods is their commands:
-    the scripts' paths, the store's address and the bucket's, and the
-    name of the snapshot, none of them secret.
+    the paths of the backup's scripts, the whole text of the restore's,
+    the store's address and the bucket's, and the name of the snapshot,
+    none of them secret.
     Each backup job is a row of the scheduled-job family below: a failed run
     raises `MetricsBackupFailed`, and a backup older than an hour and a
     half `MetricsBackupStale` ([operations.md](../operations.md) §6.2),

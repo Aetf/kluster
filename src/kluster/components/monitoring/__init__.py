@@ -1055,15 +1055,12 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             bucket=str(bucket_image),
             snapshot=str(snapshot_image),
         )
-        self.shell = k8s.core.v1.ConfigMap(
+        self.shell = immutable_config_map(
             f'{name}-backup-shell',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=stores.SHELL_CONFIGMAP, namespace=self.namespace.metadata.name),
-            data=dict(stores.SHELL),
+            namespace=self.namespace.metadata.name,
+            data=stores.SHELL,
             opts=self.child_opts(depends_on=[self.namespace]),
         )
-        # What a store's pod mounts or reads before it starts: the restore's
-        # scripts and key.
-        restored = [self.shell, self.writer_key]
         # Behind the sealing controller, whose chart defines the kind, and the
         # namespace the values are sealed to; declared only for a client.
         self.grafana_client = (
@@ -1103,14 +1100,14 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             ),
             # Behind Grafana's Secrets, which its pod reads at start, and the
             # stores' keys, which vmsingle mounts and does not start without, and
-            # the recent store's restore.
+            # the key the recent store's restore reads the bucket with.
             opts=self.child_opts(
                 depends_on=[
                     *after,
                     self.grafana_admin,
                     *([] if self.grafana_client is None else [self.grafana_client]),
                     self.auth_keys,
-                    *restored,
+                    self.writer_key,
                 ]
             ),
         )
@@ -1313,14 +1310,14 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                     restore=stores.restore_containers(history, images=images),
                 ),
             ),
-            opts=self.child_opts(depends_on=[self.chart, self.auth_keys, *restored]),
+            opts=self.child_opts(depends_on=[self.chart, self.auth_keys, self.writer_key]),
         )
         self.backups = [
             k8s.batch.v1.CronJob(
                 f'{name}-{store.backup.cronjob}',
                 metadata=k8s.meta.v1.ObjectMetaArgs(name=store.backup.cronjob, namespace=self.namespace.metadata.name),
-                spec=_backup_cronjob(store, images=images),
-                opts=self.child_opts(depends_on=[self.chart, self.history, *restored]),
+                spec=_backup_cronjob(store, images=images, shell=self.shell.metadata.name),
+                opts=self.child_opts(depends_on=[self.chart, self.history, self.shell, self.writer_key]),
             )
             for store in (recent, history)
         ]
@@ -1505,12 +1502,13 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         )
 
 
-def _backup_cronjob(store: Store, *, images: stores.Images) -> k8s.batch.v1.CronJobSpecArgs:
+def _backup_cronjob(store: Store, *, images: stores.Images, shell: pulumi.Input[str]) -> k8s.batch.v1.CronJobSpecArgs:
     """The store's backup every hour at its minute, one run at a time, cut off before the next is due.
 
-    A failed run is left to the next hour's. A run that hangs is cut off at
-    its row's deadline (`Store.backup`), which `Forbid` would otherwise let
-    hold every later run back.
+    `shell` is the name of the ConfigMap holding its scripts. A failed run is
+    left to the next hour's. A run that hangs is cut off at its row's deadline
+    (`Store.backup`), which `Forbid` would otherwise let hold every later run
+    back.
     """
     return k8s.batch.v1.CronJobSpecArgs(
         schedule=store.schedule,
@@ -1523,6 +1521,7 @@ def _backup_cronjob(store: Store, *, images: stores.Images) -> k8s.batch.v1.Cron
                     spec=stores.backup_pod(
                         store,
                         images=images,
+                        shell=shell,
                         snapshot_key=(AUTH_KEYS_SECRET, 'snapshotAuthKey'),
                     ),
                 ),

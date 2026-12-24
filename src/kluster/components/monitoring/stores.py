@@ -61,8 +61,13 @@ rclone, `vmbackup` and `vmrestore` read the writer key from their
 environment, and the snapshot steps, in curl's image, read the store's
 snapshot key from its Secret, mounted as a file. The scripts are shell
 because the images carry no other interpreter: busybox, and the one binary
-each. They are one ConfigMap, the scripts of `shell/`, which the jobs and
-the init containers mount.
+each. They are the files of `shell/`. A backup's are one ConfigMap (`SHELL`),
+which its pod mounts by the name the provider generates. A restore's two are
+the commands of its init containers (`_inlined`), since a store's spec is
+digested in the program (`operator_updates`) and so can name no object whose
+name is known only at the apply (style/pulumi.md, "Resources and their
+contents"), so a change to either restarts both stores, which start on the
+data they hold.
 """
 
 from __future__ import annotations
@@ -72,6 +77,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
@@ -92,7 +98,6 @@ __all__ = (
     'HISTORY_CLASS',
     'RECENT_RETENTION',
     'SHELL',
-    'SHELL_CONFIGMAP',
     'SHELL_DIR',
     'SHELL_MODE',
     'SHELL_VOLUME',
@@ -111,7 +116,6 @@ __all__ = (
     'history_remote_write',
     'restore_containers',
     'restore_volumes',
-    'shell_volume',
     'stores',
     'vmagent_service',
     'vmagent_url',
@@ -136,8 +140,7 @@ RECENT_RETENTION = dt.timedelta(days=31)
 DATA_DIR = '/victoria-metrics-data'
 DATA_VOLUME = 'data'
 
-#: The ConfigMap holding the scripts, the volume it is mounted as, and where.
-SHELL_CONFIGMAP = 'metrics-backup-shell'
+#: The volume a backup's pod mounts its scripts' ConfigMap as, and where.
 SHELL_VOLUME = 'backup-shell'
 SHELL_DIR = '/opt/kluster/metrics-backup'
 #: The mode the scripts are mounted with: readable and executable.
@@ -153,8 +156,20 @@ WORK_DIR = '/work'
 SNAPSHOT_KEY_VOLUME = 'snapshot-key'
 SNAPSHOT_KEY_DIR = '/opt/kluster/snapshot-key'
 
-#: The scripts, by file name, as the ConfigMap carries them.
-SHELL: Mapping[str, str] = templates.render_tree('kluster.components.monitoring', 'shell')
+#: The two scripts of a store's restore, by file name, each the command of an
+#: init container.
+_RESTORE_SHELL: Mapping[str, str] = {
+    name: templates.load('kluster.components.monitoring', f'shell/{name}')
+    for name in ('restore-check.sh', 'restore.sh')
+}
+
+#: The scripts of a store's backup, by file name, as their ConfigMap carries
+#: them: every other script of `shell/`.
+SHELL: Mapping[str, str] = {
+    name: text
+    for name, text in templates.render_tree('kluster.components.monitoring', 'shell').items()
+    if name not in _RESTORE_SHELL
+}
 
 #: The user and group the restore's check, in rclone's image, runs as, rather
 #: than the image's own, root: `nobody`, whose home the image's `/etc/passwd`
@@ -359,11 +374,6 @@ def history_remote_write(history: Store) -> dict[str, Any]:
     return {'url': f'{history.url}/api/v1/write', 'inlineUrlRelabelConfig': history_relabeling()}
 
 
-def shell_volume() -> dict[str, Any]:
-    """The scripts' ConfigMap as a pod's volume, each script executable."""
-    return {'name': SHELL_VOLUME, 'configMap': {'name': SHELL_CONFIGMAP, 'defaultMode': SHELL_MODE}}
-
-
 #: The work volume's source: memory, a few files' worth of it. What the steps
 #: leave there, a decision, a count of rows, the snapshot's name and the
 #: store's exposition, ends with the pod.
@@ -422,29 +432,50 @@ def _bucket_url(store: Store) -> str:
     return f's3://{WRITER_KEY.bucket}/{store.repository}'
 
 
-def _mounts(*, data: bool, data_read_only: bool = True, snapshot_key: bool = False) -> list[dict[str, Any]]:
-    """The scripts and the work directory, and the store's data and its snapshot key where the container reads them."""
+def _mounts(
+    *, data: bool, data_read_only: bool = True, shell: bool = True, snapshot_key: bool = False
+) -> list[dict[str, Any]]:
+    """The work directory, and the backup's scripts, the store's data and its snapshot key where the container reads them."""
     return [
         *([{'name': DATA_VOLUME, 'mountPath': DATA_DIR, 'readOnly': data_read_only}] if data else []),
-        {'name': SHELL_VOLUME, 'mountPath': SHELL_DIR, 'readOnly': True},
+        *([{'name': SHELL_VOLUME, 'mountPath': SHELL_DIR, 'readOnly': True}] if shell else []),
         {'name': WORK_VOLUME, 'mountPath': WORK_DIR},
         *([{'name': SNAPSHOT_KEY_VOLUME, 'mountPath': SNAPSHOT_KEY_DIR, 'readOnly': True}] if snapshot_key else []),
     ]
 
 
-def _bucket_step(name: str, script: str, settings: Mapping[str, str], *, image: str, data: bool) -> dict[str, Any]:
+def _inlined(script: str, *arguments: str) -> list[str]:
+    """The command that runs the text of `script`, one of a restore's, with `arguments`.
+
+    Two programs read a store's command before its shell does, and a script
+    that holds `{{` or `$$` is refused here. The stack's chart renders the
+    recent store's spec as a template, in which `{{` opens an action
+    (`templates/_helpers.tpl` L339 at stack chart 0.91.2). The kubelet makes
+    one `$` of two, and leaves a `$(…)` that names no variable of the
+    container as it is (`command` of Kubernetes' `Container`).
+    """
+    text = _RESTORE_SHELL[script]
+    if rewritten := [it for it in ('{{', '$$') if it in text]:
+        raise ValueError(f"{script} is a store's command, which holds no {' or '.join(rewritten)}")
+    return ['/bin/sh', '-c', text, script, *arguments]
+
+
+def _bucket_step(
+    name: str, script: str, settings: Mapping[str, str], *, image: str, data: bool, inlined: bool = False
+) -> dict[str, Any]:
     """A container in rclone's image that runs `script` with `settings` beside the bucket's remote.
 
-    It mounts the scripts and the work volume, and the store's data,
-    read-only, where `data` holds. Its `resources` is a `Resources`, which the
-    container's spelling renders where it is given.
+    It mounts the work volume, the scripts' ConfigMap unless its command holds
+    the script (`inlined`), and the store's data, read-only, where `data`
+    holds. Its `resources` is a `Resources`, which the container's spelling
+    renders where it is given.
     """
     return {
         'name': name,
         'image': image,
-        'command': ['/bin/sh', f'{SHELL_DIR}/{script}'],
+        'command': _inlined(script) if inlined else ['/bin/sh', f'{SHELL_DIR}/{script}'],
         'env': [*_settings({'BUCKET': _BUCKET, **settings, 'WORK': WORK_DIR}), *_bucket_env()],
-        'volumeMounts': _mounts(data=data),
+        'volumeMounts': _mounts(data=data, shell=not inlined),
         'resources': memory.BUCKET_STEP,
     }
 
@@ -476,22 +507,22 @@ def restore_containers(store: Store, *, images: Images) -> list[dict[str, Any]]:
                 {'DATA': DATA_DIR, 'PREFIX': f'{store.repository}/'},
                 image=images.bucket,
                 data=True,
+                inlined=True,
             ),
             'securityContext': {'runAsUser': BUCKET_USER, 'runAsGroup': BUCKET_USER, 'runAsNonRoot': True},
         },
         {
             'name': 'restore',
             'image': images.restore,
-            'command': [
-                '/bin/sh',
-                f'{SHELL_DIR}/restore.sh',
+            'command': _inlined(
+                'restore.sh',
                 _VMRESTORE,
                 f'-src={_bucket_url(store)}',
                 f'-storageDataPath={DATA_DIR}',
                 f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
-            ],
+            ),
             'env': [*_settings({'DATA': DATA_DIR, 'WORK': WORK_DIR}), *_writer_env()],
-            'volumeMounts': _mounts(data=True, data_read_only=False),
+            'volumeMounts': _mounts(data=True, data_read_only=False, shell=False),
             'resources': memory.VMRESTORE,
         },
     ]
@@ -500,7 +531,7 @@ def restore_containers(store: Store, *, images: Images) -> list[dict[str, Any]]:
 
 def restore_volumes() -> list[dict[str, Any]]:
     """What a store's restore mounts beside the store's own data volume."""
-    return [shell_volume(), work_volume()]
+    return [work_volume()]
 
 
 def _typed_env(env: list[dict[str, Any]]) -> list[k8s.core.v1.EnvVarArgs]:
@@ -534,11 +565,14 @@ def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
     )
 
 
-def backup_pod(store: Store, *, images: Images, snapshot_key: tuple[str, str]) -> k8s.core.v1.PodSpecArgs:
+def backup_pod(
+    store: Store, *, images: Images, shell: pulumi.Input[str], snapshot_key: tuple[str, str]
+) -> k8s.core.v1.PodSpecArgs:
     """The pod of `store`'s backup job: `vmbackup` of a snapshot of the claim, mounted read-only, and around it the refusal to shrink.
 
     Every container that reaches the bucket reads the writer key
-    (`WRITER_KEY`) from its Secret. `snapshot_key` is the Secret and the key
+    (`WRITER_KEY`) from its Secret. `shell` is the name of the ConfigMap
+    holding the scripts (`SHELL`). `snapshot_key` is the Secret and the key
     in it that hold the store's snapshot key, which the pod mounts as a file,
     that key alone. A store whose backup refuses to shrink is
     checked ahead of the backup and its rows recorded after it, by containers
@@ -581,7 +615,7 @@ def backup_pod(store: Store, *, images: Images, snapshot_key: tuple[str, str]) -
         ),
         SHELL_VOLUME: k8s.core.v1.VolumeArgs(
             name=SHELL_VOLUME,
-            config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=SHELL_CONFIGMAP, default_mode=SHELL_MODE),
+            config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=shell, default_mode=SHELL_MODE),
         ),
         WORK_VOLUME: k8s.core.v1.VolumeArgs(
             name=WORK_VOLUME, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(medium=_WORK_MEDIUM, size_limit=_WORK_SIZE)

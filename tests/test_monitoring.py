@@ -19,6 +19,7 @@ import dataclasses
 import datetime as dt
 import http.client
 import http.server
+import itertools
 import json
 import os
 import re
@@ -2755,13 +2756,19 @@ def _env(container: Mapping[str, Any]) -> dict[str, Any]:
     return {it['name']: it.get('value', it.get('valueFrom')) for it in container['env']}
 
 
-def _reaches_the_bucket(container: Mapping[str, Any]) -> bool:
-    """Whether `container` runs `vmbackup` or `vmrestore`, or a script that calls `rclone`."""
+def _scripts(container: Mapping[str, Any]) -> list[str]:
+    """The text of each script `container` runs: one its command holds, and one its command names in the backup's ConfigMap."""
     from kluster.components.monitoring import stores
 
-    scripts = [arg.rsplit('/', 1)[-1] for arg in container['command'] if arg.startswith(f'{stores.SHELL_DIR}/')]
+    command = container['command']
+    held = [text for option, text in itertools.pairwise(command) if option == '-c']
+    return [*held, *(stores.SHELL[Path(arg).name] for arg in command if arg.startswith(f'{stores.SHELL_DIR}/'))]
+
+
+def _reaches_the_bucket(container: Mapping[str, Any]) -> bool:
+    """Whether `container` runs `vmbackup` or `vmrestore`, or a script that calls `rclone`."""
     return any(arg in ('/vmbackup-prod', '/vmrestore-prod') for arg in container['command']) or any(
-        re.search(r'^[^#\n]*\brclone ', stores.SHELL[script], re.MULTILINE) for script in scripts
+        re.search(r'^[^#\n]*\brclone ', script, re.MULTILINE) for script in _scripts(container)
     )
 
 
@@ -3064,7 +3071,8 @@ class Pod:
     the stand's (`store`), and each half of the writer key as the server's
     key's (`halves`). Each Secret volume of `volumes` is laid out as the
     kubelet lays it out, a file per item, holding `SNAPSHOT_KEY`, and a
-    container sees it at its mount path.
+    container sees it at its mount path. `scripts` holds the files of the
+    ConfigMap the pod mounts, by name; a restore's pod mounts none.
     """
 
     def __init__(
@@ -3074,6 +3082,7 @@ class Pod:
         init: Sequence[Mapping[str, Any]],
         main: Sequence[Mapping[str, Any]] = (),
         volumes: Sequence[Mapping[str, Any]] = (),
+        scripts: Mapping[str, str] | None = None,
     ) -> None:
         from kluster.components.monitoring import stores
 
@@ -3086,7 +3095,7 @@ class Pod:
         shell, self.fakes, self.rclone = tmp_path / 'shell', tmp_path / 'bin', tmp_path / 'rclone'
         for directory in (self.state, self.data, self.work, shell, self.fakes, self.rclone):
             directory.mkdir(parents=True, exist_ok=True)
-        for name, text in stores.SHELL.items():
+        for name, text in (scripts or {}).items():
             _ = (shell / name).write_text(text)
         for directory, name, text in (
             (self.fakes, 'vmrestore', FAKE_BINARY),
@@ -3224,7 +3233,8 @@ def _backup_pod(run: Run, store: str, tmp_path: Path, stand: Stand) -> Pod:
         if it.inputs['metadata']['name'] == schedule.METRICS_BACKUPS[store].cronjob
     ]
     pod = job['spec']['jobTemplate']['spec']['template']['spec']
-    return Pod(tmp_path, stand, pod.get('initContainers', []), pod['containers'], pod['volumes'])
+    _, shell = _mounted_config_map(run, pod)
+    return Pod(tmp_path, stand, pod.get('initContainers', []), pod['containers'], pod['volumes'], shell['data'])
 
 
 def _prefix(pod: Pod) -> str:
@@ -3586,11 +3596,7 @@ def test_the_snapshot_key_reaches_only_the_steps_that_call_the_store_and_only_as
         calling = [
             container['name']
             for container in _pod_containers(job)
-            if any(
-                '/snapshot/' in stores.SHELL[arg.rsplit('/', 1)[-1]]
-                for arg in container['command']
-                if arg.startswith(stores.SHELL_DIR)
-            )
+            if any('/snapshot/' in script for script in _scripts(container))
         ]
         assert mounting == calling
         assert mounting
