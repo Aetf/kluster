@@ -1,3 +1,18 @@
+# The oldest mise this file is for. A plain string is mise's hard floor: an
+# older mise refuses every command that loads this file, `mise x`, `mise
+# install` and `mise lock` among them, with an error that names the floor and
+# how to update mise. `mise version` and `mise self-update` still run. mise
+# loads this file beside `mise.ci.toml`, so the floor binds that one too.
+#
+# It is here for what `mise lock` writes: an older mise can solve a conda
+# entry under no release age, as 2026.10.5 does, whatever `[settings]` below
+# says. The floor says what is too old and not what is current, so it does not
+# follow the workflows' pin, which renovate moves: a person raises it when a
+# release below that pin would misread this file or write `mise.lock` another
+# way. It stands at that pin or below it: a floor above refuses the installs
+# CI runs, and the `mise lock` renovate runs with the same mise.
+min_version = "2026.12.10"
+
 # mise does not echo these back in `mise env` or a task's command line. The
 # passphrase is a secret -- the Pulumi stack passphrase decrypts the state and
 # the config of every stack but `physical` and the operator stacks. The URL carries no
@@ -18,16 +33,20 @@ redactions = ["PULUMI_CONFIG_PASSPHRASE", "PULUMI_BACKEND_URL"]
 # of the pinned version is old enough mise takes one all the same, with the
 # newer builds of the packages it cannot be solved without, and what has aged
 # that version is renovate, by the first of its files the channel lists.
-# Every pin below is an exact version, so the setting holds that solve and
-# nothing else: an install takes what the lock names, whatever its age. It
-# reaches the solve of the mise the workflows pin, where mise 2026.10.5
-# solves without it (docs/operations.md §1, the tools row). Where renovate
-# runs `mise lock` in mise's safe mode (`renovate.json5`'s `toolchain` rule
-# says when), that mode reads a project's `[settings]` for this value alone,
-# and only where it lengthens mise's own wait of a day; without it, mise
-# reads the value as written. The value is `renovate.json5`'s
-# `minimumReleaseAge`, in its spelling, and a test holds the two equal and
-# this the one key of any mise configuration here that sets an age.
+# Every pin below is an exact version, so that solve is all the setting holds
+# of what this file declares: an install takes what the lock names, whatever
+# its age. It holds a release mise is left to pick by itself too, in any
+# command run in a checkout: `mise self-update` stops at the newest mise this
+# old, which can be below a floor just raised, and `mise self-update
+# <version>` takes the one it names. The setting reaches the solve of the mise
+# the workflows pin, and `min_version` above refuses the older releases that
+# solve without it (docs/operations.md §1, the tools row). Where renovate runs
+# `mise lock` in mise's safe mode (`renovate.json5`'s `toolchain` rule says
+# when), that mode reads a project's `[settings]` for this value alone, and
+# only where it lengthens mise's own wait of a day; without it, mise reads the
+# value as written. The value is `renovate.json5`'s `minimumReleaseAge`, in
+# its spelling, and a test holds the two equal and this the one key of any
+# mise configuration here that sets an age.
 [settings]
 minimum_release_age = "7 days"
 

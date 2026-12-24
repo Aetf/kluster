@@ -110,6 +110,8 @@
   // Renovate reads this line as the dependency `mise`, from mise's GitHub
   // releases, and a rule below puts it in the `mise release` group with the
   // workflows' pin; a test holds the two equal.
+  // `mise.toml`'s `min_version` stands at this release or below it; its
+  // comment there says why.
   constraints: {
     uv: '0.13.7',
     mise: '2026.12.10',
