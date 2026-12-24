@@ -245,9 +245,11 @@ async def test_a_server_presenting_another_key_is_refused(keys: Keys, interposer
     between the provider and a session on it; and the `known_hosts` in `$HOME`
     vouches for the interposer, so a call that fell back on the user's own trust
     would open that session too."""
-    with pytest.raises(ssh.HostKeyRefused):
+    with pytest.raises(RuntimeError) as refused:
         async with ssh.connect(keys.device(_port(interposer))):
             pass
+
+    assert isinstance(refused.value.__cause__, asyncssh.HostKeyNotVerifiable)
 
 
 @X509_DEPRECATIONS
@@ -258,10 +260,12 @@ async def test_a_certificate_from_an_authority_in_home_does_not_stand_in_for_the
     """asyncssh validates an X.509 host certificate against its authorities
     alone, never against the pinned keys. With X.509 switched off the
     interposer is left with its bare key, which is refused like any other
-    unpinned key -- so the refusal is the provider's own `HostKeyRefused`."""
-    with pytest.raises(ssh.HostKeyRefused):
+    unpinned key -- so what fails the session is the key it presented."""
+    with pytest.raises(RuntimeError) as refused:
         async with ssh.connect(keys.device(_port(certified_interposer))):
             pass
+
+    assert isinstance(refused.value.__cause__, asyncssh.HostKeyNotVerifiable)
 
 
 @pytest.mark.asyncio

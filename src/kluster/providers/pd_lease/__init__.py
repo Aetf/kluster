@@ -102,9 +102,6 @@ __all__ = (
     'DelegatedPrefixLease',
     'DelegatedPrefixLeaseProvider',
     'Lease',
-    'LeaseMisread',
-    'NoDelegatedPrefix',
-    'NoLease',
     'parse',
 )
 
@@ -142,18 +139,6 @@ _FIELDS = 6
 _SUBNET_PREFIXLEN = 64
 
 
-class NoLease(RuntimeError):
-    """The device holds no lease file at `LEASES`."""
-
-
-class NoDelegatedPrefix(RuntimeError):
-    """The lease holds no line for the declared WAN: no prefix is delegated on it."""
-
-
-class LeaseMisread(ValueError):
-    """A line of the lease is not of the shape the parser knows, named with the path and the line number."""
-
-
 @final
 @dataclass(frozen=True)
 class Lease:
@@ -167,7 +152,7 @@ def _network(text: str, where: str, what: str) -> IPv6Network:
     try:
         return IPv6Network(text)
     except ValueError as exc:
-        raise LeaseMisread(f'{where}: {what} {text!r} is not an IPv6 network: {exc}') from None
+        raise RuntimeError(f'{where}: {what} {text!r} is not an IPv6 network: {exc}') from None
 
 
 def parse(text: str, wan: str, *, path: str = LEASES) -> Lease:
@@ -181,32 +166,32 @@ def parse(text: str, wan: str, *, path: str = LEASES) -> Lease:
             continue
         where = f'{path} line {number}'
         if len(fields) != _FIELDS:
-            raise LeaseMisread(f'{where} has {len(fields)} fields, where a lease line has {_FIELDS}: {line!r}')
+            raise RuntimeError(f'{where} has {len(fields)} fields, where a lease line has {_FIELDS}: {line!r}')
         interface, bridge, delegated, held, valid, preferred = fields
         prefix = _network(delegated, where, 'the delegated prefix')
         if prefix.prefixlen > _SUBNET_PREFIXLEN:
-            raise LeaseMisread(f'{where}: the delegated prefix {prefix} is longer than a /{_SUBNET_PREFIXLEN}')
+            raise RuntimeError(f'{where}: the delegated prefix {prefix} is longer than a /{_SUBNET_PREFIXLEN}')
         subnet = _network(held, where, "the bridge's subnet")
         if subnet.prefixlen != _SUBNET_PREFIXLEN or not subnet.subnet_of(prefix):
-            raise LeaseMisread(f'{where}: {subnet} is not a /{_SUBNET_PREFIXLEN} inside {prefix}')
+            raise RuntimeError(f'{where}: {subnet} is not a /{_SUBNET_PREFIXLEN} inside {prefix}')
         for lifetime in (valid, preferred):
             if not lifetime.isdigit():
-                raise LeaseMisread(f'{where}: the lifetime {lifetime!r} is not an integer')
+                raise RuntimeError(f'{where}: the lifetime {lifetime!r} is not an integer')
         if subnet in seen:
-            raise LeaseMisread(f'{where} names {subnet}, which line {seen[subnet]} names too')
+            raise RuntimeError(f'{where} names {subnet}, which line {seen[subnet]} names too')
         seen[subnet] = number
         if interface != wan:
             continue
         if bridge in subnets:
-            raise LeaseMisread(f'{where} is a second line for {bridge} on {wan}')
+            raise RuntimeError(f'{where} is a second line for {bridge} on {wan}')
         prefixes.add(prefix)
         if len(prefixes) > 1:
-            raise LeaseMisread(
+            raise RuntimeError(
                 f'{where}: {wan} holds two delegated prefixes, {" and ".join(map(str, sorted(prefixes)))}'
             )
         subnets[bridge] = subnet
     if not prefixes:
-        raise NoDelegatedPrefix(f'{path} holds no line for {wan}, so no prefix is delegated on it')
+        raise RuntimeError(f'{path} holds no line for {wan}, so no prefix is delegated on it')
     return Lease(prefix=prefixes.pop(), subnets=subnets)
 
 
@@ -250,7 +235,7 @@ class DelegatedPrefixLeaseProvider(DeviceSessionProvider):
         async with self._open(props) as transport:
             text = await transport.read(LEASES)
         if text is None:
-            raise NoLease(f'{endpoint(props)} holds no {LEASES}, so its delegated prefix cannot be read')
+            raise RuntimeError(f'{endpoint(props)} holds no {LEASES}, so its delegated prefix cannot be read')
         return parse(text.decode(errors='replace'), str(props[WAN]))
 
 

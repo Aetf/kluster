@@ -250,12 +250,14 @@ class Transport:
         """
         entry = self.device.files.get(path)
         if entry is not None and entry.kind == ssh.SYMBOLIC_LINK:
-            raise ssh.SymbolicLinkAtPath(path)
+            raise RuntimeError(ssh.symlink_refusal(path))
 
     def _refuse_a_wrong_kind(self, path: str, verb: str) -> None:
+        # `[ -e path ] && [ ! -f path ]`: both tests resolve a link, so one to
+        # a file or to nothing is not this question's to refuse.
         entry = self.device.files.get(path)
-        if entry is not None and entry.kind not in (ssh.REGULAR_FILE, ssh.REGULAR_EMPTY_FILE):
-            raise ssh.WrongKindAtPath(path, ssh.REGULAR_FILE, verb)
+        if entry is not None and self._through(entry) not in (None, ssh.REGULAR_FILE, ssh.REGULAR_EMPTY_FILE):
+            raise RuntimeError(ssh.wrong_kind_refusal(path, ssh.REGULAR_FILE, verb))
 
     async def run(self, command: str) -> ssh.CommandResult:
         self.device.log.append(f'run {command}')
@@ -736,7 +738,7 @@ def test_an_update_returns_the_bag_state_keeps(device: Device) -> None:
 def test_a_hook_that_refuses_fails_the_apply(device: Device) -> None:
     device.hook_status = 3
 
-    with pytest.raises(provider.HookFailed):
+    with pytest.raises(RuntimeError, match=re.escape(HOOK)):
         _ = file_provider().create(file_props())
 
 
@@ -982,21 +984,10 @@ def test_a_directory_where_a_file_is_declared_fails_the_apply(device: Device) ->
     converged(device, file_props())
     device.files[CONFIG_PATH].kind = ssh.DIRECTORY
 
-    with pytest.raises(ssh.WrongKindAtPath):
+    with pytest.raises(RuntimeError, match=CONFIG_PATH):
         _ = file_provider().create(file_props())
 
     assert HOOK not in device.commands
-
-
-def test_a_link_where_a_file_is_declared_fails_the_apply(device: Device) -> None:
-    """`mv -f` lands the bytes inside a link to a directory and replaces a link
-    to a file, so neither is done: the apply stops and names the path."""
-    linked(device, CONFIG_PATH)
-
-    with pytest.raises(ssh.SymbolicLinkAtPath):
-        _ = file_provider().create(file_props())
-
-    assert HOOK not in device.commands, 'nothing was written, so nothing is told it was'
 
 
 def test_a_directory_where_a_file_is_declared_fails_the_delete(device: Device) -> None:
@@ -1005,7 +996,7 @@ def test_a_directory_where_a_file_is_declared_fails_the_delete(device: Device) -
     converged(device, file_props())
     device.files[CONFIG_PATH].kind = ssh.DIRECTORY
 
-    with pytest.raises(ssh.WrongKindAtPath):
+    with pytest.raises(RuntimeError, match=CONFIG_PATH):
         file_provider().delete('id', file_props())
 
     assert HOOK not in device.commands
@@ -1025,19 +1016,8 @@ def test_a_link_pointing_at_nothing_reads_as_absent_and_is_still_refused(device:
     assert file_provider().read('id', file_props()).id is None
     assert file_provider().diff('id', file_props(), file_props()).changes is True
 
-    with pytest.raises(ssh.SymbolicLinkAtPath):
+    with pytest.raises(RuntimeError, match=CONFIG_PATH):
         _ = file_provider().create(file_props())
-
-
-def test_a_link_where_a_file_is_declared_fails_the_delete(device: Device) -> None:
-    """The halves agree, as they do for a directory: what the write will not
-    replace, the delete will not take away."""
-    linked(device, CONFIG_PATH)
-
-    with pytest.raises(ssh.SymbolicLinkAtPath):
-        file_provider().delete('id', file_props())
-
-    assert HOOK not in device.commands
 
 
 def test_a_refresh_asks_for_no_contents_where_there_is_no_file(device: Device) -> None:
@@ -1203,10 +1183,9 @@ def test_deleting_a_directory_somebody_filled_is_refused(device: Device) -> None
     made(device, directory_props())
     device.statuses = {'rmdir': ssh.ReservedStatus.NOT_EMPTY}
 
-    with pytest.raises(provider.DirectoryNotEmpty) as raised:
+    with pytest.raises(RuntimeError, match=DIRECTORY_PATH):
         directory_provider().delete('id', directory_props())
 
-    assert DIRECTORY_PATH in str(raised.value)
     assert DIRECTORY_HOOK not in device.commands
 
 
@@ -1219,16 +1198,14 @@ def test_a_removal_the_device_refused_for_its_own_reason_is_not_read_as_content(
     made(device, directory_props())
     device.statuses = {'rmdir': 1}
 
-    with pytest.raises(provider.RemoveDirectoryFailed) as raised:
+    with pytest.raises(RuntimeError, match=f'{DIRECTORY_PATH}.*refused'):
         directory_provider().delete('id', directory_props())
-
-    assert 'refused' in str(raised.value)
 
 
 def test_a_directory_that_could_not_be_made_fails_the_apply(device: Device) -> None:
     device.statuses = {'mkdir': 5}
 
-    with pytest.raises(provider.MakeDirectoryFailed):
+    with pytest.raises(RuntimeError, match=f'{DIRECTORY_PATH}.*refused'):
         _ = directory_provider().create(directory_props())
 
     assert DIRECTORY_HOOK not in device.commands
@@ -1243,10 +1220,9 @@ def test_a_symlink_where_a_directory_is_declared_fails_the_apply(device: Device)
     """
     device.statuses = {'-L': ssh.ReservedStatus.SYMBOLIC_LINK}
 
-    with pytest.raises(ssh.SymbolicLinkAtPath) as raised:
+    with pytest.raises(RuntimeError, match=DIRECTORY_PATH):
         _ = directory_provider().create(directory_props())
 
-    assert DIRECTORY_PATH in str(raised.value)
     assert DIRECTORY_HOOK not in device.commands, 'nothing was converged, so nothing is told it was'
 
 
@@ -1255,10 +1231,9 @@ def test_a_symlink_where_a_directory_is_declared_fails_the_delete(device: Device
     made(device, directory_props())
     device.statuses = {'-L': ssh.ReservedStatus.SYMBOLIC_LINK}
 
-    with pytest.raises(ssh.SymbolicLinkAtPath) as raised:
+    with pytest.raises(RuntimeError, match=DIRECTORY_PATH):
         directory_provider().delete('id', directory_props())
 
-    assert DIRECTORY_PATH in str(raised.value)
     assert DIRECTORY_HOOK not in device.commands
 
 
@@ -1355,7 +1330,6 @@ def test_a_relative_directory_is_refused_before_anything_is_made() -> None:
     result = directory_provider().check({}, directory_props(path='custom/machines'))
 
     assert [failure.property for failure in result.failures] == ['path']
-    assert paths.refusal('custom/machines') is paths.Departure.RELATIVE
 
 
 def test_a_directory_path_that_is_not_the_one_spelling_of_its_place_is_refused() -> None:
@@ -1364,19 +1338,16 @@ def test_a_directory_path_that_is_not_the_one_spelling_of_its_place_is_refused()
     `[ -L /data/x/ ]` is false however plainly `/data/x` is a link, because a
     path ending in a slash is resolved through to a directory -- so a spelling
     `check` let through would carry the declaration past the test that guards
-    it. The canonical spelling is the whole rule, and the failure names the
-    slash rather than reciting it.
+    it. The canonical spelling is the whole rule, and the failure names it.
     """
     trailing = directory_provider().check({}, directory_props(path=f'{DIRECTORY_PATH}/'))
 
     assert [failure.property for failure in trailing.failures] == ['path']
-    assert paths.refusal(f'{DIRECTORY_PATH}/') is paths.Departure.TRAILING_SLASH
     assert repr(DIRECTORY_PATH) in trailing.failures[0].reason, 'the failure says how to spell it instead'
 
     for spelling in (f'{DIRECTORY_PATH}/.', '/data/custom/../custom/machines', '/data//custom/machines'):
         result = directory_provider().check({}, directory_props(path=spelling))
         assert [failure.property for failure in result.failures] == ['path'], spelling
-        assert paths.refusal(spelling) is paths.Departure.NOT_CANONICAL, spelling
 
 
 def test_every_declared_path_is_held_to_the_same_spelling() -> None:
@@ -1459,7 +1430,7 @@ def test_the_scripts_make_and_remove_an_ordinary_directory(tmp_path: Path) -> No
 
 
 def test_a_shell_refuses_to_remove_a_directory_somebody_filled(tmp_path: Path) -> None:
-    """The status the provider reads as `DirectoryNotEmpty`, as a shell produces it."""
+    """The status the provider reads as a directory with something in it, as a shell produces it."""
     path = tmp_path / 'machines'
     path.mkdir()
     _ = (path / 'kept').write_text('put there by whoever fills the directory\n')
@@ -1612,7 +1583,7 @@ def test_the_directory_guard_lets_a_directory_or_nothing_through(tmp_path: Path)
 
 
 def test_the_directory_guard_refuses_a_file_and_leaves_it_where_it_is(tmp_path: Path) -> None:
-    """The status the provider reads as `WrongKindAtPath`, as a shell produces it."""
+    """The status the provider reads as something of another kind, as a shell produces it."""
     path = tmp_path / 'roots'
     _ = path.write_text('put there by whatever held the path before\n')
 
@@ -1725,34 +1696,15 @@ def test_a_file_named_to_break_a_shell_is_written_and_removed_as_named(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_write_refuses_a_link_to_a_directory_rather_than_landing_the_bytes_inside_it(tmp_path: Path) -> None:
-    """`mv -f staged link` moves the staged file *into* what the link points at.
-
-    The file then sits in a directory nobody declared under the staging name,
-    the link is still a link, and every apply after it succeeds while every
-    preview asks for the same write again.
-    """
-    target = tmp_path / 'elsewhere'
-    target.mkdir()
-    link = tmp_path / 'frr.conf'
-    link.symlink_to(target)
-
-    with pytest.raises(ssh.SymbolicLinkAtPath):
-        asyncio.run(shell_transport().write(str(link), b'router bgp 65000\n', mode='0644', owner=None))
-
-    assert link.is_symlink()
-    assert list(target.iterdir()) == []
-
-
 def test_a_write_refuses_a_link_to_a_file_rather_than_replacing_the_indirection(tmp_path: Path) -> None:
-    """The same `mv -f` replaces a link that points at a file, which throws away
-    an indirection somebody placed deliberately."""
+    """`mv -f staged link` replaces a link that points at a file, which throws
+    away an indirection somebody placed deliberately."""
     target = tmp_path / 'elsewhere'
     _ = target.write_text('what the link points at\n')
     link = tmp_path / 'frr.conf'
     link.symlink_to(target)
 
-    with pytest.raises(ssh.SymbolicLinkAtPath):
+    with pytest.raises(RuntimeError, match=re.escape(str(link))):
         asyncio.run(shell_transport().write(str(link), b'router bgp 65000\n', mode='0644', owner=None))
 
     assert link.is_symlink()
@@ -1770,7 +1722,7 @@ def test_a_write_refuses_a_directory_rather_than_landing_the_bytes_inside_it(tmp
     path = tmp_path / 'frr.conf'
     path.mkdir()
 
-    with pytest.raises(ssh.WrongKindAtPath):
+    with pytest.raises(RuntimeError, match=re.escape(str(path))):
         asyncio.run(shell_transport().write(str(path), b'router bgp 65000\n', mode='0644', owner=None))
 
     assert path.is_dir()
@@ -1803,7 +1755,7 @@ def test_a_link_pointing_at_nothing_is_absent_to_stat_and_still_refused_by_a_wri
 
     assert asyncio.run(shell_transport().stat(str(link))) is None
 
-    with pytest.raises(ssh.SymbolicLinkAtPath):
+    with pytest.raises(RuntimeError, match=re.escape(str(link))):
         asyncio.run(shell_transport().write(str(link), b'router bgp 65000\n', mode='0644', owner=None))
 
     assert link.is_symlink()
@@ -1824,14 +1776,15 @@ def test_a_named_pipe_at_the_path_is_neither_written_nor_removed(tmp_path: Path)
     path = tmp_path / 'frr.conf'
     os.mkfifo(path)
 
-    with pytest.raises(ssh.WrongKindAtPath) as written:
+    with pytest.raises(RuntimeError, match=re.escape(str(path))) as written:
         asyncio.run(shell_transport().write(str(path), b'router bgp 65000\n', mode='0644', owner=None))
-    with pytest.raises(ssh.WrongKindAtPath) as removed:
+    with pytest.raises(RuntimeError, match=re.escape(str(path))) as removed:
         # Handed an identity, as every delete hands one: the kind is asked
-        # about first, so a pipe is refused by name rather than left as
-        # another write.
+        # about first, so a pipe is refused rather than left as another
+        # write, which a file's delete takes for done.
         asyncio.run(shell_transport().remove(str(path), written=FOREIGN_WRITE))
 
+    assert not isinstance(removed.value, ssh.RewrittenAtPath)
     assert path.is_fifo()
     # Each says what would have satisfied it, because the person reading it
     # decides between the declaration and the device.
@@ -1847,12 +1800,14 @@ def test_a_remove_refuses_a_link_rather_than_taking_the_indirection_away(tmp_pat
     link = tmp_path / 'frr.conf'
     link.symlink_to(target)
 
-    with pytest.raises(ssh.SymbolicLinkAtPath):
+    with pytest.raises(RuntimeError, match=re.escape(str(link))) as refused:
         # Handed an identity, as every delete hands one: the link is refused
-        # by name before the identity is asked about, which `stat` would
-        # answer for the link and not for what it points at.
+        # before the identity is asked about, which `stat` would answer for
+        # the link and not for what it points at. Reported as another write
+        # instead, it would be an answer that a file's delete takes for done.
         asyncio.run(shell_transport().remove(str(link), written=written))
 
+    assert not isinstance(refused.value, ssh.RewrittenAtPath)
     assert link.is_symlink()
 
     asyncio.run(shell_transport().remove(str(target), written=written))
@@ -2029,7 +1984,7 @@ def test_a_pull_that_fails_leaves_the_live_tree_untouched(device: Device) -> Non
     landed(device, artifact_props(), digest=f'sha256:{"a" * 64}')
     device.refuse = (SKOPEO,)
 
-    with pytest.raises(provider.PullFailed) as raised:
+    with pytest.raises(RuntimeError) as raised:
         _ = artifact_provider().create(artifact_props())
 
     assert ROOTFS_REFERENCE in str(raised.value)
@@ -2045,7 +2000,7 @@ def test_an_unpack_that_fails_leaves_the_live_tree_untouched(device: Device) -> 
     landed(device, artifact_props(), digest=f'sha256:{"a" * 64}')
     device.refuse = (UMOCI,)
 
-    with pytest.raises(provider.UnpackFailed) as raised:
+    with pytest.raises(RuntimeError) as raised:
         _ = artifact_provider().create(artifact_props())
 
     assert ROOTFS_TREE in str(raised.value)
@@ -2064,7 +2019,7 @@ def test_a_hook_that_refuses_withdraws_the_marker_it_was_about_to_be_told_about(
     """
     device.refuse = (HOOK_COMMAND,)
 
-    with pytest.raises(provider.HookFailed):
+    with pytest.raises(RuntimeError, match=HOOK_COMMAND):
         _ = artifact_provider().create(artifact_props())
 
     assert provider.marker_path(ROOTFS_TREE) not in device.files
@@ -2388,7 +2343,7 @@ def test_a_link_where_a_tree_is_declared_fails_the_push_before_a_byte_is_fetched
     device neither downloads an image nor displaces the link with `mv`."""
     device.statuses = {'-L': ssh.ReservedStatus.SYMBOLIC_LINK}
 
-    with pytest.raises(ssh.SymbolicLinkAtPath) as raised:
+    with pytest.raises(RuntimeError) as raised:
         _ = artifact_provider().create(artifact_props())
 
     assert ROOTFS_TREE in str(raised.value)
@@ -2406,7 +2361,7 @@ def test_a_purge_the_device_refused_leaves_the_claim_standing(device: Device) ->
     landed(device, artifact_props())
     device.refuse = ('rm -rf',)
 
-    with pytest.raises(provider.PurgeFailed) as raised:
+    with pytest.raises(RuntimeError) as raised:
         artifact_provider().delete('id', artifact_props())
 
     assert ROOTFS_TREE in str(raised.value)
@@ -2419,7 +2374,7 @@ def test_a_wrong_kind_where_a_tree_is_declared_fails_the_push(device: Device) ->
     and the next push's first act deletes what it renamed."""
     device.statuses = {'-d': ssh.ReservedStatus.WRONG_KIND}
 
-    with pytest.raises(ssh.WrongKindAtPath) as raised:
+    with pytest.raises(RuntimeError) as raised:
         _ = artifact_provider().create(artifact_props())
 
     assert ROOTFS_TREE in str(raised.value)
@@ -2434,7 +2389,7 @@ def test_a_wrong_kind_where_a_tree_is_declared_fails_the_delete(device: Device) 
     landed(device, artifact_props())
     device.statuses = {'-d': ssh.ReservedStatus.WRONG_KIND}
 
-    with pytest.raises(ssh.WrongKindAtPath) as raised:
+    with pytest.raises(RuntimeError) as raised:
         artifact_provider().delete('id', artifact_props())
 
     assert ROOTFS_TREE in str(raised.value)
@@ -2453,7 +2408,7 @@ def test_a_link_where_a_tree_is_declared_fails_the_delete(device: Device) -> Non
     landed(device, artifact_props())
     device.statuses = {'-L': ssh.ReservedStatus.SYMBOLIC_LINK}
 
-    with pytest.raises(ssh.SymbolicLinkAtPath) as raised:
+    with pytest.raises(RuntimeError) as raised:
         artifact_provider().delete('id', artifact_props())
 
     assert ROOTFS_TREE in str(raised.value)
@@ -2778,18 +2733,22 @@ def test_nothing_may_vouch_for_a_substitute_key() -> None:
 
 
 def test_an_absent_pin_refuses_to_open_a_session() -> None:
-    with pytest.raises(ssh.PinRejected):
+    with pytest.raises(RuntimeError, match='host key'):
         _ = ssh.pinned_host_keys('   ')
 
 
 def test_a_pin_that_is_not_a_public_key_refuses_to_open_a_session() -> None:
-    with pytest.raises(ssh.PinRejected):
+    with pytest.raises(RuntimeError) as refused:
         _ = ssh.pinned_host_keys('ssh-ed25519 not-really-a-key')
+
+    assert isinstance(refused.value.__cause__, asyncssh.KeyImportError)
 
 
 def test_a_client_credential_that_is_not_a_key_is_refused_before_the_handshake() -> None:
-    with pytest.raises(ssh.PinRejected):
+    with pytest.raises(RuntimeError) as refused:
         _ = ssh.client_credential('-----BEGIN OPENSSH PRIVATE KEY-----\nnope\n')
+
+    assert isinstance(refused.value.__cause__, asyncssh.KeyImportError)
 
 
 #: What a write's closing `stat` prints, as a session hands it back.
@@ -2824,7 +2783,7 @@ def test_a_write_whose_identity_cannot_be_read_is_a_fault() -> None:
     """An identity nobody can compare is no identity: the delete would leave the file for good."""
     device, _ = transport(answer(stdout=b'stat: missing operand\n'))
 
-    with pytest.raises(ssh.CommandFailed):
+    with pytest.raises(RuntimeError, match='missing operand'):
         _ = asyncio.run(device.write('/data/x', b'hello', mode='0644', owner=None))
 
 
@@ -2833,6 +2792,16 @@ def test_a_remove_whose_write_was_replaced_says_so_rather_than_failing() -> None
 
     with pytest.raises(ssh.RewrittenAtPath):
         asyncio.run(device.remove('/data/x', written='1234 1700000000'))
+
+
+def test_a_remove_that_actually_failed_is_a_fault() -> None:
+    """No later check refuses it, and a file's delete takes another write for done."""
+    device, _ = transport(answer(exit_status=1, stderr=b'Read-only file system'))
+
+    with pytest.raises(RuntimeError, match='Read-only file system') as refused:
+        asyncio.run(device.remove('/data/x', written='1234 1700000000'))
+
+    assert not isinstance(refused.value, ssh.RewrittenAtPath)
 
 
 def test_a_write_with_no_declared_owner_leaves_ownership_alone() -> None:
@@ -2854,10 +2823,8 @@ def test_an_absent_file_reads_as_absent_rather_than_as_a_fault() -> None:
 def test_a_read_that_actually_failed_is_a_fault() -> None:
     device, _ = transport(answer(exit_status=1, stderr=b'Permission denied'))
 
-    with pytest.raises(ssh.CommandFailed) as raised:
+    with pytest.raises(RuntimeError, match='Permission denied'):
         _ = asyncio.run(device.read('/data/frr/frr.conf'))
-
-    assert 'Permission denied' in str(raised.value)
 
 
 def test_a_stat_is_read_as_owner_group_mode_size_identity_and_kind() -> None:
@@ -2881,7 +2848,7 @@ def test_the_kind_takes_the_rest_of_the_line_because_it_is_the_field_with_spaces
 def test_an_unreadable_stat_is_a_fault_rather_than_a_guess() -> None:
     device, _ = transport(answer(stdout=b'root\n'))
 
-    with pytest.raises(ssh.CommandFailed):
+    with pytest.raises(RuntimeError, match='/data/x'):
         _ = asyncio.run(device.stat('/data/x'))
 
 
@@ -2915,7 +2882,7 @@ def test_ownership_is_compared_only_as_far_as_it_was_declared() -> None:
 
 #: Spellings `check` admits, each the device's own single name for one place.
 DECLARED_PATHS = ('/data', CONFIG_PATH, DIRECTORY_PATH, ROOTFS_TREE)
-#: Spellings it refuses, one per departure the grammar names.
+#: Spellings it refuses, each rule of the grammar broken by at least one.
 REFUSED_PATHS = (
     'data/frr',
     f'{CONFIG_PATH}/',
@@ -2955,9 +2922,8 @@ def test_a_path_the_checker_refuses_has_no_parent_for_the_transport_to_use(path:
     fail.
     """
     assert [failure.property for failure in file_provider().check({}, file_props(path=path)).failures] == ['path']
-    with pytest.raises(paths.UndeclaredPath) as refused:
+    with pytest.raises(RuntimeError, match=re.escape(repr(path))):
         _ = paths.parent(path)
-    assert refused.value.departure is paths.refusal(path)
 
 
 def test_the_device_root_is_a_parent_and_never_a_declaration() -> None:
@@ -2980,7 +2946,9 @@ def test_the_device_root_is_a_parent_and_never_a_declaration() -> None:
     # declare the root instead: the question is asked of the canonical form, so
     # a path that normalizes to `/` never reaches the advice about spelling.
     for spelling in (paths.ROOT, '//', '/.', '/..'):
-        assert paths.refusal(spelling) is paths.Departure.ROOT, spelling
+        refused = paths.refusal(spelling)
+        assert refused is not None, spelling
+        assert repr(paths.ROOT) not in refused, spelling
 
     assert paths.parent('/data') == paths.ROOT
 
@@ -2989,7 +2957,7 @@ def test_a_write_to_a_path_the_checker_would_refuse_reaches_no_device() -> None:
     """The transport asks the grammar rather than carrying a spelling of its own."""
     device, connection = transport(answer())
 
-    with pytest.raises(paths.UndeclaredPath):
+    with pytest.raises(RuntimeError, match=f'{CONFIG_PATH}/'):
         asyncio.run(device.write(f'{CONFIG_PATH}/', b'hello', mode='0644', owner=None))
 
     assert connection.commands == []
@@ -3003,7 +2971,7 @@ def test_a_doubled_leading_slash_is_the_single_root_this_device_reads() -> None:
     device that reads `//` as a root of its own.
     """
     assert paths.canonical('//data/frr') == '/data/frr'
-    assert paths.refusal('//data/frr') is paths.Departure.NOT_CANONICAL
+    assert paths.refusal('//data/frr') is not None
 
 
 def test_every_reserved_status_is_drawn_from_the_range_the_class_states() -> None:

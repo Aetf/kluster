@@ -59,8 +59,8 @@ the ones that would take it away either delete an indirection somebody placed
 deliberately (`rm -f`, `rm -rf`) or refuse it in the device's own words on the
 day of the delete rather than on the day it appeared (`rmdir`). Following is
 therefore wrong and replacing is wrong, so every script begins by asking
-(`ssh.symlink_test`) and every operation stops with `ssh.SymbolicLinkAtPath`
-naming the path. It is the last component alone -- a link higher up is
+(`ssh.symlink_test`) and every operation stops with a refusal naming the path
+(`ssh.symlink_refusal`). It is the last component alone -- a link higher up is
 traversal nothing here can see, which is why a device whose `/data` is a
 symbolic link is not this case.
 
@@ -76,7 +76,7 @@ moves a staged file *into* a directory and reports success, `rm -f` deletes a
 named pipe or a socket without a word, and a tree's `mv` renames whatever sits
 at its path aside for the next push to delete. So a write, a remove and every
 script a tree's operations run ask (`ssh.regular_file_test`,
-`ssh.directory_test`) and stop with `ssh.WrongKindAtPath`. The one kind a tree
+`ssh.directory_test`) and stop (`ssh.wrong_kind_refusal`). The one kind a tree
 displaces is a directory, because that is the tree it was told to replace.
 
 What resolves either is a decision on the device: declare what is actually
@@ -226,13 +226,6 @@ __all__ = (
     'DeviceFileProvider',
     'DeviceProvider',
     'DeviceSessionProvider',
-    'DirectoryNotEmpty',
-    'HookFailed',
-    'MakeDirectoryFailed',
-    'PullFailed',
-    'PurgeFailed',
-    'RemoveDirectoryFailed',
-    'UnpackFailed',
     'endpoint',
     'gone',
     'make_script',
@@ -335,59 +328,6 @@ LAYOUT_SUFFIX = '.kluster-oci'
 #: name it is means nothing, because the layout holds exactly one image and is
 #: deleted as soon as it has been read.
 LAYOUT_TAG = 'pinned'
-
-
-@final
-class HookFailed(ssh.CommandFailed):
-    """A post-apply hook exited non-zero, so the apply did not converge."""
-
-
-@final
-class PullFailed(ssh.CommandFailed):
-    """The device could not fetch the pinned image, so nothing was unpacked.
-
-    Everything between the device and the registry lands here -- name
-    resolution, the outbound connection, the signature policy skopeo reads, a
-    digest the registry does not serve -- because all of it is one command's
-    exit status and one command's standard error, and the device is the only
-    place that knows which it was.
-    """
-
-
-@final
-class UnpackFailed(ssh.CommandFailed):
-    """The unpack failed before any rename, so the tree the device boots is untouched."""
-
-
-@final
-class MakeDirectoryFailed(ssh.CommandFailed):
-    """The device could not create the directory or give it the declared shape."""
-
-
-@final
-class RemoveDirectoryFailed(ssh.CommandFailed):
-    """The device could not remove the directory, for a reason of its own."""
-
-
-@final
-class PurgeFailed(ssh.CommandFailed):
-    """The device could not take the tree away, so the claim about it stands."""
-
-
-@final
-class DirectoryNotEmpty(Exception):
-    """A directory this program stops declaring still holds somebody else's files.
-
-    Nothing about the contents was ever declared, so nothing about them may be
-    deleted: the resource is the directory, and emptying it would destroy state
-    the device -- or a person -- put there. The operation fails instead, and what
-    resolves it is a decision on the device rather than a wider delete here.
-    """
-
-    def __init__(self, path: str) -> None:
-        super().__init__(
-            f"refusing to remove {path}: it is not empty, and its contents are not this resource's to delete"
-        )
 
 
 @final
@@ -604,9 +544,9 @@ def _refused(path: str, result: ssh.CommandResult, verb: str) -> None:
     device, and needs to be told which kind would have satisfied it.
     """
     if result.exit_status == ssh.ReservedStatus.SYMBOLIC_LINK:
-        raise ssh.SymbolicLinkAtPath(path)
+        raise RuntimeError(ssh.symlink_refusal(path))
     if result.exit_status == ssh.ReservedStatus.WRONG_KIND:
-        raise ssh.WrongKindAtPath(path, ssh.DIRECTORY, verb)
+        raise RuntimeError(ssh.wrong_kind_refusal(path, ssh.DIRECTORY, verb))
 
 
 def marker_path(directory: str) -> str:
@@ -641,6 +581,8 @@ async def run_hook(transport: ssh.Transport, props: Mapping[str, Any]) -> None:
     The hook is a command line for the transport's `run`, so on the device it
     runs under the session user's login shell, as every command `ssh` sends
     does (the `ssh` module docstring says which shell that is on the gateway).
+    A failure relays its whole standard error, which holds nothing secret
+    because the hook's caller keeps it so (`DeviceFile`).
     """
     hook = props.get('hook')
     if not hook:
@@ -648,7 +590,7 @@ async def run_hook(transport: ssh.Transport, props: Mapping[str, Any]) -> None:
     command = str(hook)
     result = await transport.run(command)
     if not result.ok:
-        raise HookFailed(f'post-apply hook `{command}`', result.exit_status, result.stderr)
+        raise RuntimeError(ssh.command_failure(f'post-apply hook `{command}`', result))
 
 
 def replacements(olds: Mapping[str, Any], news: Mapping[str, Any], location: str) -> list[str]:
@@ -698,8 +640,8 @@ def _canonical_path(props: Mapping[str, Any], key: str) -> list[dynamic.CheckFai
     value = props.get(key)
     if value is None or is_unknown(value):
         return []
-    departure = paths.refusal(str(value))
-    return [dynamic.CheckFailure(key, paths.explain(str(value), departure))] if departure is not None else []
+    refused = paths.refusal(str(value))
+    return [dynamic.CheckFailure(key, refused)] if refused is not None else []
 
 
 def _registry_qualified(props: Mapping[str, Any], key: str) -> list[dynamic.CheckFailure]:
@@ -1004,11 +946,11 @@ class DeviceArtifactProvider(DeviceProvider):
             pull = await transport.run(pull_script(image, root))
             _refused(root, pull, 'push')
             if not pull.ok:
-                raise PullFailed(f'pulling {image} on the device', pull.exit_status, pull.stderr)
+                raise RuntimeError(ssh.command_failure(f'pulling {image} on the device', pull))
             unpack = await transport.run(unpack_script(root))
             _refused(root, unpack, 'push')
             if not unpack.ok:
-                raise UnpackFailed(f'unpacking into {root}', unpack.exit_status, unpack.stderr)
+                raise RuntimeError(ssh.command_failure(f'unpacking into {root}', unpack))
             # Before the hook: the hook reads this.
             written = await _mark(transport, root, digest)
             try:
@@ -1073,7 +1015,7 @@ class DeviceArtifactProvider(DeviceProvider):
                 # that is gone: every one of them leaves the tree where it is,
                 # and a delete that reported success would have the engine drop
                 # a resource the device still holds.
-                raise PurgeFailed(f'removing the tree at {root}', purged.exit_status, purged.stderr)
+                raise RuntimeError(ssh.command_failure(f'removing the tree at {root}', purged))
             await transport.remove(marker_path(root))
             await run_hook(transport, props)
 
@@ -1099,7 +1041,7 @@ class DeviceDirectoryProvider(DeviceProvider):
 
     A **symbolic link** at the path is drift the comparison reports and the
     operations refuse rather than act through, which is the rule all three
-    resources here follow (`ssh.SymbolicLinkAtPath`).
+    resources here follow (`ssh.symlink_refusal`).
     """
 
     def check(self, _olds: dict[str, Any], news: dict[str, Any]) -> dynamic.CheckResult:
@@ -1144,9 +1086,9 @@ class DeviceDirectoryProvider(DeviceProvider):
         async with self._open(props) as transport:
             made = await transport.run(make_script(path, str(props['mode']), _owner(props)))
             if made.exit_status == ssh.ReservedStatus.SYMBOLIC_LINK:
-                raise ssh.SymbolicLinkAtPath(path)
+                raise RuntimeError(ssh.symlink_refusal(path))
             if not made.ok:
-                raise MakeDirectoryFailed(f'making {path} on the device', made.exit_status, made.stderr)
+                raise RuntimeError(ssh.command_failure(f'making {path} on the device', made))
             await run_hook(transport, props)
 
     async def _drifted(self, props: Mapping[str, Any]) -> bool:
@@ -1181,11 +1123,13 @@ class DeviceDirectoryProvider(DeviceProvider):
         async with self._open(props) as transport:
             removed = await transport.run(remove_script(path))
             if removed.exit_status == ssh.ReservedStatus.SYMBOLIC_LINK:
-                raise ssh.SymbolicLinkAtPath(path)
+                raise RuntimeError(ssh.symlink_refusal(path))
             if removed.exit_status == ssh.ReservedStatus.NOT_EMPTY:
-                raise DirectoryNotEmpty(path)
+                raise RuntimeError(
+                    f"refusing to remove {path}: it is not empty, and its contents are not this resource's to delete"
+                )
             if not removed.ok:
-                raise RemoveDirectoryFailed(f'removing {path} on the device', removed.exit_status, removed.stderr)
+                raise RuntimeError(ssh.command_failure(f'removing {path} on the device', removed))
             # And the hook on the way out, as a file's delete runs it: whatever
             # was told the directory had arrived is told it is gone.
             await run_hook(transport, props)
@@ -1226,11 +1170,17 @@ class DeviceFile(dynamic.Resource, module='device_files', name='DeviceFile'):
         runs nothing. `secret=True` marks the
         content a credential, for the files that carry one.
 
+        **A hook prints no content of the file, nor of any other that holds a
+        credential.** The whole standard error of a hook that fails goes into
+        the refusal, which is printed in a public log wherever CI makes the run
+        (style/python.md, "Whatever a custom provider raises is printed"), and
+        `secret=True` takes nothing out of it.
+
         **`path` is the file, and not a link to one or a directory of that
         name.** Anything else at the path is drift a preview reports and an
         apply refuses by name, either way round, and the answer is to declare
-        what is actually there or take it away (`ssh.SymbolicLinkAtPath`,
-        `ssh.WrongKindAtPath`).
+        what is actually there or take it away (`ssh.symlink_refusal`,
+        `ssh.wrong_kind_refusal`).
         """
         super().__init__(
             DeviceFileProvider(),
@@ -1275,7 +1225,8 @@ class DeviceDirectory(dynamic.Resource, module='device_files', name='DeviceDirec
         `owner` is `user` or `user:group`, and omitting it leaves ownership to
         whatever the device does by default. `hook` runs after the directory is
         made or its shape converged, and after the delete; a non-zero exit fails
-        the operation.
+        the operation. It prints no content of a file that holds a credential
+        (`DeviceFile`).
 
         **The directory is declared and its contents are not.** That is the point
         of the resource -- it is for a directory something on the device fills at
@@ -1285,7 +1236,7 @@ class DeviceDirectory(dynamic.Resource, module='device_files', name='DeviceDirec
 
         **`path` is the directory, not a symbolic link to one.** A link found
         there fails the operation by name, either way round, and the answer is to
-        declare the path the link points at (`ssh.SymbolicLinkAtPath`).
+        declare the path the link points at (`ssh.symlink_refusal`).
 
         `path` is therefore the only replacement. A directory cannot be in two
         places, and one left behind at the old path would be an orphan nothing
@@ -1353,6 +1304,11 @@ class DeviceArtifact(dynamic.Resource, module='device_files', name='DeviceArtifa
         digest was found and is declared rather than used -- the pull is by
         digest, because a tag is a name somebody else can move.
 
+        `hook` runs once the tree and its marker are in place, and after a
+        delete that removes them; a non-zero exit fails the operation, and a
+        push's withdraws the marker. It prints no content of a file that holds
+        a credential (`DeviceFile`).
+
         The resource owns the directory whole: it replaces it on a new pin and
         removes it on a delete, along with the staging siblings the push works
         through, unless another push has rewritten the marker since -- a
@@ -1364,7 +1320,7 @@ class DeviceArtifact(dynamic.Resource, module='device_files', name='DeviceArtifa
         path is compared rather than only whether something is there: a link,
         or anything else that is not a directory, is drift a preview reports
         and an apply refuses by name before a byte is fetched
-        (`ssh.SymbolicLinkAtPath`).
+        (`ssh.symlink_refusal`).
 
         Ownership and mode are not among the inputs. What a root filesystem's
         files belong to and what they may do is the image's own statement, and

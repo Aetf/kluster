@@ -14,9 +14,9 @@ check never consults the pinned keys, so a server holding such a certificate
 opens a session whatever the pin says. `x509_trusted_certs=None` switches X.509
 host certificates off altogether: the client offers no X.509 host-key format
 and neither location is read for trust. A server holding a certificate then
-either presents its bare key, which the pin refuses like any other
-(`HostKeyRefused`), or shares no host-key format with the client and fails the
-key exchange before presenting anything (`DeviceError`, naming the formats).
+either presents its bare key, which the pin refuses like any other, or shares
+no host-key format with the client and fails the key exchange before presenting
+anything, which is refused naming the formats.
 
 The same reasoning switches off the `ssh-agent` (`agent_path=None`) and the
 OpenSSH client configuration (`config=None`), so the session a
@@ -97,21 +97,16 @@ __all__ = (
     'REGULAR_EMPTY_FILE',
     'REGULAR_FILE',
     'SYMBOLIC_LINK',
-    'CommandFailed',
     'CommandResult',
     'Device',
-    'DeviceError',
     'FileStat',
-    'HostKeyRefused',
-    'PinRejected',
     'ReservedStatus',
     'RewrittenAtPath',
     'Runner',
     'SshTransport',
-    'SymbolicLinkAtPath',
     'Transport',
-    'WrongKindAtPath',
     'client_credential',
+    'command_failure',
     'connect',
     'directory_test',
     'identity_test',
@@ -119,7 +114,9 @@ __all__ = (
     'regular_file_test',
     'same_mode',
     'same_owner',
+    'symlink_refusal',
     'symlink_test',
+    'wrong_kind_refusal',
 )
 
 #: How long a single command or the handshake may take. Long enough for the
@@ -203,61 +200,8 @@ class ReservedStatus(IntEnum):
         return range(42, 64)
 
 
-class DeviceError(Exception):
-    """Anything that went wrong between here and the device."""
-
-
 @final
-class PinRejected(DeviceError):
-    """A key the session would need is unusable, so no session is opened."""
-
-
-@final
-class HostKeyRefused(DeviceError):
-    """The device presented a host key that is not the pinned one.
-
-    This is the interposition case, and it is fatal by construction: there is no
-    prompt, no cache, and no first-contact exception to fall back on.
-    """
-
-
-@final
-class SymbolicLinkAtPath(DeviceError):
-    """A symbolic link stands where a path was declared, so nothing acted on it.
-
-    Why a link is refused rather than followed or replaced is the rule the
-    resources above share, stated in `device_files.provider`.
-    """
-
-    def __init__(self, path: str) -> None:
-        super().__init__(
-            f'refusing to act on {path}: it is a symbolic link, and the declaration names that path '
-            f'rather than whatever the link points at'
-        )
-
-
-@final
-class WrongKindAtPath(DeviceError):
-    """Something of another kind stands where a declared path was.
-
-    The same rule as `SymbolicLinkAtPath` and the same reason: a declaration
-    names what it declares, and a path holding something else is a decision for
-    whoever put it there.
-
-    The message names what was refused and, in `stat`'s word, the kind that
-    would have satisfied the declaration (`declared`), because the answer a
-    person needs is which of the two to change -- and a message that named the
-    wrong kind would send them to undo the wrong end of it.
-    """
-
-    def __init__(self, path: str, declared: str, verb: str) -> None:
-        super().__init__(
-            f'refusing to {verb} {path}: the declaration names a {declared} at that path, and something else is there'
-        )
-
-
-@final
-class RewrittenAtPath(DeviceError):
+class RewrittenAtPath(RuntimeError):
     """Another write than the one recorded stands at a path, so the remove left it.
 
     The case it answers is a replacement the engine orders create-first, under
@@ -268,19 +212,6 @@ class RewrittenAtPath(DeviceError):
 
     def __init__(self, path: str, written: str) -> None:
         super().__init__(f'leaving {path}: it holds another write than the one recorded ({written})')
-
-
-class CommandFailed(DeviceError):
-    """A command on the device exited non-zero, or answered in a form nothing here reads.
-
-    The message carries the whole of it: what was run (`what`), the status,
-    and what the device wrote to standard error. A failure a caller has to
-    tell apart from this one is a subclass of its own, named for the
-    operation (`device_files.provider`).
-    """
-
-    def __init__(self, what: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'{what} exited {exit_status}: {stderr.strip() or "(no output)"}')
 
 
 @final
@@ -376,19 +307,19 @@ class Transport(Protocol):
         (`IDENTITY_FORMAT`), which a later `remove` is handed so as to take
         away this write and no other.
 
-        A symbolic link at `path` raises `SymbolicLinkAtPath` and anything else
-        that is not a regular file raises `WrongKindAtPath`; nothing is written
-        either way.
+        A symbolic link at `path` is refused (`symlink_refusal`), and so is
+        anything else that is not a regular file (`wrong_kind_refusal`);
+        nothing is written either way.
         """
         ...
 
     async def remove(self, path: str, *, written: str | None = None) -> None:
         """Delete `path`. Removing what is not there is not an error.
 
-        A symbolic link at `path` raises `SymbolicLinkAtPath` and anything else
-        that is not a regular file raises `WrongKindAtPath`; both stay where
-        they are. Given `written`, a regular file whose identity is another
-        raises `RewrittenAtPath` and stays too.
+        A symbolic link at `path` is refused (`symlink_refusal`), and so is
+        anything else that is not a regular file (`wrong_kind_refusal`); both
+        stay where they are. Given `written`, a regular file whose identity is
+        another raises `RewrittenAtPath` and stays too.
         """
         ...
 
@@ -407,11 +338,11 @@ def pinned_host_keys(host_key: str) -> KnownHostsArg:
     """
     text = host_key.strip()
     if not text:
-        raise PinRejected('no host key was pinned, and an unpinned session is not opened')
+        raise RuntimeError('no host key was pinned, and an unpinned session is not opened')
     try:
         key = asyncssh.import_public_key(text)
     except asyncssh.KeyImportError as exc:
-        raise PinRejected(f'the pinned host key is not a public key: {exc}') from exc
+        raise RuntimeError(f'the pinned host key is not a public key: {exc}') from exc
     return ([key], [], [], [], [], [], [])
 
 
@@ -420,7 +351,7 @@ def client_credential(private_key: str) -> asyncssh.SSHKey:
     try:
         return asyncssh.import_private_key(private_key)
     except asyncssh.KeyImportError as exc:
-        raise PinRejected(f'the client private key could not be read: {exc}') from exc
+        raise RuntimeError(f'the client private key could not be read: {exc}') from exc
 
 
 class Runner(Protocol):
@@ -467,7 +398,7 @@ class SshTransport:
         # empty file`), so it takes whatever remains of the line.
         fields = result.text.split(None, 6)
         if len(fields) != 7 or not (fields[4].isdigit() and fields[5].isdigit()):
-            raise CommandFailed(f'`stat {path}`', result.exit_status, f'unreadable stat output: {result.text!r}')
+            raise RuntimeError(f'`stat {path}` exited {result.exit_status}: unreadable stat output: {result.text!r}')
         owner, group, mode, size, number, changed, kind = fields
         return FileStat(
             owner=owner, group=group, mode=mode, size=int(size), identity=f'{number} {changed}', kind=kind.strip()
@@ -503,14 +434,14 @@ class SshTransport:
         script.append(f"stat -c '{IDENTITY_FORMAT}' {shlex.quote(path)}")
         result = await self._sh(' && '.join(script), stdin=data)
         if result.exit_status == ReservedStatus.SYMBOLIC_LINK:
-            raise SymbolicLinkAtPath(path)
+            raise RuntimeError(symlink_refusal(path))
         if result.exit_status == ReservedStatus.WRONG_KIND:
-            raise WrongKindAtPath(path, REGULAR_FILE, 'write')
+            raise RuntimeError(wrong_kind_refusal(path, REGULAR_FILE, 'write'))
         _check(f'write {path}', result)
         identity = result.text.strip()
         number, _, changed = identity.partition(' ')
         if not (number.isdigit() and changed.isdigit()):
-            raise CommandFailed(f'`write {path}`', result.exit_status, f'unreadable identity: {result.text!r}')
+            raise RuntimeError(f'`write {path}` exited {result.exit_status}: unreadable identity: {result.text!r}')
         return identity
 
     async def remove(self, path: str, *, written: str | None = None) -> None:
@@ -528,9 +459,9 @@ class SshTransport:
             tests.append(identity_test(path, written))
         result = await self._sh(' && '.join([*tests, f'rm -f {shlex.quote(path)}']))
         if result.exit_status == ReservedStatus.SYMBOLIC_LINK:
-            raise SymbolicLinkAtPath(path)
+            raise RuntimeError(symlink_refusal(path))
         if result.exit_status == ReservedStatus.WRONG_KIND:
-            raise WrongKindAtPath(path, REGULAR_FILE, 'remove')
+            raise RuntimeError(wrong_kind_refusal(path, REGULAR_FILE, 'remove'))
         if result.exit_status == ReservedStatus.REWRITTEN and written is not None:
             raise RewrittenAtPath(path, written)
         _check(f'remove {path}', result)
@@ -580,20 +511,52 @@ async def connect(device: Device, *, timeout: float = DEFAULT_TIMEOUT) -> AsyncG
             timeout,
         )
     except asyncssh.HostKeyNotVerifiable as exc:
-        raise HostKeyRefused(
+        raise RuntimeError(
             f'{device.host} presented a host key that is not the pinned one; refusing the session'
         ) from exc
     except (OSError, asyncssh.Error, TimeoutError) as exc:
-        raise DeviceError(f'could not reach {device.username}@{device.host}:{device.port}: {exc}') from exc
+        raise RuntimeError(f'could not reach {device.username}@{device.host}:{device.port}: {exc}') from exc
     async with connection:
         yield SshTransport(connection, timeout=timeout)
+
+
+def symlink_refusal(path: str) -> str:
+    """The sentence that refuses to act on `path`, where a symbolic link stands.
+
+    Why a link is refused rather than followed or replaced is the rule the
+    resources above share, stated in `device_files.provider`.
+    """
+    return (
+        f'refusing to act on {path}: it is a symbolic link, and the declaration names that path '
+        f'rather than whatever the link points at'
+    )
+
+
+def wrong_kind_refusal(path: str, declared: str, verb: str) -> str:
+    """The sentence that refuses to `verb` `path`, where something of another kind stands.
+
+    The same rule as `symlink_refusal` and the same reason: a declaration names
+    what it declares, and a path holding something else is a decision for
+    whoever put it there.
+
+    It names, in `stat`'s word, the kind that would have satisfied the
+    declaration (`declared`), because the answer a person needs is which of the
+    two to change -- and a sentence that named the wrong kind would send them
+    to undo the wrong end of it.
+    """
+    return f'refusing to {verb} {path}: the declaration names a {declared} at that path, and something else is there'
+
+
+def command_failure(what: str, result: CommandResult) -> str:
+    """The sentence of a command that failed: what was run (`what`), its status, and its whole standard error."""
+    return f'{what} exited {result.exit_status}: {result.stderr.strip() or "(no output)"}'
 
 
 def symlink_test(path: str) -> str:
     """The test that refuses a symbolic link at a declared path.
 
     Every script here begins with it, because every command after it follows a
-    link, displaces one or deletes one (`SymbolicLinkAtPath`). It asks `-L`
+    link, displaces one or deletes one (`symlink_refusal`). It asks `-L`
     rather than about the kind wanted, because a link is what every command is
     silent about: `mkdir -p` refuses a regular file at the path and says so in
     the device's own words, while `mv -f`, `chmod` and `rmdir` each do
@@ -612,7 +575,7 @@ def regular_file_test(path: str) -> str:
     The verbs that write and delete a file need it, because the commands they
     end in are silent about a wrong kind: `mv -f` moves the staged file
     *inside* a directory at the path and exits zero, and `rm -f` deletes a
-    named pipe, a socket or a device node without a word (`WrongKindAtPath`).
+    named pipe, a socket or a device node without a word (`wrong_kind_refusal`).
 
     It follows `symlink_test` rather than standing on its own: `[ -e ]` and
     `[ -f ]` both resolve a link, so at a link to a file this test would find a
@@ -679,4 +642,4 @@ def same_owner(declared: str | None, stat: FileStat) -> bool:
 
 def _check(what: str, result: CommandResult) -> None:
     if not result.ok:
-        raise CommandFailed(f'`{what}`', result.exit_status, result.stderr)
+        raise RuntimeError(command_failure(f'`{what}`', result))

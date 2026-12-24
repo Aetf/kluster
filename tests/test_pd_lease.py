@@ -176,24 +176,20 @@ def _line(number: int, replacement: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ('text', 'refusal', 'named'),
+    ('text', 'named'),
     [
-        (
-            _line(2, 'eth8 br2 2001:db8:83:1710::/60 2001:db8:83:1711::/64 1794796588156'),
-            pd_lease.LeaseMisread,
-            'line 2',
-        ),
-        (_line(3, 'eth8 br5 2001:db8:83:1710::/60 2001:db8:83:1712::/64 1 1 extra'), pd_lease.LeaseMisread, 'line 3'),
-        (_line(2, 'eth8 br2 not-a-prefix 2001:db8:83:1711::/64 1 1'), pd_lease.LeaseMisread, 'line 2'),
-        (_line(2, 'eth8 br2 2001:db8:83:1710::/60 2001:db8:83:1711::/80 1 1'), pd_lease.LeaseMisread, 'line 2'),
-        (_line(2, 'eth8 br2 2001:db8:83:1710::/60 2001:db8:83:1721::/64 1 1'), pd_lease.LeaseMisread, 'line 2'),
-        (_line(2, 'eth8 br2 2001:db8:83:1711::/80 2001:db8:83:1711::/64 1 1'), pd_lease.LeaseMisread, 'line 2'),
-        (_line(4, 'eth8 br7 2001:db8:83:1710::/60 2001:db8:83:1713::/64 soon 1'), pd_lease.LeaseMisread, 'line 4'),
-        (_line(4, 'eth8 br7 2001:db8:83:1710::/60 2001:db8:83:1712::/64 1 1'), pd_lease.LeaseMisread, 'line 4'),
-        (_line(4, 'eth8 br5 2001:db8:83:1710::/60 2001:db8:83:1713::/64 1 1'), pd_lease.LeaseMisread, 'line 4'),
-        (_line(4, 'eth8 br7 2001:db8:83:1720::/60 2001:db8:83:1723::/64 1 1'), pd_lease.LeaseMisread, 'line 4'),
-        ('eth9 br0 2001:db8:84::/48 2001:db8:84:10::/64 1 1\n', pd_lease.NoDelegatedPrefix, WAN_INTERFACE),
-        ('', pd_lease.NoDelegatedPrefix, WAN_INTERFACE),
+        (_line(2, 'eth8 br2 2001:db8:83:1710::/60 2001:db8:83:1711::/64 1794796588156'), 'line 2'),
+        (_line(3, 'eth8 br5 2001:db8:83:1710::/60 2001:db8:83:1712::/64 1 1 extra'), 'line 3'),
+        (_line(2, 'eth8 br2 not-a-prefix 2001:db8:83:1711::/64 1 1'), 'line 2'),
+        (_line(2, 'eth8 br2 2001:db8:83:1710::/60 2001:db8:83:1711::/80 1 1'), 'line 2'),
+        (_line(2, 'eth8 br2 2001:db8:83:1710::/60 2001:db8:83:1721::/64 1 1'), 'line 2'),
+        (_line(2, 'eth8 br2 2001:db8:83:1711::/80 2001:db8:83:1711::/64 1 1'), 'line 2'),
+        (_line(4, 'eth8 br7 2001:db8:83:1710::/60 2001:db8:83:1713::/64 soon 1'), 'line 4'),
+        (_line(4, 'eth8 br7 2001:db8:83:1710::/60 2001:db8:83:1712::/64 1 1'), 'line 4'),
+        (_line(4, 'eth8 br5 2001:db8:83:1710::/60 2001:db8:83:1713::/64 1 1'), 'line 4'),
+        (_line(4, 'eth8 br7 2001:db8:83:1720::/60 2001:db8:83:1723::/64 1 1'), 'line 4'),
+        ('eth9 br0 2001:db8:84::/48 2001:db8:84:10::/64 1 1\n', WAN_INTERFACE),
+        ('', WAN_INTERFACE),
     ],
     ids=[
         'five fields',
@@ -210,11 +206,9 @@ def _line(number: int, replacement: str) -> str:
         'an empty lease',
     ],
 )
-def test_a_lease_of_a_shape_the_parser_does_not_know_is_refused_by_name(
-    text: str, refusal: type[Exception], named: str
-) -> None:
+def test_a_lease_of_a_shape_the_parser_does_not_know_is_refused_by_name(text: str, named: str) -> None:
     """A format the parser does not know is never read as one it does: the refusal names the path and the line."""
-    with pytest.raises(refusal, match=named) as refused:
+    with pytest.raises(RuntimeError, match=named) as refused:
         _ = pd_lease.parse(text, WAN_INTERFACE)
     assert pd_lease.LEASES in str(refused.value)
 
@@ -245,7 +239,7 @@ def test_check_stamps_the_session_and_the_version(device: Device) -> None:
 def test_a_device_without_the_lease_is_refused_by_name(device: Device) -> None:
     device.files.clear()
 
-    with pytest.raises(pd_lease.NoLease, match=pd_lease.LEASES):
+    with pytest.raises(RuntimeError, match=pd_lease.LEASES):
         _ = checked()
 
 
