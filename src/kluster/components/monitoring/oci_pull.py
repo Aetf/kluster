@@ -82,7 +82,6 @@ __all__ = (
     'RESOURCE_ID',
     'SPAN',
     'Job',
-    'JobRefused',
     'Pulled',
     'Stores',
     'Target',
@@ -165,10 +164,6 @@ IO_ERRORS: tuple[type[Exception], ...] = (
 _THIS_CLUSTER = 'cluster=""'
 
 
-class JobRefused(ValueError):
-    """The run's settings are not what a run reads; the message names the field and what is wrong with it."""
-
-
 @dataclass(frozen=True)
 class Target:
     """A resource the census declares: the metric namespace of its series, its node, and a volume's name there."""
@@ -215,36 +210,36 @@ class Job:
         try:
             raw: object = json.loads(path.read_text())
         except json.JSONDecodeError as exc:
-            raise JobRefused(f'{path} is not JSON: {exc}') from exc
+            raise ValueError(f'{path} is not JSON: {exc}') from exc
         settings = _mapping(raw, 'the settings')
 
         def text(name: str) -> str:
             value = settings.get(name)
             if not isinstance(value, str) or not value:
-                raise JobRefused(f'the settings field {name!r} must be a non-empty string')
+                raise ValueError(f'the settings field {name!r} must be a non-empty string')
             return value
 
         targets: dict[str, Target] = {}
         for namespace, of_namespace in _mapping(settings.get('targets'), "the settings field 'targets'").items():
             if namespace not in METRICS:
-                raise JobRefused(f'the settings name targets in {namespace!r}, a namespace no metric is read of')
+                raise ValueError(f'the settings name targets in {namespace!r}, a namespace no metric is read of')
             labeled: dict[Target, str] = {}
             for ocid, target in _mapping(of_namespace, f'the targets of {namespace!r}').items():
                 entry = _mapping(target, f'the target {ocid!r}')
                 node, volume = entry.get('node'), entry.get('volume')
                 if not isinstance(node, str) or not node:
-                    raise JobRefused(f'the target {ocid!r} must name its node')
+                    raise ValueError(f'the target {ocid!r} must name its node')
                 if volume is not None and (not isinstance(volume, str) or not volume):
-                    raise JobRefused(f'the target {ocid!r} must name its volume by a non-empty string, if at all')
+                    raise ValueError(f'the target {ocid!r} must name its volume by a non-empty string, if at all')
                 found = Target(namespace=namespace, node=node, volume=volume)
                 if found in labeled:
-                    raise JobRefused(f'the targets {labeled[found]!r} and {ocid!r} would both be written as {found}')
+                    raise ValueError(f'the targets {labeled[found]!r} and {ocid!r} would both be written as {found}')
                 labeled[found] = ocid
                 targets[ocid] = found
             if not labeled:
-                raise JobRefused(f'the targets of {namespace!r} name nothing')
+                raise ValueError(f'the targets of {namespace!r} name nothing')
         if not targets:
-            raise JobRefused("the settings field 'targets' names no namespace")
+            raise ValueError("the settings field 'targets' names no namespace")
         return Job(
             compartment=text('compartment'),
             tenancy=text('tenancy'),
@@ -258,7 +253,7 @@ class Job:
 
 def _mapping(value: object, what: str) -> dict[str, object]:
     if not isinstance(value, dict):
-        raise JobRefused(f'{what} must be a JSON object')
+        raise ValueError(f'{what} must be a JSON object')
     return cast('dict[str, object]', value)
 
 

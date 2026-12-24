@@ -104,7 +104,6 @@ __all__ = (
     'REPO_LABEL',
     'Answer',
     'Commenter',
-    'NotThisFiring',
     'Post',
     'alert_id',
     'firing_marker',
@@ -219,10 +218,6 @@ class Answer:
         return 200 <= self.status < 300
 
 
-class NotThisFiring(Exception):
-    """The issue found for a firing holds no marker of it: the search returned an issue other than the one the receiver wrote."""
-
-
 class Commenter:
     """The relay to the receiver at `receiver`, and the comment on a recurrence through `github`.
 
@@ -254,9 +249,10 @@ class Commenter:
     def comment(self, path: str, post: Post) -> str:
         """Comments on `post`'s issue where it is a recurrence not yet commented, and says what came of it.
 
-        `NotThisFiring` where the issue's body holds no marker of the post's
-        start; PyGithub's exceptions where GitHub answers an error, and its
-        HTTP client's where GitHub is out of reach.
+        `ValueError` where the issue's body holds no marker of the post's
+        start, so the search returned an issue other than the one the
+        receiver wrote; PyGithub's exceptions where GitHub answers an error,
+        and its HTTP client's where GitHub is out of reach.
         """
         if post.status != 'firing':
             return f'{post.status}: nothing to comment'
@@ -276,7 +272,7 @@ class Commenter:
         marker = firing_marker(post.starts_at)
         text = head(issue.body or '', marker)
         if text is None:
-            raise NotThisFiring(f'issue #{issue.number} holds no marker of this firing, {marker}')
+            raise ValueError(f'issue #{issue.number} holds no marker of this firing, {marker}')
         if issue.created_at >= post.starts_at.replace(microsecond=0):
             return f'issue #{issue.number} was opened for this firing, which its creation notifies'
         if any(marker in (it.body or '') for it in issue.get_comments()):

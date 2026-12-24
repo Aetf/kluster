@@ -157,10 +157,30 @@ caller holds it to that. And a refusal raised from another exception is
 raised `from None` unless that exception's sentence holds only what the
 provider's own may.
 
-The rules above reach a script's refusal, a declaration's and a custom
-provider's, and stop there. They give no type to a refusal a resource hook
-raises, or to one a program under `src/kluster/components/` raises where it
-runs in a pod, under a `main` of its own.
+**A refusal by a program that runs in a pod is a built-in `ValueError`,
+unless the program itself catches it by name.** The rule is for the programs
+under `src/kluster/components/`, each of which runs under a `main` of its own
+in an image that holds no `kluster.lib` to import `Refused` from. A refusal
+such a program does not catch ends the run with a traceback in the pod's log,
+and a handler that names a base class, as the commenter's names `Exception`,
+treats alike every class it takes. So the class changes only the name that
+leads the traceback's last line, and the sentence is written to stand without
+it, as a script's is. It is `ValueError` among the built-ins because what such
+a program refuses is most often a value it was given or has read: its
+settings, or a document it fetched. A type of its own stands where the program
+catches it by name ([testing.md](testing.md), "Refusals are told apart by
+type, and a type has a reader beyond its tests"), and there the type decides
+what the program does: `Refused` of
+`kluster.components.apps.qbittorrent.settings` ends the run on one line, where
+a `ValueError` of that program ends it on a traceback. A refusal raised for a
+library that takes it by name has the library's type:
+`kluster.components.apps.memhub.server` sets `mask_error_details` on its
+`fastmcp` server, and under that setting the sentence of a `ToolError` reaches
+the caller and that of a `ValueError` does not.
+
+The rules above reach a script's refusal, a declaration's, a custom
+provider's and that of a program that runs in a pod, and stop there. They
+give no type to a refusal a resource hook raises.
 
 **Long literals are not code.** Another program's configuration
 language (a config file, a rules program) lives in a file beside the

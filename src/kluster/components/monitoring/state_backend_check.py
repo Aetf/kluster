@@ -51,7 +51,6 @@ __all__ = (
     'REISSUE_PLAYBOOK',
     'Openssl',
     'Settings',
-    'SettingsRefused',
     'Verdict',
     'certificate',
     'main',
@@ -84,10 +83,6 @@ _IP_ADDRESS = re.compile(r'IP Address:([0-9A-Fa-f:.]+)')
 _X509_DATE = '%Y-%m-%d %H:%M:%SZ'
 
 
-class SettingsRefused(ValueError):
-    """The run's settings are not what a run reads; the message names the field and what is wrong with it."""
-
-
 @dataclass(frozen=True, kw_only=True)
 class Settings:
     """What a run compares against: where the box is, and the alert margin."""
@@ -104,21 +99,21 @@ class Settings:
         try:
             raw: object = json.loads(path.read_text())
         except json.JSONDecodeError as exc:
-            raise SettingsRefused(f'{path} is not JSON: {exc}') from exc
+            raise ValueError(f'{path} is not JSON: {exc}') from exc
         if not isinstance(raw, dict):
-            raise SettingsRefused('the settings must be a JSON object')
+            raise ValueError('the settings must be a JSON object')
         fields = cast('dict[str, object]', raw)
 
         def text(name: str) -> str:
             value = fields.get(name)
             if not isinstance(value, str) or not value:
-                raise SettingsRefused(f'the settings field {name!r} must be a non-empty string')
+                raise ValueError(f'the settings field {name!r} must be a non-empty string')
             return value
 
         def positive(name: str) -> int:
             value = fields.get(name)
             if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-                raise SettingsRefused(f'the settings field {name!r} must be a positive whole number')
+                raise ValueError(f'the settings field {name!r} must be a positive whole number')
             return value
 
         return Settings(

@@ -546,13 +546,13 @@ ABSENT = object()
 @pytest.mark.parametrize(
     ('edit', 'named'),
     [
-        ({'compartment': ABSENT}, "'compartment'"),
-        ({'history': ''}, "'history'"),
-        ({'targets': {}}, "'targets'"),
-        ({'targets': {BLOCKSTORE: {}}}, repr(BLOCKSTORE)),
-        ({'targets': {'oci_computeagent': {BOOT1: {'node': 'cp1'}}}}, "'oci_computeagent'"),
-        ({'targets': {VCN: {VNIC1: {'volume': 'boot'}}}}, repr(VNIC1)),
-        ({'targets': {BLOCKSTORE: {BOOT1: {'node': 'cp1'}, CACHE: {'node': 'cp1'}}}}, repr(CACHE)),
+        ({'compartment': ABSENT}, 'compartment'),
+        ({'history': ''}, 'history'),
+        ({'targets': {}}, 'targets'),
+        ({'targets': {BLOCKSTORE: {}}}, BLOCKSTORE),
+        ({'targets': {'oci_computeagent': {BOOT1: {'node': 'cp1'}}}}, 'oci_computeagent'),
+        ({'targets': {VCN: {VNIC1: {'volume': 'boot'}}}}, VNIC1),
+        ({'targets': {BLOCKSTORE: {BOOT1: {'node': 'cp1'}, CACHE: {'node': 'cp1'}}}}, CACHE),
     ],
     ids=[
         'no compartment',
@@ -576,10 +576,8 @@ def test_settings_a_run_cannot_read_are_refused_by_the_field(
     path = tmp_path / 'settings.json'
     path.write_text(json.dumps(settings))
 
-    with pytest.raises(oci_pull.JobRefused) as refused:
+    with pytest.raises(ValueError, match=re.escape(named)):
         _ = oci_pull.Job.read(path, credentials=tmp_path)
-
-    assert named in str(refused.value)
 
 
 def test_the_program_imports_nothing_the_image_does_not_carry() -> None:

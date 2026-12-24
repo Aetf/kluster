@@ -196,10 +196,12 @@ of `kluster.scripts.dispatch.claim` and of `.merge`, `Anomaly` of
 A refusal no program catches by name takes no type of its own. Where
 [python.md](python.md) gives a plain type, to a script's refusal, to one a
 Pulumi program makes while it declares its resources ("The receiver of a
-refusal decides its type") and to one a custom provider raises ("A custom
-provider's refusal is a built-in `RuntimeError`"), it is raised as that. A
-`main`'s catch of `kluster.lib.Refused` names the base and no type of its
-own, so being caught there is no reader.
+refusal decides its type"), to one a custom provider raises ("A custom
+provider's refusal is a built-in `RuntimeError`") and to one a program
+raises in a pod ("A refusal by a program that runs in a pod is a built-in
+`ValueError`"), it is raised as that. A `main`'s catch of
+`kluster.lib.Refused` names the base and no type of its own, so being caught
+there is no reader.
 
 **Two branches need telling apart in a test only where they differ in
 more than their sentence:** in what they leave behind, or in how a

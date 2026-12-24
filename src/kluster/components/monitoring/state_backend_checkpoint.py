@@ -77,7 +77,6 @@ __all__ = (
     'Fetch',
     'Recorded',
     'Settings',
-    'SettingsRefused',
     'Verdict',
     'clients_for',
     'fetch',
@@ -122,10 +121,6 @@ USER_AGENT = 'kluster-state-backend-checkpoint'
 _TIMEOUT = 60
 
 
-class SettingsRefused(ValueError):
-    """The run's settings are not what a run reads; the message names the field and what is wrong with it."""
-
-
 @dataclass(frozen=True, kw_only=True)
 class Settings:
     """What a run reads and compares against."""
@@ -151,20 +146,20 @@ class Settings:
         try:
             raw: object = json.loads(path.read_text())
         except json.JSONDecodeError as exc:
-            raise SettingsRefused(f'{path} is not JSON: {exc}') from exc
+            raise ValueError(f'{path} is not JSON: {exc}') from exc
         if not isinstance(raw, dict):
-            raise SettingsRefused('the settings must be a JSON object')
+            raise ValueError('the settings must be a JSON object')
         fields = cast('dict[str, object]', raw)
 
         def text(name: str) -> str:
             value = fields.get(name)
             if not isinstance(value, str) or not value:
-                raise SettingsRefused(f'the settings field {name!r} must be a non-empty string')
+                raise ValueError(f'the settings field {name!r} must be a non-empty string')
             return value
 
         grace = fields.get('grace_seconds')
         if isinstance(grace, bool) or not isinstance(grace, int) or grace <= 0:
-            raise SettingsRefused("the settings field 'grace_seconds' must be a positive whole number")
+            raise ValueError("the settings field 'grace_seconds' must be a positive whole number")
         return Settings(
             address=text('address'),
             checkpoint_url=text('checkpoint_url'),
@@ -202,10 +197,6 @@ class Verdict:
 # -- What `main` records ----------------------------------------------------------
 
 
-class _Unreadable(ValueError):
-    """The document the forge served is not a checkpoint of the shape this program reads."""
-
-
 @dataclass(frozen=True)
 class Recorded:
     """What the checkpoint records of the box: the address's OCID, the private IP it is assigned to, and the instances."""
@@ -217,7 +208,7 @@ class Recorded:
 
 def _mapping(value: object, what: str) -> Mapping[str, object]:
     if not isinstance(value, dict):
-        raise _Unreadable(f'{what} is not a JSON object')
+        raise ValueError(f'{what} is not a JSON object')
     return cast('Mapping[str, object]', value)
 
 
@@ -225,12 +216,12 @@ def recorded(document: object, address: str) -> Recorded | None:
     """What `document`, a checkpoint as the forge serves it, records of the box at `address`; None where it holds no such address.
 
     The reserved public IP is the one whose `ipAddress` output is `address`.
-    A document whose shape is not a checkpoint's is refused (`_Unreadable`).
+    `ValueError` where the shape of `document` is not a checkpoint's.
     """
     checkpoint = _mapping(_mapping(document, 'the document').get('checkpoint'), 'its checkpoint')
     resources = _mapping(checkpoint.get('latest'), 'its latest deployment').get('resources')
     if not isinstance(resources, list):
-        raise _Unreadable('its latest deployment holds no list of resources')
+        raise ValueError('its latest deployment holds no list of resources')
     addresses: list[Recorded] = []
     instances: list[str] = []
     for item in cast('list[object]', resources):
@@ -248,7 +239,7 @@ def recorded(document: object, address: str) -> Recorded | None:
     if not addresses:
         return None
     if len(addresses) > 1:
-        raise _Unreadable(f'it records {address} on {len(addresses)} public IPs')
+        raise ValueError(f'it records {address} on {len(addresses)} public IPs')
     (held,) = addresses
     return Recorded(held.address_id, held.private_ip_id, tuple(instances))
 

@@ -102,8 +102,8 @@ def test_the_settings_the_component_renders_are_the_backends_as_the_program_read
     ('edit', 'named'),
     [
         ({'address': 'not-an-address'}, 'not-an-address'),
-        ({'port': 0}, "'port'"),
-        ({'alert_margin_seconds': '30d'}, "'alert_margin_seconds'"),
+        ({'port': 0}, 'port'),
+        ({'alert_margin_seconds': '30d'}, 'alert_margin_seconds'),
     ],
     ids=['an address that is none', 'no port', 'a margin that is no number'],
 )

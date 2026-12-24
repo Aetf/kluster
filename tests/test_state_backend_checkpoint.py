@@ -94,9 +94,9 @@ def test_the_settings_the_component_renders_are_the_backends_and_the_keys_as_the
 @pytest.mark.parametrize(
     ('edit', 'named'),
     [
-        ({'checkpoint_url': ''}, "'checkpoint_url'"),
-        ({'grace_seconds': '1d'}, "'grace_seconds'"),
-        ({'grace_seconds': 0}, "'grace_seconds'"),
+        ({'checkpoint_url': ''}, 'checkpoint_url'),
+        ({'grace_seconds': '1d'}, 'grace_seconds'),
+        ({'grace_seconds': 0}, 'grace_seconds'),
     ],
     ids=['no URL', 'a grace that is no number', 'no grace'],
 )
@@ -106,7 +106,7 @@ def test_settings_a_run_cannot_read_are_refused_by_the_field(
     path = tmp_path / state_backend.CHECKPOINT_SETTINGS_FILE
     path.write_text(json.dumps(json.loads(state_backend.checkpoint_settings()) | edit))
 
-    with pytest.raises(reader.SettingsRefused, match=re.escape(named)):
+    with pytest.raises(ValueError, match=re.escape(named)):
         _ = reader.Settings.read(path)
 
 
