@@ -13,7 +13,7 @@ import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast, override
+from typing import override
 
 import pinned_tools
 import pytest
@@ -21,6 +21,7 @@ from credentials_command_tree import named_commands, named_leaves
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from fake_kubeseal import sealed_as_marked
+from fake_pulumi import RecordedPulumi
 from keyring.backends import fail as fail_keyring
 from memory_keyring import MemoryKeyring, installed
 from memory_kit import MemoryKit
@@ -510,16 +511,6 @@ def test_recording_from_an_empty_file_is_refused(kit: KdbxStore, vault: escrow.V
 ALERTS_VALUE = conventions.sealed.GITHUB_ALERTS_KEY
 
 
-class _Declared:
-    """A declaring stack as a seal asks after it: there, or not."""
-
-    def __init__(self, *, exists: bool) -> None:
-        self._exists = exists
-
-    def exists(self) -> bool:
-        return self._exists
-
-
 @dataclass(frozen=True)
 class SealerHoldingWrites(sealing.Sealer):
     """A sealer whose stand-in `kubeseal` names what it was given, and whose writes are held here.
@@ -541,8 +532,11 @@ class SealerHoldingWrites(sealing.Sealer):
 
 def _alerts_sealer(*, declared: bool = True) -> SealerHoldingWrites:
     """A sealer to a cluster whose `k8s-base` stack exists, or does not."""
-    stack = cast('pulumi_config.Stack', _Declared(exists=declared))
-    return SealerHoldingWrites(open_stack=lambda _name: stack, run=sealed_as_marked)
+    pulumi = RecordedPulumi(stacks=[ALERTS_VALUE.stack] if declared else [])
+    return SealerHoldingWrites(
+        open_stack=lambda name: pulumi_config.Stack(name=name, directory=pulumi_config.project_dir(), run=pulumi),
+        run=sealed_as_marked,
+    )
 
 
 def _sealed(*keys: str) -> list[tuple[conventions.sealed.SealedValue, dict[str, str]]]:

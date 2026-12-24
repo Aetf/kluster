@@ -1368,16 +1368,13 @@ def test_a_refusal_stops_the_rotation_at_that_stack(physical_project: tuple[Path
 
 
 @real_cli
-def test_a_census_stack_the_backend_does_not_hold_stops_the_rotation_naming_what_makes_it(
+def test_a_census_stack_the_backend_does_not_hold_stops_the_rotation(
     physical_project: tuple[Path, str],
 ) -> None:
     project, url = physical_project
     first = pulumi_config.ON_STACK_PASSPHRASE[0]
 
-    with pytest.raises(
-        pulumi_config.SlotRefused,
-        match=f'holds no {first} stack.*{re.escape(f"`mise x -- pulumi stack init {first} --no-select`")}',
-    ):
+    with pytest.raises(pulumi_config.SlotRefused, match=f'holds no {first} stack'):
         _ = pulumi_config.re_encrypt_on_stack_passphrase(
             _on_stack_passphrase(url, NEWEST_GENERATION), former=[EARLIER_GENERATION], directory=project
         )

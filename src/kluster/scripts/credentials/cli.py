@@ -1393,7 +1393,7 @@ def build_parser() -> argparse.ArgumentParser:
             'halves into its config as encrypted values. The key of that name that was live before is retired '
             'once the successor is verified and the config has taken it, so re-running this is the rotation. '
             'Refused before anything is minted while the stack has no checkpoint: `operator-stack '
-            'state-backend pulumi stack init` creates it. Commit the config afterwards.'
+            'state-backend pulumi --issue N stack init` creates it. Commit the config afterwards.'
         ),
     )
     _ = appliance_management_mint.add_argument(

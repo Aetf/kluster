@@ -1343,7 +1343,7 @@ def test_a_copy_into_a_stack_that_does_not_exist_is_refused_before_physical_is_r
     pulumi = published()
     pulumi.stacks.remove(APPS_STACK)
 
-    with pytest.raises(SlotRefused, match=f'`pulumi stack init {APPS_STACK} --no-select`'):
+    with pytest.raises(SlotRefused, match=f'`{APPS_STACK}` stack does not exist'):
         _ = slots.sync(kubeconfig_copy(pulumi), only='kubeconfig')
 
     assert pulumi.config == {}

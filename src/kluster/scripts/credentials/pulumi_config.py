@@ -442,6 +442,19 @@ class Stack:
             found.add(name)
         return found
 
+    @property
+    def creation(self) -> str:
+        """The `ci-stack` command that makes this stack, which is one CI deploys; run from the checkout.
+
+        `ci-stack` (framework/pulumi.md §3.4) starts `pulumi` under the
+        stack's own passphrase. A direct `pulumi` under `mise x` starts under
+        the stack passphrase whatever the stack, so it would make `physical`
+        under that one. `stack init` keeps the salt of a stack file the
+        checkout holds and checks the passphrase against it, so where that salt
+        was made under another passphrase it refuses and creates nothing.
+        """
+        return f'mise x uv -- uv run ci-stack {self.name} stack init --no-select'
+
     def ensure(self) -> None:
         """Create the stack if the backend has none of that name.
 
@@ -740,7 +753,7 @@ class Stack:
 
     def _absent(self) -> str:
         """The refusal for a stack the backend does not hold, naming what makes it, which a re-run then finds."""
-        create = f'`mise x -- pulumi stack init {self.name} --no-select` from the checkout'
+        create = f'`{self.creation}` from the checkout'
         if not (self.directory / f'Pulumi.{self.name}.yaml').exists():
             return (
                 f'the state backend holds no {self.name} stack, and nothing here moves past a stack it cannot '
@@ -748,8 +761,9 @@ class Stack:
             )
         return (
             f'the state backend holds no {self.name} stack, though the checkout holds Pulumi.{self.name}.yaml, and '
-            f'nothing here moves past a stack it cannot open: create it first with {create}, under the passphrase '
-            "that file's salt was made under, and run this again"
+            f'nothing here moves past a stack it cannot open: create it first with {create}, which makes it '
+            "under its own passphrase, or is refused as `incorrect passphrase` where that file's salt was made under "
+            'another, and run this again'
         )
 
     def _recovery(self) -> str:
