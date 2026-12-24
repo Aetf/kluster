@@ -116,10 +116,11 @@ reads every `ScrapeJob` whose `exports` matches the name, and a name no job
 exports is refused, so an alert cannot read a series whose job goes
 unwatched -- apart from OCI's series, which the pull writes rather than
 vmagent scrapes, and which the pull's own rows of the scheduled-job family
-watch instead (`IMPORTED`). A recording rule no alert reads adds no job.
+watch instead (`IMPORTED`). `up`, which vmagent writes for every target, adds
+no job where the selector names none, and an expression that reads no job
+beside it is refused. A recording rule no alert reads adds no job.
 `ScraperDown` is the one alert for every job at once, when no target reports
-at all, and while it holds the per-job alerts hold back
-(operations.md §6.4).
+at all, and while it holds the per-job alerts hold back (operations.md §6.4).
 
 **Every alert reads kube-state-metrics' series over a range**, so a restart
 of it, which leaves a gap in every one of them, changes no alert's verdict:
@@ -194,7 +195,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from kluster import conventions
-from kluster.components.monitoring import backup_size_reader, homelab_host, issues, logs
+from kluster.components.monitoring import backup_size_reader, homelab_host, issues, logs, stores
 from kluster.conventions import schedule
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.schedule import ScheduledJob
@@ -261,6 +262,7 @@ __all__ = (
     'RecordingRule',
     'RuleGroup',
     'ScrapeJob',
+    'counted',
     'failed',
     'inputs',
     'kubeconfig_copy',
@@ -475,6 +477,59 @@ class RuleGroup:
     rules: Sequence[AlertRule | RecordingRule]
 
 
+def counted(counter: str, window: dt.timedelta, *, up: str) -> str:
+    """How much each series `counter` selects grew within `window`, growth inside a gap in its scrapes that ends in the window included; no value where it did not grow, or came out of such a gap as it went in.
+
+    `increase` reads a counter's first sample in a window that holds no
+    sample before it as growth from 0 where the sample is small, one under 10
+    in a counter that stands (`rollupDelta`, `app/vmselect/promql/rollup.go`
+    L1859 at VictoriaMetrics v1.150.0), so a count read again after a gap
+    would read whole as growth within the window. So where a series' target
+    was not read at the window's start, a series whose newest value is its
+    last one from before the window, looked for as far back as the recent
+    store keeps one, is left out. A target is read where it answered its
+    scrape: `up` selects the `up` of the counter's targets, each joined to
+    its own series by `job` and `instance`, so a target read throughout says
+    nothing of one that was not. The two values alone would not tell a gap:
+    a restart of a target's container starts its counters anew under the same
+    labels, and the first count after one may bring a counter back to a value
+    it had.
+
+    A series with no sample before the window is a target's that is new, and
+    counts. One that moved across the gap stays, since nothing else may
+    report what moved it, and its growth then holds what it counted before
+    the gap too. What this gives up:
+
+    -   growth inside a gap, of a counter that comes out of it at 10 or more,
+        which `increase` reads as no growth;
+    -   growth that brings a counter back to the value it had, after a restart
+        inside the gap: for good where it came inside the gap or with the
+        first scrapes after it, and otherwise until the window opens past the
+        gap;
+    -   growth scraped just before a gap in which the rules were not evaluated
+        either, as in an outage of the home site: the counter comes out of the
+        gap as it went in, and no evaluation read it before.
+
+    The history is read only where a target was not read at the window's
+    start: `unless` returns no series it leaves without a value
+    (`addLeftNaNsIfNoRightNaNs`, `app/vmselect/promql/binary_op.go` L730 at
+    v1.150.0), and the store evaluates the right of `==` only where the left
+    returns one (`execBinaryOpArgs`, `eval.go` L526 in the same directory).
+    """
+    over = conventions.duration(window)
+    newest = f'last_over_time({counter}[{over}])'
+    last_read = f'last_over_time({counter}[{conventions.duration(stores.RECENT_RETENTION)}] offset {over})'
+    unread = f'({newest} unless on ({JOB_LABEL}, instance) ({up} offset {over} == 1))'
+    return f'((increase({counter}[{over}]) > 0) unless ({unread} == {last_read}))'
+
+
+#: The issue receiver's writes within `ISSUE_LEG_WINDOW`.
+_ISSUE_LEG_WRITES = counted(
+    f'{_ISSUE_WRITES}{{{JOB_LABEL}="{issues.JOB}", api="issues"}}',
+    ISSUE_LEG_WINDOW,
+    up=f'up{{{JOB_LABEL}="{issues.JOB}"}}',
+)
+
 #: The cluster's check-in: a rule that fires while the issue leg writes, which
 #: alertmanager repeats to Home Assistant every `HEARTBEAT_REPEAT`. It holds
 #: only while the issue receiver has completed a write within
@@ -483,13 +538,11 @@ class RuleGroup:
 #: family watches that job as it watches every job an alert reads. A cluster
 #: that stops evaluating rules, or stops delivering them on either leg, stops
 #: restarting the timer, and its expiry is the alert (rfc-007 §7.3,
-#: operations.md §4).
+#: operations.md §4). After a gap in the receiver's scrapes in which it wrote
+#: nothing, the check-in starts again at its next write (`counted`).
 HEARTBEAT = AlertRule(
     alert='ClusterCheckIn',
-    expr=(
-        f'sum(increase({_ISSUE_WRITES}{{{JOB_LABEL}="{issues.JOB}", api="issues"}}'
-        f'[{conventions.duration(ISSUE_LEG_WINDOW)}])) > 0'
-    ),
+    expr=f'sum({_ISSUE_LEG_WRITES})',
     tier=Tier.HEARTBEAT,
     subject='the cluster',
     state='evaluating its alerts and delivering them',
@@ -1016,17 +1069,19 @@ def _lost(metric: str, jobs: Sequence[str], cause: str | None = None) -> str:
 
     A counter with no `cause` carries its own `reason`, of which `debug`
     counts rows a request asked to have parsed and not stored, no loss.
-    `cause` is the `reason` given to a counter that carries none. Each
-    counter is held to its losses, since an alert fires on every series its
-    expression returns.
+    `cause` is the `reason` given to a counter that carries none. A count is
+    each target's own (`counted`), so an agent on the far side of the uplink,
+    read again after an outage of it, brings back no line it lost before.
     """
     jobs_matcher = f'{JOB_LABEL}=~"{"|".join(jobs)}"'
-    window = conventions.duration(_LOGS_DROPPED_WINDOW)
+
+    def lines(*matchers: str) -> str:
+        selector = f'{metric}{{{", ".join((jobs_matcher, *matchers))}}}'
+        return counted(selector, _LOGS_DROPPED_WINDOW, up=f'up{{{jobs_matcher}}}')
+
     if cause is None:
-        selector = f'{metric}{{{jobs_matcher}, {_CAUSE_LABEL}!="debug"}}'
-        return f'sum by ({JOB_LABEL}, node, {_CAUSE_LABEL}) (increase({selector}[{window}])) > 0'
-    lost = f'sum by ({JOB_LABEL}, node) (increase({metric}{{{jobs_matcher}}}[{window}])) > 0'
-    return f'label_replace({lost}, "{_CAUSE_LABEL}", "{cause}", "", "")'
+        return f'sum by ({JOB_LABEL}, node, {_CAUSE_LABEL}) ({lines(f'{_CAUSE_LABEL}!="debug"')})'
+    return f'label_replace(sum by ({JOB_LABEL}, node) ({lines()}), "{_CAUSE_LABEL}", "{cause}", "", "")'
 
 
 #: A line an agent or the log store counted as dropped: one alert
@@ -1034,7 +1089,10 @@ def _lost(metric: str, jobs: Sequence[str], cause: str | None = None) -> str:
 #: its counts under a new `pod` and `instance`, is the same alert. The store's
 #: series carry no `node`, being its Service's. The causes are the rows a
 #: counter names by its own `reason`, and beside them `too_long_line`,
-#: `buffer_full` and `refused` (`components.monitoring.logs`).
+#: `buffer_full` and `refused` (`components.monitoring.logs`). The buffer's
+#: counter counts bytes, and one line takes it past 10, so of the lines a
+#: buffer drops around a gap in its agent's scrapes the alert reports those
+#: dropped once the gap has ended (`counted`).
 LOGS_DROPPED = AlertRule(
     alert='LogsDropped',
     expr=' or '.join(
@@ -1105,7 +1163,9 @@ def _of_driver(metric: str, *matchers: str) -> str:
 #: volume work, and never on a node whose volumes are made or removed more
 #: often than that. A backup makes and removes a clone, so backups under an
 #: hour apart on one node take the alert away there, and leave `PoolFilling`
-#: blind with it.
+#: blind with it. After a gap in the driver's scrapes in which it made no such
+#: request, the pool reads as not read until its next one (`counted`), which
+#: the alert's hold outlasts for a driver that lists.
 #:
 #: **It goes when** a TopoLVM release ends its process, or lists again, after a
 #: listing that failed. With it go:
@@ -1120,11 +1180,11 @@ def _of_driver(metric: str, *matchers: str) -> str:
 #:   that stand still and what the case `built` of its step 2 says of a
 #:   reading that fails, and in §12 the driver under what no run has shown;
 #: - in `tests/test_alert_evaluation.py`, the node `standing` and the driver's
-#:   requests in the case of `PoolMissing`; and in `tests/test_monitoring.py`,
+#:   requests in the case of `PoolMissing`, and the case of a gap in the
+#:   driver's scrapes (`_pools_unread`); and in `tests/test_monitoring.py`,
 #:   the sentence on the count in the docstring of the scrape's test.
 _POOL_READ = (
-    f'sum by (node) (increase({_of_driver(DRIVER_REQUESTS, 'method="PATCH"')}'
-    f'[{conventions.duration(POOL_READ_WINDOW)}])) > 0'
+    f'sum by (node) ({counted(_of_driver(DRIVER_REQUESTS, 'method="PATCH"'), POOL_READ_WINDOW, up=_of_driver("up"))})'
 )
 
 
@@ -1598,10 +1658,12 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             # v1.150.0). A series is lost whole, and nothing else reports it:
             # vmagent counts the row as delivered. One alert per job and
             # reason, its identity: the store's or vmagent's own `instance`
-            # and `pod` would make a restart of it a new alert.
+            # and `pod` would make a restart of it a new alert. A target's
+            # rows from before a gap in its scrapes are not counted again
+            # (`counted`).
             AlertRule(
                 alert='MetricsDropped',
-                expr=f'sum by (job, reason) (increase(vm_rows_ignored_total[{conventions.duration(_ROWS_WINDOW)}])) > 0',
+                expr=f'sum by (job, reason) ({counted("vm_rows_ignored_total", _ROWS_WINDOW, up="up")})',
                 tier=Tier.ROUTINE,
                 subject='{{ $labels.job }} ({{ $labels.reason }})',
                 state='ignoring rows it is sent',
@@ -1744,7 +1806,11 @@ def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = Ma
 
     A series one of `records` writes is read through the expression it is
     written from, so an alert over a reading reads the jobs the reading does.
-    One of `IMPORTED` is read from no job. A series of kube-state-metrics --
+    One of `IMPORTED` is read from no job, and neither is `up` where the
+    selector names none: vmagent writes it for every target, so it is no one
+    job's. An expression that reads such an `up` and no job is refused, since
+    a job that leaves service discovery would silence it with nothing
+    watching. A series of kube-state-metrics --
     one the selector reads from `KUBE_STATE_METRICS_JOB`, by its `job` or by
     that job's `exports` -- read at an instant, or over a range shorter than
     `TARGET_DOWN_PENDING`, is refused: each restart of kube-state-metrics
@@ -1753,12 +1819,16 @@ def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = Ma
     verdict of the rule reading it in a gap nothing reports.
     """
     read: set[str] = set()
+    every_target = False
     for selector in selectors(expr):
         if selector.metric in records:
             read |= inputs(records[selector.metric], jobs, records)
             continue
         if selector.jobs is not None:
             exporters = set(selector.jobs)
+        elif selector.metric == 'up':
+            every_target = True
+            continue
         elif re.fullmatch(IMPORTED, selector.metric):
             continue
         else:
@@ -1775,6 +1845,10 @@ def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = Ma
                 f'{conventions.duration(TARGET_DOWN_PENDING)}, through `jobs.bridged` for its value'
             )
         read |= exporters
+    if every_target and not read:
+        raise ValueError(
+            f"{expr!r} reads 'up' under no {JOB_LABEL} and no job's series beside it, so no job is watched"
+        )
     return frozenset(read)
 
 

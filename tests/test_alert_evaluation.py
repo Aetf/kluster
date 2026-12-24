@@ -603,6 +603,33 @@ def alert_channel(group: Group) -> Iterator[Case]:
             for time in (restarts - MARGIN, restarts + MARGIN, 2 * leg, long - MARGIN)
         ],
     )
+    unread = last + leg + HEARTBEAT_REPEAT
+    read_again = unread + leg + HEARTBEAT_REPEAT
+    written = read_again + HEARTBEAT_REPEAT
+    end = written + HEARTBEAT_REPEAT
+    receiver = {key: ISSUE_WRITES_LABELS[key] for key in (JOB_LABEL, 'instance')}
+    yield Case(
+        'the issue leg stops writing before the scrapes of the receiver fail for a while, and writes again after',
+        [
+            series('up', receiver, {dt.timedelta(0): 1, unread: 0, read_again: 1}, end),
+            series(
+                ISSUE_WRITES,
+                ISSUE_WRITES_LABELS,
+                {
+                    **_writes([t for t in every if t <= last]),
+                    unread: STALE,
+                    read_again: last // HEARTBEAT_REPEAT,
+                    written: last // HEARTBEAT_REPEAT + 1,
+                },
+                end,
+            ),
+        ],
+        [
+            Check(read_again + MARGIN, HEARTBEAT.alert),
+            Check(written - MARGIN, HEARTBEAT.alert),
+            Check(written + MARGIN, HEARTBEAT.alert, [check_in]),
+        ],
+    )
     yield Case(
         'no series at all',
         [],
@@ -1870,6 +1897,7 @@ def volumes(group: Group) -> Iterator[Case]:
     yield _claims_filling(group.rule('ClaimFilling'))
     yield _pools_filling(group.rule('PoolFilling', space='data'), group.rule('PoolFilling', space='metadata'))
     yield _pools_missing(group.rule('PoolMissing'))
+    yield _pools_unread(group.rule('PoolMissing'))
 
 
 def _claims_pending(pending: Rule) -> Case:
@@ -2017,6 +2045,48 @@ def _pools_missing(missing: Rule) -> Case:
     )
 
 
+def _pools_unread(missing: Rule) -> Case:
+    """A node whose driver reads its pool no more, as its scrapes fail for longer than the window, beside a node read as it should be.
+
+    The driver goes on serving its count of requests, which stands, so the
+    alert's hold starts as the node is scraped again.
+    """
+    hold, reading = _pending(missing), _minutes(10)
+    start, stops = dt.timedelta(0), 2 * reading
+    unread = stops + reading
+    read_again = unread + POOL_READ_WINDOW + reading
+    until = read_again + hold + reading
+
+    def driver(metric: str, node: str, points: Mapping[dt.timedelta, Point], **labels: str) -> Series:
+        target = {JOB_LABEL: TOPOLVM_NODE_JOB, 'node': node, 'instance': f'{node}:8080'}
+        return series(metric, {**target, **labels}, points, until)
+
+    def served(value: float) -> dict[dt.timedelta, Point]:
+        return {start: value, unread: STALE, read_again: value}
+
+    every: dict[dt.timedelta, Point] = {reading * n: 1.0 + n for n in range(until // reading + 1)}
+    listed: dict[dt.timedelta, Point] = {at: n for at, n in every.items() if at <= stops}
+    return Case(
+        'PoolMissing: a driver that reads its pool no more, on a node whose scrapes then fail for a while',
+        [
+            driver('up', 'standing', {start: 1, unread: 0, read_again: 1}),
+            driver(POOL_SIZE, 'standing', served(2**30)),
+            driver(DRIVER_REQUESTS, 'standing', {**listed, unread: STALE, read_again: listed[stops]}, method='PATCH'),
+            driver('up', 'read', {start: 1}),
+            driver(POOL_SIZE, 'read', {start: 2**30}),
+            driver(DRIVER_REQUESTS, 'read', every, method='PATCH'),
+        ],
+        [
+            Check(read_again + hold - MARGIN, missing['alert']),
+            Check(
+                read_again + hold + 2 * MARGIN,
+                missing['alert'],
+                [Alert(missing, {'node': 'standing'}, subject='standing')],
+            ),
+        ],
+    )
+
+
 def certificates(group: Group) -> Iterator[Case]:
     """A certificate past its renewal time and one not ready, each crossing its threshold both ways; and a restart.
 
@@ -2148,6 +2218,17 @@ def metrics_store(group: Group) -> Iterator[Case]:
         ],
         [Check(ignored + MARGIN, rule['alert'], [ignoring(2)])],
     )
+    unread = _minutes(10)
+    read_again = unread + window + _minutes(10)
+    target = {key: labels[key] for key in (JOB_LABEL, 'instance', 'pod')}
+    yield Case(
+        'rows ignored before the scrapes of the store fail for a while',
+        [
+            series('up', target, {dt.timedelta(0): 1, unread: 0, read_again: 1}, until),
+            series(metric, labels, {dt.timedelta(0): 5, unread: STALE, read_again: 5}, until),
+        ],
+        [Check(read_again + MARGIN, rule['alert'])],
+    )
 
 
 # -- log-store ----------------------------------------------------------------------
@@ -2242,6 +2323,24 @@ def log_store(group: Group) -> Iterator[Case]:
                 ],
             )
         ],
+    )
+    # The scrapes of the agents on the far side of the uplink fail for longer
+    # than the window, while the worker's is read.
+    unread = _minutes(10)
+    read_again = unread + window + _minutes(10)
+    unreadable = {'reason': 'invalid_cri_line'}
+    joined = {**LOG_AGENT, 'node': 'cp2', 'instance': '10.0.0.11:9429', 'pod': 'vlagent-logs-d'}
+    yield Case(
+        'an agent loses lines before its scrapes fail for a while, and one first read as they succeed again has lost one',
+        [
+            series('up', LOG_AGENT, {dt.timedelta(0): 1}, until),
+            series(rows, {**LOG_AGENT, **unreadable}, {dt.timedelta(0): 5}, until),
+            series('up', elsewhere, {dt.timedelta(0): 1, unread: 0, read_again: 1}, until),
+            series(rows, {**elsewhere, **unreadable}, {dt.timedelta(0): 5, unread: STALE, read_again: 5}, until),
+            series('up', joined, {read_again: 1}, until),
+            series(rows, {**joined, **unreadable}, {read_again: 1}, until),
+        ],
+        [Check(read_again + MARGIN, name, [losing({**joined, **unreadable}, rows)])],
     )
 
 

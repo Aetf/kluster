@@ -6162,10 +6162,10 @@ after it. vmagent writes no marker when it stops, which is why
    read it again from then on. Those reading a state, such as a node's
    readiness or a CronJob's last success, report what happened
    meanwhile at once. `MetricsDropped` counts the rows a store ignored
-   meanwhile. After a gap longer than its 30 minutes it reads the
-   store's whole counter as new, so a store that has ignored any row
-   since it started raises it again for 30 minutes; the log in §6.1
-   step 2 says whether the rows are new.
+   meanwhile. After a gap longer than its 30 minutes its reading holds
+   the rows from before the gap too, and a store whose count stands at 10
+   or more raises it only at the next row it ignores; the log in §6.1
+   step 2 says which rows are new.
 
 **The jobs the family names are checked against the recent store**
 whenever an exporter changes: a release of kube-state-metrics,
@@ -8010,10 +8010,18 @@ whether it wrote anything.
     5.  Confirm: `Start notification successful` in the log, and the alert
         resolves.
 -   **`HathStartFailed`**, `routine`: the network refused a start of the
-    client within the last 15 minutes. The code is in the log, after
-    `Startup Failure:`. `FAIL_CONNECT_TEST` is retried by the kubelet: the
-    liveness probe restarts the client within 5 minutes of the refusal,
-    and `Start notification successful` confirms it.
+    client within the last 15 minutes, or while the exporter was not read,
+    as in an outage of the home uplink. A refusal inside such a gap is
+    reported as the gap ends, so it may be as old as the gap is long, and
+    the reading counts the refusals from before the gap with it. Once the
+    exporter has counted 10 refusals since it started, one inside a gap is
+    not reported, so silence after an outage does not say that no start was
+    refused: the log does. The line in the log opens with its time, so
+    after a gap the log is read with a `--since` that reaches past it, and
+    `ScrapeTargetDown` on the job `hath` dates the gap. The code is in
+    the log, after `Startup Failure:`. `FAIL_CONNECT_TEST` is retried by
+    the kubelet: the liveness probe restarts the client within 5 minutes
+    of the refusal, and `Start notification successful` confirms it.
     `FAIL_OTHER_CLIENT_CONNECTED`, another client at the address the
     client's calls leave from, and `FAIL_CID_IN_USE`, another client
     under its ID or the session of an unclean stop the network has not

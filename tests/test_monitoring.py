@@ -1321,7 +1321,8 @@ def test_each_series_logs_dropped_reads_is_kept_by_its_jobs_scrape_and_nothing_e
     unread = 'vl_bytes_ingested_total'
 
     for job, declared in endpoints.items():
-        read = {it.metric for it in selectors(rule['expr']) if it.jobs is not None and job in it.jobs}
+        # vmagent writes `up` for a target itself, past the endpoint's relabeling.
+        read = {it.metric for it in selectors(rule['expr']) if it.jobs is not None and job in it.jobs} - {'up'}
         assert read, job
         for metric in (*read, unread):
             written = [
@@ -1806,12 +1807,14 @@ def test_a_metric_read_by_name_alone_is_read_from_each_job_that_exports_it() -> 
     assert inputs('one_a{job="elsewhere"}', jobs) == {'elsewhere'}
 
 
-@pytest.mark.parametrize('metric', ['cilium_drop_count_total', 'kube_apiserver_pod_logs_backend_tls_failure_total'])
+@pytest.mark.parametrize(
+    'metric', ['cilium_drop_count_total', 'kube_apiserver_pod_logs_backend_tls_failure_total', 'up']
+)
 def test_a_metric_no_job_exports_is_refused_naming_it(metric: str) -> None:
     """A rule cannot read a series whose job would go unwatched: the name must be a job's, or the selector name one.
 
     The API server's `kube_apiserver_` families share kube-state-metrics'
-    prefix and are not its.
+    prefix and are not its, and `up` is every target's.
     """
     with pytest.raises(ValueError, match=re.escape(repr(metric))):
         _ = inputs(f'{metric} > 0', _scrape_jobs())

@@ -165,12 +165,14 @@ calls the network left unanswered:
 A counter with no series reads as 0 in each while the exporter reports, and
 gives the alert no value while it does not, which `ScrapeTargetDown` reports.
 
-**A counter that stands across a gap in the scrapes counts 0** (`_counted`). An
-outage of the home uplink is such a gap, since vmagent runs at the home site
-and the exporter on a control plane. Without it an old refused start would be
-reported again after each gap, and an old unanswered call would hold
-`HathOffline` back. One that moved across the gap is counted whole, so a start
-refused inside it is still reported, with the older ones in the reading.
+**A counter that stands across a gap in the scrapes counts 0**
+(`kluster.components.monitoring.rules.counted`). An outage of the home uplink
+is such a gap, since vmagent runs at the home site and the exporter on a
+control plane. Without it an old refused start would be reported again after
+each gap, and an old unanswered call would hold `HathOffline` back. One that
+moved across the gap is counted whole while it stands under 10, so a start
+refused inside it is reported, with the older ones in the reading. Of a
+counter at 10 or more what the gap held goes unreported.
 """
 
 from __future__ import annotations
@@ -187,8 +189,7 @@ from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.storage import NodeVolumeClaim, claim, node_volume_claim, off
-from kluster.components.monitoring.rules import TARGET_DOWN_PENDING, AlertRule
-from kluster.components.monitoring.stores import RECENT_RETENTION
+from kluster.components.monitoring.rules import TARGET_DOWN_PENDING, AlertRule, counted
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib import templates
@@ -354,31 +355,9 @@ _HATH = 'hath'
 
 
 def _counted(metric: str, *matchers: str, window: dt.timedelta) -> str:
-    """The lines a counter of the job counted within `window`, those of a gap in its scrapes that ends in the window among them; no value where it has no series, or came out of such a gap as it went in.
-
-    `increase` reads a counter's first sample in a window that holds no
-    sample before it as growth from 0, one under 10 at VictoriaMetrics
-    v1.150.0, so a counter read again after a gap would count every line from
-    before the gap as one of the window. So where the exporter was not read at
-    the window's start, a counter whose newest value is its last one from
-    before the window, looked for as far back as the store keeps one, is left
-    out. The two values alone would not tell: a restart of the exporter's
-    container starts a counter anew under the same labels, and its first line
-    after one brings it back to a value it had.
-
-    A counter that moved across the gap stays, since nothing else may report
-    the line that moved it, and its count then holds the lines from before
-    the gap too. What the count gives up is a line inside the gap in two
-    cases: a counter at 10 or more that moves no further within the window,
-    which `increase` reads as no growth, and one a restart inside the gap
-    brought back to the value it had.
-    """
+    """The lines a counter of the job counted within `window`, those of a gap in its scrapes that ends in the window among them (`rules.counted`, which says what it gives up); no value where it has no series, or counted none."""
     counter = readings.series(metric, *matchers, job=HATH_JOB)
-    over = conventions.duration(window)
-    newest = f'last_over_time({counter}[{over}])'
-    last_read = f'last_over_time({counter}[{conventions.duration(RECENT_RETENTION)}] offset {over})'
-    stands = f'({newest} == {last_read} unless on() {readings.answered(HATH_JOB, window)})'
-    return f'sum(increase({counter}[{over}]) unless {stands})'
+    return f'sum({counted(counter, window, up=readings.series("up", job=HATH_JOB))})'
 
 
 _CONTACTS = _counted('hath_server_contacts_total', window=CONTACT_WINDOW)
@@ -406,7 +385,7 @@ METRICS = Metrics(
     alerts=(
         AlertRule(
             alert='HathOffline',
-            expr=f'({_REPORTS}) unless on() ({_CONTACTS} > 0) unless on() ({_UNANSWERED} > 0)',
+            expr=f'({_REPORTS}) unless on() {_CONTACTS} unless on() {_UNANSWERED}',
             tier=Tier.URGENT,
             subject=_HATH,
             state='holds no session at the H@H network and is not calling it',
@@ -416,7 +395,7 @@ METRICS = Metrics(
         ),
         AlertRule(
             alert='HathStartFailed',
-            expr=f'{_counted("hath_start_failures_total", window=START_WINDOW)} > 0',
+            expr=_counted('hath_start_failures_total', window=START_WINDOW),
             tier=Tier.ROUTINE,
             subject=_HATH,
             state='the H@H network refused a start',
@@ -425,7 +404,7 @@ METRICS = Metrics(
         ),
         AlertRule(
             alert='HathServerUnreachable',
-            expr=f'({_UNANSWERED} > 0) unless on() ({_CONTACTS} > 0)',
+            expr=f'{_UNANSWERED} unless on() {_CONTACTS}',
             tier=Tier.ROUTINE,
             subject=_HATH,
             state='the H@H network answers none of the calls it keeps making',
@@ -435,7 +414,7 @@ METRICS = Metrics(
         ),
         AlertRule(
             alert='HathNoTraffic',
-            expr=f'(({_CONTACTS} > 0) unless on() ({_ANSWERED} > 0)) and on() ({_READ_TRAFFIC_WINDOW})',
+            expr=f'({_CONTACTS} unless on() {_ANSWERED}) and on() ({_READ_TRAFFIC_WINDOW})',
             tier=Tier.ROUTINE,
             subject=_HATH,
             state='holds a session at the H@H network and answers no request',
