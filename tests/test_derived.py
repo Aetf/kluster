@@ -38,6 +38,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import override
+from urllib.parse import urlencode
 
 import b2_api
 import oci_clock
@@ -2223,6 +2224,21 @@ CONNECTOR_NAMES = [connector.name for connector in conventions.sso.CONNECTORS]
 SEALED_REDIRECT_NAMES = [connector.name for connector in connectors.sealed_redirects()]
 SEALED_REDIRECT = 'https://vendor.example/r/an-identifier-of-the-operators-connector'
 
+#: The portal's own address.
+PORTAL = conventions.sso.issuer(conventions.routes.EXPOSURES[conventions.sso.PORTAL_APPLICATION]).url
+
+
+def _server_of(name: str) -> str:
+    """The address of the resource server the connector `name` calls."""
+    (resource,) = [it.resource for it in conventions.sso.CONNECTORS if it.name == name]
+    return conventions.sso.audience(conventions.routes.EXPOSURES[resource])
+
+
+def _sign_in(*redirects: str, client: str) -> str:
+    """The address of the request that starts a sign-in of `client` at the portal, as a browser sends it."""
+    asked = [('response_type', 'code'), ('client_id', client), *(('redirect_uri', it) for it in redirects)]
+    return f'{PORTAL}{connectors.AUTHORIZATION}?{urlencode([*asked, ("state", "a-state")])}'
+
 
 class Terminal(io.StringIO):
     """Standard output as a person at a terminal has it."""
@@ -2295,8 +2311,11 @@ class ConnectorCheckout:
         """`generate` at a terminal; the secret shown there, by the identifier shown beside it."""
         terminal = Terminal()
         drawn = connectors.generate(sealer=self.sealer, directory=self.directory, terminal=terminal, only=only)
-        pairs = re.findall(r'client identifier +(\S+)\n +client secret +(\S+)\n', terminal.getvalue())
-        assert [name for name, _ in pairs] == drawn
+        shown = re.findall(
+            r'server address +(\S+)\n +client identifier +(\S+)\n +client secret +(\S+)\n', terminal.getvalue()
+        )
+        assert [(server, name) for server, name, _ in shown] == [(_server_of(name), name) for name in drawn]
+        pairs = [(name, secret) for _, name, secret in shown]
         assert [name for name, secret in pairs if terminal.getvalue().count(secret) != 1] == []
         return dict(pairs)
 
@@ -2444,10 +2463,62 @@ def test_a_redirect_address_is_sealed_beside_the_digests_and_a_run_that_lacks_it
     assert named_commands(caplog.text) == []
 
 
+def test_a_redirect_address_is_taken_out_of_the_request_that_starts_the_sign_in(
+    connector_checkout: ConnectorCheckout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What is sealed is what the portal compares the next request's address with, so it is the decoded one, whole."""
+    name = SEALED_REDIRECT_NAMES[0]
+    redirect = f'{SEALED_REDIRECT}?a=b&c=d%2Fe'
+    monkeypatch.setattr('getpass.getpass', lambda _prompt='': _sign_in(redirect, client=name))
+
+    connectors.record_redirect(name, sealer=connector_checkout.sealer)
+
+    assert connector_checkout.sealed == [redirect]
+
+
+def test_a_redirect_request_as_long_as_a_line_of_the_terminal_is_taken_from_a_file_alone(
+    connector_checkout: ConnectorCheckout, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A terminal cuts a longer line, and shows nothing of it; what is left can still end in a whole address."""
+    name = SEALED_REDIRECT_NAMES[0]
+    short = _sign_in(SEALED_REDIRECT, client=name)
+    request = short + 'x' * (connectors.TERMINAL_LINE - len(short))
+    monkeypatch.setattr('getpass.getpass', lambda _prompt='': request)
+    given = tmp_path / 'request'
+    _ = given.write_text(f'{request}\n')
+
+    with pytest.raises(pulumi_config.SlotRefused, match=connectors.REDIRECT.flag):
+        connectors.record_redirect(name, sealer=connector_checkout.sealer)
+    assert connector_checkout.sealed == []
+
+    connectors.record_redirect(name, sealer=connector_checkout.sealer, given=str(given))
+    assert connector_checkout.sealed == [SEALED_REDIRECT]
+
+
 @pytest.mark.parametrize(
     'address',
-    ['https%3A%2F%2Fvendor.example%2Fr%2Fan-identifier', 'https://photos.unlimited-code.works/an-identifier'],
-    ids=['still-encoded', 'in-a-zone-of-the-installation'],
+    [
+        'https%3A%2F%2Fvendor.example%2Fr%2Fan-identifier',
+        'https://photos.unlimited-code.works/an-identifier',
+        f"{SEALED_REDIRECT}'",
+        _sign_in(SEALED_REDIRECT, client=SEALED_REDIRECT_NAMES[0]).replace(PORTAL, 'https://vendor.example'),
+        _sign_in(SEALED_REDIRECT, client=SEALED_REDIRECT_NAMES[0]).replace(connectors.AUTHORIZATION, '/consent/x'),
+        _sign_in(client=SEALED_REDIRECT_NAMES[0]) + '&hint=an-identifier',
+        _sign_in(SEALED_REDIRECT, f'{SEALED_REDIRECT}-2', client=SEALED_REDIRECT_NAMES[0]),
+        _sign_in(SEALED_REDIRECT, client='nonesuch'),
+        _sign_in('https://photos.unlimited-code.works/an-identifier', client=SEALED_REDIRECT_NAMES[0]),
+    ],
+    ids=[
+        'still-encoded',
+        'in-a-zone-of-the-installation',
+        'ending-in-a-quotation-mark',
+        'a-request-at-another-host',
+        'a-request-at-another-path-of-the-portal',
+        'a-request-with-none',
+        'a-request-with-two',
+        'a-request-of-another-connector',
+        'a-request-with-one-in-a-zone-of-the-installation',
+    ],
 )
 def test_a_value_that_is_no_redirect_address_is_refused_and_not_quoted(
     connector_checkout: ConnectorCheckout, tmp_path: Path, caplog: pytest.LogCaptureFixture, address: str

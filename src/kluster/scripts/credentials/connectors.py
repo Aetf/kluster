@@ -16,8 +16,9 @@ paste. A connector whose secret is drawn already is left alone unless
 secret is pasted.
 
 A redirect address the census marks as sealed (`conventions.sso.Redirects`)
-is made by the vendor when the connector is added, and `record_redirect` seals
-it beside the digest.
+is made by the vendor when the connector is added. The surface sends it to the
+portal when a sign-in starts, so `record_redirect` takes it out of the address
+of that request, and seals it beside the digest.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ import string
 from collections.abc import Collection
 from pathlib import Path
 from typing import TextIO
+from urllib.parse import parse_qs
 
 from ... import conventions
 from . import sealing
@@ -56,7 +58,17 @@ DIGEST_BYTES = 64
 
 #: How `record-redirect` takes the address: typed and not echoed, or read from
 #: the file its option names.
-REDIRECT = Field('redirect', 'redirect', 'the redirect address the surface sends')
+REDIRECT = Field('redirect', 'redirect', 'the redirect address, or the whole address of the request that carries it')
+
+#: Where a surface's sign-in starts at the portal: Authelia's authorization
+#: endpoint.
+AUTHORIZATION = '/api/oidc/authorization'
+
+#: The length at which a value typed at a prompt may have been cut: a terminal
+#: in canonical mode drops what is past its line, which is 1024 characters with
+#: the newline on macOS (`MAX_CANON`) and 4096 on Linux, and nothing is echoed
+#: to show it.
+TERMINAL_LINE = 1023
 
 
 def digest(secret: str, *, salt: bytes, iterations: int = ITERATIONS) -> str:
@@ -155,7 +167,8 @@ def generate(
             digest(secret, salt=secrets.token_bytes(SALT_BYTES)),
         )
         print(
-            f"\n{connector.name}: paste both into the connector's settings now. The secret is not shown again.\n"
+            f"\n{connector.name}: paste these into the connector's settings now. The secret is not shown again.\n"
+            f'  server address     {conventions.sso.audience(conventions.routes.EXPOSURES[connector.resource])}\n'
             f'  client identifier  {connector.name}\n'
             f'  client secret      {secret}\n',
             file=terminal,
@@ -173,21 +186,86 @@ def generate(
     return [connector.name for connector in drawing]
 
 
+def _portal() -> str:
+    """The portal's own address, which every request of a sign-in begins with."""
+    return conventions.sso.issuer(conventions.routes.EXPOSURES[conventions.sso.PORTAL_APPLICATION]).url
+
+
+def _redirect_in(name: str, given: str) -> str:
+    """The redirect address in `given`: the one the request that starts a sign-in carries, decoded, or `given` itself.
+
+    A request is taken only where it is one to the portal's `AUTHORIZATION`,
+    and the connector `name`'s own: the vendor's own request ahead of it
+    carries a `redirect_uri` too, and each surface signs in at the same portal.
+    A refusal says what is wrong with the request and never quotes it.
+    """
+    if given.endswith(("'", '"')):
+        raise SlotRefused('this ends in a quotation mark, which is no part of an address: nothing was sealed')
+    endpoint = f'{_portal()}{AUTHORIZATION}'
+    address, _, rest = given.partition('?')
+    asked = parse_qs(rest.partition('#')[0], keep_blank_values=True)
+    if address != endpoint:
+        if given.startswith(f'{_portal()}/') or asked.keys() & {'redirect_uri', 'client_id'}:
+            raise SlotRefused(f'this is the address of a request, and not of one to {endpoint}: nothing was sealed')
+        return given
+    match asked.get('redirect_uri', []):
+        case [redirect]:
+            pass
+        case several:
+            raise SlotRefused(
+                f'this request carries {len(several) or "no"} `redirect_uri`, where one that starts a sign-in carries '
+                'one: nothing was sealed'
+            )
+    if asked.get('client_id') != [name]:
+        raise SlotRefused(
+            f'the `client_id` of this request is not {name}: either the identifier entered at the vendor is not '
+            f"{name}, or this is another connector's sign-in. Nothing was sealed"
+        )
+    return redirect
+
+
+def _where_the_redirect_is(name: str) -> str:
+    """Where a person finds the redirect address of the connector `name`, and how it is given here."""
+    portal = conventions.sso.PORTAL_APPLICATION
+    namespace = conventions.sealed.CONNECTOR_SECRETS.namespace
+    return f"""\
+{name}'s redirect address is made by its vendor when the connector is added.
+  Open the browser's network tools with Preserve log on (Persist Logs in Firefox), and start the
+  sign-in at the vendor. If the sign-in opens a window of its own, its tools have to be open from
+  its first page: in Chrome, turn on Auto-open DevTools for popups in the DevTools settings first.
+  The portal refuses the sign-in and moves on to a page of its own, so the address bar does not
+  show the request. Give the whole address of the request to
+    {_portal()}{AUTHORIZATION}
+  One longer than a line of the terminal goes in a file under the checkout's .claude/, named with
+  {REDIRECT.flag}; delete the file afterwards.
+  Where the portal has {name} registered already, its log quotes the address it refused, which can
+  be given instead, without its quotation marks:
+    mise x -- kubectl -n {namespace} logs deploy/{portal} -c {portal} --since=10m | grep "did not match 'redirect_uri' value\""""
+
+
 def record_redirect(name: str, *, sealer: sealing.Sealer, given: str | None = None) -> None:
     """Take the redirect address of the connector `name`, check it as the census checks its own, and seal it.
 
+    It is given as itself, or in the address of the request that starts a
+    sign-in (`_redirect_in`).
+
     The declaring stack is found before the address is asked for, as a
-    recorded row's is (`devices.record_sealed`). A refusal says what is wrong
-    with the address and never quotes it.
+    recorded row's is (`devices.record_sealed`). An address the terminal may
+    have cut is refused, since what is left of it can still read as a whole
+    one. A refusal says what is wrong with the address and never quotes it.
     """
     taking = {connector.name: connector for connector in sealed_redirects()}
     if name not in taking:
         raise SlotRefused(f'{name} has no sealed redirect address; the connectors that have one: {", ".join(taking)}')
     _ = sealer.stack(conventions.sealed.CONNECTOR_SECRETS)
-    log.warning("%s's redirect address is made by its vendor when the connector is added:", name)
-    log.warning('  start the sign-in there; the address the browser opens at the portal carries it')
-    log.warning('  as `redirect_uri`, percent-encoded, whatever the portal answers. Give it here decoded.')
-    address = REDIRECT.resolve(given, prompt=input, title=name)
+    log.warning('%s', _where_the_redirect_is(name))
+    typed = REDIRECT.resolve(given, prompt=input, title=name)
+    if given is None and len(typed) >= TERMINAL_LINE:
+        raise SlotRefused(
+            f'this is as long as a line a terminal takes, which may have cut it: nothing was sealed. Put it in a file '
+            f'and name that with {REDIRECT.flag}'
+        )
+    address = _redirect_in(name, typed)
     if fault := conventions.sso.vendor_redirect_fault(address):
         raise SlotRefused(f"this is no redirect address of {name}'s, and nothing was sealed: {fault}")
     _seal(sealer, conventions.sealed.connector_redirect_key(taking[name]), address)

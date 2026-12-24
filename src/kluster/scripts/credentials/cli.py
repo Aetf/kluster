@@ -1860,7 +1860,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             'For each connector whose secret is not drawn yet: draw one, seal its digest with kubeseal, write the '
             f"ciphertext in the clear into the {conventions.sealed.CONNECTOR_SECRETS.stack} stack's config, reading "
-            "it back, and show the connector's identifier and secret, to paste into its settings there and then. "
+            "it back, and show the server's address and the connector's identifier and secret, to paste into the "
+            "connector's settings there and then. "
             'The secret is shown this once and kept nowhere here, so standard output has to be a terminal: a pipe '
             'or a file is refused before anything is drawn. A connector whose digest the config holds is left '
             'alone, and a run with none left to draw is refused. Then commit the config.'
@@ -1884,10 +1885,11 @@ def build_parser() -> argparse.ArgumentParser:
         help='take a redirect address its vendor makes for one connector, and seal it',
         description=(
             'Some vendors send the browser back to an address made of an identifier of the connector itself. This '
-            'takes that address without echoing it, refuses one that is not a whole https address outside this '
-            "installation's zones, seals it with kubeseal beside the connector's digest, and writes the ciphertext "
-            f"in the clear into the {conventions.sealed.CONNECTOR_SECRETS.stack} stack's config, reading it back. "
-            'Then commit the config. A connector added again has another address, and is recorded again.'
+            'takes that address without echoing it, as itself or in the whole address of the request to '
+            f'{connectors.AUTHORIZATION} that starts a sign-in at the portal, refuses one that is not a whole https '
+            "address outside this installation's zones, seals it with kubeseal beside the connector's digest, and "
+            f"writes the ciphertext in the clear into the {conventions.sealed.CONNECTOR_SECRETS.stack} stack's config, reading it "
+            'back. Then commit the config. A connector added again has another address, and is recorded again.'
         ),
     )
     _ = connector_redirect.add_argument(
