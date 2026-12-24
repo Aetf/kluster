@@ -48,7 +48,6 @@ from node_selection import ARCHITECTURE_LABEL, CLOUD, NODES, schedulable, select
 from ruamel.yaml import YAML
 
 from kluster import conventions
-from kluster.lib.config import ShapeRefused
 from kluster.lib.install_order import DEPENDS_ON
 from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
@@ -1177,19 +1176,17 @@ REFUSED_KEY = REFUSED.keys[0]
 
 
 @pytest.mark.parametrize(
-    ('configured', 'refusal', 'what'),
+    ('configured', 'what'),
     [
-        ({REFUSED.name: {}}, ShapeRefused, REFUSED.path(REFUSED_KEY)),
-        ({REFUSED.name: dict.fromkeys(REFUSED.keys, '')}, ShapeRefused, REFUSED.path(REFUSED_KEY)),
-        ({REFUSED.name: dict.fromkeys(REFUSED.keys, 3)}, ShapeRefused, REFUSED.path(REFUSED_KEY)),
-        ({REFUSED.name: 'AgB-not-a-mapping'}, ValueError, f'{conventions.sealed.CONFIG_KEY}["{REFUSED.name}"]'),
-        ('AgB-not-a-mapping', ValueError, conventions.sealed.CONFIG_KEY),
+        ({REFUSED.name: {}}, REFUSED.path(REFUSED_KEY)),
+        ({REFUSED.name: dict.fromkeys(REFUSED.keys, '')}, REFUSED.path(REFUSED_KEY)),
+        ({REFUSED.name: dict.fromkeys(REFUSED.keys, 3)}, REFUSED.path(REFUSED_KEY)),
+        ({REFUSED.name: 'AgB-not-a-mapping'}, f'{conventions.sealed.CONFIG_KEY}["{REFUSED.name}"]'),
+        ('AgB-not-a-mapping', conventions.sealed.CONFIG_KEY),
     ],
     ids=['no-key', 'blank', 'not-text', 'value-not-a-mapping', 'sealed-key-not-a-mapping'],
 )
-def test_a_value_held_but_not_whole_is_refused_naming_its_path(
-    configured: object, refusal: type[Exception], what: str
-) -> None:
+def test_a_value_held_but_not_whole_is_refused_naming_its_path(configured: object, what: str) -> None:
     """A value whose ciphertext is missing a key, or is not text, is a write gone wrong, never a value still to come.
 
     Refused by where it is and what it is instead, never by what it holds:
@@ -1197,7 +1194,7 @@ def test_a_value_held_but_not_whole_is_refused_naming_its_path(
     """
     from kluster.lib.k8s import sealed_ciphertext
 
-    with pytest.raises(refusal) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = sealed_ciphertext(REFUSED, configured)
 
     assert str(refused.value).startswith(f'{what} ')
@@ -1233,19 +1230,17 @@ def test_an_absent_ported_secret_stops_the_run_naming_the_copy_that_brings_it(co
 
 
 @pytest.mark.parametrize(
-    ('configured', 'refusal', 'what'),
+    ('configured', 'what'),
     [
-        ('AgB-not-a-mapping', ValueError, conventions.sealed.CONFIG_KEY),
-        ({PORTED.name: 'AgB-not-a-mapping'}, ValueError, f'{conventions.sealed.CONFIG_KEY}["{PORTED.name}"]'),
-        ({PORTED.name: {'user': 'AgB-not-a-mapping'}}, ShapeRefused, PORTED.path('tls.key')),
+        ('AgB-not-a-mapping', conventions.sealed.CONFIG_KEY),
+        ({PORTED.name: 'AgB-not-a-mapping'}, f'{conventions.sealed.CONFIG_KEY}["{PORTED.name}"]'),
+        ({PORTED.name: {'user': 'AgB-not-a-mapping'}}, PORTED.path('tls.key')),
     ],
     ids=['sealed-key-not-a-mapping', 'secret-not-a-mapping', 'no-key'],
 )
-def test_a_ported_secret_held_but_not_whole_is_refused_naming_its_path(
-    configured: object, refusal: type[Exception], what: str
-) -> None:
+def test_a_ported_secret_held_but_not_whole_is_refused_naming_its_path(configured: object, what: str) -> None:
     """A ported entry the stack holds in the wrong shape is a write gone wrong, never a Secret still to be copied."""
-    with pytest.raises(refusal) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = sealed_ciphertext(PORTED, configured)
 
     assert str(refused.value).startswith(f'{what} ')

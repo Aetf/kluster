@@ -20,22 +20,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from kluster.lib import Refused
-
-__all__ = ('ShapeRefused', 'lines', 'strings', 'text')
-
-
-class ShapeRefused(Refused, TypeError):
-    """A configuration value refused for its shape, by name and never by value.
-
-    A `TypeError` as well, so that a reader that turns a `TypeError` of a
-    value's shape into a refusal of its own receives it. Its sentence names the value as the caller gave it, and
-    what the value was instead.
-    """
+__all__ = ('lines', 'strings', 'text')
 
 
 def text(value: object, what: str) -> str:
-    """`value` as a non-empty string, or a `ShapeRefused` saying what it is instead.
+    """`value` as a non-empty string, or a `ValueError` saying what it is instead.
 
     The single-value case of `strings`, for the places a structured answer
     would otherwise be coerced into one silently — a `None` that becomes the
@@ -48,11 +37,15 @@ def text(value: object, what: str) -> str:
     into a SealedSecret (`kluster.lib.k8s.sealed_ciphertext`). What the
     operator has to fix is the value's shape, which the type is, and `what`
     already names which value it was.
+
+    A `ValueError`, as a declaration's refusal is (style/python.md, "The
+    receiver of a refusal decides its type"). A script that calls this raises
+    a refusal of its own from it, since that is what a `main` catches.
     """
     if not isinstance(value, str):
-        raise ShapeRefused(f'{what} must be a non-empty string, and is {type(value).__name__}')
+        raise ValueError(f'{what} must be a non-empty string, and is {type(value).__name__}')
     if not value:
-        raise ShapeRefused(f'{what} must be a non-empty string, and is empty')
+        raise ValueError(f'{what} must be a non-empty string, and is empty')
     return value
 
 
@@ -65,9 +58,8 @@ def strings(value: object, what: str) -> tuple[str, ...]:
     operator has to correct is the line they wrote, so the refusal says which
     entry is wrong by its position and what it is instead: a type, or empty.
 
-    A `ValueError` and not `text`'s `ShapeRefused`, since only a declaration
-    calls this (style/python.md, "The receiver of a refusal decides its
-    type").
+    A `ValueError`, since only a declaration calls this (style/python.md, "The
+    receiver of a refusal decides its type").
     """
     if not isinstance(value, list):
         raise ValueError(f'{what} must be a list, not {type(value).__name__}')

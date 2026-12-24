@@ -1233,10 +1233,9 @@ def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> 
     Secret that is not there. Anything else that is not a non-empty string
     per key is a write gone wrong, and is refused naming its path and its
     type, never its content: ciphertext does not belong in a run log either.
-    What is no mapping is refused here, as a `ValueError` since only a
-    declaration calls this (style/python.md, "The receiver of a refusal
-    decides its type"), and a key's ciphertext by `kluster.lib.config.text`,
-    which a script calls too, as its `ShapeRefused`.
+    What is no mapping is refused here, and a key's ciphertext by
+    `kluster.lib.config.text`, each as a `ValueError` since only a declaration
+    calls this (style/python.md, "The receiver of a refusal decides its type").
     """
     if configured is None:
         raise _absent(value)

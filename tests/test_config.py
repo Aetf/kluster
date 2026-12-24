@@ -23,7 +23,7 @@ def test_text_names_the_type_and_never_the_value() -> None:
     """The refusal is logged by the command that was pushing the value."""
     secret = {'ciphertext': 'A-LIVE-SECRET'}
 
-    with pytest.raises(config.ShapeRefused) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = config.text(secret, 'the `state` stack output `password`')
 
     # A stack output exported in the wrong shape is still a credential, and
@@ -36,7 +36,7 @@ def test_text_names_the_type_and_never_the_value() -> None:
 def test_text_tells_an_empty_string_apart_from_the_wrong_type() -> None:
     # Naming the type rather than the value would otherwise collapse the two
     # into "and is str", which is the one thing an operator cannot act on.
-    with pytest.raises(config.ShapeRefused, match='must be a non-empty string, and is empty'):
+    with pytest.raises(ValueError, match='must be a non-empty string, and is empty'):
         _ = config.text('', 'the `state` stack output `password`')
 
 

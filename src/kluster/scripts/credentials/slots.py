@@ -724,7 +724,7 @@ class StateRead(SingleValue):
         # characters `null` or into its own JSON.
         try:
             value = config.text(outputs[self.output], f'the `{self.stack}` stack output `{self.output}`')
-        except TypeError as exc:
+        except ValueError as exc:
             raise SlotRefused(str(exc)) from exc
         # A stack output read after a targeted apply can be present, well-typed
         # and meaningless, so being a string is not enough. An apply restricted
