@@ -854,7 +854,8 @@ def _server(
             k8s.core.v1.EnvVarArgs(name='X_AUTHELIA_CONFIG_FILTERS', value='template'),
             # The Go runtime's soft limit on its own memory, which it collects
             # harder to stay under; without one it lets the freed hash buffers
-            # lie as garbage until the heap doubles, past the container's limit.
+            # lie as garbage until the heap doubles, past the container's
+            # threshold and its limit.
             # Four verifications in flight at 128 MiB each over the idle 90 MiB
             # make 602 MiB of live heap.
             k8s.core.v1.EnvVarArgs(name='GOMEMLIMIT', value='640MiB'),
@@ -872,10 +873,20 @@ def _server(
         # The CPU limit is 2 cores, under which a verification finishes before
         # the next piles on; a tighter one stretches each, and those in flight
         # at once grow until their buffers pass the memory limit. The memory
-        # limit is `GOMEMLIMIT` plus one more verification's 128 MiB: a soft
-        # limit the runtime can overshoot while a burst's buffers are all live.
+        # limit puts `GOMEMLIMIT` plus one more verification's 128 MiB, 768
+        # MiB, under its threshold, from which the kernel all but stops the
+        # server (`Memory.threshold`): a soft limit the runtime can overshoot
+        # while a burst's buffers are all live.
         resources=Resources(
-            Memory(request=96, limit=768),
+            Memory(
+                request=96,
+                limit=848,
+                reason=(
+                    'its reading was taken under a 768 MiB limit, whose threshold is 700.8 MiB, and holds no burst of '
+                    'verifications: `GOMEMLIMIT` and one more in flight come to 768 MiB, which fits under the 772.8 '
+                    'MiB threshold of this limit'
+                ),
+            ),
             Cpu(request=50, limit=2000),
             Measured(
                 working_set=214.5,

@@ -566,7 +566,8 @@ machine_secrets
     log.
 -   **The kubelet slows a container before its memory limit**, on every
     node. `memory_throttle_documents` turns on its `MemoryQoS` gate and
-    sets `memoryThrottlingFactor` to 0.9, and the kubelet then gives each
+    sets `memoryThrottlingFactor` to 0.9
+    (`conventions.MEMORY_THROTTLING_FACTOR`), and the kubelet then gives each
     container it creates a `memory.high`: its request and nine tenths of
     what lies between that and its limit, or the node's allocatable
     memory where it has a request and no limit. From that threshold up
@@ -651,8 +652,9 @@ machine_secrets
     -   in operations.md §13.2, step 2, the case of `file_writeback` and
         the paragraph that ends the step;
     -   in cluster/nodes.md §4.4, from "all but the pages on their way to
-        the disk" to where a limit is set, and the sentence on a working
-        set that peaked between the threshold and the limit;
+        the disk" to where a limit is set, the threshold in what running
+        into a memory limit is, and the sentence on a working set that
+        peaked between the threshold and the limit;
     -   in cluster/migration.md §0, rule 6, the file written faster than
         its disk took it, and item 5's reason for reading the API
         server's container;
@@ -661,6 +663,18 @@ machine_secrets
     -   in `components.monitoring.memory`, the threshold in the reason of
         the recent store's limit, in Grafana's comment and in those of
         `HISTORY_STORE` and `RECENT_QUERY_BOUND`;
+    -   `conventions.MEMORY_THROTTLING_FACTOR`, and in `kluster.lib.k8s`
+        `Memory.threshold` and what `Measured.ran_into_memory_limit` and
+        `Start.unfit_memory` judge by it, with their cases in
+        `tests/test_k8s.py`;
+    -   in workloads.md §1, the threshold in the clause on the start's
+        peak and in that on a peak at a limit, and the two sentences on
+        the threshold a memory limit is argued by;
+    -   in `components.apps.authelia`, the threshold in the reason and the
+        comment of the server's memory limit and in the comment of its
+        `GOMEMLIMIT`, and the test then fits both under the limit;
+    -   in `components.coredns`, the paragraph on the memory figures of
+        Talos' manifest;
     -   in cluster-infra.md §1, item 6, the clause on the kubelet slowing
         the recent store, and in operations.md §6.5, the threshold in its
         last paragraph.

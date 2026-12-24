@@ -1710,6 +1710,13 @@ class LegacyNode(StrEnum):
     VPS = 'aetf-arch-vps'
 
 
+#: The page, in bytes, the kubelet rounds a threshold down to: 4 KiB, by the
+#: kernel Talos builds for either architecture.
+_PAGE = 4096
+
+_MIB = 2**20
+
+
 def _reason(what: str, reason: str | None) -> None:
     if reason is not None and not reason.strip():
         raise ValueError(f'{what} is given a blank reason: a reason says why')
@@ -1717,7 +1724,7 @@ def _reason(what: str, reason: str | None) -> None:
 
 @dataclass(frozen=True)
 class Memory:
-    """A container's memory in MiB: what the scheduler reserves for it, and where the kernel stops it.
+    """A container's memory in MiB: what the scheduler reserves for it, where the kernel slows it (`threshold`), and where the kernel stops it.
 
     `reason` is why the limit stands where its `Measured` basis's running
     reading does not hold it: `Resources` refuses such a limit without one,
@@ -1733,6 +1740,23 @@ class Memory:
         if self.request > self.limit:
             raise ValueError(f'a memory request of {self.request} MiB is above its limit of {self.limit} MiB')
         _reason(f'a memory limit of {self.limit} MiB', self.reason)
+
+    @property
+    def threshold(self) -> float | None:
+        """The MiB from which the kernel slows the container and reclaims its memory (`memory.high`), under its limit.
+
+        It is the kubelet's own figure: the request and nine tenths of what
+        lies between it and the limit, rounded down to a page
+        (declarative/physical.md §2; `generateLinuxContainerResources` in
+        `pkg/kubelet/kuberuntime/kuberuntime_container_linux.go`, Kubernetes
+        v1.36.3). `None` where the request equals the limit, which gets no
+        threshold. The peak of the container's own memory fits under it, since
+        the kernel all but stops a container whose own memory stays above it
+        (cluster/nodes.md §4.4).
+        """
+        request, limit = self.request * _MIB, self.limit * _MIB
+        threshold = int(request + (limit - request) * conventions.MEMORY_THROTTLING_FACTOR) // _PAGE * _PAGE
+        return threshold / _MIB if threshold > request else None
 
 
 @dataclass(frozen=True)
@@ -1808,9 +1832,11 @@ class Start:
     container that runs within its limits can therefore fail every start
     under them, and loop once it restarts (declarative/workloads.md §1).
 
-    It holds a memory limit its `memory` stays under 95 % of, and a CPU limit
-    at or above the one it was read under, where it answered within the
-    `window` its probes allow. Its time is a CPU reading, the work of the
+    It holds a memory limit where its `memory` stays under 95 % of it and
+    under the threshold the kubelet puts below it (`Memory.threshold`), at
+    which the kernel already reclaims the binary's pages, and a CPU limit at
+    or above the one it was read under, where it answered within the `window`
+    its probes allow. Its time is a CPU reading, the work of the
     cores it ran on, so it holds on the classes in `nodes` alone, as any CPU
     reading does (cluster/nodes.md §4.4).
     """
@@ -1875,10 +1901,15 @@ class Start:
             ),
         )
 
-    def unfit_memory(self, limit: int) -> str | None:
-        """How the start does not fit a memory limit of `limit` MiB, or `None` where it fits."""
-        if self.memory >= _START_MARGIN * limit:
+    def unfit_memory(self, memory: Memory) -> str | None:
+        """How the start does not fit `memory`'s limit or the threshold under it, or `None` where it fits both."""
+        if self.memory >= _START_MARGIN * memory.limit:
             return f'its start peaks at {self.memory} MiB, 95 % of it or above'
+        if memory.threshold is not None and self.memory >= memory.threshold:
+            return (
+                f'its start peaks at {self.memory} MiB, which reaches the {memory.threshold:.1f} MiB '
+                'from which the kernel slows the container'
+            )
         return None
 
     def unfit_cpu(self, limit: int) -> str | None:
@@ -1912,12 +1943,13 @@ class Measured:
 
     The one basis that holds a limit, and it holds only the limit it was read
     under, and only where it did not run into it (cluster/nodes.md §4.4): a
-    working set within 5 % of the memory limit, or a kill for memory, ran into
-    that limit; a five-minute rate within 5 % of the CPU limit, or 5 % or more
-    of the CFS periods throttled, ran into that one. The CPU peak and
-    `throttled` hold on the classes in `nodes` alone; a class it leaves out is
-    one no reading covers. The peaks are a running container's, which say
-    nothing of its start, so the reading carries its `start` beside them.
+    working set within 5 % of the memory limit or at the threshold under it
+    (`Memory.threshold`), or a kill for memory, ran into that limit; a
+    five-minute rate within 5 % of the CPU limit, or 5 % or more of the CFS
+    periods throttled, ran into that one. The CPU peak and `throttled` hold on
+    the classes in `nodes` alone; a class it leaves out is one no reading
+    covers. The peaks are a running container's, which say nothing of its
+    start, so the reading carries its `start` beside them.
     """
 
     working_set: float
@@ -1944,14 +1976,28 @@ class Measured:
         if not self.nodes:
             raise ValueError(f'a reading over {self.window} names no node class it covers')
 
-    def ran_into_memory_limit(self) -> str | None:
-        """How the reading ran into its memory limit, or `None` where it did not."""
+    def ran_into_memory_limit(self, memory: Memory) -> str | None:
+        """How the reading ran into its memory limit or the threshold under it, or `None` where it did not.
+
+        The threshold is that of `memory`, the declaration's, rather than one
+        in force over the window, so a peak read before the nodes set any is
+        judged by where the kernel slows the container now. A working set also
+        counts page cache, which the kernel reclaims first, so one between the
+        threshold and the limit was slowed and need not be what the container
+        needs: a declaration whose limit stands over such a reading says in
+        its reason which it is (cluster/nodes.md §4.4).
+        """
         if self.kills > 0:
             return f'it was killed for memory over {self.window} under its {self.memory_limit} MiB limit, kills: {self.kills}'
         if self.working_set >= _NEAR_LIMIT * self.memory_limit:
             return (
                 f'its {self.working_set} MiB working set read over {self.window} '
                 f'was within 5 % of its {self.memory_limit} MiB limit'
+            )
+        if memory.threshold is not None and self.working_set >= memory.threshold:
+            return (
+                f'its {self.working_set} MiB working set read over {self.window} reached the {memory.threshold:.1f} MiB '
+                f'from which the kernel slows it under its {self.memory_limit} MiB limit'
             )
         return None
 
@@ -2020,7 +2066,14 @@ class Resources:
                     raise ValueError(f'{what} rests on no reading here, so its reason argues nothing: {reason}')
             return
         for what, limit, read_under, unit, ran_into, reason in (
-            (memory, self.memory.limit, basis.memory_limit, ' MiB', basis.ran_into_memory_limit(), self.memory.reason),
+            (
+                memory,
+                self.memory.limit,
+                basis.memory_limit,
+                ' MiB',
+                basis.ran_into_memory_limit(self.memory),
+                self.memory.reason,
+            ),
             (cpu, self.cpu.limit, basis.cpu_limit, 'm', basis.ran_into_cpu_limit(), self.cpu.reason),
         ):
             unheld = (
@@ -2037,7 +2090,7 @@ class Resources:
         start = basis.start
         if isinstance(start, Start):
             for what, unfit in (
-                (memory, start.unfit_memory(self.memory.limit)),
+                (memory, start.unfit_memory(self.memory)),
                 (cpu, start.unfit_cpu(self.cpu.limit)),
             ):
                 if unfit is not None:

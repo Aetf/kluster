@@ -1719,7 +1719,9 @@ HELD = Resources(Memory(64, 128), Cpu(100, 1000), READING)
     [
         pytest.param('memory', READING, Memory(64, 256), id='memory-moved'),
         pytest.param('memory', READING, Memory(64, 64), id='memory-under-its-peak'),
-        pytest.param('memory', replace(READING, working_set=125), Memory(64, 128), id='memory-near-its-limit'),
+        # A request at its limit puts no threshold under it.
+        pytest.param('memory', replace(READING, working_set=125), Memory(128, 128), id='memory-near-its-limit'),
+        pytest.param('memory', replace(READING, working_set=119), Memory(32, 128), id='memory-at-its-threshold'),
         pytest.param('memory', replace(READING, kills=1), Memory(64, 128), id='memory-killed'),
         pytest.param('cpu', READING, Cpu(100, 2000), id='cpu-moved'),
         pytest.param('cpu', READING, Cpu(100, 250), id='cpu-under-its-peak'),
@@ -1746,35 +1748,55 @@ def test_a_limit_gives_a_reason_exactly_where_its_reading_does_not_hold_it(
         _ = replace(HELD, basis=Estimate('no reading yet'), **{field: replace(unheld, reason=reason)})
 
 
+@pytest.mark.parametrize(
+    ('memory', 'threshold'),
+    [
+        pytest.param(Memory(70, 170), 160 * 2**20, id='on-a-page'),
+        # 9.1 MiB is 2329.6 pages of 4 KiB.
+        pytest.param(Memory(1, 10), 2329 * 4096, id='rounded-down-to-a-page'),
+        pytest.param(Memory(128, 128), None, id='none-where-request-equals-limit'),
+    ],
+)
+def test_a_containers_threshold_is_the_one_the_kubelet_sets(memory: Memory, threshold: int | None) -> None:
+    """The request and nine tenths of what lies between it and the limit, whole pages of it (declarative/physical.md §2)."""
+    assert memory.threshold == (None if threshold is None else threshold / 2**20)
+
+
 #: Limits moved off those `READING` was taken under, each giving its reason.
-MOVED = {
-    'memory': Memory(64, 256, reason='a batch the reading missed'),
-    'cpu': Cpu(100, 2000, reason='a batch the reading missed'),
-}
+#: The first's threshold is 236.8 MiB, under 95 % of it, 243.2; the second's
+#: request, at its limit, puts none under it.
+MOVED_MEMORY = Memory(64, 256, reason='a batch the reading missed')
+MOVED_MEMORY_WITHOUT_A_THRESHOLD = replace(MOVED_MEMORY, request=256)
+MOVED_CPU = Cpu(100, 2000, reason='a batch the reading missed')
 
 
 @pytest.mark.parametrize(
-    ('field', 'start'),
+    ('start', 'field', 'moved'),
     [
-        pytest.param('memory', replace(START, memory=250), id='memory-near-its-start'),
-        pytest.param('memory', replace(START, memory=300), id='memory-under-its-start'),
-        pytest.param('cpu', replace(START, cpu_limit=None), id='cpu-start-read-under-none'),
-        pytest.param('cpu', replace(START, cpu_limit=4000), id='cpu-start-read-under-more'),
-        pytest.param('cpu', replace(START, seconds=21), id='cpu-start-past-its-window'),
+        pytest.param(
+            replace(START, memory=250), 'memory', MOVED_MEMORY_WITHOUT_A_THRESHOLD, id='memory-near-its-start'
+        ),
+        pytest.param(replace(START, memory=240), 'memory', MOVED_MEMORY, id='memory-threshold-under-its-start'),
+        pytest.param(replace(START, memory=300), 'memory', MOVED_MEMORY, id='memory-under-its-start'),
+        pytest.param(replace(START, cpu_limit=None), 'cpu', MOVED_CPU, id='cpu-start-read-under-none'),
+        pytest.param(replace(START, cpu_limit=4000), 'cpu', MOVED_CPU, id='cpu-start-read-under-more'),
+        pytest.param(replace(START, seconds=21), 'cpu', MOVED_CPU, id='cpu-start-past-its-window'),
     ],
 )
-def test_a_limit_its_start_does_not_fit_is_refused_whatever_its_reason(field: str, start: Start) -> None:
+def test_a_limit_its_start_does_not_fit_is_refused_whatever_its_reason(
+    start: Start, field: str, moved: Memory | Cpu
+) -> None:
     """A limit is refused where the start of its reading does not fit it: one its running reading holds, and one moved with a reason (declarative/workloads.md §1).
 
     Under a start that fits, the same limits stand.
     """
     reading = replace(READING, start=start)
 
-    for limits in (HELD, replace(HELD, **{field: MOVED[field]})):
+    for limits in (HELD, replace(HELD, **{field: moved})):
         with pytest.raises(ValueError) as refusal:
             _ = replace(limits, basis=reading)
         assert str(getattr(limits, field).limit) in str(refusal.value)
-    _ = replace(HELD, basis=replace(READING, start=START), **{field: MOVED[field]})
+    _ = replace(HELD, **{field: moved})
 
 
 def test_a_start_that_names_no_node_class_is_refused() -> None:

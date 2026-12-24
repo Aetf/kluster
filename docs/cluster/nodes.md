@@ -1155,16 +1155,18 @@ limits in force across its whole window, as
 `kube_pod_container_resource_limits` reads them, and states them; a
 window across which a limit changed is cut at the change. A reading ran
 into its memory limit where its working set peaked within 5 % of it or
-the container was killed for memory, and into its CPU limit where its
-five-minute rate peaked within 5 % of it or the kernel throttled 5 % or
-more of its CFS periods: such a peak shows where the limit was, not
-what the container needed (declarative/workloads.md §1). The kubelet's
-threshold can lie further under a memory limit than those 5 %, and a
-working set that peaked between the two was slowed on its way, so it is
-read against the threshold as well. A figure no
-reading covers, such as the CPU of
-a job whose run spans fewer than two of the 30-second scrapes, which a
-rate needs, or the memory of the stores' restore steps, is an estimate,
+reached the kubelet's threshold under it, or the container was killed
+for memory, and into its CPU limit where its five-minute rate peaked
+within 5 % of it or the kernel throttled 5 % or more of its CFS
+periods: such a peak shows where the limit was, not what the container
+needed (declarative/workloads.md §1). The threshold can lie further
+under a memory limit than those 5 %, and a working set that peaked
+between the two was slowed on its way, so a limit that stands over such
+a reading says in its reason (`Measured.ran_into_memory_limit`,
+`kluster.lib.k8s`) whether it was page cache or the container's own
+memory that passed the threshold. A figure no reading covers, such as
+the CPU of a job whose run spans fewer than two of the 30-second
+scrapes, which a rate needs, or the memory of the stores' restore steps, is an estimate,
 and the declaration says so beside it. A job's container — a
 store's backup, the pull of OCI's series, the state backend's checks —
 runs for minutes of each hour and is in no row; its memory request is

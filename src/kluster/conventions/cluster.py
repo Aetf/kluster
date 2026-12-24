@@ -393,6 +393,14 @@ KUBECONFIG_ALERT_MARGIN = dt.timedelta(days=14)
 #: default cannot leave the two apart.
 KUBESPAN_MTU = 1420
 
+#: The `memoryThrottlingFactor` of every node's kubelet, which the machine
+#: configuration states (`components.talos.memory_throttle_documents`): the
+#: share of what lies between a container's memory request and its limit that
+#: is under its threshold, from which the kernel slows it (declarative/physical.md
+#: §2). The programs that declare containers judge their limits by it
+#: (`kluster.lib.k8s.Memory.threshold`).
+MEMORY_THROTTLING_FACTOR = 0.9
+
 
 class Transports(Enum):
     """The transport protocols one port is named on, together.

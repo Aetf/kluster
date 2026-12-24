@@ -85,7 +85,7 @@ from kluster.components.apps.storage import claim_name
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.routes import PROXIED, REWRITE, Direct, Exposure, Gate, Proxied, Route
 from kluster.conventions.sso import Factor
-from kluster.lib.k8s import REMOTE_NODE_ENTITY, sealed_ciphertext
+from kluster.lib.k8s import REMOTE_NODE_ENTITY, Memory, sealed_ciphertext
 from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -389,15 +389,23 @@ def test_every_pod_keeps_working_while_the_uplink_is_down_at_home_with_cpu_and_m
         assert {'cpu', 'memory'} <= container['resources']['requests'].keys()
 
 
-def test_the_servers_go_runtime_collects_before_its_container_reaches_the_memory_limit(portal: Recorder) -> None:
-    """`GOMEMLIMIT` is where the runtime collects the freed hash buffers; at or above the limit, the kernel kills first.
+def test_a_verification_past_the_go_runtimes_limit_fits_under_the_servers_memory_threshold(portal: Recorder) -> None:
+    """`GOMEMLIMIT` is where the runtime collects the freed hash buffers, and it can overshoot it by a live one.
+
+    At the threshold under the container's limit the kernel all but stops the
+    server (declarative/physical.md §2), so both fit under it. The buffer is
+    the larger of the two argon2id parameters the stored hashes carry,
+    `m=131072`, in KiB.
 
     Go writes the limit with a `B` after the binary suffix (`640MiB`), the
     Kubernetes quantity without it (`640Mi`).
     """
     (container,) = pod_of(portal)['spec']['containers']
     (go_limit,) = (it['value'] for it in container['env'] if it['name'] == 'GOMEMLIMIT')
-    assert quantity(go_limit.removesuffix('B')) < quantity(container['resources']['limits']['memory'])
+    request, limit = (int(quantity(container['resources'][it]['memory'])) // 2**20 for it in ('requests', 'limits'))
+    memory = Memory(request, limit)
+    assert memory.threshold is not None
+    assert quantity(go_limit.removesuffix('B')) + 131072 * 2**10 <= memory.threshold * 2**20
 
 
 def test_no_pod_carries_a_service_account_token(portal: Recorder) -> None:

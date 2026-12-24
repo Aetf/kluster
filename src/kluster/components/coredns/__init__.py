@@ -48,6 +48,19 @@ The layer is this module and the line in `k8s-base` that declares it.
 Deleting the component releases the patched fields, which return to their
 defaults, and Talos' objects stand as its manifest writes them.
 
+**CoreDNS's memory figures stay Talos'.** The manifest requests 70 MiB,
+limits the container to 170 and gives the Go runtime a soft limit of 161
+(`GOMEMLIMIT`; L294–308), and the kubelet's threshold under that limit is 160
+(declarative/physical.md §2), so the kernel slows CoreDNS 1 MiB before its
+runtime collects harder. The runtime collects each time its heap has doubled,
+so the two figures matter only once its live memory is past half of them,
+about 80 MiB. Closing that 1 MiB takes a field the manifest sets, the
+request, the limit or `GOMEMLIMIT`: a patch of one conflicts with `talos`
+unless it forces, and the next `upgrade-k8s` takes a forced one back. Nor has
+the machine configuration a setting for them, since its `cluster.coreDNS`
+holds `disabled` and `image` alone (`CoreDNS` in
+`pkg/machinery/config/types/v1alpha1/v1alpha1_types.go`).
+
 **An apply that rolls CoreDNS out fails while the worker is down.** The
 home replica then stays `Pending` rather than moving to the cloud site. The
 patch waits for the Deployment's rollout, as a Deployment's apply does, so

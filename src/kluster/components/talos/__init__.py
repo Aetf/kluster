@@ -356,7 +356,16 @@ def memory_throttle_documents() -> list[dict[str, Any]]:
     it drops the gate and keeps the factor.
     """
     return [
-        {'machine': {'kubelet': {'extraConfig': {'featureGates': {'MemoryQoS': True}, 'memoryThrottlingFactor': 0.9}}}},
+        {
+            'machine': {
+                'kubelet': {
+                    'extraConfig': {
+                        'featureGates': {'MemoryQoS': True},
+                        'memoryThrottlingFactor': conventions.MEMORY_THROTTLING_FACTOR,
+                    }
+                }
+            }
+        },
         {'apiVersion': 'v1alpha1', 'kind': 'OOMConfig', 'triggerExpression': OOM_TRIGGER},
     ]
 

@@ -83,10 +83,9 @@ _DATA_SIZE = 1
 #: `container_memory_rss` over the same day in this cluster's metrics store,
 #: 118.50 MiB, to the MiB above; the CPU request is the 10m floor of
 #: cluster/nodes.md §4.4, above its 99th percentile of 3.0m. Its start peaks
-#: at 206.40 MiB, the whole binary charged to it, 80.6 % of its memory limit
-#: and so under the 95 % a start may reach, and its liveness probe, every 60
-#: seconds with three failures and no initial delay, allows a start 120
-#: seconds.
+#: at 206.40 MiB, the whole binary charged to it, 80.6 % of its memory limit,
+#: which it fits under (`Start`), and its liveness probe, every 60 seconds
+#: with three failures and no initial delay, allows a start 120 seconds.
 _RESOURCES = Resources(
     Memory(request=119, limit=256),
     Cpu(request=10, limit=500),
