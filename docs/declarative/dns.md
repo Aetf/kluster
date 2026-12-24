@@ -442,16 +442,43 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
 -   **`*.hosts.<zone>` is the anchor namespace** — already the live
     convention (`archvps.hosts`). **IP literals exist only here**, with
     low TTLs, and one clause names where an address may sit outside it:
-    **where the name cannot be an alias**. That is structural rather than
-    an exception granted: a zone apex cannot be a CNAME, so the web
-    origin's apex is an address. In each zone an `Apex` row of the
-    exposure census (§5) names (`conventions.routes.apex_zones`), it is
-    an `A` and an `AAAA` carrying the cluster anchor's own two addresses,
-    which the program supplies as it supplies the anchor's; in the parked
-    zones it is an `A` at the legacy VPS. `base.py` says the same beside
-    the records. An application publishes nothing for its `Apex` row: the
-    row's record is this web origin, which the `dns` stack derives from
-    the row.
+    **at a zone apex**, where the web origin is an address. In each zone
+    an `Apex` row of the exposure census (§5) names
+    (`conventions.routes.apex_zones`), it is an `A` and an `AAAA`
+    carrying the cluster anchor's own two addresses, which the program
+    supplies as it supplies the anchor's; in the parked zones it is an
+    `A` at the legacy VPS. An application publishes nothing for its
+    `Apex` row: the row's record is this web origin, which the `dns`
+    stack derives from the row.
+
+    The address at an apex is this installation's choice and not a limit
+    of Cloudflare's. DNS allows no CNAME there, since a CNAME stands
+    alone at its name and an apex holds the zone's SOA and NS (RFC 1034,
+    section 3.6.2). Cloudflare takes one all the same and answers it with
+    addresses, never with the CNAME
+    ([CNAME flattening](https://developers.cloudflare.com/dns/cname-flattening/)).
+    An alias would spare only the update of the apex's own records when
+    the balancer's addresses change, which the anchor's `up` makes as
+    well, and a change to one has a cost:
+
+    -   **The answer is the same.** The web origin is proxied, so a
+        client is given the edge's addresses under either record
+        ([Example diagram](https://developers.cloudflare.com/dns/cname-flattening/cname-flattening-diagram/)).
+    -   **No address is stated twice.** A served apex's records are
+        copies of the cluster anchor's records, made where those are
+        built, and a parked zone's apex reads the constant the legacy
+        VPS's anchor reads, so an apex and its anchor cannot differ.
+    -   **The change leaves the apex with no address for a time.** The
+        provider changes no record's type in place, and Cloudflare
+        refuses a CNAME beside an address record of its name
+        ([Records with the same name](https://developers.cloudflare.com/dns/manage-dns-records/troubleshooting/records-with-same-name/)),
+        so the address records have to go before the CNAME is created,
+        and a resolver that asks in between may hold the empty answer
+        after it. Rewriting the row does not do that: a record's state
+        key holds its type (`Record.resource_key`), so the CNAME is a new
+        resource, which the engine creates before it deletes the old
+        ones. Cloudflare refuses it, and the preview does not say so.
+
     New anchors:
     `kluster.hosts` → the NLB, an A *and* an AAAA because the load
     balancer is dual-stack and serves every port it forwards on both

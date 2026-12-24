@@ -23,15 +23,15 @@ moved are beside their application in the `apps` stack (dns.md §1). This
 module reads `legacy.py` for the retiring VPS's address and anchor name, so
 that both retire with the module that empties at Wave F.
 
-Two blocks carry addresses another stack decides: the cluster anchors, and
-the served apexes, which answer at the balancer's addresses because a zone
-apex cannot alias the anchor that carries them. The served apexes' zones are
-the exposure census's (`conventions.routes.apex_zones`). The two blocks'
-labels, families, TTLs and comments are here with the rest of the records,
-and the three addresses behind them come across the `dns` stack's one
-StackReference. The overlay block reaches no other stack — it is derived from
-the roster in `conventions`, the same table `physical` admits members by, and
-a roster entry carries the member's address itself.
+Two blocks carry addresses another stack decides: the cluster anchors, and the
+served apexes, which carry the cluster anchor's addresses rather than alias it
+(dns.md §2). The served apexes' zones are the exposure census's
+(`conventions.routes.apex_zones`). The two blocks' labels, families, TTLs and
+comments are here with the rest of the records, and the three addresses behind
+them come across the `dns` stack's one StackReference. The overlay block
+reaches no other stack — it is derived from the roster in `conventions`, the
+same table `physical` admits members by, and a roster entry carries the
+member's address itself.
 """
 
 from __future__ import annotations
@@ -278,8 +278,7 @@ BASE_RECORDS: tuple[Block, ...] = (
     # The parked zones' web origin: the apex and `www`, addressed at the legacy
     # VPS, whose catch-all answers them. They retire with the machine rather
     # than being repointed, since neither zone holds anything for the cluster
-    # to serve (dns.md §2). The apex is an address rather than an alias
-    # because a zone apex cannot be a CNAME.
+    # to serve. Why the apex is an address rather than an alias is dns.md §2.
     Block(
         conventions.PARKED_ZONES,
         (
@@ -352,21 +351,19 @@ BASE_RECORDS: tuple[Block, ...] = (
 
 #: Both families of a served apex say the same thing to a reader of the
 #: Cloudflare dashboard, so they say it in the same words.
-SERVED_APEX_COMMENT = 'web origin: the balancer, as kluster.hosts; an apex cannot be a CNAME'
+SERVED_APEX_COMMENT = 'web origin: the balancer, at the addresses of kluster.hosts'
 
 
 def _served_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
     """The web origin of a zone the cluster answers at its apex: a copy of the cluster anchor's address records.
 
-    The apex is the one name of a site that no row publishes: a zone apex
-    cannot be a CNAME (dns.md §2), so where every other name aliases
-    `kluster.hosts`, the apex carries that anchor's records' types and
-    contents, and nothing else can: it has no address of its own to name, and
-    it answers in exactly the families the anchor does. It is proxied, as the
-    sites behind it are, and its TTL is the edge's. Every other name a site
-    there answers at is a row's (`conventions.routes`), which `apps`
-    publishes; a label that aliases the apex reaches the Gateway and no
-    route.
+    The apex is the one name of a site that no row publishes. Where every other
+    name aliases `kluster.hosts`, the apex carries the types and contents of
+    that anchor's records (dns.md §2), so it carries exactly the families the
+    anchor does. It is proxied, as the sites behind it are, and its TTL is
+    the edge's. Every other name a site there answers at is a row's
+    (`conventions.routes`), which `apps` publishes; a label that aliases the
+    apex reaches the Gateway and no route.
     """
     return tuple(
         Record(label='@', type=record.type, content=record.content, comment=SERVED_APEX_COMMENT)

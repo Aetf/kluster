@@ -21,7 +21,7 @@ no instance is spelled out here either.
 The addresses of two blocks are not written down: the anchors, `kluster.hosts`
 and `vip1.hosts`, and the apex of each zone an `Apex` row of the exposure
 census names (`conventions.routes.apex_zones`), which carries
-`kluster.hosts`'s two addresses because a zone apex cannot alias it. Those
+`kluster.hosts`'s two addresses rather than alias it (dns.md §2). Those
 addresses are machine facts the `physical` stack hands out, so they come
 across the StackReference, and they are the only thing that does. The blocks'
 shape — labels, families, TTLs and comments — is census data and lives with
