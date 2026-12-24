@@ -54,9 +54,9 @@ KEYGEN = 'age-keygen'
 TIMEOUT = 30
 
 SECRET_PREFIX = 'AGE-SECRET-KEY-1'
-#: What every native identity's encoding starts with: the classic
-#: `AGE-SECRET-KEY-1…` that `age-keygen` draws, and the post-quantum
-#: `AGE-SECRET-KEY-PQ-1…` of `age-keygen -pq`.
+#: What every native identity's encoding starts with: the X25519
+#: `AGE-SECRET-KEY-1…`, which is the kind `generate` draws, and the
+#: post-quantum `AGE-SECRET-KEY-PQ-1…`.
 SECRET_STEM = 'AGE-SECRET-KEY-'
 PUBLIC_PREFIX = 'age1'
 
@@ -94,13 +94,18 @@ def _run(argv: list[str], *, stdin: str) -> str:
 
 
 def generate() -> Identity:
-    """A fresh identity from the tool that defines the format.
+    """A fresh X25519 identity from the tool that defines the format.
+
+    The kind is stated and never the tool's default. Every recipient in use
+    here is X25519, `age` refuses to encrypt one file to that kind and to a
+    post-quantum recipient together, and a set of recipients is therefore of
+    one kind, which this repository decides and a release of the tool does not.
 
     The public half is computed back out of the secret rather than read off
     the comment line `age-keygen` prints beside it: the pair is then proven by
     the same call every later recipient lookup makes.
     """
-    printed = _run([KEYGEN], stdin='')
+    printed = _run([KEYGEN, '-pq=false'], stdin='')
     secret = next((line.strip() for line in printed.splitlines() if line.startswith(SECRET_PREFIX)), '')
     if not secret:
         raise AgeError(f'{KEYGEN} printed no identity')
@@ -121,7 +126,7 @@ def recipient(secret: str) -> str:
 
 
 def is_native(value: str) -> bool:
-    """Whether `value`, a recipient `check_recipient` took, is a native X25519 one: what `age-keygen` draws.
+    """Whether `value`, a recipient `check_recipient` took, is a native X25519 one: what `generate` draws.
 
     `age1` and no second `1`, since neither `age` nor bech32's data alphabet
     holds one. Every other kind parses and breaks a dump: a plugin recipient
