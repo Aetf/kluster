@@ -34,13 +34,14 @@ from cryptography.x509.oid import NameOID
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, matches, schedulable
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import create
+from rendered_pods import DEPLOYMENT, container_of, pod_of
 
 from kluster import conventions
 from kluster.components.apps.device import DeviceRelay, dialed
 from kluster.conventions.routes import REWRITE, Device, Exposure, Route
 
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
@@ -88,19 +89,9 @@ def in_namespace(declared: Declared, typ: str) -> list[dict[str, Any]]:
     ]
 
 
-def pod_of(declared: Declared) -> dict[str, Any]:
-    (deployment,) = in_namespace(declared, DEPLOYMENT)
-    return deployment['spec']['template']
-
-
-def relay_container(declared: Declared) -> dict[str, Any]:
-    (found,) = pod_of(declared)['spec']['containers']
-    return found
-
-
 def specs_selecting(declared: Declared) -> Iterator[dict[str, Any]]:
     """Every policy spec in the relay's namespace that selects its pod: Cilium admits what any of them allows."""
-    labels = pod_of(declared)['metadata']['labels']
+    labels = pod_of(declared.monitor)['metadata']['labels']
     for policy in in_namespace(declared, POLICY):
         for spec in [policy['spec']] if 'spec' in policy else policy['specs']:
             if matches(spec['endpointSelector'], labels):
@@ -112,7 +103,7 @@ def specs_selecting(declared: Declared) -> Iterator[dict[str, Any]]:
 
 def test_the_relay_is_held_at_the_home_site(plain: Declared) -> None:
     """The device is on a home network, which no cloud node has a route to."""
-    assert schedulable(pod_of(plain)['spec']) == set(NODES) - CLOUD
+    assert schedulable(pod_of(plain.monitor)['spec']) == set(NODES) - CLOUD
 
 
 # -- the policy ----------------------------------------------------------------
@@ -185,8 +176,8 @@ def test_every_route_of_the_exposure_is_backed_by_the_relay(plain: Declared) -> 
     """Each name's route forwards to the relay's Service, whose port reaches the one `socat` listens on."""
     (service,) = in_namespace(plain, SERVICE)
     (port,) = service['spec']['ports']
-    pod = pod_of(plain)
-    container = relay_container(plain)
+    pod = pod_of(plain.monitor)
+    container = container_of(pod)
     named = {it['name']: int(it['containerPort']) for it in container['ports']}
     (listened,) = [int(found) for found in re.findall(r'-LISTEN:(\d+)', ' '.join(container['args']))]
     backed = {
@@ -214,7 +205,7 @@ def test_the_relay_dials_the_device_its_exposure_names(fixture: str, request: py
     """The pod's second address is the dial of its own exposure's device, which the cases below run."""
     declared: Declared = request.getfixturevalue(fixture)
     device = PLAIN if fixture == 'plain' else SELF_SIGNED
-    _, target = relay_container(declared)['args']
+    _, target = container_of(pod_of(declared.monitor))['args']
 
     assert target == dialed(device)
 
@@ -228,10 +219,14 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 #: The port the case's device listens on, on the container's loopback.
 DEVICE_PORT = 9443
 
+#: Where the case's device finds its key and certificate, where it serves TLS.
+DEVICE_PEM = '/srv/device.pem'
+
 #: The script a case runs in the pinned image, as the pod's user on its
-#: read-only root with no network. It starts the case's device, an echo
-#: server at `$DEVICE` (on `$PEM` where that serves TLS), then the relay with
-#: the pod's own two addresses, `"$@"`, and waits for each listener's log
+#: read-only root with no network, its own files in `/dev/shm`, which stays
+#: writable beside it. It starts the case's device, an echo server at `$1`,
+#: then the relay, which listens on the port `$2`, with the pod's own
+#: addresses, the arguments after those, and waits for each listener's log
 #: line rather than for any time to pass. What a listener logs is on the
 #: container's stderr, and one that ends without that line ends the script.
 #: Each logs to a FIFO of its own, so the end of file `up` reads is that
@@ -242,25 +237,26 @@ DEVICE_PORT = 9443
 #: `socat` makes after a side closes.
 SCRIPT = r"""
 set -u
-mkfifo /tmp/held-in /tmp/held-out /tmp/second-in /tmp/second-out
-printf %s "$PEM" >/tmp/device.pem
+device=$1 port=$2; shift 2
+cd /dev/shm
+mkfifo held-in held-out second-in second-out
 up() {
-    rm -f /tmp/log; mkfifo /tmp/log
-    "$@" 2>/tmp/log &
-    exec 7</tmp/log
+    rm -f log; mkfifo log
+    "$@" 2>log &
+    exec 7<log
     while read -r line <&7; do
         echo "$line" >&2
         case $line in *'listening on'*) cat <&7 >&2 & exec 7<&-; return ;; esac
     done
     exit 1
 }
-up socat -d -d "$DEVICE" EXEC:cat
+up socat -d -d "$device" EXEC:cat
 up socat -d -d "$@"
-socat - "TCP4:127.0.0.1:$RELAY_PORT" </tmp/held-in >/tmp/held-out &
-exec 3>/tmp/held-in 4</tmp/held-out
+socat - "TCP4:127.0.0.1:$port" <held-in >held-out &
+exec 3>held-in 4<held-out
 echo first >&3; read -r held <&4
-socat - "TCP4:127.0.0.1:$RELAY_PORT" </tmp/second-in >/tmp/second-out &
-exec 5>/tmp/second-in 6</tmp/second-out
+socat - "TCP4:127.0.0.1:$port" <second-in >second-out &
+exec 5>second-in 6<second-out
 echo second >&5; read -r second <&6
 exec 5>&- 6<&-
 echo again >&3; read -r again <&4
@@ -293,7 +289,7 @@ def self_signed_pem() -> str:
     return (key_pem + certificate.public_bytes(serialization.Encoding.PEM)).decode()
 
 
-@pytest.mark.timeout(PULL_TIMEOUT + 2 * COMMAND_TIMEOUT)
+@pytest.mark.timeout(PULL_TIMEOUT + 4 * COMMAND_TIMEOUT)
 @pytest.mark.parametrize('self_signed', [False, True], ids=['clear', 'tls'])
 def test_the_relay_answers_a_second_connection_while_a_first_is_held(plain: Declared, self_signed: bool) -> None:
     """Run as the pod runs it, the relay forwards each connection on its own, in the clear or over TLS to a self-signed device.
@@ -304,51 +300,29 @@ def test_the_relay_answers_a_second_connection_while_a_first_is_held(plain: Decl
     """
     require_podman(WHY)
     reference = pulled(pinned('device-relay'))
-    container = relay_container(plain)
+    pod = pod_of(plain.monitor)
+    container = container_of(pod)
     listen, _ = container['args']
     (port,) = [int(it['containerPort']) for it in container['ports']]
-    context = pod_of(plain)['spec']['securityContext']
     device = Device(IPv4Address('127.0.0.1'), DEVICE_PORT, self_signed=self_signed)
     served = (
-        f'OPENSSL-LISTEN:{DEVICE_PORT},fork,reuseaddr,cert=/tmp/device.pem,verify=0'
+        f'OPENSSL-LISTEN:{DEVICE_PORT},fork,reuseaddr,cert={DEVICE_PEM},verify=0'
         if self_signed
         else f'TCP4-LISTEN:{DEVICE_PORT},fork,reuseaddr'
     )
     name = f'kluster-test-device-relay-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        ran = process_sessions.run(
-            [
-                'podman',
-                'run',
-                '--rm',
-                f'--timeout={CONTAINER_TIMEOUT}',
-                f'--label={LABEL}',
-                process_sessions.LOG_TO_FILE,
-                f'--name={name}',
-                '--network=none',
-                '--read-only',
-                # The pod's read-only root has no writable tmpfs beside it;
-                # the script's own files are the case's.
-                '--read-only-tmpfs=false',
-                '--mount=type=tmpfs,destination=/tmp,tmpfs-mode=1777',
-                '--cap-drop=all',
-                '--security-opt=no-new-privileges',
-                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-                f'--env=DEVICE={served}',
-                f'--env=PEM={self_signed_pem() if self_signed else ""}',
-                f'--env=RELAY_PORT={port}',
-                '--entrypoint=/bin/sh',
-                reference,
-                '-c',
-                SCRIPT,
-                'sh',
-                listen,
-                dialed(device),
-            ],
-            timeout=COMMAND_TIMEOUT,
-            text=True,
+        create(
+            reference,
+            pod,
+            container,
+            name=name,
+            label=LABEL,
+            files={DEVICE_PEM: self_signed_pem()} if self_signed else {},
+            command=['/bin/sh', '-c', SCRIPT, 'sh', served, str(port), listen, dialed(device)],
         )
+        ran = process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT, text=True)
 
     output = ran.stdout + ran.stderr
     assert BOTH_ANSWERED in ran.stdout, output

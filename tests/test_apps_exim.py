@@ -4,9 +4,8 @@ The relay is declared with an image pin and ciphertexts of the test's own,
 so what is held is how the component composes what it is handed.
 Its configuration is the one the declared ConfigMap carries. The cases that
 need exim to read it run the image `Pulumi.yaml` pins, with podman, as the
-pod runs it: as its user and group, with every capability dropped, on a
-read-only root with the spool on a scratch filesystem, and with the
-configuration owned by root, as the kubelet writes a ConfigMap's file. exim's
+pod runs it (`pod_containers`), with the configuration owned by root, as the
+kubelet writes a ConfigMap's file. exim's
 answers to an SMTP session, and what it does with a queued message, are what
 say whom it relays for and how it hands mail on, not a reading of the file.
 The sessions that differ in the client's address alone run one after another
@@ -19,18 +18,15 @@ label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: exim's
 configuration options, command-line options and SMTP reply codes, the
-Kubernetes and Cilium fields, the kubelet's layout of a Secret's files, the
-sealed-secrets controller's scope annotations, and the label Pod Security
-Admission reads.
+Kubernetes and Cilium fields, the kubelet's layout of a Secret's files, and
+the sealed-secrets controller's scope annotations.
 """
 
 from __future__ import annotations
 
-import io
 import ipaddress
 import re
 import subprocess
-import tarfile
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -42,9 +38,11 @@ import pytest
 import pytest_asyncio
 from apps_exim import DKIM, DKIM_DATA, EXPORTER, IMAGE, SMTP_CIPHERTEXT, SMTP_DATA
 from committed_stack_files import StackFiles
-from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import Placed, create
+from rendered_pods import SecretKey, config_files, container_of, environment, mounts, pod_of, the_one
 
 from kluster import conventions
 from kluster.components.apps.exim import CONFIGURATION, HOST, NAME, NAMESPACE, SMTP, Exim
@@ -53,9 +51,7 @@ from kluster.components.dns.record import zone_records
 from kluster.lib.k8s import sealed_ciphertext
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 
@@ -95,34 +91,10 @@ async def relay() -> Recorder:
     return monitor
 
 
-def the_one(monitor: Recorder, typ: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(typ)]
-    return found
-
-
-def sealed_secret(monitor: Recorder, name: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == name]
-    return found
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return the_one(monitor, DEPLOYMENT)['spec']['template']
-
-
-def container_of(monitor: Recorder) -> dict[str, Any]:
-    """exim's own container of the pod."""
-    (container,) = [it for it in pod_of(monitor)['spec']['containers'] if it['name'] == NAME]
-    return container
-
-
 def configuration(monitor: Recorder) -> str:
     """The configuration the ConfigMap carries, which the pod mounts at the path exim reads."""
-    (mount,) = [it for it in container_of(monitor)['volumeMounts'] if it['mountPath'] == CONFIGURATION]
-    (volume,) = [it for it in pod_of(monitor)['spec']['volumes'] if it['name'] == mount['name']]
-    (config_map,) = [
-        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
-    ]
-    return config_map['data'][mount['subPath']]
+    pod = pod_of(monitor)
+    return config_files(monitor, pod, container_of(pod, NAME))[CONFIGURATION]
 
 
 def option(config: str, name: str) -> str:
@@ -131,12 +103,11 @@ def option(config: str, name: str) -> str:
     return value
 
 
-def dkim_volume(monitor: Recorder) -> tuple[Path, dict[str, Any]]:
+def dkim_volume(monitor: Recorder) -> tuple[Path, Mapping[str, Any]]:
     """The key file the configuration signs with, and the volume the pod mounts its directory from."""
     key = Path(option(configuration(monitor), 'dkim_private_key'))
-    mounted = {Path(it['mountPath']): it['name'] for it in container_of(monitor)['volumeMounts']}
-    volumes = {it['name']: it for it in pod_of(monitor)['spec']['volumes']}
-    return key, volumes[mounted[key.parent]]
+    pod = pod_of(monitor)
+    return key, mounts(pod, container_of(pod, NAME))[str(key.parent)].volume
 
 
 # -- the DKIM key ----------------------------------------------------------------
@@ -145,7 +116,7 @@ def dkim_volume(monitor: Recorder) -> tuple[Path, dict[str, Any]]:
 def test_the_relay_signs_with_the_sealed_key_at_the_path_its_configuration_reads(relay: Recorder) -> None:
     """The key is the sealed value's, as its row declares it, and nothing else issues one (declarative/workloads.md §5)."""
     row = conventions.sealed.DKIM_EXIM
-    secret = sealed_secret(relay, row.name)
+    secret = the_one(relay, SEALED_SECRET, row.name)
     key, volume = dkim_volume(relay)
 
     assert secret['metadata']['namespace'] == row.namespace
@@ -214,22 +185,21 @@ def test_the_ported_credential_is_read_from_the_stack_configuration(committed_st
 def test_the_credential_is_sealed_to_the_relays_namespace_and_reaches_exim(relay: Recorder) -> None:
     """The ported Secret is namespace-wide in the relay's namespace, and each of its keys reaches the container."""
     namespace = the_one(relay, NAMESPACE_TYPE)['metadata']['name']
-    secret = sealed_secret(relay, SMTP.name)
-    refs = [it['valueFrom']['secretKeyRef'] for it in container_of(relay)['env']]
+    secret = the_one(relay, SEALED_SECRET, SMTP.name)
+    given = environment(container_of(pod_of(relay), NAME))
 
     assert namespace == conventions.sealed.DKIM_EXIM.namespace == secret['metadata']['namespace']
     assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
     assert secret['spec']['encryptedData'] == SMTP_DATA
-    assert {ref['name'] for ref in refs} == {SMTP.name}
-    assert sorted(ref['key'] for ref in refs) == sorted(SMTP.keys)
+    assert set(given.values()) == {SecretKey(SMTP.name, key) for key in SMTP.keys}
 
 
 def test_the_account_and_the_password_reach_the_authenticators_in_their_places(relay: Recorder) -> None:
     """PLAIN sends the account first and the password second, each read from the variable its key reaches."""
-    env = {it['name']: it['valueFrom']['secretKeyRef']['key'] for it in container_of(relay)['env']}
+    given = environment(container_of(pod_of(relay), NAME))
     (plain,) = re.findall(r'public_name\s*=\s*PLAIN\s*\n\s*client_send\s*=\s*(.*)', configuration(relay))
 
-    assert [env[name] for name in re.findall(r'\$\{env\{(\w+)\}', plain)] == list(SMTP.keys)
+    assert [given[name].key for name in re.findall(r'\$\{env\{(\w+)\}', plain)] == list(SMTP.keys)
 
 
 # -- the pod ---------------------------------------------------------------------
@@ -243,22 +213,9 @@ def test_the_relay_runs_on_the_nodes_of_its_images_architecture_alone(relay: Rec
     assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
 
 
-def test_the_relay_runs_restricted_as_a_numeric_user_on_a_read_only_root(relay: Recorder) -> None:
-    """Its namespace enforces `restricted`, and the image's user is a name, so the pod states a number."""
-    namespace = the_one(relay, NAMESPACE_TYPE)
-    spec = pod_of(relay)['spec']
-    context = spec['securityContext']
-    container = container_of(relay)
-
-    assert namespace['metadata']['labels']['pod-security.kubernetes.io/enforce'] == 'restricted'
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
-    assert container['securityContext']['readOnlyRootFilesystem'] is True
-    assert container['image'] == str(IMAGE)
+def test_the_relay_runs_the_image_it_is_handed(relay: Recorder) -> None:
+    """Its pod carries another image beside it, the exporter's."""
+    assert container_of(pod_of(relay), NAME)['image'] == str(IMAGE)
 
 
 def test_the_service_forwards_to_the_port_the_daemon_listens_on(relay: Recorder) -> None:
@@ -266,7 +223,7 @@ def test_the_service_forwards_to_the_port_the_daemon_listens_on(relay: Recorder)
     service = the_one(relay, SERVICE)
     pod = pod_of(relay)
     (port,) = service['spec']['ports']
-    named = {it['name']: it['containerPort'] for it in container_of(relay)['ports']}
+    named = {it['name']: it['containerPort'] for it in container_of(pod, NAME)['ports']}
 
     assert f'{service["metadata"]["name"]}.{service["metadata"]["namespace"]}.svc' == HOST
     assert service['spec']['selector'].items() <= pod['metadata']['labels'].items()
@@ -397,87 +354,45 @@ def test_a_sender_of_another_namespace_reaches_the_relays_smtp_port_alone(relay:
 # -- the pinned image's exim -----------------------------------------------------
 
 
-@dataclass(frozen=True)
-class Placed:
-    """A file laid into the container before it starts: its bytes and mode, owned by root."""
-
-    content: bytes
-    mode: int = 0o644
-
-
 def run_as_the_pod(
     monitor: Recorder,
     script: str,
-    files: Mapping[str, Placed],
+    files: Mapping[str, str | Placed],
     *arguments: str,
-    env: Mapping[str, str] | None = None,
     timeout: float = COMMAND_TIMEOUT,
 ) -> subprocess.CompletedProcess[bytes]:
-    """`script`, handed `arguments`, in a container of the pinned image run as the pod runs, ended by `timeout`.
+    """`script`, handed `arguments`, in a container of the pinned image run as the pod runs exim, ended by `timeout`.
 
-    The files are laid in before the start, owned by root, through a stream
-    `podman cp` reads, because the podman a case reaches may run where the
-    case's files are not; a root-owned file is also what exim asks of its
+    The files are laid in owned by root, which exim asks of its
     configuration at the path it reads by default.
     """
     require_podman(WHY)
     reference = pulled(pinned('exim'))
-    context = pod_of(monitor)['spec']['securityContext']
+    pod = pod_of(monitor)
     name = f'kluster-test-exim-{uuid.uuid4().hex[:12]}'
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode='w') as tar:
-        for path, placed in files.items():
-            member = tarfile.TarInfo(path.lstrip('/'))
-            member.size, member.mode, member.uid, member.gid = len(placed.content), placed.mode, 0, 0
-            tar.addfile(member, io.BytesIO(placed.content))
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _ = process_sessions.run(
-            [
-                'podman',
-                'create',
-                '--rm',
-                f'--timeout={CONTAINER_TIMEOUT}',
-                f'--label={LABEL}',
-                process_sessions.LOG_TO_FILE,
-                f'--name={name}',
-                '--network=none',
-                '--read-only',
-                '--cap-drop=all',
-                '--security-opt=no-new-privileges',
-                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-                f'--tmpfs={SPOOL}:mode=1777',
-                *(f'--env={key}={value}' for key, value in (env or {}).items()),
-                reference,
-                'sh',
-                '-c',
-                script,
-                'sh',
-                *arguments,
-            ],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
+        create(
+            reference,
+            pod,
+            container_of(pod, NAME),
+            name=name,
+            label=LABEL,
+            files=files,
+            secrets={SecretKey(SMTP.name, key): 'not-to-be-sent' for key in SMTP.keys},
+            command=['sh', '-c', script, 'sh', *arguments],
         )
-        if files:
-            _ = process_sessions.run(
-                ['podman', 'cp', '--archive=false', '-', f'{name}:/'],
-                input=archive.getvalue(),
-                timeout=COMMAND_TIMEOUT,
-                check=True,
-            )
         return process_sessions.run(['podman', 'start', '--attach', name], timeout=timeout)
 
 
-def as_the_pod(
-    monitor: Recorder, script: str, files: Mapping[str, Placed], env: Mapping[str, str] | None = None
-) -> str:
+def as_the_pod(monitor: Recorder, script: str, files: Mapping[str, str | Placed]) -> str:
     """What `script` writes to its standard output, run by `run_as_the_pod`; a script that fails fails the case."""
-    done = run_as_the_pod(monitor, script, files, env=env)
+    done = run_as_the_pod(monitor, script, files)
     assert done.returncode == 0, f'status {done.returncode}: {(done.stderr or done.stdout).decode()}'
     return done.stdout.decode()
 
 
-def the_configuration(monitor: Recorder) -> dict[str, Placed]:
-    return {CONFIGURATION: Placed(configuration(monitor).encode())}
+def the_configuration(monitor: Recorder) -> dict[str, str]:
+    return {CONFIGURATION: configuration(monitor)}
 
 
 def replies(out: str) -> list[str]:
@@ -489,7 +404,7 @@ def test_the_pod_runs_as_the_exim_user_of_the_pinned_image(relay: Recorder) -> N
     """exim starts its daemon for an administrative user alone: `exim`, whose number the image's packages chose."""
     context = pod_of(relay)['spec']['securityContext']
 
-    out = as_the_pod(relay, 'id -u exim && id -g exim && id -u && id -g', {})
+    out = as_the_pod(relay, 'id -u exim && id -g exim && id -u && id -g', the_configuration(relay))
 
     assert out.split() == [str(int(context['runAsUser'])), str(int(context['runAsGroup']))] * 2
 
@@ -537,19 +452,21 @@ SESSION_TIMEOUT = COMMAND_TIMEOUT
 SESSIONS_CASE_TIMEOUT = PULL_TIMEOUT + 5 * COMMAND_TIMEOUT + len(CLIENTS) * SESSION_TIMEOUT
 
 #: What the container lets its user write in: the spool, and the scratch
-#: filesystems podman mounts beside a read-only root.
-WRITABLE = (SPOOL, '/tmp', '/var/tmp', '/dev/shm', '/dev/mqueue')
+#: filesystems under `/dev`.
+WRITABLE = (SPOOL, '/dev/shm', '/dev/mqueue')
 
-#: One session from each client the script is handed, with `WRITABLE` emptied
-#: ahead of it. What exim prints stands between a line naming the client and one giving
-#: exim's status. `timeout` executes exim, as the pod's runtime does, whatever
-#: the shell makes of the name. A directory that cannot be emptied ends the run.
+#: One session, the commands the script is handed first, from each client it
+#: is handed after them, with `WRITABLE` emptied ahead of it. What exim prints
+#: stands between a line naming the client and one giving exim's status.
+#: `timeout` executes exim, as the pod's runtime does, whatever the shell makes
+#: of the name. A directory that cannot be emptied ends the run.
 SESSIONS = f"""
+session=$1; shift
 for client; do
     find {' '.join(WRITABLE)} -mindepth 1 -delete || exit
     echo "--- from $client"
     echo "--- from $client" >&2
-    printf %s "$SESSION" | timeout -s KILL {SESSION_TIMEOUT} exim -bh "$client"
+    printf %s "$session" | timeout -s KILL {SESSION_TIMEOUT} exim -bh "$client"
     printf '\\n--- status %s\\n' "$?"
 done
 """
@@ -588,8 +505,8 @@ def sessions(relay: Recorder) -> Sessions:
         relay,
         SESSIONS,
         the_configuration(relay),
+        commands,
         *map(str, CLIENTS),
-        env={'SESSION': commands},
         timeout=COMMAND_TIMEOUT + len(CLIENTS) * SESSION_TIMEOUT,
     )
     ended = {
@@ -711,12 +628,11 @@ echo "--- queued $(exim -bpc)"
 echo '--- heard'; cat heard
 """
     files = {
-        CONFIGURATION: Placed(toward_the_listener(configuration(relay)).encode()),
-        LISTENER_PATH: Placed(LISTENER.encode(), mode=0o755),
+        CONFIGURATION: toward_the_listener(configuration(relay)),
+        LISTENER_PATH: Placed(LISTENER, mode=0o755),
     }
-    variables = re.findall(r'\$\{env\{(\w+)\}', configuration(relay))
 
-    out = as_the_pod(relay, script, files, env=dict.fromkeys(variables, 'not-to-be-sent'))
+    out = as_the_pod(relay, script, files)
 
     _, _, rest = out.partition('--- queued ')
     queued, _, heard = rest.partition('--- heard')

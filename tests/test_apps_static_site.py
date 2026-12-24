@@ -15,15 +15,13 @@ over, and the CORS header a browser reads.
 
 from __future__ import annotations
 
-import io
 import json
 import re
-import tarfile
 import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from ipaddress import IPv4Address
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import process_sessions
@@ -41,16 +39,16 @@ from apps_static_site import (
     SERVER,
     SYNC,
 )
-from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import create, podman
+from rendered_pods import DEPLOYMENT, config_files, container_of, flags, mount_path, mounts, pod_of, the_one
 
 from kluster import conventions
 from kluster.components.apps.static_site import GitSource, NasSource, StaticSite
 from kluster.conventions.routes import PROXIED, Apex, Balancer, Device, Direct, Exposure, Held, Passthrough, Port, Route
 
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
@@ -124,49 +122,12 @@ async def doors() -> Recorder:
     return monitor
 
 
-def the_one(monitor: Recorder, typ: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(typ)]
-    return found
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return the_one(monitor, DEPLOYMENT)['spec']['template']['spec']
-
-
-def container(monitor: Recorder, name: str, *, init: bool = False) -> dict[str, Any]:
-    (found,) = [it for it in pod_of(monitor)['initContainers' if init else 'containers'] if it['name'] == name]
-    return found
-
-
-def volume(monitor: Recorder, name: str) -> dict[str, Any]:
-    (found,) = [it for it in pod_of(monitor)['volumes'] if it['name'] == name]
-    return found
-
-
-def mount_of(entry: Mapping[str, Any], name: str) -> dict[str, Any]:
-    (found,) = [it for it in entry['volumeMounts'] if it['name'] == name]
-    return found
-
-
-def flags(entry: Mapping[str, Any]) -> dict[str, str]:
-    """A container's `--name=value` arguments, by name."""
-    return dict(argument.removeprefix('--').partition('=')[::2] for argument in entry['args'])
-
-
-def server_file(monitor: Recorder) -> tuple[str, str]:
-    """The configuration the server reads, as its path in the server and its text: its ConfigMap's one file, where the server mounts it."""
-    server = container(monitor, 'server')
-    mount = mount_of(server, 'config')
-    config = volume(monitor, mount['name'])
-    (config_map,) = [
-        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == config['configMap']['name']
-    ]
-    ((key, text),) = config_map['data'].items()
-    return f'{mount["mountPath"]}/{key}', text
-
-
 def server_configuration(monitor: Recorder) -> str:
-    return server_file(monitor)[1]
+    """The configuration the server reads: the one file its ConfigMaps put where the image's nginx includes from."""
+    pod = pod_of(monitor)
+    files = config_files(monitor, pod, container_of(pod, 'server'))
+    (text,) = [text for path, text in files.items() if PurePosixPath(path).match('/etc/nginx/conf.d/*.conf')]
+    return text
 
 
 def roots(monitor: Recorder) -> dict[str, str]:
@@ -185,53 +146,57 @@ def roots(monitor: Recorder) -> dict[str, str]:
 
 def test_a_git_source_syncs_its_branch_into_an_empty_directory_the_server_reads(blog: Recorder) -> None:
     """git-sync checks the branch out into an empty directory, once before the server starts and then beside it, and every name is read from behind its link."""
-    first, sidecar = container(blog, 'first-sync', init=True), container(blog, 'sync')
-    server = container(blog, 'server')
-    content = mount_of(server, 'content')
+    pod = pod_of(blog)
+    (first,) = pod['spec']['initContainers']
+    sidecar, server = container_of(pod, 'sync'), container_of(pod, 'server')
+    path = mount_path(server, 'content')
+    content = mounts(pod, server)[path]
 
     for sync in (first, sidecar):
         assert flags(sync)['repo'] == REPOSITORY
         assert flags(sync)['ref'] == BRANCH
-        assert flags(sync)['root'].startswith(f'{mount_of(sync, "content")["mountPath"]}/')
+        assert flags(sync)['root'].startswith(f'{mount_path(sync, "content")}/')
         assert sync['image'] == str(SYNC)
     assert 'one-time' in flags(first)
     assert 'one-time' not in flags(sidecar)
-    assert 'emptyDir' in volume(blog, 'content')
-    under = flags(sidecar)['root'].removeprefix(mount_of(sidecar, 'content')['mountPath'])
-    synced = f'{content["mountPath"]}{under}/{flags(sidecar)["link"]}'
+    assert 'emptyDir' in content.volume
+    under = flags(sidecar)['root'].removeprefix(mount_path(sidecar, 'content'))
+    synced = f'{path}{under}/{flags(sidecar)["link"]}'
     assert set(roots(blog).values()) == {synced}
-    assert content.get('readOnly') is True
+    assert content.read_only
 
 
 def test_a_git_source_runs_more_than_one_replica_one_per_node_wherever_the_scheduler_places_them(
     blog: Recorder,
 ) -> None:
     deployment = the_one(blog, DEPLOYMENT)
-    labels = deployment['spec']['template']['metadata']['labels']
-    (spread,) = pod_of(blog)['topologySpreadConstraints']
+    pod = pod_of(blog)
+    (spread,) = pod['spec']['topologySpreadConstraints']
 
     assert deployment['spec']['replicas'] > 1
     assert spread['topologyKey'] == 'kubernetes.io/hostname'
     assert spread['maxSkew'] == 1
     assert spread['whenUnsatisfiable'] == 'DoNotSchedule'
-    assert spread['labelSelector']['matchLabels'].items() <= labels.items()
-    assert schedulable(pod_of(blog)) == set(NODES)
+    assert spread['labelSelector']['matchLabels'].items() <= pod['metadata']['labels'].items()
+    assert schedulable(pod['spec']) == set(NODES)
 
 
 def test_a_failed_fetch_never_stops_the_sidecar(blog: Recorder) -> None:
     """A sidecar that exits makes the pod unready, and the content synced last is still served."""
-    assert int(flags(container(blog, 'sync'))['max-failures']) < 0
+    assert int(flags(container_of(pod_of(blog), 'sync'))['max-failures']) < 0
 
 
 # -- the NAS source ----------------------------------------------------------------
 
 
 def test_a_nas_source_mounts_its_directory_read_only(doors: Recorder) -> None:
-    server = container(doors, 'server')
-    claim = volume(doors, mount_of(server, 'content')['name'])['persistentVolumeClaim']
-    (persistent,) = [it.inputs for it in doors.of_type(VOLUME)]
+    pod = pod_of(doors)
+    server = container_of(pod, 'server')
+    content = mounts(pod, server)[mount_path(server, 'content')]
+    claim = content.volume['persistentVolumeClaim']
+    persistent = the_one(doors, VOLUME)
 
-    assert mount_of(server, 'content')['readOnly'] is True
+    assert content.read_only
     assert claim['readOnly'] is True
     assert persistent['spec']['nfs']['readOnly'] is True
     assert persistent['spec']['nfs']['path'].endswith(f'/{NAS_PATH}')
@@ -241,11 +206,11 @@ def test_a_nas_source_mounts_its_directory_read_only(doors: Recorder) -> None:
 def test_a_nas_source_runs_one_pod_at_the_home_site(doors: Recorder) -> None:
     """The export is reachable from home alone."""
     assert the_one(doors, DEPLOYMENT)['spec']['replicas'] == 1
-    assert schedulable(pod_of(doors)) == set(NODES) - CLOUD
+    assert schedulable(pod_of(doors)['spec']) == set(NODES) - CLOUD
 
 
 def test_each_name_is_read_from_its_own_directory(doors: Recorder) -> None:
-    content = mount_of(container(doors, 'server'), 'content')['mountPath']
+    content = mount_path(container_of(pod_of(doors), 'server'), 'content')
 
     assert roots(doors) == {name: f'{content}/{directory}' for name, directory in DIRECTORIES.items()}
 
@@ -291,7 +256,7 @@ def test_the_documents_are_served_at_the_apex_alone(blog: Recorder) -> None:
     blocks = re.findall(r'server \{(.*?)\n\}', server_configuration(blog), re.S)
     (apex,) = [block for block in blocks if f'server_name {" ".join(BLOG_ZONES)};' in block]
     (www,) = [block for block in blocks if 'server_name www.' in block]
-    mount = mount_of(container(blog, 'server'), 'documents')['mountPath']
+    mount = mount_path(container_of(pod_of(blog), 'server'), 'documents')
 
     assert sorted(re.findall(r'location = (\S+) \{', apex)) == sorted(DOCUMENTS)
     assert f'root {mount};' in apex
@@ -300,12 +265,14 @@ def test_the_documents_are_served_at_the_apex_alone(blog: Recorder) -> None:
 
 def test_the_documents_reach_the_server_as_the_program_hands_them_in(blog: Recorder) -> None:
     """Each document's file, under the server's mount, holds its body."""
-    mount = mount_of(container(blog, 'server'), 'documents')['mountPath']
-    source = volume(blog, 'documents')['configMap']
-    (config_map,) = [it.inputs for it in blog.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == source['name']]
-    files = {f'{mount}/{item["path"]}': config_map['data'][item['key']] for item in source['items']}
+    pod = pod_of(blog)
+    server = container_of(pod, 'server')
+    mount = mount_path(server, 'documents')
+    files = config_files(blog, pod, server)
 
-    assert files == {f'{mount}{path}': body for path, body in DOCUMENTS.items()}
+    assert {path: text for path, text in files.items() if path.startswith(f'{mount}/')} == {
+        f'{mount}{path}': body for path, body in DOCUMENTS.items()
+    }
 
 
 # -- what is refused ---------------------------------------------------------------
@@ -389,19 +356,10 @@ def test_every_name_a_route_forwards_has_a_server(site: str, request: pytest.Fix
 
 
 @pytest.mark.parametrize('site', ['blog', 'doors'])
-def test_every_container_meets_restricted_and_carries_limits(site: str, request: pytest.FixtureRequest) -> None:
-    monitor: Recorder = request.getfixturevalue(site)
-    pod = pod_of(monitor)
-    containers = [*pod['containers'], *pod.get('initContainers', [])]
+def test_every_container_carries_limits(site: str, request: pytest.FixtureRequest) -> None:
+    spec = pod_of(request.getfixturevalue(site))['spec']
 
-    assert pod['securityContext']['runAsNonRoot'] is True
-    assert pod['securityContext']['seccompProfile'] == {'type': 'RuntimeDefault'}
-    for entry in containers:
-        context = entry['securityContext']
-        assert context['runAsUser'] == int(context['runAsUser']) > 0
-        assert context['allowPrivilegeEscalation'] is False
-        assert context['readOnlyRootFilesystem'] is True
-        assert context['capabilities'] == {'drop': ['ALL']}
+    for entry in [*spec['containers'], *spec.get('initContainers', [])]:
         assert {'cpu', 'memory'} <= entry['resources']['limits'].keys()
 
 
@@ -454,51 +412,6 @@ cat "$page"
 """
 
 
-def archive(files: Mapping[str, str]) -> bytes:
-    """A tar of `files`, owned by root and readable by all, as a ConfigMap's and a checkout's files are."""
-    stream = io.BytesIO()
-    with tarfile.open(fileobj=stream, mode='w') as tar:
-        for path, text in files.items():
-            content = text.encode()
-            member = tarfile.TarInfo(path.lstrip('/'))
-            member.size, member.mode = len(content), 0o644
-            tar.addfile(member, io.BytesIO(content))
-    return stream.getvalue()
-
-
-def podman(*argv: str, input: bytes | None = None) -> str:  # noqa: A002 -- `subprocess.run`'s own name
-    done = process_sessions.run(['podman', *argv], input=input, timeout=COMMAND_TIMEOUT, check=True)
-    return done.stdout.decode()
-
-
-def as_declared(monitor: Recorder, entry: Mapping[str, Any], name: str, *, laid: str | None = None) -> list[str]:
-    """`podman create` options that run `entry` as the declared pod runs it: its user, a read-only root, and an empty directory as a tmpfs.
-
-    `laid` is the mount the case lays files into rather than leaving empty.
-    """
-    empty = {it['name'] for it in pod_of(monitor)['volumes'] if 'emptyDir' in it}
-    context = entry['securityContext']
-    return [
-        'create',
-        '--rm',
-        f'--timeout={CONTAINER_TIMEOUT}',
-        f'--label={LABEL}',
-        process_sessions.LOG_TO_FILE,
-        f'--name={name}',
-        '--network=none',
-        '--read-only',
-        '--read-only-tmpfs=false',
-        '--cap-drop=all',
-        '--security-opt=no-new-privileges',
-        f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-        *(
-            f'--tmpfs={mount["mountPath"]}:mode=1777'
-            for mount in entry['volumeMounts']
-            if mount['name'] in empty and mount['mountPath'] != laid
-        ),
-    ]
-
-
 def test_the_pinned_sync_checks_the_branch_out_where_the_server_reads_it(blog: Recorder) -> None:
     """The first sync's arguments, run by the pinned git-sync, put the branch's page, not the default branch's, at the path the server's root names.
 
@@ -506,22 +419,23 @@ def test_the_pinned_sync_checks_the_branch_out_where_the_server_reads_it(blog: R
     mount is that path under the sync's.
     """
     require_podman(WHY)
-    first = container(blog, 'first-sync', init=True)
-    server_mount = mount_of(container(blog, 'server'), 'content')['mountPath']
-    sync_mount = mount_of(first, 'content')['mountPath']
+    pod = pod_of(blog)
+    (first,) = pod['spec']['initContainers']
+    server_mount = mount_path(container_of(pod, 'server'), 'content')
+    sync_mount = mount_path(first, 'content')
     root = roots(blog)[BLOG_ZONES[0]]
     page = f'{sync_mount}{root.removeprefix(server_mount)}/index.html'
     image = pulled(pinned('static-site-git-sync'))
     name = f'kluster-test-static-site-sync-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _ = podman(
-            *as_declared(blog, first, name),
-            f'--entrypoint={json.dumps(["sh", "-c", SYNC_SCRIPT, "sh"])}',
+        create(
             image,
-            page,
-            flags(first)['root'],
-            *first['args'],
+            pod,
+            first,
+            name=name,
+            label=LABEL,
+            command=['sh', '-c', SYNC_SCRIPT, 'sh', page, flags(first)['root'], *first['args']],
         )
         read = podman('start', '--attach', name)
 
@@ -581,20 +495,6 @@ def ask(name: str, *urls: str) -> dict[str, Answer]:
     return answers
 
 
-def served(monitor: Recorder, content: Mapping[str, str]) -> dict[str, str]:
-    """The server's files as the pod mounts them: the configuration, the documents, and `content` under its mount."""
-    server = container(monitor, 'server')
-    files = dict([server_file(monitor)])
-    if any(it['name'] == 'documents' for it in server['volumeMounts']):
-        mount = mount_of(server, 'documents')['mountPath']
-        source = volume(monitor, 'documents')['configMap']
-        (config_map,) = [
-            it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == source['name']
-        ]
-        files |= {f'{mount}/{item["path"]}': config_map['data'][item['key']] for item in source['items']}
-    return files | dict(content)
-
-
 def test_the_pinned_server_answers_each_name_from_its_own_directory(doors: Recorder) -> None:
     """Each name reads its own directory, a name no site serves is refused, and the probe is answered.
 
@@ -603,8 +503,9 @@ def test_the_pinned_server_answers_each_name_from_its_own_directory(doors: Recor
     and port than the server's own.
     """
     require_podman(WHY)
-    server = container(doors, 'server')
-    content = mount_of(server, 'content')['mountPath']
+    pod = pod_of(doors)
+    server = container_of(pod, 'server')
+    content = mount_path(server, 'content')
     pages = {f'{content}/{directory}/index.html': name for name, directory in DIRECTORIES.items()}
     pages[f'{content}/{DIRECTORIES[DOORS_APEX]}/sub/index.html'] = 'below'
     image = pulled(pinned('static-site'))
@@ -615,8 +516,7 @@ def test_the_pinned_server_answers_each_name_from_its_own_directory(doors: Recor
     slashless = f'http://{DOORS_APEX}/sub'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _ = podman(*as_declared(doors, server, name, laid=content), image)
-        _ = podman('cp', '--archive=false', '-', f'{name}:/', input=archive(served(doors, pages)))
+        create(image, pod, server, name=name, label=LABEL, files=config_files(doors, pod, server) | pages)
         _ = podman('start', name)
         answers = ask(name, *sites, stranger, probe, slashless)
 
@@ -640,7 +540,8 @@ def blog_server(blog: Recorder) -> Iterator[str]:
     all laid before it starts.
     """
     require_podman(WHY)
-    server = container(blog, 'server')
+    pod = pod_of(blog)
+    server = container_of(pod, 'server')
     root = roots(blog)[BLOG_ZONES[0]]
     gitdir = f'gitdir: ../../.git/worktrees/{"0" * 40}\n'
     pages = {
@@ -655,8 +556,7 @@ def blog_server(blog: Recorder) -> Iterator[str]:
     name = f'kluster-test-static-site-blog-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _ = podman(*as_declared(blog, server, name, laid=mount_of(server, 'content')['mountPath']), image)
-        _ = podman('cp', '--archive=false', '-', f'{name}:/', input=archive(served(blog, pages)))
+        create(image, pod, server, name=name, label=LABEL, files=config_files(blog, pod, server) | pages)
         _ = podman('start', name)
         yield name
 

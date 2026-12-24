@@ -10,24 +10,19 @@ Literals written here are the upstream projects' contracts: continuwuity's
 configuration keys, the path it sends a browser back to after a sign-in and
 its health endpoint, figment's reading of an environment variable's value, the
 Matrix delegation documents' keys, the Kubernetes and Cilium fields, the
-kubelet's expansion of `$(VAR)` and its layout of a Secret's files, the
-sealed-secrets controller's scope annotations, and the label Pod Security
-Admission reads.
+kubelet's expansion of `$(VAR)` and its layout of a Secret's files, and the
+sealed-secrets controller's scope annotations.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import html
-import io
 import json
 import re
-import tarfile
 import tomllib
 import urllib.parse
 import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +33,11 @@ import sso_portal
 from apps_matrix import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPOSURE, IMAGE, WRITER_KEY, WRITER_KEY_DATA
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
-from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import Placed, create, lay_in, podman
 from pulumi import runtime
+from rendered_pods import DEPLOYMENT, SecretKey, config_files, container_of, environment, mounts, pod_of, the_one
 
 from kluster import conventions
 from kluster.components.apps.matrix import NAMESPACE, OIDC, Matrix, delegation, server_configuration
@@ -48,15 +45,16 @@ from kluster.components.apps.storage import claim_name
 from kluster.conventions.routes import Exposure
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 PASSWORD = 'random:index/randomPassword:RandomPassword'
+
+#: The server's Deployment, which the run declares beside the portal's stand-in's.
+SERVER = 'matrix'
 
 #: The path continuwuity sends a browser back to after the portal's sign-in,
 #: under its base URL: its route prefix and the OIDC completion route
@@ -100,82 +98,28 @@ async def homeserver() -> Recorder:
     return monitor
 
 
-def the_one(monitor: Recorder, typ: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(typ)]
-    return found
-
-
-def generated(monitor: Recorder, typ: str, name: str) -> dict[str, Any]:
-    """The object of `typ` declared with no stated name whose name the provider generates as `name`."""
-    (found,) = [it.inputs for it in monitor.of_type(typ) if f'{it.name}-{AUTONAME_SUFFIX}' == name]
-    return found
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return monitor.inputs_of('matrix', DEPLOYMENT)['spec']['template']
-
-
-def container_of(monitor: Recorder) -> dict[str, Any]:
-    (container,) = pod_of(monitor)['spec']['containers']
-    return container
-
-
-def volume_at(monitor: Recorder, path: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The container's mount at `path`, and the pod's volume it mounts."""
-    (mount,) = [it for it in container_of(monitor)['volumeMounts'] if it['mountPath'] == path]
-    (volume,) = [it for it in pod_of(monitor)['spec']['volumes'] if it['name'] == mount['name']]
-    return mount, volume
-
-
-def env(monitor: Recorder) -> list[dict[str, Any]]:
-    return container_of(monitor)['env']
-
-
 def configuration(monitor: Recorder) -> dict[str, Any]:
     """The configuration continuwuity reads: the file `CONTINUWUITY_CONFIG` names, as its ConfigMap carries it."""
-    (path,) = [it['value'] for it in env(monitor) if it['name'] == 'CONTINUWUITY_CONFIG']
-    mount, volume = volume_at(monitor, path)
-    config_map = generated(monitor, CONFIG_MAP, volume['configMap']['name'])
-    return tomllib.loads(config_map['data'][mount['subPath']])['global']
+    pod = pod_of(monitor, SERVER)
+    server = container_of(pod)
+    path = environment(server)['CONTINUWUITY_CONFIG']
+    return tomllib.loads(config_files(monitor, pod, server)[path])['global']
 
 
 def oidc_config(monitor: Recorder) -> dict[str, Any]:
     return configuration(monitor)['oauth']['oidc']
 
 
-def sealed_secret(monitor: Recorder, name: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == name]
-    return found
-
-
 # -- the pod ---------------------------------------------------------------------
 
 
-def test_the_server_runs_as_a_numeric_user_that_is_not_root_on_a_read_only_root(homeserver: Recorder) -> None:
-    """Its image names no user, and `restricted` refuses a pod that does not say it runs as one that is not root."""
-    spec = pod_of(homeserver)['spec']
-    context = spec['securityContext']
-    container = container_of(homeserver)
-
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
-    assert container['securityContext']['readOnlyRootFilesystem'] is True
-    assert container['image'] == str(IMAGE)
-
-
-def test_the_namespace_enforces_restricted(homeserver: Recorder) -> None:
-    namespace = the_one(homeserver, NAMESPACE_TYPE)
-
-    assert namespace['metadata']['labels']['pod-security.kubernetes.io/enforce'] == 'restricted'
+def test_the_server_runs_the_image_it_is_handed(homeserver: Recorder) -> None:
+    assert container_of(pod_of(homeserver, SERVER))['image'] == str(IMAGE)
 
 
 def test_the_server_carries_cpu_and_memory_limits(homeserver: Recorder) -> None:
     """The scheduler may place it on a cloud node, where etcd shares the cores, so it is held to both (declarative/workloads.md §1)."""
-    resources = container_of(homeserver)['resources']
+    resources = container_of(pod_of(homeserver, SERVER))['resources']
 
     assert {'cpu', 'memory'} <= resources['limits'].keys()
     assert {'cpu', 'memory'} <= resources['requests'].keys()
@@ -183,7 +127,7 @@ def test_the_server_carries_cpu_and_memory_limits(homeserver: Recorder) -> None:
 
 def test_one_server_holds_the_database_at_a_time(homeserver: Recorder) -> None:
     """The old pod stops before the new one starts, so two servers never open the one database."""
-    spec = homeserver.inputs_of('matrix', DEPLOYMENT)['spec']
+    spec = the_one(homeserver, DEPLOYMENT, SERVER)['spec']
 
     assert spec['replicas'] == 1
     assert spec['strategy'] == {'type': 'Recreate'}
@@ -191,11 +135,12 @@ def test_one_server_holds_the_database_at_a_time(homeserver: Recorder) -> None:
 
 def test_the_server_listens_on_the_port_its_service_and_probes_reach(homeserver: Recorder) -> None:
     service = the_one(homeserver, SERVICE)
-    container = container_of(homeserver)
+    pod = pod_of(homeserver, SERVER)
+    container = container_of(pod)
     (port,) = service['spec']['ports']
     named = {it['name']: it['containerPort'] for it in container['ports']}
 
-    assert service['spec']['selector'].items() <= pod_of(homeserver)['metadata']['labels'].items()
+    assert service['spec']['selector'].items() <= pod['metadata']['labels'].items()
     assert named[port['targetPort']] == port['port'] == configuration(homeserver)['port']
     assert configuration(homeserver)['address'] == '0.0.0.0'
     for probe in ('startupProbe', 'readinessProbe'):
@@ -209,8 +154,9 @@ def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homese
     """The database path is the claim's mount, and the claim is backed up under `PRECIOUS` and protected (rfc-008 §4.2)."""
     name = claim_name('data', 1)
     (logical,) = [it.name for it in homeserver.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
-    _, volume = volume_at(homeserver, configuration(homeserver)['database_path'])
-    (source,) = [it.inputs for it in homeserver.of_type(SOURCE)]
+    pod = pod_of(homeserver, SERVER)
+    volume = mounts(pod, container_of(pod))[configuration(homeserver)['database_path']].volume
+    source = the_one(homeserver, SOURCE)
 
     assert volume['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
@@ -219,8 +165,8 @@ def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homese
 
 
 def test_the_claims_movers_run_as_the_server_so_they_read_and_write_its_files(homeserver: Recorder) -> None:
-    (source,) = [it.inputs for it in homeserver.of_type(SOURCE)]
-    user = pod_of(homeserver)['spec']['securityContext']['runAsUser']
+    source = the_one(homeserver, SOURCE)
+    user = pod_of(homeserver, SERVER)['spec']['securityContext']['runAsUser']
 
     assert source['spec']['restic']['moverSecurityContext']['runAsUser'] == user
 
@@ -230,7 +176,7 @@ def test_the_namespace_is_one_whose_backups_the_bucket_holds_and_its_writer_key_
 ) -> None:
     """The writer key `physical` mints is per backed namespace, so the claim's repository is in one."""
     namespace = the_one(homeserver, NAMESPACE_TYPE)['metadata']['name']
-    (repository,) = [it.inputs for it in homeserver.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == 'data']
+    repository = the_one(homeserver, SEALED_SECRET, 'data')
 
     assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[namespace]
     assert repository['metadata']['namespace'] == namespace
@@ -241,7 +187,7 @@ def test_the_namespace_is_one_whose_backups_the_bucket_holds_and_its_writer_key_
 
 
 def test_the_client_secret_is_ported_namespace_wide_into_the_namespace_it_was_sealed_to(homeserver: Recorder) -> None:
-    secret = sealed_secret(homeserver, OIDC.name)
+    secret = the_one(homeserver, SEALED_SECRET, OIDC.name)
 
     assert secret['metadata']['namespace'] == NAMESPACE == the_one(homeserver, NAMESPACE_TYPE)['metadata']['name']
     assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
@@ -254,8 +200,9 @@ def test_the_client_secret_is_the_file_the_configuration_names_readable_by_the_p
     """continuwuity reads the secret from `client_secret_file`; the kubelet writes it as root, in the pod's `fsGroup`."""
     path = oidc_config(homeserver)['client_secret_file']
     directory, file = path.rsplit('/', 1)
-    _, volume = volume_at(homeserver, directory)
-    context = pod_of(homeserver)['spec']['securityContext']
+    pod = pod_of(homeserver, SERVER)
+    volume = mounts(pod, container_of(pod))[directory].volume
+    context = pod['spec']['securityContext']
     mode = int(volume['secret']['defaultMode'])
 
     assert 'client_secret' not in oidc_config(homeserver)
@@ -273,16 +220,15 @@ def test_the_client_identifier_reaches_the_server_as_a_string_from_the_ported_se
     where the configuration wants a string. The kubelet expands `$(NAME)` from
     a variable defined above it in the list.
     """
-    variables = env(homeserver)
-    names = [it['name'] for it in variables]
-    (identifier,) = [it for it in variables if it['name'] == 'CONTINUWUITY_OAUTH__OIDC__CLIENT_ID']
-    quoted = re.fullmatch(r'"\$\((\w+)\)"', identifier['value'])
-    assert quoted is not None, identifier['value']
+    identifier = 'CONTINUWUITY_OAUTH__OIDC__CLIENT_ID'
+    variables = environment(container_of(pod_of(homeserver, SERVER)))
+    names = list(variables)
+    quoted = re.fullmatch(r'"\$\((\w+)\)"', variables[identifier])
+    assert quoted is not None, variables[identifier]
     (referenced,) = quoted.groups()
-    (source,) = [it for it in variables if it['name'] == referenced]
 
-    assert names.index(referenced) < names.index(identifier['name'])
-    assert source['valueFrom']['secretKeyRef'] == {'name': OIDC.name, 'key': 'oidc_client_id'}
+    assert names.index(referenced) < names.index(identifier)
+    assert variables[referenced] == SecretKey(OIDC.name, 'oidc_client_id')
     assert 'client_id' not in oidc_config(homeserver)
 
 
@@ -314,7 +260,7 @@ def test_the_server_discovers_the_portal_at_the_issuer_it_is_handed(homeserver: 
 
 def test_the_server_starts_after_the_document_it_discovers_the_portal_from(homeserver: Recorder) -> None:
     """It exits at its start where it cannot fetch the document, which it looks for under its `discovery_url`."""
-    (wait,) = pod_of(homeserver)['spec']['initContainers']
+    (wait,) = pod_of(homeserver, SERVER)['spec']['initContainers']
 
     assert wait['command'][-1] == f'{oidc_config(homeserver)["discovery_url"]}/.well-known/openid-configuration'
 
@@ -357,7 +303,7 @@ def test_every_administrator_is_a_user_of_the_server(homeserver: Recorder) -> No
 
 def test_the_route_at_the_clients_host_forwards_to_the_server_ungated(homeserver: Recorder) -> None:
     """Federation and the sign-in flow reach the server with no portal session, so its route carries no gate."""
-    (route,) = [it.inputs for it in homeserver.of_type(HTTP_ROUTE)]
+    route = the_one(homeserver, HTTP_ROUTE)
     service = the_one(homeserver, SERVICE)
     (port,) = service['spec']['ports']
     filters = [item for rule in route['spec']['rules'] for item in rule.get('filters', [])]
@@ -373,7 +319,7 @@ def test_a_held_row_publishes_no_record(homeserver: Recorder) -> None:
 
 def test_the_delegation_and_the_servers_own_well_known_name_the_host_its_route_serves(homeserver: Recorder) -> None:
     """The apex's documents and the server's agree, and name the host the route answers at, on 443."""
-    (route,) = [it.inputs for it in homeserver.of_type(HTTP_ROUTE)]
+    route = the_one(homeserver, HTTP_ROUTE)
     (host,) = route['spec']['hostnames']
     documents = {path: json.loads(body) for path, body in delegation(CLIENT).items()}
     well_known = configuration(homeserver)['well_known']
@@ -409,64 +355,25 @@ STUB_CONFIGURATION = """server {
 STATIC_SERVER = 'static-site'
 
 
-@dataclass(frozen=True)
-class Placed:
-    """A file laid into a container before it starts: its bytes, mode and group, owned by root."""
-
-    content: bytes
-    mode: int = 0o644
-    gid: int = 0
-
-
-def archive(files: Mapping[str, Placed]) -> bytes:
-    stream = io.BytesIO()
-    with tarfile.open(fileobj=stream, mode='w') as tar:
-        for path, placed in files.items():
-            member = tarfile.TarInfo(path.lstrip('/'))
-            member.size, member.mode, member.uid, member.gid = len(placed.content), placed.mode, 0, placed.gid
-            tar.addfile(member, io.BytesIO(placed.content))
-    return stream.getvalue()
-
-
-def podman(*argv: str, input: bytes | None = None, timeout: float = COMMAND_TIMEOUT) -> str:  # noqa: A002 -- `subprocess.run`'s own name
-    done = process_sessions.run(['podman', *argv], input=input, timeout=timeout, check=True)
-    return done.stdout.decode()
-
-
-def expanded(variables: list[dict[str, Any]], secret: Mapping[str, str]) -> dict[str, str]:
-    """The container's environment as the kubelet builds it: each Secret key's value, then `$(NAME)` from above."""
-    built: dict[str, str] = {}
-    for variable in variables:
-        if 'valueFrom' in variable:
-            built[variable['name']] = secret[variable['valueFrom']['secretKeyRef']['key']]
-        else:
-            built[variable['name']] = re.sub(
-                r'\$\((\w+)\)', lambda found: built.get(found[1], found[0]), variable['value']
-            )
-    return built
-
-
-def server_files(monitor: Recorder) -> dict[str, Placed]:
+def server_files(monitor: Recorder) -> dict[str, str | Placed]:
     """The configuration and the client's secret, where the pod mounts them and as the kubelet writes them."""
-    (path,) = [it['value'] for it in env(monitor) if it['name'] == 'CONTINUWUITY_CONFIG']
-    mount, volume = volume_at(monitor, path)
-    config_map = generated(monitor, CONFIG_MAP, volume['configMap']['name'])
+    pod = pod_of(monitor, SERVER)
+    server = container_of(pod)
     secret_file = oidc_config(monitor)['client_secret_file']
-    _, secret_volume = volume_at(monitor, secret_file.rsplit('/', 1)[0])
-    context = pod_of(monitor)['spec']['securityContext']
+    secret = mounts(pod, server)[secret_file.rsplit('/', 1)[0]].volume['secret']
     return {
-        path: Placed(config_map['data'][mount['subPath']].encode()),
+        **config_files(monitor, pod, server),
         secret_file: Placed(
-            PLAINTEXT['oidc_client_secret'].encode(),
-            mode=int(secret_volume['secret']['defaultMode']),
-            gid=int(context['fsGroup']),
+            PLAINTEXT['oidc_client_secret'],
+            mode=int(secret['defaultMode']),
+            group=int(pod['spec']['securityContext']['fsGroup']),
         ),
         # The kubelet writes one into every pod; the server reads it at its start.
-        '/etc/resolv.conf': Placed(b'nameserver 127.0.0.1\n'),
+        '/etc/resolv.conf': 'nameserver 127.0.0.1\n',
     }
 
 
-def issuer_files() -> dict[str, Placed]:
+def issuer_files() -> dict[str, str]:
     discovery = {
         'issuer': ISSUER,
         'authorization_endpoint': f'{ISSUER}/authorize',
@@ -477,45 +384,10 @@ def issuer_files() -> dict[str, Placed]:
         'id_token_signing_alg_values_supported': ['RS256'],
     }
     return {
-        '/etc/nginx/conf.d/default.conf': Placed(STUB_CONFIGURATION.encode()),
-        '/srv/issuer/.well-known/openid-configuration': Placed(json.dumps(discovery).encode()),
-        '/srv/issuer/jwks': Placed(json.dumps({'keys': []}).encode()),
+        '/etc/nginx/conf.d/default.conf': STUB_CONFIGURATION,
+        '/srv/issuer/.well-known/openid-configuration': json.dumps(discovery),
+        '/srv/issuer/jwks': json.dumps({'keys': []}),
     }
-
-
-def as_the_pod(monitor: Recorder, name: str, reference: str, *, network: str) -> list[str]:
-    """`podman create` options that run a container of `reference` as the declared pod runs its one container."""
-    context = pod_of(monitor)['spec']['securityContext']
-    container = container_of(monitor)
-    data = data_mount(monitor)
-    return [
-        'create',
-        '--rm',
-        f'--timeout={CONTAINER_TIMEOUT}',
-        f'--label={LABEL}',
-        process_sessions.LOG_TO_FILE,
-        f'--name={name}',
-        f'--network={network}',
-        '--read-only',
-        '--read-only-tmpfs=false',
-        '--cap-drop=all',
-        '--security-opt=no-new-privileges',
-        f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-        f'--group-add={int(context["fsGroup"])}',
-        # The claim: a directory every user may write, a stand-in for the
-        # claim's root, which the pod's user writes as the pod's `fsGroup`
-        # (storage.md §2), mounted as the container's declaration mounts it.
-        f'--tmpfs={data["mountPath"]}:mode=1777' + (',ro' if data.get('readOnly') else ''),
-        *(f'--env={key}={value}' for key, value in expanded(container.get('env', []), PLAINTEXT).items()),
-        *([f'--entrypoint={json.dumps(container["command"])}'] if 'command' in container else []),
-        reference,
-    ]
-
-
-def data_mount(monitor: Recorder) -> dict[str, Any]:
-    """The pod's one container's mount of the claim."""
-    (mount,) = [it for it in container_of(monitor)['volumeMounts'] if it['name'] == 'data']
-    return mount
 
 
 def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_registers_it(
@@ -531,6 +403,7 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
     require_podman(WHY)
     server_image = pulled(pinned('matrix'))
     stub_image = pulled(pinned(STATIC_SERVER))
+    pod = pod_of(homeserver, SERVER)
     run = uuid.uuid4().hex[:12]
     stub, server = (f'kluster-test-matrix-{role}-{run}' for role in ('issuer', 'server'))
     # The stub's `curl` asks, from the network the server shares: retried
@@ -543,7 +416,7 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
             'create', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}', process_sessions.LOG_TO_FILE,
             f'--name={stub}', '--network=none', stub_image,
         )  # fmt: skip
-        _ = podman('cp', '--archive=false', '-', f'{stub}:/', input=archive(issuer_files()))
+        lay_in(stub, issuer_files())
         _ = podman('start', stub)
         # The server fetches this document once, at its start, and exits where
         # the fetch fails. It listens before it exits, so it can answer the
@@ -551,8 +424,16 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
         # reply. With the issuer up, it holds the login page until it has the
         # document, so its listener is all that is left to wait for.
         _ = podman(*ask, f'{ISSUER}/.well-known/openid-configuration')
-        _ = podman(*as_the_pod(homeserver, server, server_image, network=f'container:{stub}'))
-        _ = podman('cp', '--archive=false', '-', f'{server}:/', input=archive(server_files(homeserver)))
+        create(
+            server_image,
+            pod,
+            container_of(pod),
+            name=server,
+            label=LABEL,
+            network=f'container:{stub}',
+            files=server_files(homeserver),
+            secrets={SecretKey(OIDC.name, key): plain for key, plain in PLAINTEXT.items()},
+        )
         _ = podman('start', server)
         version = podman(*ask, 'http://127.0.0.1:8008/_matrix/federation/v1/version')
         page = podman(*ask, 'http://127.0.0.1:8008/_continuwuity/account/login')

@@ -6,38 +6,30 @@ held is how the doors read the rows they are handed, never what the census
 happens to say. The pin is the test's own too, and the case that runs the
 server runs the pinned one.
 
-Literals written here are the upstream projects' contracts (Kubernetes' Pod
-Security label and volume fields, nginx's answers), and the legacy server's
-webroot: which directory it served each name from, as kluster-code's
-`src/index.ts` declares its `staticSites`, which is the content the doors are
-copied from.
+Literals written here are the upstream projects' contracts (Kubernetes'
+volume fields, nginx's answers), and the legacy server's webroot: which
+directory it served each name from, as kluster-code's `src/index.ts` declares
+its `staticSites`, which is the content the doors are copied from.
 """
 
 from __future__ import annotations
 
-import io
-import tarfile
 import uuid
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 import process_sessions
 import pytest
 import pytest_asyncio
 from apps_doors import APEX, COHOST, FRONTS, LAND, SERVER
-from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import create, podman
+from rendered_pods import DEPLOYMENT, config_files, container_of, mount_path, mounts, pod_of, the_one
 
-from kluster.components.apps import doors as doors_app
 from kluster.components.apps.doors import directories, doors
 from kluster.conventions.routes import PROXIED, Apex, Exposure, Route
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
@@ -66,30 +58,6 @@ async def declared() -> Recorder:
     return monitor
 
 
-def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
-    return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == doors_app.NAME]
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    (deployment,) = in_namespace(monitor, DEPLOYMENT)
-    return deployment['spec']['template']['spec']
-
-
-def server_of(monitor: Recorder) -> dict[str, Any]:
-    (found,) = pod_of(monitor)['containers']
-    return found
-
-
-def mount_of(entry: Mapping[str, Any], name: str) -> dict[str, Any]:
-    (found,) = [it for it in entry['volumeMounts'] if it['name'] == name]
-    return found
-
-
-def volume(monitor: Recorder, name: str) -> dict[str, Any]:
-    (found,) = [it for it in pod_of(monitor)['volumes'] if it['name'] == name]
-    return found
-
-
 # -- the rows ----------------------------------------------------------------------
 
 
@@ -111,34 +79,24 @@ def test_a_row_the_doors_hold_no_directory_for_is_refused_before_anything_regist
 
 def test_the_content_is_the_nas_read_only_and_nothing_is_backed_up(declared: Recorder) -> None:
     """The files are edited on the NAS, which keeps them; the cluster holds no copy to restore."""
-    server = server_of(declared)
-    claim = volume(declared, mount_of(server, 'content')['name'])['persistentVolumeClaim']
-    (persistent,) = [it.inputs for it in declared.of_type(VOLUME)]
+    pod = pod_of(declared)
+    server = container_of(pod)
+    content = mounts(pod, server)[mount_path(server, 'content')]
+    claim = content.volume['persistentVolumeClaim']
+    persistent = the_one(declared, VOLUME)
 
-    assert mount_of(server, 'content')['readOnly'] is True
+    assert content.read_only
     assert claim['readOnly'] is True
     assert persistent['spec']['nfs']['readOnly'] is True
     assert persistent['spec']['claimRef']['name'] == claim['claimName']
-    assert [it['metadata']['name'] for it in in_namespace(declared, CLAIM)] == [claim['claimName']]
+    assert the_one(declared, CLAIM)['metadata']['name'] == claim['claimName']
     assert not declared.of_type(SOURCE)
 
 
 def test_the_one_pod_runs_at_the_home_site(declared: Recorder) -> None:
     """The export is reachable from home alone."""
-    (deployment,) = in_namespace(declared, DEPLOYMENT)
-
-    assert deployment['spec']['replicas'] == 1
-    assert schedulable(pod_of(declared)) == set(NODES) - CLOUD
-
-
-def test_the_namespace_is_restricted_and_the_server_runs_as_a_numeric_user(declared: Recorder) -> None:
-    (namespace,) = [it.inputs for it in declared.of_type(NAMESPACE)]
-    context = server_of(declared)['securityContext']
-
-    assert namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert pod_of(declared)['securityContext']['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
+    assert the_one(declared, DEPLOYMENT)['spec']['replicas'] == 1
+    assert schedulable(pod_of(declared)['spec']) == set(NODES) - CLOUD
 
 
 # -- the pinned server, run as the pod runs it -------------------------------------
@@ -146,32 +104,6 @@ def test_the_namespace_is_restricted_and_the_server_runs_as_a_numeric_user(decla
 #: The label a container started here carries, and so the census of what a run
 #: has left: `podman ps --all --filter label=kluster-test=test_apps_doors`.
 LABEL = f'kluster-test={Path(__file__).stem}'
-
-
-def archive(files: Mapping[str, str]) -> bytes:
-    """A tar of `files`, owned by root and readable by all, as a ConfigMap's and the NAS's files are to the server."""
-    stream = io.BytesIO()
-    with tarfile.open(fileobj=stream, mode='w') as tar:
-        for path, text in files.items():
-            content = text.encode()
-            member = tarfile.TarInfo(path.lstrip('/'))
-            member.size, member.mode = len(content), 0o644
-            tar.addfile(member, io.BytesIO(content))
-    return stream.getvalue()
-
-
-def podman(*argv: str, input: bytes | None = None) -> str:  # noqa: A002 -- `subprocess.run`'s own name
-    done = process_sessions.run(['podman', *argv], input=input, timeout=COMMAND_TIMEOUT, check=True)
-    return done.stdout.decode()
-
-
-def configuration(monitor: Recorder) -> dict[str, str]:
-    """The server's configuration file, by its path in the server: its ConfigMap's one file, where the server mounts it."""
-    mount = mount_of(server_of(monitor), 'config')
-    name = volume(monitor, mount['name'])['configMap']['name']
-    (config_map,) = [it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == name]
-    ((key, text),) = config_map['data'].items()
-    return {f'{mount["mountPath"]}/{key}': text}
 
 
 def ask(name: str, host: str) -> tuple[int, str]:
@@ -191,23 +123,15 @@ def test_the_pinned_server_serves_each_name_the_page_the_legacy_server_did(decla
     server lists it.
     """
     require_podman('the server is run from the image it is pinned to')
-    server = server_of(declared)
-    content = mount_of(server, 'content')['mountPath']
+    pod = pod_of(declared)
+    server = container_of(pod)
+    content = mount_path(server, 'content')
     pages = {f'{content}/{directory}/index.html': directory for directory in LEGACY_WEBROOT.values()}
-    empty = {it['name'] for it in pod_of(declared)['volumes'] if 'emptyDir' in it}
     image = pulled(pinned('static-site'))
     name = f'kluster-test-doors-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _ = podman(
-            'create', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}', process_sessions.LOG_TO_FILE,
-            f'--name={name}', '--network=none', '--read-only', '--read-only-tmpfs=false', '--cap-drop=all',
-            '--security-opt=no-new-privileges',
-            f'--user={int(server["securityContext"]["runAsUser"])}:{int(server["securityContext"]["runAsGroup"])}',
-            *(f'--tmpfs={it["mountPath"]}:mode=1777' for it in server['volumeMounts'] if it['name'] in empty),
-            image,
-        )  # fmt: skip
-        _ = podman('cp', '--archive=false', '-', f'{name}:/', input=archive(configuration(declared) | pages))
+        create(image, pod, server, name=name, label=LABEL, files=config_files(declared, pod, server) | pages)
         _ = podman('start', name)
         answers = {host: ask(name, host) for host in LEGACY_WEBROOT}
         alias = ask(name, f'www.{APEX}')

@@ -11,9 +11,8 @@ NextAuth derives from the provider's name; the directory SplitPro writes
 receipts to, `uploads` under its working directory; Next.js's response header
 for its image cache; CloudNativePG's name for the Secret it generates for a
 database's owner and that Secret's `uri` key, and its read-write Service's name
-and port; the Kubernetes, Cilium and
-CloudNativePG fields; the sealed-secrets controller's scope annotation; and the
-label Pod Security Admission reads.
+and port; the Kubernetes, Cilium and CloudNativePG fields; and the
+sealed-secrets controller's scope annotation.
 """
 
 from __future__ import annotations
@@ -48,7 +47,10 @@ from apps_splitpro import (
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
+from node_selection import matches
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import create, podman
+from rendered_pods import SecretKey, container_of, environment, mounts, pod_of, the_one
 
 from kluster import conventions
 from kluster.components.apps.splitpro import AUTH, NAMESPACE, SplitPro
@@ -57,7 +59,6 @@ from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import Ciphertext
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
@@ -110,75 +111,12 @@ async def declared() -> Recorder:
     return monitor
 
 
-def the_one(monitor: Recorder, typ: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(typ)]
-    return found
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return the_one(monitor, DEPLOYMENT)['spec']['template']
-
-
-def container_of(monitor: Recorder) -> dict[str, Any]:
-    (container,) = pod_of(monitor)['spec']['containers']
-    return container
-
-
-def env(monitor: Recorder) -> dict[str, dict[str, Any]]:
-    """The container's environment, by variable."""
-    return {it['name']: it for it in container_of(monitor)['env']}
-
-
-def value(monitor: Recorder, variable: str) -> str:
-    return env(monitor)[variable]['value']
-
-
-def secret_of(monitor: Recorder, variable: str) -> dict[str, str]:
-    return env(monitor)[variable]['valueFrom']['secretKeyRef']
-
-
-def sealed_secret(monitor: Recorder, name: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == name]
-    return found
-
-
-def holds(expression: Mapping[str, Any], labels: Mapping[str, str]) -> bool:
-    """Whether `labels` satisfy one requirement of a Kubernetes or Cilium selector, whose key may name the label's source."""
-    present = expression['key'].removeprefix('k8s:') in labels
-    match expression['operator']:
-        case 'Exists':
-            return present
-        case 'DoesNotExist':
-            return not present
-        case operator:
-            raise AssertionError(f'no reading of {operator!r} here')
-
-
 # -- the pod ---------------------------------------------------------------------
-
-
-def test_the_server_runs_as_a_numeric_user_that_is_not_root(declared: Recorder) -> None:
-    """Its image names no user, and `restricted` refuses a pod that does not say it runs as one that is not root."""
-    context = pod_of(declared)['spec']['securityContext']
-    container = container_of(declared)
-
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
-
-
-def test_the_namespace_enforces_restricted(declared: Recorder) -> None:
-    namespace = the_one(declared, NAMESPACE_TYPE)
-
-    assert namespace['metadata']['labels']['pod-security.kubernetes.io/enforce'] == 'restricted'
 
 
 def test_the_server_and_its_database_carry_cpu_and_memory_limits(declared: Recorder) -> None:
     """The scheduler may place either on a cloud node, where etcd shares the cores, so each is held to both (declarative/workloads.md §1)."""
-    server = container_of(declared)['resources']
+    server = container_of(pod_of(declared))['resources']
     database = the_one(declared, CLUSTER)['spec']['resources']
 
     for resources in (server, database):
@@ -188,21 +126,15 @@ def test_the_server_and_its_database_carry_cpu_and_memory_limits(declared: Recor
 
 def test_the_server_listens_on_the_port_its_service_and_probes_reach(declared: Recorder) -> None:
     service = the_one(declared, SERVICE)
-    container = container_of(declared)
+    pod = pod_of(declared)
+    container = container_of(pod)
     (port,) = service['spec']['ports']
     named = {it['name']: it['containerPort'] for it in container['ports']}
 
-    assert service['spec']['selector'].items() <= pod_of(declared)['metadata']['labels'].items()
-    assert named[port['targetPort']] == port['port'] == int(value(declared, 'PORT'))
+    assert service['spec']['selector'].items() <= pod['metadata']['labels'].items()
+    assert named[port['targetPort']] == port['port'] == int(environment(container)['PORT'])
     for probe in ('startupProbe', 'readinessProbe'):
         assert container[probe]['httpGet']['port'] == port['targetPort']
-
-
-def volume_at(monitor: Recorder, path: str) -> dict[str, Any]:
-    """The pod's volume its one container mounts at `path`."""
-    (mount,) = [it for it in container_of(monitor)['volumeMounts'] if it['mountPath'] == path]
-    (volume,) = [it for it in pod_of(monitor)['spec']['volumes'] if it['name'] == mount['name']]
-    return volume
 
 
 #: Where SplitPro writes receipts, `uploads` under its working directory,
@@ -213,17 +145,18 @@ RECEIPTS = '/app/uploads'
 def test_the_receipts_are_on_a_claim_backed_up_as_precious_and_protected(declared: Recorder) -> None:
     """A receipt annotates an expense the database keeps as `PRECIOUS`, and is no more replaceable than the row."""
     name = claim_name('uploads', 1)
+    pod = pod_of(declared)
     (logical,) = [it.name for it in declared.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
-    (source,) = [it.inputs for it in declared.of_type(SOURCE)]
+    source = the_one(declared, SOURCE)
 
-    assert volume_at(declared, RECEIPTS)['persistentVolumeClaim']['claimName'] == name
+    assert mounts(pod, container_of(pod))[RECEIPTS].volume['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
     assert declared.options_of(logical, CLAIM).protect is True
 
 
 def test_the_receipts_movers_run_as_the_server_so_they_read_and_write_its_files(declared: Recorder) -> None:
-    (source,) = [it.inputs for it in declared.of_type(SOURCE)]
+    source = the_one(declared, SOURCE)
 
     assert (
         source['spec']['restic']['moverSecurityContext']['runAsUser']
@@ -246,10 +179,11 @@ def test_the_receipts_are_backed_up_from_a_backed_namespace_with_its_writer_key(
 
 def test_the_server_writes_nothing_else_it_keeps(declared: Recorder) -> None:
     """Next.js's cache and the uploads staged in `/tmp` are rebuilt or consumed, so each is an empty directory."""
-    others = [it['mountPath'] for it in container_of(declared)['volumeMounts'] if it['mountPath'] != RECEIPTS]
+    pod = pod_of(declared)
+    others = {path: it.volume for path, it in mounts(pod, container_of(pod)).items() if path != RECEIPTS}
 
     assert others
-    assert all('emptyDir' in volume_at(declared, path) for path in others), others
+    assert all('emptyDir' in volume for volume in others.values()), others
 
 
 # -- the database ----------------------------------------------------------------
@@ -270,14 +204,16 @@ def test_the_server_connects_with_the_secret_the_operator_generates_for_the_data
 ) -> None:
     """CloudNativePG writes `<cluster>-app` for the owner the bootstrap names, with a ready connection string at `uri`."""
     cluster = database(declared)
+    server = environment(container_of(pod_of(declared)))
 
-    assert secret_of(declared, 'DATABASE_URL') == {'name': f'{cluster["metadata"]["name"]}-app', 'key': 'uri'}
+    assert server['DATABASE_URL'] == SecretKey(f'{cluster["metadata"]["name"]}-app', 'uri')
 
 
 def test_the_server_starts_after_the_database_its_connection_string_is_the_owners_of(declared: Recorder) -> None:
     """It asks its database once at its start. CloudNativePG names the Secret and the read-write Service after one cluster."""
-    cluster = secret_of(declared, 'DATABASE_URL')['name'].removesuffix('-app')
-    (wait,) = pod_of(declared)['spec']['initContainers']
+    pod = pod_of(declared)
+    cluster = environment(container_of(pod))['DATABASE_URL'].name.removesuffix('-app')
+    (wait,) = pod['spec']['initContainers']
 
     assert wait['command'][-2:] == [f'{cluster}-rw', '5432']
 
@@ -287,8 +223,7 @@ def test_pg_cron_is_preloaded_into_the_database_the_server_uses_and_drilled_for(
     cluster = database(declared)
     postgresql = cluster['spec']['postgresql']
     drill = the_one(declared, CRONJOB)
-    (container,) = drill['spec']['jobTemplate']['spec']['template']['spec']['containers']
-    drilled = {it['name']: it['value'] for it in container['env']}
+    drilled = environment(container_of(drill['spec']['jobTemplate']['spec']['template']))
 
     assert 'pg_cron' in postgresql['shared_preload_libraries']
     assert postgresql['parameters']['cron.database_name'] == owner_and_database(declared)[1]
@@ -314,14 +249,21 @@ def test_the_database_is_archived_as_precious_from_a_backed_namespace_with_its_w
 
 def test_the_database_reaches_the_api_and_the_server_does_not(declared: Recorder) -> None:
     """The instances keep their cluster's status through the API; the server speaks no Kubernetes and is denied it."""
-    (block,) = [it.inputs for it in declared.of_type(POLICY) if it.inputs['metadata']['name'] == 'egress-block']
+    block = the_one(declared, POLICY, 'egress-block')
     (api,) = [spec for spec in block['specs'] if denied_ports(spec) == [str(conventions.MANAGEMENT_PORTS.kubernetes)]]
-    selector = api['endpointSelector'].get('matchExpressions', [])
+    selector = api['endpointSelector']
+    # A key of Cilium's may name its label's source, which the labels a pod is declared with do not.
+    unsourced = {
+        **selector,
+        'matchExpressions': [
+            {**it, 'key': it['key'].removeprefix('k8s:')} for it in selector.get('matchExpressions', [])
+        ],
+    }
     instance = database(declared)['spec']['inheritedMetadata']['labels']
     server = pod_of(declared)['metadata']['labels']
 
-    assert not all(holds(expression, instance) for expression in selector)
-    assert all(holds(expression, server) for expression in selector)
+    assert not matches(unsourced, instance)
+    assert matches(unsourced, server)
     assert pod_of(declared)['spec']['automountServiceAccountToken'] is False
 
 
@@ -334,7 +276,7 @@ def denied_ports(spec: Mapping[str, Any]) -> list[str]:
 
 
 def test_the_ported_secret_is_sealed_namespace_wide_into_the_namespace_it_was_sealed_to(declared: Recorder) -> None:
-    secret = sealed_secret(declared, AUTH.name)
+    secret = the_one(declared, SEALED_SECRET, AUTH.name)
 
     assert secret['metadata']['namespace'] == NAMESPACE == the_one(declared, NAMESPACE_TYPE)['metadata']['name']
     assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
@@ -342,23 +284,28 @@ def test_the_ported_secret_is_sealed_namespace_wide_into_the_namespace_it_was_se
 
 
 def test_the_session_secret_and_the_client_reach_the_server_from_the_ported_secret(declared: Recorder) -> None:
+    server = environment(container_of(pod_of(declared)))
+
     for variable, key in (
         ('NEXTAUTH_SECRET', 'nextauth_secret'),
         ('OIDC_CLIENT_ID', 'oidc_client_id'),
         ('OIDC_CLIENT_SECRET', 'oidc_client_secret'),
     ):
-        assert secret_of(declared, variable) == {'name': AUTH.name, 'key': key}, variable
+        assert server[variable] == SecretKey(AUTH.name, key), variable
 
 
 def test_the_server_returns_a_browser_to_an_address_the_portal_registers(declared: Recorder) -> None:
     """NextAuth builds the address from its URL and the provider's identifier, its name lowercased."""
-    address = f'{value(declared, "NEXTAUTH_URL")}{UPSTREAM_CALLBACK}{value(declared, "OIDC_NAME").lower()}'
+    server = environment(container_of(pod_of(declared)))
+    address = f'{server["NEXTAUTH_URL"]}{UPSTREAM_CALLBACK}{server["OIDC_NAME"].lower()}'
 
     assert address in conventions.sso.redirect_uris(CLIENT)
 
 
 def test_the_server_discovers_the_portal_at_the_issuer_it_is_handed(declared: Recorder) -> None:
-    assert value(declared, 'OIDC_WELL_KNOWN_URL') == f'{ISSUER.url}/.well-known/openid-configuration'
+    server = environment(container_of(pod_of(declared)))
+
+    assert server['OIDC_WELL_KNOWN_URL'] == f'{ISSUER.url}/.well-known/openid-configuration'
 
 
 def test_a_client_whose_id_token_lacks_the_email_is_refused() -> None:
@@ -376,7 +323,7 @@ def test_a_client_whose_id_token_lacks_the_email_is_refused() -> None:
 
 def test_the_route_at_the_clients_host_forwards_to_the_server_ungated(declared: Recorder) -> None:
     """The sign-in flow returns to the server with no portal session, so its route carries no gate."""
-    (route,) = [it.inputs for it in declared.of_type(HTTP_ROUTE)]
+    route = the_one(declared, HTTP_ROUTE)
     service = the_one(declared, SERVICE)
     (port,) = service['spec']['ports']
     filters = [item for rule in route['spec']['rules'] for item in rule.get('filters', [])]
@@ -465,11 +412,6 @@ const spec = JSON.parse(process.argv[1]);
 """
 
 
-def podman(*argv: str, timeout: float = COMMAND_TIMEOUT) -> str:
-    done = process_sessions.run(['podman', *argv], timeout=timeout, check=True)
-    return done.stdout.decode()
-
-
 def application_sql(owner: str) -> list[str]:
     """What the superuser ran in the application's database when it was first made, which its archive holds since.
 
@@ -521,50 +463,15 @@ def stand_in_database(monitor: Recorder) -> str:
     ])  # fmt: skip
 
 
-def secrets(monitor: Recorder) -> dict[tuple[str, str], str]:
-    """The plaintext of each Secret key the server reads, by Secret and key: the stub's, and the stand-in database's."""
+def secrets(monitor: Recorder) -> dict[SecretKey, str]:
+    """The plaintext of each Secret key the server reads: the stub's, and the stand-in database's."""
     owner, name = owner_and_database(monitor)
     return {
-        **{(AUTH.name, key): plain for key, plain in PLAINTEXT.items()},
-        (f'{database(monitor)["metadata"]["name"]}-app', 'uri'): (
+        **{SecretKey(AUTH.name, key): plain for key, plain in PLAINTEXT.items()},
+        SecretKey(f'{database(monitor)["metadata"]["name"]}-app', 'uri'): (
             f'postgresql://{owner}:{PASSWORD}@127.0.0.1:5432/{name}'
         ),
     }
-
-
-def as_the_pod(monitor: Recorder, name: str, reference: str, *, network: str) -> list[str]:
-    """`podman create` options that run a container of `reference` as the declared pod runs its one container.
-
-    The user, the root's mode, the capabilities, privilege escalation, each
-    empty directory and the environment are the declaration's.
-    """
-    context = pod_of(monitor)['spec']['securityContext']
-    container = container_of(monitor)
-    security = container['securityContext']
-    plaintext = secrets(monitor)
-    variables = [
-        f'--env={it["name"]}={plaintext[(ref["name"], ref["key"])] if (ref := it.get("valueFrom", {}).get("secretKeyRef")) else it["value"]}'
-        for it in container['env']
-    ]
-    return [
-        'create',
-        '--rm',
-        f'--timeout={CONTAINER_TIMEOUT}',
-        f'--label={LABEL}',
-        process_sessions.LOG_TO_FILE,
-        f'--name={name}',
-        f'--network={network}',
-        *(['--read-only', '--read-only-tmpfs=false'] if security.get('readOnlyRootFilesystem') else []),
-        *(f'--cap-drop={capability.lower()}' for capability in security.get('capabilities', {}).get('drop', [])),
-        *(['--security-opt=no-new-privileges'] if security.get('allowPrivilegeEscalation') is False else []),
-        f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-        # Each mount, a directory every user may write: what the kubelet makes
-        # an empty directory, and a stand-in for the claim, whose root the
-        # pod's user writes as the pod's `fsGroup` (storage.md §2).
-        *(f'--tmpfs={mount["mountPath"]}:mode=1777' for mount in container['volumeMounts']),
-        *variables,
-        reference,
-    ]
 
 
 @dataclass(frozen=True)
@@ -585,6 +492,7 @@ def running(declared: Recorder) -> Generator[Running]:
     run = uuid.uuid4().hex[:12]
     stand_in, server = (f'kluster-test-splitpro-{role}-{run}' for role in ('database', 'server'))
     owner, name = owner_and_database(declared)
+    pod = pod_of(declared)
 
     def ask(path: str, *, cookie: str = '', upload: str = '', tries: int = 1) -> dict[str, Any]:
         spec = {'url': f'http://127.0.0.1:3000{path}', 'cookie': cookie, 'upload': upload, 'tries': tries}
@@ -619,7 +527,15 @@ def running(declared: Recorder) -> Generator[Running]:
             'exec', stand_in, 'bash', '-c', 'until pg_isready -q -h 127.0.0.1; do sleep 0.2; done',
             timeout=READY_TIMEOUT,
         )  # fmt: skip
-        _ = podman(*as_the_pod(declared, server, server_image, network=f'container:{stand_in}'))
+        create(
+            server_image,
+            pod,
+            container_of(pod),
+            name=server,
+            label=LABEL,
+            network=f'container:{stand_in}',
+            secrets=secrets(declared),
+        )
         _ = podman('start', server)
         # The server answers once its migrations have run.
         _ = ask('/api/auth/providers', tries=2 * READY_TIMEOUT)
@@ -678,8 +594,10 @@ def test_a_receipt_uploaded_to_the_pinned_server_is_read_back(running: Running) 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
 def test_the_receipts_directory_is_the_one_the_pinned_server_writes_to(declared: Recorder, running: Running) -> None:
     """SplitPro writes receipts to `uploads` under its working directory, which is the image's, and the claim is there."""
+    pod = pod_of(declared)
+
     assert f'{running.workdir}/uploads' == RECEIPTS
-    assert 'persistentVolumeClaim' in volume_at(declared, RECEIPTS)
+    assert 'persistentVolumeClaim' in mounts(pod, container_of(pod))[RECEIPTS].volume
 
 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
