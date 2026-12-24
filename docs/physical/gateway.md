@@ -1165,8 +1165,16 @@ derived from that MAC** (homelab-host.md §2).
 **How the firmware runs it** — read on the device 2026-11-14, on UniFi
 OS 6.0.17 with Network 10.6.109 and the image's
 `frr 10.1.2-1+ui-1-35995+g695732fae09e`, except where a statement names
-a later reading, and worth reading again after a firmware jump, because
-each is a statement about that firmware:
+a later reading. Each is a statement about those releases, and is owed
+again when the first number of either moves, or the device's base does:
+[operations.md](../operations.md) §2.10, step 12, says how each is read.
+What a delete and an upload of the configuration do is not read there
+and keeps its date. The reading takes the home's routes to the `lan`
+pool away until the next configuration's session is up, for which no
+document has a time. Only a replacement of the configuration rests on
+either, and it shows a change by itself: the provider reads both writes
+back, and `gateway-health` reports a daemon that does not hold the
+declared peer.
 
 -   **The image ships the suite and no unit for it.** `bgpd`, `zebra`,
     `watchfrr` and `mgmtd` are in `/usr/sbin` and `vtysh` in
@@ -1193,14 +1201,15 @@ each is a statement about that firmware:
     on the same process. What an update of the configuration itself
     does to a running session is not read.
 -   **The startup sweep removes nothing.** The kernel-facing daemon
-    deletes, at start, routes carrying the protocol ids it considers
-    its own: {11, 42, 186–198}. Every route the device holds carries an
+    deletes, at start, routes carrying the protocol ids it considers its
+    own: {11, 42, 186–198}. The routes of the `lan` pool are the suite's
+    own and carry 186, `bgp`. Every other route of the device carries an
     id from {2, 3, 9, 16, 200} — kernel, boot, router advertisement,
     DHCP, and the controller's own policy id
     (`rt_protos.d/ubios-udapi-server.conf`) — so the two sets are
     disjoint, and FRR's own `pbr` id, 195, is not in use. The decision
-    is by number, so a name the controller's vocabulary and FRR's
-    share is cosmetic.
+    is by number, so a name the controller's vocabulary and FRR's share
+    is cosmetic.
 -   **The two youngest lines of the declared text date from 2018 and
     2020**, and they are the ones a firmware jump puts at risk first:
     `frr defaults traditional`, the configuration-profile mechanism
@@ -3740,7 +3749,28 @@ unless the entry says otherwise.
     -   **A systemd on the other side of 258** sends §1's paragraph
         on `machinectl terminate` back to be measured again, with the
         comment in `machine-dropin.conf.j2` that states which side the
-        device is on.
+        device is on. Nothing this program runs uses the verb, so the
+        measurement is no step of an upgrade's window: it is made on
+        another day, with the operator present, on one resolver while
+        the other answers. The LAN's second resolver, `10.0.5.4`,
+        answers nobody until its machine is back. Not tried on this
+        device in this form:
+
+            ssh gw 'dig @10.0.5.3 cloudflare.com +short; systemctl show -p ActiveState -p NRestarts systemd-nspawn@adguard-bob.service'
+            ssh gw 'machinectl terminate adguard-bob'
+            ssh gw 'systemctl show -p ActiveState -p NRestarts systemd-nspawn@adguard-bob.service'
+
+        The first prints an address, `ActiveState=active` and the count
+        of restarts before; without the address or the count, nothing is
+        terminated. The last is run until it stands still for a minute.
+        `active` with a higher count is the machine come back, as
+        expected from 258 on. `inactive` is the unit stopped, as below
+        258, and
+        `ssh gw 'systemctl start systemd-nspawn@adguard-bob.service'`
+        starts it. `active` with the count of before is a verb that
+        ended nothing. The measurement ends once
+        `ssh gw 'dig @10.0.5.4 cloudflare.com +short'` prints an
+        address.
     -   **Whichever fact moved, §1's readings of the base are taken
         again**: the `systemctl --version` line and the device's
         shells, each restated with the date and the firmware it was
@@ -3754,7 +3784,9 @@ unless the entry says otherwise.
     `/data/udapi-config/pd.leases` against the shape §4.2 records, and
     look again for a controller field that carries the held delegated
     prefix with its length, which is the condition for removing the
-    lease read.
+    lease read. Step 12 of [operations.md](../operations.md) §2.10 has
+    the command that looks for it, and takes it after a release of the
+    Network application too.
 -   **The site's delegated prefix rotated** — trigger: `gateway-health`
     reports a bridge that does not hold the gateway's address on the
     /64 the last run read for it (§1.6), or a `physical` plan whose
@@ -4420,9 +4452,10 @@ declarative/physical.md §4).
 site's delegated prefix.** Rule 5 names an address out of it, and the
 ISP decides it and moves it, so the run reads it instead of holding it.
 The controller reports only the per-network /64s, with no field that
-carries the delegated prefix or its length; the device's DHCPv6 client
-holds both, in `/data/udapi-config/pd.leases`. So `Gateway` reads that
-file on every preview and every update, over the device's own SSH
+carries the delegated prefix or its length (read 2026-11-15, Network
+10.6.109); the device's DHCPv6 client holds both, in
+`/data/udapi-config/pd.leases`. So `Gateway` reads that file on every
+preview and every update, over the device's own SSH
 session with the transport's read verb alone, through
 `kluster.providers.pd_lease`, a dynamic resource that writes nothing
 and makes its observation in `check`: a prefix the ISP moved is a diff
@@ -4441,6 +4474,14 @@ network holds, which is the line for its bridge (§1). From the cluster
 network's /64 the run derives the worker's GUA: that /64 with the EUI-64
 of the worker's MAC. A lease with no line for a declared network's
 bridge refuses the run, naming the bridge and the network.
+
+**What the controller takes, refuses or predefines is a reading of one
+release of it**, and is owed again when the first number of the Network
+application's release moves. [operations.md](../operations.md) §2.10,
+step 12, says how each is read. One that takes a write is left out of
+its window where a change in it shows without one, and says so below;
+it keeps its date. A date before 2026-12-15 with no release beside it is
+of Network 10.6.
 
 **Two address populations, two control planes.** The distinction runs
 through every rule below, and the two are policed by different
@@ -4479,14 +4520,23 @@ router advertisements on and no DHCPv6, since the worker forms its GUA
 by SLAAC from what the network advertises; no prefix id is declared
 (§1). It states the range `::2` to `::7d1`, the bounds the controller
 gives every network on the site: the controller refuses a delegated
-network without a range (`api.err.InvalidIpv6Addr`), though nothing
-leases from it. Its multicast DNS field is declared on: the controller
-derives it from the site's reflector setting, which is on for every
-network, so off would be ignored and planned again on every run.
+network without a range (`api.err.InvalidIpv6Addr`, read 2026-11-05),
+though nothing leases from it. Its multicast DNS field is declared on:
+the controller derives it from the site's reflector setting, which is on
+for every network, so off is ignored (read 2026-11-05) and would be
+planned again on every run. Neither is read again after a release. An
+attempt at the first that the controller took would be a live VLAN, and
+one at the second is an edit of the cluster VLAN itself, while the
+declared network has its range and its field on, and a refreshed preview
+shows either one moved.
 
 **The zone's membership is stated from the network's end alone.** The
-controller accepts the association from either end, and two ends
-managing it fight. It also reports it from both, so a refresh reads the
+controller's API and the provider have a field for the association at
+either end, and two ends managing it fight. The controller took it from
+the network's (read 2026-11-05); no reading of a write from the zone's
+is on record, and none is owed after a release, since the attempt edits
+the zone the cluster's policies hang on. It reports the association from
+both ends (read 2026-11-15, Network 10.6.109), so a refresh reads the
 network back into the zone's `networks`, which the provider plans as an
 empty list wherever it is unset and sends whole on every write of the
 zone. So the zone ignores changes to `networks`: its diff leaves the
@@ -4600,8 +4650,14 @@ It prints the table's row: the document's fields are its
 A difference beyond the expected one is a key the write clobbered: it
 is restored from the dump, in the console where the console shows the
 key, and otherwise by a PUT of that key alone to the object's
-endpoint, which the controller merges into the document. The adoption
-is repaired before anything else lands. Nothing in the census is
+endpoint, which the controller merges into the document. That is
+upstream's report of a network object's endpoint
+([filipowm/terraform-provider-unifi#201](https://github.com/filipowm/terraform-provider-unifi/issues/201)),
+read on no release here, and only a repair rests on it. **So the dump
+and the diff are taken again after a repair**, against the dump from
+before the update: a controller that replaced the document has cleared
+every other key, and the diff names them. The adoption is repaired
+before anything else lands. Nothing in the census is
 removed to undo it, since a dropped row of rule 8 writes nothing.
 
 **A policy names a subnet through an address group, and a single
@@ -4634,7 +4690,11 @@ admits related and established traffic only, and it refuses the flag on
 every pair whose destination is External — `Firewall policy create
 respond traffic not allowed` — while it accepts it on every other pair
 the census declares, read off the controller on 2026-11-05
-(Aetf/kluster-ops#709). An allow to Gateway — rule 7's — sets nothing
+(Aetf/kluster-ops#709). That is not read again after a release, since
+an attempt the controller took would be one more policy in force: the
+census sets no flag toward External, so a refusal that went away breaks
+nothing, and a new one on another pair fails, by name, the run that
+creates the policy. An allow to Gateway — rule 7's — sets nothing
 either. Its reply is the device's own traffic toward the WAN, the chain
 `UBIOS_LOCAL_WAN_USER`, which ends in an unconditional `ACCEPT` in both
 families (§4.1, read 2026-11-22): that is the controller's predefined
@@ -4642,14 +4702,18 @@ accept on Gateway → External, the reverse of the one pair the census
 declares toward Gateway. An allow to Gateway from another zone would
 need its own reverse pair read first. The controller took the
 unflagged allow on External → Gateway as declared, with no address on
-either side (read 2026-11-25, Aetf/kluster-ops#881). The return
-leg of all those allows therefore rests on policies the census does not
-declare. Nothing in the program would notice one going away, since the
+either side (read 2026-11-25, Aetf/kluster-ops#881), which is not read
+again either, since the attempt opens the gateway to the internet. The
+return leg of rule 2's allow and of rule 7's therefore rests on policies
+the census does not declare, and so do the replies to what the home
+itself opens toward the internet. Rule 1's does not: a reply from the
+pool enters on the cluster VLAN's bridge, and rule 3 admits it. Nothing
+in the program would notice one of those policies going away, since the
 program neither declares nor reads them and a refresh compares only
 what is declared. An absence would surface as dropped replies — the
-nodes cut off from their off-site control plane, the televisions from
-the media VIP, the gateway's overlay member from its peers — and not as
-a diff. A return-only allow (rule 4) sets nothing either: it is a return
+nodes cut off from their off-site control plane, the home from the
+internet, the gateway's overlay member from its peers — and not as a
+diff. A return-only allow (rule 4) sets nothing either: it is a return
 leg itself, and the controller stores the shape with the flag off (read
 2026-11-05, Aetf/kluster-ops#714). The rule is `return_flag` in
 `components/gateway/unifi.py`.

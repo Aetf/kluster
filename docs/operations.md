@@ -1368,6 +1368,8 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     that moves the first number of UniFi OS's version is read as able to
     change anything this program places on the device**: step 12's
     readings of the base are taken whatever `gateway-health` prints.
+    Step 12 also takes one reading that writes to the controller, and
+    says what it costs while it runs.
 
     **Not tried on this device**: a downgrade of either product; the
     restore of a backup; the vendor's Recovery Mode; an update by
@@ -1438,6 +1440,7 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     that cannot write. `capture` takes the name of the reading it makes,
     `before`, `boot` or `after`:
 
+        setopt interactivecomments 2>/dev/null
         U=.claude/gateway-upgrade && mkdir -p "$U"
         ADDR=<address>
         HOST_KEY=$(mise x uv -- uv run python -c 'from kluster.conventions import gateway; print(gateway.HOST_KEY)') && echo "$ADDR $HOST_KEY" | tee "$U/known_hosts"
@@ -1780,7 +1783,8 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
             comes and goes with the lease of the device that asked for
             it (gateway.md §4.1). Beside those, a release may reorder or
             rename its chains. A chain gateway.md §4 names that is gone
-            stops the run, and §4's readings are taken again.
+            stops the run, and §4's readings are taken again by step
+            12's rule.
         -   `census`: no difference. A grown `id map`, a `server lan`
             of 0, or a query the server refused is §2.8.
     11. **What the home network gets.** Both resolvers answer, the
@@ -1833,30 +1837,132 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
         until it holds the new key; no document here says where it is
         kept.
 
-        After a run that moved the Network application, the order's
-        tripwire runs
-        ([declarative/physical.md](declarative/physical.md) §6), and the
-        uplink's record still answers (gateway.md §3, "The uplink's own
-        record of a window"):
+        After a run that moved the Network application, the uplink's
+        record still answers (gateway.md §3, "The uplink's own record of
+        a window"):
 
             echo "set timezone = 'UTC'; select count(*) from stats.stat_buckets_of_5_minutes where schema_name = 'wanBySite' and timestamp >= '$t';" | gwsql
 
         It is run 15 minutes after step 9's apply, which `t` stamps, so
         that a bucket the new release wrote has closed, and prints a
         count above 0. A query the server refuses is a store whose shape
-        moved, and that entry's queries follow it. After a firmware run
-        that moved the first number of the release, or whose `base`
-        differs, "The device's base moved" is run whole, and the
-        readings of gateway.md §1.3 and §4 that are dated to a firmware
-        are taken again and restated with theirs. After a run of the
-        Network application that moved the first number of its release,
-        so are the readings of those two sections that name a Network
-        release, and those of what the controller takes, refuses or
-        predefines, which may carry a day alone. That `bgpd` kept its
-        process through step 9's apply shows in its start, which is
-        earlier than `t`:
+        moved, and that entry's queries follow it.
 
-            gw 'TZ=UTC ps -o lstart= -p "$(pgrep -x bgpd)"'
+        **The readings a release makes owed again.** They are gateway.md
+        §1.3's and §4's, of how the firmware and the controller behave.
+        *Firmware* is a run that moved the first number of UniFi OS's
+        release, or whose `base` differs, and *Network* one that moved
+        the first number of the Network application's.
+
+        **One that only reads is taken. One that writes, to the
+        controller or to the device, is taken where something this
+        repository declares rests on its answer and nothing else would
+        show that the answer moved.** The pass of a command stands above
+        it, and one that prints nothing has failed. A failed pass on
+        what comes in from the internet stops the run until the console
+        has closed it; any other goes on the run's issue. What was read
+        is restated in gateway.md, with its day and its release.
+
+        **Firmware or Network: these only read, and nothing stops while
+        they run.**
+
+            # zebra, mgmtd and bgpd, each under ubios-udapi-ser and in a control group of its own, and no watchfrr
+            procs=$(gw 'ps -eo pid=,ppid=,comm=,cgroup=') && awk '{name[$1] = $3; parent[$1] = $2; group[$1] = $4} END {for (p in name) if (name[p] ~ /^(zebra|mgmtd|bgpd|watchfrr)$/) print name[p], name[parent[p]], group[p]}' <<<"$procs"
+            # 0 units of a few hundred
+            units=$(gw 'systemctl list-unit-files --no-legend') && awk '/frr|zebra|bgpd/ {n++} END {print n + 0, "units of", NR}' <<<"$units"
+            # the files gateway.md 1.3 names, and no line that says differ or Only in
+            gw 'diff -rq /mnt/.rofs/etc/frr /etc/frr && ls /etc/frr'
+            # 2 for the caps and for the prefix-lists, 1 for every other
+            conf=$(gw "vtysh -c 'show running-config'") && for line in 'frr defaults traditional' ' no bgp ebgp-requires-policy' ' address-family ipv4 unicast' ' address-family ipv6 unicast' ' +neighbor .* maximum-prefix [0-9]+' ' +neighbor .* prefix-list .* in' ' +neighbor .* route-map .* in' ' set ipv6 next-hop local .*'; do echo "$(grep -cxE "$line" <<<"$conf")  $line"; done
+            # the release gateway.md 1.3 names, or its paragraph on the startup sweep is read again in the new source
+            gw 'dpkg-query -W frr'
+            # 186, the pool, and no other id of that sweep
+            routes=$(gw 'ip -N -4 route show table all && ip -N -6 route show table all') && grep -oE 'proto [0-9]+' <<<"$routes" | sort | uniq -c
+            # the start of bgpd, and then a later time, that of the apply of step 9
+            gw 'TZ=UTC ps -o lstart= -p "$(pgrep -x bgpd)"' && echo "$t"
+            # twice, for IPv4 and IPv6, the chains as gateway.md 4.1 has them:
+            # INPUT and FORWARD have the policy ACCEPT, so a packet that no jump hands to the zones is let through
+            # INPUT jumps to INPUT_JUMP and that to INPUT_USER_HOOK, each with no match
+            # FORWARD jumps to FORWARD_JUMP, that to FORWARD_USER_HOOK and that to FORWARD_IN, each with no match
+            # up to INPUT_USER_HOOK and FORWARD_IN every other line is a jump as well, none an ACCEPT or a DROP
+            # INPUT_USER_HOOK sends eth8 and eth9 to WAN_LOCAL, and br7 to CUSTOM1_LOCAL
+            # FORWARD_IN sends eth8 and eth9 to WAN_IN, br0, br2 and br5 to LAN_IN, br7 to CUSTOM1_IN, and names no zt
+            # LAN_WAN, LOCAL_WAN and CUSTOM1_LOCAL end on an ACCEPT with no match
+            # WAN_IN sends LAN_subnets, and in IPv6 the sets of br0, br2 and br5 too, to WAN_LAN, which accepts RELATED,ESTABLISHED alone and ends on a DROP with no match
+            # WAN_WAN and WAN_LOCAL end on a DROP of what is new, and accept ahead of it only what 4.1 lists
+            for f in filter4 filter6; do for chain in INPUT UBIOS_{INPUT_JUMP,INPUT_USER_HOOK} FORWARD UBIOS_{FORWARD_JUMP,FORWARD_USER_HOOK,FORWARD_IN_USER,WAN_IN_USER,WAN_LAN_USER,LAN_WAN_USER,LOCAL_WAN_USER,CUSTOM1_LOCAL_USER,WAN_WAN_USER,WAN_LOCAL_USER}; do grep -E "^-[AP] $chain " "$U/after/$f" || echo "$f HAS NO $chain"; done; done | grep -v NFLOG | sed -E 's/ -m comment --comment [^ ]+//'
+            # one for eth8 and one for eth9, each matching no more than 4.1 has
+            grep -E '^-A UBIOS_POSTROUTING_USER_HOOK .*MASQUERADE' "$U/after/nat4"
+            # the subnets of br0, br2, br5 and br7, in IPv4 and in IPv6, and none that holds an address of the overlay, 10.144.0.0/16, or of the lan pool, 192.168.71.0/24 and fd1a:665f:8bcb:71::/64
+            sets=$(gw 'ipset list -name | grep -E "(_subnets|_NETv[46]_br[0-9]+)$" | while read -r s; do ipset save "$s"; done') && awk '$1 == "add" && $3 ~ /[.:]/ {print $2, $3}' <<<"$sets"
+            # upnp, natpmp and secure_mode on, br0 the one listening_ip, a deny of port 0 outside and one inside, and no allow
+            conf=$(gw 'cat /run/miniupnpd.conf') && grep -E '^(enable_|secure_mode|listening_ip|allow|deny)' <<<"$conf"
+
+        **Network: these only read as well.** A *whole* policy is one
+        whose row reads `predefined`, `enabled` and `BOTH`, and is
+        narrowed by `-`, nothing. The connections column prints a type
+        with its states behind it: `RESPOND_ONLY+RELATED+ESTABLISHED` is
+        RESPOND_ONLY, and `CUSTOM+INVALID` is INVALID.
+
+            # External to Internal holds a whole ALLOW of RESPOND_ONLY, no other ALLOW, and ends on a whole BLOCK of ALL
+            # External to kluster is the same but for the rows of the census
+            # kluster to External, kluster to Gateway, Gateway to External and Internal to Internal end on a whole ALLOW of ALL, with no BLOCK ahead of it but of INVALID
+            # Internal to kluster and kluster to Internal each hold a predefined Return of RESPOND_ONLY, behind every custom row, and end on a whole BLOCK of ALL
+            zones=$(unifi "https://$ADDR/proxy/network/v2/api/site/default/firewall/zone") && policies=$(unifi "https://$ADDR/proxy/network/v2/api/site/default/firewall-policies") && mise x -- jq -r --argjson zones "$zones" '
+              ["pair", "rank", "origin", "state", "action", "family", "connections", "narrowed by", "name"],
+              (($zones | map({(._id): .name}) | add) as $zone
+              | map(. + {pair: "\($zone[.source.zone_id]) to \($zone[.destination.zone_id])"})
+              | sort_by(.pair, .index)[]
+              | select(.pair | IN("External to Internal", "External to kluster", "kluster to External", "kluster to Gateway", "Gateway to External", "Internal to Internal", "Internal to kluster", "kluster to Internal"))
+              | ([.protocol != "all", .schedule.mode != "ALWAYS", (.match_ip_sec // false), (.source, .destination | .matching_target != "ANY", .port_matching_type != "ANY")]
+                 | to_entries | map(select(.value) | ["protocol", "schedule", "ipsec", "source", "source port", "destination", "destination port"][.key])) as $narrowed
+              | [.pair, .index, (if .predefined then "predefined" else "custom" end), (if .enabled then "enabled" else "disabled" end),
+                 .action, .ip_version, ([.connection_state_type] + (.connection_states // []) | join("+")), ($narrowed | join(",") | if . == "" then "-" else . end), .name]) | @tsv' <<<"$policies"
+            # the same one id twice, the network the zone holds and the network by its name
+            mise x -- jq -r '.[] | select(.name == "kluster") | .network_ids[]' <<<"$zones"; echo "select id from config.network_conf where name = 'kluster';" | gwsql
+            # one path or more, each with /64: any other would be the field the workaround of the lease waits for
+            record=$(unifi "https://$ADDR/proxy/network/api/s/default/stat/device") && lease=$(gw 'cat /data/udapi-config/pd.leases') && mise x -- jq -r --arg held "$(awk '{print $3; exit}' <<<"$lease")" '
+              (($held / ":")[0:3] | join(":") + ":") as $site
+              | .data[] | select(.type == "udm")
+              | [paths(strings) as $at | getpath($at) | select(startswith($site))
+                 | "\($at | map(if type == "number" then "*" else . end) | join("."))  \(if test("/") then "/" + (split("/") | last) else "no length" end)"]
+              | unique[]' <<<"$record"
+            # ips_suppression is among them
+            echo "select key from config.setting s where to_jsonb(s)::text like '%192.168.70.10%' order by key;" | gwsql
+            # one line for each direction, by_dst with every row of the table of gateway.md 4.4 and by_src with its rows for both, a network by the address of the gateway in it
+            rules=$(gw 'cat /run/ips/config/threshold.config') && grep -E '^ *suppress' <<<"$rules"
+
+        What the controller keeps of the declared objects, the BGP text
+        among them, and the format of the prefix lease are read by the
+        previews above, which fail or plan a step where one moved.
+
+        **Firmware**: the playbook "The device's base moved" (gateway.md
+        §3), whole.
+
+        **After any run of the Network application, one reading that
+        writes: the order's tripwire**, with the operator present and
+        the console open. It is the block of
+        [declarative/physical.md](declarative/physical.md) §6, run in
+        this session, whose `ADDR` it takes, and nothing else says
+        whether `ZonePolicyOrder` is still needed. It makes a scratch
+        zone, two policies and an order, and deletes them. No traffic
+        matches them, but each write may start an apply, which takes the
+        LAN's resolvers and the proxy off the network for some seconds.
+        It passes where the order alone is refused, with `Should include
+        firewall policy in batch update`, and everything else applied.
+        Any other answer is an issue of its own and does not hold this
+        run, which goes on once the console holds nothing named
+        `kluster-tripwire`.
+
+        **Not taken, since they write and a change in them shows
+        elsewhere**: on *Firmware* or *Network*, what a delete and an
+        upload of the BGP configuration do (gateway.md §1.3); on
+        *Network*, which pairs refuse the return flag, that External to
+        Gateway takes an allow without it, that a delegated network
+        without a range is refused, that a zone takes its membership
+        from its own end, that multicast DNS declared off is ignored,
+        and that a write of one key is merged (gateway.md §4.2). The
+        run's record names each as not read on the new release.
     13. **Close.** The settings the console updates by are read once
         more, since a release may move them. `gw
         '/data/custom/bin/gateway-health --state'` prints no
