@@ -6,8 +6,8 @@ name: sdk-regenerate
 # bump is a declaration the committed tree contradicts -- which is what the
 # consistency test in `checks` says, by naming the SDK. This workflow finishes
 # the bump on the branch: it regenerates `sdks/`, re-locks `uv.lock`, runs the
-# whole gate on the regenerated tree, and commits the result onto the branch
-# (framework/ci.md §3).
+# gate's static checks on the regenerated tree, and commits the result onto
+# the branch (framework/ci.md §3).
 #
 # **The push is the dispatch App's act, so the pushed head's runs start on
 # their own.** A `pull_request` run that a `GITHUB_TOKEN` push causes is
@@ -25,10 +25,17 @@ name: sdk-regenerate
 # comes first, before anything is regenerated: a missing installation, key or
 # client id fails the job there and pushes nothing.
 #
-# **The gate runs here, before the push, all the same.** The pushed head's
-# own `checks` is what the merge requires, but a tree that fails the gate is
+# **The gate's static checks run here, before the push, and the suite does
+# not.** A tree that fails the format, the lint, the types or the layering is
 # not worth a commit on renovate's branch: it is not pushed at all, and the
-# run goes red on the renovate head, where the pull request shows it.
+# run goes red on the renovate head, where the pull request shows it. The
+# suite runs in the pushed head's own `checks`, which the merge requires. It
+# runs container images, some as files copied out of them onto the runner, and
+# an image waits for no release age (threat-model.md §2.5), while this job
+# reads the App's key and keeps its token in the checkout. No job that reads a
+# secret runs the suite, which `tests/test_gate_command.py` holds. A
+# regeneration that fails the suite is therefore a commit on the branch with a
+# red `checks`, and does not merge.
 # (A `push` made with `GITHUB_TOKEN` still starts nothing, which is the
 # property the unattended merge relies on to start no deploy.)
 #
@@ -85,10 +92,10 @@ jobs:
       github.event.pull_request.user.login == 'renovate[bot]'
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
-    # The generators' plugin downloads and a re-lock on top of the gate; the
-    # tests carry the gate's own outer `timeout`, and this bound is for
-    # everything else.
-    timeout-minutes: 75
+    # The generators' plugin downloads, a re-lock and the static checks: about
+    # three minutes together, under a hang guard an order of magnitude above
+    # them (framework/ci.md §3).
+    timeout-minutes: 30
     steps:
       # The dispatch App's installation token. `repositories:` names this
       # repository, so the token reaches no other whatever the installation
@@ -128,7 +135,7 @@ jobs:
       # `--no-plugins` leaves the program's own providers out (the plugin each
       # entry generates with -- the bridge, the kubernetes provider -- is
       # fetched regardless), and `--no-dependencies`
-      # leaves the venv to the gate below, which installs it `--locked`. It is
+      # leaves the venv to the checks below, which install it `--locked`. It is
       # not a pure generator even so: it links each SDK through `uv add`,
       # which rewrites the `[tool.uv.sources]` table (the entries come back in
       # another order) and re-locks `uv.lock` when an SDK's version moved.
@@ -160,7 +167,8 @@ jobs:
         if: steps.tree.outputs.regenerated == 'true'
         run: mise x uv -- uv lock
 
-      # AGENTS.md's gate, step for step, on the regenerated tree.
+      # The static half of AGENTS.md's gate, on the regenerated tree. The
+      # suite is the pushed head's `checks` to run (header).
       - name: Install dependencies
         if: steps.tree.outputs.regenerated == 'true'
         run: mise x uv -- uv sync --locked
@@ -176,9 +184,6 @@ jobs:
       - name: Imports
         if: steps.tree.outputs.regenerated == 'true'
         run: mise x uv -- uv run lint-imports
-      - name: Tests
-        if: steps.tree.outputs.regenerated == 'true'
-        run: timeout 3600 mise x -- uv run pytest -q
 
       # Explicit paths, never `-a`: the regeneration is `sdks/` and the lock,
       # and `pulumi install`'s reorder of `pyproject.toml` is not part of the
@@ -209,7 +214,7 @@ jobs:
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/comment.md" <<EOF
-          Regenerated \`sdks/\` from the \`packages:\` block and pushed $(cat "$RUNNER_TEMP/pushed"); the gate passed on that tree in [this run]($RUN_URL).
+          Regenerated \`sdks/\` from the \`packages:\` block and pushed $(cat "$RUNNER_TEMP/pushed"); that tree passed the format, lint, type and layering checks in [this run]($RUN_URL), and that head's own \`checks\` runs the test suite on it.
 
           The push was made with the dispatch App's token, so that head's runs start on their own. A \`Pulumi.yaml\` changed only in \`packages:\` on a renovate pull request is a noop-automerge candidate when every other path it changes is on that workflow's allow-list, so such a bump merges on its own once the required checks and the zero-diff proof are green (framework/ci.md §3); one that also moves a path off the list, as a kubernetes provider bump moves \`pyproject.toml\`, waits for a reader. If a check goes red the merge is yours, on a run that says why.
           EOF

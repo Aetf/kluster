@@ -29,6 +29,10 @@ among them, and it carries its own `<N>`. So does a launch that passes
 passes `--pull-images`, which runs no case: it pulls the images the suite runs
 and exits (`pinned_image.PULL_IMAGES`). Every other launch is **the gate**, and
 every gate launch carries one `<N>`.
+
+**Where CI launches it** is held as well: only in a job that reads no secret
+and whose token reads the repository and nothing more, because the suite runs
+container images that wait for no release age (docs/threat-model.md §2.5).
 """
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ import fences
 import pinned_image
 import pytest
 import yaml
-from workflow_files import GITHUB, workflows_and_actions
+from workflow_files import GITHUB, github_name, read_workflow, workflow_jobs, workflows_and_actions
 
 ROOT = Path(__file__).parent.parent
 
@@ -315,10 +319,41 @@ def test_the_prose_code_is_every_code_line_but_pythons() -> None:
 
 def test_the_scan_finds_the_places_testing_md_names() -> None:
     """The positive control: the form test alone would pass on a scan that finds nothing."""
-    places = {launch.place for launch in every_launch() if launch.gate}
-    named = {'.github/workflows/sdk-regenerate.yml', *PROSE}
+    gate = {launch.place for launch in every_launch() if launch.gate}
+    parts = {launch.place for launch in _executed() if not launch.gate}
 
-    assert named <= places, f'the scan no longer finds {sorted(named - places)}'
+    assert set(PROSE) <= gate, f'the scan no longer finds {sorted(set(PROSE) - gate)}'
+    assert '.github/workflows/checks.yml' in parts, sorted(parts)
+
+
+#: How a workflow's text names a credential: a secret, or the job's own token.
+CREDENTIAL = re.compile(r'\bsecrets\b|\bgithub\.token\b')
+
+
+def test_no_job_that_launches_pytest_holds_a_credential() -> None:
+    """An image the suite runs is on the runner the day it is published, some as files run on the runner itself.
+
+    So a job that launches `pytest`, whole or in part, names no secret and no
+    token, in itself or in its workflow's `env:`, and the token its checkout
+    keeps on disk can read the repository and nothing else.
+    """
+    held: set[str] = set()
+    for path in workflows_and_actions():
+        if path.parent.name != 'workflows':
+            continue
+        workflow = read_workflow(path)
+        for name, job in workflow_jobs(workflow, github_name(path)).items():
+            if not any(classify(name, line, executed=True) for line in _scripts(job)):
+                continue
+            where = f'{github_name(path)}: {name}'
+            held.add(str(path.relative_to(ROOT)))
+            text = yaml.safe_dump([job, workflow.get('env')], width=float('inf'))
+            assert CREDENTIAL.search(text) is None, f'{where} launches pytest and names a credential'
+            assert job.get('permissions', workflow.get('permissions')) == {'contents': 'read'}, where
+
+    # Every launch CI executes is a job's own step, so the loop above read them all.
+    assert held == {launch.place for launch in _executed()}
+    assert held, 'no job launches pytest'
 
 
 def test_every_launch_is_written_in_the_form() -> None:

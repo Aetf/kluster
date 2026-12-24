@@ -12,6 +12,10 @@ path off the list, whatever reads it; a rename away from one of those into
 the list, which deletes it; and the paths that begin or end like an admitted
 one without being one. Each case that refuses sets up a pull request that
 only the check it names can refuse.
+
+The last section holds the workflow around that verdict: how the step is run,
+that every stack a pull request can preview is proved, and that the merge asks
+for each proof by name and lands the head they were about.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from urllib.parse import parse_qs, urlsplit
 import process_sessions
 import pytest
 import yaml
-from workflow_files import GITHUB, mapping, read_workflow, workflow_jobs
+from workflow_files import GITHUB, Condition, mapping, read_workflow, workflow_jobs
 
 from kluster import conventions
 from kluster.scripts import noop_automerge
@@ -288,9 +292,13 @@ def test_a_read_that_failed_is_the_human_route(tmp_path: Path) -> None:
 # The workflow around the verdict.
 
 
+def _jobs() -> dict[str, dict[str, object]]:
+    return workflow_jobs(read_workflow(WORKFLOW), 'noop-automerge.yml')
+
+
 def _job(name: str) -> list[dict[str, object]]:
     """The steps of the workflow's job `name`."""
-    listed = workflow_jobs(read_workflow(WORKFLOW), 'noop-automerge.yml')[name]['steps']
+    listed = _jobs()[name]['steps']
     assert isinstance(listed, list), f'{name} has no list of steps'
     return [mapping(step, f'a step of {name}') for step in cast('list[object]', listed)]
 
@@ -340,6 +348,65 @@ def test_the_step_run_from_its_checkout_alone_writes_its_verdict(tmp_path: Path)
 
     assert done.returncode == 0, done.stdout + done.stderr
     assert output.read_text() == 'noop=false\n'
+
+
+#: The workflow's jobs that prove nothing: the verdict, and the merge itself.
+NOT_PROOFS = {'classify', 'merge'}
+
+
+def test_every_stack_a_pull_request_can_preview_is_proved_by_a_job_of_its_own() -> None:
+    """A stack CI deploys and nothing proves would merge with a diff, and no run would say so.
+
+    The stacks are every one CI runs but `physical`, and the filter
+    `preview.yml` builds its matrix from names the same. A proof runs in the
+    Environment of the stack it previews, and the stacks share a passphrase,
+    so a job whose two names part would prove one stack twice and pass.
+    """
+    # `physical`'s credentials reach no pull request (framework/ci.md §3).
+    previewable = set(conventions.STACK_NAMES) - conventions.OPERATOR_STACKS.keys() - {conventions.STACK_NAMES.physical}
+    preview = workflow_jobs(read_workflow(GITHUB / 'workflows' / 'preview.yml'), 'preview.yml')
+    steps = [mapping(step, 'a step of changes') for step in cast('list[object]', preview['changes']['steps'])]
+    (stacks,) = [step for step in steps if step.get('id') == 'filter']
+    previewed = mapping(yaml.safe_load(str(mapping(stacks['with'], 'with')['filters'])), 'the stack filter')
+
+    proved: list[object] = []
+    for name, job in _jobs().items():
+        if name in NOT_PROOFS:
+            continue
+        stack = mapping(job.get('env'), f'{name} env:')['STACK']
+        assert job.get('environment') == stack, name
+        assert 'strategy' not in job, f'{name} is a matrix, whose one result stands for jobs that can disagree'
+        preview_run = 'mise x -- pulumi preview --stack "$STACK" --expect-no-changes'
+        (proof,) = [step for step in _job(name) if step.get('run') == preview_run]
+        assert not {'if', 'continue-on-error'} & proof.keys() and 'continue-on-error' not in job, f'{name} can pass red'
+        proved.append(stack)
+
+    assert sorted(map(str, proved)) == sorted(previewed) == sorted(previewable)
+
+
+# `abandoned` is what GitHub gives a job no runner took, though its documentation does not list it.
+@pytest.mark.parametrize('result', ['success', 'failure', 'cancelled', 'skipped', 'abandoned', ''])
+def test_the_merge_runs_only_when_every_proof_ended_in_success(result: str) -> None:
+    """Nobody reads this merge, so a proof it does not ask for by name is a red stack on `main`.
+
+    `result` is each proof's in turn, with every other a success, which is
+    also what a re-run of one job alone leaves: the others keep the result
+    they had. `success()` is given as true, so what refuses is the comparison
+    the condition makes and not the function GitHub adds to it.
+    """
+    jobs = _jobs()
+    needed = jobs['merge']['needs']
+    assert isinstance(needed, list)
+    assert set(cast('list[str]', needed)) == jobs.keys() - {'merge'}
+
+    # A boolean, which `Condition` does not model, stands first and is taken off.
+    draft, _, asked = str(jobs['merge']['if']).partition('&&')
+    assert draft.strip() == 'github.event.pull_request.draft == false'
+    condition = Condition(asked, 'noop-automerge.yml merge')
+    for proof in jobs.keys() - NOT_PROOFS:
+        ended = {f'needs.{name}.result': 'success' for name in jobs} | {f'needs.{proof}.result': result}
+        values = ended | {'needs.classify.outputs.noop': 'true'}
+        assert condition.runs(values, succeeded=True) == (result == 'success'), f'{proof} ended {result!r}'
 
 
 def test_the_merge_lands_the_head_the_run_classified_and_no_other() -> None:

@@ -56,16 +56,17 @@ name: noop-automerge
 # request here merges reviewed by nobody but its author.
 #
 # **The proof** is a zero-diff preview of the stacks a pull request can
-# preview at all: `dns`, `k8s-base` and `apps`, which is `prove`'s matrix
-# below. It covers neither `physical` nor `github`, and each is read somewhere
-# else instead. `physical`'s credentials are main-only, so no pull request
-# previews it (ci.md §3): a bump that moves physical rendering surfaces as a
-# diff in deploy.yml's `plan-physical` and stalls the chain in front of
-# `up-physical`'s reviewer gate -- after this merge rather than before it, and
-# on the next run of the chain rather than on this one, because the merge
-# below starts no workflow at all (last paragraph). `github` is previewed and
-# applied by no workflow: the forge is declared here and applied by hand from
-# a workstation (ci.md §3), so its diff is read by whoever runs that apply.
+# preview at all: `dns`, `k8s-base` and `apps`, one `prove-<stack>` job for
+# each below. It covers neither `physical` nor `github`, and each is read
+# somewhere else instead. `physical`'s credentials are main-only, so no pull
+# request previews it (ci.md §3): a bump that moves physical rendering
+# surfaces as a diff in deploy.yml's `plan-physical` and stalls the chain in
+# front of `up-physical`'s reviewer gate -- after this merge rather than before
+# it, and on the next run of the chain rather than on this one, because the
+# merge below starts no workflow at all (last paragraph). `github` is previewed
+# and applied by no workflow: the forge is declared here and applied by hand
+# from a workstation (ci.md §3), so its diff is read by whoever runs that
+# apply.
 #
 # **The classification is only as good as the path list, so the list is
 # complete or the verdict is a refusal.** GitHub pages a pull request's changed
@@ -133,7 +134,7 @@ name: noop-automerge
 # this file's to it.
 #
 # **The verdict is about one head, and the merge is of that head.** The run
-# was started for the event's head, `prove` checks out that event's merge
+# was started for the event's head, each proof checks out that event's merge
 # commit, and `classify` refuses unless the head the pull request reports
 # when it is read is still that one. The merge names it too, with
 # `--match-head-commit`, so GitHub refuses it if the branch has moved since.
@@ -199,7 +200,7 @@ jobs:
       # job carries no environment of this project's, so the script runs by
       # path under the runner's own `python3`, from a sparse checkout of
       # `src/kluster`: the script and the conventions it imports. It is
-      # the event's merge commit, as `prove`'s is: the pull request already
+      # the event's merge commit, as each proof's is: the pull request already
       # supplies this workflow, so running its script too trusts it with
       # nothing more. Every other input is read through the API.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -216,23 +217,31 @@ jobs:
           FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: python3 -I -S src/kluster/scripts/noop_automerge.py
 
-  prove:
+  # The proof, a job for each stack a pull request can preview. Each is a job
+  # of its own rather than an entry of a matrix, so that `merge` reads the
+  # result of each: a matrix has one result for all its jobs, which GitHub
+  # does not document for the ones that disagree, and a red stack behind it
+  # could merge once another was run again. `tests/test_noop_automerge.py`
+  # holds these jobs, and the stacks `preview.yml` previews, to every stack CI
+  # runs but `physical`, and `merge` to the result of every one.
+  #
+  # The proof is for every candidate: a fork, an `expect-changes` label and a
+  # path off the allow-list all leave `noop` false, which skips these jobs and
+  # the merge with them.
+  #
+  # None joins the overlay: a `dns` preview without `--refresh` dials nothing
+  # over it, and `k8s-base` and `apps` reach nothing on the LAN
+  # (framework/ci.md §2).
+  prove-dns:
+    name: prove (dns)
     needs: classify
-    # The proof is for every candidate: a fork, an `expect-changes` label and a
-    # path off the allow-list all leave `noop` false, which skips this job and
-    # the merge with it.
     if: needs.classify.outputs.noop == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: true
-      matrix:
-        stack: [dns, k8s-base, apps]
-    environment: ${{ matrix.stack }}
-    # No entry joins the overlay: a `dns` preview without `--refresh` dials
-    # nothing over it, and `k8s-base` and `apps` reach nothing on the LAN
-    # (framework/ci.md §2).
-    steps:
+    environment: dns
+    env:
+      STACK: dns
+    steps: &proof
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: ./.github/actions/stack-tools
       - uses: ./.github/actions/state-backend
@@ -244,21 +253,48 @@ jobs:
       - name: Prove the preview is empty
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- pulumi preview --stack ${{ matrix.stack }} --expect-no-changes
+        run: mise x -- pulumi preview --stack "$STACK" --expect-no-changes
+
+  prove-k8s-base:
+    name: prove (k8s-base)
+    needs: classify
+    if: needs.classify.outputs.noop == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: k8s-base
+    env:
+      STACK: k8s-base
+    steps: *proof
+
+  prove-apps:
+    name: prove (apps)
+    needs: classify
+    if: needs.classify.outputs.noop == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: apps
+    env:
+      STACK: apps
+    steps: *proof
 
   merge:
-    needs: [classify, prove]
-    # `prove` ran, and every entry of its matrix proved an empty preview.
+    needs: [classify, prove-dns, prove-k8s-base, prove-apps]
+    # Every proof ran, and proved an empty preview: each is asked for by name,
+    # and for `success` and nothing else. One that failed, was cancelled or
+    # skipped, or that no runner took (`abandoned`) stops the merge, and so
+    # does one still red from an earlier attempt while another was run again.
     # `classify` writes `noop=true` only once its verdict is a candidate, and
     # a run of it that fails writes no `noop` at all; a `classify` that failed
-    # outright skips `prove`, and a skipped `prove` is not a success. A draft
+    # outright skips the proofs, and a skipped proof is not a success. A draft
     # is excluded because `pull_request`/`opened` fires for one while `gh pr
     # merge` refuses it -- without this the route would produce a red job
     # rather than a merge.
     if: >-
       github.event.pull_request.draft == false
       && needs.classify.outputs.noop == 'true'
-      && needs.prove.result == 'success'
+      && needs.prove-dns.result == 'success'
+      && needs.prove-k8s-base.result == 'success'
+      && needs.prove-apps.result == 'success'
     runs-on: ubuntu-26.04
     # A required check that never arrives ends the job rather than holding a
     # runner for GitHub's six-hour default.
@@ -266,7 +302,7 @@ jobs:
     steps:
       # `main` requires `checks` and `changes` on an up-to-date branch
       # (framework/ci.md §5), and the merge API refuses while either is
-      # outstanding. Nothing orders `prove` after `checks` -- they are two
+      # outstanding. Nothing orders the proofs after `checks` -- they are two
       # workflows started by the same event -- so the merge would otherwise
       # race a precondition it has no reason to win. GitHub reports a job only
       # once the jobs it needs have ended, so `checks` is missing from the pull

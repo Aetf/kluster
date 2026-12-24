@@ -145,18 +145,20 @@ and the run is bounded twice against that, at two scales:
     summary is printed. A kill there ends with status 124 and no summary,
     so the bound is a hang guard the ordinary run never approaches rather
     than a budget: about three times the suite's duration on the slower
-    class of GitHub's hosted runners, read off the `Tests` step of green
-    runs of the whole suite, today those of `sdk-regenerate.yml`, and read
-    again from that record when the suite outgrows it. The suite's duration there falls into two
-    classes, and the `Types` step, one `basedpyright` process, splits the
-    same way, so the classes are read as two speeds of machine rather
-    than as load: as of 2026-12-01 the faster runs the suite in 683–987 s,
-    median 813 s, and the slower, about a third of the runs, in 1070 s to
-    past 1200 s (one run was killed at the old bound), median 1121 s,
-    which puts the bound at 3600 s. A part carries a bound of its own,
-    1200 s, by the same rule over the longest part. The `Tests` step of
-    `checks.yml` prints the runner's CPU model, which
-    turns that reading into an observation, and through `--durations=30`
+    class of GitHub's hosted runners. CI runs the suite in parts alone,
+    each on a runner of its own, so that duration is read as the sum, over
+    the parts, of each part's `Tests` step on that class, from green runs of
+    `checks.yml`, and read again from that record when the suite outgrows
+    it. One run's steps are no such sum, since its runners can be of either
+    class. Runs of the whole suite on one runner fell into two
+    classes, and the `Types` step, one `basedpyright` process, split the
+    same way, so the classes are read as two speeds of machine rather than
+    as load: as of 2026-12-01 the faster ran the suite in 683–987 s, median
+    813 s, and the slower, about a third of the runs, in 1070 s to past
+    1200 s, median 1121 s, which puts the bound at 3600 s. A part carries a
+    bound of its own, 1200 s, by the same rule over the longest part. The
+    `Tests` step of `checks.yml` prints the runner's CPU model, which turns
+    that reading into an observation, and through `--durations=30`
     the slowest cases and setups, which are what the next reading splits
     the suite by.
 
@@ -167,9 +169,17 @@ real-CLI cases' own, which live beside them (§8).
 form, timed and through `mise`, and every launch of the whole suite to one
 number. What CI executes it finds by definition: every launch it knows
 the spelling of — `pytest` or `py.test` as a word or at the end of a path,
-or `-m pytest` — in any workflow or local action, today the `Tests` step
-of `sdk-regenerate.yml` for the whole suite, and of `checks.yml` for a
-part of it. The prose it reads is a
+or `-m pytest` — in any workflow or local action, today the parts' `Tests`
+and `Images` steps of `checks.yml`. **No job that reads a secret launches
+it**, and none whose token does more than read the repository: the suite
+runs images that wait for no release age
+([threat-model.md](../threat-model.md) §2.5), several as files copied out of
+them, and the same module holds every job that launches `pytest` to that.
+So the workflow that regenerates the bridged SDKs, which holds an App's
+token, leaves the suite to the `checks` of the head it pushes
+([ci.md](ci.md) §3). A workstation has no such line: there the gate runs
+the same images and files as the user who started it, beside every
+credential that user reads (threat-model.md §3.3). The prose it reads is a
 named set of documents, each read whole — AGENTS.md, README.md and this
 one, the ones that write the command out. Any other document points at
 one of those rather than writing its own. A run aimed at part of the

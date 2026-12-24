@@ -8,7 +8,7 @@ and the cases below hold both (framework/ci.md §4):
 - **What an image is built from is written down whole.** Every base is pinned
   by digest, so a rebuild pulls what the files name rather than what a tag
   upstream points to that day, and every `ADD` names the bytes it fetches, or
-  is listed as a signed fetch.
+  is listed as a signed fetch, whose publisher's signature the recipe checks.
 - **A published tag is never pushed again.** The tag carries a fingerprint of
   those files, so a change to what the image is built from moves the tag and a
   comment edit does not; and a push run whose tag the registry already serves

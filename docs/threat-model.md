@@ -316,10 +316,10 @@ stack's state. CI runs them in the test suite alone, and no job that runs
 the suite holds a stack's secret. An image whose cases skip where no copy
 of it is local runs in `checks` alone, which pulls it ahead and reads no
 secret: today the Postgres image and the pooler's. An image the suite
-pulls for itself runs wherever the suite does, the regeneration
-workflow's job included, which holds the dispatch App's token (§3.2):
-today the image of `rclone`, whose binary the suite copies out and runs
-on the runner. Every move of a digest is a pull request a person reads
+pulls for itself runs in `checks` alone as well, since no job that reads a
+secret runs the suite (framework/testing.md §1): today the image of
+`rclone`, whose binary the suite copies out and runs on the runner. Every
+move of a digest is a pull request a person reads
 and a replacement of the box the operator runs. A rebuild of a tag is
 offered by a pull request that opens on the first of the month, and a
 release that renovate offers by one that opens on any day. A new major
@@ -360,9 +360,10 @@ On `kluster` the dispatch App's token carries Contents write. Today that
 merges a pull request whose required checks are green and that changes
 no workflow file; under the clearance check (§3.2) it merges only a head
 that carries the clearance. Either way it pushes to every unprotected branch,
-a Renovate branch among them, and the regeneration workflow hands that
-token to the code of the branch it regenerates (§3.2). `kluster` is the
-one repository that App is installed on (cluster/architecture.md §4.3).
+a Renovate branch among them, and the regeneration workflow holds that
+token while it installs the branch it regenerates and runs the gate's
+static checks on it, and not its test suite (§3.2). `kluster` is the one
+repository that App is installed on (cluster/architecture.md §4.3).
 The alerts App's token reads and writes the operations repository's
 issues, their comments and their labels, and nothing
 else; what it reaches is accepted (§4).
@@ -610,12 +611,16 @@ within that limit:
     command, not a merge made through `gh api` or `dispatch merge`;
 -   **the dispatch App**, whose token the regeneration workflow
     (`sdk-regenerate.yml`) persists in the checkout where it then
-    resolves, installs and tests the Renovate branch it regenerates, so a
-    poisoned release in that branch runs holding a token that merges any
-    green pull request that changes no workflow file;
+    regenerates the SDKs of a Renovate branch, resolves and installs the
+    branch's dependencies and runs the gate's static checks, so a poisoned
+    release among the provider plugins, the packages and the tools those
+    steps run holds a token that merges any green pull request that changes
+    no workflow file. The job does not run the suite, so no image that the
+    suite runs holds it;
 -   **a workflow token that carries Contents write while a branch's code
-    runs**, as `noop-automerge.yml` grants every job, `prove` among them,
-    which installs and previews the branch's dependencies. A branch that
+    runs**, as `noop-automerge.yml` grants every job, the zero-diff
+    proofs among them, which install the branch's dependencies and preview
+    its stacks. A branch that
     adds or edits a workflow can raise its own token the same way, and
     since no token without the `workflows` permission merges a pull
     request that changes a workflow file, such a branch merges other pull

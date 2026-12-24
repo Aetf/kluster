@@ -347,13 +347,16 @@ PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
         noop-automerge.yml: classify ─→ prove (dns | k8s-base | apps) ─→ merge
                               (its own workflow, not a reader of
                                preview's verdict; a pull request off
-                               its allow-list stops at classify)
+                               its allow-list stops at classify; each
+                               proof is a job of its own, and merge asks
+                               for the success of each by name)
 
-        sdk-regenerate.yml: regenerate ─→ gate ─→ push onto the branch
+        sdk-regenerate.yml: regenerate ─→ static checks ─→ push onto the branch
                               (renovate's branches touching Pulumi.yaml
                                only; the push is the dispatch App's, so
-                               the pushed head's runs start on their own
-                               — see the bridged-SDK bullet)
+                               the pushed head's runs, the suite's among
+                               them, start on their own — see the
+                               bridged-SDK bullet)
 
 merge   deploy.yml:         plan-physical ──writes nothing──→ (both ups of physical skipped)
                                    ├── resource step ───────→ up-physical [gate]
@@ -599,7 +602,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 
 -   **Every job that runs a stack's program sets up through one action,
     `stack-tools`.** A stack job — every job of `deploy.yml` but
-    those that call the alert producer, `preview`, `drift`, and the `prove` job of
+    those that call the alert producer, `preview`, `drift`, and the proofs of
     noop-automerge — reads its checkout, the
     `.github/actions/stack-tools` composite action, the state-backend
     action, its join where it joins, and then its own steps: the
@@ -928,10 +931,22 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     against the *current* StackReference outputs and may be off — accepted
     and annotated on the PR; the serial `needs` order of the up jobs is
     what guarantees correctness at apply time. `preview` lets every
-    entry finish, and `prove` is `fail-fast: true`: an entry that fails
-    first can cancel the other two, so which names a red `prove` reports
-    failed and which canceled varies between runs and carries no
-    information.
+    entry finish, and so do the proofs, which are jobs of their own (below).
+-   **Each stack's proof is a job of its own, and the unattended merge asks
+    for the success of each by name.** `prove (<stack>)` in
+    `noop-automerge.yml` is one job for each stack `preview` can preview,
+    and not an entry of a matrix, whose one result stands for jobs that can
+    disagree (the gate's bullet above). Nobody reads this merge, and behind
+    such a result a stack that is red could merge once another was run
+    again alone. The merge job needs every one of them, and its condition
+    compares each one's result with `success`, so a proof that failed, was
+    cancelled or skipped, or found no runner stops the merge, and a re-run
+    of one leaves the others as they ended. `tests/test_noop_automerge.py`
+    holds the proofs, and the stacks `preview.yml` previews, to every stack
+    CI runs but `physical`, today `dns`, `k8s-base` and `apps`, and the
+    merge to the result of every job of the workflow. So a stack added to
+    the census with no preview or no proof, or a proof the merge does not
+    ask for, is a red `checks`.
 -   **Path-filter skipping is a setup-cost optimization, not a
     correctness mechanism**, and **selection is all-or-nothing**: a
     change that reaches no stack skips the matrix entirely (saving
@@ -957,7 +972,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 -   **The unattended merge waits for the required checks rather than
     racing them.** `main` requires `checks` and `changes` on an
     up-to-date branch (§5), and the merge API refuses while either is
-    outstanding — and nothing orders `prove` after `checks`, which are
+    outstanding — and nothing orders the proofs after `checks`, which are
     two workflows started by the same event, so the merge has no reason
     to find them finished. The merge job therefore waits until every
     context the protection names is reported, since `checks` is not
@@ -1125,10 +1140,16 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     each committed SDK to the block, so a renovate bump of a bridge or
     provider version is a red `checks` until `pulumi install` has
     regenerated the tree. `sdk-regenerate.yml` does that on renovate's
-    branch: it regenerates `sdks/`, re-locks `uv.lock`, runs AGENTS.md's
-    gate step for step on the regenerated tree, and pushes the result
-    onto the branch — a tree that fails the gate is never pushed, and
-    the run is red on the head renovate pushed. The Kubernetes
+    branch: it regenerates `sdks/`, re-locks `uv.lock`, runs the
+    gate's static checks (format, lint, types, layering) on the regenerated
+    tree, and pushes the result onto the branch — a tree that fails one is
+    never pushed, and the run is red on the head renovate pushed. **It does
+    not run the suite.** The suite runs container images, several as files
+    copied out onto the runner, and an image waits for no release age, while
+    this job holds the dispatch App's token (threat-model.md §2.5, §3.2).
+    The suite runs in the pushed head's own `checks`, whose parts read no
+    secret, and `main` requires that context, so a regeneration that fails
+    a test is a commit on renovate's branch that cannot merge. The Kubernetes
     provider's CRD extension, `sdks/crds`, is regenerated the same way
     on renovate's Kubernetes provider bump, which moves the block's
     `crds` entry together with `pyproject.toml`'s exact pin
@@ -1169,13 +1190,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     already holds each `sdks/<name>` to the block and `uv.lock` to the
     tree, so "regenerated cleanly" is a required check. The bump then
     takes the same route as any other candidate — `checks`, `changes`,
-    `classify`, `prove`, `merge` — because what it actually changes is
+    `classify`, the proofs, `merge` — because what it actually changes is
     on the allow-list: `uv.lock` in its own right, and `sdks/` beside
     the admitted `Pulumi.yaml` and on no other pull request, since the
     regeneration is the one way anything writes there. What
-    `prove` can say about such a bump is nothing in any case: the bridged
+    the proofs can say about such a bump is nothing in any case: the bridged
     SDKs render only in `physical`, which has no pull-request preview,
-    so `prove` cannot see a bump's diff, and it surfaces where every
+    so no proof can see a bump's diff, and it surfaces where every
     provider-SDK bump does —
     as a diff in `plan-physical` on `main` (the residual accepted under
     H3 below).
@@ -1213,7 +1234,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     merges any pull request whose required checks are green and that
     changes no workflow file (threat-model.md §3.2). A merge route of the
     regeneration workflow's own is not part of it and never was: it
-    would be a second copy of `prove`, for a proof it cannot improve on.
+    would be a second copy of the proofs, which it cannot improve on.
 -   **An advance of `main` runs CI again only on the renovate pull
     requests that merge with nobody there.** Each rebase is a push, and
     a push starts every workflow the pull request has, on runners the
@@ -1333,9 +1354,11 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     gone, re-run the failed jobs, or dispatch the workflow from `main`.
 -   **Version control is `jj`, and nothing here notices**: the forge
     sees git objects, so every workflow, check and merge behaves as it
-    would under git — with the one accepted loss that rebase-merge does
-    not carry a commit's `change-id` header onto `main`
-    ([dispatch.md](dispatch.md) §1.2).
+    would under git. A merge the forge makes, by `noop-automerge` or in its
+    UI, rebases the branch and writes its commits anew, without the
+    `change-id` header `jj` gave them, and that loss is accepted.
+    `dispatch merge` moves `main` onto the commits it pushed, whose headers
+    stay ([dispatch.md](dispatch.md) §1.2).
 -   **Weekly drift check (2026-08-24)**: a `workflow_dispatch`
     workflow in this repo, `drift.yml`, runs
     `pulumi preview --refresh --expect-no-changes`
@@ -2056,7 +2079,8 @@ one image per architecture.
 files name.** Two rules hold that, and `tests/test_images.py` holds
 both:
 
--   **Every base is pinned by digest** — `FROM <image>:<tag>@<digest>`
+-   **Every base is pinned by digest, and every `ADD` names the bytes it
+    fetches or is a signed fetch.** A base is `FROM <image>:<tag>@<digest>`
     in the `.Containerfile`, or a tag key with a `_DIGEST` key beside it
     (or one `<tag>@<digest>` value) in the conf where the base is
     spelled through a build argument. The digest is the multi-arch index
@@ -2067,10 +2091,17 @@ both:
     grouped pull request on the first of the month. A tag that is not a
     version by itself, such as the `pgvecto.rs` binary image's
     `pg15-v0.3.0-amd64`, carries a regex versioning in its renovate
-    hint, so a release is still read off it. What is not pinned
-    is what a `RUN` step fetches — an `apt-get install`, a `pip install`
-    of the pinned release's dependencies — so a rebuild is not
-    bit-for-bit; the next rule is what keeps that from reaching a tag.
+    hint, so a release is still read off it. An `ADD` names its bytes by a
+    `--checksum`, or by a commit written whole in the URL a forge serves
+    its archive at. A signed fetch names a release by its version alone, and
+    the recipe checks the publisher's signature over it before it reads the
+    file, under a key it holds by checksum or by fingerprint: today
+    syncthing's source, which `gpgv` checks. The test lists them.
+    What is not pinned is therefore a signed fetch, which its publisher can
+    sign again under the same version, and what a `RUN` step fetches — an
+    `apt-get install`, a `pip install` of the pinned release's
+    dependencies — so a rebuild is not bit-for-bit; the next rule is what
+    keeps that from reaching a tag.
 -   **The published tag is the conf's `TAG` and a fingerprint** —
     `<TAG>-<12 hex digits>`, of the `.Containerfile` without its
     comments and blank lines and of every resolved build argument. A
@@ -2148,7 +2179,7 @@ nothing else**, while `dispatch merge` holds a merge to the stack
 previews as well ([dispatch.md](dispatch.md) §2.1). `main` requires
 exactly those two contexts on an up-to-date branch, with
 `enforce_admins` on and no reviewer requirement (§3); `preview`,
-`noop-automerge`'s `prove`, `deploy` and `drift` are unrequired, so a
+`noop-automerge`'s proofs, `deploy` and `drift` are unrequired, so a
 pull request whose `checks` and `changes` are green is mergeable while
 the rest of the matrix is red. That much is standing and does not
 retire. A red `preview` of any stack on a code change is a review
