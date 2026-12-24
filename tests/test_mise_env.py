@@ -15,6 +15,10 @@ checkout's templates run first and what they yield is the environment the
 workspace's templates fall back to (kluster-ops#387). That nesting is laid out
 here as it stands on a workstation.
 
+`KUBECONFIG` is the one template neither layer answers: it names the
+workstation's kubeconfig for the cluster, wherever the process starts and
+whatever the caller exported (credentials.md §4.4).
+
 Nothing in `mise.toml` reaches an operator stack: no template reads the
 passphrase those stacks are encrypted under, and no task runs `pulumi` against
 one. They run through the `operator-stack` driver alone, which sets their
@@ -65,6 +69,9 @@ EXPORTED = {
     'PGSSLKEY': '/exported/client.key',
 }
 
+#: The template no slot and no caller answers.
+KUBECONFIG = 'KUBECONFIG'
+
 
 #: The connection string a filled `state-backend/` slot holds.
 SLOT_URL = 'postgres://operator@192.0.2.10:5432/pulumi_state'
@@ -76,10 +83,11 @@ def _checkout(checkout: Path) -> Path:
     table = config['env']
     assert all(isinstance(value, str) for value in table.values()), '[env] holds a value that is not a string'
     # Every template is resolved and compared, so a template added without
-    # the guard fails here until it carries an exported value and a slot. A
-    # value with no template syntax renders to itself and reads no slot.
+    # the guard fails here until it carries an exported value and a slot;
+    # `KUBECONFIG` reads neither, and has a case of its own. A value with no
+    # template syntax renders to itself and reads no slot.
     templates = {name: value for name, value in table.items() if '{{' in value or '{%' in value}
-    assert set(templates) == EXPORTED.keys(), f'[env] templates {sorted(templates)} are not EXPORTED'
+    assert set(templates) == EXPORTED.keys() | {KUBECONFIG}, f'[env] templates {sorted(templates)} are not EXPORTED'
     lines = ['[env]']
     for name, value in table.items():
         # A JSON string is a valid TOML basic string.
@@ -262,6 +270,30 @@ def test_every_run_mise_starts_writes_the_state_compressed_and_without_backups(t
     resolved = _resolve(cwd, tmp_path / 'home', trusted=primary, extra=caller, names=expected.keys())
 
     assert resolved == expected
+
+
+@needs_mise
+@pytest.mark.parametrize('configured', [None, '', 'relative', '~/elsewhere', '{home}/elsewhere'])
+def test_mise_points_kubectl_at_the_kubeconfig_the_python_side_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured: str | None
+) -> None:
+    # Two spellings of one path: the template, which a bare `kubectl` under
+    # `mise x` follows, and `workstation.kubeconfig`, which writes the file
+    # and is what `perf` and `drill` read. They agree whatever
+    # `XDG_CONFIG_HOME` holds, and the caller's own `KUBECONFIG`, another
+    # cluster's, does not answer.
+    home = tmp_path / 'home'
+    checkout = _checkout(tmp_path / 'kluster')
+    monkeypatch.setenv('HOME', str(home))
+    monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)
+    caller = {KUBECONFIG: '/exported/kube/config'}
+    if configured is not None:
+        caller['XDG_CONFIG_HOME'] = configured.format(home=home)
+        monkeypatch.setenv('XDG_CONFIG_HOME', caller['XDG_CONFIG_HOME'])
+
+    resolved = _resolve(checkout, home, extra=caller, names={KUBECONFIG})
+
+    assert resolved == {KUBECONFIG: str(lib_workstation.kubeconfig())}
 
 
 #: The shapes a slot's connection string comes in: what `state-backend bundle`

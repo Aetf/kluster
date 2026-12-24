@@ -443,6 +443,23 @@ PGSSLKEY = """
 {{- env.PGSSLKEY | default(value="") -}}
 {%- endif -%}
 """
+# The kubeconfig `kubectl` reads where its command names none: this cluster's,
+# at the path `credentials derived sync` writes on a workstation
+# (credentials.md §4.4). It is no slot of a checkout, and the path carries no
+# secret, so it is the same in a workspace under `.claude/` as in the checkout
+# around it, and what the caller exported does not redirect it: another
+# cluster is named by `--kubeconfig`. Where the file is absent, as in CI,
+# `kubectl` finds no cluster, as it does with the variable unset and no
+# `~/.kube/config`. `kluster.lib.workstation.kubeconfig` forms the same path,
+# and `tests/test_mise_env.py` holds the two equal.
+KUBECONFIG = """
+{%- set configured = env.XDG_CONFIG_HOME | default(value=xdg_config_home) -%}
+{%- if configured is starting_with(pat='/') -%}
+{{- [configured, 'kube/kluster'] | join_path -}}
+{%- else -%}
+{{- [env.HOME, '.config/kube/kluster'] | join_path -}}
+{%- endif -%}
+"""
 # How every `pulumi` run writes a stack's state: the checkpoint compressed
 # with zstd, as `<stack>.json.zst`, and no copy of it under `backups/` at the
 # end of each writing operation (pulumi's `PULUMI_DIY_BACKEND_ZSTD` and

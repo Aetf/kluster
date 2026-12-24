@@ -465,7 +465,7 @@ platform's values are [credentials.md](../credentials.md) §4.1, stages
         each legacy key to it, so no date and no count is kept here:
 
             kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
-            legacy() { mise x -- kubectl --context <legacy> "$@"; }
+            legacy() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/config" --context <legacy> "$@"; }
             label=sealedsecrets.bitnami.com/sealed-secrets-key
             starts() { base64 -d | openssl x509 -noout -startdate -dateopt iso_8601 | sed -n 's/^notBefore=//p'; }
             first=$(kub -n kube-system get secret sealing-key-generation-1 -o jsonpath='{.data.tls\.crt}' | starts); echo "generation 1 starts $first"
@@ -858,7 +858,7 @@ cluster's kubeconfig where `credentials derived sync --only kubeconfig`
 writes it on the workstation (credentials.md §4.4):
 
 ```sh
-mise x -- kubectl --context <legacy> -n mon port-forward svc/prometheus-operated 19090:9090 & OLD=$!
+mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/config" --context <legacy> -n mon port-forward svc/prometheus-operated 19090:9090 & OLD=$!
 mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" -n monitoring port-forward svc/vmsingle-history 18428:http & NEW=$!
 curl --noproxy '*' -sS http://127.0.0.1:19090/-/ready; echo; curl --noproxy '*' -sS http://127.0.0.1:18428/health; echo
 NAMES=$(mise x uv -- uv run python -c 'from kluster.components.monitoring.stores import HISTORY_CLASS as c; print("|".join(k.names for k in c if k.job == ".*"))')

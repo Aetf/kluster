@@ -283,7 +283,7 @@ class Context:
         return sealing.Cluster(kubeconfig, run=run)
 
     def legacy_cluster(self, context: str) -> sealing.Cluster:
-        """The legacy cluster's, in the workstation's default kubeconfig, which stands beside the cluster's own."""
+        """The legacy cluster's, by its context in the workstation's `$XDG_CONFIG_HOME/kube/config`."""
         return self.sealing_cluster(self.legacy_kubeconfig, '--context', context)
 
     @property

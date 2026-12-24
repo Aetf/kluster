@@ -4,9 +4,10 @@
     drill rebuild <step>     run one step again from its first part: 0 to 9, or `pass`
 
 `--legacy-context` names the legacy cluster whose sealing keys step 8 carries,
-in the workstation's default kubeconfig. Without it no legacy cluster is
-read and no key is carried, and the run says at its opening which values stay
-closed. No record keeps it, so a run gone on from later is given it again.
+by its context in the workstation's `$XDG_CONFIG_HOME/kube/config`. Without it
+no legacy cluster is read and no key is carried, and the run says at its
+opening which values stay closed. No record keeps it, so a run gone on from
+later is given it again.
 
 Run as `mise x -- uv run drill rebuild` from the root of the checkout that
 holds `.credentials/`, as every command of operations.md §3.5 is. Before
@@ -71,7 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
         type=_legacy_context,
         metavar='<context>',
         help=(
-            "the legacy cluster's context in the workstation's default kubeconfig, whose sealing keys step 8 carries; "
+            "the legacy cluster's context in the workstation's $XDG_CONFIG_HOME/kube/config, whose sealing keys "
+            'step 8 carries; '
             'given to each run until it has. Without it no legacy cluster is read and no key of one is carried'
         ),
     )

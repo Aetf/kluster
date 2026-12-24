@@ -129,6 +129,11 @@ PHYSICAL_STACK = derived.PHYSICAL_STACK
 DNS_STACK = derived.ZONES_STACK
 GITHUB_STACK = derived.GITHUB_STACK
 
+#: The legacy cluster's `kubectl`, as a printed command pipes a value out of it.
+#: Its kubeconfig is named, not left to the default: `KUBECONFIG` under
+#: `mise x` names this cluster's (credentials.md §4.4).
+LEGACY_KUBECTL = 'kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/config" --context <legacy>'
+
 #: The row whose value is read back as well as delivered (`borrow`). Named
 #: because a caller indexes `DEVICES` by it, and a member spelled in two places
 #: is a member that can drift into a `KeyError`.
@@ -680,7 +685,8 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
                 'The legacy cluster holds it: the Secret cert-dkim-exim in mail-system,\n'
                 '  minted there by cert-manager and pinned with rotationPolicy: Never.\n'
                 '  Piped straight from it, so it touches no file and no terminal:\n'
-                '    kubectl --context <legacy> -n mail-system get secret cert-dkim-exim \\\n'
+                f'    {LEGACY_KUBECTL} \\\n'
+                '      -n mail-system get secret cert-dkim-exim \\\n'
                 "      -o jsonpath='{.data.tls\\.key}' | base64 -d \\\n"
                 '      | credentials derived dkim-exim record\n'
                 '  Once, before exim moves to the new cluster. A key whose public half\n'
@@ -706,7 +712,8 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
                 '  mon, which the legacy Grafana signs in through the portal with. Both\n'
                 '  piped straight from it as its data, so neither touches a file or a\n'
                 '  terminal:\n'
-                '    kubectl --context <legacy> -n mon get secret prometheus-grafana-oauth \\\n'
+                f'    {LEGACY_KUBECTL} \\\n'
+                '      -n mon get secret prometheus-grafana-oauth \\\n'
                 "      -o jsonpath='{.data}' | credentials derived grafana-client record\n"
                 "  Once, from main, before the merge that configures Grafana's sign-in.\n"
                 '  Data that is not both keys, or a key that decodes to nothing, is\n'

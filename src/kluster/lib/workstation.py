@@ -45,13 +45,15 @@ rather than a style, because the test harness closes the layer by replacing
 that one function (framework/testing.md §1.1).
 
 **One secret is the workstation's rather than a checkout's: the cluster's
-kubeconfig** (`kubeconfig`). It is what `kubectl` is pointed at from any
-directory, `perf` and `drill` included, so it sits where a user's kubeconfigs
-sit, under the XDG configuration directory, beside the legacy cluster's
-`kube/config` and kept apart from it by its name. `credentials derived sync`
-writes it with `write`, so it has a secret's modes like any slot. `kubeconfig`
-is the one place its path is formed, and the test harness closes it by
-replacing that function, as it closes `.credentials/` by replacing `slots`.
+kubeconfig** (`kubeconfig`). It is what `perf` and `drill` read, and what a
+`kubectl` run through `mise x` reads in every checkout, since `mise.toml` sets
+`KUBECONFIG` to the same path. Being the workstation's, it sits where a user's
+kubeconfigs sit, under the XDG configuration directory, beside the legacy
+cluster's `kube/config` and kept apart from it by its name. `credentials
+derived sync` writes it with `write`, so it has a secret's modes like any slot.
+`kubeconfig` is the one place its path is formed, and the test harness closes
+it by replacing that function, as it closes `.credentials/` by replacing
+`slots`.
 """
 
 from __future__ import annotations

@@ -141,9 +141,9 @@ facts about them.
     operator passphrase on a machine whose desktop secret store does not
     hold it, and a root's token file on one that has no store. **One
     slot is the workstation's rather than a checkout's, the
-    kubeconfig**, at `$XDG_CONFIG_HOME/kube/kluster`, where `kubectl`,
-    `perf` and `drill` read it from any directory, beside the legacy
-    cluster's `kube/config` (§4.4). The stack passphrase and the bundle are deliberately not in
+    kubeconfig**, at `$XDG_CONFIG_HOME/kube/kluster`, where `perf`,
+    `drill` and a `kubectl` run through `mise x` in any checkout read it,
+    beside the legacy cluster's `kube/config` (§4.4). The stack passphrase and the bundle are deliberately not in
     the store: a `mise.toml` template reads them on *every* `pulumi` run,
     and a template can neither prompt nor unlock a keyring. **A provider
     credential is a slot here only
@@ -2629,11 +2629,17 @@ re-pasted by the command in the right-hand column, so a lost
 
 **The kubeconfig is the one slot outside `.credentials/`**, at
 `$XDG_CONFIG_HOME/kube/kluster`, or `~/.config/kube/kluster` where the
-variable is unset or empty (`kluster.lib.workstation.kubeconfig`). It is
-the workstation's rather than a checkout's: the file `kubectl` is
-pointed at from any directory, and the one `perf` and `drill` read
-unless told otherwise. It sits beside the legacy cluster's `kube/config`,
-and its name keeps the two apart. `credentials derived sync --only
+variable is unset, empty or not an absolute path
+(`kluster.lib.workstation.kubeconfig`). It is the workstation's rather than a checkout's: the file `perf` and `drill`
+read unless told otherwise, and the one a `kubectl` run through `mise x`
+in a checkout reads where its command names none, since `mise.toml`'s
+`[env]` sets `KUBECONFIG` to it, in a workspace under `.claude/` too. It
+sits beside the legacy cluster's `kube/config`, and its name keeps the
+two apart. A command for another cluster, the legacy one or a scratch
+one, names its file by `--kubeconfig` and never by a `KUBECONFIG=`
+prefix, which `[env]` overrides. A `zsh` started under `mise x` may read
+the host's own `KUBECONFIG` again from its startup files, and a
+`kubectl` it runs then reads that file. `credentials derived sync --only
 kubeconfig` writes it out of `physical`'s state, `0600` in a directory
 created `0700` where missing, in the run that copies the kubeconfig into
 `k8s-base`'s and `apps`'s configuration, and leaves a file that already

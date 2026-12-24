@@ -97,10 +97,6 @@ Until then the old secret is the one that works, so a sign-in with the
 new one fails. After that, sign in as the surface's section says. The
 portal asks for the password and the second factor, and then for consent.
 
-Every `kubectl` command for this cluster needs that `--kubeconfig`.
-Without it, `kubectl` reads the workstation's default file, which is the
-legacy cluster's ([credentials.md](credentials.md) §4.4).
-
 ### 2.3 Claude
 
 One connector on the account serves the chat on the web, Desktop, the

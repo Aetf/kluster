@@ -83,7 +83,7 @@ MASKED = ROOT_VARIABLES | BACKEND_VARIABLES
 #: than merely absent so that `test_root_credentials.py` can hold every key
 #: `mise.toml` sets to a deliberate verdict -- masked, or knowingly not --
 #: rather than to silence.
-UNMASKED_PATHS = frozenset({'PGSSLROOTCERT', 'PGSSLCERT', 'PGSSLKEY', 'KLUSTER_KDBX'})
+UNMASKED_PATHS = frozenset({'PGSSLROOTCERT', 'PGSSLCERT', 'PGSSLKEY', 'KUBECONFIG', 'KLUSTER_KDBX'})
 
 #: Variables that carry a tool's setting, neither a credential nor a path to
 #: one, and are left in place for the same reason as the paths: so that every
