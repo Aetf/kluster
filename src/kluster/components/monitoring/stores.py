@@ -207,6 +207,25 @@ _BUCKET = f'{bucket.REMOTE}:{WRITER_KEY.bucket}'
 _VMBACKUP = '/vmbackup-prod'
 _VMRESTORE = '/vmrestore-prod'
 
+#: What every run of `vmbackup` and `vmrestore` is given so that it starts no
+#: HTTP server, the one it would serve its own metrics on, which nothing reads.
+#:
+#: A workaround for an upstream defect, a layer of its own
+#: (docs/style/README.md, "A workaround for an upstream defect is a layer of
+#: its own"). Both binaries start their HTTP server in a goroutine and stop
+#: it once the copy is made, and stopping a server that has not registered yet
+#: is a panic (`main` in `app/vmbackup/main.go` and `app/vmrestore/main.go`,
+#: `stop` in `lib/httpserver/httpserver.go`, at v1.150.0). So a run whose copy
+#: ends before its server has started fails after a whole copy. An empty
+#: address is one that `Serve` and `Stop` both pass over.
+#:
+#: The layer is this argument, in the command of `restore_containers` and in
+#: that of `backup_pod`, and its tripwire,
+#: `test_the_pinned_tools_still_panic_on_an_http_server_that_never_started`
+#: in `tests/test_metrics_store_backup.py`. It goes once both binaries end a
+#: finished copy whether or not their server had started, which turns the
+#: tripwire red.
+_NO_HTTP_SERVER = '-httpListenAddr='
 
 #: The port vmagent serves its HTTP API at, the operator's default for a
 #: VMAgent that sets none (`AsURL`, `api/operator/v1beta1/vmagent_types.go`
@@ -520,6 +539,7 @@ def restore_containers(store: Store, *, images: Images) -> list[dict[str, Any]]:
                 f'-src={_bucket_url(store)}',
                 f'-storageDataPath={DATA_DIR}',
                 f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
+                _NO_HTTP_SERVER,
             ),
             'env': [*_settings({'DATA': DATA_DIR, 'WORK': WORK_DIR}), *_writer_env()],
             'volumeMounts': _mounts(data=True, data_read_only=False, shell=False),
@@ -587,6 +607,7 @@ def backup_pod(
         f'-storageDataPath={DATA_DIR}',
         f'-dst={_bucket_url(store)}',
         f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
+        _NO_HTTP_SERVER,
     ]
 
     check: list[dict[str, Any]] = []
