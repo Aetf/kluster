@@ -324,9 +324,8 @@ machine_secrets
     until a `talosctl upgrade-k8s` prunes it, and the rules kube-proxy
     programmed stay on each node until it reboots (rfc-007 §4.2, §15.1); CP scheduling enabled
     (`allowSchedulingOnControlPlanes` — the combined CP+ingress role);
-    cert SANs including the NLB's IPv4 and the address reserved for it,
-    and the **service-account issuers** of the endpoints at both (an item
-    below); **etcd encryption at rest**
+    cert SANs including the NLB's IPv4 and the address reserved for it;
+    **etcd encryption at rest**
     (secretbox — the architecture.md §6.5 residual-risk mitigation for
     cluster secrets in a $0-trust tenancy); on the control planes,
     **etcd's metrics listener**, plain HTTP on port
@@ -987,6 +986,13 @@ machine_secrets
     document, and it does not see what a node checks against its own
     running state on top of the document — at v1.13, the install disk
     in `metal` mode and the kubelet and control-plane image tags.
+    Nor does it see what the provider refuses: `pulumiverse-talos`
+    decodes the patches with the machinery it was built with, an older
+    release than the fleet's ("A changed cluster endpoint", below, is one
+    difference). The deploy's own plan asks the provider, once the change
+    is on `main`, and only about a configuration with every value known:
+    one that waits on a resource still to be created is first asked about
+    in the `up`.
 -   **One rendering, booted and applied.** What a machine boots with is
     delivered before that machine exists (`user_data`, seed image), so
     it names nothing the cloud assigns to the finished instance, and day
@@ -1135,33 +1141,24 @@ machine_secrets
     is reached through any node that has it, by its private address,
     which its certificate carries whatever its configuration says; one
     node with the SAN is enough to reach every node.
--   **The API servers sign service accounts' tokens as the endpoint to
-    come.** Talos gives an API server the cluster endpoint as its one
-    `service-account-issuer` and its one `api-audiences`, and an API
-    server refuses the token of an issuer or for an audience it does not
-    list, so a changed endpoint alone would refuse every token signed
-    before the change. Every control plane lists both flags itself, in
-    `cluster.apiServer.extraArgs`, which replaces what Talos gives them:
-    the endpoint at the address reserved for the NLB (§1) first, which
-    signs, and the current one after it, which is accepted. The two are
-    one entry once the NLB holds the reserved address, because an API
-    server given an issuer twice does not start.
-    An API server that does not list the reserved endpoint refuses the
-    tokens of one that does. So while an apply brings the list, a pod
-    whose token is new, one just made or one whose kubelet has just
-    renewed it, can be refused on some calls and not on others, until the
-    last API server has restarted with the list. That end does not come
-    where a control plane holds a configuration staged for its next
-    reboot. Talos judges the whole document against the active one, so
-    that node does not take the list live, and its API server refuses the
-    others' tokens until the node boots with the list. So the list is
-    applied, or changed, only while no control plane holds a staged
-    configuration, which operations.md §3.9 reads in its step 0.
-    Taking the list away refuses every token signed under it until the
-    kubelet has renewed it, so it is taken away by two applies: the first
-    puts the current endpoint first in the list, and the second, once the
-    reading of the tokens in that step 0 prints the current endpoint
-    alone, leaves it alone in the list.
+-   **A changed cluster endpoint refuses every service account's token
+    signed before it.** Talos gives an API server the cluster endpoint as
+    its one `service-account-issuer` and its one `api-audiences`, and an
+    API server refuses the token of an issuer it does not list. A pod's
+    calls to the API then fail until its kubelet has renewed its token,
+    which it does once 80% of the token's life has passed: within about
+    48 minutes for the 3607 seconds of an ordinary one. operations.md
+    §3.9 is the sitting that meets it.
+    An API server that listed the endpoint to come beside the current one,
+    in `cluster.apiServer.extraArgs`, would refuse none, once the lists had
+    been live for longer than any token signed before them. **No list is
+    written in any `extraArgs`**, because the pinned `pulumiverse-talos`
+    refuses a configuration that holds one: it is built with
+    `github.com/siderolabs/gen` v0.8.6, and the check there for unknown keys
+    (`xyaml.CheckUnknownKeys`) takes a list in place of a plain value from
+    v0.8.7 on alone. What the lists wait on is a stable `pulumiverse-talos`
+    built on `terraform-provider-talos` v0.12.0 or later, whose `go.mod`
+    names v0.8.7.
 -   **Footgun on record**: destroy-time `reset = true` wipes *all* disk
     partitions (provider issue #205) — never enabled, on any node,
     whatever it carries; node replacement is explicit, and destroys no instance through

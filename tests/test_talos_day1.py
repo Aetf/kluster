@@ -332,16 +332,6 @@ def certificate_sans(patches: list[dict[str, Any]]) -> dict[str, list[str]]:
     return sans
 
 
-def api_server_flags(patches: list[dict[str, Any]]) -> dict[str, Any]:
-    """The extra arguments a node's `v1alpha1` patches give its API server."""
-    return {
-        flag: value
-        for patch in patches
-        if 'kind' not in patch
-        for flag, value in patch.get('cluster', {}).get('apiServer', {}).get('extraArgs', {}).items()
-    }
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ('reserved', 'carried'),
@@ -369,27 +359,8 @@ async def test_every_control_planes_certificates_carry_the_address_the_managemen
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ('reserved', 'listed'),
-    [(RESERVED, [ENDPOINT.replace(BALANCER, RESERVED), ENDPOINT]), (BALANCER, [ENDPOINT])],
-    ids=['before the move', 'after it'],
-)
-async def test_every_api_server_signs_as_the_endpoint_to_come_and_accepts_the_one_it_has(
-    fake: Talos, reserved: str, listed: list[str]
-) -> None:
-    """The API server signs as its first issuer, accepts every one, and does not start with one listed twice."""
-    cluster = build_cluster(reserved_management_address=reserved)
-    day1 = build(cluster=cluster)
-
-    for node in cluster.control_plane_nodes:
-        for rendering in (cluster, day1):
-            flags = api_server_flags(await patches_of(rendering, node))
-            assert (flags['service-account-issuer'], flags['api-audiences']) == (listed, listed), node
-
-
-@pytest.mark.asyncio
 async def test_a_reserved_address_still_to_be_created_leaves_the_workers_configuration_known() -> None:
-    """A worker renders no SAN and no issuer, so a preview that creates the address plans nothing on the worker.
+    """A worker renders no SAN, so a preview that creates the address plans nothing on the worker.
 
     An unknown configuration would be planned as an update of the worker's
     apply, among steps whose reader stops at one that was not expected. The

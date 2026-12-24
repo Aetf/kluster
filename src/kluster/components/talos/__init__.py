@@ -430,37 +430,7 @@ def hostname_document(hostname: str) -> dict[str, Any]:
     return {'apiVersion': 'v1alpha1', 'kind': 'HostnameConfig', 'auto': 'off', 'hostname': hostname}
 
 
-def api_endpoint(address: str) -> str:
-    """The URL the Kubernetes API is named by at `address`, as the cluster endpoint and the token issuers spell it."""
-    return f'https://{address}:{conventions.MANAGEMENT_PORTS.kubernetes}'
-
-
-def token_issuer_args(token_issuers: Sequence[str]) -> dict[str, list[str]]:
-    """The API server's flags for who signs its service accounts' tokens, and whose it accepts.
-
-    The first of `token_issuers` signs, and a token of any of them is
-    accepted. Talos gives the API server the cluster endpoint for both flags,
-    and an extra argument of the same name replaces that value rather than
-    adding to it (`control_plane_static_pod.go`, Talos v1.13.9), so the
-    cluster endpoint is listed as well, or the tokens it signed would be
-    refused. Talos repeats a flag once for each entry of its list, and the
-    API server reads every repetition of these two.
-
-    Both flags take the list. A token names the audiences of the API server
-    that signed it, unless its request names others, and is refused by a
-    server that has none of them.
-
-    An issuer named twice is listed once: the API server refuses to start on
-    a repeated one (`authentication.go`, Kubernetes v1.36.3), on every
-    control plane at the same time.
-    """
-    listed = list(dict.fromkeys(token_issuers))
-    return {'service-account-issuer': listed, 'api-audiences': listed} if listed else {}
-
-
-def control_plane_patch(
-    *, cert_sans: Sequence[str], token_issuers: Sequence[str] = (), secretbox_secret: str | None = None
-) -> dict[str, Any]:
+def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | None = None) -> dict[str, Any]:
     """What only a control plane has: the apiserver, the controller manager, etcd and its disk, its reservation, the CNI, the service proxy, apid's SANs, the Talos grant.
 
     Each item, and why it is the control planes' alone, is
@@ -474,9 +444,7 @@ def control_plane_patch(
 
     `cert_sans` go into the API server's certificate and apid's: an address
     the cloud maps onto the node from outside, the management address among
-    them, is in neither unless it is listed. `token_issuers` are the API
-    server's service-account issuers (`token_issuer_args`); none leaves it
-    the one Talos gives it, the cluster endpoint.
+    them, is in neither unless it is listed.
 
     `machine.kubelet`, `machine.certSANs`, the Talos grant and the whole of
     `cluster` apply to a running node without a reboot (`CanApplyImmediate`);
@@ -519,11 +487,7 @@ def control_plane_patch(
             'apiServer': {
                 'certSANs': list(cert_sans),
                 # A public 6443 warrants both, defaults notwithstanding.
-                'extraArgs': {
-                    'anonymous-auth': 'false',
-                    'audit-log-path': '/var/log/audit/kube/kube-apiserver.log',
-                    **token_issuer_args(token_issuers),
-                },
+                'extraArgs': {'anonymous-auth': 'false', 'audit-log-path': '/var/log/audit/kube/kube-apiserver.log'},
                 'resources': {'requests': dict(CONTROL_PLANE_RESERVATION.api_server_requests)},
             },
             'controllerManager': {
@@ -860,7 +824,6 @@ def patches(
     role: Role = 'controlplane',
     hostname: str | None = None,
     cert_sans: Sequence[str] = (),
-    token_issuers: Sequence[str] = (),
     secretbox_secret: str | None = None,
     static_address: StaticAddress | None = None,
     bgp_peer: str | None = None,
@@ -873,9 +836,8 @@ def patches(
     without the site label is outside every constraint a pod states against
     a site. `hostname` is the name the node takes (`hostname_document`);
     without it the node takes whatever name Talos generates. `cert_sans` are
-    a control plane's certificate SANs, and `token_issuers` its API server's
-    service-account issuers (`control_plane_patch`), neither of which a
-    worker renders. `volume` is the node volume attached to the node,
+    a control plane's certificate SANs (`control_plane_patch`), which a
+    worker does not render. `volume` is the node volume attached to the node,
     if any. `bgp_peer` is a subnet, who may open a BGP session with the node.
     `static_address` is the node's own address where no platform assigns
     one; a node without it is configured by its lease. A node `hostname`
@@ -896,9 +858,7 @@ def patches(
     if volume is not None:
         documents.append(node_volume_label_patch(volume))
     if role == 'controlplane':
-        documents.append(
-            control_plane_patch(cert_sans=cert_sans, token_issuers=token_issuers, secretbox_secret=secretbox_secret)
-        )
+        documents.append(control_plane_patch(cert_sans=cert_sans, secretbox_secret=secretbox_secret))
         documents.append(blockio_patch([CONTROL_PLANE_DISKS]))
     else:
         documents.append(worker_patch())
@@ -936,11 +896,8 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         moves to when what holds it is created again. Every control plane
         renders it into the same two certificates beside the management
         address, once where the two are equal, so a call dialed there after
-        the move verifies. Every API server signs its service accounts'
-        tokens as the endpoint at this address and accepts the current
-        endpoint's as well (`token_issuer_args`), so the move refuses no
-        token signed here. No call is dialed at it before. `None` renders the
-        management address and the current endpoint alone.
+        the move verifies. No call is dialed at it before. `None` renders the
+        management address alone.
     :param nodes: node name to the node (`TalosNode`), in the order the
         nodes take the cluster: the first control plane bootstraps etcd, and
         day 1 applies the nodes one after another in this order. At least
@@ -1044,11 +1001,10 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
             role=it.role,
             # The node's name in the declaration is its hostname.
             hostname=node,
-            # A worker renders none of the SANs, the issuers and the secret,
-            # so none is read for one: each would leave its configuration
-            # unknown in a preview that creates what the value comes from.
+            # A worker renders neither the SANs nor the secret, so neither is
+            # read for one: each would leave its configuration unknown in a
+            # preview that creates what the value comes from.
             cert_sans=await self._cert_sans() if it.role == 'controlplane' else (),
-            token_issuers=await self._token_issuers() if it.role == 'controlplane' else (),
             secretbox_secret=await self._secretbox_secret() if it.role == 'controlplane' else None,
             static_address=STATIC_ADDRESSES.get(node),
             bgp_peer=await _resolved_one(it.bgp_peer),
@@ -1060,12 +1016,6 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         management = str(await resolve(self.management_address))
         reserved = await _resolved_one(self._reserved_management_address)
         return [management] if reserved is None or reserved == management else [management, reserved]
-
-    async def _token_issuers(self) -> list[str]:
-        """Who signs a service account's token: the endpoint at the reserved address, beside the one Talos renders."""
-        reserved = await _resolved_one(self._reserved_management_address)
-        signs = [] if reserved is None else [api_endpoint(reserved)]
-        return [*signs, str(await resolve(self._endpoint))]
 
     async def _secretbox_secret(self) -> str | None:
         """The generated key that encrypts Kubernetes secrets in etcd, or `None` once an error is reported.

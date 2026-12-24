@@ -64,7 +64,7 @@ from kluster.components.gateway import (
 from kluster.components.homelab import HomelabHost
 from kluster.components.overlay import Overlay
 from kluster.components.overlay.flow_rules import flow_rules
-from kluster.components.talos import TalosCluster, TalosDay1, TalosNode, api_endpoint
+from kluster.components.talos import TalosCluster, TalosDay1, TalosNode
 from kluster.components.talos.image import TalosImage, TalosNocloudImage
 from kluster.lib import config as lib_config
 from kluster.lib.versions import NAMESPACE as VERSIONS
@@ -237,14 +237,15 @@ async def main() -> None:
         cluster_name=conventions.CLUSTER_NAME,
         # The Kubernetes API at the balancer: the port is the one the balancer
         # forwards and the nodes open, from the same structure as both.
-        endpoint=load_balancer.address.apply(api_endpoint),
+        endpoint=load_balancer.address.apply(
+            lambda address: f'https://{address}:{conventions.MANAGEMENT_PORTS.kubernetes}'
+        ),
         # The machine API at the same address, on the other port the balancer
         # forwards: what every Talos call is dialed at, and so what every
         # control plane's apid certificate carries. The certificates carry the
         # address reserved for the balancer beside it, which a balancer
         # created again takes, so such a move leaves every control plane
-        # reachable (declarative/physical.md §2, "What fails closed"), and
-        # the API servers sign service accounts' tokens as the endpoint there.
+        # reachable (declarative/physical.md §2, "What fails closed").
         management_address=load_balancer.address,
         reserved_management_address=load_balancer.reserved_address,
         talos_version=talos_version,

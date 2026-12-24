@@ -10,11 +10,12 @@ validation sees that before the first `up`.
 Each node shape is rendered the way the provider renders it: the base
 configuration `talosctl gen config` generates for the pinned release's
 contract, from one secrets bundle, with the component's patches applied in
-the order `talos.patches` lists them. That is the machinery the provider's
-`talos_machine_configuration` data source calls, with the provider's own
-generation options (cluster discovery on, no documentation or examples in the
-output). The result then goes through `talosctl validate --strict`, in the
-mode the node's platform runs in.
+the order `talos.patches` lists them, with the generation options of the
+provider's `talos_machine_configuration` data source (cluster discovery on, no
+documentation or examples in the output). The provider calls the same machinery
+at the older release it was built with, so what it alone refuses passes here
+(declarative/physical.md §2). The result then goes through `talosctl validate
+--strict`, in the mode the node's platform runs in.
 
 `talosctl` is the one `mise.toml` pins, and it has to be the fleet's release
 (`versions:talos` in `Pulumi.yaml`): the validation is the fleet release's only
@@ -69,8 +70,7 @@ TALOS_KEY = 'versions:talos'
 BALANCER = '203.0.113.10'
 
 #: The address reserved for the balancer's next creation, which a control plane
-#: lists beside the balancer's: in its SANs, and as the endpoint that signs its
-#: service accounts' tokens. Any address serves here too.
+#: lists beside the balancer's in its SANs. Any address serves here too.
 RESERVED = '203.0.113.20'
 
 #: What a node's installer is built from: a schematic id, in the factory's
@@ -214,9 +214,6 @@ def patches(shape: Shape, bundle: Path) -> list[str]:
         role=shape.role,
         site=shape.site,
         cert_sans=[BALANCER, RESERVED],
-        token_issuers=[talos.api_endpoint(RESERVED), talos.api_endpoint(BALANCER)]
-        if shape.role == 'controlplane'
-        else (),
         secretbox_secret=secretbox_secret(bundle) if shape.role == 'controlplane' else None,
         **shape.inputs,
     )

@@ -5618,11 +5618,11 @@ With the setup above:
     hour; or a drill. Gist: OCI's loss of the balancer is recorded by a
     targeted refresh, and one `up` creates it on the reserved address
     (declarative/physical.md §1). Every control plane's certificates
-    already name that address, and every API server already signs
-    service accounts' tokens as the endpoint there, so the same `up`
-    hands each node the new cluster endpoint and reads a new
-    kubeconfig. The copies of the kubeconfig and the public names
-    follow in one run of the deploy chain.
+    already name that address, so the same `up` hands each node the new
+    cluster endpoint and reads a new kubeconfig. The API servers then
+    refuse every service account's token signed before it, and Cilium is
+    restarted for new ones. The copies of the kubeconfig and the public
+    names follow in one run of the deploy chain.
 
     **There is no way back after step 1**: an ephemeral address cannot be
     asked for again. A deliberate run waits for the operator's word
@@ -5640,8 +5640,8 @@ With the setup above:
     `OLD` equal to `NEW` is a balancer that held the reserved address
     already. The endpoint does not move then: step 3's plan reads the
     same, since it cannot know the address yet, step 4 makes the creates
-    and none of the plan's updates or its replacement, step 5's sync
-    writes nothing, and only the IPv6 is new.
+    and none of the plan's updates or its replacement, step 5 restarts
+    nothing and its sync writes nothing, and only the IPv6 is new.
 
     **Step 0: the readings, and the chain is held** as §3.8 holds it.
 
@@ -5681,28 +5681,6 @@ With the setup above:
     After a loss that reboot goes without `--drain`, which calls the API
     at the endpoint that is gone.
 
-    A deliberate run reads one thing more, which needs the API: every
-    pod's token is signed as the reserved endpoint.
-
-        TOKENS=$(kub get pods -A -o json | mise x -- jq -r '.items[] | select(.status.phase == "Running")
-            | first(.status.hostIPs[].ip | select(contains(":") | not)) as $node | .metadata.uid as $uid
-            | .spec.volumes[]? | .name as $volume | .projected.sources[]?.serviceAccountToken | select(.)
-            | "\($node) /var/lib/kubelet/pods/\($uid)/volumes/kubernetes.io~projected/\($volume)/\(.path)"'); wc -l <<<"$TOKENS"
-        while read -r node file; do
-            tal -n "$node" read "$file" </dev/null | mise x -- jq -Rr 'split(".")[1] | gsub("-"; "+") | gsub("_"; "/") | @base64d | fromjson | .iss'
-        done <<<"$TOKENS" | sort | uniq -c
-
-    The first command prints how many tokens the running pods mount. The
-    second reads each from its node and prints its issuer alone, never the
-    token. **Go on** at one line, with that count and
-    `https://<reserved address>:6443`. A smaller count is a pod that ended
-    between the two, and both commands are run again. A line that names
-    the balancer's present address is a pod whose kubelet has not renewed
-    its token since the API servers took the list of issuers
-    (declarative/physical.md §2): it does so once 80% of the token's 3607
-    seconds have passed, so the reading holds from about 48 minutes after
-    the last API server restarted with that list.
-
     **Step 1: the balancer is deleted**, in a deliberate run alone. The
     OCI console deletes `kluster-nlb` with its listeners, backend sets
     and backends. From here its IPv4 and IPv6 answer nothing. Step 0's
@@ -5730,7 +5708,7 @@ With the setup above:
     | Step | Resource |
     | --- | --- |
     | create | The balancer, `reservedIps` naming the address, with every backend set, listener and backend |
-    | update | Each node's `ConfigurationApply`: the new cluster endpoint, and on a control plane the two SAN lists and the API server's issuers and audiences, which shrink to the one address |
+    | update | Each node's `ConfigurationApply`: the new cluster endpoint, and on a control plane the two SAN lists, which shrink to the one address |
     | update | The `Bootstrap`: the endpoint, in the state alone (§3.1) |
     | replace | The `Kubeconfig` |
     | same | Every instance, both reserved addresses, the volumes and the secrets |
@@ -5755,16 +5733,30 @@ With the setup above:
     read. **Stop** as well at a node that reboots, or that refuses its
     configuration.
 
-    **Step 5: the copies, and the chain.** `credentials derived sync
-    --only kubeconfig` writes the workstation's kubeconfig and both stack
+    **Step 5: the tokens, the copies, and the chain.** `credentials derived
+    sync --only kubeconfig` writes the workstation's kubeconfig and both stack
     files (§2.5), and `tal`'s talosconfig is taken again from the
     `talosconfig` output, as physical/gateway-cutover.md §8.1's setup
-    reads it. The pull request that commits both files is merged, the
+    reads it. Then the issuer of each API server is read:
+
+        kub -n kube-system get pods -l k8s-app=kube-apiserver -o json | mise x -- jq -r '.items[] | "\(.spec.nodeName) \(.status.containerStatuses[0].ready) \(.spec.containers[0].command[] | select(startswith("--service-account-issuer=")))"'
+
+    Once it prints `true` and `NEW`'s endpoint for each of the three
+    control planes, Cilium's pods are made again, whose old tokens are
+    refused and which the move of its frontends in `up-k8s-base` needs:
+
+        kub -n kube-system rollout restart daemonset/cilium deployment/cilium-operator
+        kub -n kube-system rollout status daemonset/cilium
+        kub -n kube-system rollout status deployment/cilium-operator
+
+    The pull request that commits both files is merged, the
     hold is released, and `deploy.yml` is dispatched, as §3.8 writes
     both. The run finds `physical` without a diff; `up-dns` moves the
     cluster anchor's records and the apexes of the web origins;
     `up-k8s-base` moves Cilium's frontends for the balancer's two
-    addresses; and `up-apps` follows.
+    addresses; and `up-apps` follows. A job that fails on a controller
+    whose token is still refused is run again once that controller has a
+    new one ("What stops answering", below).
 
     **Step 6: the closing readings.**
 
@@ -5793,16 +5785,11 @@ With the setup above:
     -   in step 4, as each control plane takes the new endpoint: the API,
         for as long as one restart of its servers takes, inside the
         cluster as well (declarative/physical.md §2);
-    -   from that restart: a pod whose token is signed as the old
-        endpoint, whose calls to the API are refused
-        (declarative/physical.md §2). Step 0 finds none whose file holds
-        one, and `client-go` reads the file again every minute. What it
-        cannot show is a program that has kept the token it read at its
-        start since before the API servers took the list. After a loss
-        within an hour of that, step 0 was not read, and each pod is
-        refused until its kubelet renews the token. In both cases the pod
-        made again, `kub -n <namespace> rollout restart <workload>`, gets
-        a new one at once.
+    -   from that restart: every pod's calls to the API, each refused until
+        its kubelet has renewed the pod's token, within about 48 minutes
+        (declarative/physical.md §2). A pod made again, `kub -n <namespace>
+        rollout restart <workload>`, has a new token at once: step 5 does
+        so for Cilium, and any other that cannot wait is given the same.
 
     What keeps answering: the pods themselves, Cilium's datapath as it
     was programmed, KubeSpan between the nodes, the `lan` side at the
