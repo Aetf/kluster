@@ -81,12 +81,11 @@ key per scope, `backup_keys`, §5), and each CI overlay member's join
 credential (`ci_zerotier_identity_physical`,
 `ci_zerotier_identity_dns`).
 
-**A run whose read of the delegated prefix refuses writes no output**,
-though its log lists every one of them as removed: `worker_gua` and
-`delegated_prefix` stay at what the last completed run read, and the
-other outputs stay with them. An output is absent from the stack's
-state until the first apply that exports it, and until then a reader's
-preview receives `None` for it.
+**A run whose read of the delegated prefix refuses writes no output**:
+`worker_gua` and `delegated_prefix` stay at what the last completed
+apply read, and the other outputs stay with them. What a reader receives
+for an output no apply has written yet is
+[framework/pulumi.md](../framework/pulumi.md) §3.1.
 
 ## 1. OCI (pulumi-oci)
 

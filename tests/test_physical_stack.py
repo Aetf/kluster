@@ -26,7 +26,7 @@ import re
 import traceback
 from collections import Counter
 from dataclasses import dataclass
-from ipaddress import IPv6Address, IPv6Network, ip_address
+from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
@@ -902,19 +902,14 @@ async def test_the_workers_gua_is_exported_as_the_run_derives_it(ran: Run) -> No
 
 @on_the_runs_loop
 async def test_the_delegated_prefix_is_exported_as_the_run_reads_it(ran: Run) -> None:
-    """The export is the prefix the lease holds, with the length the ISP delegates, and the worker's address is in it.
+    """The export is the prefix the lease holds, with the length the ISP delegates.
 
-    The address alone gives a /64, which is one network of the prefix: an
-    export derived from it, or one network's /64 in the prefix's place, holds
-    the worker's address too and leaves out the rest of the home.
+    The worker's address gives a /64, which is one network of the prefix: an
+    export derived from it, or one network's /64 in the prefix's place, leaves
+    out the rest of the home.
     """
-    outputs = conventions.PHYSICAL_OUTPUTS
-    exported = await cast('pulumi.Output[str]', ran.exported[outputs.delegated_prefix]).future()
-    worker = await cast('pulumi.Output[str]', ran.exported[outputs.worker_gua]).future()
-    assert exported is not None
-    assert worker is not None
-    assert IPv6Network(exported) == LEASE.prefix
-    assert IPv6Address(worker) in IPv6Network(exported)
+    exported = cast('pulumi.Output[str]', ran.exported[conventions.PHYSICAL_OUTPUTS.delegated_prefix])
+    assert await exported.future() == str(LEASE.prefix)
 
 
 @pytest.mark.asyncio

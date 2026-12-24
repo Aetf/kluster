@@ -945,17 +945,21 @@ diff. Whoever reads the log learns which prefix the home's networks are
 numbered from, and the worker's address on it. That fails the second
 clause: the prefix is no credential and opens nothing, and no control
 here rests on being unknown (§1). The control is the gateway's firewall.
-The controller's predefined policies admit only replies from the
-internet toward a home network
-([physical/gateway.md](physical/gateway.md) §4.2). What is open beside
-them is the worker's peer port, which a census row declares
-(physical/gateway.md §4.2 rule 5), and what a device on the server LAN
-opens for itself (§2.8). Keeping both out of the log would take more
-than marking the outputs secret. `k8s-base` and `apps` are under another
-passphrase than `physical`, and a `StackReference` elides a secret its
-reader cannot decrypt ([framework/pulumi.md](framework/pulumi.md) §3.1),
-so each value they read would reach them as a sealed copy, renewed by
-hand each time the prefix moves. The read of the prefix, its refusals,
-some of which quote the lease, and what `physical` declares on the
-gateway from it, the worker's pinhole among it, would have to be masked
-as well.
+From the internet toward every home network, the controller's predefined
+allow admits related and established traffic alone
+([physical/gateway.md](physical/gateway.md) §4.2). A connection the
+internet opens toward the cluster VLAN is blocked (physical/gateway.md
+§4.2 rule 2). That one opened toward the server LAN, the IoT VLAN or the
+container VLAN is blocked too is the controller's default, and no
+reading of that chain is on record. What is open past the firewall is
+the worker's peer port, which a census row declares (physical/gateway.md
+§4.2 rule 5), what a device on the server LAN opens for itself (§2.8),
+and, at the gateway's own addresses, ZeroTier's UDP (§2.8). Keeping both
+out of the log would take more than marking the outputs secret.
+`k8s-base` and `apps` are under another passphrase than `physical`, and
+a `StackReference` elides a secret its reader cannot decrypt
+([framework/pulumi.md](framework/pulumi.md) §3.1), so each value they
+read would reach them as a sealed copy, renewed by hand each time the
+prefix moves. The read of the prefix, its refusals, some of which quote
+the lease, and what `physical` declares on the gateway from it, the
+worker's pinhole among it, would have to be masked as well.
