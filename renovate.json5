@@ -1436,12 +1436,34 @@
       ],
     },
     {
-      // A pgvecto.rs release, read off the per-architecture tags in
-      // `vchord-cnpg.conf`. It is an extension upgrade of immich's existing
-      // database rather than a rebuild, so it waits on the dashboard, and the
-      // two architectures' references move in one pull request: apart, the
-      // image would pair two releases. Digest refreshes are not matched here
-      // and stay in the monthly group above.
+      // A release of an extension of immich's database: whatever
+      // `vchord-cnpg.conf` builds the operand with beyond its base. Moving
+      // one upgrades the extension in an existing database rather than
+      // rebuilding an image, so each waits on the dashboard, patches included,
+      // which the rule for `docker/` above would otherwise take through as an
+      // ordinary pull request. Matched by the conf, so an extension added to
+      // it waits from its first release, and the one dependency left out is
+      // the CloudNativePG image the operand extends, which `PG_TAG` pins and
+      // the rules above decide for as for any base. Digest refreshes are not
+      // matched here and stay in the monthly group above.
+      matchFileNames: [
+        'docker/vchord-cnpg.conf',
+      ],
+      matchDepNames: [
+        '!ghcr.io/cloudnative-pg/postgresql',
+      ],
+      matchUpdateTypes: [
+        'major',
+        'minor',
+        'patch',
+      ],
+      dependencyDashboardApproval: true,
+    },
+    {
+      // The two architectures' references of a pgvecto.rs release, read off
+      // the per-architecture tags in `vchord-cnpg.conf`, move in one pull
+      // request: apart, the image would pair two releases. The rule above
+      // keeps it on the dashboard until it is approved.
       matchDepNames: [
         'docker.io/tensorchord/pgvecto-rs-binary',
       ],
@@ -1450,25 +1472,8 @@
         'minor',
         'patch',
       ],
-      dependencyDashboardApproval: true,
       groupName: 'pgvecto.rs release',
       groupSlug: 'pgvecto-rs',
-    },
-    {
-      // A VectorChord release, read off `VECTORCHORD_SEMVER` in
-      // `vchord-cnpg.conf`. Like a pgvecto.rs release it is an extension
-      // upgrade of immich's existing database rather than a rebuild, so it
-      // waits on the dashboard, patches included, which the rule for
-      // `docker/` would otherwise take through as an ordinary pull request.
-      matchDepNames: [
-        'tensorchord/VectorChord',
-      ],
-      matchUpdateTypes: [
-        'major',
-        'minor',
-        'patch',
-      ],
-      dependencyDashboardApproval: true,
     },
     {
       // The etcd the restore-verify restores with, read off `ETCD` in
