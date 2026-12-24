@@ -2883,14 +2883,6 @@ With the setup above:
     destroys the etcd that would carry the taint, and has to replace the
     pool disk as well (cluster/storage.md §3.4).
 
-    The window starts with `deploy.yml` idle, read by §3.1's `gh run
-    list`, and no other change merges until it closes. The gate passes on
-    a worker held this way, so a chain that another merge started would
-    run, and its `up-apps` would wait on pods the taint keeps pending.
-    Where the chain makes the window's own run, its `up-apps` meets the
-    same pods, so the closing readings are taken as soon as `up-physical`
-    ends.
-
     **The setup**, from the root of the checkout that holds
     `.credentials/`, is `kub` §3.1's, `tal` and `WORKER` of
     physical/gateway-cutover.md §8.1, and one function more, which lists
@@ -2898,13 +2890,35 @@ With the setup above:
 
         unready() { pods=$(kub get pods -A -o json) && mise x -- jq -r '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed") | select(any(.status.conditions[]?; .type == "Ready" and .status == "True") | not)] | (.[] | "\(.metadata.namespace) \(.metadata.ownerReferences[0].kind)/\(.metadata.ownerReferences[0].name) \(.metadata.name)"), "\(length) pods not ready"' <<<"$pods"; }
 
-    `unready` is taken first and kept, as the baseline the window closes
-    against. It passes as a reading only where its last line is the count.
+    **The window starts** with `deploy.yml` idle, read by §3.1's `gh run
+    list`, and every node `Ready` and none `SchedulingDisabled` in
+    `kub get nodes`. No other change merges until it closes. The gate
+    passes on a worker held this way, so a chain that another merge
+    started would run, and its `up-apps` would wait on pods the taint
+    keeps pending. Where the chain makes the window's own run, its
+    `up-apps` meets the same pods, so the closing readings are taken as
+    soon as `up-physical` ends.
 
-    **The worker is emptied**, once `kub get nodes` shows every node
-    `Ready` and none `SchedulingDisabled`. Where one is not, the window
-    does not start: no preview refuses the run for it
-    (declarative/physical.md §2).
+    **Where the chain makes the run, the worker is emptied once
+    `plan-physical`'s plan is read, and `up-physical` is approved once
+    the worker is held.** The merge comes first, since its checks and its
+    plan need no empty worker, and nothing of a plan that replaces the
+    domain is applied before that approval (framework/ci.md §3). A plan
+    that shows more than the window's own change is not approved: the run
+    is cancelled, as §3.6's step 0 does it, and the change is reverted
+    before anything else merges, since every later run of the chain would
+    plan it again.
+
+    **The worker is emptied**, after two readings:
+
+        unready
+        kub get nodes
+
+    `unready` is kept, as the baseline the window closes against. It
+    passes as a reading only where its last line is the count. The nodes
+    read as they did at the start. Where one does not, no taint goes on,
+    and the way back below is taken: no preview refuses the run for such
+    a node (declarative/physical.md §2).
 
         kub taint node worker kluster.ucw.phd/window:NoSchedule
         kub drain worker --ignore-daemonsets --delete-emptydir-data
@@ -2919,6 +2933,10 @@ With the setup above:
     pods mounted have clean logs, and the thin pool's metadata is
     committed.
 
+    A drain that goes on printing `Cannot evict pod as it would violate
+    the pod's disruption budget` is held by that budget. It is
+    interrupted, and the way back below is taken.
+
     A DaemonSet's pod, or a chart's that tolerates every taint, can still
     be on the worker, so what it holds is read. This lists each pod on it
     that mounts a claim:
@@ -2931,16 +2949,23 @@ With the setup above:
     removes neither. The run does not start: the way back is taken, and
     the window is made again once that pod's workload is stopped for it.
 
-    **Before the run, the way back** is the taint's removal, and `kub
-    uncordon worker` where the drain stopped half-way. A drain that goes
-    on printing `Cannot evict pod as it would violate the pod's
-    disruption budget` is held by that budget. It is interrupted, and the
-    way back undoes the taint and the cordon it leaves.
+    **Until the `up` starts, the way back** is, in this order:
 
-    **The run replaces the domain under the running worker**, which the
-    provider powers off, and a drained pool loses nothing to that
-    (declarative/physical.md §3). The taint is on the `Node`, which the
-    run keeps, so the new domain's worker joins held.
+    1.  Where the chain makes the run, that run is cancelled, as §3.6's
+        step 0 does it. It goes first, since its approval would still
+        power the worker off once the pods are back.
+    2.  The taint comes off, where it is on:
+        `kub taint node worker kluster.ucw.phd/window:NoSchedule-`.
+    3.  `kub uncordon worker`, where the drain stopped half-way.
+    4.  Where the chain made the run, the change is reverted before
+        anything else merges, as for a plan that is not approved.
+
+    **The run starts once no pod on the worker mounts a claim**, and with
+    the peak recorder going (below): `up-physical` is approved, or the
+    checkout's command is run. It replaces the domain under the running
+    worker, which the provider powers off, and a drained pool loses
+    nothing to that (declarative/physical.md §3). The taint is on the
+    `Node`, which the run keeps, so the new domain's worker joins held.
 
     **Closing readings**, which the taint's removal waits for, taken in
     this order once the run has ended:
@@ -2966,11 +2991,40 @@ With the setup above:
     two-flag command is not run again for it: the new disk is protected
     already, and nothing is left to rebuild.
 
+    **A run that deleted the old domain and left no worker is continued
+    from the checkout**, once what stopped it is put right. Where it
+    failed at the new domain's start, `error creating libvirt domain: …`,
+    it has left that domain defined on the host and out of `physical`'s
+    state, since the provider records a domain only once it has started
+    (`terraform-provider-libvirt` v0.8.1,
+    `libvirt/resource_libvirt_domain.go`). Every later `up`, a revert's
+    among them, then fails with `error defining libvirt domain: …`, the
+    name being taken. So the definition is removed first, on the host,
+    which takes none of the volumes:
+
+        virsh -c qemu:///system undefine kluster-worker
+
+    Where a restart of the host has started that domain since, `virsh -c
+    qemu:///system destroy kluster-worker` goes ahead of it. Without
+    either error nothing is undefined: a new domain that started is in
+    the state, whether its worker came up or not.
+
+    Then a plain `ci-stack physical up` makes the domain, and the closing
+    readings are taken. A revert of the change is applied the same way,
+    from a checkout that holds it, and replaces a new domain that is in
+    the state. The deploy chain applies neither: the refresh ahead of its
+    `up` reads the gate while the worker is down, and fails
+    (declarative/physical.md §2). A run of it that waits at
+    `up-physical`'s approval is cancelled, as §3.6's step 0 does it.
+
     **The taint comes off**, and the pods that waited on it return, each
     claim of `local` mounted where it was:
 
         kub taint node worker kluster.ucw.phd/window:NoSchedule-
         unready
+
+    Where the chain's run failed and the checkout's `up` finished it, the
+    chain is dispatched now (§3.1), for the stacks after `physical`.
 
     The window closes when `unready`, taken again until it does, names no
     owner the baseline did not. The comparison is by owner, since a pod
