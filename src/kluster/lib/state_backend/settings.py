@@ -93,8 +93,8 @@ POSTGRES_UID = 999
 #: in the appliance's group on any day. The three lines are one pair for
 #: renovate's manager, which reads them in this order.
 PGBOUNCER_REPOSITORY = 'ghcr.io/cloudnative-pg/pgbouncer'
-PGBOUNCER_TAG = '1.26.1'
-PGBOUNCER_DIGEST = 'sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d'
+PGBOUNCER_TAG = '1.26.2'
+PGBOUNCER_DIGEST = 'sha256:8de393efefa500815547af9008474a8af5ae7b1d50ef2197a027443c345d7b28'
 
 #: The box's S3 client, rclone, pinned the way the Postgres image is: the
 #: release's tag, and the digest it named when the pin last moved, which is
@@ -266,7 +266,7 @@ def _pool_cap() -> int:
 POOL_CAP = _pool_cap()
 
 #: age, fetched once at first boot and verified against this hash.
-AGE_VERSION = 'v1.3.1'
+AGE_VERSION = 'v1.4.0'
 AGE_URL = f'https://github.com/FiloSottile/age/releases/download/{AGE_VERSION}/age-{AGE_VERSION}-linux-amd64.tar.gz'
 AGE_SHA256 = 'bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377'
 
