@@ -6808,6 +6808,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §6.2 here | `MetricsBackupStale`, `MetricsBackupFailed` |
 | §6.3 here | `OciMetricsPullStale`, `OciMetricsPullFailed` |
 | §6.4 here, an entry each | `ScrapeTargetDown`; `ScraperDown` |
+| §6.6 here, an entry each | `RuleEvaluationFailing`; `ManyRulesFailing` |
 | §7.1 here | `EtcdSnapshotStale`, `EtcdSnapshotFailed` |
 | §7.2 here | `EtcdRestoreVerifyStale`, `EtcdRestoreVerifyFailed` |
 | §8.1 here | `EtcdDiskStall` |
@@ -6872,7 +6873,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down) | §4 here, with the alert contract; the channel's design is architecture.md §4.3 |
 | CI alerts (a red `checks` or `images` run; a drift run that failed, or its trigger; a failed deploy chain) | framework/ci.md §3.1, §3.2 and §3.4 |
-| The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all; a query the recent store refuses) | §6 here |
+| The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all; a query the recent store refuses; a rule whose evaluation keeps failing, or many of them) | §6 here |
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |
 | The control planes (etcd slow or stalled, its leader changed or gone, its store filling or full, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
 
@@ -7396,6 +7397,7 @@ each one `scrape_jobs` names among them; and each of
 `count by (job) ({__name__=~"kube_.+", __name__!~"kube_apiserver_.+"})`,
 `count by (job) ({__name__=~"alertmanager_.+"})`,
 `count by (job) ({__name__=~"vmagent_.+"})`,
+`count by (job) ({__name__=~"vmalert_.+"})`,
 `count by (job) (vm_rows_ignored_total)` and
 `count by (job) ({__name__=~"backup_claim_.+"})` lists the jobs
 `scrape_jobs` claims for it and no other. A job that answers and is not claimed is
@@ -7406,6 +7408,7 @@ one whose stopping would silence a rule: its claim goes into
 
 **No alert leads here**: the refusal is the answer to whoever asked, in
 Grafana's Explore, in the store's own `vmui` or as the 422 `curl` reads.
+A rule the store refuses is §6.6's.
 Every alert is evaluated from this store, so it lends each selector of a
 query a bounded part of its memory (`RECENT_QUERY_BOUND` in
 `kluster.components.monitoring.memory`), and says what the selector asked
@@ -7440,17 +7443,7 @@ or waits for the others to end. The history store has this ceiling alone.
    query runs until it is answered or for the 30 seconds the store gives
    one, and canceling it in Explore does not end it. So one that runs long
    is left to end, and is narrowed before it is asked again.
-3. **A rule refused** is an alert that does not fire, and nothing raises
-   it. vmalert holds the store's message for each rule whose last
-   evaluation failed:
-
-        rules=$(mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vmalert-monitoring-victoria-metrics-k8s-stack:http/proxy/api/v1/rules") && mise x -- jq -r '[.data.groups[].rules[]] | "\(length) rules", (.[] | select(.health != "ok") | "\(.name): \(.lastError)")' <<<"$rules"
-
-    It prints how many rules it read, and then the failing ones alone; a
-    read that prints no count is no reading. The repair is the rule's
-    query, most often one that reads a long range at a short step,
-    `[<range>:<step>]`.
-4. **What comes near the bound.** `vm_memory_intensive_queries_total` on
+3. **What comes near the bound.** `vm_memory_intensive_queries_total` on
    the recent store counts each selector past a quarter of the bound, the
    refused ones among them, and the store's log names the query and its
    bytes:
@@ -7467,6 +7460,102 @@ the recent store's memory limit states in
 `kluster.components.monitoring.memory`: as many queries of one selector as
 it runs at once, at the bound, beside its caches and under the threshold
 the kubelet slows it from.
+
+### 6.6 A rule whose evaluation keeps failing
+
+**Trigger**: one of two alerts, both `routine`. While a rule's evaluation
+fails, an alert it was firing resolves within 80 seconds and one that should
+fire does not, and a recording rule writes nothing, which leaves the alerts
+over its record silent. A rule counts as failing at a minute where at least
+half of its evaluations in the ten minutes up to it failed.
+
+-   **`RuleEvaluationFailing`**, one alert per rule, told apart by the
+    `rule` and the `group` it names: the rule was failing at 15 of the last
+    30 minutes. One that fails every time raises it about 20 minutes after
+    its first failure. It starts at step 1.
+-   **`ManyRulesFailing`**: ten rules or more were each failing at 12 of the
+    last 60 minutes, which points at the store, or at one change that broke
+    them, rather than at so many rules. It starts at step 1 too, and goes on
+    to the step the message names that most of the rules share.
+
+**While `ManyRulesFailing` holds, no `RuleEvaluationFailing` fires.** One
+that was firing resolves, though its rule may fail still, and one for a rule
+that breaks meanwhile waits. Each fires once `ManyRulesFailing` has resolved,
+if its rule still fails. So an issue that resolved while `ManyRulesFailing`
+stood is closed only once step 1 no longer finds its rule.
+
+One failed evaluation, a restart of vmalert and one of the recent store raise
+neither. An outage of the store of twelve minutes or more raises
+`ManyRulesFailing` once the store is back, and so do two of eight minutes
+within an hour: no rule was evaluated in them.
+
+**These alerts are rules too**, evaluated by the same vmalert against the
+same store. A store that refuses some evaluations delays them. One that
+refuses or answers none stops them with every other rule, as a stopped vmalert
+does, and what reports that is the cluster's check-in, whose rule stops as
+well: its timer at Home Assistant expires (§4). A refusal of the queries of
+these two alone is reported by nothing. The test that holds the query of every
+declared rule under the store's bound is what holds that off.
+
+**Gist**:
+
+1. **Read the error.** vmalert holds the message of each rule whose last
+   evaluation failed:
+
+        rules=$(mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vmalert-monitoring-victoria-metrics-k8s-stack:http/proxy/api/v1/rules") && mise x -- jq -r '[.data.groups[].rules[]] | "\(length) rules", (.[] | select(.health != "ok") | "\(.name): \(.lastError)")' <<<"$rules"
+
+    It prints how many rules it read, and then the failing ones alone; a
+    read that prints no count is no reading. A rule that fails at some
+    evaluations only may be missing from it, and once a store that was away
+    is back, every rule is: `ManyRulesFailing` mostly fires then. vmalert's
+    log holds the error of each evaluation that failed. For the rule that
+    `RuleEvaluationFailing` names:
+
+        log=$(mise x -- kubectl -n monitoring logs deployment/vmalert-monitoring-victoria-metrics-k8s-stack -c vmalert --since=1h) && grep -c . <<<"$log" && grep -E 'rule "<rule>": failed to execute|templating error in rule <rule>:' <<<"$log"
+
+    And for `ManyRulesFailing`, which names none, the last three of any rule:
+
+        log=$(mise x -- kubectl -n monitoring logs deployment/vmalert-monitoring-victoria-metrics-k8s-stack -c vmalert --since=1h) && grep -c . <<<"$log" && grep -E 'rule "[^"]+": failed to execute|templating error in rule' <<<"$log" | tail -n 3
+
+    The count of the lines read comes first; a read that prints no count,
+    or 0, is no reading. No line after it is no failed evaluation in the
+    hour, or since vmalert last started where that is later: the lines from
+    before that are in the log store (§8.7).
+2. **`not enough memory`, a 422 naming `-search.maxMemoryPerQuery`**: the
+   rule's query is past the store's bound (§6.5). The repair is the query,
+   most often one that reads a long range at a short step,
+   `[<range>:<step>]`.
+3. **The store is busy with other queries**, and the rules that fail are
+   whichever asked then, and many at once. It says so in one of two ways.
+   `couldn't start executing the request in 10.000 seconds`, a 429: its
+   request places were taken for the ten seconds the evaluation waited
+   (§6.5, step 2). `not enough memory` with `total available memory for
+   concurrent requests`, a 422: the queries under way held the memory. The
+   store lists the queries under way, with the text, the address and the
+   seconds of each, and it answers this while every place is taken:
+
+        active=$(mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vmsingle-monitoring-victoria-metrics-k8s-stack:8428/proxy/api/v1/status/active_queries") && mise x -- jq -r '"\(.data | length) queries", (.data[] | "\(.duration) \(.remote_addr) \(.query)")' <<<"$active"
+
+    It prints how many it read, and then each; a read that prints no count
+    is no reading. An export under way holds a place and is not in the list.
+    The repair is what asks them, a dashboard or a script that asks without a
+    pause.
+4. **A connection refused or timed out** is the store itself, which was
+   away: `mise x -- kubectl -n monitoring get pods` shows its pod down, or
+   restarting.
+5. **Any other message** is the rule's own. Any other 422 is a query the
+   store cannot evaluate. `metrics with the same labelset` is an expression
+   that yields two results under one label set, which aggregates by too
+   little. `failed to expand annotation templates` is an alert whose text
+   could not be rendered, for a query in its reading that the store refused,
+   say; that alert is still sent.
+6. **Repair** a rule in the component that declares it, which the group
+   leads to: `kluster.components.monitoring.rules` for the platform's, which
+   a previewed apply of `k8s-base` lands, and an application's component for
+   its own, which one of `apps` lands.
+7. **Confirm**: the first command of step 1 lists the rule no more.
+   `RuleEvaluationFailing` resolves about 20 minutes after the last failure
+   of a rule that failed every time, and `ManyRulesFailing` within the hour.
 
 ## 7. The etcd snapshots' playbooks
 

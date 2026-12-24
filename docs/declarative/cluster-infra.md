@@ -264,7 +264,10 @@ classes its objects fall into (§1.2):
     take beside its caches; the figures, and what they do not cover, are
     in `components/monitoring/memory.py`. A rule it refused would be an alert
     gone silent, so a test holds the query of every rule both stacks
-    declare under the bound. The history store is given no such bound:
+    declare under the bound, and one whose evaluation keeps failing,
+    whatever fails it, raises `RuleEvaluationFailing`, or
+    `ManyRulesFailing` for all of them where ten or more do
+    ([operations.md](../operations.md) §6.6). The history store is given no such bound:
     the ceiling a vmsingle derives from its own memory limit for the
     queries under way already fits there, and no alert is evaluated from
     it. Each store's

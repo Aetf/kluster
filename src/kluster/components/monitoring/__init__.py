@@ -452,8 +452,8 @@ ETCD_DROPPED: tuple[str, ...] = ('grpc_server_.*', 'etcd_debugging_.*')
 def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
     """The scrape jobs whose series the rules read by name alone, each by the `job` label vmagent gives it.
 
-    The operator's scrape of one of its own objects -- a vmsingle, vmagent or
-    alertmanager -- takes the job from the name of the object's Service
+    The operator's scrape of one of its own objects -- a vmsingle, vmagent,
+    vmalert or alertmanager -- takes the job from the name of the object's Service
     (`servicescrape.go` L209-220 at operator v0.74.0), which is the object's
     `PrefixedName`; the stack names its objects `stack_fullname`, and the
     history store is the component's. kube-state-metrics' is
@@ -461,7 +461,7 @@ def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
 
     What each exports is the namespace its exporter names its families in:
     `kube_` for kube-state-metrics, the API server's own `kube_apiserver_`
-    families apart, `alertmanager_` and `vmagent_` for those two, and
+    families apart, `alertmanager_`, `vmagent_` and `vmalert_` for those three, and
     `backup_claim_` for the backup-sizes reader, whose job is its own
     (`backup_sizes.JOB`).
     VictoriaMetrics names every one of its components' series `vm_`, so a
@@ -481,6 +481,7 @@ def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
         rules.ScrapeJob(KUBE_STATE_METRICS_JOB, 'kube_(?!apiserver_).+'),
         rules.ScrapeJob(f'vmalertmanager-{fullname}', 'alertmanager_.+'),
         rules.ScrapeJob(stores.vmagent_service(release, chart), f'vmagent_.+|{ignored_rows}'),
+        rules.ScrapeJob(f'vmalert-{fullname}', 'vmalert_.+'),
         *(rules.ScrapeJob(store.workload, ignored_rows) for store in stores.stores(release, chart)),
         rules.ScrapeJob(backup_sizes.JOB, backup_sizes.EXPORTS),
     )

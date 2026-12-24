@@ -94,11 +94,18 @@ from kluster.components.monitoring.rules import (
     ISSUE_LEG_WINDOW,
     KIND_LABEL,
     KUBECONFIG_COPY,
+    MANY_RULES,
+    MANY_RULES_FAILING,
+    MANY_RULES_MINUTES,
+    MANY_RULES_SPAN,
     NODE_BOOTED_WINDOW,
     POOL_DATA_PERCENT,
     POOL_METADATA_PERCENT,
     POOL_READ_WINDOW,
     POOL_SIZE,
+    RULE_EVALUATION_FAILING,
+    RULE_FAILING_MINUTES,
+    RULE_FAILING_SPAN,
     SCRAPER_DOWN,
     SERVER_LABEL,
     RuleGroup,
@@ -307,6 +314,19 @@ class Sample:
 
 
 @dataclass(frozen=True)
+class Alone:
+    """At `at`, the alerts of exactly one of the names `alerts` are firing, whichever it is."""
+
+    at: dt.timedelta
+    alerts: Sequence[str]
+
+    @property
+    def expr(self) -> str:
+        """How many of the names have an alert firing, off the series vmalert writes of its alerts."""
+        return f'count(count by (alertname) (ALERTS{{alertname=~"{"|".join(self.alerts)}", alertstate="firing"}}))'
+
+
+@dataclass(frozen=True)
 class Series:
     """One input series: its metric, its labels and its values in vmalert-tool's notation."""
 
@@ -324,6 +344,7 @@ class Case:
     checks: Sequence[Check] = ()
     interval: dt.timedelta = SCRAPE_INTERVAL
     samples: Sequence[Sample] = ()
+    alone: Sequence[Alone] = ()
     part: str = ''
     """The `vmalert-tool` run of its family the case is evaluated in, one of `Family.parts`."""
     evaluation: dt.timedelta = EVALUATION_INTERVAL
@@ -496,6 +517,14 @@ def _test(case: Case, group: str) -> dict[str, object]:
                 'exp_samples': [sample(one.record, at, value) for at, value in one.values],
             }
             for one in case.samples
+        ]
+        + [
+            {
+                'expr': one.expr,
+                'eval_time': conventions.duration(one.at),
+                'exp_samples': [{'labels': '{}', 'value': 1}],
+            }
+            for one in case.alone
         ],
         'alert_rule_test': [
             {
@@ -2183,6 +2212,12 @@ def certificates(group: Group) -> Iterator[Case]:
 
 
 def metrics_store(group: Group) -> Iterator[Case]:
+    """The rows a store ignores, and the rules whose evaluation fails."""
+    yield from _ignored_rows(group)
+    yield from _failed_evaluations(group)
+
+
+def _ignored_rows(group: Group) -> Iterator[Case]:
     """A store's count of ignored rows, steady and rising, inside the rule's window and after it.
 
     A job's ignored rows are one alert per reason whatever reports them: a
@@ -2237,6 +2272,246 @@ def metrics_store(group: Group) -> Iterator[Case]:
             series(metric, labels, {dt.timedelta(0): 5, unread: STALE, read_again: 5}, until),
         ],
         [Check(read_again + MARGIN, rule['alert'])],
+    )
+
+
+#: How many rounds a group is evaluated in between two scrapes of vmalert.
+ROUNDS_A_SCRAPE = SCRAPE_INTERVAL / EVALUATION_INTERVAL
+
+#: vmalert's series as its scrape writes them, from the pod it runs in and from the one that replaces it.
+VMALERT = {JOB_LABEL: 'vmalert', 'instance': '10.0.0.9:8080'}
+VMALERT_MOVED = {**VMALERT, 'instance': '10.0.0.10:8080'}
+
+
+@dataclass(frozen=True)
+class Watched:
+    """A rule of a group vmalert evaluates, as vmalert labels its counts."""
+
+    name: str
+    id: str = '1'
+    label: Literal['alertname', 'recording'] = 'alertname'
+    group: str = 'backup-freshness'
+
+    @property
+    def of_group(self) -> Labels:
+        return {'group': self.group, 'file': '/etc/vmalert/config/rules.yaml'}
+
+    def failed(self, words: str, pod: Labels = VMALERT) -> Series:
+        """The rule's count of failed evaluations, as `pod` publishes it."""
+        kind = {'alertname': 'alerting', 'recording': 'recording'}[self.label]
+        labels = {**pod, **self.of_group, self.label: self.name, 'id': self.id}
+        return Series(f'vmalert_{kind}_rules_errors_total', labels, words)
+
+    def rounds(self, words: str, pod: Labels = VMALERT) -> Series:
+        """Its group's count of rounds, as `pod` publishes it."""
+        return Series('vmalert_iteration_total', {**pod, **self.of_group}, words)
+
+    def firing(self, rule: Rule, minutes: int) -> Alert:
+        """The alert on it once it was failing at `minutes` of the rule's span."""
+        return Alert(rule, {'rule': self.name, 'group': self.group}, f'{self.name}（{self.group}）', count=minutes)
+
+
+def _rising(*spans: tuple[dt.timedelta, float], first: float = 0) -> str:
+    """A count that opens at `first` and rises by each slope a scrape over its span, one span after another."""
+    words, value = [_number(first)], first
+    for length, slope in spans:
+        steps = length // SCRAPE_INTERVAL
+        words.append(f'{_number(value + slope)}+{_number(slope)}x{steps - 1}')
+        value += slope * steps
+    return ' '.join(words)
+
+
+#: How far behind a rule's first failure the first minute lies at which it counts as failing, where every round
+#: fails: half of the ten minutes of rounds that failure is counted over.
+FAILING_AFTER = _minutes(5)
+
+
+def _minutes_between(start: dt.timedelta, end: dt.timedelta) -> list[dt.timedelta]:
+    return [start + _minutes(step) for step in range((end - start) // _minutes(1) + 1)]
+
+
+def _failed_evaluations(group: Group) -> Iterator[Case]:
+    """A rule that fails once, now and again and for good, across a restart of vmalert and to its removal; and as many rules as share an alert, in outages of the store and one short of it.
+
+    vmalert counts each failure and each round of a group, and starts both
+    counts again at 0, under another `instance`, where it restarts.
+    """
+    rule, common = group.rule(RULE_EVALUATION_FAILING.alert), group.rule(MANY_RULES_FAILING.alert)
+    name, many = rule['alert'], common['alert']
+    every = ROUNDS_A_SCRAPE
+    # A scrape and an evaluation late at each end, at most.
+    slack = 2 * MARGIN
+    zero, fails, until = _minutes(0), _minutes(15), _minutes(90)
+    stale, twin = Watched('BackupStale'), Watched('BackupStale', id='2')
+    recording = Watched('kluster:etcd_wal_fsyncs_over_1s:5m', label='recording', group='etcd')
+
+    def quiet(alert: str, start: dt.timedelta, end: dt.timedelta) -> list[Check]:
+        return [Check(at, alert) for at in _minutes_between(start, end)]
+
+    def neither(start: dt.timedelta) -> list[Check]:
+        return [*quiet(name, start, until), *quiet(many, start, until)]
+
+    def failing(count: int) -> Alert:
+        return Alert(common, count=count)
+
+    # As many rules as one alert stands for, in two groups, which an outage of the store fails alike.
+    everywhere = [Watched(f'Rule{number}', id=f'{number}', group='AB'[number % 2]) for number in range(MANY_RULES)]
+
+    def alike(failed: str, rounds: str) -> list[Series]:
+        return [*(one.failed(failed) for one in everywhere), *(one.rounds(rounds) for one in everywhere[:2])]
+
+    yield Case(
+        'one evaluation of every rule fails',
+        alike(values({zero: 0, fails: 1}, until, SCRAPE_INTERVAL), _rising((until, every))),
+        neither(fails),
+    )
+    yield Case(
+        'the first evaluation of every rule after vmalert starts fails',
+        alike(values({zero: 1}, until, SCRAPE_INTERVAL), _rising((until, every), first=1)),
+        neither(zero),
+    )
+    # An outage fails every evaluation of every rule, and the counts of it reach the store as it is back.
+    short, long = _minutes(MANY_RULES_MINUTES - 2), _minutes(RULE_FAILING_MINUTES + 5)
+    yield Case(
+        'the store is away once, for fewer minutes than raise an alert',
+        alike(_rising((fails, 0), (short, every), (until - fails - short, 0)), _rising((until, every))),
+        neither(fails),
+    )
+    once = fails + long + FAILING_AFTER + MANY_RULES_SPAN
+    yield Case(
+        'the store is away once, for longer',
+        alike(_rising((fails, 0), (long, every), (once - fails - long, 0)), _rising((once, every))),
+        [
+            *quiet(name, fails, once),
+            Check(fails + long + slack, many, [failing(MANY_RULES)]),
+            Check(once - MARGIN, many),
+        ],
+    )
+    # Every round of the gap failed and no scrape saw one: a step of each count as the gap ends.
+    away = _minutes(8) // EVALUATION_INTERVAL
+    before, gap = fails // SCRAPE_INTERVAL, _minutes(8) // SCRAPE_INTERVAL
+    after = until // SCRAPE_INTERVAL - before - gap
+    yield Case(
+        'the store and vmagent are away once',
+        alike(
+            f'0x{before} _x{gap} {away}x{after}',
+            f'0+{_number(every)}x{before} _x{gap} {_number(every * before + away)}+{_number(every)}x{after}',
+        ),
+        neither(fails),
+    )
+    # As many old failures as `increase` still reads as growth from 0 at a first sample.
+    old, unread = 9, _minutes(20) // SCRAPE_INTERVAL
+    after = until // SCRAPE_INTERVAL - before - unread
+    yield Case(
+        "a few failures from before a long gap in vmalert's scrapes",
+        alike(
+            f'{old}x{before} _x{unread} {old}x{after}',
+            f'0+{_number(every)}x{before} _x{unread} {_number(every * (before + unread))}+{_number(every)}x{after}',
+        ),
+        neither(fails),
+    )
+    yield Case(
+        'two rules of one name each fail at a third of the evaluations',
+        [
+            *(one.failed(_rising((until, every / 3))) for one in (stale, twin)),
+            stale.rounds(_rising((until, every))),
+        ],
+        neither(zero),
+    )
+    fires = FAILING_AFTER + _minutes(RULE_FAILING_MINUTES)
+    span = int(RULE_FAILING_SPAN / _minutes(1))
+    repaired = fails + fires + RULE_FAILING_SPAN / 2 + slack
+    yield Case(
+        'every evaluation fails until the rule is repaired',
+        [
+            stale.failed(_rising((fails, 0), (repaired - fails, every)) + f' {STALE}'),
+            twin.failed(f'_x{repaired // SCRAPE_INTERVAL} 0+0x60'),
+            stale.rounds(_rising((until, every))),
+        ],
+        [
+            *quiet(name, fails, fails + fires - slack),
+            Check(repaired, name, [stale.firing(rule, span)]),
+            Check(repaired + FAILING_AFTER + RULE_FAILING_SPAN / 2 + slack, name),
+            *quiet(many, fails, until),
+        ],
+        alone=[Alone(fails + fires + slack, (name, many))],
+    )
+    # Two evaluations in three fail, which reach half of the window's rounds later than every one does.
+    twice = every * 2 / 3
+    restarts = fails + _minutes(10)
+    gone = restarts // SCRAPE_INTERVAL
+    removed = fails + fires + RULE_FAILING_SPAN / 2 + 2 * slack
+    yield Case(
+        'a recording rule fails at most evaluations across a restart of vmalert, until its group is removed',
+        [
+            recording.failed(_rising((fails, 0), (restarts - fails, twice)) + f' {STALE}'),
+            recording.rounds(_rising((restarts, every)) + f' {STALE}'),
+            recording.failed(f'_x{gone} ' + _rising((removed - restarts, twice)) + f' {STALE}', VMALERT_MOVED),
+            recording.rounds(f'_x{gone} ' + _rising((removed - restarts, every)) + f' {STALE}', VMALERT_MOVED),
+        ],
+        [
+            *quiet(name, fails, fails + fires - slack),
+            Check(removed, name, [recording.firing(rule, span)]),
+            Check(removed + RULE_FAILING_SPAN, name),
+            *quiet(many, fails, until),
+        ],
+    )
+    # Five minutes away and one back, over and over.
+    outages = 9
+    ended = fails + outages * _minutes(6)
+    over = ended + FAILING_AFTER + MANY_RULES_SPAN
+    yield Case(
+        'the store goes away again and again',
+        alike(
+            _rising((fails, 0), *[(_minutes(5), every), (_minutes(1), 0)] * outages, (over - ended, 0)),
+            _rising((over, every)),
+        ),
+        [
+            *quiet(name, fails, over),
+            *quiet(many, fails, fails + FAILING_AFTER + _minutes(MANY_RULES_MINUTES) - slack),
+            *(
+                Check(at, many, [failing(MANY_RULES)])
+                for at in _minutes_between(fails + fires + slack, ended + _minutes(20))
+            ),
+            Check(over - MARGIN, many),
+        ],
+    )
+    # Eight minutes away in every half hour, of which no one outage raises an alert, and two do.
+    outages, away_for, apart = 5, _minutes(8), _minutes(30)
+    ended = fails + outages * apart
+    yield Case(
+        'the store goes away every half hour',
+        alike(
+            _rising((fails, 0), *[(away_for, every), (apart - away_for, 0)] * outages),
+            _rising((ended, every)),
+        ),
+        [
+            *quiet(name, fails, ended),
+            *quiet(many, fails, fails + apart),
+            *(Check(at, many, [failing(MANY_RULES)]) for at in _minutes_between(fails + apart + 2 * away_for, ended)),
+        ],
+    )
+    # All but one of as many rules as share an alert are broken, and the last fails for ten minutes in twenty.
+    *broken, turning = everywhere
+    turns = 4
+    joined, settled = fails + _minutes(45), fails + turns * _minutes(20)
+    end = settled + _minutes(75)
+    yield Case(
+        'the number of the rules that fail crosses the bound and back',
+        [
+            *(one.failed(_rising((fails, 0), (end - fails, every))) for one in broken),
+            turning.failed(
+                _rising((fails, 0), *[(_minutes(10), every), (_minutes(10), 0)] * turns, (end - settled, 0))
+            ),
+            *(one.rounds(_rising((end, every))) for one in everywhere[:2]),
+        ],
+        [
+            *quiet(name, joined, settled),
+            *(Check(at, many, [failing(MANY_RULES)]) for at in _minutes_between(joined, settled)),
+            Check(end - MARGIN, name, [one.firing(rule, span) for one in broken]),
+            Check(end - MARGIN, many),
+        ],
+        alone=[Alone(at, (name, many)) for at in _minutes_between(fails + fires + slack, end - MARGIN)],
     )
 
 

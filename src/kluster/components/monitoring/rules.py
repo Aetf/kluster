@@ -155,6 +155,17 @@ the alert firing. It reads the node's boot time over the whole window, so a gap 
 node exporter's series neither ends the alert nor starts it. It is `routine`,
 and its playbook is operations.md §3.
 
+**A rule whose evaluation goes on failing raises `RuleEvaluationFailing`**
+(`RULE_EVALUATION_FAILING`), whatever program declares it: vmalert counts the
+evaluations of each rule that failed and each group's rounds, and a rule is
+failing while at least half of its evaluations do. **Where ten or more rules
+go on failing, `ManyRulesFailing` is the one alert for them**
+(`MANY_RULES_FAILING`), and while it holds the alerts for each rule hold back,
+since what so many share is the store, or one change that broke them. Both
+are evaluated by the vmalert they watch, against the same store, so they
+report a refusal of some queries, and not one of every query, which ends the
+cluster's check-in instead (operations.md §6.6).
+
 **Every certificate cert-manager issues is watched by
 `CertificateRenewalOverdue`** (`CERTIFICATE_RENEWAL_OVERDUE`), whatever
 program or chart declares it: kube-state-metrics publishes each
@@ -262,6 +273,10 @@ __all__ = (
     'KUBECONFIG_COPY',
     'LINE_LENGTH',
     'LOGS_DROPPED',
+    'MANY_RULES',
+    'MANY_RULES_FAILING',
+    'MANY_RULES_MINUTES',
+    'MANY_RULES_SPAN',
     'NODE_BOOTED_WINDOW',
     'PLAYBOOK_URL_ANNOTATION',
     'POOL_DATA_PERCENT',
@@ -269,6 +284,9 @@ __all__ = (
     'POOL_READ_WINDOW',
     'POOL_SIZE',
     'READING_GROUPS',
+    'RULE_EVALUATION_FAILING',
+    'RULE_FAILING_MINUTES',
+    'RULE_FAILING_SPAN',
     'SCRAPER_DOWN',
     'SERVER_LABEL',
     'SLO_ALERTS',
@@ -1765,6 +1783,141 @@ _BOOT_TIME = readings.series('node_boot_time_seconds', job=NODE_EXPORTER_JOB)
 #: The window `MetricsDropped` counts ignored rows over.
 _ROWS_WINDOW = dt.timedelta(minutes=30)
 
+# -- The rules' own evaluation -----------------------------------------------------
+
+#: The window a rule's failed evaluations are counted over, and the share of
+#: its evaluations in it from which the rule counts as failing at that minute.
+_RULE_WINDOW = dt.timedelta(minutes=10)
+_RULE_FAILING_SHARE = 0.5
+
+#: How many minutes of the span up to now a rule is failing at before it is
+#: reported, and before it counts toward `MANY_RULES_FAILING`. The latter asks
+#: for fewer minutes of a longer span. So a rule failing for long enough to be
+#: reported counts toward the other alert already, and one of the two fires
+#: at every such minute, whichever way the number of rules has just crossed.
+#: The longer span holds two of the outages of a store that goes away every
+#: half hour, at whatever minute it is read, so the alert for them stays.
+RULE_FAILING_SPAN = dt.timedelta(minutes=30)
+RULE_FAILING_MINUTES = 15
+MANY_RULES_SPAN = dt.timedelta(minutes=60)
+MANY_RULES_MINUTES = 12
+
+#: From how many failing rules on one alert stands for all of them, so fewer
+#: than this many alerts for single rules stand at one time. It bounds the
+#: issues a reader closes by hand (cluster/architecture.md §4.3), so it is a
+#: count and no share of the rules: as rules are added it stays what it is,
+#: and the same cause, which then fails more of them, reaches it sooner. A
+#: store that is busy turns away only the rules that meet no free place: tens
+#: of them, which can stay well short of half.
+MANY_RULES = 10
+
+
+def _failed_evaluations(kind: str, label: str) -> str:
+    """How many evaluations of each rule of `kind` failed in the window, its name moved from `label` to `rule`.
+
+    A series per `id`, which tells apart two rules of one name in one group,
+    and summed over the pods of vmalert, so that a restart of it, whose counts
+    start again at 0 under another `instance`, neither hides a failure nor
+    starts the count over. The name moves because vmalert gives an alert its
+    own name under `alertname`.
+    """
+    failed = f'increase(vmalert_{kind}_rules_errors_total[{conventions.duration(_RULE_WINDOW)}])'
+    return f'label_replace(sum by ({label}, group, file, id) ({failed}), "rule", "$1", "{label}", "(.+)")'
+
+
+#: Whether each rule is failing, 1 or 0: the share of its group's rounds in the
+#: window, each of which evaluates each rule of the group once, that its
+#: evaluation failed in.
+_RULE_FAILING = (
+    f'(({_failed_evaluations("alerting", "alertname")} or {_failed_evaluations("recording", "recording")})'
+    f' / on (group, file) group_left ()'
+    f' sum by (group, file) (increase(vmalert_iteration_total[{conventions.duration(_RULE_WINDOW)}]))'
+    f' >= bool {_RULE_FAILING_SHARE})'
+)
+
+
+def _failing_minutes(span: dt.timedelta) -> str:
+    """At how many minutes of the `span` up to now each rule was failing; 0 for one that was at none."""
+    return f'sum_over_time({_RULE_FAILING}[{conventions.duration(span)}:1m])'
+
+
+#: `MANY_RULES` or more failing, which is a cause they share: the store, away
+#: or restarting over and over or turning evaluations away, or one change that
+#: broke them. One alert, and so one issue, stands for all of them.
+#:
+#: It holds on for as long as the minutes stay in its span, most of an hour
+#: after the rules are evaluated again, so a number that crosses `MANY_RULES`
+#: and back within that leaves it firing. An outage of the store of
+#: `MANY_RULES_MINUTES` or more raises it once the store is back, since no
+#: rule was evaluated for as long; a shorter one alone, and a restart, raise
+#: nothing.
+MANY_RULES_FAILING = AlertRule(
+    alert='ManyRulesFailing',
+    expr=f'count({_failing_minutes(MANY_RULES_SPAN)} >= {MANY_RULES_MINUTES}) >= {MANY_RULES}',
+    tier=Tier.ROUTINE,
+    subject=None,
+    title='很多监控规则同时计算失败',
+    meaning='最近一段时间，很多告警该响却可能没响；多半是监控存储停过、反复重启，或者忙得拒绝了查询。',
+    first_step='看 vmalert 记下的报错；那里没有，就到日志里找。多数规则报的是同一句，照那一句找对应的步骤。',
+    # Both in minutes, the unit they are compared in, where `chinese` writes the span as an hour.
+    reading=(
+        f'最近 {MANY_RULES_SPAN // dt.timedelta(minutes=1)} 分钟里，'
+        f'有 {COUNT} 条规则失败过 {MANY_RULES_MINUTES} 分钟以上'
+    ),
+    playbook=Citation('docs/operations.md', '6.6'),
+)
+
+#: A rule at least half of whose evaluations fail, and have at as many minutes
+#: of its span that no one failure and no restart reads so. It holds back
+#: while `MANY_RULES_FAILING` does.
+#:
+#: vmalert counts a rule's failed evaluation whatever failed it: the store's
+#: refusal, with 422 or with 429, or its silence, two results under one label
+#: set, or a template (`exec` in `app/vmalert/rule/alerting.go` L440-604 and
+#: `recording.go` L187-249 at VictoriaMetrics v1.150.0). It publishes the
+#: count alone and no state of the last evaluation. The count is held against
+#: the group's rounds rather than against a number, because a round has no
+#: fixed length: the rules of a group are evaluated one after another, and
+#: each one the store keeps waiting takes ten seconds of the round.
+#:
+#: The minutes are read off the counts, which vmagent delivers once the store
+#: is back, and not counted by a `for`: vmalert keeps a hold through its own
+#: failed evaluations, so a hold would run on through an outage and end in the
+#: next one's first return, however little was evaluated in between.
+#:
+#: After a gap in vmalert's scrapes, as where vmagent was away, `increase`
+#: takes what the gap held, or a few failures from before it, as growth at the
+#: first sample, which stays in the window for ten minutes: fewer than either
+#: alert asks for, so neither count is held to `counted`.
+#:
+#: One alert per rule rather than per group, so that the issue names what has
+#: gone silent, and a second rule of a group that starts failing is an issue
+#: of its own, where a change to a standing issue notifies nobody.
+#:
+#: A rule that is gone, edited or repaired leaves the span with its failures,
+#: so no alert outlives its rule by more than the span.
+#:
+#: What the two cannot see is what ends their own evaluation. A store that
+#: refuses or answers nothing, and a vmalert that is down, stop every rule,
+#: the cluster's check-in among them, and the check-in's expiry at Home
+#: Assistant is the alert (operations.md §4). Where the queries of these two
+#: are refused and the others are answered, nothing reports it: the test that
+#: holds every declared rule under the store's bound is what holds that off.
+RULE_EVALUATION_FAILING = AlertRule(
+    alert='RuleEvaluationFailing',
+    expr=(
+        f'max by (group, rule) ({_failing_minutes(RULE_FAILING_SPAN)} >= {RULE_FAILING_MINUTES})'
+        f' unless on () ({MANY_RULES_FAILING.expr})'
+    ),
+    tier=Tier.ROUTINE,
+    subject='{{ $labels.rule }}（{{ $labels.group }}）',
+    title='监控规则反复计算失败',
+    meaning='这条规则最近多半算不出结果，它盯的事情出了问题，可能不会有告警。',
+    first_step='看 vmalert 记下的这条规则的报错；那里没有，就到 vmalert 的日志里找。',
+    reading=f'最近 {chinese(RULE_FAILING_SPAN)}里有 {COUNT} 分钟在失败',
+    playbook=Citation('docs/operations.md', '6.6'),
+)
+
 #: Every rule the component declares but the scrape-target family and the
 #: kubeconfig copy's, by group (rfc-007 §7.2): the rules whose inputs that
 #: family is derived from, so a new group of rules joins this tuple
@@ -1873,6 +2026,8 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 reading=f'{chinese(_ROWS_WINDOW)}内丢 {COUNT} 行',
                 playbook=Citation('docs/operations.md', '6.1'),
             ),
+            MANY_RULES_FAILING,
+            RULE_EVALUATION_FAILING,
         ),
     ),
     RuleGroup('log-store', (LOGS_DROPPED,)),

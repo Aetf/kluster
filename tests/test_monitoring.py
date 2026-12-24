@@ -37,6 +37,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import apps_program
 import image_busybox
+import pinned_tools
 import process_sessions
 import promql_parser
 import psutil
@@ -85,7 +86,11 @@ from kluster.components.monitoring.rules import (
     ISSUE_LEG_CHECK_IN,
     KUBECONFIG_COPY,
     LINE_LENGTH,
+    MANY_RULES,
+    MANY_RULES_FAILING,
+    MANY_RULES_SPAN,
     PLAYBOOK_URL_ANNOTATION,
+    RULE_EVALUATION_FAILING,
     SCRAPER_DOWN,
     TIER_LABEL,
     TITLE_LENGTH,
@@ -1975,7 +1980,7 @@ def test_the_scrapes_the_job_names_follow_keep_the_job_they_are_derived_from(app
     """
     values = _values(applied)
     history = _history(applied)
-    specs = {name: values[name]['spec'] for name in ('vmsingle', 'vmagent', 'alertmanager')} | {
+    specs = {name: values[name]['spec'] for name in ('vmsingle', 'vmagent', 'vmalert', 'alertmanager')} | {
         'history': history['spec']
     }
 
@@ -2523,7 +2528,7 @@ SERIES_OF_A_SELECTOR = 10_000
 
 
 def test_every_declared_rules_query_fits_the_recent_stores_bound(applied: Run, wired: Recorder) -> None:
-    """A rule whose query the store refuses is an alert gone silent, and nothing raises it.
+    """A rule whose query the store refuses at every evaluation is an alert gone silent, which `RuleEvaluationFailing` reports only once it has.
 
     Every rule of `k8s-base` and of `apps`, the recording rules an alert reads
     among them. The store counts each selector alone and refuses the query on
@@ -3869,6 +3874,181 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
     assert second[0] == str(len(kept))
     assert refused
     assert (pod.held(_record(pod)) or b'').decode().splitlines() == second
+
+
+# -- What vmalert counts of a rule the store refuses -------------------------------
+#
+# `tests/test_alert_evaluation.py` holds when `RuleEvaluationFailing` and
+# `ManyRulesFailing` fire, over series it writes. These cases hold that vmalert publishes those series
+# when the store refuses it, the two pinned binaries run together.
+
+#: vmalert's binary, which the pinned `vmutils` archive holds beside
+#: `vmalert-tool` and `mise.toml` keeps off `PATH`.
+VMALERT_BINARY = 'vmalert-prod'
+
+#: The group the cases' rules are in, and its rules: an alert and a record
+#: whose selector asks for more memory than the store lends one, among rules
+#: that it answers, as many in all as one alert stands for.
+WATCHED_GROUP = 'a-group'
+WIDE = 'max_over_time(wide[10d:30s])'
+REFUSED = ('Wide', 'wide:max')
+ANSWERED = tuple(f'Answered{number}' for number in range(MANY_RULES - len(REFUSED)))
+WATCHED_RULES = (
+    *({'alert': name, 'expr': 'vector(1)'} for name in ANSWERED),
+    {'alert': 'Wide', 'expr': WIDE},
+    {'record': 'wide:max', 'expr': WIDE},
+)
+
+
+def _got(port: int, path: str) -> str:
+    """The body of a GET the program at `port` answers with success."""
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=STORE_TIMEOUT)
+    try:
+        connection.request('GET', path)
+        response = connection.getresponse()
+        body = response.read().decode()
+        assert response.status < 300, f'{path}: {response.status} {body[:300]}'
+        return body
+    finally:
+        connection.close()
+
+
+def _imported(port: int, lines: str, at: float) -> None:
+    """Write `lines`, in the exposition format, to the store at `port` as of `at`, and make them searchable."""
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=STORE_TIMEOUT)
+    try:
+        connection.request('POST', f'/api/v1/import/prometheus?timestamp={int(at * 1000)}', body=lines.encode())
+        response = connection.getresponse()
+        body = response.read()
+        assert response.status < 300, body
+    finally:
+        connection.close()
+    _ = _got(port, '/internal/force_flush')
+
+
+def _sample(exposition: str, metric: str) -> float:
+    """The one sample of `metric`, a series with no label, in `exposition`."""
+    (value,) = [float(line.rsplit(' ', 1)[1]) for line in exposition.splitlines() if line.startswith(f'{metric} ')]
+    return value
+
+
+def _vmalerts_counts(exposition: str) -> dict[str, float]:
+    """Each series vmalert counts evaluations in, and its value."""
+    return {
+        series: float(value)
+        for series, value in (line.rsplit(' ', 1) for line in exposition.splitlines() if line.startswith('vmalert_'))
+        if re.match(r'vmalert_((alerting|recording)_rules_errors|iteration)_total\{', series)
+    }
+
+
+@contextlib.contextmanager
+def _every_place_taken(port: int) -> Generator[None]:
+    """The store at `port` with each of its request places held, by an export nobody reads.
+
+    A request holds its place until its answer is sent, and one series whose
+    name is repeated beside each of its samples is more than the sockets
+    between the two hold.
+    """
+    now = int(time.time()) - 3600
+    label = 'x' * 4000
+    _imported(port, ''.join(f'filler{{of="{label}"}} 1 {(now + at) * 1000}\n' for at in range(3000)), now)
+    query = urlencode({'match[]': 'filler', 'max_rows_per_line': 1, 'start': now - 1})
+    with contextlib.ExitStack() as held:
+        for _ in range(memory.RECENT_QUERIES_AT_ONCE):
+            unread = held.enter_context(socket.socket())
+            unread.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            unread.connect(('127.0.0.1', port))
+            unread.sendall(f'GET /api/v1/export?{query} HTTP/1.1\r\nHost: store\r\n\r\n'.encode())
+        deadline = time.monotonic() + STORE_TIMEOUT
+        while _sample(_got(port, '/metrics'), 'vm_concurrent_select_current') < memory.RECENT_QUERIES_AT_ONCE:
+            assert time.monotonic() < deadline, f'the exports did not take every place within {STORE_TIMEOUT:g}s'
+            time.sleep(0.05)
+        yield
+
+
+@pytest.mark.parametrize(
+    ('busy', 'status', 'failing', 'reported'),
+    [(False, 422, REFUSED, set(REFUSED)), (True, 429, (*ANSWERED, *REFUSED), {None})],
+    ids=['past the bound of a query', 'every request place taken'],
+)
+def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it(
+    applied: Run,
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    tmp_path: Path,
+    busy: bool,
+    status: int,
+    failing: Sequence[str],
+    reported: set[str | None],
+) -> None:
+    """The declared expressions, over what vmalert publishes, report each rule the store refused where it refused a few, and the one alert for all where it refused as many as that stands for.
+
+    The store is started with the arguments the program gives the recent one,
+    but that it keeps a request waiting for a fifth of a second. What
+    vmalert counted once each refusal shows is written to the store as the
+    growth of each minute of the longer span, and the store is asked the two
+    expressions.
+    """
+    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
+    store = image_busybox.copied(image_busybox.pinned('metrics-history'), STORE_BINARY, cache)
+    vmalert = Path(pinned_tools.located('vmalert-tool')).resolve().with_name(VMALERT_BINARY)
+    group = tmp_path / 'rules.yaml'
+    group.write_text(yaml.safe_dump({'groups': [{'name': WATCHED_GROUP, 'rules': list(WATCHED_RULES)}]}))
+    serving = [
+        str(store),
+        '-httpListenAddr=127.0.0.1:0',
+        f'-storageDataPath={tmp_path / "store"}',
+        *(f'-{flag}={value}' for flag, value in _values(applied)['vmsingle']['spec']['extraArgs'].items()),
+        '-search.maxQueueDuration=200ms',
+        '-loggerLevel=ERROR',
+    ]
+    unheard = process_sessions.DEVNULL
+    now = time.time()
+    with process_sessions.started(serving, stdout=unheard, stderr=unheard) as running:
+        port = _listening(running.pid)
+        _healthy(port)
+        _imported(port, ''.join(f'wide{{pod="{number}"}} 1\n' for number in range(100)), now - 60)
+        evaluating = [
+            str(vmalert),
+            f'-rule={group}',
+            f'-datasource.url=http://127.0.0.1:{port}',
+            f'-remoteWrite.url=http://127.0.0.1:{port}',
+            '-notifier.blackhole',
+            '-evaluationInterval=1s',
+            '-httpListenAddr=127.0.0.1:0',
+            '-loggerLevel=ERROR',
+        ]
+        with (
+            _every_place_taken(port) if busy else contextlib.nullcontext(),
+            process_sessions.started(evaluating, stdout=unheard, stderr=unheard) as evaluator,
+        ):
+            published = _listening(evaluator.pid)
+            deadline = time.monotonic() + STORE_TIMEOUT
+            while True:
+                counts = _vmalerts_counts(_got(published, '/metrics'))
+                counted = {name for name in failing if any(f'"{name}"' in it and counts[it] > 0 for it in counts)}
+                if counted == set(failing):
+                    break
+                assert time.monotonic() < deadline, f'vmalert counted {counted} alone within {STORE_TIMEOUT:g}s'
+                time.sleep(0.05)
+            states = json.loads(_got(published, '/api/v1/rules'))['data']['groups'][0]['rules']
+        minutes = int(MANY_RULES_SPAN / dt.timedelta(minutes=1))
+        for minute in range(minutes + 1):
+            lines = ''.join(f'{series} {value * minute}\n' for series, value in counts.items())
+            _imported(port, lines, now - 60 * (minutes + 1 - minute))
+        found = [
+            row['metric'].get('rule')
+            for alert in (MANY_RULES_FAILING, RULE_EVALUATION_FAILING)
+            for row in json.loads(
+                _got(port, '/api/v1/query?' + urlencode({'query': alert.expr, 'time': now - 60, 'step': '5m'}))
+            )['data']['result']
+        ]
+
+    assert len(found) == len(reported)
+    assert set(found) == reported
+    said = {rule['name']: rule['lastError'] for rule in states if rule['health'] != 'ok'}
+    assert set(said) == set(failing)
+    assert all(f'unexpected response code {status} ' in error for error in said.values()), said
 
 
 # -- The scheduled-job family ------------------------------------------------------
