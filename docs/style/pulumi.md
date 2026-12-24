@@ -286,11 +286,12 @@ is the shape this rule replaces: every combination becomes a value to
 name, and a value that means nothing is one more to refuse by hand.
 `Exposure` is the instance (declarative/dns.md §5): which Gateway is
 three peer fields, `internet`, `lan` and `media`, and how is the row's
-type, so a gate is a field of what `internet` takes behind the proxy
-and nowhere else, and a reason for publishing past the proxy is a value
-of `internet` alone. What a type still cannot say is refused where the
-row is constructed, so the module holding a census that breaks it does
-not load; a relation between rows stays an invariant of the census.
+type, so a reason for publishing past the proxy is a value of `internet`
+alone, and a route's gate, which does not turn on how its name is
+published, is a field of its own. What a type still cannot say is
+refused where the row is constructed, so the module holding a census
+that breaks it does not load; a relation between rows stays an invariant
+of the census.
 
 **A census is the source of truth, and no test restates it.** A check
 that holds one reader of a census against another agrees with whatever

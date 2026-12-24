@@ -52,7 +52,7 @@ from kluster.components.apps.storage import (
     claim,
     nas_claim,
 )
-from kluster.conventions.routes import Exposure, Proxied, Route
+from kluster.conventions.routes import Exposure, Route
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
@@ -169,7 +169,7 @@ def _route(exposure: Exposure) -> Route:
     (row,) = exposure.routes
     if not isinstance(row, Route):
         raise ValueError(f'shoko is reached by a route row, and its exposure holds a {type(row).__name__}')
-    if row.internet is not None and not (isinstance(row.internet, Proxied) and row.internet.gate is not None):
+    if row.ungated_on_internet:
         raise ValueError(
             f'the route {row.host!r} reaches shoko from outside with no gate, and its own sign-in is all that guards '
             'its interface'

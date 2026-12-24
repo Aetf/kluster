@@ -12,7 +12,7 @@ refuses, and the audience's own spelling.
 import pytest
 
 from kluster import conventions
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Held, Proxied, Route
+from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Held, Route
 
 
 @pytest.mark.parametrize(
@@ -55,7 +55,7 @@ def test_a_resource_servers_audience_is_the_address_a_connector_is_given() -> No
 @pytest.mark.parametrize(
     'routes',
     [
-        (Route('memory', internet=Proxied(gate=Gate.SESSION)),),
+        (Route('memory', internet=PROXIED, gate=Gate.SESSION),),
         (Route('memory', lan=REWRITE),),
         (Route('memory', internet=PROXIED, zones=(conventions.ZONE_PRIMARY, 'unlimitedcodeworks.xyz')),),
         (Route('memory', internet=PROXIED, zones=('unlimitedcodeworks.xyz',)),),

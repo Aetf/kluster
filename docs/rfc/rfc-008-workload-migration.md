@@ -1319,6 +1319,10 @@ class Exposure:  # how one application is reached
     device: Device | None = None
 ```
 
+> **Updated:** 2026-12-23. `gate` is a field of `Route`, `None` for no
+> gate, and `Proxied` has no field: whether a name is gated is independent
+> of how it is published ([declarative/dns.md](../declarative/dns.md) §5).
+
 `PROXIED`, `REWRITE` and `BARE` are the plain values. `EXPOSURES` in
 `conventions.routes` maps each application to its `Exposure` and is the
 census; the rows `dns`, `physical` and `k8s-base` read derive from it. A
@@ -1340,6 +1344,13 @@ review would have had to catch:
 *   a gate on a home Gateway, on a name the pod terminates, or on a raw
     port: it is a field of `Proxied`, which only `Route.internet` takes.
     No row wants a gate on a direct name, so `Direct` has none;
+
+    > **Updated:** 2026-12-23. `gate` is a field of `Route`, so a name
+    > published `Direct` takes one as a `Proxied` name does: the filter asks
+    > the portal whichever way a request reached the Gateway. A gate on a
+    > `Route` that is not on `internet` is refused where the row is
+    > constructed ([declarative/dns.md](../declarative/dns.md) §5).
+
 *   a bare name on a row not on `lan`, or on a passthrough, which holds
     no request to redirect: `Bare` is a value of `Route.lan` alone. The
     IoT VLAN reaches 443 alone, so a redirect on port 80 is no use on
@@ -1499,6 +1510,11 @@ it.
 | shoko | `Route('shoko', lan=REWRITE)` | |
 | hath | | `Port('hath', 60011, TCP, internet=Dedicated())` |
 | emailproxy | | `Port('imap', 1993, TCP, lan=Vip('imap'))` |
+
+> **Updated:** 2026-12-23. A row states its gate beside `internet`:
+> `Route('dav', internet=PROXIED, gate=BASIC)`, and `gate=SESSION` on
+> `bt`, `sync` and `spool`, since `Proxied` has no field
+> ([declarative/dns.md](../declarative/dns.md) §5).
 
 Two things the rows need of the platform:
 

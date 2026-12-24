@@ -99,7 +99,7 @@ from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
 from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
-from kluster.conventions.routes import Exposure, Held, Port, Proxied, Route, SiteForward
+from kluster.conventions.routes import Exposure, Held, Port, Route, SiteForward
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
@@ -297,7 +297,7 @@ def _route(exposure: Exposure) -> Route:
     row = held.row if isinstance(held, Held) else held
     if not isinstance(row, Route):
         raise ValueError('qbittorrent is served at a route row, which the Gateways terminate TLS for')
-    if row.internet is not None and not (isinstance(row.internet, Proxied) and row.internet.gate is not None):
+    if row.ungated_on_internet:
         raise ValueError(
             f'the route {row.host!r} reaches qbittorrent from outside with no gate, and its interface can run a program'
         )

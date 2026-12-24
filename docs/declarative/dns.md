@@ -938,7 +938,7 @@ mean something. *How* is the row's type:
 
 | Row | What it is | `internet` | `lan` | `media` |
 | --- | --- | --- | --- | --- |
-| a `Route` | HTTPS by name, in each zone it names | `Proxied`, with an optional gate, or `Direct`, with its reason | `Rewrite`, or `Bare` | `Rewrite` |
+| a `Route` | HTTPS by name, in each zone it names, with an optional gate on `internet` | `Proxied`, or `Direct`, with its reason | `Rewrite`, or `Bare` | `Rewrite` |
 | a `Passthrough` | TLS the pod terminates, on 443, by name, in the primary | `Direct` | `Rewrite` | `Rewrite` |
 | a `PortRedirect` | HTTPS on 443, by name, in the primary, answered with a redirect to the same name at a raw port of its exposure | `Direct` | `Rewrite` | `Rewrite` |
 | an `Apex` | a website's apex, in each zone it names | set by the type, its address the web origin's (§2) | none | none |
@@ -947,8 +947,8 @@ mean something. *How* is the row's type:
 Setting a field chooses that Gateway, and the field's type carries what
 only that Gateway and that way of reaching it mean, so a combination
 that means nothing cannot be written: a reason to publish direct is a
-value of `internet` alone, a gate a field of what `internet` takes
-behind the proxy, a bare name a value of `lan` on a `Route`, a heard
+value of `internet` alone, a gate a field of a `Route` alone, a bare
+name a value of `lan` on a `Route`, a heard
 side a value of a home field on a `Port`, and one Gateway on a row is
 one field. The rule behind the shape is style/pulumi.md's ("Data").
 
@@ -962,7 +962,8 @@ answered at every path.
 
 **What a type cannot say is refused where the row is constructed**, so
 the module holding a census that breaks it does not load: a row with no
-Gateway set, and an `Exposure` with nothing in it; `lan` and `media` on
+Gateway set, and an `Exposure` with nothing in it; a gate on a `Route`
+that is not on `internet`, since the home has none; `lan` and `media` on
 one row, since a name has one rewrite and the media VIP already answers
 every home network the LAN VIP does; two `Route`s in one `Exposure`, one
 on `internet` alone and one on a home Gateway alone, held or not, which
@@ -1020,10 +1021,14 @@ the zone's wildcard listener, and becomes one when the pinned Cilium can
 (the comment on its pin in `Pulumi.yaml`).
 
 **A gate belongs to `internet`, since the home has none.** It is the
-`gate` of `Proxied` — the portal's session, or HTTP Basic for a client
+`gate` of a `Route` — the portal's session, or HTTP Basic for a client
 that cannot follow a redirect — declared on the row, so the census says
 which names are gated, and a gated name's home side is answered ungated
-(cluster-infra.md §2).
+(cluster-infra.md §2). **Whether a name is gated and how its record is
+published are independent**: the gate is a filter on the row's route,
+which asks the portal whichever way a request reached the Gateway, so a
+row published `Direct` takes a gate as a `Proxied` one does, and what
+reads the one never asks the other.
 
 **A held row is the legacy VPS's until its cut.** `Held` wraps a
 `Route`, a `Passthrough`, a `PortRedirect`, or a raw port's `Host` while a

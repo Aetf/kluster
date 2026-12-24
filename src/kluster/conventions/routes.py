@@ -135,9 +135,7 @@ class Gate(Enum):
 
 @dataclass(frozen=True)
 class Proxied:
-    """On `internet`: published behind the proxy, gated or not."""
-
-    gate: Gate | None = None
+    """On `internet`: published behind the proxy."""
 
 
 @dataclass(frozen=True)
@@ -179,7 +177,7 @@ def bare_names(label: str) -> tuple[str, str]:
     return (label, f'{label}.{DEVICE_PLANE_ZONE}')
 
 
-#: The plain values: proxied with no gate, and the two home sides.
+#: The plain values: published behind the proxy, and the two home sides.
 PROXIED = Proxied()
 REWRITE = Rewrite()
 BARE = Bare()
@@ -229,6 +227,11 @@ class Route:
     internet: Proxied | Direct | None = None
     lan: Rewrite | Bare | None = None
     media: Rewrite | None = None
+    gate: Gate | None = None
+    """What the gate asks the portal for, on `internet`; `None` for no gate.
+    It is independent of how `internet` publishes the name, behind the proxy
+    or past it, since the Gateway asks the portal whichever way a request came
+    (declarative/dns.md §5)."""
     zones: tuple[str, ...] = PRIMARY_ONLY
     """Which zones serve the application. The default is the primary alone: a
     name costs a certificate in every zone it is published in, so a row names
@@ -253,6 +256,8 @@ class Route:
         if self.internet is None and self.lan is None and self.media is None:
             raise ValueError(f'{what} sets no Gateway')
         _refuse_sides(self.lan, self.media, what=what)
+        if self.gate is not None and self.internet is None:
+            raise ValueError(f'{what} has a gate and is not on `internet`; the home has no gate')
         if not self.zones:
             raise ValueError(f'{what} is published in no zone')
         for path in self.paths:
@@ -260,6 +265,11 @@ class Route:
                 raise ValueError(f'{what} admits the path {path!r}, which no route of the Gateway API matches whole')
         if len(set(self.paths)) != len(self.paths):
             raise ValueError(f'{what} admits a path twice')
+
+    @property
+    def ungated_on_internet(self) -> bool:
+        """Whether the application is reached from the internet with no gate in front of it, however its name is published."""
+        return self.internet is not None and self.gate is None
 
 
 @dataclass(frozen=True)
@@ -569,7 +579,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # name's record is the discovery server's redirect's, the one row by
         # name on it.
         'syncthing': Exposure(
-            routes=(Route('sync', internet=Proxied(Gate.SESSION), answers=Answers.HELD_OPEN),),
+            routes=(Route('sync', internet=PROXIED, gate=Gate.SESSION, answers=Answers.HELD_OPEN),),
             ports=(Port('syncthing', 22000, Transports.TCP_AND_UDP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
         # The discovery server, on a port of its own at the balancer and at
@@ -615,7 +625,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # follow a redirect.
         'splitpro': Exposure(routes=(Route('split', internet=PROXIED),)),
         'matrix': Exposure(routes=(Route('matrix', internet=PROXIED, answers=Answers.HELD_OPEN),)),
-        'webdav': Exposure(routes=(Route('dav', internet=Proxied(Gate.BASIC)),)),
+        'webdav': Exposure(routes=(Route('dav', internet=PROXIED, gate=Gate.BASIC),)),
         # Wave B's devices, each answered by a relay to it (rfc-008 §4.1,
         # §5.5): Home Assistant, through the proxy and at home on `media`,
         # which every home network reaches, the IoT VLAN among them, holding
@@ -659,7 +669,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         'golinks': Exposure(routes=(Route('go', lan=BARE),)),
         'emailproxy': Exposure(ports=(Port('imap', 1993, Transports.TCP, lan=Vip('imap')),)),
         'spoolman': Exposure(
-            routes=(Route('spool', internet=Proxied(Gate.SESSION), media=REWRITE, answers=Answers.HELD_OPEN),)
+            routes=(Route('spool', internet=PROXIED, media=REWRITE, gate=Gate.SESSION, answers=Answers.HELD_OPEN),)
         ),
         # The memory service, a resource server of the portal
         # (declarative/workloads.md §4): through the proxy with no gate, in

@@ -93,7 +93,7 @@ from urllib.parse import urlsplit
 from kluster.conventions.cluster import MONITORING_NAMESPACE
 from kluster.conventions.dns import ALL_ZONES, ZONE_PRIMARY
 from kluster.conventions.gateway import LEGACY_VHOSTS
-from kluster.conventions.routes import Exposure, Held, Proxied, Route
+from kluster.conventions.routes import Exposure, Held, Route
 from kluster.conventions.site import LAN_POOL
 
 __all__ = (
@@ -354,7 +354,7 @@ def portal_row(exposure: Exposure) -> Route:
             'the portal is reached at one route on `internet`, in the primary zone, where its session cookie is set'
         )
     (row,) = served
-    if isinstance(row.internet, Proxied) and row.internet.gate is not None:
+    if row.gate is not None:
         raise ValueError(f'the portal at {row.host!r} is gated by itself, so nobody could reach it to sign in')
     if row.lan is None:
         raise ValueError(
@@ -574,7 +574,7 @@ def resource_row(exposure: Exposure) -> Route:
     if len(served) != 1 or served[0].zones != (ZONE_PRIMARY,):
         raise ValueError('a resource server is called at one route on `internet`, in the primary zone alone')
     (row,) = served
-    if isinstance(row.internet, Proxied) and row.internet.gate is not None:
+    if row.gate is not None:
         raise ValueError(
             f'the resource server at {row.host!r} is gated, and its callers hold a token and no portal session'
         )

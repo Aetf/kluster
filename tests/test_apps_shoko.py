@@ -63,7 +63,7 @@ SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 
 
 #: The same, reached from outside too, behind the portal's session.
-GATED = Exposure(routes=(Route('sk-library', internet=Proxied(Gate.SESSION), lan=REWRITE),))
+GATED = Exposure(routes=(Route('sk-library', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),))
 
 
 #: The label a container started here carries, and so the census of what a run

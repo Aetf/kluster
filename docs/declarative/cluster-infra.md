@@ -1470,8 +1470,9 @@ All decided behavior from architecture.md §3, expressed as config:
     apps without native auth (qbittorrent Web UI, spoolman, …) get
     SSO-gated from the internet — the legacy traefik forward-auth
     middleware's successor. The gate is declared on the row, as the
-    `gate` of its `internet` side behind the proxy (dns.md §5), and it
-    applies to that side alone: the home has no gate, so a gated name's
+    `gate` of a `Route`, whichever way the row's name is published, behind
+    Cloudflare's proxy or past it (dns.md §5), and it applies to the
+    row's `internet` side alone: the home has no gate, so a gated name's
     home side is answered ungated. Each form of the gate asks the portal
     at an endpoint of its own (`kluster.components.apps.exposure.PORTAL`): the session
     form, which redirects a browser to sign in, and the Basic form, which
@@ -1520,10 +1521,11 @@ All decided behavior from architecture.md §3, expressed as config:
     does, and which an access rule admits the administrators alone to.
     The CronJob `auth-canary` requests that path every five minutes with
     no credential, at the portal's public name. The portal is published
-    behind the proxy, so the request goes the way of a gated route's
-    visitor: out of the cluster to Cloudflare's edge, and back through
-    the balancer to a cloud node's Envoy, whose check crosses to the
-    portal at home. At an address the cluster holds, it would be
+    behind the proxy, so the request goes out of the cluster to
+    Cloudflare's edge, and back through the balancer to a cloud node's
+    Envoy, where a gated route's visitor arrives whichever way the
+    route's name is published, and whose check crosses to the portal at
+    home. At an address the cluster holds, it would be
     answered on the caller's own node (cluster/architecture.md §3.2),
     whose Envoy answers no visitor from the internet, so Authelia's
     component refuses a portal published past the proxy. The CronJob's

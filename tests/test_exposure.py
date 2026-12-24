@@ -15,7 +15,7 @@ from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
 from kluster.components.apps.exposure import PORTAL, Backend, check_allow, route
-from kluster.conventions.routes import BARE, Gate, Proxied, Route
+from kluster.conventions.routes import BARE, PROXIED, Gate, Route
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
@@ -42,7 +42,7 @@ async def _rules(row: Route) -> dict[str, dict[str, Any]]:
 async def test_a_row_that_names_its_paths_is_answered_at_those_alone_on_every_gateway() -> None:
     """The gated route and the home's alike, each path matched whole: one that matched by prefix would admit what is under it."""
     paths = ('/api', '/.well-known/api')
-    rules = await _rules(Route('it', internet=Proxied(Gate.SESSION), lan=BARE, paths=paths))
+    rules = await _rules(Route('it', internet=PROXIED, lan=BARE, gate=Gate.SESSION, paths=paths))
     forwarding = {name: rule for name, rule in rules.items() if 'backendRefs' in rule}
 
     assert set(forwarding) == {conventions.GATEWAY_INTERNET, conventions.GATEWAY_LAN}
@@ -53,7 +53,7 @@ async def test_a_row_that_names_its_paths_is_answered_at_those_alone_on_every_ga
 @pytest.mark.asyncio
 async def test_a_row_that_names_no_path_is_answered_at_every_one() -> None:
     """A rule with no match at all is what the Gateway API reads as every path."""
-    rules = await _rules(Route('it', internet=Proxied(Gate.SESSION), lan=BARE))
+    rules = await _rules(Route('it', internet=PROXIED, lan=BARE, gate=Gate.SESSION))
 
     assert rules
     assert all('matches' not in rule for rule in rules.values())

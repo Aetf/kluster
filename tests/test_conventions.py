@@ -805,6 +805,10 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.Port('cast', 8009, conventions.Transports.TCP, lan=routes.Vip('cast'), media=routes.Vip('cast')),
         lambda: routes.Port('cast', 8009, conventions.Transports.TCP, media=routes.Vip('cast')),
     ),
+    'a gate off internet': (
+        lambda: routes.Route('photos', lan=routes.REWRITE, gate=routes.Gate.SESSION),
+        lambda: routes.Route('photos', internet=REASON, lan=routes.REWRITE, gate=routes.Gate.SESSION),
+    ),
     'an empty reason': (lambda: routes.Direct(''), lambda: routes.Direct('a reason')),
     'a route in no zone': (
         lambda: routes.Route('photos', internet=routes.PROXIED, zones=()),
@@ -1479,7 +1483,7 @@ def _clients_served_otherwise(
         if (own in exposures and all(application != own for application, _ in rows)) or any(
             application != own
             or row.internet is None
-            or (isinstance(row.internet, routes.Proxied) and row.internet.gate is not None)
+            or (isinstance(row, routes.Route) and row.gate is not None)
             or row.zones != (client.zone,)
             for application, row in rows
         ):
@@ -1521,7 +1525,7 @@ def test_every_clients_host_is_its_applications_ungated_route_on_internet_in_its
     assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(served,))}, paired) == ['immich']
     # Gated, on a home Gateway alone, and in a second zone beside.
     for row in (
-        routes.Route('photos', internet=routes.Proxied(routes.Gate.SESSION)),
+        routes.Route('photos', internet=routes.PROXIED, gate=routes.Gate.SESSION),
         routes.Route('photos', lan=routes.REWRITE),
         routes.Route('photos', internet=routes.PROXIED, zones=(conventions.ZONE_PRIMARY, 'unlimitedcodeworks.xyz')),
     ):
@@ -1717,7 +1721,7 @@ def _connectors_with_no_audience(
 
 def test_every_connectors_resource_server_is_an_ungated_route_on_internet_in_the_primary_zone_alone() -> None:
     """A connector's caller holds a token and no portal session, so a gate in front of its resource server refuses every call."""
-    gated = routes.Exposure(routes=(routes.Route('memory', internet=routes.Proxied(routes.Gate.SESSION)),))
+    gated = routes.Exposure(routes=(routes.Route('memory', internet=routes.PROXIED, gate=routes.Gate.SESSION),))
     served = routes.Exposure(routes=(routes.Route('memory', internet=routes.PROXIED),))
 
     assert _connectors_with_no_audience(sso.CONNECTORS, conventions.routes.EXPOSURES) == []

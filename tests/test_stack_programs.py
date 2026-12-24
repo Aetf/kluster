@@ -57,7 +57,6 @@ from kluster.conventions.routes import (
     Held,
     Passthrough,
     PortRedirect,
-    Proxied,
     Route,
 )
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
@@ -650,10 +649,10 @@ def test_every_gated_route_apps_declares_may_name_the_portal_across_namespaces(a
 def _gated_names() -> list[tuple[str, Gate]]:
     """Each name a row of the census publishes behind a gate, held or not, with the form of its gate."""
     return [
-        (f'{row.host}.{zone}', row.internet.gate)
+        (f'{row.host}.{zone}', row.gate)
         for exposure in conventions.routes.EXPOSURES.values()
         for row in map(conventions.routes.unwrapped, exposure.routes)
-        if isinstance(row, Route) and isinstance(row.internet, Proxied) and row.internet.gate is not None
+        if isinstance(row, Route) and row.gate is not None
         for zone in row.zones
     ]
 

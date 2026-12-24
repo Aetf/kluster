@@ -10,14 +10,14 @@ from kluster import conventions
 from kluster.components.apps import qbittorrent as qbittorrent_app
 from kluster.components.apps.qbittorrent import Qbittorrent
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
-from kluster.conventions.routes import REWRITE, Exposure, Gate, Port, Proxied, Route, SiteForward
+from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Port, Route, SiteForward
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
 #: The server's interface, gated from outside and at home, and its peer port.
 PEER = Port('qb-peer', 41234, conventions.Transports.TCP_AND_UDP, internet=SiteForward())
-SERVER = Exposure(routes=(Route('qb-ui', internet=Proxied(Gate.SESSION), lan=REWRITE),), ports=(PEER,))
+SERVER = Exposure(routes=(Route('qb-ui', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),), ports=(PEER,))
 #: seedwatch's interface, at home.
 WATCH = Exposure(routes=(Route('qb-watch', lan=REWRITE),))
 

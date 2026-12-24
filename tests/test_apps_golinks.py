@@ -53,7 +53,9 @@ SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 #: The same, rewritten without a bare label.
 FULL = Exposure(routes=(Route('gl-links', lan=REWRITE),))
 #: The same, reached from outside too, behind the portal's session.
-GATED = Exposure(routes=(Route('gl-links', internet=Proxied(Gate.SESSION), lan=BARE),))
+GATED = Exposure(
+    routes=(Route('gl-links', internet=Direct('a gated name past the proxy'), lan=BARE, gate=Gate.SESSION),)
+)
 
 
 async def _declared(exposure: Exposure) -> Recorder:

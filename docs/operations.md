@@ -8158,12 +8158,13 @@ with no credential, from a pod at home; the path is a static responder in the sa
 behind a route of its own whose filter is the session form of the gate,
 asking the portal in `serving-system` across namespaces through the
 portal's `ReferenceGrant`, as every gated route does. The request goes
-the way of a visitor's: out over the home uplink to Cloudflare, and
-through the balancer to the Envoy of one cloud node, which asks the
-portal at home. A run passes on a refusal alone, a `401` or a `302` to
-the portal. A failed run is any other answer, or none, and every gated
-route rides the same filter, so the failed alert is the time from which
-no gated route is known to refuse a request that carries no session.
+out over the home uplink to Cloudflare, and through the balancer to the
+Envoy of one cloud node, which asks the portal at home. A gated route's
+visitor from the internet is answered by those Envoys too. A run passes
+on a refusal alone, a `401` or a `302` to the portal. A failed run is any
+other answer, or none, and every gated route rides the same filter, so
+the failed alert is the time from which no gated route is known to refuse
+a request that carries no session.
 
 **A fault on one cloud node fails some runs and not others**, since the
 balancer picks a node for each connection: `AuthCanaryFailed` comes and

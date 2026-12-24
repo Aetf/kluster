@@ -95,7 +95,6 @@ from kluster.conventions.routes import (
     Passthrough,
     Port,
     PortRedirect,
-    Proxied,
     Route,
     SiteForward,
     Vip,
@@ -431,16 +430,16 @@ def route(
 
     Each route names the row's host in each of its zones and attaches to its
     Gateway by hostname, which picks out that zone's wildcard listener
-    (rfc-007 §5.2). **The gate is `internet`'s alone**: a `Proxied` side with
-    a gate puts the authentication filter ahead of the backend on that route
-    and on no other, since the home has no gate (dns.md §5), so a gated
-    name's home side is answered ungated. Every route that forwards a
-    request without a gate removes the portal's identity headers from it
-    (`identity_stripped`). A `Bare` home side adds one more route on
-    `lan-gw`: the row's bare names (`bare_names`), each at that Gateway's
-    plain HTTP listener for it (`bare_listener`), answered with a redirect to
-    the name in the row's first zone over HTTPS, since a bare name has no
-    certificate.
+    (rfc-007 §5.2). **The gate is `internet`'s alone**: a gated row puts the
+    authentication filter ahead of the backend on that route, whichever way
+    its name is published, and on no other, since the home has no gate
+    (dns.md §5), so a gated name's home side is answered ungated. Every route
+    that forwards a request without a gate removes the portal's identity
+    headers from it (`identity_stripped`). A `Bare` home side adds one more
+    route on `lan-gw`: the row's bare names (`bare_names`), each at that
+    Gateway's plain HTTP listener for it (`bare_listener`), answered with a
+    redirect to the name in the row's first zone over HTTPS, since a bare
+    name has no certificate.
 
     **A row that names its paths is answered at those alone**, matched whole,
     on each of its Gateways alike, gated or not; the Gateway answers `404` at
@@ -467,9 +466,7 @@ def route(
         for path in row.paths
     ] or None
     for gateway in row_gateways(row):
-        gate = (
-            row.internet.gate if gateway == conventions.GATEWAY_INTERNET and isinstance(row.internet, Proxied) else None
-        )
+        gate = row.gate if gateway == conventions.GATEWAY_INTERNET else None
         _ = crds.gateway.v1.HTTPRoute(
             f'{resource_name}-{gateway}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),

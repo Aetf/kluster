@@ -64,7 +64,6 @@ from kluster.conventions.routes import (
     Passthrough,
     Port,
     PortRedirect,
-    Proxied,
     Route,
     SiteForward,
     Vip,
@@ -112,8 +111,8 @@ FRONTS = Fronts(
 #: The applications this suite exposes, one per shape, by the namespace each
 #: is declared in.
 EXPOSURES: dict[str, Exposure] = {
-    'shop': Exposure(routes=(Route('shop', internet=Proxied(Gate.SESSION), lan=REWRITE),)),
-    'dav': Exposure(routes=(Route('dav', internet=Proxied(Gate.BASIC)),)),
+    'shop': Exposure(routes=(Route('shop', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),)),
+    'dav': Exposure(routes=(Route('dav', internet=PROXIED, gate=Gate.BASIC),)),
     'tv': Exposure(
         routes=(Route('tv', internet=PROXIED, media=REWRITE),),
         ports=(Port('tv-discovery', 7359, conventions.Transports.UDP, media=Heard()),),
@@ -772,15 +771,14 @@ def test_each_record_is_a_cname_to_the_anchor_the_dns_stack_declares(exposed: Re
 @pytest.mark.parametrize(
     ('name', 'proxied'),
     [
-        (f'shop.{conventions.ZONE_PRIMARY}', True),
         ('www.a.example', True),
         (f'upload.{conventions.ZONE_PRIMARY}', False),
         (f'peer.{conventions.ZONE_PRIMARY}', False),
     ],
-    ids=['gated', 'proxied', 'direct', 'raw-port-host'],
+    ids=['proxied', 'direct', 'raw-port-host'],
 )
 def test_a_record_is_proxied_exactly_where_its_row_is(exposed: Recorder, name: str, proxied: bool) -> None:
-    """`Proxied` behind the proxy, gated or not; `Direct` and a raw port's host past it, which a raw port needs."""
+    """`Proxied` behind the proxy; `Direct` and a raw port's host past it, which a raw port needs."""
     assert records(exposed)[name]['proxied'] is proxied
 
 

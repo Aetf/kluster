@@ -72,6 +72,7 @@ from kluster.components.apps.authelia import (
     CONFIGURATION,
     NAMESPACE,
     SECRETS,
+    AccessRule,
     Admission,
     Group,
     User,
@@ -130,7 +131,7 @@ async def portal() -> Recorder:
         for gate in Gate:
             _ = route(
                 f'gated-{gate.value}',
-                Route(f'gated-{gate.value}', internet=Proxied(gate=gate)),
+                Route(f'gated-{gate.value}', internet=PROXIED, gate=gate),
                 namespace=GATED,
                 backend=Backend(service='application', port=80),
             )
@@ -635,7 +636,7 @@ def test_a_subject_that_names_nobody_is_refused(build: Any) -> None:
 
 
 #: A census of one gated row and one ungated, and an admission for each name.
-_CENSUS = (Exposure(routes=(Route('gated', internet=Proxied(Gate.SESSION)), Route('open', internet=PROXIED))),)
+_CENSUS = (Exposure(routes=(Route('gated', internet=PROXIED, gate=Gate.SESSION), Route('open', internet=PROXIED))),)
 _ADMIT = Admission(Group('users'), Factor.ONE)
 
 
@@ -650,6 +651,25 @@ def test_an_admission_on_no_gated_row_or_a_gated_row_with_none_is_refused(
     """A rule exists for each gated row and no other name: one on a name the gate does not guard is refused, and so is a gated row that would deny everyone."""
     with pytest.raises(ValueError, match=rf"\['{named}'\]"):
         _ = access_rules(_CENSUS, admissions)
+
+
+@pytest.mark.parametrize(
+    'internet', [pytest.param(PROXIED, id='proxied'), pytest.param(Direct('the case'), id='direct')]
+)
+@pytest.mark.asyncio
+async def test_a_gated_row_gets_the_filter_and_its_access_rule_whichever_way_its_name_is_published(
+    internet: Proxied | Direct,
+) -> None:
+    """The gate asks the portal, and the portal denies what no rule admits, so a gated row with one of the two is open or denies everyone."""
+    row = Route('gated', internet=internet, gate=Gate.SESSION)
+    monitor = await run_with(Recorder(), stack='apps')
+    async with declaring():
+        route('gated', row, namespace=GATED, backend=Backend(service='application', port=80))
+
+    assert [ext['http']['path'] for _, ext in gated_routes(monitor)] == [PORTAL.paths[Gate.SESSION]]
+    assert access_rules((Exposure(routes=(row,)),), {'gated': _ADMIT}) == (
+        AccessRule((f'gated.{conventions.ZONE_PRIMARY}',), _ADMIT),
+    )
 
 
 # -- the canary ------------------------------------------------------------------
@@ -701,7 +721,7 @@ def test_the_canary_requests_its_route_and_is_held_to_the_portal_it_is_sent_to(p
 
 
 def test_the_canary_is_handed_no_address_the_cluster_answers_itself(portal: Recorder) -> None:
-    """A request at a Gateway's address is answered on the canary's own node, by an Envoy no visitor of a gated route reaches."""
+    """A request at a Gateway's address is answered on the canary's own node, by an Envoy no visitor from the internet reaches."""
     internet = FRONTS.internet
     answered = {
         *cast('Mapping[str, str]', internet.node_private_ips).values(),
@@ -830,7 +850,7 @@ def test_the_portals_routes_forward_to_its_service_ungated_on_internet_and_at_ho
 
 def test_a_gated_portal_is_refused() -> None:
     with pytest.raises(ValueError, match='gated by itself'):
-        _ = declare(exposure=Exposure(routes=(Route('auth', internet=Proxied(gate=Gate.SESSION), lan=REWRITE),)))
+        _ = declare(exposure=Exposure(routes=(Route('auth', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),)))
 
 
 @pytest.mark.parametrize(

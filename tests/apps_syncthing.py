@@ -12,7 +12,7 @@ from kluster.components.apps import syncthing as syncthing_app
 from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
-from kluster.conventions.routes import Balancer, Exposure, Gate, Held, Host, Port, Proxied, Route, Vip
+from kluster.conventions.routes import PROXIED, Balancer, Exposure, Gate, Held, Host, Port, Route, Vip
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -26,10 +26,10 @@ PEER = Port(
     internet=Balancer((Held(Host('st-dial')),)),
     lan=Vip('st-home'),
 )
-SYNC = Exposure(routes=(Route('st-ui', internet=Proxied(Gate.SESSION)),), ports=(PEER,))
+SYNC = Exposure(routes=(Route('st-ui', internet=PROXIED, gate=Gate.SESSION),), ports=(PEER,))
 
 DISCOVERY = Port('st-find', 8444, conventions.Transports.TCP, internet=Balancer((Host('st-find'),)))
-DAV = Exposure(routes=(Route('st-files', internet=Proxied(Gate.BASIC)),))
+DAV = Exposure(routes=(Route('st-files', internet=PROXIED, gate=Gate.BASIC),))
 
 RETIRED = '3RC4PLI-37YMKAT-PKEXMJM-QKPPZ4Z-T7IG4QT-OM7E3O2-JZ6GWX5-RRKBJQN'
 RETIRED_TOO = 'IDKJET4-TUZKHCH-PL2EQ5S-AA72AQT-MBXXBD2-DXDFWES-6DL6SM3-6B4WCA6'

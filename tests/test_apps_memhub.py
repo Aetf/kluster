@@ -35,7 +35,7 @@ from kluster import conventions
 from kluster.components.apps.exposure import PORTAL as PORTAL_SERVICE
 from kluster.components.apps.memhub import DIRECTORY, NAME, PATHS
 from kluster.components.apps.memhub import NOTES as NOTES_PATH
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Held, Proxied, Route
+from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Held, Route
 from kluster.conventions.sso import Issuer
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
@@ -179,7 +179,7 @@ def test_the_census_row_is_one_the_component_takes() -> None:
 
 REFUSED: dict[str, tuple[Exposure, str]] = {
     'gated': (
-        Exposure(routes=(Route('mh-notes', internet=Proxied(Gate.SESSION), paths=PATHS),)),
+        Exposure(routes=(Route('mh-notes', internet=PROXIED, gate=Gate.SESSION, paths=PATHS),)),
         'gated',
     ),
     'in a second zone': (

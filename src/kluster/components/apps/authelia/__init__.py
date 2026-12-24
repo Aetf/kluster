@@ -119,16 +119,17 @@ does. Its target is a static responder behind that route on the portal's
 name, whose path `CANARY_PATH` the session form of the gate guards
 (`kluster.components.apps.exposure.gate_filter`), and an access rule admits the
 administrators alone to it. The CronJob `auth-canary` requests that path with
-no credential at the portal's public name, as a visitor of a gated route
-does: the name's answer is the proxy's edge, so the request leaves the
-cluster and comes back through the balancer to a cloud node's Envoy, whose
-check crosses to the portal at home. So a portal published past the proxy is
-refused: its name's answer is the balancer's own addresses, which Cilium
-answers on the caller's own node (cluster/architecture.md §3.2), and at home
-that node's Envoy answers no visitor of a gated route. A run passes on a
-refusal alone, a 401 or a redirect to the portal, and a request that nothing
-answers is made again within the run (`templates/auth-canary.sh`). Its alerts
-are declared beside it, each read in operations.md §10.2:
+no credential at the portal's public name. The name's answer is the proxy's
+edge, so the request leaves the cluster and comes back through the balancer
+to a cloud node's Envoy, as a visitor's of a gated route does whichever way
+the route's name is published, and that Envoy's check crosses to the portal
+at home. So a portal published past the proxy is refused: its name's answer
+is the balancer's own addresses, which Cilium answers on the caller's own node
+(cluster/architecture.md §3.2), and at home that node's Envoy answers no
+visitor from the internet. A run passes on a refusal alone, a 401 or a
+redirect to the portal, and a request that nothing answers is made again
+within the run (`templates/auth-canary.sh`). Its alerts are declared beside
+it, each read in operations.md §10.2:
 
 -   The scheduled-job family's rules over `AUTH_CANARY`: a run that was not
     refused fails, and a canary that stops running goes stale. Neither says
@@ -394,9 +395,9 @@ class AccessRule:
 
 
 def gated_routes(exposure: Exposure) -> Iterable[Route]:
-    """The routes of `exposure` the gate guards: on `internet` behind the proxy with a gate, held by the legacy VPS or not."""
+    """The routes of `exposure` the gate guards, held by the legacy VPS or not."""
     for row in map(conventions.routes.unwrapped, exposure.routes):
-        if isinstance(row, Route) and isinstance(row.internet, Proxied) and row.internet.gate is not None:
+        if isinstance(row, Route) and row.gate is not None:
             yield row
 
 
@@ -760,7 +761,7 @@ def _canary_host(exposure: Exposure) -> str:
     if not isinstance(conventions.sso.portal_row(exposure).internet, Proxied):
         raise ValueError(
             f"the portal at {host!r} is published past the proxy, so its name is the balancer's own addresses, which "
-            "the canary's own node answers: the canary would read the gate at an Envoy no visitor of a gated route reaches"
+            "the canary's own node answers: the canary would read the gate at an Envoy no visitor from the internet reaches"
         )
     return host
 

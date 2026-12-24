@@ -8,13 +8,13 @@ from exposure_fronts import FRONTS
 
 from kluster import conventions
 from kluster.components.apps.spoolman import NAME, Spoolman
-from kluster.conventions.routes import REWRITE, Exposure, Gate, Proxied, Route
+from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Route
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
 #: Gated from outside, and ungated at home through `media`, where the printer is.
-SPOOLS = Exposure(routes=(Route('sp-spools', internet=Proxied(Gate.SESSION), media=REWRITE),))
+SPOOLS = Exposure(routes=(Route('sp-spools', internet=PROXIED, media=REWRITE, gate=Gate.SESSION),))
 
 IMAGE = ImagePin('registry.example.invalid/spoolman', 'v9.9.9', f'sha256:{"5" * 64}')
 WRITER_KEY = Ciphertext(
