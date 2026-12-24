@@ -3429,6 +3429,10 @@ With the setup above:
         copies in `Pulumi.k8s-base.yaml` and `Pulumi.apps.yaml` keep
         opening the cluster.
 
+    **Under new roots this procedure cannot be carried out today**, for
+    the reasons in credentials.md §5.5, and every step here is written
+    for the kept ones.
+
     **What is lost, and created again.** The three instances with their
     boot volumes and their primary private IPs, whose addresses OCI
     picks again, so the `node_private_ips` output moves and `k8s-base`
@@ -4352,6 +4356,12 @@ With the setup above:
     that was formatted afresh reads the same, so whether it holds what
     it held is read on the volume, by whoever owns the data.
 
+    **A run under new roots owes step 8 two things.** Both copies on
+    `main` name the old roots, so the sync of §2.5 and its merge come
+    first. The state of each stack records a copy of the old roots too,
+    so the two refreshes by hand that step 8 gives for such a copy come
+    next.
+
     **Step 8: the sealing keys, then `k8s-base` and `apps` from empty,
     by a dispatched chain.** `drill rebuild 8` does what `credentials
     derived sealing-key restore` does, over the generations the opening
@@ -4407,30 +4417,64 @@ With the setup above:
     the legacy cluster: the decommission removes it once no value on
     `main` opens under a legacy key alone.
 
-    Each refresh runs under the committed kubeconfig copy, which
-    authenticates, the PKI and the endpoint being kept, and drops every
-    object the rebuilt cluster does not hold, a custom resource whose
-    definition went with etcd among them, with no error. **Without those
-    two refreshes a plain `up` of either stack creates nothing**: a
-    plain `up` diffs the program against the state, which still holds
-    every object the old cluster held, and the chain's `up` takes no
-    `--refresh` (framework/ci.md §3.2).
+    Each refresh opens the cluster with the kubeconfig copy that the
+    stack's last `up` recorded in its state, and not with the one on
+    `main`, since a refresh that does not run the program builds its
+    providers from the state. The PKI and the endpoint being kept, the
+    recorded copy authenticates for as long as its certificate is valid.
+    The refresh drops every object the rebuilt cluster does not hold, a
+    custom resource whose definition went with etcd among them, with no
+    error. **Without those two refreshes a plain `up` of either stack
+    creates nothing**: a plain `up` diffs the program against the state,
+    which still holds every object the old cluster held, and the chain's
+    `up` takes no `--refresh` (framework/ci.md §3.2).
+
+    **Where a recorded copy no longer opens the cluster**, its
+    certificate expired, or its roots or its endpoint replaced, the
+    refresh of its stack fails at every object of the cluster with
+    `failed to read resource state due to unreachable cluster`, beside a
+    warning that names the reason, `configured Kubernetes cluster is
+    unreachable`. The step stops there, with nothing dispatched and that
+    stack's state holding what it held. **The variable that error
+    offers, `PULUMI_K8S_DELETE_UNREACHABLE`, is not set**: under it a
+    refresh drops every object without reading the cluster, so where the
+    cluster holds them the next `up` fails at objects that already
+    exist.
+
+    Once the copies on `main` open the cluster (§2.5, whose merge starts
+    no run here, `deploy.yml` being disabled) and the checkout is at
+    `main`, each stack is refreshed by hand with its program run:
+    `mise x uv -- uv run ci-stack k8s-base refresh --run-program`, and
+    the same for `apps`, each confirmed at `pulumi`'s prompt. The
+    program hands the provider the copy on `main`, so the refresh opens
+    the cluster with that one, records it in the state, and drops what
+    the cluster does not hold. The preview ahead of the prompt shows the
+    provider updated and a delete for each object the cluster lacks:
+    before the first chain, every one except those Talos makes. **That
+    is right in this step alone**, whose chain makes them again. Over a
+    cluster that should hold them, the prompt is answered `no`.
+
+    The refresh has passed where it exits 0. One that fails in the
+    preview has changed nothing. One whose program fails after the
+    prompt has done its work where it shows the provider `updated`: the
+    state then records the new copy, and the drill's own refresh drops
+    the rest. `drill rebuild` goes on with those refreshes, which pass.
+    The program needs what it needs in an `up`: the environment, which
+    `ci-stack` sets (framework/pulumi.md §3.4), the outputs of the
+    stacks it reads, and what it fetches, its charts and the definitions
+    `k8s-base` takes from their releases among them.
 
     The chain starts by a dispatch, since `deploy.yml` takes
     `workflow_dispatch`, and no pull request precedes it. A dispatched
     run checks out `main`, so `up-k8s-base` and `up-apps` read the
     kubeconfig copies `main` holds, and those open the rebuilt cluster
-    as they open it for the refreshes: step 5 issued the `Kubeconfig`
-    again under the kept PKI and for the kept endpoint, and §2.5 names
-    what ends a stale copy, its certificate's expiry, its authority's
-    distrust and the endpoint's move, none of which a rebuild under the
-    kept roots and endpoint brings. So
-    this step syncs no copy and needs no pull request. A rebuild that
-    replaces the roots (credentials.md §5.5) ends both copies, and there
-    the sync of §2.5 and its merge come before this step, whose
-    refreshes are the first to open the cluster with them. The chain
-    runs: `plan-physical` finds no diff, and `up-k8s-base` and `up-apps`
-    are both stacks' first `up` on an empty cluster.
+    as well: step 5 issued the `Kubeconfig` again under the kept PKI and
+    for the kept endpoint, and §2.5 names what ends a stale copy, its
+    certificate's expiry, its authority's distrust and the endpoint's
+    move, none of which a rebuild under the kept roots and endpoint
+    brings. So this step syncs no copy and needs no pull request. The
+    chain runs: `plan-physical` finds no diff, and `up-k8s-base` and
+    `up-apps` are both stacks' first `up` on an empty cluster.
 
     **Step 9: the controller serves the escrowed key, and the chain
     converges.** `drill rebuild 9` waits for the controller, holds the
@@ -4813,6 +4857,10 @@ With the setup above:
     -   whether step 5's reset of the old worker exits 0 inside its four
         minutes with no control plane up, and whether a control plane
         then lists one peer labeled `worker`;
+    -   whether the programs of `k8s-base` and `apps` run to their end
+        in step 8's refreshes by hand, over an empty cluster. One that
+        fails there after its provider is updated leaves the rest to
+        `drill rebuild`;
     -   whether `dns`'s refreshed preview plans nothing while the cluster
         is lost, as step 0 expects after an actual loss.
 
@@ -5541,7 +5589,9 @@ With the setup above:
     10. **The stacks agree with the cluster.**
         `mise x uv -- uv run ci-stack k8s-base refresh` and the same for
         `apps`, each confirmed at `pulumi`'s prompt, drop what the
-        cluster lacks. Then
+        cluster lacks, which is what was written after the snapshot and
+        no more. One that fails as unreachable goes on as §3.5's step 8
+        says. Then
         `mise x uv -- uv run ci-stack k8s-base preview --diff`, and the
         same for `apps`, plan the objects written after the snapshot,
         and, where step 3 re-created a control plane, the addresses §3.1
