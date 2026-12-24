@@ -18,6 +18,7 @@ import pytest
 from credentials_command_tree import named_commands
 from keyring import errors as keyring_errors
 
+from kluster.lib import Refused
 from kluster.scripts.credentials import kdbx
 from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore
 
@@ -213,6 +214,47 @@ def test_a_wrong_password_is_refused(tmp_path: Path) -> None:
     # A rotation must fail before it mints anything, not halfway through.
     with pytest.raises(kdbx.KdbxError):
         KdbxStore(path=path).unlock_with('wrong')
+
+
+def test_a_mistyped_password_is_refused_rather_than_read_as_a_missing_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'kit.kdbx'
+    KdbxStore.create(path, PASSWORD).put('seeds/one', 'a', 'x')
+    monkeypatch.setattr('getpass.getpass', _types('mistyped'))
+
+    with pytest.raises(KdbxError):
+        _ = KdbxStore(path=path).has('seeds/one')
+
+
+def _cut_short(path: Path) -> None:
+    _ = path.write_bytes(path.read_bytes()[:-64])
+
+
+def _in_a_later_format(path: Path) -> None:
+    kit = bytearray(path.read_bytes())
+    # The major format version, which `pykeepass` parses without an error
+    # where it does not know it.
+    kit[10] = 5
+    _ = path.write_bytes(kit)
+
+
+@pytest.mark.parametrize(
+    'spoil', [Path.unlink, _cut_short, _in_a_later_format], ids=['gone', 'cut-short', 'a-later-format']
+)
+def test_a_kit_no_password_opens_is_refused_without_asking_for_one(
+    spoil: Callable[[Path], None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'kit.kdbx'
+    KdbxStore.create(path, PASSWORD).put('seeds/one', 'a', 'x')
+    spoil(path)
+    # The stored password is the right one: taking the refusal for its fault
+    # would prompt, and a caller that asks again would never stop.
+    monkeypatch.setattr(KdbxStore, '_remembered', _stored(PASSWORD))
+    monkeypatch.setattr('getpass.getpass', _refuse)
+
+    with pytest.raises(Refused):
+        _ = KdbxStore(path=path).has('seeds/one')
 
 
 def test_a_remembered_password_skips_the_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

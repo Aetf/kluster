@@ -260,13 +260,35 @@ class KdbxStore:
         A caller that has prompted for itself -- `kit password remember` proves the
         password before storing it, `rotate` creates the successor -- should
         not be made to prompt again through this class.
+
+        A password that does not open the database is a `KdbxError`, which a
+        caller may answer by asking for another. A kit no password opens,
+        absent, damaged or in a format `pykeepass` does not read, is a plain
+        `Refused`, so that neither `unlock` nor a loop that asks again takes
+        it for a mistyped password.
         """
         if self._db is not None:
             return
         try:
-            self._db = PyKeePass(str(self.path), password=password)
+            db = PyKeePass(str(self.path), password=password)
+            # A format version the library does not know parses to no payload,
+            # and raises only here.
+            _ = db.tree
         except CredentialsError as exc:
-            raise KdbxError(f'could not unlock {self.path}') from exc
+            raise KdbxError(
+                f'{self.path} did not open, and nothing in it was read: check the master password first, and then '
+                'whether the kit is damaged'
+            ) from exc
+        except OSError as exc:
+            raise Refused(f'{self.path} could not be read: {exc.strerror}') from exc
+        # What a damaged kit raises is whatever the parser meets first, from
+        # `pykeepass` and the libraries under it, so no list of types covers it.
+        except Exception as exc:
+            raise Refused(
+                f'{self.path} did not open, and nothing in it was read: the kit is damaged, or is in no format this '
+                f'program reads ({type(exc).__name__}), which no password answers. Use another copy of the kit'
+            ) from exc
+        self._db = db
 
     @property
     def _open(self) -> PyKeePass:
@@ -303,8 +325,12 @@ class KdbxStore:
             return None
         return description.removeprefix(LINEAGE_PREFIX).strip()
 
+    def _find(self, entry: str) -> Entry | None:
+        """The entry, or None where the opened database has none there."""
+        return _first(cast('Entry | list[Entry] | None', self._open.find_entries(path=_path(entry))))
+
     def _entry(self, entry: str) -> Entry:
-        found = _first(cast('Entry | list[Entry] | None', self._open.find_entries(path=_path(entry))))
+        found = self._find(entry)
         if found is None:
             raise KdbxError(f'no entry {entry!r} in {self.path} (try: credentials kit ls)')
         return found
@@ -402,12 +428,8 @@ class KdbxStore:
         return sorted(str(name) for name in self._entry(entry).custom_properties)
 
     def has(self, entry: str) -> bool:
-        """Whether the entry exists, without raising when it does not."""
-        try:
-            _ = self._entry(entry)
-        except KdbxError:
-            return False
-        return True
+        """Whether the opened database has the entry; a kit that does not open is refused, never a no."""
+        return self._find(entry) is not None
 
     def put(self, entry: str, username: str, secret: str) -> None:
         """Create `entry`, or replace both the username and the password of an existing one.
@@ -421,9 +443,9 @@ class KdbxStore:
         database is saved on every write, so an interrupted run leaves the
         writes that already succeeded on disk rather than in memory.
         """
-        parts = _path(entry)
-        existing = _first(cast('Entry | list[Entry] | None', self._open.find_entries(path=parts)))
+        existing = self._find(entry)
         if existing is None:
+            parts = _path(entry)
             _ = self._open.add_entry(self._group(parts[:-1]), parts[-1], username, secret)
             verb = 'added'
         else:

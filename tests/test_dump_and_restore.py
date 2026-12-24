@@ -28,6 +28,7 @@ from typing import Any
 import drill_recipient_redirect
 import pinned_tools
 import pytest
+from credentials_command_tree import named_leaves
 from memory_kit import MemoryKit
 from state_dump_box import CHECKPOINT, CHECKPOINT_BAK, META, OPENED, SERVING, UNOPENED, rows
 
@@ -669,6 +670,37 @@ def test_a_truncated_ciphertext_never_becomes_an_archive(
         _ = _restore(kit, registry, bundle, dump)
 
     assert tools.restored is None
+
+
+def test_a_restore_whose_kit_password_is_mistyped_says_so_and_calls_no_key_missing(
+    double: Callable[..., Double],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    kit: KdbxStore,
+    registry: escrow.Registry,
+    bundle: Path,
+    tmp_path: Path,
+) -> None:
+    """The operator judges the dump by this line: a kit said to hold no recovery key sends them to an older dump."""
+    tools = double()
+    dump = tmp_path / 'taken.dump.age'
+    assert _dump(kit, registry, bundle, dump) == 0
+    # The kit on disk holds the key that opens the dump.
+    path = tmp_path / 'kit.kdbx'
+    KdbxStore.create(path, 'the password').put(escrow.RECOVERY_ENTRY, 'an-id', kit.get(escrow.RECOVERY_ENTRY))
+
+    def mistyped(_prompt: str) -> str:
+        return 'the pasword'
+
+    monkeypatch.setattr('getpass.getpass', mistyped)
+    argv = ['--kdbx', str(path), '--escrow', str(registry.root), 'restore', str(dump), '--bundle', str(bundle)]
+
+    assert cli.main(argv) == 1
+
+    assert tools.restored is None
+    (said,) = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    # The repair of a kit that has no recovery key is a command that makes one.
+    assert named_leaves(said) == []
 
 
 def test_an_armored_dump_is_recognized_as_one(tmp_path: Path) -> None:
