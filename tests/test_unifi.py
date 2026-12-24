@@ -932,8 +932,8 @@ async def test_no_port_forward_exists_until_the_application_runs_on_the_worker(m
 
 #: The input of the site's gateway settings the pinned provider refuses on a
 #: controller above 7.0 wherever it is configured (`ModifyPlan` of
-#: `unifi_setting_usg`, filipowm/terraform-provider-unifi v1.1.0), which the
-#: site's UniFi Network 10 is.
+#: `unifi_setting_usg`, filipowm/terraform-provider-unifi v1.1.0), as the
+#: site's is.
 GATED = 'multicastDnsEnabled'
 
 

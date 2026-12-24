@@ -819,7 +819,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             },
             refused={
                 'multicast_dns_enabled': (
-                    'the provider refuses it on a controller above 7.0, and the site runs UniFi Network 10'
+                    'the provider refuses it on a controller above 7.0, which is what the site runs'
                 ),
             },
             opts=child,

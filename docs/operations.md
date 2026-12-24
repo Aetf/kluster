@@ -1777,7 +1777,15 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
         that moved the first number of the release, or whose `base`
         differs, "The device's base moved" is run whole, and the
         readings of gateway.md §1.3 and §4 that are dated to a firmware
-        are taken again and restated with theirs.
+        are taken again and restated with theirs. After a run of the
+        Network application that moved the first number of its release,
+        so are the readings of those two sections that name a Network
+        release, and those of what the controller takes, refuses or
+        predefines, which may carry a day alone. That `bgpd` kept its
+        process through step 9's apply shows in its start, which is
+        earlier than `t`:
+
+            gw 'TZ=UTC ps -o lstart= -p "$(pgrep -x bgpd)"'
     13. **Close.** The settings the console updates by are read once
         more, since a release may move them. `gw
         '/data/custom/bin/gateway-health --state'` prints no
@@ -1804,6 +1812,24 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
         run's last two readings. Each is clean but for what step 10
         names as a firmware update's own and, after a Network
         application run, an offer of UniFi OS that still waits.
+
+    **Done on 2026-12-15** (`kluster-ops#745`), once for each product, by
+    a person from the console and not by the steps above, so no reading
+    of `capture` compares the device before with the device after. The
+    console's log has both, in the device's own time:
+
+    -   **UniFi OS to 6.0.19**, asked for at 17:12:56 PST; 6.0.17 is the
+        release read before it. The console's next start logged that no
+        automatic update was scheduled, and that it skipped updating the
+        applications after the firmware.
+    -   **The Network application to 11.1.61**, asked for at 17:43:42
+        PST; 10.6.109 is the release read before it. It gave the
+        controller's objects new ids, which §2.8's run of 2026-12-18
+        carried into the state of `physical`. Its own switch for
+        automatic updates was not read. No run of the order's tripwire
+        ([declarative/physical.md](declarative/physical.md) §6) on this
+        release is on record, and the readings of the controller that
+        gateway.md §4.2 dates before that day are of an earlier one.
 
 ## 3. Node replacement and resize runbooks (census)
 

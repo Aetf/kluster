@@ -34,8 +34,9 @@ resource's identity is the WAN interface the prefix is delegated on: the
 address moving is the same device dialed elsewhere.
 
 **The lease is internal to UBIOS, so its format is an observation, not a
-contract.** Read on UniFi OS 6.0.17 with Network 10.6.109, every line is
-`<wan> <bridge> <delegated prefix> <the bridge's /64> <valid> <preferred>`,
+contract.** As read on the releases physical/gateway.md §4.2 names, every
+line is
+`<wan> <bridge> <delegated prefix> <the bridge's /64> <lifetime> <lifetime>`,
 the lifetimes being absolute expiries in milliseconds. The parser relies on
 exactly this, and refuses by name, with the path and the line number,
 anything else:

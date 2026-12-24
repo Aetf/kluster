@@ -1164,8 +1164,9 @@ derived from that MAC** (homelab-host.md §2).
 
 **How the firmware runs it** — read on the device 2026-11-14, on UniFi
 OS 6.0.17 with Network 10.6.109 and the image's
-`frr 10.1.2-1+ui-1-35995+g695732fae09e`, and worth reading again after
-a firmware jump, because each is a statement about that firmware:
+`frr 10.1.2-1+ui-1-35995+g695732fae09e`, except where a statement names
+a later reading, and worth reading again after a firmware jump, because
+each is a statement about that firmware:
 
 -   **The image ships the suite and no unit for it.** `bgpd`, `zebra`,
     `watchfrr` and `mgmtd` are in `/usr/sbin` and `vtysh` in
@@ -1185,7 +1186,8 @@ a firmware jump, because each is a statement about that firmware:
     `frr_bgpd_config` back whole, and `vtysh -c 'show
     running-config'` holds both address families, both prefix-lists,
     the cap in each family, and the IPv6 route-map with the line that
-    applies it.
+    applies it. Both were read on 2026-12-24, on UniFi OS 6.0.19 with
+    Network 11.1.61.
 -   **A controller change that is not about BGP leaves the session
     alone.** A provisioning pass forced on the gateway leaves `bgpd`
     on the same process. What an update of the configuration itself
@@ -4428,17 +4430,17 @@ a plain preview shows, with no refresh. A missing file, a lease with no
 line for `eth8`, and a line of a shape the parser does not know refuse
 the run by name, with the path and the line number. The lease is
 internal to UBIOS, and its format is an observation read on UniFi OS
-6.0.17 with Network 10.6.109: one line per bridge on the prefix,
-`<wan> <bridge> <delegated prefix> <the bridge's /64> <valid>
-<preferred>`, single spaces, the lifetimes absolute expiries in
-milliseconds. The read is a workaround layer that comes out whole once
-a controller field carries the held prefix with its length
-(declarative/physical.md §6). What leaves it is the prefix, the /64s
-the site's networks hold, and the /64 each declared network holds,
-which is the line for its bridge (§1). From the cluster network's /64
-the run derives the worker's GUA: that /64 with the EUI-64 of the
-worker's MAC. A lease with no line for a declared network's bridge
-refuses the run, naming the bridge and the network.
+6.0.19 with Network 11.1.61: one line per bridge on the prefix,
+`<wan> <bridge> <delegated prefix> <the bridge's /64> <lifetime>
+<lifetime>`, single spaces, the two lifetimes absolute expiries in
+milliseconds and equal on every line read. The read is a workaround
+layer that comes out whole once a controller field carries the held
+prefix with its length (declarative/physical.md §6). What leaves it is
+the prefix, the /64s the site's networks hold, and the /64 each declared
+network holds, which is the line for its bridge (§1). From the cluster
+network's /64 the run derives the worker's GUA: that /64 with the EUI-64
+of the worker's MAC. A lease with no line for a declared network's
+bridge refuses the run, naming the bridge and the network.
 
 **Two address populations, two control planes.** The distinction runs
 through every rule below, and the two are policed by different
@@ -4561,8 +4563,8 @@ version the controller is past. So each such input is named at its
 adoption with its reason (`adopt`'s `refused`), and a new input a
 regenerated SDK adds that the provider gates that way fails the plan by
 name until it is named there. Today's is the settings'
-`multicast_dns_enabled`, refused above controller 7.0, where the site
-runs UniFi Network 10.
+`multicast_dns_enabled`, refused above controller 7.0, as the site's
+is.
 
 What the census does not own stays the console's (sources-of-truth.md
 R6), and an update of the object writes it back at the values the
