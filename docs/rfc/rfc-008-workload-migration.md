@@ -546,8 +546,8 @@
     archive by the plugin is taken. Wave D's head follows Wave C's soak,
     its gate and its retirement (cluster/migration.md §0 rules 3 and 6),
     so of §5.9 these do not hold: the schedule from day 7, the live
-    phase to the end of Wave D, "saves nothing on Wave D's end", "Wave D
-    need not", "D beside C's soak" and "D could land before C". And the
+    phase to the end of Wave D, "saves nothing on Wave D's end",
+    "D beside C's soak" and "D could land before C". And the
     VPS is cancelled once Wave C's retirement has removed its legacy
     applications, since immich's legacy database runs on it. §5.4 and
     §5.8 say so, and of §5.9 these do not hold: day 12, the live phase to

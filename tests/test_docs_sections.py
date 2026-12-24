@@ -32,18 +32,24 @@ one is a part of the other, which is how a claim tells their owners apart.
 
 An accepted RFC's body is frozen: it keeps the words and the numbers the
 decision was made in, and a cross-reference a later renumbering overtakes is
-decoded in the status header rather than edited in the body
-(framework/rfc.md §5.3). So a document under `docs/rfc/` whose status word
-is Accepted, Implemented or Superseded is checked in its header alone -- the
-lines before the first `## ` heading -- where a dated `Updated:` line may
-restate a stale number the body carries, and the body's references are not
-resolved at all. A Proposed one is live text throughout, and a status word
-rfc.md §3.1 does not define is reported rather than read as either.
-Resolving them at the acceptance commit instead would report the same
-nothing, at the price of a test that reads history; what the header-only form
+decoded in a dated note under the passage rather than edited in it
+(framework/rfc.md §5.3). A **note** is the block quote that opens
+`> **Updated:**`, to its last quoted line. So a document under `docs/rfc/`
+whose status word is Accepted, Implemented or Superseded is checked in its
+header -- the lines before the first `## ` heading -- and in its notes, and
+the accepted text around the notes is not resolved at all. A note, or an
+`Updated:` line of a header that has them, may restate a stale number the
+accepted text carries. A Proposed one is live text throughout, and a status
+word rfc.md §3.1 does not define is reported rather than read as either.
+Resolving the accepted text at the acceptance commit instead would report the
+same nothing, at the price of a test that reads history; what this form
 leaves unreported is a body citation that was already dangling when the RFC
 was accepted, and the pull request that accepted it was the place to catch
 that.
+
+The `Updated:` lines of the headers stand and gain none (framework/rfc.md
+§2.1): a header's line dated after `LAST_HEADER_LINE`, or not dated, is
+reported beside the references.
 """
 
 from __future__ import annotations
@@ -91,6 +97,14 @@ LIVE = {'Proposed'}
 FROZEN = {'Accepted', 'Implemented', 'Superseded'}
 HEADER_BULLET = re.compile(r'^\*\s+\*\*([^*]+):\*\*')
 SECTION_HEADING = re.compile(r'^## ')
+#: A header's `Updated:` line, with its date where it has one.
+HEADER_LINE = re.compile(r'^\*\s+\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})?')
+#: The date of the newest `Updated:` line that stands in a header. The list
+#: gains none (rfc.md §2.1), so this date never moves forward.
+LAST_HEADER_LINE = '2026-12-23'
+#: The markers of a block quote, and the opening of one that is a note (rfc.md §5.3).
+QUOTED = re.compile(r'^( *)>', re.MULTILINE)
+NOTE = re.compile(r'^ *> \*\*Updated:\*\*')
 
 
 @dataclass(frozen=True)
@@ -144,7 +158,8 @@ class Corpus:
         return candidates[0] if len(candidates) == 1 else None
 
     def references(self, document: Path) -> Iterator[Reference]:
-        text = self.prose[document]
+        # A citation wraps inside a block quote as it does outside one, so the markers read as spaces.
+        text = QUOTED.sub(r'\1 ', self.prose[document])
         spans = [(match.start(), match.end()) for match in CODE_SPAN.finditer(text)]
         for match in REFERENCE.finditer(text):
             if any(start < match.start() < end for start, end in spans):
@@ -199,10 +214,25 @@ class Corpus:
             bullets.append(current)
         return bullets
 
+    def header_lines(self, document: Path, body_from: int) -> list[tuple[int, str | None]]:
+        """The `Updated:` lines above the body: where each stands, and its date."""
+        header = self.prose[document].splitlines()[: body_from - 1]
+        return [(at, match.group(1)) for at, line in enumerate(header, 1) if (match := HEADER_LINE.match(line))]
+
+    def note_lines(self, document: Path) -> set[int]:
+        """The lines that belong to a dated note."""
+        noted: set[int] = set()
+        inside = False
+        for at, line in enumerate(self.prose[document].splitlines(), 1):
+            inside = bool(QUOTED.match(line)) and (inside or bool(NOTE.match(line)))
+            if inside:
+                noted.add(at)
+        return noted
+
 
 @dataclass(frozen=True)
 class Finding:
-    """A reference that lands nowhere: where, what it says, and why it fails."""
+    """A reference that lands nowhere, or a header's line that fails: where, what it says, and why."""
 
     document: str
     line: int
@@ -218,7 +248,7 @@ class Sweep:
     """What one pass over a tree checked, and what it found.
 
     `checked` counts the references resolved -- a frozen body's are not among
-    them -- and is what keeps a pass over a tree that yielded nothing from
+    them, outside its notes -- and is what keeps a pass over a tree that yielded nothing from
     reading as a clean one.
     """
 
@@ -227,10 +257,11 @@ class Sweep:
 
 
 STATUS_WHY = 'is not a status word rfc.md §3.1 defines, so whether the body is frozen is unknown'
+HEADER_LINE_WHY = 'is a new line in the header, where rfc.md §5.3 puts the record in a note under the passage'
 
 
 def sweep(root: Path) -> Sweep:
-    """Every reference that lands nowhere, in document order, and how many were checked."""
+    """Every finding, in document order, and how many references were checked."""
     corpus = Corpus(root)
     checked = 0
     found: list[Finding] = []
@@ -243,15 +274,23 @@ def sweep(root: Path) -> Sweep:
                 frozen_from = body_from
             elif word not in LIVE:
                 found.append(Finding(str(document.relative_to(corpus.root)), line, f'Status: {word}', STATUS_WHY))
+            found.extend(
+                Finding(str(document.relative_to(corpus.root)), at, f'Updated: {date or "undated"}', HEADER_LINE_WHY)
+                for at, date in corpus.header_lines(document, body_from)
+                if date is None or date > LAST_HEADER_LINE
+            )
         if frozen_from is not None:
-            # The body is not resolved; it is read for the citations its `Updated:` lines may restate.
-            carried = {(ref.target, ref.section) for ref in references if ref.line >= frozen_from and ref.name}
+            # The accepted text is not resolved; it is read for the citations a record of it may restate.
+            notes = corpus.note_lines(document)
             bullets = corpus.header_bullets(document)
+            accepted = [ref for ref in references if ref.line >= frozen_from and ref.line not in notes]
+            carried = {(ref.target, ref.section) for ref in accepted if ref.name}
+            records = notes | {at for at, bullet in enumerate(bullets, 1) if bullet == 'Updated'}
             references = [
                 ref
                 for ref in references
-                if ref.line < frozen_from
-                and not (ref.name and bullets[ref.line - 1] == 'Updated' and (ref.target, ref.section) in carried)
+                if (ref.line < frozen_from or ref.line in notes)
+                and not (ref.name and ref.line in records and (ref.target, ref.section) in carried)
             ]
         checked += len(references)
         for ref in references:
@@ -432,7 +471,7 @@ ACCEPTED = (
 CITED = '# RFC 002: Cited\n\n*   **Status:** Accepted, 2026-09-01.\n\n## 2. Two\n'
 
 
-def test_an_accepted_rfc_is_checked_in_its_header_alone(tmp_path: Path) -> None:
+def test_an_accepted_rfc_is_checked_in_its_header_and_not_its_accepted_text(tmp_path: Path) -> None:
     root = _tree(
         tmp_path,
         {
@@ -468,6 +507,53 @@ def test_a_header_restates_only_the_number_its_body_carries(tmp_path: Path) -> N
     frozen.write_text(ACCEPTED.format(status='Implemented', status_cites='9', updated_cites='9'))
     assert [str(f) for f in sweep(root).dangling] == [
         'docs/rfc/rfc-001-frozen.md:4: rfc-002 §9 lands nowhere in docs/rfc/rfc-002-cited.md'
+    ]
+
+
+NOTED = (
+    '# RFC 001: Frozen\n\n*   **Status:** Accepted, 2026-09-01.\n\n'
+    '## 1. Context\n\n*   The mechanism is rfc-002 §9. Here, §7 says why.\n\n'
+    '    > **Updated:** 2026-12-24. This cites rfc-002 §{restated},\n'
+    '    > which is now §{now} of\n'
+    '    > rfc-002.\n\n'
+    '> A quotation of rfc-002 §8, which is accepted text.\n'
+)
+
+
+def test_a_note_in_an_accepted_body_is_live_and_restates_only_what_the_body_carries(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        {'docs/rfc/rfc-001-frozen.md': NOTED.format(restated='9', now='2'), 'docs/rfc/rfc-002-cited.md': CITED},
+    )
+    assert sweep(root).dangling == []
+
+    # What the note alone cites is resolved, across the wrap of its block quote.
+    frozen = root / 'docs' / 'rfc' / 'rfc-001-frozen.md'
+    frozen.write_text(NOTED.format(restated='5', now='3'))
+    assert [str(f) for f in sweep(root).dangling] == [
+        'docs/rfc/rfc-001-frozen.md:9: rfc-002 §5 lands nowhere in docs/rfc/rfc-002-cited.md',
+        'docs/rfc/rfc-001-frozen.md:10: rfc-002 §3 lands nowhere in docs/rfc/rfc-002-cited.md',
+    ]
+
+
+def test_a_header_gains_no_updated_line(tmp_path: Path) -> None:
+    line = '*   **Updated:** {date} §1 moved.\n'
+    root = _tree(
+        tmp_path,
+        {
+            'docs/rfc/rfc-001-frozen.md': '# RFC 001: Frozen\n\n*   **Status:** Accepted, 2026-09-01.\n'
+            + line.format(date=f'{LAST_HEADER_LINE}.')
+            + line.format(date='2026-12-24 --')
+            + line.format(date='Later,')
+            + '\n## 1. Context\n\n'
+            + line.format(date='2026-12-24.'),
+        },
+    )
+    assert [str(f) for f in sweep(root).dangling] == [
+        'docs/rfc/rfc-001-frozen.md:5: Updated: 2026-12-24 is a new line in the header,'
+        ' where rfc.md §5.3 puts the record in a note under the passage',
+        'docs/rfc/rfc-001-frozen.md:6: Updated: undated is a new line in the header,'
+        ' where rfc.md §5.3 puts the record in a note under the passage',
     ]
 
 

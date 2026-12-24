@@ -127,12 +127,10 @@ A bullet list, before anything else, carrying in this order:
 
 *   **Status** — one of the words of §3.1, with the date it was reached.
     For an implemented RFC, the header is also where the content's new
-    homes and any decision that moved are named (§5.3).
+    homes are named.
 *   **Created** — the date the document was first proposed. For a
     promoted design (§1.2) that is the date of the pull request carrying
     the document, and the design's own date belongs in the Status line.
-*   **Updated** — one dated line per revision made after acceptance,
-    saying what that revision changed (§5.2). Absent until there is one.
 *   **Authority** — what the document obeys, and the sentence that a
     rule it proposes beyond that is marked **new rule**.
 *   **Companion** — the RFCs it builds on, whose precedents it cites
@@ -142,6 +140,13 @@ A bullet list, before anything else, carrying in this order:
     settled instead. This is the half that saves the review, because
     most of what a reader would otherwise raise is something the author
     deliberately excluded.
+
+There is no line for a change made after acceptance. The commit records
+an edit of the body in place (§5.2), and a note under the passage records
+what the body no longer says truly (§5.3). A header written before this
+rule carries dated `Updated:` lines. They stand, and the list gains none:
+`tests/test_docs_sections.py` fails on a line dated after the newest that
+stood when the rule was made.
 
 There is no author line. The document belongs to the repository and
 `git log` says who wrote it; rfc-001 carries one because it predates
@@ -205,10 +210,11 @@ The status word in the header is one of:
     freely rewritten (§5.1).
 *   **Accepted** — the operator has approved the design and the pull
     request has merged. The slices may be cut and dispatched. The text
-    is now stable: it changes only by the rules of §5.2. The word, its
-    date and the index row (§6) are written by the final push to the
-    RFC's own pull request, after the ruling and before the merge — so
-    no RFC ever sits on `main` claiming to be proposed when it is not.
+    is now stable: it changes only by the rules of §5.2 and §5.3. The
+    word, its date and the index row (§6) are written by the final push
+    to the RFC's own pull request, after the ruling and before the merge
+    — so no RFC ever sits on `main` claiming to be proposed when it is
+    not.
 *   **Implemented** — every slice has merged. The header names where the
     content now lives, and the body is history (§7). The word is written
     by the slice that lands the last piece (§3.4); the operator's
@@ -441,11 +447,12 @@ the text marks a revision, because nothing has been accepted yet.
 
 *   **A detail moves** — a boundary case found in construction, a name,
     a step's order. The RFC text is edited in place, in the pull request
-    that changes the implementation with it, and the header gains a
-    dated `Updated:` line saying what changed. There is no
-    *(edited: …)* note in the file, because a file in git already has
-    its history; the note is for issue bodies and comments, which do not
-    ([dispatch.md](dispatch.md) §4).
+    that changes the implementation with it. The commit is the record,
+    and its message says what moved and why. The file carries neither a
+    dated line nor an *(edited: …)* note, because a file in git already
+    has its history: `git log` over it lists every edit since the
+    acceptance. The *(edited: …)* note is for issue bodies and comments,
+    which have none ([dispatch.md](dispatch.md) §4).
 *   **The core design is overturned** — the thing the RFC exists to
     decide is no longer the answer. The document returns to
     **Proposed**, is rewritten, and runs the gate again: the decision
@@ -472,25 +479,47 @@ gives, and a vocabulary sweep is none of them. The name §5.2 admits is
 one that the implementation moved, edited in the pull request that
 moves it.
 
-A decision that moved during or after construction is recorded **in
-the status header**, not by editing the body: the body stays the text
-that was accepted, and the header says what was built instead and why
-the accepted answer could not stand. The design document carries the
-truth in full; the header carries only enough that a reader of the RFC
-knows not to trust that paragraph. What separates this from §5.4 is
-what moved, not when it was found: a decision that a design document
-now states — one paragraph, settled where §1 lets an ops issue settle
-it — is decoded here; a defect in what the RFC exists to decide is
-argued in a new RFC, which supersedes this one.
+A decision that moved during or after construction is recorded **in a
+dated note under the passage it is about**, not by editing the passage:
+the passage stays the text that was accepted, and the note says what was
+built instead and why the accepted answer could not stand. The design
+document carries the truth in full; the note carries only enough that a
+reader of the RFC knows not to trust that passage. What separates this
+from §5.4 is what moved, not when it was found: a decision that a design
+document now states — one paragraph, settled where §1 lets an ops issue
+settle it — is decoded here; a defect in what the RFC exists to decide
+is argued in a new RFC, which supersedes this one.
+
+The note is a block quote that opens `> **Updated:** <date>.`, so that
+it reads as an annotation and not as accepted text. It stands directly
+under the paragraph, the list item or the table, after a blank line and
+at the passage's own indentation:
+
+```markdown
+*   **`conventions.gateway.LEGACY_VHOSTS`** already gives each LAN-zone
+    name the wave that deletes it.
+
+    > **Updated:** 2026-12-23. A row no longer gives the wave that deletes
+    > it, because no program read it.
+    > [cluster/migration.md](../cluster/migration.md) §2 says which wave
+    > moves each application.
+```
+
+A record about several passages is a note under each. It stands there and
+not in a list in the header for two reasons. A reader of the passage
+meets it where it is needed. And notes under two passages write in two
+places, so they merge in either order, where two additions to the end of
+one list conflict. Two notes under one passage still conflict, and a
+table is one passage, whichever of its rows each is about.
 
 The recording ships in the change that deviates — the slice, while the
 RFC is under construction — not later.
 
 A cross-reference that another document overtakes is decoded the same
 way: an accepted body that cites a section of another document by
-number keeps that number when the document is renumbered, and the
-header gains a dated `Updated:` line saying which number the body
-carries, what it named at acceptance, and where that passage is now.
+number keeps that number when the document is renumbered, and a note
+under the passage says which number the body carries, what it named at
+acceptance, and where that passage is now.
 
 ### 5.4 Superseding
 

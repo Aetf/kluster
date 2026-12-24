@@ -273,9 +273,10 @@ These references are not provenance, and stay:
   was written in (`Co-Authored-By`, `Claude-Session`);
 * a runbook's record of a run, which keeps the issue the run was made
   under: "**Done on 2026-11-22** (`kluster-ops#935`)";
-* an RFC's status header ([rfc.md](docs/framework/rfc.md) §2.1): its
-  dated `Status:` line, which for an implemented RFC names where its
-  content now lives, and its dated `Updated:` lines;
+* an RFC's dated records ([rfc.md](docs/framework/rfc.md) §2.1 and
+  §5.3): its status header, whose `Status:` line says where an
+  implemented RFC's content now lives, and whose `Updated:` lines
+  stand; and the notes under the passages of its body;
 * a third party's own record, such as its documentation, its source or
   an issue in its tracker, cited as evidence of how that party behaves.
 

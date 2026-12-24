@@ -222,6 +222,12 @@ A bullet list, before anything else, carrying in this order:
 *   **Status** — one of the words of §5.1, with the date it was reached. For
     an implemented RFC, the header is also where the content's new homes and
     any construction deviation are named (§7.3).
+
+    > **Updated:** 2026-12-24. The header names the new homes alone. A
+    > deviation is named in a note under the passage it is about, where a
+    > reader of the passage meets it
+    > ([framework/rfc.md](../framework/rfc.md) §5.3).
+
 *   **Created** — the date the document was first proposed. For a promoted
     design (§3.2) that is the date of the pull request carrying the document,
     because the design it is drafted from was never a document; the design's
@@ -229,6 +235,12 @@ A bullet list, before anything else, carrying in this order:
 *   **Updated** — one dated line per revision made after acceptance, saying
     what that revision changed (§7.2). Absent until there is one; rfc-001
     carries two.
+
+    > **Updated:** 2026-12-24. The header has no such bullet. Every change
+    > that added a line wrote at the end of one list, so any two of them
+    > conflicted. The lines that stand are kept, and the list gains none
+    > ([framework/rfc.md](../framework/rfc.md) §2.1).
+
 *   **Authority** — what the document obeys, and the sentence that a rule it
     proposes beyond that is marked **new rule**.
 *   **Companion** — the RFCs it builds on, whose precedents it cites instead
@@ -557,6 +569,11 @@ corrected before the ruling is an edit.
     and is the form. There is no *(edited: …)* note in the file, because a
     file in git already has its history; the note is for issue bodies and
     comments, which do not (dispatch.md §4).
+
+    > **Updated:** 2026-12-24. The header gains no line. The commit records
+    > the edit, for the reason this item gives against a note in the file
+    > ([framework/rfc.md](../framework/rfc.md) §5.2).
+
 *   **The core design is overturned** — the thing the RFC exists to decide is
     no longer the answer. The document returns to **Proposed**, is rewritten,
     and runs the gate again: the decision issue reopens at
@@ -582,6 +599,11 @@ imports no `conventions`, so the address stayed a declared resource input, and
 the header says exactly that. The design document carries the truth in full;
 the header carries only enough that a reader of the RFC knows not to trust
 that paragraph.
+
+> **Updated:** 2026-12-24. The record is a dated note under the passage it
+> is about, and not a line in the header. A reader of the passage meets it
+> there, and notes under two passages do not write in one place
+> ([framework/rfc.md](../framework/rfc.md) §5.3).
 
 The recording ships in the slice that deviates, not later.
 
