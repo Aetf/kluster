@@ -668,9 +668,9 @@ spends its way back (rfc-008 §5.9).
         rollback of §0 rule 1 starts them there at any point of the
         wave, without touching the worker.
     2.  **The GPU window**, one drained apply, takes the A380 to the worker
-        (drain → bind → hostdev → boot, physical/homelab-host.md §3). It
-        replaces the worker's domain and none of its disks, and the
-        legacy applications serve through it.
+        (operations.md §3.2 has the window, physical/homelab-host.md §3
+        the card). It replaces the worker's domain and none of its disks,
+        and the legacy applications serve through it.
 
         Once the window's own readings pass, a merge declares the GPU
         canary in `apps`, whose run is the first work the card does in

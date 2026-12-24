@@ -355,7 +355,8 @@ ahead of any run. Where it finds none, the card is off the bus, failed or
 loose in its slot: the card is what is put right, and no address changes.
 
 **Where the card is not on `vfio-pci`**, on another driver or on none, it
-is bound first, on the host, as a member of the `libvirt` group:
+is bound first, on the host, with `sudo` or as a member of the `libvirt`
+group, as every `virsh` command here is run:
 
     virsh -c qemu:///system nodedev-detach pci_0000_03_00_0
 
@@ -373,9 +374,14 @@ What follows depends on what left the worker down:
     "A run that deleted the old domain and left no worker".
 
 A bind made by hand lasts until the host's next boot, so the change-set
-is what is repaired after it. `nodedev-reattach` with the same name hands
-the card back to the host's `i915`, and only with the worker's domain
-gone or declared without the hostdev.
+is what is repaired after it.
+
+**Handing the card back to the host** depends on the boot, and is done
+only with the worker's domain gone or declared without the hostdev. On a
+boot that began with `i915` on the card, `nodedev-reattach` with the same
+name hands it back to `i915`. On a boot that made §4's bind, the card
+returns to `vfio-pci`, and the host has it again after the change-set is
+reverted and the host restarted.
 
 **The legacy cluster has the iGPU.** Its device plugin offers the UHD
 770, with its by-path mounts off, so the stale link above reaches no
@@ -728,7 +734,8 @@ socket and the service behind it are read on the host with `systemctl
 status prometheus-node-exporter.socket prometheus-node-exporter.service`,
 and the leg with `ip address show kvmbr1`.
 
-The commands below run on the host.
+The commands below run on the host, those of `virsh` with `sudo` or as a
+member of the `libvirt` group.
 
 ### 7.1 The root filesystem is running out of unallocated space
 

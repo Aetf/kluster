@@ -2153,12 +2153,13 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
     the others pass, or where the order there names this node. Anywhere
     else the others are cured first. The worker: its domain on the
     homelab host,
-    `virsh -c qemu:///system domstate kluster-worker`, run there as a
-    member of the `libvirt` group; `running` with no answer is a hung
-    machine, and `virsh -c qemu:///system reset kluster-worker` is its
-    reboot. Either comes back through step 3. Any other state has its
-    cause on the host, read there, and the worker comes back once it is
-    dealt with, by the playbook named:
+    `virsh -c qemu:///system domstate kluster-worker`, run there with
+    `sudo` or as a member of the `libvirt` group; `running` with no
+    answer is a hung machine, and
+    `virsh -c qemu:///system reset kluster-worker` is its reboot. Either
+    comes back through step 3. Any other state has its cause on the host,
+    read there, and the worker comes back once it is dealt with, by the
+    playbook named:
 
     -   **`paused`**, and `domstate --reason` says `I/O error`: the
         host's root filesystem is out of space
@@ -3089,8 +3090,8 @@ With the setup above:
     longer exists. So the disk is read as gone first, on the host, with
     the worker down:
 
-        virsh -c qemu:///system domstate kluster-worker
-        virsh -c qemu:///system vol-info --pool kluster-fast kluster-worker-pool.raw
+        virsh -r -c qemu:///system domstate kluster-worker
+        virsh -r -c qemu:///system vol-info --pool kluster-fast kluster-worker-pool.raw
 
     The first does not answer `running`. The second finds no volume, or
     the pool `fast` it was on is itself lost (physical/homelab-host.md §1).
@@ -3116,7 +3117,7 @@ With the setup above:
     rebuild is run from the checkout. The chain is dispatched once the
     closing readings below pass.
 
-    **Ahead of a rebuild's first run, `virsh -c qemu:///system domstate
+    **Ahead of a rebuild's first run, `virsh -r -c qemu:///system domstate
     kluster-worker`, on the host (§3's step 5), says which rebuild it
     is.** Where the host defines the domain, running or not, the rebuild
     is:
@@ -3302,8 +3303,9 @@ With the setup above:
     4.  Where the chain made the run, the change is reverted before
         anything else merges, as for a plan that is not approved.
 
-    **The run starts once no pod on the worker mounts a claim**, and with
-    the peak recorder going (below): `up-physical` is approved, or the
+    **The run starts once no pod on the worker mounts a claim**, with the
+    host's card on `vfio-pci` (physical/homelab-host.md §3) and with the
+    peak recorder going (below): `up-physical` is approved, or the
     checkout's command is run. It replaces the domain under the running
     worker, which the provider powers off, and a drained pool loses
     nothing to that (declarative/physical.md §3). The taint is on the
@@ -3341,8 +3343,9 @@ With the setup above:
     (`terraform-provider-libvirt` v0.8.1,
     `libvirt/resource_libvirt_domain.go`). Every later `up`, a revert's
     among them, then fails with `error defining libvirt domain: …`, the
-    name being taken. So the definition is removed first, on the host,
-    which takes none of the volumes:
+    name being taken. So the definition is removed first, which takes
+    none of the volumes, on the host, with `sudo` or as a member of the
+    `libvirt` group:
 
         virsh -c qemu:///system undefine kluster-worker
 
