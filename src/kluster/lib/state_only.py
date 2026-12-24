@@ -7,13 +7,23 @@ a resource option moved on a `same` step -- `protect`, `retainOnDelete`,
 as well as the stack's. Upstream calls these state-only changes. Where a
 caller's first preview plans no step, a **second preview** reads them
 (`arguments`, `ENVIRONMENT`): `pulumi preview --json --show-sames
---expect-no-changes --event-log <file>`, with no refresh, the caller adding
-the stack in its own form and running it through its own runner. `answer`
-reads what it recorded: the fields an `up` writes with no step (`Fields`,
-none being the answer that it writes nothing), or a step the first preview
-did not plan (`Stepped`), when it exited `REFUSED`. Any other exit is
-`Failed`, carrying the diagnostics its document records, and a document or
-an event log that does not say is `Unreadable`.
+--show-replacement-steps --expect-no-changes --event-log <file>`, with no
+refresh, the caller adding the stack in its own form and running it through
+its own runner. `answer` reads what it recorded: the fields an `up` writes
+with no step (`Fields`, none being the answer that it writes nothing), or a
+step that would change a resource (`Stepped`): one the first preview did not
+plan, when it exited `REFUSED`, or one its exit does not count. Any other
+exit is `Failed`, carrying the diagnostics its document records, and a
+document or an event log that does not say is `Unreadable`.
+
+**The delete of a replaced resource's old copy is such an uncounted step.**
+The engine's summary counts a replacement once, by its `replace` step, and an
+exit counts what the summary does. A run cut between a replacement's create
+and its delete leaves the old copy in the state, marked for deletion, and the
+next preview plans that delete, `delete-replaced`, with no `replace` beside
+it. The document lists it only under `--show-replacement-steps`. So a step of
+the document is judged by its operation, and is one that would change a
+resource unless it is in `CHANGES_NO_RESOURCE`.
 
 Two surfaces of that one preview carry the fields, and neither carries all
 of them:
@@ -58,10 +68,11 @@ preview, not the preview**: whatever reads its document or its event log,
 or exists only so that they can be read, in either caller. Today that is:
 
 -   this module, but for `REFUSED`, which every route below still reads,
-    and which moves to the reader that survives;
--   `src/kluster/scripts/stack_plan/`, the `stack-plan` entry in
-    `pyproject.toml`'s `[project.scripts]`, and every step that runs
-    `stack-plan`;
+    and `CHANGES_NO_RESOURCE`, each of which moves to the reader that
+    survives;
+-   `src/kluster/scripts/stack_plan/`, but for `--save-plan`, the guard of
+    `up-physical-state` (`kluster.scripts.stack_plan.guard`), and every step
+    that runs `stack-plan` without it;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
     directory that holds the log, the section it prints, and the refusal
@@ -116,6 +127,10 @@ counts state-only and output-only changes.**
     whatever statuses the flag brings: a status of its own for a state-only
     change is the deploy chain's state-only verdict, with no second run.
 
+**Neither route reads a left-over old copy's delete**, which is a step and no
+state-only change: whatever replaces `stack-plan` keeps the judgment by
+`CHANGES_NO_RESOURCE`, until the pinned CLI's exit counts that delete.
+
 pulumi/pulumi#25423, an update plan that constrains `protect` and not
 `retainOnDelete`, is the same gap read from the plan's side.
 
@@ -130,15 +145,16 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
 
 **Deleting the layer**, on the bump that meets the condition:
 
--   **deletes** this module, `stack-plan`'s package, its
-    `[project.scripts]` entry, its two test modules, the driver's
+-   **deletes** this module, `stack-plan`'s package but for its guard, its
+    two test modules but for the guard's cases, the driver's
     fake-`pulumi` cases of the second preview's fields and of the refusals
     only its reading makes, with `Unrefreshed` and `SUMMARY`, the case that
     holds the preview is given no `doing`, the
     `pulumi_engine.DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`,
     `progress.py`'s paragraph on the preview's narration, and the
     testing.md §8 paragraph and census entry;
--   **rewrites** the command in every step that runs `stack-plan`;
+-   **rewrites** the command in every step that runs `stack-plan` without
+    `--save-plan`;
     `Run._unrefreshed`, to run `pulumi preview --expect-no-changes` with no
     refresh and read 0, 7 or anything else, keeping `REFUSED`, now its own,
     and its refusal of a failed exit; the refusal case of a failed exit; the
@@ -206,8 +222,9 @@ class Unreadable(Refused):
 
 @dataclass(frozen=True)
 class States:
-    """One step of the JSON preview: a resource's state before the step and after it."""
+    """One step of the JSON preview: its operation, and a resource's state before the step and after it."""
 
+    op: str
     urn: str
     old: Mapping[str, object]
     new: Mapping[str, object]
@@ -266,9 +283,12 @@ def read_steps(printed: str) -> list[States]:
         urn = entry.get('urn')
         if not isinstance(urn, str):
             raise Unreadable(f'step {number} of the document names no resource')
+        op = entry.get('op')
+        if not isinstance(op, str):
+            raise Unreadable(f'step {number} of the document, {urn}, names no operation')
         if entry.get('oldState') is None and entry.get('newState') is None:
             raise Unreadable(f'step {number} of the document, {urn}, carries neither state')
-        read.append(States(urn=urn, old=_state(entry, 'oldState', urn), new=_state(entry, 'newState', urn)))
+        read.append(States(op=op, urn=urn, old=_state(entry, 'oldState', urn), new=_state(entry, 'newState', urn)))
     return read
 
 
@@ -415,6 +435,20 @@ def section(stack: str, found: Sequence[Change]) -> str:
 #: planned (`ExitNoChanges`, sdk/go/common/util/cmdutil/exit.go).
 REFUSED = 7
 
+#: The operations of a step that ask no provider to create, update or delete
+#: anything (`StepOp`, pkg/resource/deploy/step.go at 3.281.0): one that
+#: leaves its resource as it is, the two that only read one, and the three
+#: that only drop an entry from the state -- of a resource the program read
+#: and does not own, of such a resource's old copy, and of one whose
+#: replacement deleted it and never created the new one. Three more ask for no
+#: such change and are left out: `read-replacement` marks a resource the stack
+#: owns for the delete that follows it, and `import` and `import-replacement`
+#: take one under the stack's management. An operation a later
+#: release adds is not here, so it reads as one that changes a resource.
+CHANGES_NO_RESOURCE = frozenset(
+    {pulumi_engine.SAME, 'read', 'refresh', 'discard', 'discard-replaced', 'remove-pending-replace'}
+)
+
 #: What the second preview's environment adds to its caller's, on that run
 #: alone: the variable that makes the CLI take `--event-log`.
 ENVIRONMENT = {pulumi_engine.DEBUG_COMMANDS_ENV: 'true'}
@@ -424,22 +458,38 @@ def arguments(events: Path) -> list[str]:
     """The second preview's arguments, its event log written to `events`; the caller adds the stack.
 
     It refreshes nothing: the comparison is the program's registration
-    against the state the backend holds, and `--show-sames` puts every
-    resource's step, `same` ones included, in the document.
+    against the state the backend holds. `--show-sames` puts every resource's
+    step, `same` ones included, in the document, and `--show-replacement-steps`
+    the steps of a replacement beside its `replace`.
     """
-    return ['preview', '--json', '--show-sames', '--expect-no-changes', '--event-log', str(events)]
+    return [
+        'preview',
+        '--json',
+        '--show-sames',
+        '--show-replacement-steps',
+        '--expect-no-changes',
+        '--event-log',
+        str(events),
+    ]
 
 
 @dataclass(frozen=True)
 class Fields:
-    """The second preview planned no step: each field an `up` would rewrite, none when it writes nothing."""
+    """The second preview planned no step that would change a resource: each field an `up` would rewrite, none when it writes nothing."""
 
     changes: tuple[Change, ...]
 
 
 @dataclass(frozen=True)
 class Stepped:
-    """The second preview exited `REFUSED`: it planned a step that the caller's first preview did not."""
+    """The second preview planned a step that would change a resource.
+
+    `uncounted` holds each such step the preview's exit does not count, and
+    is empty where it exited `REFUSED`: a step the caller's first preview did
+    not plan.
+    """
+
+    uncounted: tuple[States, ...] = ()
 
 
 class Failed(RuntimeError):
@@ -494,4 +544,7 @@ def answer(status: int, printed: str, events: Path) -> Fields | Stepped:
         log = events.read_text()
     except OSError as exc:
         raise Unreadable(f'the event log could not be read: {exc}') from exc
-    return Fields(tuple(changes(read_steps(printed), read_outputs(log))))
+    steps = read_steps(printed)
+    if uncounted := tuple(step for step in steps if step.op not in CHANGES_NO_RESOURCE):
+        return Stepped(uncounted)
+    return Fields(tuple(changes(steps, read_outputs(log))))

@@ -37,6 +37,11 @@ rests its stop on. Only the real CLI shows what a run asked to stop does with
 its plugins; the stand-in of `tests/test_stack_plan.py` copies it, and holds
 when the command asks.
 
+Two cases run a program of their own, `LEAVING`, which can leave behind what
+the engine's summary does not count: a replaced resource's old copy, whose
+delete the command reads as a step and its guard refuses, and the operations
+of a state-only plan other than `same`, which the guard lets through.
+
 The command runs as its console script, the one `pyproject.toml` installs,
 and every command leads a POSIX session of its own that ends with it
 (`process_sessions`).
@@ -52,7 +57,7 @@ import subprocess as sp
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import process_sessions
@@ -211,9 +216,10 @@ class Engine:
         applied = self.pulumi('up', '--yes', '--skip-preview', '--stack', STACK, change=change)
         assert applied.returncode == 0, applied.stdout + applied.stderr
 
-    def stack_plan(self, change: str = '') -> sp.CompletedProcess[str]:
+    def stack_plan(self, change: str = '', *, saved: Path | None = None) -> sp.CompletedProcess[str]:
+        """The command, saving the plan to `saved` where that is given."""
         return process_sessions.run(
-            [str(STACK_PLAN), '--stack', STACK],
+            [str(STACK_PLAN), '--stack', STACK, *(() if saved is None else ('--save-plan', str(saved)))],
             cwd=self.project,
             env=self.env | {'PROBE_CHANGE': change},
             text=True,
@@ -299,6 +305,154 @@ def test_a_plan_that_rewrites_a_secret_prints_no_secret(launched: Engine) -> Non
     assert planned.returncode == cli.STATE_ONLY, _ran(planned)
     for secret in (SECRET_INPUT, SECRET_OUTPUT, SECRET_COMPONENT_OUTPUT):
         assert secret not in _ran(planned)
+
+
+#: A provider plugin that holds nothing: every call answers with what it was
+#: given. The version a resource names in its options is its default
+#: provider's, so the program moves that version with no plugin of another.
+PLUGIN = """\
+from pulumi.provider.experimental.provider import (
+    CheckResponse,
+    ConfigureResponse,
+    CreateResponse,
+    DiffResponse,
+    Provider,
+)
+from pulumi.provider.experimental.server import main
+
+
+class Stand(Provider):
+    async def configure(self, request):
+        return ConfigureResponse(
+            accept_secrets=True, supports_preview=False, accept_outputs=False, accept_resources=True
+        )
+
+    async def check_config(self, request):
+        return CheckResponse(inputs=request.new_inputs)
+
+    async def diff_config(self, request):
+        return DiffResponse(changes=False)
+
+    async def check(self, request):
+        return CheckResponse(inputs=request.new_inputs)
+
+    async def diff(self, request):
+        return DiffResponse(changes=False)
+
+    async def create(self, request):
+        return CreateResponse(resource_id='stand-in', properties=request.properties)
+
+
+main('stand', '1.0.0', Stand())
+"""
+
+#: A program whose `box` is replaced when its `PROBE_GENERATION` moves, the
+#: old one deleted after the new one is created or, under `PROBE_DELETE_FIRST`,
+#: before. The provider refuses the call `PROBE_REFUSES` names, which cuts the
+#: replacement there. Under `PROBE_CHANGE=no resource` the program drops the
+#: box and a resource it read, protects another and moves its package's
+#: version.
+LEAVING = """\
+import os
+
+import pulumi
+from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
+
+CHANGED = os.environ.get('PROBE_CHANGE') == 'no resource'
+
+
+class Provider(ResourceProvider):
+    def create(self, props):
+        if os.environ.get('PROBE_REFUSES') == 'create':
+            raise Exception('the create does not go through')
+        return CreateResult(id_=props['generation'], outs=dict(props))
+
+    def diff(self, _id, olds, news):
+        moved = ['generation'] if olds.get('generation') != news.get('generation') else []
+        first = 'PROBE_DELETE_FIRST' in os.environ
+        return DiffResult(changes=bool(moved), replaces=moved, delete_before_replace=first)
+
+    def delete(self, _id, _props):
+        if os.environ.get('PROBE_REFUSES') == 'delete':
+            raise Exception('the delete does not go through')
+
+
+class Stand(Resource):
+    def __init__(self, name, generation, opts=None):
+        super().__init__(Provider(), name, {'generation': generation}, opts)
+
+
+class Packaged(pulumi.CustomResource):
+    def __init__(self, name, opts):
+        super().__init__('stand:index:Packaged', name, {'value': 'as it was'}, opts)
+
+
+if not CHANGED:
+    Stand('box', os.environ.get('PROBE_GENERATION', 'first'))
+    Stand('read', 'first', pulumi.ResourceOptions(id='first'))
+Packaged('packaged', pulumi.ResourceOptions(protect=CHANGED, version='1.1.0' if CHANGED else '1.0.0'))
+"""
+
+
+def _cut(tmp_path: Path, refuses: str, environment: dict[str, str]) -> Engine:
+    """A stack of `LEAVING` whose box is replaced under `environment`, cut where its provider refuses `refuses`."""
+    scratch = scratch_project(tmp_path, LEAVING, providers={'stand': PLUGIN})
+    engine = Engine(project=scratch.directory, env=scratch.env)
+    initialized = engine.pulumi('stack', 'init', STACK)
+    assert initialized.returncode == 0, initialized.stderr
+    engine.up()
+    replaced = {'PROBE_GENERATION': 'second'} | environment
+    cut = replace(engine, env=engine.env | replaced | {'PROBE_REFUSES': refuses})
+    applied = cut.pulumi('up', '--yes', '--skip-preview', '--stack', STACK)
+    assert applied.returncode != 0, _ran(applied)
+    return replace(engine, env=engine.env | replaced)
+
+
+def test_a_replaced_resources_left_over_old_copy_is_a_step_until_an_up_deletes_it(tmp_path: Path) -> None:
+    """The preview's own exit does not count that delete, and the plan it saves allows it."""
+    engine = _cut(tmp_path, 'delete', {})
+    saved = tmp_path / 'plan.json'
+
+    bare = engine.pulumi('preview', '--stack', STACK, '--expect-no-changes', '--save-plan', str(saved))
+    planned = engine.stack_plan()
+    guarded = engine.stack_plan(saved=saved)
+
+    assert bare.returncode == 0, _ran(bare)
+    assert planned.returncode == cli.STEP, _ran(planned)
+    # The old copy shares its URN with the new one, and its id tells it apart.
+    assert '[id=first]' in planned.stdout.partition('delete-replaced')[2], _ran(planned)
+    assert guarded.returncode == cli.STEP, _ran(guarded)
+
+    engine.up()
+    again = engine.stack_plan()
+
+    assert again.returncode == cli.NOTHING, _ran(again)
+
+
+def test_a_state_only_plan_of_every_kind_is_let_through_and_lands(tmp_path: Path) -> None:
+    """The plan holds each operation but `same` that changes no resource, short of a read resource's old copy's.
+
+    An `up` held to it writes the state, after which nothing is left to write.
+    """
+    engine = _cut(tmp_path, 'create', {'PROBE_DELETE_FIRST': 'true'})
+    saved = tmp_path / 'plan.json'
+    change = 'no resource'
+
+    planned = engine.stack_plan(change)
+    guarded = engine.stack_plan(change, saved=saved)
+
+    assert planned.returncode == cli.STATE_ONLY, _ran(planned)
+    assert guarded.returncode == cli.HELD, _ran(guarded)
+    allowed = {
+        step for resource in json.loads(saved.read_text())['resourcePlans'].values() for step in resource['steps']
+    }
+    assert allowed == {'same', 'create', 'delete', 'discard', 'remove-pending-replace'}
+
+    applied = engine.pulumi('up', '--yes', '--stack', STACK, '--plan', str(saved), change=change)
+    again = engine.stack_plan(change)
+
+    assert applied.returncode == 0, _ran(applied)
+    assert again.returncode == cli.NOTHING, _ran(again)
 
 
 #: A program whose one resource's provider, asked to diff it while

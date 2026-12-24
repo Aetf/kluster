@@ -681,14 +681,19 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     **A job skips an `up` only on a verdict that the `up` would write
     nothing, and that verdict is `stack-plan`'s, which the Kubernetes
     reading after it only ever turns into `step`; the exit of
-    `pulumi preview --expect-no-changes` counts steps, and an `up`
-    writes more than steps.** An `up` whose preview plans no step still
-    rewrites the state the program registers: a resource option on an
-    unchanged resource, `protect` among them, and an output of the
-    stack or of a component. The engine enforces `protect` from the
-    state, so one that never reached it refuses no delete, and a later
-    stack reads the outputs; a skipped `up` would leave both
-    unapplied, which is why a state-only plan is applied rather than
+    `pulumi preview --expect-no-changes` leaves out a step, and an `up`
+    writes more than steps.** The step is the delete of a replaced
+    resource's old copy: an apply that created the new one and was cut
+    before that delete leaves the old one marked in the state, the next
+    preview plans its delete, and the exit, which counts a replacement
+    by its `replace` step, does not count it. `stack-plan` answers 7
+    there. And an `up` whose preview plans no step still rewrites the
+    state the program registers: a resource option on an unchanged
+    resource, `protect` among them, and an output of the stack or of a
+    component. The engine enforces `protect` from the state, so one that
+    never reached it refuses no delete, and a later stack reads the
+    outputs; a skipped `up` would leave both unapplied, which is why a
+    state-only plan is applied rather than
     skipped. The job reads four outcomes off the command's exit: 0 is
     an `up` that would write nothing; 7 is one that would make a
     resource step, the code the CLI's exit-code table gives
@@ -708,14 +713,25 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     one job and acted on in another, and the program can plan
     differently in between, so `up-physical-state` holds itself to the
     verdict with a guard of two halves. Its `Plan` step runs
-    `pulumi preview --expect-no-changes --save-plan <file>`, which
-    refuses a plan with any step, writes no plan file and fails the job
-    with nothing applied. Its `Up` step runs `pulumi up --plan <file>`,
-    an update plan the CLI checks every step against before it runs it:
-    a resource the plan names may take only the operations the plan
-    planned for it, a `same` for each one here, and a resource it does
-    not name only a `same` (`ConstrainedTo` and its callers in
-    `pkg/resource/deploy/step.go` and `step_generator.go` at 3.281.0).
+    `stack-plan --save-plan <file>`, which previews with
+    `--expect-no-changes`, saves the update plan, and fails the job with
+    nothing applied where the exit refuses a step or the file allows an
+    operation that changes a resource, whatever the exit said. A
+    state-only plan holds more than `same`: a default provider's
+    `create` and `delete`, when its package moves to another version,
+    and the operations that only drop an entry from the state, such as
+    the `discard` of a resource the program no longer reads
+    (`CHANGES_NO_RESOURCE` in `kluster.lib.state_only`). The verdict
+    judges a step by the same operations, so what the guard refuses is
+    the reviewer's on the next run. Its `Up` step runs
+    `pulumi up --plan <file>`, an update plan the CLI checks every step
+    against before it runs it, for a resource the program registers and
+    for a delete: a resource the plan names may take only the operations
+    the plan planned for it, and a resource it does not name only a
+    `same`. A read, a refresh and an import are not checked, and ask a
+    provider for a reading and for no change (`ConstrainedTo` and its
+    callers in `pkg/resource/deploy/step.go` and `step_generator.go` at
+    3.281.0).
     The `up`'s own preview is checked against the same plan before the
     update starts, and the update against it again, so a step that
     appears after the job's preview is refused before it runs: in the
@@ -732,10 +748,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     refusal fails the job, the chain stops there and the `alert` job
     fires; the next run of the chain reads the step in `plan-physical`
     and routes it to `up-physical`. **What the approver reads** is the
-    plan step's log: the preview's `--diff`, as for any change. A plan
-    that changes no resource prints the command's own section after it,
-    one line per field of the state the `up` would rewrite, with the
-    resource it belongs to and the field's old and new value, a secret
+    plan step's log: the preview's `--diff`, as for any change, under
+    `--show-replacement-steps`, without which the CLI does not print the
+    delete of an old copy; each `Up` of the chain runs under it too, and
+    so names what it deletes. A plan that changes no resource prints the
+    command's own section after it, one line per field of the state the
+    `up` would rewrite, with the resource it belongs to and the field's
+    old and new value, a secret
     printed as the CLI's placeholder, and the run's page carries a
     notice saying the plan changes no resource and rewrites state; with
     no approval to ask for, the log and the notice are that rewrite's
@@ -788,9 +807,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     with no refresh at all where it holds none. It belongs to the job
     that applies, immediately ahead of the apply: in `plan-physical` the
     approval wait would sit between the refresh and the `up`, and
-    `up-physical-state` is held to a plan of `same` steps (above), so it
-    updates nothing. `--run-program` builds the providers from the
-    program at the commit being applied, as the drift run's refresh
+    `up-physical-state` is held to a plan that changes no resource
+    (above), so it updates nothing. `--run-program` builds the
+    providers from the program at the commit being applied, as the drift run's refresh
     does (below). **What it writes**: each selected resource takes what
     its provider returns, inputs and outputs; a set whose inputs were
     edited outside the program is written as OCI holds it, and the `Up`
@@ -930,7 +949,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     an upstream layer has a diff, downstream previews are computed
     against the *current* StackReference outputs and may be off — accepted
     and annotated on the PR; the serial `needs` order of the up jobs is
-    what guarantees correctness at apply time. `preview` lets every
+    what guarantees correctness at apply time. Each prints a left-over
+    old copy's delete too, with `--show-replacement-steps`: these stacks
+    have no reviewer, and their `up` makes it. `preview` lets every
     entry finish, and so do the proofs, which are jobs of their own (below).
 -   **Each stack's proof is a job of its own, and the unattended merge asks
     for the success of each by name.** `prove (<stack>)` in

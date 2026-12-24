@@ -38,7 +38,8 @@ from types import SimpleNamespace
 import process_sessions
 import pytest
 
-from kluster.scripts.stack_plan import cli, preview
+from kluster.lib import Refused
+from kluster.scripts.stack_plan import cli, guard, preview
 
 STAND_IN = f"""\
 #!{sys.executable}
@@ -288,6 +289,42 @@ def test_a_step_the_first_preview_plans_is_a_step_whatever_the_second_would_say(
     planned = plan(Scenario(plain=cli.REFUSED, status=1, document='', events=None))
 
     assert planned.status == cli.STEP, planned.out + planned.err
+
+
+DEFAULT_PROVIDER = 'urn:pulumi:physical::kluster::pulumi:providers:command::default_1_1_0'
+EXPLICIT_PROVIDER = 'urn:pulumi:physical::kluster::pulumi:providers:command::command'
+
+
+@pytest.mark.parametrize(
+    ('urn', 'operation', 'refused'),
+    [
+        pytest.param(URN, 'an-operation-of-a-later-release', True, id='an operation no release names today'),
+        pytest.param(DEFAULT_PROVIDER, 'update', False, id='a default provider'),
+        pytest.param(EXPLICIT_PROVIDER, 'update', True, id='a provider the program declares'),
+    ],
+)
+def test_the_guard_refuses_an_operation_it_does_not_know_to_change_no_resource(
+    urn: str, operation: str, refused: bool
+) -> None:
+    saved = json.dumps({'resourcePlans': {STACK_URN: {'steps': ['same']}, urn: {'steps': ['same', operation]}}})
+
+    assert guard.refused(saved) == ([f'{operation} {urn}'] if refused else [])
+
+
+@pytest.mark.parametrize(
+    'saved',
+    [
+        pytest.param('', id='empty'),
+        pytest.param('{"manifest": {}}', id='no resource'),
+        pytest.param(
+            json.dumps({'resourcePlans': {URN: {'operations': ['same']}}}), id='operations under another name'
+        ),
+        pytest.param(json.dumps({'resourcePlans': {URN: {'steps': []}}}), id='no operation'),
+    ],
+)
+def test_the_guard_refuses_a_saved_plan_that_does_not_say_what_it_allows(saved: str) -> None:
+    with pytest.raises(Refused):
+        _ = guard.refused(saved)
 
 
 #: The pinned CLI's exits other than success and `--expect-no-changes`'s

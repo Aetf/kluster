@@ -1,20 +1,27 @@
-"""`stack-plan --stack <name>`: the command line, and the two runs of the pinned CLI behind it.
+"""`stack-plan --stack <name>`: the command line, and the runs of the pinned CLI behind it.
 
     stack-plan --stack physical
+    stack-plan --stack physical --save-plan physical.plan.json
 
 It runs in the current directory, under the environment it is started
 with, as `pulumi preview` itself would: the checkout holding `Pulumi.yaml`,
 with the stack's backend and passphrase already set. The answer takes at
 most two runs:
 
-1.  `pulumi preview --diff --expect-no-changes`, its output on the terminal
-    unchanged. `REFUSED` is a step, and the answer is `STEP` with nothing
-    more run.
+1.  `pulumi preview --diff --show-replacement-steps --expect-no-changes`,
+    its output on the terminal unchanged. `REFUSED` is a step, and the
+    answer is `STEP` with nothing more run.
 2.  After a 0 only: the second preview of `kluster.lib.state_only`, its
-    output kept off the terminal. A step it plans is the two runs
-    disagreeing, and is `STEP` too, since a step is the answer that asks
-    the most of its caller; any field it finds is `STATE_ONLY`, printed
-    under the section it writes.
+    output kept off the terminal. A step it plans is `STEP` too, whether
+    the exit of the first does not count it, as a replaced resource's
+    left-over old copy, or the two runs disagree, since a step is the
+    answer that asks the most of its caller; any field it finds is
+    `STATE_ONLY`, printed under the section it writes.
+
+With `--save-plan` the command answers for one `up` instead, the one held to
+the plan it saves: the first run alone, given `--save-plan` too, and then the
+operations the file allows (`guard`). It is `STEP` where the run or the file
+holds one that changes a resource, and `HELD` where neither does.
 
 Any other exit of either run is `NO_ANSWER`, and so is a run stopped at its
 bound and a document or an event log that does not say what an `up` would
@@ -35,7 +42,7 @@ from pathlib import Path
 
 from kluster.lib import Refused, state_only
 from kluster.lib.state_only import REFUSED
-from kluster.scripts.stack_plan import preview
+from kluster.scripts.stack_plan import guard, preview
 
 log = logging.getLogger(__name__)
 
@@ -48,8 +55,8 @@ NOTHING = 0
 #: argument; both are no answer too.
 NO_ANSWER = 1
 #: An `up` would make a resource step: create, update, replace or delete
-#: something a provider holds. The preview's own refusal, because on a step
-#: the command exits as the preview it stands in for does.
+#: something a provider holds. The code the preview refuses a step with, and the
+#: answer for a step its exit does not count as well.
 STEP = REFUSED
 #: An `up` would make no resource step and would rewrite the stack's state: a
 #: resource option on an unchanged resource, or an output. The preview has no
@@ -57,6 +64,9 @@ STEP = REFUSED
 #: the pinned CLI's table of exits does not hold; the command never passes a
 #: preview's own exit on, so a code a later release adds cannot be read as it.
 STATE_ONLY = 12
+
+#: With `--save-plan`: an `up` held to the saved plan can change no resource.
+HELD = 0
 
 #: The variable a GitHub Actions runner sets on every step. Under it a plan
 #: that changes no resource and rewrites state also writes a `::notice::`
@@ -73,9 +83,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=f'exit status: {NOTHING} an up would write nothing; {STEP} an up would make a resource step; '
         f'{STATE_ONLY} an up would rewrite state and make no step; anything else, no answer, because a preview '
-        'failed.',
+        f'failed. With --save-plan: {HELD} an up held to the saved plan changes no resource; {STEP} it could.',
     )
     _ = parser.add_argument('--stack', required=True, help='the stack to preview, as `pulumi --stack` takes it')
+    _ = parser.add_argument(
+        '--save-plan',
+        type=Path,
+        metavar='FILE',
+        help='save the update plan `pulumi up --plan` takes, and refuse one that could change a resource',
+    )
     return parser
 
 
@@ -83,10 +99,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     args = build_parser().parse_args(argv)
     stack: str = args.stack
+    saved: Path | None = args.save_plan
     try:
-        return plan(stack)
-    # An `OSError` is a `pulumi` that does not start, or the event log in its
-    # temporary directory.
+        return plan(stack) if saved is None else save_plan(stack, saved)
+    # An `OSError` is a `pulumi` that does not start, the event log in its
+    # temporary directory, or the saved plan.
     except (Refused, OSError) as exc:
         log.error('no answer for %s: %s', stack, exc)
         return NO_ANSWER
@@ -97,15 +114,38 @@ def main(argv: list[str] | None = None) -> int:
         preview.die_of(signalled.signum)
 
 
-def plan(stack: str) -> int:
-    """Print `stack`'s plan and return what an `up` would write: `NOTHING`, `STEP`, `STATE_ONLY` or `NO_ANSWER`."""
-    status, _ = preview.run(['preview', '--stack', stack, '--diff', '--expect-no-changes'])
+def _shown(stack: str, *options: str) -> int:
+    """Preview `stack` on the terminal: 0, or the answer of a preview that plans a counted step or that failed."""
+    # `--show-replacement-steps`, or a left-over old copy's delete is not
+    # printed, and the log is what an approver reads.
+    status, _ = preview.run(
+        ['preview', '--stack', stack, '--diff', '--show-replacement-steps', '--expect-no-changes', *options]
+    )
     if status == REFUSED:
         log.info('the preview of %s plans a step, so an `up` would make a resource step', stack)
         return STEP
     if status != 0:
         log.error('the preview of %s failed (exit %d), so there is no answer', stack, status)
         return NO_ANSWER
+    return 0
+
+
+def save_plan(stack: str, saved: Path) -> int:
+    """Save `stack`'s update plan to `saved`, and return whether it could change a resource: `HELD`, `STEP` or `NO_ANSWER`."""
+    if (status := _shown(stack, '--save-plan', str(saved))) != 0:
+        return status
+    if found := guard.refused(saved.read_text()):
+        for operation in found:
+            log.error('the saved plan of %s allows an `up` to %s', stack, operation)
+        return STEP
+    log.info('an `up` of %s held to %s can change no resource', stack, saved)
+    return HELD
+
+
+def plan(stack: str) -> int:
+    """Print `stack`'s plan and return what an `up` would write: `NOTHING`, `STEP`, `STATE_ONLY` or `NO_ANSWER`."""
+    if (status := _shown(stack)) != 0:
+        return status
     with tempfile.TemporaryDirectory(prefix='stack-plan-') as directory:
         events = Path(directory) / 'events.jsonl'
         log.info(
@@ -123,11 +163,22 @@ def plan(stack: str) -> int:
             _print_diagnostics(failed)
             return NO_ANSWER
     match written:
-        case state_only.Stepped():
+        case state_only.Stepped(uncounted=()):
             log.warning(
                 'the JSON preview of %s plans a step the first preview did not, so an `up` would make a resource step',
                 stack,
             )
+            return STEP
+        case state_only.Stepped(uncounted=found):
+            for step in found:
+                # An old copy shares its URN with the live resource, and its id tells it apart.
+                log.warning(
+                    'the preview of %s plans a step its exit does not count: %s %s, id %s',
+                    stack,
+                    step.op,
+                    step.urn,
+                    step.old.get('id'),
+                )
             return STEP
         case state_only.Fields(changes=()):
             print(f'An `up` of {stack} would write nothing.', flush=True)

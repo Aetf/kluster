@@ -97,9 +97,10 @@ jobs:
           # (credentials.md §3).
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         # `stack-plan`, not the bare `pulumi preview --expect-no-changes`:
-        # the preview's exit counts steps, and an `up` also writes state no
-        # step carries, a `protect` or an output, which a skipped `up` never
-        # writes (framework/ci.md §3). Four outcomes are read off the
+        # the preview's exit leaves out the delete of a replaced resource's
+        # left-over old copy, and an `up` also writes state no step carries, a
+        # `protect` or an output, which a skipped `up` never writes
+        # (framework/ci.md §3). Four outcomes are read off the
         # command's exit, and each is a `verdict` the jobs below act on: 0 is
         # an `up` that would write nothing, `nothing`, which skips both `up`
         # jobs of physical; 7, the code the CLI gives `--expect-no-changes`
@@ -240,11 +241,13 @@ jobs:
         # `stack-up` runs `pulumi up` with the arguments it is given, then
         # deletes the lock that `pulumi` left on the stack, and no other
         # (`kluster.scripts.stack_up`).
+        # `--show-replacement-steps`, or the log does not name an old copy the
+        # apply deletes.
         timeout-minutes: 120
         env:
           # `physical`'s own passphrase, as in `plan-physical`.
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack physical --yes --diff
+        run: mise x -- uv run stack-up --stack physical --yes --diff --show-replacement-steps
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its
@@ -293,27 +296,28 @@ jobs:
           # The gateway's shell and the homelab host's, as in `plan-physical`.
           wait_for: '10.144.1.1:22 10.144.180.10:22'
       - name: Plan
-        # The first half of the guard. The preview refuses any resource step,
-        # the code `--expect-no-changes` exits with, so a step that appeared
-        # after `plan-physical` read the plan stops the job here with nothing
-        # applied; the next run of the chain reads it as a step and routes it
-        # to `up-physical`'s reviewer. A preview that plans none writes the
-        # plan file the `Up` step is constrained to.
+        # The first half of the guard. The command previews `physical`, saves
+        # the plan file the `Up` step is constrained to, and refuses, with 7,
+        # a plan that allows an operation that changes a resource, read from
+        # the file and not only from the preview's exit. So a step that
+        # appeared after `plan-physical` read the plan stops the job here with
+        # nothing applied; the next run of the chain reads it as a step and
+        # routes it to `up-physical`'s reviewer.
         timeout-minutes: 15
         env:
           # `physical`'s own passphrase, as in `plan-physical`.
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: |
           status=0
-          mise x -- pulumi preview --stack physical --diff --expect-no-changes --save-plan "$RUNNER_TEMP/physical.plan.json" \
-            || status=$?
+          mise x -- uv run stack-plan --stack physical --save-plan "$RUNNER_TEMP/physical.plan.json" || status=$?
           if [ "$status" -eq 7 ]; then
             echo "::error::physical's plan now makes a resource step, which waits for its reviewer: nothing was applied, and the next run of the chain routes it to up-physical"
           fi
           exit "$status"
       - name: Up
         # The second half of the guard: `--plan` constrains the update to the
-        # operations the preview above planned, a `same` for every resource.
+        # operations the preview above planned, none of which changes a
+        # resource.
         # The `up`'s own preview is held to it before anything is applied, and
         # its update again, so a step that appears after that preview is
         # refused before it runs: in the `up`'s preview, with nothing written,
@@ -326,7 +330,7 @@ jobs:
         env:
           # `physical`'s own passphrase, as in `plan-physical`.
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack physical --yes --diff --plan "$RUNNER_TEMP/physical.plan.json"
+        run: mise x -- uv run stack-up --stack physical --yes --diff --show-replacement-steps --plan "$RUNNER_TEMP/physical.plan.json"
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its
@@ -393,7 +397,7 @@ jobs:
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack dns --yes --diff
+        run: mise x -- uv run stack-up --stack dns --yes --diff --show-replacement-steps
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its
@@ -437,7 +441,7 @@ jobs:
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack k8s-base --yes --diff --parallel "$CLUSTER_APPLY_PARALLEL"
+        run: mise x -- uv run stack-up --stack k8s-base --yes --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
 
   up-apps:
     needs: [up-k8s-base, up-dns]
@@ -466,7 +470,7 @@ jobs:
         timeout-minutes: 120
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- uv run stack-up --stack apps --yes --diff --parallel "$CLUSTER_APPLY_PARALLEL"
+        run: mise x -- uv run stack-up --stack apps --yes --diff --show-replacement-steps --parallel "$CLUSTER_APPLY_PARALLEL"
 
   kubernetes-issue:
     # The `kubernetes` issue in the ops repository (operations.md §2.9): a

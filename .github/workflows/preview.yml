@@ -123,7 +123,9 @@ jobs:
       - name: Preview
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- pulumi preview --stack ${{ matrix.stack }} --diff
+        # Without `--show-replacement-steps`, the delete of a replaced
+        # resource's left-over old copy is not printed (framework/ci.md §3).
+        run: mise x -- pulumi preview --stack ${{ matrix.stack }} --diff --show-replacement-steps
 
   # The join proof: the one job a pull request runs that joins the overlay, and
   # it runs nothing but the join. It proves the join action under the `dns`
