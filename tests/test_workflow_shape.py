@@ -1091,8 +1091,11 @@ class PulumiCommand:
         return '--run-program' in self.arguments or '--run-program=true' in self.arguments
 
 
-#: The console scripts `pyproject.toml` declares.
-PROJECT_SCRIPTS = frozenset(tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['scripts'])
+#: The console scripts `pyproject.toml` declares, each by the path of the module it runs.
+PROJECT_SCRIPTS: Mapping[str, str] = {
+    name: f'src/{entry.partition(":")[0].replace(".", "/")}.py'
+    for name, entry in tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['scripts'].items()
+}
 #: Every console script a step runs, by the `pulumi` subcommand it runs over
 #: the arguments it is given, or `None` for one that runs no `pulumi`
 #: subcommand of the program: `stack-plan` previews the stack it is given
@@ -1103,8 +1106,8 @@ PROJECT_SCRIPTS = frozenset(tomllib.loads((ROOT / 'pyproject.toml').read_text())
 #: pins, `typecheck` runs `basedpyright`, `prose` runs the prose checker,
 #: `kubernetes-upgrade` reads `physical`'s outputs with `pulumi stack output`
 #: and runs no program (`kluster.scripts.kubernetes_upgrade`), and
-#: `interpreter`, `appliance-image`, `ltex-config` and `ci-bundle` print or
-#: write what they read and run nothing.
+#: `interpreter`, `appliance-image`, `ltex-config`, `ci-bundle`, `images`,
+#: `alert`, `noop-automerge` and `zt-reading` run nothing of `pulumi`'s.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
     'stack-up': 'up',
@@ -1117,11 +1120,18 @@ SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'prose': None,
     'ci-bundle': None,
     'kubernetes-upgrade': None,
+    'images': None,
+    'alert': None,
+    'noop-automerge': None,
+    'zt-reading': None,
 }
 
 
-def _uv_run_script(simple: list[str], where: str) -> str | None:
-    """The console script of this repository a simple command starts through `uv run`, if it starts one.
+def _script(simple: list[str], where: str) -> tuple[str, list[str]] | None:
+    """The console script of this repository a simple command starts, and its arguments, if it starts one.
+
+    One is started through `uv run`, or as the file it is, by its path in the
+    checkout.
 
     An option between `uv run` and what it runs (`--frozen`, `--`) fails
     here rather than reading as no script, since the script behind it could
@@ -1135,7 +1145,11 @@ def _uv_run_script(simple: list[str], where: str) -> str | None:
             f'{where}: `uv run` takes {started!r} ahead of what it runs, which this read does not follow'
         )
         if started in PROJECT_SCRIPTS:
-            return started
+            return started, simple[index + 3 :]
+    for index, token in enumerate(simple):
+        for name, path in PROJECT_SCRIPTS.items():
+            if token == path or token.endswith(f'/{path}'):
+                return name, simple[index + 1 :]
     return None
 
 
@@ -1157,14 +1171,15 @@ def _pulumi_commands(text: str, where: str) -> list[PulumiCommand]:
     included, and cut at every newline and control operator, so `if mise x --
     pulumi preview …; then` reads as the preview it runs. A backslash that
     continues a line is read as the space it stands for. A step whose text
-    never names `pulumi` or a `uv run` runs none and is not split at all.
+    never names `pulumi`, a `uv run` or the scripts' directory runs none and
+    is not split at all.
 
-    A console script of this repository that `uv run` starts is read as the
+    A console script of this repository is read, however it is started, as the
     `pulumi` subcommand `SCRIPT_SUBCOMMANDS` gives it, over the script's own
     arguments, and one that table does not name fails here, since it could
     run the program.
     """
-    if 'pulumi' not in text and 'uv run' not in text:
+    if not any(named in text for named in ('pulumi', 'uv run', 'src/kluster/scripts/')):
         return []
     lexer = shlex.shlex(text.replace('\\\n', ' '), posix=True, punctuation_chars='();<>|&\n')
     lexer.whitespace = ' \t\r'
@@ -1180,13 +1195,13 @@ def _pulumi_commands(text: str, where: str) -> list[PulumiCommand]:
             if 'pulumi' in simple:
                 start = simple.index('pulumi') + 1
                 commands.append(PulumiCommand(where, tuple(simple[start:])))
-            elif (script := _uv_run_script(simple, where)) is not None:
+            elif (started := _script(simple, where)) is not None:
+                script, arguments = started
                 assert script in SCRIPT_SUBCOMMANDS, (
                     f'{where}: runs the console script {script!r}, which SCRIPT_SUBCOMMANDS does not read'
                 )
                 if (subcommand := SCRIPT_SUBCOMMANDS[script]) is not None:
-                    start = simple.index(script) + 1
-                    commands.append(PulumiCommand(where, (subcommand, *simple[start:]), script))
+                    commands.append(PulumiCommand(where, (subcommand, *arguments), script))
             simple = []
         else:
             simple.append(token)

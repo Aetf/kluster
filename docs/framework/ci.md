@@ -968,6 +968,22 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     merge to the result of every job of the workflow. So a stack added to
     the census with no preview or no proof, or a proof the merge does not
     ask for, is a red `checks`.
+    **A preview is empty where its plan holds no operation that would
+    change a resource.** Each proof runs `stack-plan --save-plan <file>`,
+    whose judgment is the one `up-physical-state` guards itself with
+    (above): red over a left-over old copy, which the exit of
+    `pulumi preview --expect-no-changes` passes and the stack's next `up`
+    deletes, and green over a plan that only rewrites state. Such a copy
+    stands in the state and not in the pull request, so the stack's proof
+    stays red, and every candidate waits, until an `up` has deleted it. The
+    proof runs the script by path under the runner's own
+    `python3 -I -S`, as `classify` runs its own, and not through `uv run`: the
+    candidate's `uv.lock` picks the packages of the project's environment,
+    and a package can run code in any Python started there, which here
+    would be the process that judges the merge. That does not hold a poisoned
+    release: its code runs earlier in the same job, from the install of the
+    environment on, where it can write the checkout the judgment runs from
+    and holds the job's token ([threat-model.md](../threat-model.md) §3.2).
 -   **Path-filter skipping is a setup-cost optimization, not a
     correctness mechanism**, and **selection is all-or-nothing**: a
     change that reaches no stack skips the matrix entirely (saving
@@ -1390,7 +1406,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     stay ([dispatch.md](dispatch.md) §1.2).
 -   **Weekly drift check (2026-08-24)**: a `workflow_dispatch`
     workflow in this repo, `drift.yml`, runs
-    `pulumi preview --refresh --expect-no-changes`
+    `stack-plan --refresh --save-plan <file>`
     on all four stacks (physical in the ungated `physical-plan`
     environment — the accepted posture above, zero clicks). **Its
     schedule is in the ops repo**, because this repo carries no
@@ -1430,7 +1446,16 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     writes nothing: the refreshed state is compared and discarded, so
     the same diff fails every weekly run until it is reconciled
     (§3.2). This closes the "hand edits never surface" gap that
-    deleting the post-merge preview left open. On `physical` the
+    deleting the post-merge preview left open.
+    **The comparison is red over any step that would change a resource, and
+    passes every other plan**: `stack-plan` previews with `--expect-no-changes` and
+    then reads the plan that preview saved, by the operations that guard
+    `up-physical-state` (above), so a replaced resource's left-over old
+    copy is red as well, which the exit alone passes. What a clean stack
+    plans under a refresh is green: an output the provider alone moved, a
+    default provider's new version, an entry only dropped from the state,
+    and a rewrite of state alone, which is what merged code has yet to
+    write and no change behind Pulumi's back. On `physical` the
     preview also takes `--run-program`, and on that stack alone: a
     refresh builds each provider from its inputs in state before the
     program runs, and the libvirt provider reads by path two working
@@ -1438,15 +1463,24 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     (physical/homelab-host.md §6). Every other stack's providers are
     built from values their inputs in state carry whole.
 -   **§3.2 `kluster/drift`: the drift run failed.** The matrix entry
-    that failed names the stack. Its log ends either in
-    `--expect-no-changes` refusing the changes the refreshed preview
-    found — a diff — or in an error before the comparison (the ZeroTier
+    that failed names the stack. Its log ends in `--expect-no-changes`
+    refusing the changes the refreshed preview found, a diff; in a line for
+    each old copy, `delete-replaced <URN> (a left-over old copy)`; or in an
+    error before the comparison (the ZeroTier
     join, the state backend, a provider credential; the credential
     partition below says how a blank secret shows), which is re-run once
     its cause is gone and is not drift. An entry that no runner took is
     shown as `cancelled` and has no log: that stack was not checked, and
     `mise x -- gh workflow run drift.yml --repo Aetf/kluster` checks
-    every stack again. A diff means something changed behind Pulumi's
+    every stack again. A left-over old copy is what an apply cut between
+    a replacement's create and its delete left at the provider: the diff
+    above that line prints it as `(delete-replaced)`, with the id that
+    tells it from the live resource of the same URN. The next `up` of the
+    stack deletes it, so a run of the chain does, `physical`'s behind its
+    reviewer. Where that `up` fails at the delete, its error is what to
+    repair first. Such a copy already gone from the provider can stand on
+    `physical`, whose refresh runs the program, until that `up` drops
+    its entry. A diff means something changed behind Pulumi's
     back, the device files and the OCI console being the realistic
     sources. Review it by hand, then either change the code to what reality should be and merge it,
     which deploys it, or put reality back as the code says with

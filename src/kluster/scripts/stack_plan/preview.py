@@ -55,7 +55,7 @@ from kluster.lib import Refused
 log = logging.getLogger(__name__)
 
 #: How long one preview may run before it is stopped. A preview of the
-#: largest stack here takes about a minute; both runs at this bound, each with
+#: largest stack here takes under two minutes, refreshed; both runs at this bound, each with
 #: its two `GRACE`s, stay inside the 30 minutes a CI step gives the command.
 TIMEOUT = 600
 

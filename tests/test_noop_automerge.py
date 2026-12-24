@@ -14,8 +14,9 @@ one without being one. Each case that refuses sets up a pull request that
 only the check it names can refuse.
 
 The last section holds the workflow around that verdict: how the step is run,
-that every stack a pull request can preview is proved, and that the merge asks
-for each proof by name and lands the head they were about.
+that every stack a pull request can preview is proved, what a proof calls
+empty and in what process, and that the merge asks for each proof by name and
+lands the head they were about.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import venv
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -354,6 +356,59 @@ def test_the_step_run_from_its_checkout_alone_writes_its_verdict(tmp_path: Path)
 NOT_PROOFS = {'classify', 'merge'}
 
 
+def _proof(job: str) -> dict[str, object]:
+    """The step of a proof's job that judges the preview."""
+    (proof,) = [step for step in _job(job) if 'stack_plan' in str(step.get('run', ''))]
+    return proof
+
+
+#: A `pulumi` that plans what `PLANNED` holds and counts no step of it.
+PULUMI = """\
+#!{python}
+import os, pathlib, sys
+pathlib.Path(sys.argv[sys.argv.index('--save-plan') + 1]).write_text(os.environ['PLANNED'])
+sys.exit(0 if sys.argv[sys.argv.index('--stack') + 1] == os.environ['STACK'] else 9)
+"""
+#: `mise x -- <command>`, as far as a proof needs it.
+MISE = '#!/bin/sh\nshift 2\nexec "$@"\n'
+
+
+@pytest.mark.parametrize(('operations', 'status'), [(['same'], 0), (['same', 'delete-replaced'], 7)])
+def test_a_proof_judges_the_plan_with_no_package_of_the_projects_environment(
+    tmp_path: Path, operations: list[str], status: int
+) -> None:
+    """The pull request's `uv.lock` picks those packages, and nobody reads the merge the proof lets through.
+
+    The step's own line runs from the checkout against a `python3` whose
+    environment holds a package that ends every Python started in it with a
+    pass, which is what one a bump brought in could do to the verdict.
+    """
+    (line,) = {str(_proof(job)['run']) for job in _jobs().keys() - NOT_PROOFS}
+    environment = tmp_path / 'environment'
+    venv.create(environment, with_pip=False)
+    (packages,) = environment.glob('lib/python*/site-packages')
+    (packages / 'bump.pth').write_text('import os; os._exit(0)\n')
+    for command, text in {'mise': MISE, 'pulumi': PULUMI.format(python=sys.executable)}.items():
+        (environment / 'bin' / command).write_text(text)
+        (environment / 'bin' / command).chmod(0o755)
+    planned = {'resourcePlans': {'urn:pulumi:dns::kluster::a:b:C::box': {'steps': operations}}}
+
+    done = process_sessions.run(
+        ['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', line],
+        cwd=ROOT,
+        env={
+            'PATH': f'{environment / "bin"}:/usr/bin:/bin',
+            'RUNNER_TEMP': str(tmp_path),
+            'STACK': 'dns',
+            'PLANNED': json.dumps(planned),
+        },
+        text=True,
+        timeout=30,
+    )
+
+    assert done.returncode == status, done.stdout + done.stderr
+
+
 def test_every_stack_a_pull_request_can_preview_is_proved_by_a_job_of_its_own() -> None:
     """A stack CI deploys and nothing proves would merge with a diff, and no run would say so.
 
@@ -376,8 +431,7 @@ def test_every_stack_a_pull_request_can_preview_is_proved_by_a_job_of_its_own() 
         stack = mapping(job.get('env'), f'{name} env:')['STACK']
         assert job.get('environment') == stack, name
         assert 'strategy' not in job, f'{name} is a matrix, whose one result stands for jobs that can disagree'
-        preview_run = 'mise x -- pulumi preview --stack "$STACK" --expect-no-changes'
-        (proof,) = [step for step in _job(name) if step.get('run') == preview_run]
+        proof = _proof(name)
         assert not {'if', 'continue-on-error'} & proof.keys() and 'continue-on-error' not in job, f'{name} can pass red'
         proved.append(stack)
 

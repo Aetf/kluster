@@ -68,6 +68,19 @@ name: noop-automerge
 # from a workstation (ci.md §3), so its diff is read by whoever runs that
 # apply.
 #
+# **A preview is empty when its plan holds no operation that would change a
+# resource**, which `stack-plan --save-plan` judges and not the exit of
+# `pulumi preview --expect-no-changes` alone: that exit leaves out the delete
+# of a replaced resource's left-over old copy, and the next `up` makes it. A
+# plan that only rewrites state is empty (ci.md §3). The judgment is by path
+# under the runner's own `python3`, `-I -S`, as `classify`'s is, and not
+# through `uv run`: a candidate's `uv.lock` decides which packages the
+# project's environment holds, and one of those runs code of its own in any
+# Python started there. So a candidate's dependencies render the program, as a
+# preview needs, and are not loaded into the process that judges the plan.
+# That does not hold a poisoned release, whose code has run in this job before
+# the proof and can write the checkout it runs from (threat-model.md §3.2).
+#
 # **The classification is only as good as the path list, so the list is
 # complete or the verdict is a refusal.** GitHub pages a pull request's changed
 # files, and a reader that takes the first page alone -- `gh pr view --json
@@ -253,7 +266,8 @@ jobs:
       - name: Prove the preview is empty
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-        run: mise x -- pulumi preview --stack "$STACK" --expect-no-changes
+        # Under no environment of this project's (see the header).
+        run: mise x -- python3 -I -S src/kluster/scripts/stack_plan/cli.py --stack "$STACK" --save-plan "$RUNNER_TEMP/$STACK.plan.json"
 
   prove-k8s-base:
     name: prove (k8s-base)

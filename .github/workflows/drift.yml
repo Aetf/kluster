@@ -11,7 +11,8 @@ name: drift
 # nothing: the refreshed state is compared and discarded, so the same diff
 # fails every weekly run until it is reconciled (framework/ci.md §3.2).
 #
-# A diff is a failed run, and a failed run raises a `routine` alert through
+# A diff is a failed run, and so is a replaced resource's old copy that an
+# apply left behind. A failed run raises a `routine` alert through
 # the producer (`alert.yml`; cluster/architecture.md §4.3), keyed by this
 # workflow, so that a drift that persists is one open issue in the ops
 # repository rather than one a week (framework/ci.md §3 says what of that is
@@ -127,7 +128,13 @@ jobs:
         # program writes, and on no other: every other provider here is built
         # from values its inputs in state carry whole, so a refresh needs
         # nothing on disk. An entry without it expands to nothing.
-        run: mise x -- pulumi preview --stack ${{ matrix.stack }} --refresh ${{ matrix.run_program }} --diff --expect-no-changes
+        #
+        # `stack-plan --save-plan`, not the bare `pulumi preview --refresh
+        # --expect-no-changes`, whose exit leaves out the delete of a replaced
+        # resource's left-over old copy. It fails on any step that would
+        # change a resource and on no other: a plan that only rewrites state
+        # passes (framework/ci.md §3). No `up` is held to the plan it saves.
+        run: mise x -- uv run stack-plan --stack ${{ matrix.stack }} --refresh ${{ matrix.run_program }} --save-plan "$RUNNER_TEMP/drift.plan.json"
       - name: Read Kubernetes against its pin
         # The entry whose matrix row sets `kubernetes`, `physical`'s, whose
         # state holds the kubeconfig and the talosconfig. It runs whatever the

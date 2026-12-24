@@ -1,4 +1,4 @@
-"""What a saved update plan lets an `up` change: the guard of an `up` that nobody reviews.
+"""What a saved update plan lets an `up` change.
 
 `pulumi up --plan <file>` holds every step of a resource the program
 registers, and every delete, to the file, and the file lists each of those

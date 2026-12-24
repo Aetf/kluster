@@ -2,6 +2,12 @@
 
     stack-plan --stack physical
     stack-plan --stack physical --save-plan physical.plan.json
+    stack-plan --stack physical --save-plan physical.plan.json --refresh --run-program
+    python3 -I -S src/kluster/scripts/stack_plan/cli.py --stack dns --save-plan dns.plan.json
+
+Run by path, as the last line does, it needs nothing past the standard
+library and the checkout it is in: no package of the project's environment
+runs in the process that gives the answer.
 
 It runs in the current directory, under the environment it is started
 with, as `pulumi preview` itself would: the checkout holding `Pulumi.yaml`,
@@ -18,10 +24,15 @@ most two runs:
     answer that asks the most of its caller; any field it finds is
     `STATE_ONLY`, printed under the section it writes.
 
-With `--save-plan` the command answers for one `up` instead, the one held to
-the plan it saves: the first run alone, given `--save-plan` too, and then the
-operations the file allows (`guard`). It is `STEP` where the run or the file
-holds one that changes a resource, and `HELD` where neither does.
+With `--save-plan` the command answers whether an `up` held to the plan it
+saves could change a resource, and says nothing of state: the first run alone,
+given `--save-plan` too, and then the operations the file allows (`guard`). It
+is `STEP` where the run or the file holds one that changes a resource, and
+`HELD` where neither does. `--refresh` and `--run-program` are the preview's
+own, which then plans against what the providers read. They come only with
+`--save-plan`: after a refresh the second preview's old states are the
+providers' readings, so the fields that differ are not only an `up`'s to
+write.
 
 Any other exit of either run is `NO_ANSWER`, and so is a run stopped at its
 bound and a document or an event log that does not say what an `up` would
@@ -37,8 +48,14 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
+
+if not __package__:
+    # Run by path: the checkout's `src/` is not on the path of an interpreter
+    # with no environment of this project's.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from kluster.lib import Refused, state_only
 from kluster.lib.state_only import REFUSED
@@ -92,16 +109,25 @@ def build_parser() -> argparse.ArgumentParser:
         metavar='FILE',
         help='save the update plan `pulumi up --plan` takes, and refuse one that could change a resource',
     )
+    for flag, does in {
+        '--refresh': 'with --save-plan: refresh the state first, as `pulumi preview --refresh` does',
+        '--run-program': 'with --save-plan: run the program to refresh, as `pulumi preview --run-program` does',
+    }.items():
+        _ = parser.add_argument(flag, action='append_const', const=flag, dest='refreshing', default=[], help=does)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     stack: str = args.stack
     saved: Path | None = args.save_plan
+    refreshing: list[str] = args.refreshing
+    if refreshing and saved is None:
+        parser.error(f'{" ".join(refreshing)} without --save-plan')
     try:
-        return plan(stack) if saved is None else save_plan(stack, saved)
+        return plan(stack) if saved is None else save_plan(stack, saved, *refreshing)
     # An `OSError` is a `pulumi` that does not start, the event log in its
     # temporary directory, or the saved plan.
     except (Refused, OSError) as exc:
@@ -130,9 +156,9 @@ def _shown(stack: str, *options: str) -> int:
     return 0
 
 
-def save_plan(stack: str, saved: Path) -> int:
+def save_plan(stack: str, saved: Path, *refreshing: str) -> int:
     """Save `stack`'s update plan to `saved`, and return whether it could change a resource: `HELD`, `STEP` or `NO_ANSWER`."""
-    if (status := _shown(stack, '--save-plan', str(saved))) != 0:
+    if (status := _shown(stack, '--save-plan', str(saved), *refreshing)) != 0:
         return status
     if found := guard.refused(saved.read_text()):
         for operation in found:
@@ -196,3 +222,7 @@ def _print_diagnostics(failed: state_only.Failed) -> None:
         log.error('%s', failed.unrecorded)
     for line in failed.diagnostics:
         print(line, flush=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

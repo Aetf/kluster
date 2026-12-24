@@ -70,9 +70,9 @@ or exists only so that they can be read, in either caller. Today that is:
 -   this module, but for `REFUSED`, which every route below still reads,
     and `CHANGES_NO_RESOURCE`, each of which moves to the reader that
     survives;
--   `src/kluster/scripts/stack_plan/`, but for `--save-plan`, the guard of
-    `up-physical-state` (`kluster.scripts.stack_plan.guard`), and every step
-    that runs `stack-plan` without it;
+-   `src/kluster/scripts/stack_plan/`, but for `--save-plan`, whose answer is
+    read from the plan it saves (`kluster.scripts.stack_plan.guard`), and
+    every step that runs `stack-plan` without it;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
     directory that holds the log, the section it prints, and the refusal
@@ -98,7 +98,8 @@ or exists only so that they can be read, in either caller. Today that is:
 -   the paragraph of framework/testing.md §8 naming the engine module, and
     that module's entry in the section's census; the sentences of
     framework/pulumi.md §3.3 on how the second preview is read; and the
-    naming of `stack-plan` in framework/ci.md, wherever it names it.
+    naming in framework/ci.md of `stack-plan` without `--save-plan`,
+    wherever it names it.
 
 **The driver's second preview itself is the driver's own and outlives the
 layer**: the preview without a refresh, made where the refreshed one plans
@@ -115,7 +116,10 @@ counts state-only and output-only changes.**
     says an `up` would write, a step or state alone; the deploy chain, which
     routes a step and a state-only rewrite apart, tells them apart after a 7
     by the steps the preview counts, the `changeSummary` of its `--json`
-    form, which counts what the exit counts today. The driver's preview
+    form, which counts what the exit counts today. `stack-plan --save-plan`,
+    which lets a state-only plan through, then runs without the flag, since
+    the CLI writes no plan where the flag refuses one, and reads the counted
+    steps off the same `changeSummary`. The driver's preview
     without a refresh becomes `pulumi preview --expect-no-changes`, read the
     same way as today.
     The refreshed preview is not given the flag: it compares the program

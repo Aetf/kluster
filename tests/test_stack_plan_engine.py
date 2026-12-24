@@ -216,10 +216,10 @@ class Engine:
         applied = self.pulumi('up', '--yes', '--skip-preview', '--stack', STACK, change=change)
         assert applied.returncode == 0, applied.stdout + applied.stderr
 
-    def stack_plan(self, change: str = '', *, saved: Path | None = None) -> sp.CompletedProcess[str]:
+    def stack_plan(self, change: str = '', *flags: str, saved: Path | None = None) -> sp.CompletedProcess[str]:
         """The command, saving the plan to `saved` where that is given."""
         return process_sessions.run(
-            [str(STACK_PLAN), '--stack', STACK, *(() if saved is None else ('--save-plan', str(saved)))],
+            [str(STACK_PLAN), '--stack', STACK, *(() if saved is None else ('--save-plan', str(saved))), *flags],
             cwd=self.project,
             env=self.env | {'PROBE_CHANGE': change},
             text=True,
@@ -349,14 +349,16 @@ main('stand', '1.0.0', Stand())
 #: A program whose `box` is replaced when its `PROBE_GENERATION` moves, the
 #: old one deleted after the new one is created or, under `PROBE_DELETE_FIRST`,
 #: before. The provider refuses the call `PROBE_REFUSES` names, which cuts the
-#: replacement there. Under `PROBE_CHANGE=no resource` the program drops the
-#: box and a resource it read, protects another and moves its package's
-#: version.
+#: replacement there. A refresh reads each resource as the state holds it,
+#: but for the fields `PROBE_READS` gives. Under `PROBE_CHANGE=no resource` the
+#: program drops the box and a resource it read, protects another and moves its
+#: package's version; under `protect` it does the protecting alone.
 LEAVING = """\
+import json
 import os
 
 import pulumi
-from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
+from pulumi.dynamic import CreateResult, DiffResult, ReadResult, Resource, ResourceProvider
 
 CHANGED = os.environ.get('PROBE_CHANGE') == 'no resource'
 
@@ -371,6 +373,9 @@ class Provider(ResourceProvider):
         moved = ['generation'] if olds.get('generation') != news.get('generation') else []
         first = 'PROBE_DELETE_FIRST' in os.environ
         return DiffResult(changes=bool(moved), replaces=moved, delete_before_replace=first)
+
+    def read(self, id_, props):
+        return ReadResult(id_, dict(props) | json.loads(os.environ.get('PROBE_READS', '{}')))
 
     def delete(self, _id, _props):
         if os.environ.get('PROBE_REFUSES') == 'delete':
@@ -390,7 +395,8 @@ class Packaged(pulumi.CustomResource):
 if not CHANGED:
     Stand('box', os.environ.get('PROBE_GENERATION', 'first'))
     Stand('read', 'first', pulumi.ResourceOptions(id='first'))
-Packaged('packaged', pulumi.ResourceOptions(protect=CHANGED, version='1.1.0' if CHANGED else '1.0.0'))
+protected = CHANGED or os.environ.get('PROBE_CHANGE') == 'protect'
+Packaged('packaged', pulumi.ResourceOptions(protect=protected, version='1.1.0' if CHANGED else '1.0.0'))
 """
 
 
@@ -427,6 +433,34 @@ def test_a_replaced_resources_left_over_old_copy_is_a_step_until_an_up_deletes_i
     again = engine.stack_plan()
 
     assert again.returncode == cli.NOTHING, _ran(again)
+
+
+@pytest.mark.parametrize('program', [(), ('--run-program',)], ids=['refresh', 'refresh by the program'])
+def test_a_refreshed_plan_is_refused_for_an_old_copy_or_a_hand_edit_and_for_nothing_less(
+    tmp_path: Path, program: tuple[str, ...]
+) -> None:
+    """An output the provider alone moved is no step, nor is a rewrite of state: neither is a finding every day."""
+    engine = _cut(tmp_path, 'delete', {})
+    saved = tmp_path / 'plan.json'
+
+    def refreshed(engine: Engine, change: str = '') -> sp.CompletedProcess[str]:
+        return engine.stack_plan(change, '--refresh', *program, saved=saved)
+
+    def reading(**fields: str) -> Engine:
+        return replace(engine, env=engine.env | {'PROBE_READS': json.dumps(fields)})
+
+    left = refreshed(engine)
+    assert left.returncode == cli.STEP, _ran(left)
+    assert '[id=first]' in left.stdout.partition('delete-replaced')[2], _ran(left)
+
+    engine.up()
+    moved = refreshed(reading(observed='by the provider'))
+    rewritten = refreshed(engine, 'protect')
+    edited = refreshed(reading(generation='by hand'))
+
+    assert moved.returncode == cli.HELD, _ran(moved)
+    assert rewritten.returncode == cli.HELD, _ran(rewritten)
+    assert edited.returncode == cli.STEP, _ran(edited)
 
 
 def test_a_state_only_plan_of_every_kind_is_let_through_and_lands(tmp_path: Path) -> None:

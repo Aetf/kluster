@@ -6,9 +6,11 @@ write nothing; 7, the preview's refusal under `--expect-no-changes`, when it
 would make a resource step, one that refusal does not count included; `cli.STATE_ONLY`, a code the CLI's table does
 not hold, when it would rewrite state with no step; anything else when a
 preview failed and there is no answer. The deploy chain acts on each of the
-three answers differently (framework/ci.md §3). With `--save-plan` it is the
-guard of the chain's unattended `up` of `physical` instead: it saves the plan
-that `up` is held to, and refuses one that could change a resource (`guard`).
+three answers differently (framework/ci.md §3). With `--save-plan` it answers
+instead whether an `up` could change a resource, whatever it would write to
+the state: it saves the plan such an `up` can be held to, and refuses one that
+could (`guard`). That is the guard of an `up` that nobody reviews, and the
+judgment of a preview that is to hold no change, refreshed or not.
 
 A preview's own exit counts only steps, and an `up` that creates, updates,
 replaces and deletes nothing still writes the state the program registers.
