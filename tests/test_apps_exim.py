@@ -43,6 +43,7 @@ from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
 from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import Placed, create
 from rendered_pods import SecretKey, config_files, container_of, environment, mounts, pod_of, the_one
+from shared_container import cleared
 
 from kluster import conventions
 from kluster.components.apps.exim import CONFIGURATION, HOST, NAME, NAMESPACE, SMTP, Exim
@@ -463,7 +464,7 @@ WRITABLE = (SPOOL, '/dev/shm', '/dev/mqueue')
 SESSIONS = f"""
 session=$1; shift
 for client; do
-    find {' '.join(WRITABLE)} -mindepth 1 -delete || exit
+    {cleared(*WRITABLE)}
     echo "--- from $client"
     echo "--- from $client" >&2
     printf %s "$session" | timeout -s KILL {SESSION_TIMEOUT} exim -bh "$client"
@@ -474,14 +475,17 @@ done
 
 @dataclass(frozen=True)
 class Sessions:
-    """What the one run of `SESSIONS` printed: by client, exim's replies and its status, for each session that ended."""
+    """What the one run of `SESSIONS` printed: by client, exim's replies and its status, for each session that ended, and the container's status and stderr."""
 
     ended: Mapping[str, tuple[list[str], int]]
+    status: int
     errors: str
 
     def replies_to(self, client: Address) -> list[str]:
         """exim's replies to the session from `client`, which fails the case where exim failed, or never came to it."""
-        assert str(client) in self.ended, f'the run ended before the session from {client} did: {self.errors}'
+        assert str(client) in self.ended, (
+            f'the container ended with status {self.status} before the session from {client} did: {self.errors}'
+        )
         said, status = self.ended[str(client)]
         assert status == 0, f'exim exited {status} on the session from {client}: {self.errors}'
         return said
@@ -515,7 +519,7 @@ def sessions(relay: Recorder) -> Sessions:
             r'^--- from (\S+)\n(.*?)^--- status (\d+)\n', ran.stdout.decode(), re.MULTILINE | re.DOTALL
         )
     }
-    return Sessions(ended, ran.stderr.decode())
+    return Sessions(ended, ran.returncode, ran.stderr.decode())
 
 
 @pytest.mark.timeout(SESSIONS_CASE_TIMEOUT)

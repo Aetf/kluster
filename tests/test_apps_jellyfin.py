@@ -65,6 +65,7 @@ from pinned_image import (
     pulled,
     require_podman,
 )
+from shared_container import cleared
 
 from kluster import conventions
 from kluster.components.apps import jellyfin as jellyfin_app
@@ -610,14 +611,17 @@ class Merge:
 
 @dataclass(frozen=True)
 class Merges:
-    """The one run of the merge over each of `KEPT_FILES`: what each that ended left, by scenario, and what the run said."""
+    """The one run of the merge over each of `KEPT_FILES`: what each that ended left, by scenario, and the container's status and what it said."""
 
     ended: Mapping[str, Merge]
+    status: int
     said: str
 
     def over(self, scenario: str) -> Merge:
         """The merge over the scenario's file, which fails the case where the run never came to its end."""
-        assert scenario in self.ended, f'the run ended before the merge over {scenario!r} did: {self.said}'
+        assert scenario in self.ended, (
+            f'the container ended with status {self.status} before the merge over {scenario!r} did: {self.said}'
+        )
         return self.ended[scenario]
 
     def merged(self, scenario: str) -> ET.Element:
@@ -633,12 +637,13 @@ def merges(declared: Recorder) -> Merges:
 
     Its command names the paths the pod mounts, so each merge runs at those
     paths, on directories it finds as it would in a container to itself: every
-    directory the pod's user can write in, listed ahead of the first merge, is
-    emptied, and the merge's files laid out anew. `timeout` executes the command, as the pod's runtime
-    does, whatever a shell makes of its first word. A merge is one line of the
-    output, its scenario, its status and the archive of what it wrote; what it
-    says goes to stderr under its scenario's name. A directory that cannot be
-    emptied or laid out ends the run.
+    process an earlier merge left is killed, every directory the pod's user
+    can write in, listed ahead of the first merge, is emptied, and the merge's
+    files are laid out anew. `timeout` executes the command, as the pod's
+    runtime does, whatever a shell makes of its first word. A merge is one
+    line of the output, its scenario, its status and the archive of what it
+    wrote; what it says goes to stderr under its scenario's name. A directory
+    that cannot be emptied or laid out ends the run.
     """
     require_podman(WHY)
     reference = pulled(pinned('jellyfin'), timeout=LARGE_PULL_TIMEOUT)
@@ -654,7 +659,7 @@ def merges(declared: Recorder) -> Merges:
         options += handed
         steps += [
             f'echo "--- over {scenario}" >&2',
-            'find $writable -mindepth 1 -delete || exit',
+            cleared('$writable'),
             f'(set -e\n{layout}) || exit',
             f'timeout -s KILL {MERGE_TIMEOUT} "$@" >&2',
             f'echo {scenario} "$?" "$(tar -c -C {written} . | base64 -w 0)"',
@@ -681,7 +686,7 @@ def merges(declared: Recorder) -> Merges:
     # A line cut short has no newline, and is the split's last.
     lines = [line.split(' ') for line in ran.stdout.decode().split('\n')[:-1]]
     ended = {scenario: Merge(int(status), base64.b64decode(archive)) for scenario, status, archive in lines}
-    return Merges(ended, ran.stderr.decode())
+    return Merges(ended, ran.returncode, ran.stderr.decode())
 
 
 @pytest.mark.timeout(MERGE_CASE_TIMEOUT)

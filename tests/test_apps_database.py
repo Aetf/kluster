@@ -39,6 +39,7 @@ from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, ty
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT
+from shared_container import cleared
 from talos_images import default_images
 
 from kluster import conventions
@@ -811,14 +812,17 @@ class Drilled:
 
 @dataclass(frozen=True)
 class Drills:
-    """The drill's runs against `RECOVERIES`: the line of each that ended, by the recovery's name, and the container's stderr."""
+    """The drill's runs against `RECOVERIES`: the line of each that ended, by the recovery's name, and the container's status and stderr."""
 
     ended: Mapping[str, tuple[str, str, str]]
+    status: int
     said: str
 
     def of(self, recovery: str) -> Drilled:
         """The run against `recovery`, which fails the case where the container ended before the run did."""
-        assert recovery in self.ended, f'the container ended before the drill against {recovery!r} did: {self.said}'
+        assert recovery in self.ended, (
+            f'the container ended with status {self.status} before the drill against {recovery!r} did: {self.said}'
+        )
         status, *streams = self.ended[recovery]
         stdout, stderr = (base64.b64decode(it).decode() for it in streams)
         return Drilled.read(int(status), stdout, stderr)
@@ -891,24 +895,21 @@ class DrillContainer:
 
         Ahead of a run, every process an earlier one left is killed, what the
         container's user owns in each directory it can write in is deleted,
-        and the files are laid out anew; one that is still there, or a layout
-        that fails, ends the container. `timeout` executes the drill's
-        command, as the pod's runtime does, whatever a shell makes of its
-        first word. The drill's two streams go to files of the run's own, its
-        stderr opened to append, as the fake opens it. A run that ended is
-        one line of the container's output: its status, the two files and the
-        recovery's name. The shell is PID 1 here rather than the drill, which
-        waits for each process it starts and is sent no signal.
+        and the files are laid out anew; a deletion or a layout that fails
+        ends the container. `timeout` executes the drill's command, as the
+        pod's runtime does, whatever a shell makes of its first word. The
+        drill's two streams go to files of the run's own, its stderr opened to
+        append, as the fake opens it. A run that ended is one line of the
+        container's output: its status, the two files and the recovery's name.
+        The shell is PID 1 here rather than the drill, which waits for each
+        process it starts and is sent no signal.
         """
         stdout, stderr = f'{FAKE}/stdout', f'{FAKE}/stderr'
-        steps = [f'writable=$(python3 -c {shlex.quote(WRITABLE)}) || exit', 'user=$(id -u)']
+        steps = [f'writable=$(python3 -c {shlex.quote(WRITABLE)}) || exit']
         for name, recovered in recoveries.items():
             says = ' '.join(f'{key}={shlex.quote(value)}' for key, value in recovered.items())
             steps += [
-                'kill -KILL -1 2>/dev/null',
-                'find $writable -mindepth 1 -user "$user" -delete',
-                # The image's `find` exits 0 where a deletion was refused.
-                '[ -z "$(find $writable -mindepth 1 -user "$user")" ] || exit',
+                cleared('$writable'),
                 f'{{ {self.setup}; }} || exit',
                 f'{says} timeout -s KILL {DRILL_TIMEOUT} "$@" > {stdout} 2>> {stderr}',
                 f'echo "$?" "$(base64 -w 0 {stdout})" "$(base64 -w 0 {stderr})" {shlex.quote(name)}',
@@ -918,7 +919,7 @@ class DrillContainer:
         # A line cut short has no newline, and is the split's last.
         lines = [line.split(' ', 3) for line in done.stdout.split('\n')[:-1]]
         ended = {name: (status, out, errors) for status, out, errors, name in lines}
-        return Drills(ended, done.stderr)
+        return Drills(ended, done.returncode, done.stderr)
 
     def _logs(self) -> tuple[str, str]:
         logs = process_sessions.run(['podman', 'logs', self.name], text=True, timeout=COMMAND_TIMEOUT, check=True)

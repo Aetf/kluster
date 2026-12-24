@@ -11,8 +11,11 @@ the file it names. The cases that need Authelia to read it run the image
 file a `secret` and an `AUTHELIA_*_FILE` variable name: Authelia's own
 validation, its own evaluation of the access-control rules, and its answers to
 requests composed as Envoy's ext_authz composes them, beside the pinned Redis,
-are what say the configuration holds, not a reading of the file. The canary's run is run the same way, in the pinned curl
-image, against a stand-in for `curl` that answers as the gate would.
+are what say the configuration holds, not a reading of the file. The
+canary's run is run the same way, in the pinned curl image, against a
+stand-in for `curl` that answers as the gate would. What Authelia is asked at
+its command line runs one command after another in one container (`asked`),
+and so do the canary's runs (`canary_runs`): each case reads its own.
 
 Those cases run as `pinned_image` has them: skipped where podman is not on
 `PATH`, failed on CI's runner, the image pulled by its digest, and every
@@ -29,10 +32,13 @@ scope annotations, and the label Pod Security Admission reads.
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import io
 import json
 import re
+import shlex
+import subprocess
 import tarfile
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
@@ -60,9 +66,10 @@ from k8s_base_installation import VERSIONS_CONFIG
 from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
+from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
 from section_numbers import sections
+from shared_container import cleared
 
 from kluster import conventions
 from kluster.components.apps import Backend
@@ -1045,14 +1052,109 @@ def run_pinned(
     files: Mapping[str, Placed],
     env: Mapping[str, str] | None = None,
     tmpfs: tuple[str, ...] = ('/tmp',),
-) -> tuple[int, str]:
-    """The status and output of `script` in a container of the pinned `image`, run as `who` on a read-only root."""
+    timeout: float = COMMAND_TIMEOUT,
+) -> subprocess.CompletedProcess[bytes]:
+    """`script` in a container of the pinned `image`, run as `who` on a read-only root and ended by `timeout`."""
     require_podman('the configuration and the canary are run by the pinned images')
     name = _name(image)
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
         _create(name, image, who, ('sh', '-c', script), files, env=env, tmpfs=tmpfs)
-        done = process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT * 4)
-    return done.returncode, (done.stdout + done.stderr).decode()
+        return process_sessions.run(['podman', 'start', '--attach', name], timeout=timeout)
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """One command of a container that runs several in turn: its words, the variables set for it alone, and the shell line run ahead of it."""
+
+    argv: Sequence[str]
+    env: Mapping[str, str] | None = None
+    ahead: str = ':'
+
+
+@dataclass(frozen=True)
+class Runs:
+    """What one container's scenarios left: the status and the output of each that ended, by name, and the container's own status and stderr."""
+
+    ended: Mapping[str, tuple[int, str]]
+    status: int
+    said: str
+
+    def of(self, scenario: str) -> tuple[int, str]:
+        """The scenario's status and output, which fails the case where the container ended before the scenario did."""
+        assert scenario in self.ended, (
+            f'the container ended with status {self.status} before {scenario!r} did: {self.said}'
+        )
+        return self.ended[scenario]
+
+
+#: The bound on one scenario of a container that runs several, a stop-loss: a
+#: scenario that ran into it is killed, and the ones after it run.
+SCENARIO_TIMEOUT = COMMAND_TIMEOUT
+
+#: What a container's user can write in on a read-only root: `/tmp` and the
+#: scratch filesystems podman mounts.
+SCRATCH = ('/tmp', '/var/tmp', '/dev/shm', '/dev/mqueue')
+
+#: The scratch filesystem that holds a scenario's output until it is printed,
+#: apart from every directory a pod has.
+SAID = '/said'
+
+
+def case_timeout(scenarios: int) -> int:
+    """The bound on a case that reads one of a container's `scenarios`, any of which can be the one that runs them all.
+
+    The image's pull, the check before it, the container's creation, the copy
+    into it, its removal, and its run. A stop-loss, which nothing asserts on.
+    """
+    return PULL_TIMEOUT + 5 * COMMAND_TIMEOUT + scenarios * SCENARIO_TIMEOUT
+
+
+def in_turn(
+    image: str,
+    who: AsPod,
+    scenarios: Mapping[str, Scenario],
+    files: Mapping[str, Placed],
+    *,
+    env: Mapping[str, str],
+    setup: str,
+    layout: str = ':',
+    directories: tuple[str, ...] = (),
+) -> Runs:
+    """Each of `scenarios` run in turn in one container of the pinned `image`, each finding what it would find in a container to itself.
+
+    `setup` runs once. Ahead of each scenario every process an earlier one
+    left is killed, the scratch filesystems and `directories`, all the
+    container's user can write in but `SAID`, are emptied, and `layout` writes
+    into them again; a line that fails there ends the container. `timeout`
+    executes the scenario's command, as the pod's runtime does, whatever a
+    shell makes of its first word. A scenario that ended is one line of the
+    output: its status, what it wrote to either stream, and its name.
+    """
+    said = f'{SAID}/output'
+    steps = ['set -eu', setup]
+    for name, scenario in scenarios.items():
+        variables = ''.join(f'{key}={shlex.quote(value)} ' for key, value in (scenario.env or {}).items())
+        steps += [
+            cleared(*SCRATCH, *directories),
+            layout,
+            scenario.ahead,
+            'status=0',
+            f'{variables}timeout -s KILL {SCENARIO_TIMEOUT} {shlex.join(scenario.argv)} > {said} 2>&1 || status=$?',
+            f'echo "$status" "$(base64 -w 0 {said})" {shlex.quote(name)}',
+        ]
+    ran = run_pinned(
+        image,
+        who,
+        '\n'.join(steps),
+        files,
+        env=env,
+        tmpfs=('/tmp', SAID, *directories),
+        timeout=COMMAND_TIMEOUT + len(scenarios) * SCENARIO_TIMEOUT,
+    )
+    # A line cut short has no newline, and is the split's last.
+    lines = [line.split(' ', 2) for line in ran.stdout.decode().split('\n')[:-1]]
+    ended = {name: (int(status), base64.b64decode(output).decode(errors='replace')) for status, output, name in lines}
+    return Runs(ended, ran.returncode, ran.stderr.decode())
 
 
 #: The one value every key of the server's Secrets holds here: long enough for
@@ -1149,45 +1251,7 @@ def _server_env(monitor: Recorder) -> dict[str, str]:
     }
 
 
-def as_the_server(monitor: Recorder, then: str) -> tuple[int, str]:
-    """`then`, run in the pinned Authelia as the server's pod runs, with the declared configuration and every secret it reads filled."""
-    return run_pinned(
-        'authelia',
-        AsPod.of(pod_of(monitor)),
-        _server_script(monitor, then),
-        {CONFIGURATION: Placed(raw_configuration(monitor).encode())},
-        env=_server_env(monitor),
-        tmpfs=('/tmp', users_file(monitor).rsplit('/', 1)[0]),
-    )
-
-
-def test_the_pinned_authelia_loads_the_declared_configuration_without_an_error_or_a_warning(portal: Recorder) -> None:
-    status, out = as_the_server(portal, 'exec authelia validate-config --config /tmp/configuration.yml')
-
-    assert status == 0, out
-    assert 'Configuration parsed and loaded successfully without errors.' in out, out
-
-
-def test_the_pinned_authelia_refuses_the_configuration_where_the_users_file_is_absent(portal: Recorder) -> None:
-    """Past the configuration, it would write an example file, whose administrator's password is published, and serve it from its next start."""
-    users = users_file(portal)
-    status, out = as_the_server(portal, f'rm {users} && exec authelia validate-config --config /tmp/configuration.yml')
-
-    assert status != 0, out
-    assert f'open {users}: no such file or directory' in out, out
-
-
-def policies(monitor: Recorder, checks: list[tuple[str, str]]) -> list[str]:
-    """The policy the pinned Authelia applies to each `(url, flags)` check, by its own evaluation of the rules."""
-    script = ''.join(
-        f'authelia access-control check-policy --config /tmp/configuration.yml --url {url} {flags}\n'
-        for url, flags in checks
-    )
-    status, out = as_the_server(monitor, script)
-    assert status == 0, out
-    found = re.findall(r"^The policy '(\w+)'", out, re.MULTILINE)
-    assert len(found) == len(checks), out
-    return found
+type Check = tuple[str, ...]
 
 
 def rule_urls() -> list[str]:
@@ -1196,40 +1260,118 @@ def rule_urls() -> list[str]:
     return [*urls, f'https://{PORTAL_HOST}{CANARY_PATH}']
 
 
-def test_a_signed_in_subject_with_no_groups_is_refused_wherever_a_rule_applies(portal: Recorder) -> None:
-    """Groups are the portal's own record of a subject, so a subject in none is denied wherever a rule names a group."""
-    found = policies(portal, [(url, '--username nobody-in-any-group') for url in rule_urls()])
+#: The checks the cases below ask Authelia for, each a URL and the flags that
+#: say who asks: a subject in no group and nobody at all, for every rule; and
+#: an administrator on the portal's name, on the canary's path and beside it.
+UNGROUPED: list[Check] = [(url, '--username', 'nobody-in-any-group') for url in rule_urls()]
+UNSIGNED: list[Check] = [(url,) for url in rule_urls()]
+ADMINISTRATOR: list[Check] = [
+    (f'https://{PORTAL_HOST}{path}', '--username', 'someone', '--groups', 'admins')
+    for path in (CANARY_PATH, '/settings')
+]
+#: `dav`, asked for by the user its rule names, and by another user, in a group of that name.
+WEBDAV: list[Check] = [
+    (f'https://dav.{conventions.ZONE_PRIMARY}/', *flags)
+    for flags in (('--username', 'webdav'), ('--username', 'someone', '--groups', 'webdav,users'))
+]
 
-    assert found == ['deny'] * len(found)
+#: The two runs of Authelia's own validation, by name.
+VALIDATION = 'the validation'
+WITHOUT_USERS = 'the validation without the users file'
 
 
-def test_no_rule_lets_a_request_through_without_a_sign_in(portal: Recorder) -> None:
-    """A `bypass` would answer for no subject, and a client's own identity headers would then pass to the application."""
-    found = policies(portal, [(url, '') for url in rule_urls()])
+def questions(users: str) -> dict[str, Scenario]:
+    """Everything asked of Authelia at its command line, by name: a check's is its words. `users` is the users file's path."""
+    validation = ('authelia', 'validate-config', '--config', '/tmp/configuration.yml')
+    evaluation = ('authelia', 'access-control', 'check-policy', '--config', '/tmp/configuration.yml', '--url')
+    return {
+        VALIDATION: Scenario(validation),
+        WITHOUT_USERS: Scenario(validation, ahead=f'rm {users}'),
+        **{
+            shlex.join(check): Scenario((*evaluation, *check))
+            for check in (*UNGROUPED, *UNSIGNED, *ADMINISTRATOR, *WEBDAV)
+        },
+    }
 
-    assert 'bypass' not in found
+
+#: The bound on a case that reads an answer of Authelia's.
+ASKED_CASE_TIMEOUT = case_timeout(len(questions('')))
 
 
-def test_the_administrators_sign_in_to_the_canarys_path_and_to_nothing_on_the_portal_beside_it(
-    portal: Recorder,
-) -> None:
-    found = policies(
-        portal,
-        [
-            (f'https://{PORTAL_HOST}{CANARY_PATH}', '--username someone --groups admins'),
-            (f'https://{PORTAL_HOST}/settings', '--username someone --groups admins'),
-        ],
+@pytest.fixture(scope='module')
+def asked(portal: Recorder) -> Runs:
+    """The pinned Authelia's answers to `questions`, run as the server's pod runs, with the declared configuration and every secret it reads filled.
+
+    The secrets are filled once, since making them is most of what a run
+    costs, and each question finds the files as they were filled: the shell
+    keeps an archive of them, where no command it runs can write.
+    """
+    users = users_file(portal)
+    directory = users.rsplit('/', 1)[0]
+    return in_turn(
+        'authelia',
+        AsPod.of(pod_of(portal)),
+        questions(users),
+        {CONFIGURATION: Placed(raw_configuration(portal).encode())},
+        env=_server_env(portal),
+        setup=_server_script(portal, f'cd / && filled=$(tar -c tmp/* {directory.lstrip("/")}/* | base64 -w 0)'),
+        layout='printf %s "$filled" | base64 -d | tar -x',
+        directories=(directory,),
     )
 
-    assert found == ['one_factor', 'deny']
+
+@pytest.mark.timeout(ASKED_CASE_TIMEOUT)
+def test_the_pinned_authelia_loads_the_declared_configuration_without_an_error_or_a_warning(asked: Runs) -> None:
+    status, out = asked.of(VALIDATION)
+
+    assert status == 0, out
+    assert 'Configuration parsed and loaded successfully without errors.' in out, out
 
 
-def test_a_rule_on_a_user_admits_that_user_in_no_group_and_no_one_else(portal: Recorder) -> None:
+@pytest.mark.timeout(ASKED_CASE_TIMEOUT)
+def test_the_pinned_authelia_refuses_the_configuration_where_the_users_file_is_absent(
+    portal: Recorder, asked: Runs
+) -> None:
+    """Past the configuration, it would write an example file, whose administrator's password is published, and serve it from its next start."""
+    status, out = asked.of(WITHOUT_USERS)
+
+    assert status != 0, out
+    assert f'open {users_file(portal)}: no such file or directory' in out, out
+
+
+def policies(asked: Runs, checks: Sequence[Check]) -> list[str]:
+    """The policy the pinned Authelia applies to each of `checks`, by its own evaluation of the rules."""
+    found: list[str] = []
+    for check in checks:
+        status, out = asked.of(shlex.join(check))
+        assert status == 0, out
+        applied = re.findall(r"^The policy '(\w+)'", out, re.MULTILINE)
+        assert len(applied) == 1, out
+        found += applied
+    return found
+
+
+@pytest.mark.timeout(ASKED_CASE_TIMEOUT)
+def test_a_signed_in_subject_with_no_groups_is_refused_wherever_a_rule_applies(asked: Runs) -> None:
+    """Groups are the portal's own record of a subject, so a subject in none is denied wherever a rule names a group."""
+    assert policies(asked, UNGROUPED) == ['deny'] * len(UNGROUPED)
+
+
+@pytest.mark.timeout(ASKED_CASE_TIMEOUT)
+def test_no_rule_lets_a_request_through_without_a_sign_in(asked: Runs) -> None:
+    """A `bypass` would answer for no subject, and a client's own identity headers would then pass to the application."""
+    assert 'bypass' not in policies(asked, UNSIGNED)
+
+
+@pytest.mark.timeout(ASKED_CASE_TIMEOUT)
+def test_the_administrators_sign_in_to_the_canarys_path_and_to_nothing_on_the_portal_beside_it(asked: Runs) -> None:
+    assert policies(asked, ADMINISTRATOR) == ['one_factor', 'deny']
+
+
+@pytest.mark.timeout(ASKED_CASE_TIMEOUT)
+def test_a_rule_on_a_user_admits_that_user_in_no_group_and_no_one_else(asked: Runs) -> None:
     """`dav`'s rule names the user `webdav`, so a group of that name would not be what it admits."""
-    dav = f'https://dav.{conventions.ZONE_PRIMARY}/'
-    found = policies(portal, [(dav, '--username webdav'), (dav, '--username someone --groups webdav,users')])
-
-    assert found == ['one_factor', 'deny']
+    assert policies(asked, WEBDAV) == ['one_factor', 'deny']
 
 
 # -- the served portal -----------------------------------------------------------
@@ -1456,56 +1598,81 @@ printf %s "$FAKE_ANSWER"
 exit "$FAKE_STATUS"
 """
 
+#: What the gate answers with a refusal, by the run's name.
+REFUSALS = {
+    'unauthorized': '401 ',
+    'redirect-to-the-portal': f'302 https://{PORTAL_HOST}/?rd=https%3A%2F%2F{PORTAL_HOST}%2Fcanary&rm=GET',
+}
+#: Its other answers, by the run's name.
+OTHER_ANSWERS = {
+    'served': '200 ',
+    'not-found': '404 ',
+    'forbidden': '403 ',
+    'error': '500 ',
+    'redirect-elsewhere': '302 https://elsewhere.example/',
+    'redirect-to-a-lookalike': f'302 https://{PORTAL_HOST}.elsewhere.example/',
+}
+#: The run nothing answers: what `curl` writes and its status, for a connection refused.
+UNANSWERED = 'unanswered'
+#: Every run of the canary's, by name: the stand-in's answer and its status.
+GATES = {**{name: (answer, 0) for name, answer in (REFUSALS | OTHER_ANSWERS).items()}, UNANSWERED: ('000 ', 7)}
 
-def canary_run(monitor: Recorder, answer: str, status: int = 0) -> tuple[int, str]:
-    """The canary's run, in the pinned curl image as the CronJob's pod, against a gate that answers `answer`."""
-    pod = canary_pod(monitor)
+#: The bound on a case that reads a run of the canary's.
+CANARY_CASE_TIMEOUT = case_timeout(len(GATES))
+
+
+@pytest.fixture(scope='module')
+def canary_runs(portal: Recorder) -> Runs:
+    """The canary's run, in the pinned curl image as the CronJob's pod, against a gate that answers each of `GATES`."""
+    pod = canary_pod(portal)
     (container,) = pod['spec']['containers']
     script_path = container['command'][-1]
     volume = volume_at(pod, container, script_path)
-    script = config_map(monitor, volume['configMap']['name'])['data'][script_path.rsplit('/', 1)[1]]
-    return run_pinned(
+    script = config_map(portal, volume['configMap']['name'])['data'][script_path.rsplit('/', 1)[1]]
+    return in_turn(
         'auth-canary',
         AsPod.of(pod),
-        f'PATH=/fake:$PATH exec {" ".join(container["command"])}',
-        {script_path: Placed(script.encode()), '/fake/curl': Placed(FAKE_CURL, 0o755)},
-        env={
-            **{name: it['value'] for name, it in env(container).items()},
-            'FAKE_ANSWER': answer,
-            'FAKE_STATUS': str(status),
+        {
+            name: Scenario(container['command'], env={'FAKE_ANSWER': answer, 'FAKE_STATUS': str(status)})
+            for name, (answer, status) in GATES.items()
         },
+        {script_path: Placed(script.encode()), '/fake/curl': Placed(FAKE_CURL, 0o755)},
+        env={name: it['value'] for name, it in env(container).items()},
+        setup='export PATH="/fake:$PATH"',
     )
 
 
-@pytest.mark.parametrize(
-    'answer',
-    ['401 ', f'302 https://{PORTAL_HOST}/?rd=https%3A%2F%2F{PORTAL_HOST}%2Fcanary&rm=GET'],
-    ids=['unauthorized', 'redirect-to-the-portal'],
-)
-def test_the_canary_passes_on_a_refusal(portal: Recorder, answer: str) -> None:
-    status, out = canary_run(portal, answer)
+def canary_run(runs: Runs, gate: str) -> tuple[int, str, str]:
+    """The status and output of the canary's run against `gate`, and the one call it made, which the stand-in took."""
+    status, out = runs.of(gate)
+    called = [line for line in out.splitlines() if line.startswith('called: ')]
+    assert len(called) == 1, out
+    return status, out, called[0]
+
+
+@pytest.mark.timeout(CANARY_CASE_TIMEOUT)
+@pytest.mark.parametrize('gate', REFUSALS)
+def test_the_canary_passes_on_a_refusal(canary_runs: Runs, gate: str) -> None:
+    status, out, called = canary_run(canary_runs, gate)
 
     assert status == 0, out
-    (called,) = [line for line in out.splitlines() if line.startswith('called: ')]
     assert called.endswith(f' https://{PORTAL_HOST}{CANARY_PATH}')
     assert not re.search(r'--(resolve|connect-to)\b', called), 'the name is pinned to an address'
 
 
-@pytest.mark.parametrize(
-    'answer',
-    ['200 ', '404 ', '403 ', '500 ', '302 https://elsewhere.example/', f'302 https://{PORTAL_HOST}.elsewhere.example/'],
-    ids=['served', 'not-found', 'forbidden', 'error', 'redirect-elsewhere', 'redirect-to-a-lookalike'],
-)
-def test_the_canary_fails_on_anything_but_a_refusal(portal: Recorder, answer: str) -> None:
+@pytest.mark.timeout(CANARY_CASE_TIMEOUT)
+@pytest.mark.parametrize('gate', OTHER_ANSWERS)
+def test_the_canary_fails_on_anything_but_a_refusal(canary_runs: Runs, gate: str) -> None:
     """The target's own answer is the gate failing open; a 403 or a 5xx is the gateway's, without the portal's answer."""
-    status, out = canary_run(portal, answer)
+    status, out, _ = canary_run(canary_runs, gate)
 
     assert status == 1, out
     assert 'auth-canary: FAILED' in out
 
 
-def test_the_canary_fails_when_nothing_answers(portal: Recorder) -> None:
-    status, out = canary_run(portal, '000 ', status=7)
+@pytest.mark.timeout(CANARY_CASE_TIMEOUT)
+def test_the_canary_fails_when_nothing_answers(canary_runs: Runs) -> None:
+    status, out, _ = canary_run(canary_runs, UNANSWERED)
 
     assert status == 1, out
     assert 'auth-canary: FAILED — no answer' in out
@@ -1520,7 +1687,7 @@ def test_a_pod_runs_as_the_user_its_pinned_image_creates(
     """The numbers a pod states are the ones the image's own user has, which owns what the image wrote for it."""
     who = AsPod.of(pod_of(portal, pod) if pod else canary_pod(portal))
 
-    status, out = run_pinned(image, who, f'id -u {user} && id -g {user}', {})
+    done = run_pinned(image, who, f'id -u {user} && id -g {user}', {})
 
-    assert status == 0, out
-    assert out.split() == [str(who.user), str(who.group)]
+    assert done.returncode == 0, done.stderr.decode()
+    assert done.stdout.decode().split() == [str(who.user), str(who.group)]
