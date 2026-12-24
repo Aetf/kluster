@@ -62,6 +62,13 @@ class _PhysicalOutputs(Name):
     and `apps` hands it to a `SiteForward` port's Service, whose address the
     site's forward and pinhole end at (rfc-008 §4.1).
     """
+    delegated_prefix = 'delegated_prefix'
+    """The site's delegated prefix with its length, as the run reads it off the gateway (physical/gateway.md §4.2).
+
+    A reader that needs the prefix asks for this and derives none from
+    `worker_gua`, which says which /64 the worker is on and nothing of the
+    length the ISP delegates.
+    """
     volume_ids = 'volume_ids'
     """Cloud node name → volume name → that volume's OCID, for every volume the node holds.
 

@@ -446,9 +446,9 @@ async def main() -> None:
     # components, because the overlay is a network several machines belong to
     # and the gateway is one of them: what may join and what the rules are is
     # not the gateway's business (rfc-002 §6). The gateway's own outputs are on
-    # the device, apart from the worker's global address, which derives from
-    # the cluster network's /64 of the delegated prefix, as the gateway reads
-    # it, and is exported below.
+    # the device, apart from two values of its read of the delegated prefix,
+    # which are exported below: the prefix itself, and the worker's global
+    # address, which derives from the cluster network's /64 of it.
     gateway = _gateway(config)
     overlay = Overlay(
         conventions.CLUSTER_NAME,
@@ -521,6 +521,10 @@ async def main() -> None:
     # readers follow in the same deploy chain. Each reader refuses an absent
     # value by name.
     pulumi.export(outputs.worker_gua, gateway.worker_gua)
+    # The prefix that address is in, with the length the ISP delegates, which
+    # the address does not say. A run whose read refuses leaves both exports
+    # as they were (declarative/physical.md §0).
+    pulumi.export(outputs.delegated_prefix, gateway.delegated_prefix)
     # Every cloud node's volumes by name, each to the OCID OCI generated for
     # it: the boot volume off the instance, and each block volume on the node
     # it is attached to. OCI's block-volume metrics name a volume by that OCID

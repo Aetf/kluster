@@ -60,7 +60,9 @@ members, which `k8s-base` and `apps` read; rfc-007 §4.4), the worker's GUA (`wo
 cluster network's /64 of the site's delegated prefix, which the run
 reads off the gateway, §4, and so
 always present — the worker's own pool in `k8s-base` and a
-`SiteForward` port's Service in `apps` read it; rfc-008 §4.1), each
+`SiteForward` port's Service in `apps` read it; rfc-008 §4.1), the
+site's delegated prefix with its length (`delegated_prefix`, from the
+same read, §4), each
 cloud node's volumes by name to the OCID OCI generated for each
 (`volume_ids` — the node's boot volume under `boot`, and each row of
 `conventions.NODE_VOLUMES` under its own name on the node it is
@@ -78,6 +80,13 @@ shared backup bucket's name and S3 endpoint, the backup keys (one application
 key per scope, `backup_keys`, §5), and each CI overlay member's join
 credential (`ci_zerotier_identity_physical`,
 `ci_zerotier_identity_dns`).
+
+**A run whose read of the delegated prefix refuses writes no output**,
+though its log lists every one of them as removed: `worker_gua` and
+`delegated_prefix` stay at what the last completed run read, and the
+other outputs stay with them. An output is absent from the stack's
+state until the first apply that exports it, and until then a reader's
+preview receives `None` for it.
 
 ## 1. OCI (pulumi-oci)
 
