@@ -522,8 +522,11 @@ async def main() -> None:
     # value by name.
     pulumi.export(outputs.worker_gua, gateway.worker_gua)
     # The prefix that address is in, with the length the ISP delegates, which
-    # the address does not say. A run whose read refuses leaves both exports
-    # as they were (declarative/physical.md §0).
+    # the address does not say. It leaves plain, as the address does: a secret
+    # reaches no reader whose stack is under another passphrase
+    # (framework/pulumi.md §3.1), and that the public deploy log prints both is
+    # accepted (threat-model.md §4). A run whose read refuses leaves both
+    # exports as they were (declarative/physical.md §0).
     pulumi.export(outputs.delegated_prefix, gateway.delegated_prefix)
     # Every cloud node's volumes by name, each to the OCID OCI generated for
     # it: the boot volume off the instance, and each block volume on the node

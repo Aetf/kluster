@@ -934,3 +934,28 @@ internet holding that token, and a pod whose account holds no role reads none of
 cluster's objects. A deny of that address would be no simple
 configuration change: the address is not reserved, so a rule naming it
 goes stale when the balancer is replaced.
+
+**That the public deploy log holds the home's delegated IPv6 prefix, and
+the worker's global address in it, is accepted** by the operator's
+ruling, and it answers to anyone on the internet (§2.8). The repository
+is public, so the logs of its runs are. A run of `physical` prints both
+as stack outputs, `delegated_prefix` and `worker_gua`, and a run that
+reads a new prefix off the gateway prints the old and the new in its
+diff. Whoever reads the log learns which prefix the home's networks are
+numbered from, and the worker's address on it. That fails the second
+clause: the prefix is no credential and opens nothing, and no control
+here rests on being unknown (§1). The control is the gateway's firewall.
+The controller's predefined policies admit only replies from the
+internet toward a home network
+([physical/gateway.md](physical/gateway.md) §4.2). What is open beside
+them is the worker's peer port, which a census row declares
+(physical/gateway.md §4.2 rule 5), and what a device on the server LAN
+opens for itself (§2.8). Keeping both out of the log would take more
+than marking the outputs secret. `k8s-base` and `apps` are under another
+passphrase than `physical`, and a `StackReference` elides a secret its
+reader cannot decrypt ([framework/pulumi.md](framework/pulumi.md) §3.1),
+so each value they read would reach them as a sealed copy, renewed by
+hand each time the prefix moves. The read of the prefix, its refusals,
+some of which quote the lease, and what `physical` declares on the
+gateway from it, the worker's pinhole among it, would have to be masked
+as well.
