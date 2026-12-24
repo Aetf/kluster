@@ -14,6 +14,7 @@ holds against the renewal margin.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pulumi
@@ -55,6 +56,13 @@ FIRST_DUMP_KEY_GENERATION = 1
 
 
 async def main() -> None:
+    # The hooks around the box's replacement run in this process and say what
+    # they do through `logging`, which drops a line below a warning until
+    # something configures it. It writes to standard error, and `pulumi` draws
+    # each line there on the stack's row as it comes and lists it at the run's
+    # end.
+    logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
+
     config = pulumi.Config()
     compartment_id = conventions.OCI_TENANCY.compartments[conventions.STATE_BACKEND].require()
     tenancy_id = conventions.OCI_TENANCY.tenancy_ocid

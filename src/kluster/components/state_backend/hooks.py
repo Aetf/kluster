@@ -16,7 +16,8 @@ program's own process:
     goes where `state-backend dump` writes one, and the plaintext stays in a
     directory private to this process for `restore`. A dump that fails
     raises, and a raising before hook leaves the delete unexecuted, so the old
-    box keeps serving.
+    box keeps serving, and the refusal says so. Once the dump is read whole
+    and encrypted, the hook names its file, and only then returns.
 -   **`restore`**, after the readiness resource is created, which is once the
     new box answers on the reserved address. It restores this run's plaintext
     and asks `pulumi` what the backend then serves. A run that took no dump of
@@ -33,6 +34,11 @@ the configuration describes. The dump alone connects with another where the
 run names one (`permission.DUMP_BUNDLE_ENV`): the outgoing box's, kept from
 before a CA regeneration, which the old box admits and the slot's new bundle
 does not.
+
+**What the hooks do is said through the standard `logging`**, as what `state`
+does beneath them is, since the scripts run `state` too. So the program that
+registers the hooks configures `logging`: in one that does not, every line
+below a warning is dropped, the dump's name among them.
 """
 
 from __future__ import annotations
@@ -101,28 +107,33 @@ class Replacement:
 
         A named bundle that reaches another backend than the slot's is refused
         before anything is dumped (`permission.refuse_another_backend`).
-        Returns the encrypted dump.
+        Returns the encrypted dump. A dump that fails is refused saying that
+        the old box was not deleted, which raising here is what holds.
         """
         _refuse_without_permission('delete', self.granted)
-        bundle_dir = self.bundle_dir
-        if (named := self.dump_bundle()) is not None:
-            permission.refuse_another_backend(self.bundle_dir, named)
-            bundle_dir = named
         destination = self.dump_directory / state.dump_name()
         plaintext = tempfile.TemporaryDirectory(prefix=f'{settings.NAME}-')
-        log.info('dumping the box about to be deleted, into %s', destination)
         try:
+            bundle_dir = self.bundle_dir
+            if (named := self.dump_bundle()) is not None:
+                permission.refuse_another_backend(self.bundle_dir, named)
+                bundle_dir = named
+            log.info('dumping the box this run deletes next, into %s', destination)
             state.take_dump(
                 destination,
                 bundle_dir=bundle_dir,
                 recipients=self.recipients,
                 archive=Path(plaintext.name) / 'state.dump',
             )
-        except BaseException:
+        except Exception as exc:
             plaintext.cleanup()
-            raise
+            raise table.StateError(
+                f'the old box was not deleted, since its dump failed, and the box goes only after a whole one: {exc}'
+            ) from exc
         self._plaintext = plaintext
         self._dumped = destination
+        # state-backend.md §7.5 quotes this line.
+        log.info("this run's dump is %s, read whole; the old box is deleted next", destination)
         return destination
 
     def restore_now(self) -> list[str]:
@@ -138,8 +149,14 @@ class Replacement:
                     f'{table.endpoint(target.url)} already serves {len(serving)} stack(s), so the dump this run '
                     f'took is not restored over them; it is in {self._dumped}'
                 )
-            log.info('restoring the dump this run took into the new box')
-            state.pg_restore(target, archive)
+            log.info('restoring %s into the new box', self._dumped)
+            try:
+                state.pg_restore(target, archive)
+            except table.StateError as exc:
+                raise table.StateError(
+                    f'the old box is gone, and the restore into the new one failed: {exc}. `state-backend restore '
+                    f'{self._dumped}` restores the dump this run took'
+                ) from exc
         held = state.stacks(target)
         if held:
             log.info('the backend serves %d stack(s)', len(held))

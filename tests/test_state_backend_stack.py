@@ -29,8 +29,11 @@ import lzma
 import random
 import re
 import shlex
+import shutil
+import site
 import socket
 import ssl
+import subprocess as sp
 import threading
 import uuid
 from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Iterator
@@ -40,6 +43,7 @@ from types import ModuleType
 from typing import Any, cast
 from urllib import parse as urllib_parse
 
+import process_sessions
 import pulumi
 import pulumi.dynamic as dynamic
 import pulumi_b2 as b2
@@ -56,6 +60,7 @@ from mock_monitor import Recorder, declaring, run_under_backstop
 
 # The SDK ships no stubs.
 from oci.exceptions import ServiceError  # pyright: ignore[reportMissingTypeStubs]
+from scratch_projects import scratch_project
 
 from kluster import conventions
 from kluster.components import state_backend as component
@@ -945,6 +950,7 @@ class Tools:
     served: list[str] = dataclasses.field(default_factory=list[str])
     dump_fails: bool = False
     verify_fails: bool = False
+    restore_fails: bool = False
     #: A restore that lands and leaves the backend listing no stack.
     restore_lists_nothing: bool = False
     #: Each tool that reached the backend, and the bundle directory its
@@ -990,6 +996,8 @@ def tools(monkeypatch: pytest.MonkeyPatch) -> Tools:
     def pg_restore(target: table.Connection, archive: Path) -> None:
         found.calls.append(f'pg_restore {archive.read_bytes().decode()}')
         found.reached(target, 'pg_restore')
+        if found.restore_fails:
+            raise table.StateError('pg_restore into postgres://box failed: connection reset')
         if not found.restore_lists_nothing:
             found.served.append('organization/kluster-py/physical')
 
@@ -1100,6 +1108,17 @@ def test_a_restore_after_which_the_backend_lists_no_stack_refuses_naming_the_dum
 
     assert str(dumped) in str(refused.value)
     assert [call for call in tools.calls if call.startswith('pg_restore')]
+
+
+def test_a_restore_that_fails_refuses_naming_the_dump(tools: Tools, tmp_path: Path) -> None:
+    tools.restore_fails = True
+    replacement = _replacement(tmp_path, granted=True)
+    dumped = replacement.dump_now()
+
+    with pytest.raises(table.StateError) as refused:
+        _ = replacement.restore_now()
+
+    assert str(dumped) in str(refused.value)
 
 
 def test_without_a_plaintext_over_a_backend_that_holds_stacks_the_restore_hook_passes(
@@ -1255,6 +1274,116 @@ async def test_the_hook_that_dumps_runs_before_the_instance_goes_and_the_one_tha
         INSTANCE: {'before_create': [permitting], 'before_delete': [dumping]},
         READINESS: {'after_create': [restoring]},
     }
+
+
+# --------------------------------------------------------------------------
+# The dump hook under the engine: what a failed dump leaves of the old box.
+# --------------------------------------------------------------------------
+
+#: How long the engine case may take: its project's set-up and the commands it
+#: runs. On four cores it took 5 s with four times as many busy processes as
+#: cores. Twice `COMMAND_TIMEOUT`, so a stalled command fails naming itself
+#: before this fires; a stop-loss, which nothing asserts on.
+CASE_TIMEOUT = 240
+
+#: How long one `pulumi` command may take before the case fails naming it: a
+#: stop-loss, below the case bound.
+COMMAND_TIMEOUT = 120
+
+#: A stand-in for the box, declared as the instance is where the dump hook is
+#: concerned: replaced by a change of `metadata`, the old one deleted first,
+#: with the real hook before the delete. Each create and delete is a line in
+#: the log.
+REPLACED_BOX = """\
+import os
+import pathlib
+import uuid
+
+import pulumi
+from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider
+
+from kluster.components.state_backend.hooks import Replacement
+
+LOG = pathlib.Path(os.environ['PROBE_LOG'])
+
+
+def log(line):
+    with LOG.open('a') as handle:
+        handle.write(line + '\\n')
+
+
+class Box(ResourceProvider):
+    def create(self, props):
+        log('create')
+        return CreateResult(id_=uuid.uuid4().hex, outs=dict(props))
+
+    def diff(self, _id, olds, news):
+        replaces = ['metadata'] if olds['metadata'] != news['metadata'] else []
+        return DiffResult(changes=bool(replaces), replaces=replaces)
+
+    def delete(self, _id, _props):
+        log('delete')
+
+
+class Stand(Resource):
+    def __init__(self, name, props, opts):
+        super().__init__(Box(), name, props, opts)
+
+
+replacement = Replacement(
+    bundle_dir=pathlib.Path(os.environ['PROBE_BUNDLE']), recipients=(), dump_directory=pathlib.Path.cwd()
+)
+Stand(
+    'box',
+    {'metadata': os.environ['PROBE_METADATA']},
+    pulumi.ResourceOptions(
+        delete_before_replace=True,
+        hooks=pulumi.ResourceHookBinding(before_delete=[pulumi.ResourceHook('dump', replacement.dump)]),
+    ),
+)
+"""
+
+
+@pytest.mark.skipif(
+    shutil.which('pulumi') is None or shutil.which('uv') is None,
+    reason='the pinned pulumi CLI or uv is not on PATH',
+)
+@pytest.mark.timeout(CASE_TIMEOUT)
+def test_a_replacement_whose_dump_fails_keeps_the_old_box_and_says_why(tmp_path: Path) -> None:
+    """The dump cannot connect, there being no bundle, and the engine deletes nothing."""
+    scratch = scratch_project(tmp_path, REPLACED_BOX)
+    # An editable install's `.pth` is not read through a path, so the test
+    # run's site directories are made ones of the program's environment.
+    (site_packages,) = (tmp_path / 'venv').glob('lib/python*/site-packages')
+    _ = (site_packages / 'kluster.pth').write_text(
+        ''.join(f'import site; site.addsitedir({directory!r})\n' for directory in site.getsitepackages())
+    )
+    log = tmp_path / 'engine.log'
+    absent = tmp_path / 'no-bundle'
+
+    def pulumi_run(*args: str, metadata: str = 'old') -> sp.CompletedProcess[str]:
+        return process_sessions.run(
+            ['pulumi', '--non-interactive', *args],
+            cwd=scratch.directory,
+            env=scratch.env
+            | {
+                'PROBE_LOG': str(log),
+                'PROBE_BUNDLE': str(absent),
+                'PROBE_METADATA': metadata,
+                permission.ENV: permission.GRANTED,
+            },
+            text=True,
+            timeout=COMMAND_TIMEOUT,
+        )
+
+    for prepared in (pulumi_run('stack', 'init', 'probe'), pulumi_run('up', '--yes', '--skip-preview')):
+        assert prepared.returncode == 0, prepared.stdout + prepared.stderr
+
+    replaced = pulumi_run('up', '--yes', '--skip-preview', metadata='new')
+
+    assert replaced.returncode != 0
+    assert str(absent) in replaced.stdout + replaced.stderr
+    assert log.read_text().splitlines() == ['create']
 
 
 # --------------------------------------------------------------------------

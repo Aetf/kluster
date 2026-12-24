@@ -1422,19 +1422,24 @@ file `state-backend dump` would have written.
 `state-backend restore`.** Every playbook below that replaces the box
 can end with the backend empty: the restore failed, the run was killed
 between the terminate and the restore, or the run took no dump of its
-own. Each of those exits 3, and the recovery is the same for each:
+own. After each of those `operator-stack state-backend plan` exits 3 once
+the new box answers, and the recovery is the same for each. One that ends
+with no box answering comes to it by §7.5, "Replacing the box":
 
 -   `state-backend restore <file>` of the dump the replacement took —
-    the encrypted file its delete hook wrote, named in its output — or,
-    where none was taken, or where it is on another workstation, of the newest
+    the encrypted file the run named as its dump or, where its output is
+    lost, the newest one in the root of the checkout (§7.5, "Replacing
+    the box") — or, where none was taken, or where it is on another
+    workstation, of the newest
     nightly object, which loses what changed since. Then
     `operator-stack state-backend plan` answers 0, the backend serving
     its stacks again.
--   A run killed after it launched the new box but before it pointed the
-    address at it leaves that box unknown to the stack, and the next run
-    launches another beside it: that one is an orphan, terminated by
-    hand. The way out of every case is to finish on the workstation that
-    started the run and land its checkpoint.
+-   A run killed in the launch of the new box leaves its lock on the
+    stack, and can leave a box running that the stack does not record.
+    Once the lock is released the next run launches another beside it, so
+    the unrecorded one is an orphan, terminated by hand (§7.5, "Replacing
+    the box"). The way out of every case is to finish on the workstation
+    that started the run and land its checkpoint.
 -   A replacement of the dump key — its generation bumped — deletes the
     old key at the end of the run that launched the box carrying its
     successor; a run that stopped before that end leaves the old key
@@ -1870,17 +1875,17 @@ The statuses are an interface, so a script can branch on them
 | `0` | Nothing planned, or what was planned applied, and the backend serves its stacks. | Where the run wrote a checkpoint, review and merge the pull request it names. |
 | other | `pulumi up` itself failed, and the backend serves its stacks: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
 | `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. |
-| `2` | A refusal or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. |
+| `2` | A refusal, a failed preview or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. Where the preview failed, the cause is in the messages above the refusal. |
 | `3` | The estate's backend answers and serves no stack: a box owed a restore, or a site before its first `pulumi stack init`. | `state-backend restore <file>` of the dump the replacement took, or the newest nightly one; a new site needs only its first `stack init`. |
-| `4` | The estate's backend does not answer at the address the run names. | `state-backend ssh` reaches the box for diagnosis (§6). |
+| `4` | The estate's backend does not answer at the address the run names. | `state-backend ssh` reaches the box for diagnosis (§6); after a replacement, "Replacing the box" below. |
 | `5` | The run wrote its checkpoint and the checks passed, and the checkpoint did not land: the commit, the push or the pull request failed. | Read the refusal: `operator-stack state-backend land --issue N` where it names it; a branch another run holds takes the reconcile it names. |
 
 `3` reads the backend itself rather than a record on one workstation,
 so every workstation reads it the same way, and over a backend that
 serves no stack it is the answer whatever else the run did, a failed
 `pulumi up` included: only `2` keeps its own answer, a checkpoint that
-must not be pushed. `4` likewise stands in for `0` and `1`, while a
-failed `up` keeps `pulumi`'s status. `5` stands in for every status but
+must not be pushed. `4` likewise stands in for `0` and `1`, the `1` of a
+failed `pulumi up` included, and for no other status of `pulumi`'s. `5` stands in for every status but
 `3`, `pulumi`'s own included; a failed check lands nothing, so it keeps
 its `2`, and under `3` the landing's remedy is still the run's last
 line. The backend is asked over a
@@ -1989,9 +1994,9 @@ dump timer reach it, and which the pooler's container reaches too (§2).
 place: a change is a PR against `butane.yaml.j2`, the pins in
 `src/kluster/lib/state_backend/settings.py` or the stack's configuration,
 then `operator-stack state-backend up --force --issue N` for a change the box is
-rendered from — minutes of downtime on 5432, which CI retries through,
-and which local runs re-run — and a plain `up` for anything else. SSH exists for
-diagnosis only.
+rendered from — a replacement, with minutes of downtime on 5432, run as
+"Replacing the box" below has it — and a plain `up` for anything else. SSH
+exists for diagnosis only.
 
 Rotating the server certificate is `credentials derived
 state-backend-server issue` and then that same `up --force`: the reissue
@@ -2003,6 +2008,111 @@ Because the OS and Postgres both follow their streams automatically, and
 because the machine carries nothing that `pg_dump` plus a replacement cannot
 rebuild, "the repo describes the box" stays true without a configuration agent
 to enforce it.
+
+#### Replacing the box
+
+`up --force` is one run: it dumps the old box, deletes it, launches the
+new one, points the reserved address at it, waits up to 15 minutes for it
+to answer, and restores the dump into it. 5432 is down from the delete to
+the restore.
+
+**Nothing else writes the backend while it runs.** The old box serves
+until its delete, so what another stack's run writes to its state after
+the dump goes with that box, though the resources it made exist.
+
+From the primary checkout on `main`, with the kit at hand, since
+`state-backend restore` opens the dump with it:
+
+1.  **Read what moved.** `operator-stack state-backend up --issue N`,
+    without `--force`, applies nothing, exits 1 and names each digest and
+    input that moved. One that the merged changes do not explain is a
+    reason to stop.
+2.  **Hold every merge**, since each starts a `deploy` run, until the
+    backend serves its stacks again. The pull request of a checkpoint
+    this sequence writes is the exception.
+3.  **See that no `deploy` run is left**, and make no run of another
+    stack by hand:
+
+        mise x -- gh run list --all --workflow deploy.yml --repo Aetf/kluster --limit 100 --json databaseId,status --jq 'length, (.[] | select(.status != "completed"))'
+
+    prints how many runs it read, and nothing after that count. A count
+    of 0 is no reading.
+4.  **Replace it**, in a terminal that outlives the session, `tmux` or
+    the like: `operator-stack state-backend up --force --issue N`, which
+    shows the plan and asks before it applies it. The box is never
+    deleted before the run prints **`this run's dump is <file>, read
+    whole; the old box is deleted next`**. The file is in the root of
+    the checkout.
+5.  **On exit 0**, review and merge the checkpoint's pull request. The
+    merges go on.
+
+**The way back** before step 4 is a revert of what moved the box. After
+it, on any exit but 0, run `operator-stack state-backend plan` before
+anything merges. It writes nothing and needs nothing of the run's
+output. A `2` is a refusal, answered by what it names. Any other exit
+says what stands, together with whether the plan lists a
+`delete-replaced` step on the instance, which it does as long as the old
+box is still there and what step 1 named still differs.
+
+**A run that was killed**, by a closed terminal or a restart of the
+workstation, left its lock on the stack and opened no pull request.
+After that `plan`, and once no `pulumi up` is left, end each
+`pulumi-resource-oci` process it left, which can go on with a launch for
+minutes. Then `operator-stack state-backend pulumi --issue N cancel
+--yes` releases the lock and lands the checkpoint.
+
+What `plan` answered says how to go on:
+
+-   **It exits 0 or 1.** The backend serves its stacks: no restore is
+    owed, and nothing is to be terminated. Read the run's error, merge
+    the checkpoint's pull request where it opened one, and begin again
+    at step 1 where the box is still to be replaced.
+-   **It exits 4 and lists that step.** The old box is still there and
+    does not answer: terminate nothing. One that the OCI console shows
+    terminating is on its way out, after its dump: run `plan` again once
+    it is terminated. For any other, `state-backend ssh` reads why, and
+    once the box answers, begin again at step 1. A box that cannot be
+    made to answer ends this procedure. What is left is the dump the run
+    named or, where it named none, the newest nightly object ("Losing
+    it"), and giving up the box for it is a decision of its own.
+-   **It exits 3.** The new box answers and is empty, and the old one
+    went only after its dump: `state-backend restore <file>`, with the
+    file the run named or, where its output is lost, the newest
+    `state-backend-*.dump.age` in the root of the checkout. Once the
+    checkpoint's pull request has merged, a plain `up --issue N` applies
+    what the run did not reach, if anything.
+-   **It exits 4 and does not list that step.** The old box is gone, its
+    dump is that same file, and no new box answers. Merge the
+    checkpoint's pull request, which needs no backend, and run
+    `operator-stack state-backend up --issue N`, without `--force`. It
+    takes no dump, and neither does the `up --force` below:
+    -   **It exits 1, holding the box for `--force`**: OCI refused the
+        launch or the run was killed in it, and the stack records no
+        box, or still the deleted one. Clear the cause OCI named, or
+        revert the change where the box's own form is the cause. After a
+        killed run, terminate a `state-backend-vm` that the OCI console
+        shows provisioning or running: the stack does not record it, and
+        it never held a state. Then `up --force --issue N` launches a
+        box and exits 3: restore the file.
+    -   **It exits 3**: the box was slow, or the address had not been
+        pointed at it, which this run has now done. Restore the file.
+    -   **It exits 4**, after another 15 minutes: the new box is dead,
+        and `state-backend ssh`, where it answers, reads why. It never
+        held a state. Terminate it in the OCI console, the instance
+        whose OCID the checkpoint on `main` records, since a replacement
+        would begin with a dump of it, fail there and keep it. Then go
+        on as after a refused launch.
+
+**After a run killed in the launch**, once the backend serves again and
+the checkpoint's pull request has merged, `operator-stack state-backend
+pulumi --issue N refresh --yes --clear-pending-creates
+--non-interactive` takes the unfinished launch out of the stack's state,
+and lands that in a pull request of its own. No other run does, or says
+that it is there.
+
+A `deploy` run that a merge started meanwhile fails at the backend and
+changes nothing, and `mise x -- gh workflow run deploy.yml --repo
+Aetf/kluster` starts another once the backend serves its stacks.
 
 #### Losing it
 
@@ -2024,11 +2134,14 @@ how each kind rotates and why the drill key needs no generational pair is
 §5; the register rows for both keys and the
 drill's own OCI and B2 credentials are credentials.md §3. The dump lands in
 B2 under a prefix whose lifecycle rule enforces retention. Recovery from a lost
-box is an `up --force`, which launches a new one and exits 3 on an empty
-backend, followed by `state-backend restore` of the newest object — the
+box, one whose instance is terminated, is an `up --force`, which launches a new
+one and exits 3 on an empty backend, followed by `state-backend restore` of the newest object — the
 path the drill is designed to exercise (§7.3),
 and the operator form of it, run by hand against a scratch box with the kit, is
-§7.3.1, which holds the record of its runs. How to read whether the drill
+§7.3.1, which holds the record of its runs. A dead box whose instance still
+stands is not lost yet: a replacement begins with a dump of it, fails there
+and keeps it, so the instance is terminated by hand first, once it is given up
+("Replacing the box"). How to read whether the drill
 runs, and what stands unproven without it, is §7.3's.
 
 **A lost stack state** — only with every clone of the repository, since
