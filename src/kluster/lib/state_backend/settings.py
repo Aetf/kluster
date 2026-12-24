@@ -77,7 +77,7 @@ IMAGE_BUCKET = f'{NAME}-images'
 #: one pair for renovate's manager, which reads them in this order.
 POSTGRES_REPOSITORY = 'docker.io/library/postgres'
 POSTGRES_TAG = '17'
-POSTGRES_DIGEST = 'sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1'
+POSTGRES_DIGEST = 'sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57'
 
 #: The uid the official image runs Postgres as; the data directory, and the
 #: directory its socket is shared through, are owned by it.
