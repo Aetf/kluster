@@ -56,7 +56,7 @@ from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import derived, escrow, oci_recovery, pulumi_config, sealing
 from kluster.scripts.credentials import workstation as slots
 from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
-from kluster.scripts.drill import capacity, chain, jobs, readings, record, scope, stores
+from kluster.scripts.drill import budget, capacity, chain, jobs, readings, record, scope, stores
 from kluster.scripts.drill.kept import Generations, Holder, Identity, NotKept
 from kluster.scripts.drill.readings import NoReading, Reading
 from kluster.scripts.drill.record import Record, Verdict, now
@@ -895,6 +895,104 @@ def _declared(ctx: Context) -> Verdict:
     sources, databases = _carried(ctx, ctx.cluster().read())
     ctx.note(f'the stores: {len(sources)} claim(s), {len(databases)} database(s), {len(schedule.METRICS_BACKUPS)} more')
     return _verdict(not elsewhere and not older)
+
+
+#: The program's one `ClusterIssuer`, which signs every certificate it declares
+#: for a name in a zone. A certificate of a chart's own names an `Issuer`.
+#: A script imports no component, so the name is spelled here, and
+#: `tests/test_drill.py` holds it to `components.certificates`.
+ISSUER = 'letsencrypt'
+
+
+def _certificates(ctx: Context) -> list[dict[str, Any]] | Verdict:
+    """Every certificate the cluster holds from `ISSUER`, one for each served zone among them; or the verdict where it is not so.
+
+    They are the ones the program declares, since both stacks have converged
+    wherever this is read.
+    """
+    listing = ctx.kubectl('get', 'certificates.cert-manager.io', '-A', '-o', 'json', quiet=True)
+    if (listed := _items(ctx, listing, 'the certificates')) is None:
+        return NO_READING
+    held = [
+        it
+        for it in listed
+        if (at(it, 'spec', 'issuerRef', 'kind'), at(it, 'spec', 'issuerRef', 'name')) == ('ClusterIssuer', ISSUER)
+    ]
+    if missing := [
+        zone
+        for zone in conventions.routes.served_zones()
+        if not any(zone in items(it, 'spec', 'dnsNames') for it in held)
+    ]:
+        ctx.note(f'the cluster holds no certificate from {ISSUER} for {", ".join(missing)}')
+        return FAIL
+    return held
+
+
+def _budget(ctx: Context) -> Verdict:
+    """What Let's Encrypt has issued for each set of names of late, which has to leave room for this run."""
+    held = _certificates(ctx)
+    if isinstance(held, Verdict):
+        return held
+    now = ctx.clock()
+    since = record.stamp(now - budget.WINDOW)
+    stale = budget.stale(ctx.run([*CURL, budget.LOGS], quiet=True), now)
+
+    @cache
+    def issued(zone: str) -> Reading[list[budget.Issued]]:
+        return stale or _issued(ctx, zone)
+
+    refused, unread = False, list[str]()
+    for certificate in held:
+        names = frozenset(map(str, items(certificate, 'spec', 'dnsNames')))
+        shown = ' and '.join(sorted(names))
+        zone = next((zone for zone in conventions.ALL_ZONES if any(name.endswith(zone) for name in names)), None)
+        if zone is None:
+            raise Refused(f'the certificate {_name(certificate)} from {ISSUER} is for no name of a zone: {shown}')
+        since_held = at(certificate, 'status', 'notBefore')
+        not_before = dt.datetime.fromisoformat(since_held) if isinstance(since_held, str) else None
+        read = issued(zone)
+        counted = read if isinstance(read, NoReading) else budget.spent(read, names, not_before, now)
+        if isinstance(counted, NoReading):
+            ctx.note(f'{shown}: no reading ({counted.why})')
+            unread.append(f'{shown}{f" (the cluster holds one from {record.stamp(not_before)})" if not_before else ""}')
+            continue
+        ctx.note(f'{shown}: {len(counted)} issued since {since}: {", ".join(map(record.stamp, counted)) or "none"}')
+        if (when := budget.admitted_at(counted)) is not None:
+            refused = True
+            ctx.note(f'{shown}: more than {budget.MOST}, until {record.stamp(when)}')
+    if unread and not refused:
+        got = ctx.answer(
+            f"Count by hand, by the crt.sh read of declarative/dns.md §1.2, what Let's Encrypt has issued since {since} "
+            f'for each of these exact sets of names: {"; ".join(unread)}. The one the cluster holds counts too, where '
+            'the read does not show it. Type the largest of the counts, or nothing to stop here:'
+        )
+        if got is None or not got.strip().isdecimal():
+            return NO_READING
+        refused = int(got) > budget.MOST
+    if refused:
+        ctx.note("the budget of Let's Encrypt's certificates does not carry this run, which waits until it does")
+        _stand_down(ctx)
+        return FAIL
+    return PASS
+
+
+#: How a source outside the estate is read: an error of its own is a failure,
+#: and one that may pass is tried again, unless the source asks for a longer
+#: wait than the minute all tries have. `-q`, which `curl` reads only as its
+#: first argument, keeps it from any configuration file.
+CURL = ('curl', '-q', '-fsS', '--max-time', '60', '--retry', '3', '--retry-max-time', '60')
+
+
+def _issued(ctx: Context, zone: str) -> Reading[list[budget.Issued]]:
+    """Every unexpired certificate Cert Spotter has for `zone` and the names under it."""
+    found: list[budget.Issued] = []
+    while True:
+        read = budget.page(ctx.run([*CURL, budget.query(zone, found[-1].id if found else None)], quiet=True))
+        if isinstance(read, NoReading):
+            return read
+        if not read:
+            return found
+        found += read
 
 
 def _databases(ctx: Context) -> list[Ref]:
@@ -2581,37 +2679,44 @@ def _enabled(ctx: Context) -> Verdict:
     return _verdict(all(states.get(name) == 'active' for name in FROZEN_WORKFLOWS))
 
 
-#: How long the primary zone's certificate is waited for. The chain that asked
-#: for it has ended by then, and cert-manager waits an hour after a try that
-#: failed, so a longer wait would only delay the word of it.
-CERTIFICATE_BOUND = '15m'
+#: How long the certificates are waited for, all of them together. The chain
+#: that asked for them has ended by then, and cert-manager waits an hour after
+#: a try that failed, so a longer wait would only delay the word of it.
+CERTIFICATE_BOUND = dt.timedelta(minutes=15)
 
 
-def _certificate(ctx: Context) -> Verdict:
-    """A certificate for the primary zone is issued and ready, whichever authority issued it."""
-    listing = ctx.kubectl(
-        '-n', conventions.GATEWAY_NAMESPACE, 'get', 'certificates.cert-manager.io', '-o', 'json', quiet=True
+def _certificates_ready(ctx: Context) -> Verdict:
+    """Every certificate the program declares for a name in a zone is issued and ready."""
+    held = _certificates(ctx)
+    if isinstance(held, Verdict):
+        return held
+    ctx.note(
+        f'waiting for {len(held)} certificate(s) to be Ready, {CERTIFICATE_BOUND} at most: they are already, most often'
     )
-    if (held := _items(ctx, listing, "the Gateways' certificates")) is None:
-        return NO_READING
-    names = [_name(it) for it in held if conventions.ZONE_PRIMARY in items(it, 'spec', 'dnsNames')]
-    if not names:
-        ctx.note(f'no certificate in {conventions.GATEWAY_NAMESPACE} is for {conventions.ZONE_PRIMARY}')
-        return FAIL
-    ctx.note(f'waiting for {", ".join(names)} to be Ready, {CERTIFICATE_BOUND} at most: it is already, most often')
-    waited = ctx.kubectl(
-        *('-n', conventions.GATEWAY_NAMESPACE, 'wait', *(f'certificates.cert-manager.io/{name}' for name in names)),
-        *('--for=condition=Ready', f'--timeout={CERTIFICATE_BOUND}'),
-        mode=Mode.SHOWN,
-    )
-    if waited.ok:
-        return PASS
-    # What `kubectl wait` ends on once its bound is over, and on nothing else.
-    if 'timed out waiting for the condition' not in waited.out:
-        ctx.note(readings.failed(waited, 'the wait for the certificate').why)
-        return NO_READING
-    ctx.note('`mise x -- kubectl describe challenge -A`, from the root of the checkout, says why none is issued')
-    return FAIL
+    late, until = False, ctx.clock() + CERTIFICATE_BOUND
+    for namespace in sorted({str(at(it, 'metadata', 'namespace')) for it in held}):
+        names = [_name(it) for it in held if at(it, 'metadata', 'namespace') == namespace]
+        # A wait of no time at all fails with another message than one that ran out.
+        left = max(1, int((until - ctx.clock()).total_seconds()))
+        waited = ctx.kubectl(
+            *('-n', namespace, 'wait', *(f'certificates.cert-manager.io/{name}' for name in names)),
+            *('--for=condition=Ready', f'--timeout={left}s'),
+            mode=Mode.SHOWN,
+        )
+        if waited.ok:
+            continue
+        # What `kubectl wait` ends on once its bound is over, and on nothing else.
+        if 'timed out waiting for the condition' not in waited.out:
+            ctx.note(readings.failed(waited, f'the wait for the certificates in {namespace}').why)
+            return NO_READING
+        late = True
+    if late:
+        ctx.note(
+            '`mise x -- kubectl describe orders.acme.cert-manager.io,challenges.acme.cert-manager.io -A`, from the root '
+            'of the checkout, says why one is not issued. operations.md §14.1 item 4 is for an order refused for the '
+            'rate limit'
+        )
+    return _verdict(not late)
 
 
 def _addresses(ctx: Context) -> Verdict:
@@ -2829,6 +2934,7 @@ STEPS: tuple[Step, ...] = (
             Part('sealing', _serves_committed),
             Part('declared', _declared),
             Part('gateway-health', _gateway_at_the_opening),
+            Part('budget', _budget),
             Part('go', _go),
             Part('first copies', _first_copies),
         ),
@@ -2921,7 +3027,7 @@ PASS_READINGS = Step(
         Part('gateway-health', _gateway_still_clean),
         # Ahead of the previews: until these hold, the applications that came
         # back are not all reached.
-        Part('certificate', _certificate),
+        Part('certificates', _certificates_ready),
         Part('addresses', _addresses),
         Part('routes', _routes),
         Part('physical', _physical_unchanged),

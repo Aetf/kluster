@@ -43,6 +43,7 @@ from mock_monitor import declaring
 from physical_installation import install
 
 from kluster import conventions
+from kluster.components import certificates
 from kluster.components.monitoring import stores as monitoring_stores
 from kluster.conventions import schedule
 from kluster.lib import Refused, workstation
@@ -52,6 +53,7 @@ from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import age, escrow, oci_recovery, sealing
 from kluster.scripts.credentials.kdbx import KdbxStore
 from kluster.scripts.drill import (
+    budget,
     capacity,
     chain,
     cli,
@@ -409,7 +411,86 @@ def estate() -> Estate:
     stand.answer('credentials', reply=done())
     stand.answer('perf', reply=done())
     stand.answer('make-again', reply=done('every database is read as whole or kept'))
+    _holds_certificates(stand)
+    stand.answer('curl', budget.LOGS, reply=_logs_read())
+    for zone in conventions.routes.served_zones():
+        _answers(stand, zone, _shown(zone))
     return stand
+
+
+# --------------------------------------------------------------------------
+# The certificates, and what a log shows of them.
+# --------------------------------------------------------------------------
+
+#: A certificate's namespace and name, and the names it is for.
+type Held = dict[tuple[str, str], list[str]]
+PAIR = [conventions.ZONE_PRIMARY, f'*.{conventions.ZONE_PRIMARY}']
+PORT = [f'syncapi.{conventions.ZONE_PRIMARY}']
+CERTIFICATES: Held = {
+    **{(conventions.GATEWAY_NAMESPACE, zone): [zone, f'*.{zone}'] for zone in conventions.routes.served_zones()},
+    ('stdiscosrv', 'stdiscosrv'): PORT,
+}
+
+
+def _holds_certificates(stand: Estate, held: Held = CERTIFICATES, *, primary: float = 2000) -> None:
+    """The cluster with `held` from the program's issuer, the primary's with its not-before `primary` hours ago, beside one of a chart's own."""
+
+    def certificate(namespace: str, name: str, names: list[str], kind: str, issuer: str) -> dict[str, Any]:
+        since = NOW - dt.timedelta(hours=primary if name == conventions.ZONE_PRIMARY else 2000)
+        return {
+            'metadata': {'namespace': namespace, 'name': name},
+            'spec': {'dnsNames': names, 'issuerRef': {'kind': kind, 'name': issuer}},
+            'status': {'notBefore': since.isoformat()},
+        }
+
+    listed = [certificate(*key, names, 'ClusterIssuer', certificates.ISSUER) for key, names in held.items()]
+    listed.append(certificate('cnpg-system', 'barman', ['barman-cloud'], 'Issuer', 'selfsigned'))
+    stand.answer('kubectl', 'get', 'certificates.cert-manager.io', reply=done(json.dumps({'items': listed})))
+
+
+#: One log Cert Spotter reads, in the columns of its list, as read to its end a minute before `NOW`.
+LOG = {
+    'name': 'a-log',
+    'enabled': 'true',
+    'max_sth_size': '9',
+    'verified_position': '9',
+    'num_sth_attempts_1': '9',
+    'num_sth_errors_1': '1',
+    'verified_max_timestamp': str(int((NOW - dt.timedelta(minutes=1)).timestamp() * 1000)),
+}
+
+
+def _logs_read(*others: dict[str, str]) -> Completed:
+    """Cert Spotter's list with `LOG`, one it no longer reads, and `others`, each as it differs from `LOG`."""
+    dead = {'name': 'a-dead-log', 'enabled': 'false', 'verified_position': '1', 'verified_max_timestamp': ''}
+    rows = [','.join((LOG | row).values()) for row in ({}, dead, *others)]
+    return done('\n'.join([','.join(LOG), *rows]))
+
+
+def _issued(names: list[str], *hours: float, by: str = "Let's Encrypt") -> list[dict[str, Any]]:
+    """Cert Spotter's rows for certificates of `names` whose not-before is each of `hours` before `NOW`."""
+    return [
+        {
+            'id': f'{by} {names} {ago}',
+            'issuer': {'name': f'C=US, O={by}, CN=YR1'},
+            'dns_names': sorted(names),
+            'not_before': (NOW - dt.timedelta(hours=ago)).isoformat(),
+        }
+        for ago in hours
+    ]
+
+
+def _shown(zone: str) -> list[dict[str, Any]]:
+    """The rows of the certificates the cluster holds for names in `zone`."""
+    return [row for names in CERTIFICATES.values() if names[0].endswith(zone) for row in _issued(names, 2000)]
+
+
+def _answers(stand: Estate, zone: str, *pages: list[dict[str, Any]]) -> None:
+    """Cert Spotter's answers for `zone`, each of `pages` read on from the one before it, and then none."""
+    after: str | None = None
+    for page in (*pages, list[dict[str, Any]]()):
+        stand.answer('curl', budget.query(zone, after), reply=done(json.dumps(page)))
+        after = page[-1]['id'] if page else after
 
 
 # --------------------------------------------------------------------------
@@ -1104,6 +1185,134 @@ def test_a_capacity_reading_that_does_not_pass_stands_the_run_down(drill: Drill)
     assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
     assert drill.stand.ran('kubectl', 'patch') == [], 'no schedule was suspended yet'
     assert drill.record().passed_parts('0') == (), 'a run that stood down resumes at the freeze'
+
+
+#: Each reading of the budget that refuses the run: what was issued for the
+#: primary's pair, by how many hours ago its not-before is, and the not-before
+#: of the certificate the cluster holds for it.
+SPENT: dict[str, tuple[Sequence[float], float]] = {
+    'four at once': ((2, 2.1, 2.2, 2.3), 2),
+    'four over the time a bucket takes to fill': ((3, 60, 120, 170), 3),
+    "a fourth that is the cluster's own, which no log shows yet": ((60, 90, 120), 1),
+}
+
+
+@pytest.mark.parametrize('case', list(SPENT))
+def test_a_set_of_names_issued_too_often_of_late_stands_the_run_down(drill: Drill, case: str) -> None:
+    hours, held = SPENT[case]
+    _answers(drill.stand, conventions.ZONE_PRIMARY, [*_shown(conventions.ZONE_PRIMARY), *_issued(PAIR, *hours)])
+    _holds_certificates(drill.stand, primary=held)
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert drill.person.asked == []
+    assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
+    assert drill.record().passed_parts('0') == ()
+    # The oldest of the four leaves the window five refills, and the hour of the not-before, after its own.
+    until = NOW - dt.timedelta(hours=max(*hours, held)) + 5 * dt.timedelta(hours=34) + dt.timedelta(hours=1)
+    assert any(record.stamp(until) in line for line in drill.said)
+
+
+def test_what_leaves_a_set_room_for_the_run_and_one_more_goes(drill: Drill) -> None:
+    _answers(
+        drill.stand,
+        conventions.ZONE_PRIMARY,
+        [
+            *_shown(conventions.ZONE_PRIMARY),
+            # Three of the pair in the window, one of them the cluster's, and more behind it.
+            *_issued(PAIR, 2, 60, 170, 172, 173),
+            *_issued(PAIR, 3, 4, by='Google Trust Services'),
+            # Another set, which holds the pair's names, and one that shares its zone.
+            *_issued([*PAIR, f'*.hosts.{conventions.ZONE_PRIMARY}'], 5, 6),
+            *_issued(PORT, 7, 8, 9),
+        ],
+    )
+    _holds_certificates(drill.stand, primary=2)
+    # A log with entries still to be read, the newest one read a minute ago, and one read to its end that takes no more.
+    drill.stand.answer(
+        'curl', budget.LOGS, reply=_logs_read({'verified_position': '8'}, {'verified_max_timestamp': LONG_AGO})
+    )
+
+    assert drill.run('0') == cli.DONE
+
+    assert [f'Type `{steps.GO}`' in question for question in drill.person.asked] == [True]
+
+
+def test_the_answers_for_a_zone_are_read_until_one_is_empty(drill: Drill) -> None:
+    _answers(
+        drill.stand,
+        conventions.ZONE_PRIMARY,
+        _shown(conventions.ZONE_PRIMARY),
+        _issued(PAIR, 4, 3),
+        _issued(PAIR, 2, 1),
+    )
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.FAIL
+
+
+@pytest.mark.parametrize('lacking', [PAIR, PORT], ids=['the pair', 'a name under the zone'])
+def test_an_answer_without_the_certificate_the_cluster_holds_is_no_reading_of_its_set(
+    drill: Drill, lacking: list[str]
+) -> None:
+    """The answers hold every unexpired certificate, so such a one is blind to the set, and its count is no zero."""
+    shown = [row for row in _shown(conventions.ZONE_PRIMARY) if row['dns_names'] != sorted(lacking)]
+    _answers(drill.stand, conventions.ZONE_PRIMARY, shown)
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.NO_READING
+    (asked,) = [question for question in drill.person.asked if 'Count by hand' in question]
+    assert [' and '.join(sorted(names)) + ' (' in asked for names in CERTIFICATES.values()] == [
+        names == lacking for names in CERTIFICATES.values()
+    ]
+
+
+def test_a_certificate_for_a_name_in_no_zone_stops_the_step_by_name(drill: Drill) -> None:
+    _holds_certificates(drill.stand, {**CERTIFICATES, ('stray', 'stray'): ['stray.example.invalid']})
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert any('the certificate stray' in line for line in drill.said)
+    assert _offered(drill)
+
+
+LONG_AGO = str(int((NOW - dt.timedelta(days=2)).timestamp() * 1000))
+#: Each way the budget is not read, as the stand-in's answer that makes it so.
+BUDGET_NOT_READ: dict[str, tuple[str, Reply]] = {
+    'the logs are not read': (budget.LOGS, _no_answer),
+    'the list of the logs is something else': (budget.LOGS, done('<html>')),
+    'a log is far behind': (budget.LOGS, _logs_read({'verified_position': '8', 'verified_max_timestamp': LONG_AGO})),
+    'a log answers nothing': (budget.LOGS, _logs_read({'num_sth_errors_1': '9'})),
+    'nothing of today is read': (budget.LOGS, done(_logs_read().out.replace(LOG['verified_max_timestamp'], LONG_AGO))),
+    'a zone is not answered': (budget.query(conventions.ZONE_PRIMARY, None), _no_answer),
+    'a zone is answered with an error': (budget.query(conventions.ZONE_PRIMARY, None), done('{"code":"rate_limited"}')),
+}
+
+
+@pytest.mark.parametrize('case', list(BUDGET_NOT_READ))
+def test_a_budget_that_is_not_read_goes_no_further_without_a_count(drill: Drill, case: str) -> None:
+    url, reply = BUDGET_NOT_READ[case]
+    drill.stand.answer('curl', url, reply=reply)
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.NO_READING
+    assert drill.record().fact(steps.WORD) is None
+
+
+@pytest.mark.parametrize(('count', 'verdict'), [('3', Verdict.PASS), ('4', Verdict.FAIL)])
+def test_a_count_made_by_hand_is_held_to_the_same_rule(drill: Drill, count: str, verdict: Verdict) -> None:
+    drill.stand.answer('curl', budget.LOGS, reply=_no_answer)
+    _holds_certificates(drill.stand, primary=2)
+    drill.person.answers['Type the largest of the counts'] = [count]
+
+    _ = drill.run('0')
+
+    assert drill.record().verdict('0') is verdict
+    # The count is to hold the cluster's own, which no log may show yet.
+    assert record.stamp(NOW - dt.timedelta(hours=2)) in drill.person.asked[0]
 
 
 def test_a_stand_down_resumes_the_backup_schedules_the_run_suspended(drill: Drill) -> None:
@@ -3581,11 +3790,6 @@ def _neighbors(*rows: str) -> Reply:
     return done(''.join(f'{LINK_LOCAL} {row}\n' for row in rows))
 
 
-def _certificates(drill: Drill, *names: str) -> None:
-    held = [{'metadata': {'name': name}, 'spec': {'dnsNames': [name, f'*.{name}']}} for name in names]
-    drill.stand.answer('kubectl', 'get', 'certificates.cert-manager.io', reply=done(json.dumps({'items': held})))
-
-
 def _uploaded(drill: Drill, key: str) -> None:
     drill.stand.answer('kubectl', 'logs', f'jobs.batch/{schedule.ETCD_SNAPSHOT.cronjob}-1', reply=done(UPLOAD + key))
 
@@ -3609,7 +3813,6 @@ def _serves(drill: Drill) -> None:
     for job in WAITED:
         drill.stores.job(f'{job.cronjob}-1', job.cronjob, job.namespace)
     _uploaded(drill, 'etcd/kluster-2026-11-21T08:05:00Z.snap.age')
-    _certificates(drill, conventions.ZONE_PRIMARY)
     _gateways(drill, ASKED)
     # In the order Cilium assigned them, which is its own.
     _gateway_services(drill, {name: addresses[::-1] for name, addresses in ASKED.items()})
@@ -3640,9 +3843,14 @@ def _owed(drill: Drill) -> list[str]:
     return cast('list[str]', drill.record().fact(steps.OWED))
 
 
-def _certificate_wait(said: str) -> Callable[[Drill], None]:
-    """The wait for the certificate failing with what `kubectl` says, its standard error in its output."""
-    return lambda drill: drill.stand.answer('kubectl', 'wait', reply=done(said, exit=1))
+def _certificate_wait(said: str, namespace: str) -> Callable[[Drill], None]:
+    """The wait for the certificates of `namespace` failing with what `kubectl` says, its standard error in its output."""
+    return lambda drill: drill.stand.answer('kubectl', '-n', namespace, 'wait', reply=done(said, exit=1))
+
+
+def _holds_all_but(key: tuple[str, str]) -> Callable[[Drill], None]:
+    held = {each: names for each, names in CERTIFICATES.items() if each != key}
+    return lambda drill: _holds_certificates(drill.stand, held)
 
 
 def _not_read(kind: str) -> Callable[[Drill], None]:
@@ -3651,24 +3859,31 @@ def _not_read(kind: str) -> Callable[[Drill], None]:
 
 #: Each way a rebuilt cluster does not serve, by the part that reads it.
 NOT_SERVED: dict[str, tuple[Callable[[Drill], None], str, Verdict]] = {
-    'a certificate that is not issued': (
-        _certificate_wait('error: timed out waiting for the condition on certificates/a'),
-        'certificate',
+    "a zone's certificate that is not issued": (
+        _certificate_wait(
+            'error: timed out waiting for the condition on certificates/a', conventions.GATEWAY_NAMESPACE
+        ),
+        'certificates',
         Verdict.FAIL,
     ),
-    'a wait for the certificate that was not had': (
-        _certificate_wait('Unable to connect to the server: connect: connection timed out'),
-        'certificate',
+    "a raw port's certificate that is not issued": (
+        _certificate_wait('error: timed out waiting for the condition on certificates/a', 'stdiscosrv'),
+        'certificates',
+        Verdict.FAIL,
+    ),
+    'a wait for the certificates that was not had': (
+        _certificate_wait('Unable to connect to the server: connect: connection timed out', 'stdiscosrv'),
+        'certificates',
         Verdict.NO_READING,
     ),
-    'no certificate for the primary zone': (
-        lambda drill: _certificates(drill, conventions.ZONE_SHORT),
-        'certificate',
+    'no certificate for a served zone': (
+        _holds_all_but((conventions.GATEWAY_NAMESPACE, conventions.routes.served_zones()[-1])),
+        'certificates',
         Verdict.FAIL,
     ),
     'certificates that are not read': (
         _not_read('certificates.cert-manager.io'),
-        'certificate',
+        'certificates',
         Verdict.NO_READING,
     ),
     'Gateways that are not read': (

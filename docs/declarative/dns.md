@@ -117,9 +117,16 @@ notification leave — a third party issuing under a zone this
 installation holds — is this read, run by hand at each milestone's
 review checkpoint beside the documentation audit
 ([dispatch.md](../framework/dispatch.md) §3.1). **Nothing in the
-repository automates it**: no test, script or workflow queries a log, so
-the checkpoint issue is its only moment. The read's outcome, the date it
-ran and the date its coverage ends (below) go on that issue in one line,
+repository automates it**: no test, script or workflow takes it, so
+the checkpoint issue is its only moment. `drill rebuild` queries Cert
+Spotter, by the query and the rule given below for how far that has
+read the logs, for a question of its own: how many certificates Let's
+Encrypt has issued of late for each exact set of names the cluster
+asks for ([operations.md](../operations.md) §3.5). It asks Cert
+Spotter and not crt.sh because that question is of certificates still
+valid and of the whole set of names on each, and it judges no issuer
+and no shape. The read's outcome, the date it ran and the date its
+coverage ends (below) go on that issue in one line,
 because the next read's window is set from it: the window starts a week
 before the date the previous read's coverage ends, whatever day that
 read ran. The week is there because a certificate's not-before date can

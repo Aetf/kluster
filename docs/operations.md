@@ -3125,6 +3125,52 @@ With the setup above:
     one its schedule took, and of the stores only the databases are
     read, by `make-again`.
 
+    **A bootstrap has every certificate issued anew**, since etcd takes
+    the Secrets that hold them: one order in production for each
+    `Certificate` of the `letsencrypt` issuer, the pair of each served
+    zone and one for each raw port that serves its own TLS
+    (declarative/dns.md §4). Let's Encrypt issues at most five for the
+    same exact set of names, whoever asks, and one more every 34 hours
+    ([New Certificates per Exact Set of Identifiers](https://letsencrypt.org/docs/rate-limits/)),
+    and the edge asks for the same pairs (declarative/dns.md §1.1). What
+    a run costs each set:
+
+    -   **One for each bootstrap.** A run that goes through costs one,
+        and one more where the rebuilt cluster loses its etcd again and
+        is bootstrapped anew.
+    -   **None for a step run again, or a chain dispatched again.** The
+        `Certificate` and its Secret stand in the cluster, and an apply
+        over them orders nothing.
+
+    None of them is exempt. The exemption from every limit is for an
+    order that names the certificate it replaces (ARI, on the same
+    page). cert-manager names none, since its support for that is a
+    feature gate, `ACMEUseARI`, that is
+    [off by default](https://github.com/cert-manager/cert-manager/blob/v1.21.1/internal/controller/feature/features.go);
+    with it on, it would read the certificate out of the Secret the loss
+    took. An order for a set that was issued before counts as a renewal
+    without it, which spares it the limit of 50 certificates a week for
+    each registered domain and not this one. So this is the one limit a
+    rebuild meets, and a drill of the rebuild is not to be run often.
+
+    **A deliberate run goes only where each set has room for two**, its
+    own and that of one more bootstrap. Step 0 reads it, below. The
+    reading is not taken again: an edge renewal between it and step 8
+    leaves the run its own.
+
+    **No reading refuses a rebuild after an actual loss, and the limit
+    itself can still hold it up**, as it can a third bootstrap of a
+    deliberate run within the week. A set with nothing left has no
+    certificate until Let's Encrypt issues the next one. Where that is
+    the primary zone's pair or a raw port's, `up-apps` does not converge
+    before then: Matrix waits for the portal's discovery document over
+    TLS, and a raw port's pod mounts the Secret its certificate goes
+    into. Step 9 then stops at the chain and asks for `again`, which
+    fails the same way until the certificate is issued. The `Order` says
+    when Let's Encrypt admits it, and §14.1 item 4 is the playbook.
+    Where it is another zone's pair, that zone's listeners have none,
+    and the pass readings stop at it.
+
     **No rebuild starts while a store is declared to begin elsewhere.**
     A database whose declared origin is a land's bootstrap would come
     back as it landed, without what was written since, and a claim that
@@ -3232,6 +3278,8 @@ With the setup above:
         the form of physical/gateway.md §1.6: `clean`, for a run the
         operator made. After the opening, one that does not run is named
         and owed at the end, and holds nothing up.
+    -   **A count of the certificates issued**, where the drill could
+        not read it (step 0).
     -   **The kit's password**, for step 8's sealing key, unless
         `credentials kit password remember` keeps it. Opening the kit
         proves it, and the recovery key it gives opens the generations
@@ -3328,8 +3376,38 @@ With the setup above:
     stores are declared to start from; reads `gateway-health --state`,
     which is clean where the device holds what is declared, whatever it
     recorded of its past, since nothing the drill changes reaches
-    it; holds the opening; and copies the claims and the metrics stores
-    a first time. No application stops in it, nor in steps 1 and 2.
+    it; reads what Let's Encrypt has issued of late; holds the opening;
+    and copies the claims and the metrics stores a first time. No
+    application stops in it, nor in steps 1 and 2.
+
+    **A run that Let's Encrypt's limit does not carry stops here.** For
+    the exact set of names of each certificate that a bootstrap orders,
+    read off the cluster, the drill counts what Let's Encrypt has issued
+    in the last 171 hours. That is the time in which an empty budget
+    fills, five times 34 hours, and the hour by which a certificate's
+    not-before precedes its issuance. So with three or fewer in it, at
+    least two are left, whatever was issued before. With more, the drill
+    names the set and when the count is back at three, and gives back
+    what the run froze. No application has stopped by then.
+
+    The count is of Cert Spotter's rows, by the read of
+    declarative/dns.md §1.2 and its rule for how far Cert Spotter has
+    read the logs, and of the certificate the cluster holds, which a log
+    may not show yet. Cert Spotter answers with every certificate that
+    is still valid, so where its answer lacks the one the cluster holds,
+    and that one is more than a day old, the set is not read. An edge
+    renewal that Let's Encrypt exempted counts as well, since a log does
+    not say which were.
+
+    **A count that was not had is no reading, and is asked for.** Where
+    Cert Spotter does not answer, or stands behind in a log, the drill
+    names the sets it could not count, each with the certificate the
+    cluster holds, and asks for the largest of their counts, made by
+    hand by the crt.sh read of the same section and with the cluster's
+    own counted where that read does not show it. A number is held to
+    the same rule. Anything else stops the step, which reads again when
+    it is run again: a drill can wait until one of the two sources
+    answers.
 
     **The claims and the metrics stores are copied here a first time**,
     while the applications run, so that the last copies of step 3, which
@@ -3375,9 +3453,10 @@ With the setup above:
     two workflows. It gives back what its record says it took: the
     metrics stores' schedules are resumed only where the run suspended
     them, and the state is imported only where the run changed it. Where
-    the capacity reading of step 0 does not pass, or the word is not
-    given, the drill does so at once. Wherever else one of steps 0 to 3
-    stops, at any part, the drill says what is still frozen, the stopped
+    the capacity reading of step 0 does not pass, the certificates'
+    budget does not carry the run, or the word is not given, the drill
+    does so at once. Wherever else one of steps 0 to 3 stops, at any
+    part, the drill says what is still frozen, the stopped
     applications among it, and asks: `stand down` gives it back, and
     anything else leaves it for the step to go on from. A step refused
     because the working copy is behind `main` asks as well, since a
@@ -3453,8 +3532,10 @@ With the setup above:
     leaves the state as it was or without the chain, and `drill rebuild`
     reads which and goes on. A `pulumi` interrupted or killed at its
     write can leave the stack's lock behind, on which the drill's next
-    change of the state stops with `the stack is currently locked`:
-    framework/ci.md §3.3 removes it.
+    change of the state stops with `the stack is currently locked`.
+    Steps 1 and 2 of framework/ci.md §3.3 remove it, on `physical`, and
+    no more of that section is run: its last step lets the deploy chain
+    go, and `deploy.yml` stays disabled while the drill is under way.
 
     **The state is held to what the run knows of it, on both sides of
     the command.** Ahead of it, the step refuses a state whose
@@ -4031,14 +4112,17 @@ With the setup above:
     then, so none of these readings holds one up.
 
     **Those of a cluster that serves come ahead of the previews.** They
-    are the gate of credentials.md §4.1 stage 11, and until they hold
+    are the gate of credentials.md §4.1 stage 11, with every certificate
+    read where that gate reads the primary zone's, and until they hold
     the applications that came back are not all reached:
 
-    -   **The certificate**: one for the primary zone, in the namespace
-        of the Gateways, is `Ready`. The drill waits a quarter of an
-        hour for it at most, and takes one from any authority. One that
-        is not issued by then stops the run, and the DNS-01 token's
-        reading below says where to look.
+    -   **The certificates**: every one from the `letsencrypt` issuer is
+        `Ready`, one for each served zone among them, in whatever
+        namespace it is. The drill waits a quarter of an hour at most,
+        for all of them together. One that is not issued by then stops
+        the run. Its `Order` says whether Let's Encrypt refused it for
+        the limit (§14.1 item 4), and the DNS-01 token's reading below
+        says where else to look.
     -   **The addresses**: the Service of each Gateway holds the
         addresses the Gateway asks for in its own spec, and no other.
     -   **The routes**: the gateway's kernel table routes the default and
@@ -4114,7 +4198,7 @@ With the setup above:
     7.  **Every store came back from its last copy**, as step 9 reads
         it, or came back short and was accepted there by name; and
         `make-again` ended with nothing left to do.
-    8.  **The cluster serves**: the certificate, the addresses, the
+    8.  **The cluster serves**: the certificates, the addresses, the
         routes and the first runs hold as above, and an `urgent` alert
         reaches the phone.
 
@@ -10146,11 +10230,13 @@ condition back at `True`, whichever form it was raised in.
    an hour after a failure and then at doubling intervals.
 4. **An order Let's Encrypt refuses for a rate limit.** The `Order`'s
    reason names the limit and when it refills. The one a rebuild meets
-   is five certificates for the same exact set of names in 7 days
-   ([Let's Encrypt's rate limits](https://letsencrypt.org/docs/rate-limits/)),
-   which an installation issued again from nothing spends on every
-   name at once. Nothing but the wait clears it, and cert-manager's
-   retries take the first certificate the limit allows.
+   is five certificates for the same exact set of names in 7 days, one
+   more every 34 hours
+   ([Let's Encrypt's rate limits](https://letsencrypt.org/docs/rate-limits/)).
+   Every asker draws on it, the edge included, and each bootstrap of
+   the cluster takes one of every set (§3.5). Nothing but the wait
+   clears it. cert-manager's retries come up to 32 hours apart, so item
+   6 issues sooner, once the time that the `Order` names is past.
 5. **An issuer of a chart's own.** The certificate's `.spec.issuerRef`
    names an `Issuer` in its namespace, which cert-manager issues
    through as it does through `letsencrypt`:
