@@ -6,8 +6,9 @@ a machine that syncs the vault works on the files themselves. Any other
 goes through the memory service, a remote MCP server at the address
 below, which it signs in to through the portal.
 
-This page is for the second kind: §2 to connect Claude, Antigravity or
-Gemini, §3 to add a connector for anything else. Why the service has the
+For an agent that goes through the service, §2 connects Claude,
+Antigravity or Gemini, and §3 adds a connector for anything else. For
+one that works on the files, read §8. Why the service has the
 shape it has is in
 [declarative/workloads.md](declarative/workloads.md) §4 ("Resource
 server"), and what a connector can reach is in
@@ -307,16 +308,14 @@ That leaves some agents out:
 
 | Agent | What refuses it | What to do instead |
 | --- | --- | --- |
-| A program on a laptop whose redirect address is `http://localhost`, or a scheme of its own such as `app://` | `vendor_redirect_fault` in `conventions.sso` takes a whole `https` address alone | Sync the vault to the machine, and let it read the files. For Claude Code, use the connector of the claude.ai account (§2.3) |
+| A program on a laptop whose redirect address is `http://localhost`, or a scheme of its own such as `app://` | `vendor_redirect_fault` in `conventions.sso` takes a whole `https` address alone | Sync the vault to the machine, and let it read the files (§8). Claude Code on a machine without the vault uses the connector of the claude.ai account (§2.3) |
 | One that takes only a fixed key or a header | `Tokens` in `kluster.components.apps.memhub.server` takes only an access token the portal signed, and that lasts an hour | Sync the vault |
 | One that insists on registering itself (Dynamic Client Registration, or a Client ID Metadata Document) | The portal registers the rows of `conventions.sso.CONNECTORS` and offers no registration | Look for an advanced setting that takes your own client. Without one, sync the vault |
 | One that takes an identifier and no secret | The portal registers every connector with a secret; `TokenEndpointAuth` has no other method | Sync the vault |
 | One that speaks only the older SSE transport, or only runs local servers | The service answers streamable HTTP alone | Sync the vault |
 | A job with no person to sign it in | The portal gives a connector no grant but the authorization code and the refresh token | Sync the vault to where it runs |
 
-An agent that reads the files starts with `global/GLOBAL.md` under
-`Notes/Claude/`, and the files that one imports. They are what
-`bootstrap` returns first.
+What syncing the vault takes, and what the agent then does, is §8.
 
 ## 5. What to tell the agent
 
@@ -426,3 +425,66 @@ says which connector wrote what:
 | `write` answers `has changed since it was read` | Another agent or machine wrote the note meanwhile | The agent reads it again, merges, and writes with the new hash |
 | `write` answers `there is no directory` | The service makes no directories | Use one that exists, or make it on a machine that syncs the vault |
 | A tool answers `the memory directory did not answer` | The NAS is away or slow | Try again later. After a write, read the note back first |
+
+## 8. An agent on a machine that syncs the vault
+
+Claude Code on a workstation is the case in use. It reads and writes the
+files under `Notes/Claude/`, with no connector, no sign-in and no
+network. So it keeps its memory while the cluster is down.
+
+**Point it at the files.** For Claude Code the steps, with the files they
+go in, are in the vault itself, `Notes/Claude/README.md`, once for each
+machine. They amount to two settings: the rules, imported at the start of
+a session, and `autoMemoryDirectory`, which makes `Notes/Claude/memory/`
+the directory its own memory feature writes. Any other agent that can
+read files is told two things: start with `global/GLOBAL.md` and the
+files it imports, which are what `bootstrap` returns first, and look for
+notes by the `description` in their front matter.
+
+**Let it use one way.** Claude Code signed in with the claude.ai account
+has the connector's tools as well (§2.3), and the service tells whatever
+connects to call `bootstrap` first. On such a machine, keep the connector
+out of Claude Code with this entry in its user or managed settings, which
+leaves the account's other connectors alone
+([managed MCP settings](https://code.claude.com/docs/en/managed-mcp)):
+
+    "deniedMcpServers": [{ "serverUrl": "https://memory.unlimited-code.works/mcp" }]
+
+Do not give it the text of §5 either: its own memory feature writes these
+very notes, and that text tells it not to use one.
+
+**How the two ways meet.** The service writes the same files, on the NAS,
+and the vault's sync carries them to each machine, in seconds while both
+are online. Three things to know there:
+
+-   **A note the service creates has no line in `memory/MEMORY.md`.**
+    That file is the index Claude Code loads at the start of a session.
+    The service never writes it, since two writers of one file end in
+    conflict copies. `bootstrap` lists every note without it, but a
+    session on the machine finds a new note by searching, or after
+    someone has added its line. To see which notes have none, in
+    `Notes/Claude/memory/`:
+
+        for note in *.md; do
+          case $note in MEMORY.md | *.sync-conflict-*) continue ;; esac
+          grep -qF "($note)" MEMORY.md || echo "$note"
+        done
+
+    A note elsewhere under `Notes/Claude/`, as the check of §2.6 writes,
+    is in no index the session loads, and a search of the whole directory
+    finds it.
+-   **No write sees an edit the sync has not carried yet.** The service
+    refuses to replace a note that changed on the NAS since it was read.
+    Two edits of one note on two sides, the second made before the sync
+    carried the first across, leave one of them in a copy named
+    `<note>.sync-conflict-<date>-<time>-<device>.md`, whichever sides made
+    them. `bootstrap` names such copies, and so does
+    `find . -name '*.sync-conflict-*'` in `Notes/Claude/`. Merge one by
+    hand and delete it.
+-   **Nothing checks the front matter of a note written there.**
+    `bootstrap` lists a note without a `name` and a `description` by its
+    path alone, and `search` finds it only by the words of its body.
+
+A note is deleted here and nowhere else, since the service has no tool
+for it. Take its line out of `memory/MEMORY.md` with it, where it has
+one.
