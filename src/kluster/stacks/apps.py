@@ -179,6 +179,8 @@ async def main() -> None:
     kubernetes = k8s.Provider(
         f'{conventions.CLUSTER_NAME}-kubernetes',
         kubeconfig=kubeconfig_from(config.get_secret(KUBECONFIG_KEY)),
+        # A moved address is the same cluster; `k8s_base` says what this holds and what it gives up.
+        cluster_identifier=conventions.CLUSTER_NAME,
         # The SDK copies `PULUMI_K8S_UPSERT_EXISTING_OBJECTS` into the input, and the plugin reads the variable itself.
         # It is a switch of the one run that sets it (`make-again`), so the state keeps none of it.
         opts=pulumi.ResourceOptions(ignore_changes=['upsertExistingObjects']),

@@ -6012,14 +6012,34 @@ With the setup above:
         kub -n kube-system rollout status daemonset/cilium
         kub -n kube-system rollout status deployment/cilium-operator
 
-    The pull request that commits both files is merged, the
-    hold is released, and `deploy.yml` is dispatched, as §3.8 writes
-    both. The run finds `physical` without a diff; `up-dns` moves the
-    cluster anchor's records and the apexes of the web origins;
-    `up-k8s-base` moves Cilium's frontends for the balancer's two
-    addresses; and `up-apps` follows. A job that fails on a controller
-    whose token is still refused is run again once that controller has a
-    new one ("What stops answering", below).
+    The pull request that commits both files is opened, and two of its
+    previews are read before it is merged, since neither `up` has a
+    reviewer: the logs of its checks `preview (k8s-base)` and `preview
+    (apps)`. **The provider's own step decides.** In both it reads
+    `~ pulumi:providers:kubernetes: (update)`. **Stop**, with nothing
+    merged, where it reads `+-pulumi:providers:kubernetes: (replace)`:
+    every object of that stack is replaced with it, the volumes' claims
+    among them. A replaced provider says that the stack's state holds no
+    `clusterIdentifier`, which keeps a moved server the same cluster only
+    where an `up` applied it before the move (`kluster.stacks.k8s_base`).
+
+    The other steps come from two places. The move's own are updates, and
+    each names one of the balancer's addresses or the expiry of the copy.
+    The rest are what `main` took and no `up` has applied, which the
+    preview plans beside the move. A `ConfigMap` among those reads `+-`,
+    since new content makes it again under a new name, and the summary
+    counts it `to replace`. A step that neither the move nor a merge
+    accounts for is a stop as well. A preview that failed is no reading,
+    and is run again.
+
+    The pull request is then merged, the hold is released, and
+    `deploy.yml` is dispatched, as §3.8 writes both. The run finds
+    `physical` without a diff; `up-dns` moves the cluster anchor's records
+    and the apexes of the web origins; `up-k8s-base` moves Cilium's
+    frontends for the balancer's two addresses; and `up-apps` follows. A
+    job that fails on a controller whose token is still refused is run
+    again once that controller has a new one ("What stops answering",
+    below).
 
     **Step 6: the closing readings.**
 
@@ -6052,11 +6072,19 @@ With the setup above:
         its kubelet has renewed the pod's token, within about 48 minutes
         (declarative/physical.md §2). A pod made again, `kub -n <namespace>
         rollout restart <workload>`, has a new token at once: step 5 does
-        so for Cilium, and any other that cannot wait is given the same.
+        so for Cilium, and any other that cannot wait is given the same;
+    -   in step 5, while the worker's Cilium agent restarts: every
+        address of the `lan` pool, from the whole home network. The agent
+        holds the BGP session that announces them, and the session
+        declares no graceful restart (`kluster.components.cilium.bgp`), so
+        the gateway has no route to them until the new agent has formed
+        the session again
+        ([Restarting an Agent, Cilium v1.20.4](https://github.com/cilium/cilium/blob/v1.20.4/Documentation/network/bgp-control-plane/bgp-control-plane-operation.rst#restarting-an-agent)).
 
     What keeps answering: the pods themselves, Cilium's datapath as it
     was programmed, KubeSpan between the nodes, the `lan` side at the
-    home site, and hath at the dedicated VIP.
+    home site but for that restart in step 5, and hath at the dedicated
+    VIP.
 
     **A node's `user_data` keeps the endpoint it was launched with**, the
     instance ignoring a change to it (declarative/physical.md §1). A node

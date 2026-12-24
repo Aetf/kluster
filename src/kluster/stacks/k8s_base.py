@@ -162,7 +162,23 @@ async def main() -> None:
     # echoing their inputs -- or, handed nothing, fall back to the shell's
     # `$KUBECONFIG`.
     kubeconfig = kubeconfig_from(config.get_secret(KUBECONFIG_KEY))
-    provider = k8s.Provider(f'{conventions.CLUSTER_NAME}-kubernetes', kubeconfig=kubeconfig)
+    # The identifier says which cluster this is, so a kubeconfig that names a
+    # moved address (operations.md §3.9) names the same one, and the provider is
+    # updated. Without it `pulumi-kubernetes` takes another server or another
+    # authority in the kubeconfig for another cluster, and replaces the provider
+    # with every object it holds (`DiffConfig` in
+    # `provider/pkg/provider/provider.go` at v4.35.2). What it gives up is that
+    # a kubeconfig of another cluster is an update as well: the state then says
+    # that cluster holds every object, until a refresh reads that it does not.
+    # A rebuild refreshes this stack and `apps` before it applies either
+    # (operations.md §3.5). The state holds the identifier, and another value
+    # replaces the provider and every object, the server being the same or not:
+    # a rename of `CLUSTER_NAME` does that.
+    provider = k8s.Provider(
+        f'{conventions.CLUSTER_NAME}-kubernetes',
+        kubeconfig=kubeconfig,
+        cluster_identifier=conventions.CLUSTER_NAME,
+    )
     # When the copy's client certificate expires, which `KubeconfigCopyExpiring`
     # is built from. Declassified: a certificate's `NotAfter` is in its public
     # half, and the date in the rule is the one trace of the copy a preview can
