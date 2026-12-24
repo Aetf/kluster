@@ -380,8 +380,7 @@ def _deliverable(stack: pulumi_config.Stack, *, own: str) -> None:
     if stack.name != own and not stack.exists():
         raise pulumi_config.SlotRefused(
             f'the {stack.name} stack does not exist in the state backend, and a mint creates no stack but '
-            f"this row's own ({own}): a delivery fills a stack that is already there, and bringing "
-            f'{stack.name} into being is its own bring-up'
+            f"this row's own ({own}). {stack.restore_or_create}"
         )
 
 

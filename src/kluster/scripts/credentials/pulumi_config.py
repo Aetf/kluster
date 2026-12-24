@@ -443,8 +443,12 @@ class Stack:
         return found
 
     @property
-    def creation(self) -> str:
-        """The `ci-stack` command that makes this stack, which is one CI deploys; run from the checkout.
+    def restore_or_create(self) -> str:
+        """What brings this stack, one CI deploys, to a backend that does not hold it, as sentences of a refusal.
+
+        The restore is first because a stack made ahead of it is in its way:
+        `state-backend restore` refuses a backend that serves any stack. An
+        empty stack is the remedy only for one that no dump holds.
 
         `ci-stack` (framework/pulumi.md §3.4) starts `pulumi` under the
         stack's own passphrase. A direct `pulumi` under `mise x` starts under
@@ -453,7 +457,12 @@ class Stack:
         checkout holds and checks the passphrase against it, so where that salt
         was made under another passphrase it refuses and creates nothing.
         """
-        return f'mise x uv -- uv run ci-stack {self.name} stack init --no-select'
+        return (
+            'If the backend serves no stack at all, restore it first, with `state-backend restore <file>` '
+            '(docs/physical/state-backend.md §7), which refuses once any stack is made. If no dump holds '
+            f'{self.name}, `mise x uv -- uv run ci-stack {self.name} stack init --no-select` from the checkout makes '
+            'it, empty.'
+        )
 
     def ensure(self) -> None:
         """Create the stack if the backend has none of that name.
@@ -752,18 +761,22 @@ class Stack:
         raise SlotRefused(f'the {self.name} stack does not read back under its own passphrase after the re-encryption')
 
     def _absent(self) -> str:
-        """The refusal for a stack the backend does not hold, naming what makes it, which a re-run then finds."""
-        create = f'`{self.creation}` from the checkout'
+        """The refusal for a stack the backend does not hold, naming what brings it there, which a re-run then finds.
+
+        A stack file the checkout holds may be under an earlier generation, as
+        every one is between a rotation and its move. `ci-stack` gives `stack
+        init` the generation in the slot, the newest, which such a file's salt
+        refuses, so the refusal names the way to make the stack under the
+        file's own; this command then moves it.
+        """
         if not (self.directory / f'Pulumi.{self.name}.yaml').exists():
-            return (
-                f'the state backend holds no {self.name} stack, and nothing here moves past a stack it cannot '
-                f'open: create it first with {create}, which makes it under its own passphrase, and run this again'
-            )
+            return f'the state backend holds no {self.name} stack. {self.restore_or_create} Then run this again'
+        recover = f'credentials derived {PHYSICAL_ROW if self.name == PHYSICAL else "pulumi-passphrase"} recover'
         return (
-            f'the state backend holds no {self.name} stack, though the checkout holds Pulumi.{self.name}.yaml, and '
-            f'nothing here moves past a stack it cannot open: create it first with {create}, which makes it '
-            "under its own passphrase, or is refused as `incorrect passphrase` where that file's salt was made under "
-            'another, and run this again'
+            f'the state backend holds no {self.name} stack, though the checkout holds Pulumi.{self.name}.yaml. '
+            f'{self.restore_or_create} Where that file is under an earlier generation, `ci-stack` ends in `incorrect '
+            f'passphrase`: put that generation in the slot with `{recover} --generation <n>`, run `ci-stack` again, '
+            f'and put the newest back with `{recover}`. Then run this again'
         )
 
     def _recovery(self) -> str:

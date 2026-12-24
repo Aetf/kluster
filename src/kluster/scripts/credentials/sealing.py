@@ -296,7 +296,7 @@ class Sealer:
         if not stack.exists():
             raise SlotRefused(
                 f'the `{value.stack}` stack does not exist in the state backend, so it has no configuration to '
-                f'write the sealed {value.name} into; `{stack.creation}` from the checkout creates it'
+                f'write the sealed {value.name} into. {stack.restore_or_create}'
             )
         return stack
 

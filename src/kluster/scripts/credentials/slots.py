@@ -1492,18 +1492,17 @@ def _existing(context: Context, row: Row) -> list[pulumi_config.Stack]:
     """The stacks `row`'s config slots are in, each refused by name unless the state backend holds it.
 
     A copy fills a stack that is already there. Creating one is that stack's
-    own bring-up -- its `Stack.creation` run from the checkout, and a stack
-    file committed with its `encryptionsalt` and its disabled default
-    providers (rfc-007 §3.2) -- which a stack created as a side effect of a
-    copy would not have had.
+    own bring-up -- the `ci-stack` command `Stack.restore_or_create` gives,
+    run from the checkout, and a stack file committed with its
+    `encryptionsalt` and its disabled default providers (rfc-007 §3.2) --
+    which a stack created as a side effect of a copy would not have had.
     """
     stacks = [context.stack(target.stack) for target in row.config_sinks]
     for stack in stacks:
         if not stack.exists():
             raise SlotRefused(
                 f'the `{stack.name}` stack does not exist in the state backend, so it has no configuration to '
-                f'copy {row.register} into; `{stack.creation}` from the checkout creates it, which is '
-                'its own bring-up rather than a side effect of a copy'
+                f'copy {row.register} into. {stack.restore_or_create}'
             )
     return stacks
 
