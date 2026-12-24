@@ -1957,20 +1957,23 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     a run nothing it does not already hold (threat-model.md §4, the
     second clause), or where what it gives is accepted under that
     test's third clause, recorded there: the alerts App's key, whose
-    token reads and writes the ops repository's issues and nothing else
-    (architecture.md §4.3). A job whose credential is neither, and that
+    token reads and writes the ops repository's issues and nothing else,
+    and the trigger App's, sealed for the cluster where nothing reads
+    it yet, whose token holds Actions write on this repository
+    (threat-model.md §2.7). A job whose credential is neither, and that
     has no device to run with, runs in the private **`kluster-ops`**
     repository, the reason stated beside it in that
     repository's README. Today's instances are a GitHub credential the
-    cluster does not hold (architecture.md §4.3) — the weekly drift
-    trigger's and the slot-drift probe's (credentials.md §4) — and the
-    state-backend rebuild drill's
-    OCI user, administrator of the `drill` compartment, in which
+    cluster does not hold (architecture.md §4.3), which is the
+    slot-drift probe's (credentials.md §4), and the state-backend
+    rebuild drill's OCI user, administrator of the `drill` compartment, in which
     nothing an unmerged ref holds can create an instance
-    (operations.md §4). What the cluster runs on a clock is a CronJob,
-    a backup operator's own schedule, or a rule vmalert evaluates over
-    what it scrapes; operations.md §4 says where each scheduled job
-    runs.
+    (operations.md §4). The weekly drift trigger runs there too until a
+    job of the cluster dispatches `drift.yml`; its credential is the
+    trigger App's key above. What the cluster runs on a clock is a
+    CronJob, a backup operator's own schedule, or a rule vmalert
+    evaluates over what it scrapes; operations.md §4 says where each
+    scheduled job runs.
     **A cluster that is down is not such a reason**: an in-cluster job
     that stops succeeding raises its own rules through alertmanager,
     and a cluster that stops evaluating or delivering rules stops

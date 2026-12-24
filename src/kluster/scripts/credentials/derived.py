@@ -37,8 +37,9 @@ seals out of that stack's state into `apps`, or into `k8s-base` for a namespace
 the platform holds and for the etcd snapshots (`b2_writer_seal`), and the
 etcd snapshots' read-only key the same way into `k8s-base`
 (`b2_reader_seal`); Authelia's
-storage encryption key and the alerts App's private key, each escrowed and
-sealed from the escrow (`authelia_storage_key_seal`, `github_alerts_key_seal`);
+storage encryption key and the alerts and the trigger App's private keys, each
+escrowed and sealed from the escrow (`authelia_storage_key_seal`,
+`github_alerts_key_seal`, `github_trigger_key_seal`);
 the client bundle the state table's daily
 upkeep reaches the state backend with, issued from the escrowed CA
 (`state_backend_upkeep`); the state dumps' freshness key
@@ -261,11 +262,13 @@ B2_STATE_BACKEND_MANAGEMENT_ROW = f'b2-{conventions.STATE_BACKEND}-management'
 STATE_BACKEND_SERVER_ROW = f'{conventions.STATE_BACKEND}-server'
 STATE_BACKEND_HOST_KEY_ROW = f'{conventions.STATE_BACKEND}-host-key'
 STATE_BACKEND_UPKEEP_ROW = f'{conventions.STATE_BACKEND}-upkeep'
-#: The escrowed rows whose values the cluster consumes, each sealed from the
-#: escrow (`authelia_storage_key_seal`, `github_alerts_key_seal`). Each name is
-#: its escrow label's (`escrow.row_name`), as every escrowed row's is.
+#: The escrowed rows whose values are sealed to the cluster, each from the
+#: escrow (`authelia_storage_key_seal`, `github_alerts_key_seal`,
+#: `github_trigger_key_seal`). Each name is its escrow label's
+#: (`escrow.row_name`), as every escrowed row's is.
 AUTHELIA_STORAGE_KEY_ROW = escrow.row_name(escrow.AUTHELIA_STORAGE_KEY)
 GITHUB_ALERTS_KEY_ROW = escrow.row_name(escrow.ALERTS_KEY)
+GITHUB_TRIGGER_KEY_ROW = escrow.row_name(escrow.TRIGGER_KEY)
 SEALING_KEY_ROW = escrow.row_name(escrow.SEALING_KEY)
 
 #: The sealing key's certificate, committed (`conventions.SEALING_CERTIFICATE`).
@@ -794,25 +797,44 @@ def authelia_storage_key_seal(
 
 
 def github_alerts_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer, recorded: str | None = None) -> int:
-    """Seal one escrowed generation of the alerts App's key into `k8s-base`; returns that generation.
+    """Seal one escrowed generation of the alerts App's key into `k8s-base`; returns that generation (`_app_key_seal`)."""
+    return _app_key_seal(
+        vault, escrow.ALERTS_KEY, conventions.sealed.GITHUB_ALERTS_KEY, sealer=sealer, recorded=recorded
+    )
+
+
+def github_trigger_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer, recorded: str | None = None) -> int:
+    """Seal one escrowed generation of the trigger App's key into `k8s-base`; returns that generation (`_app_key_seal`)."""
+    return _app_key_seal(
+        vault, escrow.TRIGGER_KEY, conventions.sealed.GITHUB_TRIGGER_KEY, sealer=sealer, recorded=recorded
+    )
+
+
+def _app_key_seal(
+    vault: escrow.Vault,
+    label: str,
+    value: conventions.sealed.SealedValue,
+    *,
+    sealer: sealing.Sealer,
+    recorded: str | None,
+) -> int:
+    """Seal one escrowed generation of the App key `label` as `value`, into its stack; returns that generation.
 
     Given `recorded`, a key the App's page made, it is escrowed first
     (`escrow.record`, which files a key the registry already holds no second
     time) and the generation that holds it is the one sealed: the command
     that takes a new key on is also its sealed delivery. A rotation goes on
-    to the row's repository secret, `credentials derived sync --only
-    github-alerts-key`, before the superseded key is deleted. Without
+    to the row's repository secret, `credentials derived sync --only <row>`,
+    before the superseded key is deleted. Without
     it, the newest generation is sealed, which is the whole of the recovery
-    where `k8s-base`'s config holds no ciphertext of it that the cluster can
+    where the stack's config holds no ciphertext of it that the cluster can
     open; refused by name, with nothing written, while the escrow holds none.
 
-    Every refusal comes before anything is written: a `k8s-base` stack that
+    Every refusal comes before anything is written: a declaring stack that
     does not exist; and a value that is not a PEM private key, or a registry
     the kit in hand does not open, which `escrow.record` refuses before it
     files anything.
     """
-    label = escrow.ALERTS_KEY
-    value = conventions.sealed.GITHUB_ALERTS_KEY
     if recorded is None and not vault.registry.generations(label):
         raise escrow.EscrowError(
             f'nothing escrowed for {label}, so there is nothing to seal: '

@@ -416,10 +416,12 @@ actors of their own.** What an App's key reaches counts as reachable by
 whatever can start a run that reads the key. A key held as a repository
 secret, as every one of their keys is (credentials.md §3), is read by
 any run in its repository, unmerged ones included; a key sealed into the
-cluster, as the alerts App's is as well, is read by any run that opens
-the cluster, which an unmerged ref's previews do (§3.1); a key held
-only on the workstation and where `main`'s own code runs is read by no
-run of an unmerged ref.
+cluster, as those of the alerts App and the trigger App are as well, is
+read by any run that opens the cluster, which an unmerged ref's previews
+do (§3.1). Such a run reads the sealing key too, so it reads a sealed key
+from the push of the commit that holds the ciphertext, on any branch,
+before anything in the cluster does. A key held only on the workstation
+and where `main`'s own code runs is read by no run of an unmerged ref.
 
 On `kluster` the dispatch App's token carries Contents write. Today that
 merges a pull request whose required checks are green and that changes
@@ -432,6 +434,15 @@ repository that App is installed on (cluster/architecture.md §4.3).
 The alerts App's token reads and writes the operations repository's
 issues, their comments and their labels, and nothing
 else; what it reaches is accepted (§4).
+
+The trigger App's token carries Actions write on `kluster` alone, with
+every write GitHub puts under that permission. It starts runs and re-runs them, each at
+the commit it was first made on, for up to 30 days. It cancels and
+deletes runs, their logs, their artifacts and the caches. It disables and
+enables workflows, approves a fork pull request's runs, and sets the
+subject claim of the repository's OIDC tokens, which nothing trusts
+today. It approves no deployment and pushes nothing. What it reaches is
+accepted too (§4).
 
 ### 2.8 Anyone on the internet
 
@@ -607,8 +618,8 @@ The workstation is outside the boundary by construction (§3.3).
 > adds, with the configuration secrets of `dns`, `k8s-base` and `apps`,
 > the `dns` overlay membership, read and write access to every stack's
 > state, and through the cluster those secrets open, read and write of
-> the operations repository's issues; `physical`'s credentials, and the
-> operator stacks', never reach it.
+> the operations repository's issues and Actions write on `kluster`;
+> `physical`'s credentials, and the operator stacks', never reach it.
 
 That is the half as it holds, for `physical` on the assumption stated
 below. `physical`'s configuration is under a passphrase of its own,
@@ -642,7 +653,9 @@ anything. Their configuration secrets include the cluster's kubeconfig,
 once `credentials derived sync --only kubeconfig` has copied it into
 `k8s-base` and `apps` (credentials.md §3), and with it whatever the
 cluster holds: the alerts App's key among it, whose token reads and
-writes the operations repository's issues, an accepted finding (§4).
+writes the operations repository's issues, and the trigger App's, whose
+token holds Actions write on `kluster` (§2.7), each an accepted finding
+(§4).
 
 Pull requests keep their previews: for `dns`, `k8s-base` and `apps` a
 preview is the only rendered diff anyone reads before the change applies,
@@ -826,6 +839,24 @@ account wrote, and GitHub keeps each edit and its author in that
 item's history. Everything the App itself writes is
 authored by `kluster-alerts[bot]`, so the dispatch protocol reads it as
 data (framework/dispatch.md §1).
+
+**That an unmerged ref's run holds the trigger App's token is accepted**
+by the operator's ruling on the third clause. The trigger App's key is
+sealed for the cluster (credentials.md §3), and a run that opens the
+cluster opens its ciphertext (§2.7), so such a run can mint that token,
+Actions write on `kluster` (§2.7). A run that adds a workflow holds that
+write already, through its own token, so what the key adds reaches code a
+preview executes (§2.5) and a push that writes no workflow file. What
+keeping the key out would protect is the running and the record of
+`kluster`'s CI, not its code or its secrets: the token pushes nothing and
+approves no deployment, so a run it starts or re-runs is of a commit the
+repository already holds, and it enters an Environment by that
+Environment's own rules. The operator puts timed work in the cluster
+wherever it can run there, and a clock there that starts the drift check
+needs this key. Keeping the key out would cost a relay outside the
+cluster to hold it, or the drift check's clock outside the cluster and a
+watcher of that clock inside it. No arrangement of the key inside the
+cluster narrows the reach.
 
 The kube-apiserver's public port fails the second clause. Every
 application namespace's egress block denies its pods the API's port at a

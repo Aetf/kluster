@@ -178,12 +178,12 @@ CERTIFICATES = 'State-backend certificates (server, `ci`, `operator`, `upkeep`)'
 KUBECONFIG_KEY = 'kubeconfig'
 
 #: The secret the ops repository's weekly drift trigger reads the trigger App's
-#: private key from (ci.md §3) -- a workflow designed and not built
-#: (`kluster-ops#57`); the secret is pushed ahead of it. A repository secret of `kluster-ops` rather
-#: than an Environment one: the job belongs to no stack, and the key's whole
-#: power is to start runs on the deployment repository. The name is a contract
-#: with a workflow in another repository, so it is a constant here and is
-#: renamed only together with that workflow.
+#: private key from (ci.md §3). A repository secret of `kluster-ops` rather
+#: than an Environment one: the job belongs to no stack, and the key's
+#: token holds Actions write on the deployment repository and nothing else
+#: (threat-model.md §2.7). The name is a contract with a workflow in another
+#: repository, so it is a constant here and is renamed only together with that
+#: workflow.
 TRIGGER_APP_KEY = 'TRIGGER_APP_PRIVATE_KEY'
 
 #: The secret the dispatch App's private key is read from, and an installation
@@ -1148,23 +1148,26 @@ ROWS: dict[str, Row] = {
     'github-dispatch-key': _escrowed(
         'GitHub App key (dispatch)',
         escrow.DISPATCH_KEY,
-        # The same two channels as the trigger key below, one repository over:
-        # the escrow copy is the permanent store, and the repository secret of
+        # The escrow copy is the permanent store, and the repository secret of
         # `kluster` is the delivery, `derived sync --only github-dispatch-key`.
         # The slot is filled ahead of its reader by design -- a workflow lands
         # on a slot that is already there, never on an empty one -- so the
         # push is the operator's step before the producer's, not after it.
         Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=DISPATCH_APP_KEY),
     ),
-    'github-trigger-key': _escrowed(
+    derived.GITHUB_TRIGGER_KEY_ROW: _escrowed(
         'GitHub App key (trigger)',
         escrow.TRIGGER_KEY,
         # The escrow copy is the permanent store -- an App key downloads once,
         # and a lost slot is a re-push rather than a console visit -- and the
-        # repository secret is the delivery: `derived sync --only
+        # deliveries are two, as the alerts key's below are. The repository
+        # secret is what the weekly drift trigger reads: `derived sync --only
         # github-trigger-key` recovers the key and pushes it. A repository
         # secret rather than one of the `drill` Environment's, because the
-        # job that reads it belongs to no stack and names no Environment.
+        # job that reads it belongs to no stack and names no Environment. The
+        # sealed copy is for the cluster, where nothing reads it yet
+        # (`SealedValue.unread`).
+        SealedSecret(conventions.sealed.GITHUB_TRIGGER_KEY),
         Slot(repository=conventions.forge.OPS.full_name, name=TRIGGER_APP_KEY),
     ),
     derived.GITHUB_ALERTS_KEY_ROW: _escrowed(

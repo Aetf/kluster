@@ -1599,6 +1599,30 @@ def test_the_seal_command_seals_the_generation_its_option_names(
     assert unseal(kubeseal, key_pair, STORAGE_KEY, written(stacks, STORAGE_KEY)) == {key: _storage_key(1)}
 
 
+# -- the trigger App's key ----------------------------------------------------
+
+
+def test_the_trigger_key_is_sealed_for_its_own_secret_as_it_is_recorded_and_from_the_escrow(
+    stacks: Stacks, sealer: sealing.Sealer, kubeseal: str, key_pair: KeyPair, vault: escrow.Vault
+) -> None:
+    """`record` files the key as the trigger App's and seals it in that run; `seal` then seals the newest on file.
+
+    What is sealed of an App key, and what is refused, is one function for
+    every such key, whose cases are `tests/test_escrow.py`'s.
+    """
+    value = conventions.sealed.GITHUB_TRIGGER_KEY
+    (data_key,) = value.keys
+    first, second = pki.generate_ca_key(), pki.generate_ca_key()
+
+    assert derived.github_trigger_key_seal(vault, sealer=sealer, recorded=first) == 1
+    assert set(stacks.runner(K8S_BASE).plain) == {value.path(data_key)}
+    assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {data_key: first}
+
+    _ = escrow.record(vault, escrow.TRIGGER_KEY, second)
+    assert derived.github_trigger_key_seal(vault, sealer=sealer) == 2
+    assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {data_key: second}
+
+
 # -- the writer keys ----------------------------------------------------------
 
 BACKUP_KEYS = conventions.PHYSICAL_OUTPUTS.backup_keys
@@ -2818,6 +2842,7 @@ def test_a_checkout_with_no_certificate_has_nothing_to_seal_with_and_names_the_c
         # the census names.
         dataclasses.replace(conventions.sealed.BGP_PASSWORD.sealed_by, verb='record'),
         dataclasses.replace(conventions.sealed.GITHUB_ALERTS_KEY.sealed_by, verb='record'),
+        dataclasses.replace(conventions.sealed.GITHUB_TRIGGER_KEY.sealed_by, verb='record'),
     ],
     ids=str,
 )

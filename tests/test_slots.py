@@ -971,13 +971,14 @@ def test_physicals_passphrase_is_recovered_and_pushed_into_physicals_environment
     }
 
 
-def test_the_trigger_app_key_is_recovered_once_and_pushed_to_the_ops_repository() -> None:
-    """`sync --only github-trigger-key` is the delivery: recover from escrow, push, verify.
+def test_the_trigger_app_key_is_recovered_once_and_pushed_to_the_ops_repository_beside_its_seal() -> None:
+    """`sync --only github-trigger-key` delivers the repository secret: recover from escrow, push, verify.
 
     The push goes to the ops repository and to no Environment of it, under
     the name the drift trigger reads, and the escrow is opened for that one
-    label once. What is held is the invocation the sink makes; the forge
-    itself is never reached from here.
+    label once. The row's sealed copy is left to the commands that seal it.
+    What is held is the invocation the sink makes; the forge itself is never
+    reached from here.
     """
     gh = RecordedGh()
     vault = Vault(registry=escrow.Registry(root=Path('nowhere')), identity='not-an-identity')

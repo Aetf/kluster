@@ -920,10 +920,11 @@ producers' shapes:
         in `monitoring` (`kluster.components.monitoring.issues`). It
         writes each alert's issue in the ops repo as the alerts App's
         installation (below), whose key is sealed in the monitoring
-        namespace: the **one GitHub credential** the cluster holds. It
-        finds an alert's issue by a hash of the alert's whole label
-        set, which it writes into the issue's body, and opens it,
-        rewrites it, or reopens it; it never comments and never closes
+        namespace: the **one GitHub credential** the cluster reads, the
+        trigger App's being sealed beside it and read by nothing there
+        yet (below). It finds an alert's issue by a hash of the alert's
+        whole label set, which it writes into the issue's body, and
+        opens it, rewrites it, or reopens it; it never comments and never closes
         one, so the human closes an issue as its playbook completes and
         a repeat rewrites it to the text it holds unless the reading
         has moved (operations.md §4). **The commenter**
@@ -934,10 +935,10 @@ producers' shapes:
         on it where the post is a firing that started after the issue was
         opened. A firing is keyed by its start, which the body carries in a
         hidden line, so a repeat is not commented twice. It mints its own
-        token from the same App key, so the key stays the cluster's one
-        GitHub credential. Should the receiver ever comment on a new firing
-        itself, the commenter goes, and the Service's port returns to the
-        receiver.
+        token from the same App key, so the key stays the one
+        GitHub credential the cluster reads. Should the receiver ever
+        comment on a new firing itself, the commenter goes, and the
+        Service's port returns to the receiver.
 
     The routes, in order: `ClusterCheckIn` and every `urgent` alert go
     to Home Assistant; `IssueLegCheckIn` goes to the issue receiver
@@ -1005,8 +1006,13 @@ Costs and facts on record:
     permission on this one: the trigger App carries actions:write
     and never pushes, the dispatch App carries contents:write and
     never starts a run by itself, and an installation adds
-    repositories to an App without adding permissions.
-    Register row in credentials.md.
+    repositories to an App without adding permissions. The trigger
+    App's key is a repository secret of the ops repo and is sealed for
+    the cluster as well (credentials.md §3), so an unmerged ref's runs
+    can mint its token, which holds Actions write on this repo
+    (threat-model.md §2.7): an **accepted residual**
+    (threat-model.md §4).
+    Register rows in credentials.md.
 -   **The alerts App** (the cluster and this repo's CI → the ops
     repo's issues): a third single-purpose GitHub App,
     `kluster-alerts`, carrying Issues read and write and no other
@@ -1038,8 +1044,8 @@ Costs and facts on record:
     that, on an account with a payment method on file, minutes past
     the pool are billed rather than blocked.
     The issue leg's receiver holds a GitHub token within reach of
-    every unmerged ref's runs, which ci.md §3's rule admits for this
-    token alone: what it reaches is the ops repo's issues, accepted
+    every unmerged ref's runs, which ci.md §3's rule admits: what it
+    reaches is the ops repo's issues, accepted
     (threat-model.md §4), and the alerts App above is its credential.
 -   **The ops repo's own pins move by hand**: Renovate is installed on
     this repo alone. The tool versions the two repositories share come
@@ -1055,9 +1061,8 @@ This repo is public (2026-08-25), so alert issues must never live
 here — hosting them in-repo would have made a certain migration look
 like a conditional. The always-private `kluster-ops`
 holds the issues — and **the
-scheduled jobs the cluster cannot hold the credentials of** (ci.md
-§3's rule; operations.md §4 lists each job and where it runs, and the
-deployment repo stays event-driven). It also keeps alert
+scheduled jobs ci.md §3 places there** (operations.md §4 lists each
+job and where it runs, and the deployment repo stays event-driven). It also keeps alert
 noise out of this repo's
 issue tracker, which the public repo needs for real issues. Consequences on record:
 

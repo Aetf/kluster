@@ -170,6 +170,7 @@ class Dispatch:
             (cli.derived, 'authelia_storage_key_generate', 1),
             (cli.derived, 'authelia_storage_key_seal', 1),
             (cli.derived, 'github_alerts_key_seal', 1),
+            (cli.derived, 'github_trigger_key_seal', 1),
             (cli.devices, 'deliver', ()),
             (cli.devices, 'seal', None),
             (cli.devices, 'record_sealed', None),
@@ -613,18 +614,24 @@ def test_the_controller_row_records_the_key_and_no_address(dispatch: Dispatch, t
         _ = cli.main(['derived', 'unifi', 'record', '--api-key-file', str(key), '--api-url', 'https://198.51.100.1'])
 
 
-def test_the_alerts_key_is_recorded_from_its_file_and_sealed_in_the_same_run(
-    dispatch: Dispatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ('row', 'seal'),
+    [
+        (cli.derived.GITHUB_ALERTS_KEY_ROW, 'derived.github_alerts_key_seal'),
+        (cli.derived.GITHUB_TRIGGER_KEY_ROW, 'derived.github_trigger_key_seal'),
+    ],
+)
+def test_a_sealed_app_key_is_recorded_from_its_file_and_sealed_in_the_same_run(
+    dispatch: Dispatch, tmp_path: Path, row: str, seal: str
 ) -> None:
     # The App's page downloads the key as a file: its contents, not its path,
     # are what the seal escrows.
-    downloaded = tmp_path / 'kluster-alerts.private-key.pem'
+    downloaded = tmp_path / 'an-app.private-key.pem'
     _ = downloaded.write_text('-----BEGIN RSA PRIVATE KEY-----\nkey\n-----END RSA PRIVATE KEY-----\n')
 
-    argv = ['derived', cli.derived.GITHUB_ALERTS_KEY_ROW, 'record', '--from-file', str(downloaded)]
-    assert cli.main(argv) == 0
+    assert cli.main(['derived', row, 'record', '--from-file', str(downloaded)]) == 0
 
-    (kwargs,) = [kwargs for name, _, kwargs in dispatch.calls if name == 'derived.github_alerts_key_seal']
+    (kwargs,) = [kwargs for name, _, kwargs in dispatch.calls if name == seal]
     assert kwargs['recorded'] == downloaded.read_text().strip()
 
 

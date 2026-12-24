@@ -72,6 +72,7 @@ __all__ = (
     'ETCD_READER_KEY',
     'ETCD_WRITER_KEY',
     'GITHUB_ALERTS_KEY',
+    'GITHUB_TRIGGER_KEY',
     'GRAFANA_CLIENT',
     'NAMESPACE_WRITER_KEYS',
     'OCI_ADDRESS_READER',
@@ -250,6 +251,21 @@ GITHUB_ALERTS_KEY = SealedValue(
     sealed_by=SealingCommand('github-alerts-key', 'seal'),
 )
 
+#: The trigger App's private key (`conventions.forge.TRIGGER_APP`), from which
+#: an installation token that starts the weekly drift check is minted
+#: (credentials.md §3). Made on the App's page, escrowed as
+#: `github/trigger-key`, and sealed here from the escrow by `credentials
+#: derived github-trigger-key`, as the alerts App's is. Its one data key holds
+#: the PEM as the page downloads it.
+GITHUB_TRIGGER_KEY = SealedValue(
+    name='github-trigger-key',
+    namespace=MONITORING_NAMESPACE,
+    keys=('private-key',),
+    stack=STACK_NAMES.k8s_base,
+    sealed_by=SealingCommand('github-trigger-key', 'seal'),
+    unread='the ops repository starts the weekly drift check, with its own secret of the key, until the cluster does',
+)
+
 #: Grafana's OpenID Connect client, its identifier and its secret, which
 #: Grafana signs in through the portal with (`conventions.sso.CLIENTS`, under
 #: `mon`). Carried from the legacy cluster, whose Grafana signs in as the same
@@ -315,11 +331,10 @@ STATE_UPKEEP_BUNDLE = SealedValue(
 #: of the appliance's bucket and nothing more, names and stamps but never a
 #: byte (credentials.md §3). `credentials derived b2-freshness-dumps mint`
 #: mints it from the B2 seed and seals it here for the dump-age check in the
-#: monitoring namespace, beside its push into the ops repository's secrets.
-#: Strict, because one Secret reads it under one name. Its data keys are a
-#: mover's fields (`WRITER_KEY_FIELDS`), the key's id and the key, and the
-#: dump-age check (`components.monitoring.state_backend`) takes the two into
-#: its container's environment by `secretKeyRef`.
+#: monitoring namespace. Strict, because one Secret reads it under one name.
+#: Its data keys are a mover's fields (`WRITER_KEY_FIELDS`), the key's id and
+#: the key, and the dump-age check (`components.monitoring.state_backend`)
+#: takes the two into its container's environment by `secretKeyRef`.
 B2_FRESHNESS_DUMPS = SealedValue(
     name='b2-freshness-dumps',
     namespace=MONITORING_NAMESPACE,
@@ -574,6 +589,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             BGP_PASSWORD,
             ALERT_WEBHOOK,
             GITHUB_ALERTS_KEY,
+            GITHUB_TRIGGER_KEY,
             GRAFANA_CLIENT,
             OCI_METRICS,
             OCI_ADDRESS_READER,

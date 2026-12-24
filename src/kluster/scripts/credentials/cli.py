@@ -1990,7 +1990,7 @@ def build_parser() -> argparse.ArgumentParser:
             rotate=args.rotate,
         )
 
-    # The escrowed rows the cluster consumes, sealed from the escrow. The
+    # The escrowed rows sealed to the cluster, from the escrow. The
     # sealer comes before the vault, so a checkout with no certificate to seal
     # to is refused before the kit's password is asked for.
     def seal_storage_key(args: argparse.Namespace, context: _Context) -> None:
@@ -1998,16 +1998,21 @@ def build_parser() -> argparse.ArgumentParser:
             lambda: context.vault, registry=context.registry, sealer=context.sealer, generation=args.generation
         )
 
-    def seal_alerts_key(_args: argparse.Namespace, context: _Context) -> None:
-        sealer = context.sealer
-        _ = derived.github_alerts_key_seal(context.vault, sealer=sealer)
+    # The console-made rows sealed to the cluster, by label.
+    app_key_seals = {
+        escrow.ALERTS_KEY: derived.github_alerts_key_seal,
+        escrow.TRIGGER_KEY: derived.github_trigger_key_seal,
+    }
 
-    # The console-made row the cluster consumes: its `record` is also its seal,
-    # so the key a console visit makes is sealed for the cluster in the run
-    # that escrows it.
-    def record_alerts_key(args: argparse.Namespace, context: _Context) -> None:
+    def seal_app_key(args: argparse.Namespace, context: _Context) -> None:
         sealer = context.sealer
-        _ = derived.github_alerts_key_seal(context.vault, sealer=sealer, recorded=_recorded(args, context))
+        _ = app_key_seals[args.label](context.vault, sealer=sealer)
+
+    # Such a row's `record` is also its seal, so the key a console visit makes
+    # is sealed for the cluster in the run that escrows it.
+    def record_app_key(args: argparse.Namespace, context: _Context) -> None:
+        sealer = context.sealer
+        _ = app_key_seals[args.label](context.vault, sealer=sealer, recorded=_recorded(args, context))
 
     # The console-made rows. The registry is opened rather than only written
     # to: whether this value is already filed is answered by comparing against
@@ -2200,11 +2205,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help='read it from its workstation slot instead of standard input',
                 )
         else:
-            sealed_too = label.name == escrow.ALERTS_KEY
+            sealed_too = label.name in app_key_seals
             recording = _leaf(
                 escrow_verbs,
                 'record',
-                record_alerts_key if sealed_too else record_escrowed,
+                record_app_key if sealed_too else record_escrowed,
                 help=(
                     'print the console steps, escrow what they produce and seal it to the cluster'
                     if sealed_too
@@ -2221,8 +2226,8 @@ def build_parser() -> argparse.ArgumentParser:
                     'holds is recognized and filed no second time, which is what makes a re-run safe. The new '
                     'ciphertext is a file to commit.'
                     + (
-                        ' Then seal the generation that holds it with kubeseal, strict, for the Secret it is read '
-                        "from in the cluster, and write the ciphertext in the clear into the k8s-base stack's "
+                        ' Then seal the generation that holds it with kubeseal, strict, for its Secret in the '
+                        "cluster, and write the ciphertext in the clear into the k8s-base stack's "
                         'config, reading it back; a k8s-base stack that does not exist is refused before anything is '
                         'written. Commit the config with the ciphertext.'
                         if sealed_too
@@ -2325,22 +2330,22 @@ def build_parser() -> argparse.ArgumentParser:
                 help='the generation the server is to be given (needed once more than one is escrowed)',
             )
             _add_bundle_dir(storage_seal)
-        if label.name == escrow.ALERTS_KEY:
-            alerts_seal = _leaf(
+        if label.name in app_key_seals:
+            newest_seal = _leaf(
                 escrow_verbs,
                 'seal',
-                seal_alerts_key,
+                seal_app_key,
                 help="seal the newest escrowed generation into the k8s-base stack's config",
                 description=(
                     "Open the newest generation of this row with the kit's recovery key, seal the key with "
-                    'kubeseal strict for the Secret it is read from in the '
+                    'kubeseal strict for its Secret in the '
                     "monitoring namespace, and write the ciphertext in the clear into the k8s-base stack's config, "
                     'reading it back. This is the step wherever that config holds no ciphertext of it that the '
                     'cluster can open; a new key is sealed by `record`. Refused, writing nothing, while nothing is '
                     'escrowed. Every run writes fresh ciphertext. Then commit the config.'
                 ),
             )
-            _add_bundle_dir(alerts_seal)
+            _add_bundle_dir(newest_seal)
         if label.name == escrow.PHYSICAL_PASSPHRASE:
             moving = _leaf(
                 escrow_verbs,
