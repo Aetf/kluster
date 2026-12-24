@@ -60,8 +60,8 @@ as it is published. Today the first class is the GitHub Actions and
 their runner images, the Python dependencies, the tools `mise.toml`
 and `mise.ci.toml` pin, other than the gateway's dash, which no route
 moves, the ZeroTier release the CI member installs, the Pulumi providers and the bridged
-providers with their bridge, and the packages a self-built image's
-recipe fetches while CI builds it, other than a release read off the
+providers with their bridge, and the releases a self-built image's
+`.conf` pins for its recipe to fetch, other than a release read off the
 upstream image it is built over, as `topolvm`'s is in the cluster-images
 row below. The Talos row
 and the state-backend age move with a tool CI runs, so they wait as
@@ -96,8 +96,9 @@ a hash and check a download against it, the pin carries one. **A pin
 records its bytes when a hash of what it fetches is fixed with it and
 holds the fetch to it.** A sha256 or a manifest's digest does where the
 fetch checks the download against it and refuses a mismatch. A git commit
-does where the forge serves the fetch by it: a publisher can move a tag
-and cannot move a commit. Nothing checks the bytes that arrive for a
+does, written whole, where the forge serves the fetch by it: a publisher
+can move a tag and cannot move a commit, and a branch or a tag can be
+named like an abbreviated one. Nothing checks the bytes that arrive for a
 commit, which is why a source pin records a sha256 for each file beside
 its commit ([framework/pulumi.md](framework/pulumi.md) §3.2). The hash
 stands in the pin, in the lock beside it, or in a tool whose own pin

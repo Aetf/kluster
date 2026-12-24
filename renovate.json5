@@ -36,8 +36,8 @@
   // CI installs them with; the ZeroTier release the CI member installs; the
   // Pulumi providers, the bridged providers and their bridge, which run in
   // `plan-physical` and the previews with the stack secrets; and the
-  // packages and releases a self-built image's recipe fetches while CI
-  // builds it, other than a release read off an image, today TopoLVM's in
+  // releases a self-built image's `.conf` pins for its recipe to fetch
+  // while CI builds it, other than one read off an image, today TopoLVM's in
   // `docker/topolvm.conf` (the exemption's rule says when). The Talos
   // release moves with `talosctl` and the appliance's age with the `age` of
   // `mise.toml`, in one pull request each, so both pairs wait whole. The

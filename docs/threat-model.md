@@ -159,6 +159,7 @@ Every release the installation runs and did not write:
 -   mise, the tools `mise.toml` pins, and those `mise.ci.toml` adds for
     the test jobs of `checks.yml`, the podman their cases run containers
     on among them;
+-   the runner images CI's jobs run on;
 -   the ZeroTier client the CI member installs;
 -   the Pulumi providers and the bridged SDKs;
 -   the Helm charts and the manifests the cluster installs;
@@ -170,17 +171,19 @@ controls are a pin that cannot move under its name, a release old enough,
 and the merge boundary.
 
 **A pin that records its bytes.** [operations.md](operations.md) §1 says
-what makes one. A release asset uploaded again under the version such a
-pin holds is refused rather than installed. Today:
+what makes one. A release uploaded again under the version such a pin
+holds does not reach it: a checked download is refused, and a commit
+still names what it named. Today:
 
 -   the Python interpreter, by the sha256 the pinned uv carries for each
     build it can install, which uv checks the download against; uv is a
     tool `mise.toml` pins, so the table moves only with a uv bump, and a
     build waits out the release age below as the uv that carries it does;
 -   the Python packages, by the hashes `uv.lock` records. A file a locked
-    release gains later enters the lock with the next relock that
-    upgrades any package, lock file maintenance among them, once the file
-    itself has waited out the release age below;
+    release gains later enters the lock with the next relock that resolves
+    again, as uv does when anything the lock was solved from has changed or
+    an upgrade is asked for, lock file maintenance among them, once the
+    file itself has waited out the release age below;
 -   the packages a build environment installs (the backends of the
     project and the SDKs, their own dependencies, and what a backend asks
     for to build an editable install), by the same lock's hashes:
@@ -193,10 +196,18 @@ pin holds is refused rather than installed. Today:
     them on this project. A package a backend comes to ask for beyond
     those pins has neither pin nor hash until it is added to them, and
     the release age below holds it;
--   the Actions, by commit;
+-   what GitHub serves by a commit written whole: the Actions, and the
+    source a self-built image's recipe builds where its publisher cuts no
+    release, today golinks's and seedwatch's (`docker/golinks.conf`,
+    `docker/seedwatch.conf`), whose commits a person moves. The second is
+    this installation's own code, kept in another repository. What golinks
+    depends on arrives by the locks its source carries, and so does what
+    seedwatch runs on. The backend that builds seedwatch's package does
+    not (the `RUN` steps below);
 -   the tools `mise.toml` and `mise.ci.toml` pin, by the sha256 their
-    locks, `mise.lock` and `mise.ci.lock`, record for each one's artifact,
-    which `mise.toml`'s `locked` makes binding on both;
+    locks, `mise.lock` and `mise.ci.lock`, record for each one's artifact
+    and for every package a `conda` tool's solve brings with it, which only
+    the lock names. `mise.toml`'s `locked` makes both locks binding;
 -   every container image this repository writes a reference to, by the
     digest in it. Today these are the images the `versions:` block of
     `Pulumi.yaml` pins, whose parser refuses a reference without a digest:
@@ -205,7 +216,8 @@ pin holds is refused rather than installed. Today:
     among them. They are also the images the test suite pulls beside
     those (`tests/pinned_image.py`), and the images a self-built image's
     recipe builds on or copies from ([framework/ci.md](framework/ci.md)
-    §4);
+    §4). Those the state backend's box runs are instances as well, and a
+    bullet below says what is particular to them;
 -   a Helm chart its publisher serves from an OCI registry, by the digest
     of its manifest, which Helm pulls it by: `chart-cilium`,
     `chart-cert-manager`, `chart-cloudnative-pg`,
@@ -225,7 +237,12 @@ pin holds is refused rather than installed. Today:
     `settings.IMAGES` holds beside its tag, which the box pulls and nothing
     on the box moves;
 -   the state backend's Fedora CoreOS artifact and its `age` binary, by
-    the sha256 beside each pin in `kluster.lib.state_backend.settings`.
+    the sha256 beside each pin in `kluster.lib.state_backend.settings`;
+-   a third party's file kept in this repository, which nothing fetches:
+    its bytes are the repository's, and a change to it is a diff in a pull
+    request. Today these are the ZeroTier rule compiler the suite runs
+    (`tests/vendor/zerotier-rule-compiler/`) and the gateway's
+    `udm-boot.service`.
 
 **No job here can read or write the Actions cache.** Every workflow
 declares `cache-mode: none` for all its jobs and no job overrides it, and
@@ -253,12 +270,49 @@ Each of these carries its reason, and these are accepted residuals:
     whatever is made from it carries no more than that. Today that is
     the worker's disk, and the cloud nodes' image, which OCI imports from
     an archive of the download in `physical`'s own bucket;
+-   an image Talos has the nodes run, by a repository and a tag as Talos
+    writes it: the kubelet and the control plane's components at the
+    release `versions:kubernetes` pins, and `etcd`, `coredns` and the pause
+    image at the Talos release's defaults. A tag can be pushed again by its
+    publisher, and a node that holds no copy of the image pulls what the
+    tag names that day. Talos writes these references, and moves them with
+    its own release or by `talosctl upgrade-k8s`, so a digest written here
+    would be a second writer of the same fields;
 -   an image a chart deploys, pinned as that chart's own values pin it:
     the chart's digest fixes the reference, and a reference that is a
     version tag can be pushed again by its publisher. Overriding every
     chart image with a digest pin of its own was weighed and rejected, its
     cost growing with every chart and image against a publisher pushing a
     tag again (the operator's ruling, Aetf/kluster-ops#503);
+-   Cilium's resource definitions, which its chart does not carry and
+    `update_crds` reads from Cilium's source tree at the tag of the release
+    `chart-cilium` pins: nothing checks what the tag serves. What was read
+    is committed as the bundle the CRD SDK is generated from, so a moved
+    tag arrives as a diff of that file in a pull request;
+-   syncthing's source, the release's tarball at the version
+    `docker/syncthing.conf` pins and renovate moves by pull request, under
+    the release age. The recipe checks the tarball's signature against the
+    release key, which it fetches by a recorded sha256 and trusts only at
+    its fingerprint, so an upload its publisher signs again under the same
+    version passes;
+-   what a `RUN` step of this repository's own images (`docker/`)
+    fetches as the image is built, but for what a lock in the image's
+    pinned source holds: a Python package, a Go module or a `.deb` at
+    the version the image's `.conf` pins, the dependencies `pip` picks
+    for such a package at that moment, the backend `uv` resolves to
+    build seedwatch's package, which its `uv.lock` does not hold, and a
+    distribution's packages by name, from the sources the base
+    configures. A hash could be recorded for the `.deb` and for the
+    Python packages, and none is, because the digest `Pulumi.yaml` pins
+    each image by is what the cluster is held to: what a build fetched
+    stays in the image it published, so an upload made after the build
+    reaches the cluster only by another build and the pull request that
+    moves the pin. Go's public checksum database refuses a module
+    version served with other bytes than it first recorded. Renovate
+    moves each pinned version by pull request, under the release age,
+    but for the version of `topolvm`, which is read off its upstream's
+    image and waits for nothing. What `pip` picks, that backend and what
+    the distribution serves wait for nothing either;
 -   mise itself in CI, whose version CI hands `jdx/mise-action` wherever
     it calls it, and renovate moves by pull request, under the release
     age: the action takes no sum renovate could fill, so a release asset
@@ -272,8 +326,13 @@ Each of these carries its reason, and these are accepted residuals:
 
 **A release no pin holds**, which arrives with no age and no merge, on
 its publisher's schedule unless its line says otherwise. These are
-accepted residuals (Aetf/kluster-ops#504):
+accepted residuals:
 
+-   the runner image a job runs on, and every tool a job takes from it
+    rather than from mise: a `runs-on:` label names a release line, and
+    GitHub builds the image again under that label on its own schedule. The
+    image is the platform's (§2.6). Renovate moves the label from one line
+    to the next, once a person has ticked it on the dependency dashboard;
 -   the state backend's Fedora CoreOS updates, which Zincati applies to
     the running box: each is signed by Fedora and applied atomically, with
     a rollback, and a box with Zincati off falls behind until it is
@@ -292,15 +351,13 @@ accepted residuals (Aetf/kluster-ops#504):
 -   what a self-built image's `RUN` step fetches in `homelab-containers`,
     whose checks are that repository's matter.
 
-What a `RUN` step of this repository's own images (`docker/`) fetches as
-it builds awaits the operator's ruling (Aetf/kluster-ops#593).
-
 [operations.md](operations.md) §1 is the census of who moves each pin.
 
 **A release old enough** that a compromise of it, aimed at everyone who
-installs it, has usually been caught upstream. Every route CI executes
-waits a week after a release is published, or, where its source reports
-no release time, for a person on the dependency dashboard; uv holds what
+installs it, has usually been caught upstream. Every route CI executes,
+but for those this section names as waiting for nothing, waits a week
+after a release is published, or, where its source reports no release
+time, for a person on the dependency dashboard; uv holds what
 it resolves to the same week, and so does the mise the workflows pin for
 the `conda` builds it solves, judged by the time in each build's own
 record in the channel's index, which whoever built the package wrote and
@@ -312,20 +369,28 @@ an accepted residual: the cluster runs what it pulls with whatever the
 workload holds, so a poisoned image or chart release reaches it the day
 it is published, held by its pin and by whatever reading its bump gets.
 The state backend's images are among these, though the box holds every
-stack's state. CI runs them in the test suite alone, and no job that runs
-the suite holds a stack's secret. An image whose cases skip where no copy
-of it is local runs in `checks` alone, which pulls it ahead and reads no
-secret: today the Postgres image and the pooler's. An image the suite
-pulls for itself runs in `checks` alone as well, since no job that reads a
-secret runs the suite (framework/testing.md §1): today the image of
-`rclone`, whose binary the suite copies out and runs on the runner. Every
-move of a digest is a pull request a person reads
-and a replacement of the box the operator runs. A rebuild of a tag is
-offered by a pull request that opens on the first of the month, and a
-release that renovate offers by one that opens on any day. A new major
-waits on approval on the dependency dashboard.
+stack's state. CI runs them in the test suite alone, beside the other
+images the suite pulls (`tests/pinned_image.py`), some of them as files
+copied out of the image and run on the runner. In CI the suite runs in
+`checks` alone, since no job that reads a secret runs it
+([framework/testing.md](framework/testing.md) §1). Every move of a digest
+of the state backend's is a pull request a person reads and a replacement
+of the box the operator runs. A rebuild of a tag is offered by a pull
+request that opens on the first of the month, and a release that renovate
+offers by one that opens on any day. A new major waits on approval on the
+dependency dashboard.
 Which routes wait, and why a week, is the comment on `minimumReleaseAge`
 in `renovate.json5`.
+
+**CI's image build runs bases that waited for nothing**, and that is an
+accepted residual. The `build` job of `images.yml` runs a recipe's steps
+in its bases, on the pull request that moves one as well, and holds a
+token that writes this repository's packages. A poisoned base is inside
+the image that is built on it whatever the token holds. What the token
+adds is the other self-built images: their tags, which reach the cluster
+only by the digest a pull request pins, and their deletion, which leaves
+a node that has to pull one without it until the package is restored, or
+the image is built again and its pin moved.
 
 **The merge boundary**, whose first half keeps an unmerged pin in CI away
 from every credential but those of the stacks a pull request previews
@@ -686,7 +751,11 @@ resolution: uv's `exclude-newer` holds every `uv lock`, whoever runs it,
 a session, CI or Renovate's lock-file maintenance, so a Python release
 younger than the span enters the lock only where the operator admits it
 by name. A pin a person or a session moves by hand in `mise.toml` or
-`Pulumi.yaml` waits for nothing. Accepted, worded:
+`Pulumi.yaml` waits for nothing. An image waits for nothing either,
+whoever moved its pin: the gate runs the images the suite pulls
+(`tests/pinned_image.py`) wherever podman is on `PATH`, some of them as
+files copied out of the image and run as the operator's user. Accepted,
+worded:
 
 > A session that runs a branch's dependencies runs them with every
 > credential the workstation holds, the seeds among them where the secret
