@@ -299,6 +299,15 @@ class _File:
 
 
 def _version(status: os.stat_result) -> _Version:
+    """The version of the file `status` is of.
+
+    A note put in place by a rename is another inode. One written in place has
+    another change time, which is only as fine as the filesystem's clock, some
+    milliseconds. So one miss is left: a note read between two writes in place
+    of one size within one tick, whose first text the index and the search
+    answer until the file next changes. Neither writer of this directory makes
+    it: Syncthing and `Store.write` both rename.
+    """
     return status.st_size, status.st_mtime_ns, status.st_ctime_ns, status.st_ino
 
 

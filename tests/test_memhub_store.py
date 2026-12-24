@@ -595,18 +595,36 @@ def test_a_search_without_a_word_or_too_long_is_refused(notes: Store, query: str
         notes.search(query)
 
 
-def test_a_note_changed_or_taken_away_by_another_program_is_seen_at_the_next_call(root: Path, notes: Store) -> None:
+def test_a_note_replaced_or_taken_away_by_another_program_is_seen_at_the_next_call(root: Path, notes: Store) -> None:
+    """The replacement is Syncthing's: a file renamed into place, here of the same size and modification time."""
     (root / 'a.md').write_text(note(body='needle'))
     (root / 'b.md').write_text(note(body='needle'))
     assert len(notes.search('needle').hits) == 2
 
     times = (root / 'a.md').stat()
-    (root / 'a.md').write_text(note(body='thread'))
-    os.utime(root / 'a.md', ns=(times.st_atime_ns, times.st_mtime_ns))
+    (root / '.incoming').write_text(note(body='thread'))
+    os.utime(root / '.incoming', ns=(times.st_atime_ns, times.st_mtime_ns))
+    (root / '.incoming').replace(root / 'a.md')
     (root / 'b.md').unlink()
 
     assert notes.search('needle').hits == []
     assert [each.path for each in notes.index().notes] == ['a.md']
+
+
+def test_a_note_written_in_place_is_seen_by_its_change_time_alone(root: Path, notes: Store) -> None:
+    """The writes go on until the filesystem stamps one with another change time, since two within one tick of its clock carry the same."""
+    path = root / 'a.md'
+    path.write_text(note(body='needle'))
+    assert len(notes.search('needle').hits) == 1
+
+    before = path.stat()
+    while path.stat().st_ctime_ns == before.st_ctime_ns:
+        path.write_text(note(body='thread'))
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_size, after.st_mtime_ns, after.st_ino) == (before.st_size, before.st_mtime_ns, before.st_ino)
+
+    assert notes.search('needle').hits == []
 
 
 # A write cut short, and a directory that does not answer
