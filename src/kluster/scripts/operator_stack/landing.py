@@ -403,11 +403,15 @@ def _latest(document: Mapping[str, Any] | None, key: str) -> list[dict[str, Any]
 
 
 def _comparable(resource: Mapping[str, Any]) -> object:
-    """A resource state as a change is judged: every secret alike, dependencies by their members, no timestamps.
+    """A resource state as a change is judged: every secret alike, dependencies by their members, no time of the last write, no positions.
 
     Every write encrypts each secret again under a fresh nonce and lists
     dependencies in a fresh order, so neither is a change; a secret whose
     value alone changed is not seen either, since the file holds no value.
+    Where the program declared the resource (`pulumi_engine.POSITIONS`) is no
+    change of it. `id` and `outputs` are what the resource is, and are
+    compared. So is `created`, which the engine sets only where it makes or
+    imports the resource.
     """
 
     def blind(value: object) -> object:
@@ -419,7 +423,7 @@ def _comparable(resource: Mapping[str, Any]) -> object:
             return [blind(item) for item in cast('list[object]', value)]
         return value
 
-    state = {key: value for key, value in resource.items() if key not in ('created', 'modified')}
+    state = {key: value for key, value in resource.items() if key not in {'modified'} | pulumi_engine.POSITIONS}
     return blind(dict(dependency_sets.by_members(state)))
 
 

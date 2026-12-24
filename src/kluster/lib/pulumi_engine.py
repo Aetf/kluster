@@ -24,6 +24,11 @@ SIGNATURE_KEY = '4dabf18193072939515e22adb298388d'
 #: JSON-encoded, as `plaintext`; an engine event carries what it shows of it.
 SECRET_SIGNATURE = '1b47061264138c4ac30d75fd1eb44270'
 
+#: The fields of a resource's state that say where its registration sits. They
+#: move with every edit above it, and with the paths of the interpreter, the SDK
+#: and the CLI that a trace runs through, so with every release of those.
+POSITIONS = frozenset({'sourcePosition', 'stackTrace'})
+
 #: The type of the resource every stack has, whose outputs are the stack's.
 STACK_TYPE = 'pulumi:pulumi:Stack'
 

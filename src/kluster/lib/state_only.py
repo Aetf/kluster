@@ -179,11 +179,11 @@ from kluster.lib import Refused, pulumi_engine
 from kluster.lib.dependency_sets import by_members
 
 #: The fields of a resource's state that an `up` of a `same` step does not
-#: take from the program. `id` and `outputs` are copied from the old state
-#: when the step applies (`SameStep.Apply`, pkg/resource/deploy/step.go);
-#: `sourcePosition` and `stackTrace` say where the registration sits, and move
-#: with every edit above it. Every other field is compared.
-EXCLUDED = frozenset({'id', 'outputs', 'sourcePosition', 'stackTrace'})
+#: take from the program: where its registration sits
+#: (`pulumi_engine.POSITIONS`), and `id` and `outputs`, which are copied from
+#: the old state when the step applies (`SameStep.Apply`,
+#: pkg/resource/deploy/step.go). Every other field is compared.
+EXCLUDED = pulumi_engine.POSITIONS | {'id', 'outputs'}
 
 #: How the CLI prints a secret it is not asked to show.
 SECRET = '[secret]'

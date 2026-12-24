@@ -1740,6 +1740,27 @@ def test_a_resource_whose_inputs_depend_on_nothing_is_the_same_deployment_withou
     assert checkpoint.same_deployment(_export([listed]), _export([{'urn': 'urn:a'}]))
 
 
+def test_a_landing_names_the_resource_whose_output_moved_and_none_that_is_only_declared_elsewhere() -> None:
+    def recorded(line: int, address: str) -> dict[str, Any]:
+        position = f'project:///program.py#{line}'
+        declared = {'sourcePosition': position, 'stackTrace': [{'sourcePosition': position}]}
+        box = {'urn': 'urn:box', 'outputs': {'address': address}, **declared}
+        return {'checkpoint': {'latest': {'resources': [box, {'urn': 'urn:key', **declared}]}}}
+
+    before = recorded(1, 'as it was')
+
+    assert landing.difference(before, recorded(9, 'as it was')).changed == ()
+    assert [moved.urn for moved in landing.difference(before, recorded(9, 'moved')).changed] == ['urn:box']
+
+
+def test_a_landing_names_a_resource_made_again_under_the_id_it_had() -> None:
+    def recorded(created: str) -> dict[str, Any]:
+        check = {'urn': 'urn:ready', 'id': 'address:5432', 'created': created, 'modified': created}
+        return {'checkpoint': {'latest': {'resources': [check]}}}
+
+    assert [moved.urn for moved in landing.difference(recorded('t0'), recorded('t1')).changed] == ['urn:ready']
+
+
 def test_a_value_too_short_to_identify_and_pem_armor_are_not_searched_for() -> None:
     found = checkpoint.needles(
         {'config k': '-----BEGIN KEY-----\nshort\n' + 'x' * 40 + '\n-----END KEY-----\n', 'config t': 'true'}
