@@ -1100,7 +1100,18 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         `conventions.ETCD_DISK_WRITER`, 0.8 MB a second (nodes.md §1.2):
         about 20 minutes for each GB the backup holds, and so about 8
         hours for the history once it holds its two years, 24 GB at the
-        rate read on 2026-12-20. The worker has no such cap.
+        rate read on 2026-12-20. The worker has no such cap. With the
+        worker up, the scheduler places a store there, since it scores a
+        node by what it has left free. A store placed while the worker is
+        away restores on a control plane, and stays there. Once the
+        worker is `Ready` and its pool offers room for the claim
+        (operations.md §12.2 step 3 reads it), one still restoring is
+        made again: its claim is given up as operations.md §6.2 step 6
+        does. Still restoring is a pod in `Init` whose `restore-check`
+        log ends in `is restored into /victoria-metrics-data`. It has not
+        started, so its claim holds nothing the bucket does not. One that
+        has started is left where it is, and its log reads `holds data`
+        when its pod is made again.
 5.  **NAS data**: stays under the NAS's own backup regime — out of
     cluster scope, but media moving onto NAS PVs must not silently drop
     out of that regime. (hath's cache is deliberately outside *every*
