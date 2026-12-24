@@ -236,10 +236,11 @@ config:
   versions:image-emailproxy: ghcr.io/aetf/emailproxy:2026.7.3@sha256:277d838c15aaaf29b4329eee7cce9bf01d6d5110deafad35adc8e8b07c96e4bb
 
   # Wave C. immich's server and its machine-learning service are one release
-  # in two flavours, and move in one pull request, the in-cluster group's; the
-  # machine-learning flavour is OpenVINO, for the worker's Intel GPU, and may
-  # publish amd64 alone. The GPU canary runs in both. Its queue store is a
-  # Redis of its own, with its metrics exporter beside it.
+  # in two flavours, which a test holds, and move in one pull request, the
+  # in-cluster group's; the machine-learning flavour is OpenVINO, for the
+  # worker's Intel GPU, and may publish amd64 alone. The GPU canary runs in
+  # both. Its queue store is a Redis of its own, with its metrics exporter
+  # beside it.
   versions:image-immich-server: ghcr.io/immich-app/immich-server:v3.3.3@sha256:bae7664ff3aa4c2c1fcbdcdd86b40b105643c5f861f3e6a770fc760089f25862
   versions:image-immich-machine-learning: ghcr.io/immich-app/immich-machine-learning:v3.3.3-openvino@sha256:43b6b964c6cc458b624ec9b7ed2af0231e19e3bcfaaa68fba8a2668353c48251
   versions:image-immich-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47

@@ -710,6 +710,19 @@ def test_renovate_offers_the_next_release_of_every_image_pin(dependency: str) ->
     assert _offered(config, dependency, update), f'{dependency}: a {update} update is never proposed'
 
 
+def test_immichs_two_images_are_one_release() -> None:
+    """immich's server and its machine-learning service are one release, and renovate looks each up by itself.
+
+    Where the lookup of one finds nothing, the group's pull request moves the
+    other alone. The machine-learning tag is its release and then its flavour,
+    after the last hyphen.
+    """
+    pins = Versions(ProjectFile(project_block())).image
+    release, _, _ = pins['immich-machine-learning'].tag.rpartition('-')
+
+    assert release == pins['immich-server'].tag
+
+
 def _merged(config: Json5Object, update: Presents, key: str) -> object:
     """The value of `key` renovate holds for an update once it has merged its rules; `None` where nothing sets it.
 
