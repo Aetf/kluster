@@ -8,11 +8,12 @@ about, so a run reports every one at once:
     5). A file owned only in a section of it is held hunk by hunk to that
     section's lines at the base, as `paths.sections` places them.
 -   **Host names** (`hosts`): every host name and address the description
-    names occurs in the tree at the head, in a file's text or in a path, or
-    in a path at the base, which a change that deletes a file names
-    (§1.1 item 6). A host name here is a dotted name whose last label is
-    letters; a name of one label reads like any other word, and reading
-    for one stays the reviewer's.
+    names outside the sweep's patterns occurs in the tree at the head, in a
+    file's text or in a path, or in a path at the base, which a change that
+    deletes a file names (§1.1 item 6). A host name here is a dotted name
+    whose last label is letters. A name of one label reads like any other
+    word, and one inside a sweep's pattern like any other expression, and
+    reading for either stays the reviewer's.
 -   **The sweep** (`sweep`): each pattern the description's `## Sweep`
     names is run again over the tree at the head, as §1.1 gives its form.
     A pattern that finds nothing there is evidence only beside a control
@@ -32,6 +33,7 @@ import ipaddress
 import logging
 import re
 import subprocess as sp
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -428,15 +430,28 @@ def _address(candidate: str) -> bool:
     return True
 
 
+def _named(text: str) -> Counter[str]:
+    """How often `text` names each host name and address, in the order it first names them."""
+    found = [m[0] for m in _DOTTED.finditer(text)]
+    found += [m[0] for pattern in (_IPV4, _IPV6) for m in pattern.finditer(text) if _address(m[0])]
+    return Counter(found)
+
+
 def host_names(body: str) -> list[str]:
-    """The host names and addresses `body` names, each once, in the order it first names them."""
-    found = [m[0] for m in _DOTTED.finditer(body)]
-    found += [m[0] for pattern in (_IPV4, _IPV6) for m in pattern.finditer(body) if _address(m[0])]
-    return list(dict.fromkeys(found))
+    """The host names and addresses `body` names outside the sweep's `patterns`, each once, as it first names them.
+
+    What a pattern holds is taken off by count: no name spans the backticks
+    around a pattern, so one the body names more often than its patterns do
+    is named outside them too, in a pattern's control or in prose.
+    """
+    named = _named(body)
+    for pattern in patterns(body):
+        named -= _named(pattern.text)
+    return list(named)
 
 
 def hosts(body: str, paths: Sequence[str], contains: Callable[[str], bool]) -> list[str]:
-    """The findings on host names and addresses in `body` that the tree holds nowhere.
+    """The findings on the `host_names` of `body` that the tree holds nowhere.
 
     `paths` are the tree's paths at the head and at the base; `contains`
     answers whether a file's text at the head holds a string, in any case.

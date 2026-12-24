@@ -882,16 +882,18 @@ takes the label off:
     section is changed only in that section's lines at the base, and
     the description names each new file outside the owned paths (§1.1
     items 2 and 5); every dotted host name and
-    address the description names occurs in the tree at the head, in a
-    file or a path (§1.1 item 6), so a key path or an attribute chain
-    is written the way the tree spells it, or in words; and the sweep's
+    address the description names outside the sweep's patterns occurs in
+    the tree at the head, in a file or a path (§1.1 item 6), so a key
+    path or an attribute chain is written the way the tree spells it, or
+    in words; and the sweep's
     patterns run again
     over the tracked files at the head outside `sdks/`, whitespace
     collapsed and under `re.S | re.I`, where a pattern that finds
     nothing names a control and every control fires its pattern. The
     commits are read from the local store, which holds them once the
     dispatcher has fetched. A host name of one label reads like any
-    other word, and reading for one stays the reviewer's.
+    other word, and one inside a sweep's pattern like any other
+    expression, and reading for either stays the reviewer's.
 -   **`dispatch merge <pr> <head>`** lands a pull request at the head
     the latest report of the agent that opened it names, or several as
     one train (below), and ends each pull request's

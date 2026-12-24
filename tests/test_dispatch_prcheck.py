@@ -438,6 +438,27 @@ def test_a_host_name_or_address_the_tree_does_not_hold_is_found(tmp_path: Path, 
 
 
 @pytest.mark.parametrize(
+    ('control', 'found'),
+    [('printer3 lan', []), ('printer3.lan', ['printer3.lan'])],
+    ids=['in-the-pattern-alone', 'in-its-control-too'],
+)
+def test_a_name_in_the_sweep_is_a_host_name_outside_its_pattern_only(
+    tmp_path: Path, repository: Path, control: str, found: list[str]
+) -> None:
+    report = _gates(
+        tmp_path,
+        repository,
+        {'docs/operations.md': OPERATIONS + '\n'},
+        sweep=f'- `printer3.lan`: control: "{control}". Over 4 files.',
+    )
+
+    assert _findings(report, Check.HOSTS) == [
+        f'{name} is named in the description and occurs nowhere in the tree at the head (dispatch.md §1.1 item 6)'
+        for name in found
+    ]
+
+
+@pytest.mark.parametrize(
     ('sweep', 'found'),
     [
         # `\W{0,N}` cannot cross a word, so this control never fires it: the
