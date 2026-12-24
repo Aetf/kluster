@@ -1069,7 +1069,9 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     that merges and deletes its parts while the copy runs. The restore
     path is `vmrestore` into an empty data directory before the store
     starts, and a backup that cannot be read keeps the store down rather
-    than letting it start empty over a history that exists.
+    than letting it start empty over a history that exists. A restored
+    store deletes what its retention no longer keeps, as one that never
+    stopped does, and keeps the rest of the copy, however old the copy.
     -   **A store's claim is the operator's to make, and making it again
         is the whole restore.** The operator makes a claim where a
         `VMSingle` has none, of the class and the size its spec names. Of
@@ -1096,8 +1098,9 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         containers write in the `blockio` class `etcd-disk-writer`, which
         on a control plane holds each to
         `conventions.ETCD_DISK_WRITER`, 0.8 MB a second (nodes.md §1.2):
-        about 20 minutes for each GB the backup holds. The worker has no
-        such cap.
+        about 20 minutes for each GB the backup holds, and so about 8
+        hours for the history once it holds its two years, 24 GB at the
+        rate read on 2026-12-20. The worker has no such cap.
 5.  **NAS data**: stays under the NAS's own backup regime — out of
     cluster scope, but media moving onto NAS PVs must not silently drop
     out of that regime. (hath's cache is deliberately outside *every*

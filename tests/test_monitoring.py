@@ -14,18 +14,22 @@ census is held to that.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import datetime as dt
 import http.client
 import http.server
 import json
+import os
 import re
+import shutil
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -3321,6 +3325,22 @@ def _metrics(pod: Pod, rows: int) -> None:
     )
 
 
+def _month(pod: Pod, month: str, parts: Mapping[str, int]) -> None:
+    """The rows of `month` in the store's data: a part of each size, `small` or `big`, as the store lists and describes it."""
+    listed: dict[str, list[str]] = {'Small': [], 'Big': []}
+    for index, (size, rows) in enumerate(parts.items()):
+        name = f'{0x18F41A10CE19CF8C + index:016X}'
+        listed[size.capitalize()].append(name)
+        part = pod.data / 'data' / size / month / name
+        part.mkdir(parents=True)
+        _ = (part / 'metadata.json').write_text(
+            f'{{"RowsCount":{rows},"BlocksCount":7,"MinTimestamp":1,"MaxTimestamp":2,"MinDedupInterval":0}}'
+        )
+    small = pod.data / 'data' / 'small' / month
+    small.mkdir(parents=True, exist_ok=True)
+    _ = (small / 'parts.json').write_text(json.dumps(listed, separators=(',', ':')))
+
+
 @pytest.mark.parametrize('recorded', [None, 41_000_000_000, 42_000_000_000])
 def test_the_history_store_is_backed_up_and_its_rows_recorded_where_it_holds_no_fewer(
     applied: Run, tmp_path: Path, stand: Stand, recorded: int | None
@@ -3336,7 +3356,7 @@ def test_the_history_store_is_backed_up_and_its_rows_recorded_where_it_holds_no_
 
     assert pod.succeeded(), pod.stderr
     _copied_one_snapshot(pod)
-    assert pod.held(_record(pod)) == b'42000000000'
+    assert pod.held(_record(pod)) == b'42000000000\n'
 
 
 @pytest.mark.parametrize(
@@ -3371,6 +3391,49 @@ def test_the_history_store_is_not_backed_up_where_its_record_does_not_clear_it(
     assert not pod.succeeded()
     assert pod.ran('vmbackup') is None
     assert pod.held(_record(pod)) == held
+
+
+def _months_back(days: float) -> str:
+    """The month `days` before now, as the store names its data's directory."""
+    return (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).strftime('%Y_%m')
+
+
+@pytest.mark.parametrize('lost', ['of a month its retention deletes', 'of a month it keeps'])
+def test_the_history_stores_backup_passes_the_rows_its_age_took_and_no_others(
+    applied: Run, tmp_path: Path, stand: Stand, lost: str
+) -> None:
+    """The month the retention's edge lies in has lost rows since the last backup, and the store holds fewer; so it does in the other case.
+
+    The record is each past month's rows beside the sum, from its small parts
+    and its big ones.
+    """
+    from kluster.components.monitoring import stores
+
+    edge, kept = (_months_back(stores.HISTORY_RETENTION.days - days) for days in (0, 40))
+    aged = lost == 'of a month its retention deletes'
+    pod = _backup_pod(applied, 'history', tmp_path, stand)
+    _month(pod, edge, {'small': 10, 'big': 490 if aged else 990})
+    _month(pod, kept, {'small': 20, 'big': 1_980 if aged else 1_480})
+    _metrics(pod, 100_000)
+    pod.put(_record(pod), f'100500\n{edge} 1000\n{kept} 2000\n'.encode())
+    before = pod.held(_record(pod))
+
+    assert pod.succeeded() is aged, pod.output
+    assert pod.held(_record(pod)) == (f'100000\n{edge} 500\n{kept} 2000\n'.encode() if aged else before)
+
+
+def test_the_backups_check_runs_in_a_pod_made_before_it_read_the_stores_data(
+    applied: Run, tmp_path: Path, stand: Stand
+) -> None:
+    """An apply replaces the scripts ahead of the CronJobs, so a run between the two has the new script in the old pod."""
+    pod = _backup_pod(applied, 'history', tmp_path, stand)
+    check, *rest = pod.containers
+    pod.containers = [{**check, 'env': [it for it in check['env'] if it['name'] not in ('DATA', 'RETENTION')]}, *rest]
+    _metrics(pod, 42_000)
+    pod.put(_record(pod), b'41000')
+
+    assert pod.succeeded(), pod.stderr
+    assert pod.held(_record(pod)) == b'42000\n'
 
 
 @pytest.mark.parametrize('store', ['recent', 'history'])
@@ -3642,6 +3705,95 @@ def test_the_pinned_store_takes_its_snapshot_key_from_a_posts_body(
     assert taken == [name]
     assert deleted == (200, '{"status":"ok"}')
     assert not list((data / 'snapshots').iterdir())
+
+
+# -- The history's guard on the pinned store ----------------------------------------
+
+
+@contextlib.contextmanager
+def _keeping(binary: Path, data: Path, retention: str) -> Generator[int]:
+    """The pinned store on `data`, keeping `retention`: its port, once it answers; ended with all it holds on disk."""
+    argv = [
+        str(binary),
+        '-httpListenAddr=127.0.0.1:0',
+        f'-storageDataPath={data}',
+        f'-retentionPeriod={retention}',
+        '-loggerLevel=ERROR',
+    ]
+    with process_sessions.started(argv, stdout=process_sessions.DEVNULL, stderr=process_sessions.DEVNULL) as running:
+        port = _listening(running.pid)
+        _healthy(port)
+        yield port
+        # A store asked to end writes what it still holds in memory to its data.
+        os.kill(running.pid, signal.SIGTERM)
+        assert running.wait(timeout=STORE_TIMEOUT) == 0
+
+
+def _rows(port: int) -> int:
+    """The rows the store at `port` holds, as its `/metrics` gives them."""
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=STORE_TIMEOUT)
+    try:
+        connection.request('GET', '/metrics')
+        lines = connection.getresponse().read().decode().splitlines()
+    finally:
+        connection.close()
+    return sum(int(line.split()[1]) for line in lines if line.startswith('vm_rows{type="storage/'))
+
+
+def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_still_refuses_a_lost_month(
+    applied: Run,
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    tmp_path: Path,
+    stand: Stand,
+) -> None:
+    """The store deletes what is older than its retention as it merges, holds fewer rows than were recorded, and is backed up.
+
+    It is backed up first under a retention that keeps every sample, and then
+    runs under the history's own. The forced merge deletes at once what the
+    store's own passes over its parts take minutes to. A month inside the
+    retention is then taken out of its data, and the backup refuses.
+    """
+    from kluster.components.monitoring import stores
+
+    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
+    binary = image_busybox.copied(image_busybox.pinned('metrics-history'), STORE_BINARY, cache)
+    pod = _backup_pod(applied, 'history', tmp_path, stand)
+    now, edge = time.time(), stores.HISTORY_RETENTION.days
+    ages = [edge + 400, edge + 90, *(edge + 0.01 + it / 1000 for it in range(5)), edge - 0.5, edge - 40, 365, 1]
+    kept = [it for it in ages if it < edge]
+    samples = '\n'.join(f'node_load1{{age="{age}"}} 1 {int((now - age * 86400) * 1000)}' for age in ages)
+
+    with _keeping(binary, pod.data, '100y') as port:
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=STORE_TIMEOUT)
+        connection.request('POST', '/api/v1/import/prometheus', body=samples)
+        assert connection.getresponse().status == http.HTTPStatus.NO_CONTENT
+        connection.close()
+    with _keeping(binary, pod.data, '100y') as port:
+        pod.store = f'http://127.0.0.1:{port}'
+        assert pod.succeeded(), pod.output
+    first = (pod.held(_record(pod)) or b'').decode().splitlines()
+
+    with _keeping(binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
+        pod.store = f'http://127.0.0.1:{port}'
+        assert _post(port, '/internal/force_merge', {})[0] == http.HTTPStatus.OK
+        deadline = time.monotonic() + STORE_TIMEOUT
+        while _rows(port) > len(kept) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert _rows(port) == len(kept)
+        assert pod.succeeded(), pod.output
+    second = (pod.held(_record(pod)) or b'').decode().splitlines()
+
+    for size in ('data/small', 'data/big', 'data/indexdb'):
+        shutil.rmtree(pod.data / size / _months_back(365))
+    with _keeping(binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
+        pod.store = f'http://127.0.0.1:{port}'
+        refused = not pod.succeeded()
+
+    assert first[0] == str(len(ages))
+    assert second[0] == str(len(kept))
+    assert refused
+    assert (pod.held(_record(pod)) or b'').decode().splitlines() == second
 
 
 # -- The scheduled-job family ------------------------------------------------------

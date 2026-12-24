@@ -53,7 +53,9 @@ is more than `QUEUE_SLACK`.
 **It writes straight to the history store**, `/api/v1/import/prometheus`
 through the API server's service proxy, in chunks of `CHUNK` lines, past the
 relabeling vmagent applies to what it writes there: the recorder writes only
-series of the history's class.
+series of the history's class. The store drops a line older than it keeps
+(`HISTORY_RETENTION`, `components/monitoring/stores.py`) and answers as if it
+had taken it, so a recording of that age counts here as written and is not.
 """
 
 from __future__ import annotations

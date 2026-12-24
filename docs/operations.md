@@ -4113,7 +4113,10 @@ With the setup above:
     it, and from its start once its domain carries the A380. That figure is for the record: one that is not read
     is named, and stops nothing. Both stores leave `Init`, and `metrics`
     reads the baseline's earliest sample and at least the baseline's
-    rows.
+    rows. Once the history holds its two years, the store deletes its
+    oldest samples as it runs, so a history that begins within a week
+    of where its retention ends passes in place of both, and the bytes
+    the store restored, below, are what holds it whole.
 
     **Then the drill stops the peak recorder**, and imports what it
     recorded into the history store, which prints the lines written for
@@ -4170,11 +4173,11 @@ With the setup above:
     `restore` the bytes (§6.2 item 7 has the commands).
 
     -   **It started without restoring.** Its backup refuses it for as
-        long as it holds fewer rows than the last run recorded, so the
-        bucket's copy is as the last run left it. §6.2 item 6 restores
-        the store from that copy, and `drill rebuild` reads it again.
-        Where `restore-check` found no backup under the store's prefix,
-        there is no copy to restore, and step 9 does not pass.
+        long as it lacks rows the last run recorded and its retention
+        keeps, so the bucket's copy is as the last run left it. §6.2 item
+        6 restores the store from that copy, and `drill rebuild` reads it
+        again. Where `restore-check` found no backup under the store's
+        prefix, there is no copy to restore, and step 9 does not pass.
     -   **It restored, and is short.** It holds all that the bucket's
         copy did, another restore reads the same copy, and step 9 does
         not pass. What a later backup hid in the bucket stays stored for
@@ -4188,11 +4191,11 @@ With the setup above:
     `deploy.yml` and `noop-automerge.yml` are enabled since step
     8, and the rebuilt cluster's backups run on the schedules the
     program declares, the history's refusing for as long as the store
-    holds fewer rows than were recorded. The drill takes none of the
-    pass readings below and prints no summary, so both are the
-    operator's to make. Where `metrics` is what stopped it, the
-    recording is not imported either,
-    which `mise x uv -- uv run perf import .claude/drill/peaks` does.
+    lacks rows that were recorded and are not past its retention. The
+    drill takes none of the pass readings below and prints no summary, so
+    both are the operator's to make. Where `metrics` is what stopped it,
+    the recording is not imported either, which `mise x uv -- uv run perf
+    import .claude/drill/peaks` does.
 
     **While its record stands, no later rebuild starts from that
     checkout**: `drill rebuild` goes back to the reading that stopped
@@ -4284,7 +4287,8 @@ With the setup above:
             the dynamic resources are registered against, which it
             leaves out.
     5.  **The metrics history came back**: `metrics` reads the earliest
-        sample its baseline holds, and no fewer rows, and the history's
+        sample its baseline holds, and no fewer rows, or a history that
+        begins as far back as step 9 asks, and the history's
         backup job completes a run (§6.2), which the drill reads among
         the first runs above. `metrics` counts the rows only over a read
         that succeeded, so a failed read gives no reading at all rather
@@ -5658,7 +5662,7 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | CNPG restore (immich pattern, ported from legacy) | Monthly | In-cluster CronJob, alert on failure |
 | State-backend rebuild — scratch micro from Butane → restore latest dump (drill key) → verify → destroy (state-backend.md §7.3) | Quarterly | Ops-repo workflow, alert on failure |
 | etcd snapshot restore-verify — newest B2 snapshot, decrypted with an identity of its own, restored into a scratch etcd, health + key sanity (§7.2) | Daily | In-cluster CronJob in `etcd-backup`, alert on failure |
-| Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, each from its last backup, and the history's earliest sample and rows match the baseline (§3.5, pass conditions 5 and 7) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
+| Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, each from its last backup, and the history's earliest sample and rows match the baseline, or reach as far back as its retention keeps (§3.5, pass conditions 5 and 7) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4; each trust anchor's watch, credentials.md §5.4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census), and read by the tripwire rule below; a `routine` alert when an expiry approaches, or when a renewal nobody makes has not happened |
 | **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One issue, human-run |
@@ -6391,7 +6395,7 @@ behind, and a rebuild would restore it only as far as its last success
    newest of the alert's job is the last of its name, and
    `mise x -- kubectl -n monitoring logs job/<run> --all-containers` says
    where it stopped. Each line before the failure names the step it
-   starts. The history store's run reads and writes its row count
+   starts. The history store's run reads and writes its row counts
    through `rclone`, in its first step, `backup-check`, and its last,
    `backup-record`. A call to the bucket that failed writes `rclone`'s
    `ERROR` and `NOTICE` lines, naming S3's error code, such as
@@ -6445,14 +6449,17 @@ behind, and a rebuild would restore it only as far as its last success
    reaches it, such as one cut off at its deadline, leaves the snapshot
    to the store's `-snapshotsMaxAge`, a day.
 6. **The history store's backup refused.** The log reads `holds <n>
-   rows, fewer than the <m> the last backup recorded at
-   vm/monitoring/history.rows`. Its retention keeps every row, so a
-   store holding fewer started without its history, and its backup
-   would overwrite the history in the bucket. Restore it by giving up its
-   claim. The claim goes only once no pod that names it is left, and a
-   finished backup run's pod names it as the store's own does
-   (storage.md §5), so the claim is marked for deletion first, which
-   keeps a new pod off it, and then each pod that names it is deleted:
+   rows of the months after <month>, fewer than the <m> the last backup
+   recorded at vm/monitoring/history.rows`. The store deletes a sample
+   for its age alone, two years, and `<month>` is the last month it has
+   begun to delete, whose rows and those of any before it count on
+   neither side. So a store holding fewer started without all of its
+   history, and its backup would overwrite the history in the bucket.
+   Restore it by giving up its claim. The claim goes only once no pod that
+   names it is left, and a finished backup run's pod names it as the
+   store's own does (storage.md §5), so the claim is marked for deletion
+   first, which keeps a new pod off it, and then each pod that names it is
+   deleted:
 
        mise x -- kubectl -n monitoring delete pvc <claim> --wait=false
        pods=$(mise x -- kubectl -n monitoring get pods -o json) && mise x -- jq -r --arg c <claim> '[.items[] | select(.spec.nodeName and any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $c)) | .metadata.name] | (.[]), "\(length) pods"' <<<"$pods"
@@ -9859,6 +9866,19 @@ claim never raises it, since its figures are its node's disk's.
         component. Nothing is deleted from the volume by hand.
     -   **The application's data has grown.** Raise the claim's declared
         size, step 3.
+    -   **The claim is the metrics history's**, `monitoring/vmsingle-history`:
+        its growth is its design, until it holds its two years. Raise
+        `HISTORY_SIZE`, step 3, whose comment has the rate it was read at and
+        the size two years take. The growth is read first: the recent store
+        keeps the history's own size for 31 days, and
+        `sum(vm_data_size_bytes{job="vmsingle-history"}) by (type)` is it by
+        kind, the `indexdb/` ones the index. A rate well past the comment's
+        moves the size two years take. Where that size does not fit the
+        node's pool without a larger disk, what the history keeps is the
+        operator's to choose again
+        ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
+        item 6): fewer series of `HISTORY_CLASS` where short-lived ones fill
+        it, a shorter retention, or thinner samples.
     -   **The claim is the log store's**, `monitoring/vlsingle-logs`: its two
         newest days have outgrown the bound it keeps itself to. Growth alone
         does not raise the alert, since a store at that bound has about 83 %

@@ -5,8 +5,8 @@ is the *recent* store: every series vmagent scrapes, kept `RECENT_RETENTION`.
 The *history* store is a second vmsingle the component declares, kept
 `HISTORY_RETENTION`, which vmagent writes only the series of `HISTORY_CLASS`
 to, through a remote write of its own (`history_remote_write`).
-VictoriaMetrics' open-source release keeps one retention per instance and
-downsamples nothing, so a subset kept for good needs an instance of its own.
+VictoriaMetrics' open-source release keeps one retention per instance, so a
+subset kept longer needs an instance of its own.
 
 **Each store is copied hourly to the backup bucket by `vmbackup`**, from an
 instant snapshot of hard links to the store's immutable parts, to where the
@@ -25,7 +25,8 @@ the job's own (`_snapshotted`), because `vmbackup` logs the address it takes
 one at, the key in it. Each job is a row of the scheduled-job family
 (`conventions.schedule.METRICS_BACKUPS`, `Store.backup`), which gives its name,
 its period and the deadline a run is cut off at. The history store's job also refuses a store holding fewer
-rows than its last backup recorded beside the backup (`Store.record`):
+rows than its last backup recorded beside the backup (`Store.record`), but
+for the rows its retention has deleted:
 `shell/backup-check.sh` ahead of `vmbackup`, and `shell/backup-record.sh`
 after it.
 
@@ -50,7 +51,7 @@ persistent queue holds what is scraped meanwhile.
 
 **The bucket is reached through rclone** (`kluster.lib.bucket`) for the two
 things `vmbackup` and `vmrestore` do not do: whether a prefix holds a backup
-at all, and the history's row count kept beside its backup. Those calls run
+at all, and the history's row counts kept beside its backup. Those calls run
 in rclone's image, as a user of no privilege (`BUCKET_USER` ahead of a store,
 `BACKUP_USER` in its backup), each step taking the remote and the writer key's
 two halves in its environment (`components.backup.KEY_VARIABLES`). No
@@ -129,9 +130,31 @@ CONSTRAINTS = kept(Keeper.VOLUME, "the store's claim is bound on the node the fi
 #: the operator's ruling of 2026-11-17).
 RECENT_RETENTION = dt.timedelta(days=31)
 
-#: How long the history store keeps a sample, in VictoriaMetrics' own syntax:
-#: for good, so that every period compares with every other.
-HISTORY_RETENTION = '100y'
+#: How long the history store keeps a sample, every one of them whole: two
+#: years, so that every period of them compares with every other. A year is
+#: 365 days here, as VictoriaMetrics reads its `y` (`PositiveDurationValue`
+#: in its `metricsql` module); a bare number it would read as months of 31.
+#:
+#: What is older is deleted, and nothing brings it back once the bucket has
+#: purged what the backup hid (`BACKUP_VERSION_RETENTION_DAYS`). A store
+#: opened under a shorter retention deletes what it holds past it within
+#: minutes. At v1.150.0 (`lib/storage/`): a query reads nothing older than
+#: this (`table_search.go`, `Init`); a month's data goes once the month's
+#: last moment is older (`table.go`, `retentionWatcher`, each minute), and
+#: until then each of its parts goes once the part's newest sample is
+#: (`partition.go`, `removeStaleParts`, each seven minutes), as do the older
+#: samples of parts that are merged (`merge.go`). A sample written when it is
+#: older already is dropped and counted in
+#: `vm_rows_ignored_total{reason="small_timestamp"}`, and the write succeeds
+#: all the same (`storage.go`, `add`).
+#:
+#: **The first deletion is no earlier than 2028-09-17.** The cluster's own
+#: samples begin on 2026-11-17, and are deleted from 2028-11-16. The legacy
+#: Prometheus's, which cluster/migration.md §2.1 imports, reach back 97 days
+#: from the import at most, its retention of 90 and the week a block lingers.
+#: On 2026-12-24 the import had not run, so they begin on 2026-09-18 at the
+#: earliest.
+HISTORY_RETENTION = dt.timedelta(days=2 * 365)
 
 #: Where the operator mounts a vmsingle's data volume, and that volume's name
 #: in its pod (`internal/controller/operator/factory/vmsingle/vmsingle.go` L37-38
@@ -229,9 +252,10 @@ class Store:
     """The name of its vmsingle object."""
     minute: int
     """The minute of each hour its backup runs at."""
-    keeps_every_row: bool
-    """Whether its retention keeps every row it is written, so that its backup
-    may refuse to shrink."""
+    retention: dt.timedelta
+    """How long it keeps a sample."""
+    refuses_to_shrink: bool
+    """Whether its backup refuses a store that lost rows its retention still keeps."""
 
     @property
     def workload(self) -> str:
@@ -250,12 +274,11 @@ class Store:
 
     @property
     def record(self) -> str | None:
-        """Beside the backup, outside the directory `vmbackup` keeps, the row count its last backup recorded.
+        """Beside the backup, outside the directory `vmbackup` keeps, the rows its last backup recorded.
 
-        `None` for a store whose rows age out, whose count falls with every
-        retention cut.
+        `None` for a store whose backup is taken whatever the store holds.
         """
-        return f'{self.repository}.rows' if self.keeps_every_row else None
+        return f'{self.repository}.rows' if self.refuses_to_shrink else None
 
     @property
     def backup(self) -> ScheduledJob:
@@ -271,8 +294,20 @@ class Store:
 def stores(release: str, chart: str) -> tuple[Store, Store]:
     """The recent store, the chart's vmsingle at this release, and the history store, backed up half an hour apart."""
     return (
-        Store(conventions.RECENT_STORE, stack_fullname(release, chart), minute=15, keeps_every_row=False),
-        Store(conventions.HISTORY_STORE, METRICS_STORES[conventions.HISTORY_STORE], minute=45, keeps_every_row=True),
+        Store(
+            conventions.RECENT_STORE,
+            stack_fullname(release, chart),
+            minute=15,
+            retention=RECENT_RETENTION,
+            refuses_to_shrink=False,
+        ),
+        Store(
+            conventions.HISTORY_STORE,
+            METRICS_STORES[conventions.HISTORY_STORE],
+            minute=45,
+            retention=HISTORY_RETENTION,
+            refuses_to_shrink=True,
+        ),
     )
 
 
@@ -531,7 +566,7 @@ def backup_pod(store: Store, *, images: Images, snapshot_key: tuple[str, str]) -
     Every container that reaches the bucket reads the writer key
     (`WRITER_KEY`) from its Secret. `snapshot_key` is the Secret and the key
     in it that hold the store's snapshot key, which the pod mounts as a file,
-    that key alone. A store that keeps every row is
+    that key alone. A store whose backup refuses to shrink is
     checked ahead of the backup and its rows recorded after it, by containers
     in the bucket client's image. The containers run one after another, the
     last as the pod's container and the rest as its init containers, so each
@@ -546,16 +581,24 @@ def backup_pod(store: Store, *, images: Images, snapshot_key: tuple[str, str]) -
         f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
     ]
 
-    def bucket_step(name: str, script: str, record: str) -> dict[str, Any]:
-        # The bucket and the store's address are all it reads: no data.
-        settings = {'STORE': store.url, 'RECORD': record}
-        return _bucket_step(name, script, settings, image=images.bucket, data=False)
-
-    record = store.record
+    check: list[dict[str, Any]] = []
+    recorded: list[dict[str, Any]] = []
+    if (record := store.record) is not None:
+        # The check reads each month's rows from the store's data, and the
+        # record reads neither the data nor the store.
+        settings = {
+            'STORE': store.url,
+            'RECORD': record,
+            'DATA': DATA_DIR,
+            'RETENTION': str(int(store.retention.total_seconds())),
+        }
+        check = [_bucket_step('backup-check', 'backup-check.sh', settings, image=images.bucket, data=True)]
+        settings = {'RECORD': record}
+        recorded = [_bucket_step('backup-record', 'backup-record.sh', settings, image=images.bucket, data=False)]
     steps = [
-        *([bucket_step('backup-check', 'backup-check.sh', record)] if record is not None else []),
+        *check,
         *_snapshotted(store, copy, _writer_env(), images=images, key_file=f'{SNAPSHOT_KEY_DIR}/{key}'),
-        *([bucket_step('backup-record', 'backup-record.sh', record)] if record is not None else []),
+        *recorded,
     ]
     volumes = {
         DATA_VOLUME: k8s.core.v1.VolumeArgs(

@@ -15,6 +15,7 @@ the commands printed, and nothing here starts a command.
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 import re
@@ -243,8 +244,20 @@ class Metrics:
 ROWS_PREFIX = 'vm_rows{type="storage/'
 
 
+#: How long the history store keeps a sample, as the component declares it
+#: (`HISTORY_RETENTION`, `components/monitoring/stores.py`), which no script
+#: may import. `tests/test_drill.py` holds the two equal.
+HISTORY_RETENTION = dt.timedelta(days=2 * 365)
+
+#: How far short of its retention the history's earliest sample may lie and
+#: still be where the retention put it: the longest the cluster may once have
+#: scraped nothing.
+SCRAPED_NOTHING = dt.timedelta(days=7)
+
 #: The query for the earliest sample: of `node_load1`, which the history holds
-#: from its first day (operations.md §3.5).
+#: from its first day (operations.md §3.5). A window longer than the store's
+#: retention reads what the store holds, the store answering with nothing
+#: older.
 EARLIEST_QUERY = '/api/v1/query?query=min(tfirst_over_time(node_load1%5B100y%5D))'
 
 
@@ -266,11 +279,20 @@ def metrics(exposition: Completed, earliest: Completed) -> Reading[Metrics]:
     return Metrics(rows=round(rows), earliest=sample)
 
 
-def history_back(baseline: Reading[Metrics], reading: Reading[Metrics]) -> bool:
-    """Whether the history came back: its baseline's earliest sample, and no fewer rows."""
+def history_back(baseline: Reading[Metrics], reading: Reading[Metrics], *, now: dt.datetime) -> bool:
+    """Whether the history came back: its baseline's earliest sample and no fewer rows, or all its retention keeps at `now`.
+
+    Once the store holds `HISTORY_RETENTION`, its earliest sample moves with
+    the clock and its rows fall as its oldest parts go, so neither can be the
+    baseline's. A store that reaches back that far then came back, and
+    whether it is whole is the reading of the bytes it restored
+    (`stores.metrics_back`).
+    """
     if isinstance(baseline, NoReading) or isinstance(reading, NoReading):
         return False
-    return reading.earliest == baseline.earliest and reading.rows >= baseline.rows
+    if reading.earliest == baseline.earliest and reading.rows >= baseline.rows:
+        return True
+    return now.timestamp() - float(reading.earliest) >= (HISTORY_RETENTION - SCRAPED_NOTHING).total_seconds()
 
 
 #: The outputs of `physical` a consumer outside the cluster holds: the

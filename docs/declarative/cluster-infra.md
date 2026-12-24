@@ -219,11 +219,11 @@ classes its objects fall into (§1.2):
     configuration when it starts, which rolls it when they change,
     rather than through a second sidecar, and by downloading no plugin
     at start. **Two stores keep what is scraped**, so that every period
-    compares with every other
+    of the last two years compares with every other
     ([Aetf/kluster-ops#790](https://github.com/Aetf/kluster-ops/issues/790)).
     The chart's vmsingle is the *recent* store: every series, kept 31
     days. The *history* store is a second vmsingle the component
-    declares, kept for good, and written one class of series alone,
+    declares, kept two years, and written one class of series alone,
     which `HISTORY_CLASS` (`components/monitoring/stores.py`) declares
     and which holds series no reading defined today (below) selects.
     Among its series are what a node, etcd or a container consumes; how
@@ -239,13 +239,21 @@ classes its objects fall into (§1.2):
     rules through vmagent, so they reach both stores the same way. The
     history keeps inputs rather than results wherever it can: a reading
     defined later is computed over every period on record.
-    VictoriaMetrics' open-source release has one retention per instance
-    and no downsampling, so a subset kept for good needs an instance of
-    its own. Grafana reads the history as a datasource of its own. The
-    history store runs at the release the chart runs the recent store
-    at, pinned beside its backup and restore images
-    (`versions:image-metrics-*`). Its memory, a 150 Mi request, is a line
-    of its own in the same table, beside the monitoring line (nodes.md
+    VictoriaMetrics' open-source release has one retention per instance,
+    so a subset kept longer needs an instance of its own. **Every sample
+    of the two years is kept whole**, and an older one is deleted: that
+    release thins by no sample's age, and its dedup interval and its
+    stream aggregation would thin the newest samples too. What the store
+    takes stops growing at its two years. Whether every sample of them
+    is kept, and of which series, is asked again where the size the
+    store needs (`HISTORY_SIZE`) does not fit its node's pool without a
+    larger disk ([operations.md](../operations.md) §12.4), or where a
+    query of the history is refused for its memory. Grafana reads the
+    history as a datasource of its own. The history store runs at the
+    release the chart runs the recent store at, pinned beside its backup
+    and restore images (`versions:image-metrics-*`). Its memory, a 150 Mi
+    request, is a line of its own in the same table, beside the monitoring
+    line (nodes.md
     §4.4), and a test holds it to that line's 150 Mi. **The recent store
     refuses a query that would take too much of its memory**, since every
     alert is evaluated from it, and a few wide queries asked by hand can
@@ -271,17 +279,20 @@ classes its objects fall into (§1.2):
     to the store's immutable parts, where a file-by-file copy such as
     VolSync's would catch a store merging and deleting its parts
     mid-copy. **The history's backup refuses to shrink**: it reads the
-    rows the store holds and the count its last successful backup
+    rows the store holds and the counts its last successful backup
     recorded beside the backup, and backs up nothing where the store
-    holds fewer, since a store that keeps every row and holds fewer
-    started without its history and would overwrite it. **Each metrics
-    store restores itself before it starts**: a container its pod runs
-    first restores the backup into an empty data directory, starts an
-    empty store only where the bucket holds no backup, which is the first
-    install, and fails where the backup cannot be read, so a metrics
+    holds fewer, since it then started without all of its history and
+    would overwrite it. The rows of the months its retention has begun
+    to delete are taken off both counts, so what leaves by its age
+    refuses no backup, and a row lost of any later month still does.
+    **Each metrics store restores itself before it starts**: a container
+    its pod runs first restores the backup into an empty data directory,
+    starts an empty store only where the bucket holds no backup, which is
+    the first install, and fails where the backup cannot be read, so a
+    metrics
     store never starts empty over a history that exists. What `vmbackup`
     and `vmrestore` do not do themselves, whether a prefix holds a backup at all and the
-    history's row count beside its backup, is `rclone`'s
+    history's row counts beside its backup, is `rclone`'s
     (`kluster.lib.bucket`), called from containers of their own in
     `rclone`'s image: shell, since the images carry no other interpreter.
     **The snapshot a backup copies is taken and deleted by containers of
@@ -509,7 +520,8 @@ classes its objects fall into (§1.2):
     reading. A panel computes its reading's expression over the history
     store, so it draws every period the history holds, series imported
     after their minute included, under one definition; beside it, the
-    same query as of an earlier time the dashboard's variable sets. A
+    same query as of an earlier time the dashboard's variable sets,
+    which draws nothing of a time older than the history keeps. A
     budget is drawn as a line at its limit, and a diagnostic with none.
     A diagnostic opens no issue and pushes nothing, but for
     `EtcdDiskStall`, `routine`, for a WAL fsync over a second, the
@@ -548,12 +560,13 @@ classes its objects fall into (§1.2):
     `vmrestore` and `vmctl`, the single-node store of `VictoriaLogs` and
     its agent, `vlagent`, and the operator and its chart. A need
     the enterprise release meets with a feature is met here by design:
-    a history kept for good is a store of its own rather than a
-    retention filter or downsampling, and the backups are `vmbackup`
-    run by a CronJob rather than `vmbackupmanager`. **The way out**
-    keeps every series: `vmctl`, which `mise.toml` pins, exports them;
-    the operator's scrape objects are rewritten as the Prometheus
-    operator's `ServiceMonitor`s, which they mirror; the rules are
+    a history kept longer than the rest is a store of its own rather than
+    a retention filter, and is kept whole rather than downsampled by age,
+    and the backups are `vmbackup` run by a CronJob rather than
+    `vmbackupmanager`. **The way out** keeps every series: `vmctl`, which
+    `mise.toml` pins, exports them; the operator's scrape objects are
+    rewritten as the Prometheus operator's `ServiceMonitor`s, which they
+    mirror; the rules are
     PromQL already; and vmagent's remote writes point at the new
     store.
     Grafana answers at its row's name, `mon`, and signs in through the

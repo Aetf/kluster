@@ -409,7 +409,7 @@ def history_store(
         str(binary),
         '-httpListenAddr=127.0.0.1:0',
         f'-storageDataPath={data}',
-        f'-retentionPeriod={stores.HISTORY_RETENTION}',
+        f'-retentionPeriod={conventions.duration(stores.HISTORY_RETENTION)}',
         '-search.disableCache',
         '-loggerLevel=ERROR',
         *flags,

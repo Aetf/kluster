@@ -2609,7 +2609,7 @@ def _history(ctx: Context) -> Verdict:
     now = _metrics(ctx)
     ctx.note(f'baseline  {readings.METRICS.shown(kept)}')
     ctx.note(f'now       {readings.METRICS.shown(now)}')
-    return _verdict(readings.history_back(kept, now))
+    return _verdict(readings.history_back(kept, now, now=ctx.clock()))
 
 
 def _import_peaks(ctx: Context) -> Verdict:

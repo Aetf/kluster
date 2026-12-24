@@ -27,8 +27,9 @@ and with no client it configures no sign-in.
 
 **Two stores keep what is scraped** (`stores`): the chart's vmsingle, the
 recent store, every series for a month; and the history store, a vmsingle the
-component declares, the series of `stores.HISTORY_CLASS` alone, for good, so
-that every period compares with every other. vmagent writes the history's
+component declares, the series of `stores.HISTORY_CLASS` alone, for two years
+(`stores.HISTORY_RETENTION`), so that every period of them compares with every
+other. vmagent writes the history's
 class to it through a second remote write, and vmalert writes its recording
 rules through vmagent, so they reach both stores the same way. Grafana reads
 the history as a datasource of its own. Each store's volume is of `local`,
@@ -506,11 +507,13 @@ AUTH_KEYS_SECRET = 'vmsingle-auth-keys'
 _SECRETS_DIR = '/etc/vm/secrets'
 
 #: The history store's claim, its reservation in its node's pool and the size
-#: of its volume (cluster/storage.md §2). The store keeps every sample: on
-#: 2026-12-20 it held 0.81 GB after its first 33 days and took in 37 million
-#: samples a day at 0.89 bytes each, its index counted, 33 MB a day. So this
-#: is about half a year of it below the 85 % at which `ClaimFilling` asks for
-#: more, which the operator gives the claim in place once this is raised.
+#: of its volume (cluster/storage.md §2). On 2026-12-20 the store held 0.81 GB
+#: after its first 33 days and took in 37 million samples a day at 0.89 bytes
+#: each, its index counted, 33 MB a day. So this is about half a year of it
+#: below the 85 % at which `ClaimFilling` asks for more, which the operator
+#: gives the claim in place once this is raised. The store stops growing once
+#: it holds `stores.HISTORY_RETENTION`: 24 GB of it at that rate, and at most
+#: a month more in parts not yet deleted, which 28 GiB holds below the 85 %.
 HISTORY_SIZE = '8Gi'
 
 #: The recent store's claim, its reservation in its node's pool and the size
@@ -1529,7 +1532,7 @@ def _backup_cronjob(store: Store, *, images: stores.Images) -> k8s.batch.v1.Cron
 
 
 def history_store_spec(*, image: ImagePin, restore: Sequence[Mapping[str, Any]]) -> dict[str, object]:
-    """The history store's vmsingle: its pinned release, for good, in the blockio class, its own memory and claim, the keys.
+    """The history store's vmsingle: its pinned release, its retention, in the blockio class, its own memory and claim, the keys.
 
     The release is pinned by the component, since the operator otherwise runs
     a vmsingle at its own default rather than at the chart's; a tag carrying
@@ -1539,7 +1542,7 @@ def history_store_spec(*, image: ImagePin, restore: Sequence[Mapping[str, Any]])
     """
     return {
         'image': {'repository': image.repository, 'tag': f'{image.tag}@{image.digest}'},
-        'retentionPeriod': stores.HISTORY_RETENTION,
+        'retentionPeriod': conventions.duration(stores.HISTORY_RETENTION),
         **_store_pod(),
         'resources': memory.HISTORY_STORE.resources.rendered(),
         'storage': {

@@ -92,6 +92,10 @@ RUNBOOK = ROOT / 'docs' / 'operations.md'
 #: A fixed moment every case's clock reads.
 NOW = dt.datetime(2026, 11, 21, 8, 0, tzinfo=dt.UTC)
 
+#: The time of the history store's earliest sample, as a query answers it: days
+#: before `NOW`, well inside what the store keeps.
+EARLIEST = f'{(NOW - dt.timedelta(days=4)).timestamp():.0f}'
+
 #: The environment `mise x` starts the drill with: the stack passphrase and
 #: the estate's backend, both from the checkout's slots.
 BASE = {
@@ -405,7 +409,7 @@ def estate() -> Estate:
         'get',
         '--raw',
         cluster.history(readings.EARLIEST_QUERY),
-        reply=done('{"data":{"result":[{"value":[0,"1700000000"]}]}}'),
+        reply=done(f'{{"data":{{"result":[{{"value":[0,"{EARLIEST}"]}}]}}}}'),
     )
     stand.answer('ssh', reply=done())
     stand.answer('credentials', reply=done())
@@ -991,7 +995,7 @@ def _legacy_keys(drill: Drill, keys: Mapping[str, sealing.SealingKey]) -> None:
 def _whole_baselines(drill: Drill) -> None:
     drill.kept(readings.PROTECTED, frozenset({PROTECTED_URN}))
     drill.kept(readings.OUTSIDE, 'digest')
-    drill.kept(readings.METRICS, readings.Metrics(rows=120, earliest='1700000000'))
+    drill.kept(readings.METRICS, readings.Metrics(rows=120, earliest=EARLIEST))
 
 
 # --------------------------------------------------------------------------
@@ -3579,11 +3583,24 @@ def test_a_store_that_came_back_short_is_accepted_by_its_name_and_no_other_store
 
 def test_a_history_short_of_its_baseline_stops_the_step_and_is_not_offered(drill: Drill) -> None:
     _step_9_estate(drill)
-    drill.kept(readings.METRICS, readings.Metrics(rows=150, earliest='1700000000'))
+    drill.kept(readings.METRICS, readings.Metrics(rows=150, earliest=EARLIEST))
 
     assert drill.run('9') == cli.STOPPED
 
     assert drill.person.asked == []
+
+
+@pytest.mark.parametrize(('days', 'back'), [(730, True), (725, True), (690, False), (1, False)], ids=lambda it: str(it))
+def test_a_history_whose_retention_deletes_came_back_where_it_reaches_as_far_as_it_keeps(days: int, back: bool) -> None:
+    """Its earliest sample has moved since the baseline and its oldest rows have gone; a store that starts later than that is short."""
+    baseline = readings.Metrics(rows=1_000, earliest=f'{(NOW - dt.timedelta(days=731)).timestamp():.0f}')
+    reading = readings.Metrics(rows=900, earliest=f'{(NOW - dt.timedelta(days=days)).timestamp():.0f}')
+
+    assert readings.history_back(baseline, reading, now=NOW) is back
+
+
+def test_the_drill_reads_the_history_against_the_retention_it_is_declared_with() -> None:
+    assert monitoring_stores.HISTORY_RETENTION == readings.HISTORY_RETENTION
 
 
 #: A store that came back short, and the same one come back from something else or less far.
