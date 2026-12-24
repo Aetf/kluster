@@ -97,6 +97,9 @@ class Precondition(enum.StrEnum):
     #: merge closes that carries a claim label, so nothing says no dispatch on
     #: it is live.
     RECORD_UNREADABLE = 'record-unreadable'
+    #: A second issue for a session that builds one, or a build by a session
+    #: that holds another issue (§1.3).
+    SESSION_BUILDS = 'session-builds'
     #: The title of an RFC slice's issue, or of the pull request a merge
     #: lands, does not lead with the slice (rfc.md §3.4).
     RFC_TITLE = 'rfc-title'
@@ -210,6 +213,38 @@ def _held(issue: Issue, own: Sequence[record.Dispatch], dispatch: Dispatch) -> R
         held = '; '.join(f'{d.name} by dispatcher session {d.live.session}' for d in others)
         return Refusal(Precondition.CLAIMED, f'#{issue.number} carries live dispatches of another session: {held}')
     return None
+
+
+def _one_issue(dispatch: Dispatch, number: int, claims: Collection[record.Dispatch]) -> list[Refusal]:
+    """The refusal where the session would hold two issues, `number` among them, and build one of them itself.
+
+    `claims` are the live dispatches of every claimed issue whose records
+    read. Whether the session holds an issue whose records do not is
+    unknown, and refuses nothing.
+    """
+    others = [c for c in claims if c.issue != number and c.live.session == dispatch.session]
+    building = next((c for c in others if c.front.session_builds), None)
+    if building is not None:
+        return [
+            Refusal(
+                Precondition.SESSION_BUILDS,
+                f'this session builds #{building.issue} ({building.name}), and a session that builds holds no second '
+                f'issue: claim #{number} once `dispatch merge` or `dispatch abandon {building.issue}` has ended that '
+                f'dispatch or from another session, or claim #{building.issue} again without `session_builds`, which '
+                'gives the build to an agent',
+            )
+        ]
+    if dispatch.brief.front.session_builds and others:
+        held = ', '.join(f'#{n}' for n in sorted({c.issue for c in others}))
+        return [
+            Refusal(
+                Precondition.SESSION_BUILDS,
+                f'the brief says that this session builds #{number}, and the session holds {held}: take '
+                '`session_builds` out of the brief and give the build to an agent, or claim it once `dispatch merge` '
+                'or `dispatch abandon` has ended every other dispatch of the session',
+            )
+        ]
+    return []
 
 
 def _gates(
@@ -401,6 +436,7 @@ def check(
     log.info('reading every live dispatch and open pull request')
     read = ledger.claims(forge)
     claims = [live for found in read.live.values() for live in found]
+    refusals += _one_issue(dispatch, number, claims)
     unknown = [n for n, found in read.live.items() if not found] + list(read.unreadable)
     serial, overlaps = _overlaps(front.owned, number, claims, unknown, forge.pulls(), serialized, text_of)
     refusals += serial

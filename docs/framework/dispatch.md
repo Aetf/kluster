@@ -14,7 +14,7 @@ owner included ([github.md](github.md) §3). Work that can run in
 parallel therefore runs as **one agent per issue, each in its own `jj`
 workspace, each opening its own pull request**. The dispatcher
 commissions the review (§3) and merges; it does not also implement the
-work it dispatched (§1.3).
+work it dispatched, save the one issue a session may build itself (§1.3).
 
 **Path ownership bounds what an agent edits.** Each brief names the
 paths its work owns, and an agent that finds it needs a path outside
@@ -95,6 +95,7 @@ rfc: rfc-008 slice 12   # an RFC slice only: the issue's title leads with it
 workspace: b-s12
 branch: b-s12-blog
 pr: null                # the pull request a review reads, or the one a design opened
+session_builds: false   # true: the session that claims the brief is its builder (§1.3)
 ---
 ```
 
@@ -111,9 +112,11 @@ from a branch the brief did not name, its number as `pr`. A design
 written on its issue opens none, so it names neither, and may own
 nothing. A review's brief carries `pr`, and may own nothing. Every
 brief names a `workspace` or a `branch`, which name its dispatch
-(§2.1). A field outside this block refuses the brief. So does a `done` that holds a
-space and a `#` unquoted, which YAML reads as the start of a comment
-and cuts the sentence at: such a `done` is quoted.
+(§2.1). `session_builds` is a builder's field alone, and a brief that
+leaves it out says that an agent builds. A field outside this block
+refuses the brief. So does a `done` that holds a space and a `#`
+unquoted, which YAML reads as the start of a comment and cuts the
+sentence at: such a `done` is quoted.
 
 **A section is the lines a `§` reference to it lands on**
 ([style/README.md](../style/README.md), "Comments and docs"): those of
@@ -592,8 +595,9 @@ on is deliberately absent: that lives in the agent definitions under
 
 -   **Dispatcher** — the session the operator starts. It commissions
     the work, commissions the review (§3), merges, absorbs its own
-    rebases, files issues and keeps the ledger (§4). It does not design
-    and it does not implement. It does write, though: issue bodies
+    rebases, files issues and keeps the ledger (§4). It does not design,
+    and it implements nothing but the one issue it may build itself
+    (below). It does write, though: issue bodies
     edited in place, briefs, and the commit messages a fold produces
     are all records of decisions already taken. The boundary is between
     designing and recording, not between writing and not writing.
@@ -607,6 +611,25 @@ on is deliberately absent: that lives in the agent definitions under
     request, an explicit brief, and only the paths that brief names.
 
 A dispatcher that finds itself designing has skipped a dispatch.
+
+**A session may build the one issue it drives.** One that has found a
+fault holds the context that another agent would have to read all over
+again. It writes the brief, with `session_builds: true` (§1.1), and
+claims it before it builds anything (`dispatch claim`, §2.1). It is then
+that dispatch's builder: it keeps to the paths the brief owns, in a
+workspace of its own, passes the gate and opens the pull request. It
+writes no report, and what waits for a builder's goes by its last push:
+`dispatch gates` first and then the review (§3), and the head it gives
+`dispatch merge` is the one it read after that push (§4). An appeal of a
+gate's finding stands in a file of its own, which
+`dispatch gates appeal` reads in the report's place.
+
+**A session that builds holds no second issue.** While such a dispatch
+is live, `dispatch claim` refuses the session every other issue, in any
+role, and it refuses `session_builds` to a session that has a live
+dispatch on another issue. On its own issue the session claims as any
+other does. **The review is one of those claims, and it stays another
+agent's**, and that agent closes the rounds of fixes too (§3).
 
 **A checkpoint's landing is dispatched as a builder dispatch whose
 builder is the run** ([pulumi.md](pulumi.md) §3.3): the run of a stack
@@ -1360,11 +1383,16 @@ alone.
 ## 3. Review
 
 A pull request is merged only after an **independent review** — an
-agent that did not write the change, briefed with the diff and nothing
-of the builder's reasoning, so it reads the code the way a stranger
-will. The dispatcher runs it when the builder reports, never while the
-builder is still working, and merges only when it comes back clean or
-its findings are fixed.
+agent that did not write the change, given the change and the brief it
+was built from and nothing of the builder's reasoning, so it reads the
+code the way a stranger will. That holds for a change the session built
+itself (§1.3), whose reasoning is then the session's own: its reviewer
+starts from a prompt alone, and an agent that inherits the session's
+conversation, as a fork of it does, is no reviewer. The review's brief
+gives the path of the one the change was built from, since the prompt of
+a spawn names one brief alone (§2.2). The dispatcher runs the review
+when the builder reports, never while the builder is still working, and
+merges only when it comes back clean or its findings are fixed.
 
 **Both angles are tech-lead dispatches** (§1.3), one reviewer each,
 and they may run in parallel. The dispatcher's own contribution to a
@@ -1414,13 +1442,20 @@ finding is fixed, which is the decision to merge rather than a review
 of its own. A fix round whose change goes beyond what the findings
 asked goes back to a tech lead instead.
 
+**The reviewer closes the round, and not the dispatcher, in two cases**:
+
+-   the session wrote the change itself (§1.3);
+-   the round writes or changes steps that an operator carries out, a
+    runbook's for one, whoever wrote it.
+
 What `dispatch merge` reads of a review is its form, and two things it
 does not check stay with the dispatcher. Who wrote the comment is one:
 every session writes as the operator's account (§1), so a review
 dispatch for the pull request and a comment of the form are all the
-forge can show. Whether the findings are fixed is the other: a review that names
-the head and carries a blocking finding passes the check, and the
-round-closing comment above is where that is settled.
+forge can show, and nothing refuses a session that closes a round which
+is the reviewer's to close. Whether the findings are fixed is the other:
+a review that names the head and carries a blocking finding passes the
+check, and the round-closing comment above is where that is settled.
 
 **`dispatch gates <pr>` runs when the builder reports, before a
 reviewer is commissioned** (§2.1). Its deterministic checks come first,

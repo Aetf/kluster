@@ -599,6 +599,54 @@ def test_a_claim_label_with_no_record_is_ended_on_the_operators_word_and_claimed
     assert ledger.CLAIMED in forge.issues_[17].labels
 
 
+# -- a session that builds -----------------------------------------------------
+
+
+def _says(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> str:
+    """What the one refusal of the claim says."""
+    with pytest.raises(claim.Refused) as refused:
+        _ = claim.claim(forge, dispatch, number, serialized.read(), text_of=CHECKOUT.get)
+    (refusal,) = refused.value.refusals
+    return refusal.detail
+
+
+@pytest.mark.parametrize('role', ['builder', 'design'])
+def test_a_session_that_builds_is_refused_a_second_issue(forge: MemoryForge, role: str) -> None:
+    forge.add(17, PARALLEL, *LABELS)
+    forge.add(23, PARALLEL, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', session_builds='true'), 17)
+    second = _dispatch(23, 'tests/test_two.py', role=role)
+    assert _refused(forge, second, 23) == {Precondition.SESSION_BUILDS}
+    assert '#17' in _says(forge, second, 23)
+    assert _claimed(forge, dataclasses.replace(second, session=OTHER_SESSION), 23)
+    _ = claim.abandon(forge, 17, SESSION, None)
+    _ = claim.abandon(forge, 23, OTHER_SESSION, None)
+    assert _claimed(forge, second, 23)
+
+
+def test_a_session_that_holds_an_issue_builds_no_other_itself(forge: MemoryForge) -> None:
+    forge.add(17, PARALLEL, *LABELS)
+    forge.add(23, PARALLEL, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
+    itself = _dispatch(23, 'tests/test_two.py', session_builds='true')
+    assert _refused(forge, itself, 23) == {Precondition.SESSION_BUILDS}
+    assert '#17' in _says(forge, itself, 23)
+    assert _claimed(forge, _dispatch(23, 'tests/test_two.py'), 23)
+
+
+def test_a_session_that_builds_claims_its_own_issue_again_and_the_review_of_it(forge: MemoryForge) -> None:
+    forge.add(17, PARALLEL, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', session_builds='true'), 17)
+    assert len(_claimed(forge, _dispatch(17, 'tests/', session_builds='true'), 17).records) == 2
+    assert _claimed(forge, _dispatch(17, role='review', pr=924), 17).front.role is brief.Role.REVIEW
+
+
+@pytest.mark.parametrize('role', ['design', 'review'])
+def test_only_a_builders_brief_says_that_the_session_builds(role: str) -> None:
+    with pytest.raises(brief.BriefRefused, match='`session_builds`'):
+        _ = _brief(17, role=role, pr=924, closes='true', session_builds='true')
+
+
 # -- the front matter ----------------------------------------------------------
 
 
@@ -780,6 +828,7 @@ RECORDED: dict[str, object] = {
     'workspace': 'b-30',
     'branch': 'b-30',
     'pr': None,
+    'session_builds': False,
 }
 
 

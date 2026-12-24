@@ -72,6 +72,8 @@ class FrontMatter:
     branch: str | None
     #: The pull request a review reads, or the one a design opened.
     pr: int | None
+    #: Whether the session that claims the brief is its builder (dispatch.md §1.3): a builder's brief alone says so.
+    session_builds: bool = False
 
     def as_json(self) -> dict[str, object]:
         """The fields as the dispatch record carries them."""
@@ -85,6 +87,7 @@ class FrontMatter:
             'workspace': self.workspace,
             'branch': self.branch,
             'pr': self.pr,
+            'session_builds': self.session_builds,
         }
 
 
@@ -191,6 +194,11 @@ def front_matter(raw: object, *, recorded: bool = False) -> FrontMatter:
         problems.append('`closes` is not true or false')
     if closes is None and writer is not None:
         problems.append(f'`closes` is missing, and it decides the issue line of the pull request of {writer}')
+    session_builds = fields.get('session_builds')
+    if session_builds is not None and not isinstance(session_builds, bool):
+        problems.append('`session_builds` is not true or false')
+    if session_builds and ruled is not None and ruled is not Role.BUILDER:
+        problems.append(f"`session_builds` is a builder's field, and the brief's role is {ruled.value}")
     rfc = _optional_str(fields, 'rfc', problems)
     if rfc is not None and not recorded and not RFC_SLICE.fullmatch(rfc):
         problems.append(f'`rfc` is not of the form `rfc-NNN slice N`: {rfc!r}')
@@ -211,6 +219,7 @@ def front_matter(raw: object, *, recorded: bool = False) -> FrontMatter:
         workspace=workspace,
         branch=branch,
         pr=pr,
+        session_builds=session_builds is True,
     )
 
 

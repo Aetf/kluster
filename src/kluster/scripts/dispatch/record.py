@@ -153,7 +153,8 @@ class Record:
             data['overlaps'] = list(self.overlaps)
         if self.front is not None:
             data |= {'front': self.front.as_json(), 'brief': self.brief}
-            summary += f', role `{self.front.role.value}`, done when: {self.front.done}'
+            builds = ', built by that session itself' if self.front.session_builds else ''
+            summary += f', role `{self.front.role.value}`{builds}, done when: {self.front.done}'
         lines = [HEADING, '', summary + '.']
         if self.overlaps:
             lines += ['', 'Overlaps, settled at merge:', *(f'- {overlap}' for overlap in self.overlaps)]
