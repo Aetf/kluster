@@ -757,20 +757,45 @@ rather than a review question.
 Rule (2026-12-13): **a notification is short, and carries enough for
 its reader to decide whether to go and look.** What it carries is
 decided by what its reader does on seeing it: who is in trouble, what
-is wrong, how much, and since when, and then where the response is
-written. So every rule the cluster declares states who its alert is
-about, its `subject`; what is wrong, its `state`, in a few plain words;
-and how much, its `reading`, or none where the alert counts nothing.
-None of the three has a default, and the summary is assembled from the
-first two as `<subject>: <state>`, so every summary opens with the
-subject and a rule that names nobody cannot be written
-(`kluster.components.monitoring.rules`). The subject is a template over
-the alert's labels, or plain text, and reads no value; the reading is
-one over its value; the state holds neither. A subject that reads a
-value, and a state that holds a template, are refused when the rule is
-built, so the summary stays the same for the alert's whole life while
-the reading follows it. Since when is the start time every alert
-carries.
+is wrong, what that means, what to do first, how much, and since when,
+and then where the response is written. So every rule the cluster
+declares states who its alert is about, its `subject`; what is wrong,
+its `title`; what the fault means now for the person reading it, its
+`meaning`; the first thing to do, its `first_step`; and how much, its
+`reading`, or none where the alert counts nothing. None of the five has
+a default (`kluster.components.monitoring.rules`), each is an annotation
+of the alert, and the summary is assembled from the first two as
+`<subject> <title>`, or the title alone where there is no subject. Since
+when is the start time every alert carries.
+
+Rule (2026-12-24): **a subject is the values of the labels that tell one
+alert of its rule from another, joined by punctuation, and no word of
+either language; a rule that raises one alert has none, and its title
+names the thing.**
+
+Rule (2026-12-24): **an alert's text is Chinese and plain: a title of at
+most 16 characters, a meaning and a first step of at most 60 each, one
+line each and no template. The first step is the entry's own first step
+and runs no command the entry's first step does not.** So `BackupStale`
+reads
+
+```text
+subject     app/data（ReplicationSource）
+title       卷备份太久没成功
+meaning     这个卷的备份停在上次成功时，现在坏盘会丢掉那之后写的数据。
+first_step  看这个备份的状态和上次运行的日志。
+reading     已 1d 14h 3m 0s 没成功，允许 36 小时
+summary     app/data（ReplicationSource） 卷备份太久没成功
+```
+
+A title, a meaning or a first step that is blank, runs over one line or
+its length, or holds a template is refused when the rule is built, and
+so is a subject that reads a value or holds anything but punctuation and
+spaces outside its template's actions. No check reads that the words are
+Chinese and plain, that a subject's actions write label values alone, or
+that the first step is the entry's. The reading is the one text that
+moves with the alert's value, so the summary stays the same for the
+alert's whole life.
 
 **An alert's labels are its rule's own and the labels its subject
 names, and no other.** The expression aggregates to what tells one

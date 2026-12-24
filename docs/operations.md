@@ -6415,9 +6415,12 @@ contract the issues and the Home Assistant side are built against:
     relay or the overlay. Every alert in the body
     carries a `tier` label from the census and `summary` and
     `playbook` annotations (`kluster.components.monitoring.rules`):
-    the summary is `<subject>: <state>`, who the alert is about and
-    what is wrong, and a `reading` annotation beside it says how much
-    where the alert counts something (architecture.md §4.3).
+    the summary is `<subject> <title>`, who the alert is about and what
+    is wrong, or the title alone for a rule that raises one alert.
+    Each part a push is written from is an annotation of its own:
+    `subject`, where the rule has one, `title`, `meaning`, `first_step`,
+    and `reading`, how much, where the alert counts something
+    (architecture.md §4.3).
     alertmanager sends an alert's resolution as well as its firing.
     alertmanager posts this automation the cluster's check-in
     and `urgent` alerts alone: every other alert is an issue in the ops
@@ -6435,6 +6438,48 @@ contract the issues and the Home Assistant side are built against:
     resolved alert leaves nothing standing. The automation selects by
     the `tier` label, so the census of `urgent` alerts is the
     cluster's alone (architecture.md §4.3).
+-   **The push's form.** A push to the operator's phone about the
+    cluster or a deployment has one form, in Chinese. The intake
+    automation above does not write it yet: what it lacks is in Home
+    Assistant's package, since every alert carries the annotations the
+    form reads.
+    -   **Title**: what is wrong, short, the alert's `title`. A group of
+        several alerts of one name adds their number, `<title> × <n>`.
+    -   **Message**, one fact per line. First who: each subject with its
+        reading, five at most, and then a line that counts the rest; a
+        rule with no subject has no such line. Then what it means, the
+        `meaning`. Then the `first_step`, after `先做：`. Last, when it
+        started and the alert's name, `<HH:MM> 开始 · <name>`, in the
+        phone's time zone, with the date when it is not today; a rule
+        with no subject puts its reading at the head of this line.
+    -   **Tap**: the page the response is on, which for an alert is its
+        playbook. **Buttons**: at most three, that page first.
+    -   **Tag**: one per thing the push is about, an alert's name or a
+        run, so that a repeat replaces it and the end of that thing
+        withdraws it.
+    -   **Channel**: `kluster` for the cluster's alerts and check-ins,
+        `kluster-deploy` for a deployment, so the phone can treat each
+        its own way.
+    -   **Fallbacks**: every field has a default, down to the alert's
+        name as the title, so an alert that carries nothing but its
+        `alertname` and its `tier` still pushes.
+
+    An alert of a rule with subjects, two of them firing, and one of a
+    rule with none:
+
+    ```text
+    应用实例不足 × 2
+    app/web：就绪 0/1
+    app/db：就绪 1/2
+    能用的实例 10 分钟都少于应有的数，这个服务可能已经停了。
+    先做：看它的状态和事件，找出实例起不来的原因；同时来很多条，多半是一台节点挂了。
+    14:05 开始 · WorkloadShort
+
+    登录检查连不上登录服务
+    所有要登录的应用现在都打不开，已经登录的人也进不去。
+    先做：看登录服务是否在运行、日志里报什么错。
+    5 分钟内 12 次错误 · 14:05 开始 · GateCheckErrors
+    ```
 -   **alertmanager's post to the issue receiver.** The issue receiver,
     `alertmanager-to-github` (`kluster.components.monitoring.issues`),
     runs in `monitoring` and writes the ops repo's issues as the alerts

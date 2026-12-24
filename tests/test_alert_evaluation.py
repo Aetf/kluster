@@ -20,7 +20,7 @@ compares whole and `tests/test_monitoring.py` holds; what a case holds is the
 labels its expression keeps from the series, and the subject and the reading
 as the rule's templates render them, written from the values of those labels
 and of the series, with the summary the rendered subject and the rule's
-state. Each label an alert keeps beyond its rule's own is one its subject
+title. Each label an alert keeps beyond its rule's own is one its subject
 names (`rendered`), which holds every rule to the rule that an alert's labels
 are its rule's own and the labels its subject names. Every rule of a group
 fires in some check, and every alert name but the issue leg's check-in, which
@@ -102,6 +102,7 @@ from kluster.components.monitoring.rules import (
     SCRAPER_DOWN,
     SERVER_LABEL,
     RuleGroup,
+    chinese,
     named,
     rule_group_spec,
     scheduled_job_rules,
@@ -274,7 +275,8 @@ class Alert:
 
     `subject` and `reading` are the rendered text, written from the values
     of the labels kept and of the series; `None` is the rule's own, which a
-    rule whose field reads nothing renders unchanged. `count` stands for
+    rule whose field reads nothing renders unchanged, or a rule that has none
+    does not carry. `count` stands for
     `reading` where the rule's reading is a count alone (`COUNT`): the value
     it renders.
     """
@@ -410,18 +412,19 @@ def timestamp(at: dt.timedelta) -> float:
 def rendered(alert: Alert) -> dict[str, str]:
     """The annotations an alert carries: the rule's, with its subject, summary and reading as the case renders them.
 
-    The summary is the rendered subject and the rule's state after it. The
-    labels the alert keeps beyond its rule's own are each one its subject
+    The summary is the rendered subject and the rule's title after it, or the
+    title alone for a rule with no subject. The labels the alert keeps beyond its rule's own are each one its subject
     names (`rules.named`), so the summary names every label that tells it
     from another alert of its rule.
     """
     annotations: dict[str, str] = dict(alert.rule['annotations'])
-    declared = annotations['subject']
+    declared = annotations.get('subject')
     unnamed = set(alert.kept) - set(alert.rule['labels']) - named(declared)
     assert not unnamed, f'{alert.rule["alert"]} keeps {sorted(unnamed)}, which its subject {declared!r} does not name'
-    subject = declared if alert.subject is None else alert.subject
-    annotations['subject'] = subject
-    annotations['summary'] = subject + annotations['summary'].removeprefix(declared)
+    if alert.subject is not None:
+        assert declared is not None, f'{alert.rule["alert"]} has no subject to render'
+        annotations['subject'] = alert.subject
+        annotations['summary'] = alert.subject + annotations['summary'].removeprefix(declared)
     if alert.reading is not None:
         assert 'reading' in annotations, f'{alert.rule["alert"]} has no reading to render'
         annotations['reading'] = alert.reading
@@ -538,7 +541,7 @@ def alert_channel(group: Group) -> Iterator[Case]:
     labels = {**integration, JOB_LABEL: 'vmalertmanager', 'instance': '10.0.0.3:9093'}
 
     def failed(count: int) -> Alert:
-        subject = f"alertmanager's {integration['integration']} ({integration['reason']})"
+        subject = f'{integration["integration"]}（{integration["reason"]}）'
         return Alert(failing, integration, subject, count=count)
 
     until = _minutes(40)
@@ -778,7 +781,7 @@ def _boots(group: Group) -> Iterator[Case]:
 
     def booted(node: str, boot: dt.timedelta) -> Alert:
         at = dt.datetime.fromtimestamp(timestamp(boot), dt.UTC)
-        return Alert(rule, {'node': node}, node, f'at {at:%Y-%m-%d %H:%M:%S} +0000 UTC')
+        return Alert(rule, {'node': node}, node, f'{at:%Y-%m-%d %H:%M:%S} +0000 UTC 启动')
 
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, rule['alert']) for time in at]
@@ -1030,14 +1033,14 @@ def _container(rule: Rule, pod: str, count: float | None = None) -> Alert:
 
 def _workload(rule: Rule, kind: str, name: str, ready: int, asked: int) -> Alert:
     """The alert of `rule` over the workload `name` of `kind` in the namespace `app`, `ready` of its `asked` replicas ready."""
-    return Alert(rule, {'namespace': 'app', kind: name}, f'app/{name}', f'{ready} of {asked} ready')
+    return Alert(rule, {'namespace': 'app', kind: name}, f'app/{name}', f'就绪 {ready}/{asked}')
 
 
 def _route(rule: Rule, cluster: str, *, reading: str | None = None, count: float | None = None) -> Alert:
     """The alert of `rule` over the route whose backend Envoy names `cluster`, which it names by the backend and the Gateway."""
     gateway, backend = cluster.removeprefix(f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-').split('/')
     namespace, service, port = backend.split('_')
-    return Alert(rule, {'envoy_cluster_name': cluster}, f'{namespace}/{service}:{port} at {gateway}', reading, count)
+    return Alert(rule, {'envoy_cluster_name': cluster}, f'{namespace}/{service}:{port}@{gateway}', reading, count)
 
 
 def _restarts(pod: str, counts: Mapping[dt.timedelta, Point], until: dt.timedelta, target: Labels = KSM) -> Series:
@@ -1400,7 +1403,7 @@ def _front_door(group: Group) -> Iterator[Case]:
             Check(
                 turns + held + 2 * MARGIN,
                 slow['alert'],
-                [Alert(slow, reading=f'p99 {humanized(dt.timedelta(seconds=_seconds(1000, 2500)))}')],
+                [Alert(slow, reading=f'最慢 1%：{humanized(dt.timedelta(seconds=_seconds(1000, 2500)))}')],
             ),
         ],
         samples=[
@@ -1425,7 +1428,13 @@ def _front_door(group: Group) -> Iterator[Case]:
             Check(
                 turns + _pending(routes) + 2 * MARGIN,
                 routes['alert'],
-                [_route(routes, ROUTE_CLUSTER, reading=f'p99 {humanized(dt.timedelta(seconds=_seconds(1000, 2500)))}')],
+                [
+                    _route(
+                        routes,
+                        ROUTE_CLUSTER,
+                        reading=f'最慢 1%：{humanized(dt.timedelta(seconds=_seconds(1000, 2500)))}',
+                    )
+                ],
             ),
             Check(until, slow['alert']),
         ],
@@ -1646,8 +1655,8 @@ def backup_freshness(group: Group) -> Iterator[Case]:
             return Alert(
                 rule,
                 {'namespace': 'app', 'name': name, KIND_LABEL: kind},
-                f'app/{name} ({kind})',
-                f'no success for {humanized(at - last)}, allowed {humanized(age)}',
+                f'app/{name}（{kind}）',
+                f'已 {humanized(at - last)} 没成功，允许 {chinese(age)}',
             )
 
         yield Case(
@@ -1713,9 +1722,9 @@ def _backups_restarted(group: Group) -> Iterator[Case]:
     age = conventions.max_age(retention.period)
 
     def stale(at: dt.timedelta) -> list[Alert]:
-        reading = f'no success for {humanized(at + age + dt.timedelta(hours=1))}, allowed {humanized(age)}'
+        reading = f'已 {humanized(at + age + dt.timedelta(hours=1))} 没成功，允许 {chinese(age)}'
         return [
-            Alert(rule, {'namespace': 'app', 'name': name, KIND_LABEL: kind}, f'app/{name} ({kind})', reading)
+            Alert(rule, {'namespace': 'app', 'name': name, KIND_LABEL: kind}, f'app/{name}（{kind}）', reading)
             for name, kind in (('synced', 'ReplicationSource'), ('never', 'ObjectStore'))
         ]
 
@@ -1958,7 +1967,7 @@ def _claims_filling(filling: Rule) -> Case:
         filling,
         {'namespace': 'blog', 'persistentvolumeclaim': 'full'},
         subject='blog/full',
-        reading='90% of its size in use',
+        reading='已用 90%',
     )
     return Case(
         'ClaimFilling: a claim of `local`, beside a `local-path` one on a full disk',
@@ -1993,14 +2002,14 @@ def _pools_filling(data: Rule, metadata: Rule) -> Case:
                     Alert(
                         data,
                         {'node': first},
-                        subject=f'the thin pool on {first}',
-                        reading='95.5 % of its data space in use',
+                        subject=first,
+                        reading='已用 95.5%，上限 90%',
                     ),
                     Alert(
                         metadata,
                         {'node': second},
-                        subject=f'the thin pool on {second}',
-                        reading='80 % of its metadata space in use',
+                        subject=second,
+                        reading='已用 80%，上限 75%',
                     ),
                 ],
             ),
@@ -2112,7 +2121,7 @@ def certificates(group: Group) -> Iterator[Case]:
         """The certificate's alert at `at`, past its threshold since `crosses`, the grace or the bound it crosses after."""
         bound = CERTIFICATE_RENEWAL_GRACE if name == 'overdue' else CERTIFICATE_NOT_READY_BOUND
         return Alert(
-            rule, {'namespace': 'gateways', 'name': name}, f'gateways/{name}', f'for {humanized(at - crosses + bound)}'
+            rule, {'namespace': 'gateways', 'name': name}, f'gateways/{name}', f'已 {humanized(at - crosses + bound)}'
         )
 
     healthy = _certificate('healthy', until, renewal={start: timestamp(RENEWAL_AHEAD)}, ready=ready)
@@ -2186,7 +2195,7 @@ def metrics_store(group: Group) -> Iterator[Case]:
     labels = {**identity, 'instance': '10.0.0.5:8428', 'pod': 'vmsingle-history-0'}
 
     def ignoring(rows: int) -> Alert:
-        subject = f'{identity[JOB_LABEL]} ({identity["reason"]})'
+        subject = f'{identity[JOB_LABEL]}（{identity["reason"]}）'
         return Alert(rule, identity, subject, count=rows)
 
     # A case's start is the series' first sample, which `increase` reads as a
@@ -2273,8 +2282,8 @@ def log_store(group: Group) -> Iterator[Case]:
 
     def losing(labels: Labels, metric: str) -> Alert:
         kept = identity(labels, metric)
-        where = f' on {kept["node"]}' if 'node' in kept else ''
-        return Alert(rule, kept, f'{kept[JOB_LABEL]}{where} ({kept["reason"]})', count=1)
+        where = f'@{kept["node"]}' if 'node' in kept else ''
+        return Alert(rule, kept, f'{kept[JOB_LABEL]}{where}（{kept["reason"]}）', count=1)
 
     every = [(metric, labels) for metric, agent, store in counts for labels in (agent, store) if labels is not None]
     yield Case(
@@ -2473,7 +2482,7 @@ def _host_root(group: Group) -> Iterator[Case]:
         _root({'nvme1n1p2': {start: 1080}}, rested),
         [
             Check(hold - MARGIN, filling['alert']),
-            Check(hold + MARGIN, filling['alert'], [Alert(filling, reading='9% of its device unallocated')]),
+            Check(hold + MARGIN, filling['alert'], [Alert(filling, reading='未分配 9%')]),
             Check(rested, running_out['alert']),
         ],
     )
@@ -2488,7 +2497,7 @@ def _host_root(group: Group) -> Iterator[Case]:
             Check(
                 empty - _minutes(180),
                 running_out['alert'],
-                [Alert(running_out, reading='6% of its device unallocated')],
+                [Alert(running_out, reading='未分配 6%')],
             ),
         ],
     )
@@ -2508,7 +2517,7 @@ def _host_root(group: Group) -> Iterator[Case]:
         ),
         [
             *(Check(at, running_out['alert']) for at in (back + _minutes(1), back + _minutes(2), falls)),
-            Check(until, running_out['alert'], [Alert(running_out, reading='6.775% of its device unallocated')]),
+            Check(until, running_out['alert'], [Alert(running_out, reading='未分配 6.775%')]),
         ],
     )
     # 9000 bytes in an hour, which the rate alone would take to nothing within
@@ -2538,7 +2547,7 @@ def _host_pools(group: Group) -> Iterator[Case]:
         ],
         [
             Check(turns - MARGIN, name[0]),
-            Check(until, name[0], [Alert(degraded, {'zpool': first}, subject=f'the pool {first} on the homelab host')]),
+            Check(until, name[0], [Alert(degraded, {'zpool': first}, subject=first)]),
             Check(until, name[1]),
         ],
     )
@@ -2551,7 +2560,7 @@ def _host_pools(group: Group) -> Iterator[Case]:
         ],
         [
             Check(turns + hold - MARGIN, name[1]),
-            Check(turns + hold + MARGIN, name[1], [Alert(rule) for rule in unavailable.values()]),
+            Check(turns + hold + MARGIN, name[1], [Alert(rule, subject=pool) for pool, rule in unavailable.items()]),
             Check(until, name[0]),
         ],
     )
@@ -2583,7 +2592,7 @@ def _host_faults(group: Group) -> Case:
                     Alert(
                         stalled,
                         {'model': 'A Drive', 'serial': 'two'},
-                        subject='A Drive two on the homelab host',
+                        subject='A Drive two',
                         count=2,
                     )
                 ],
@@ -2674,7 +2683,7 @@ def _host_memory(group: Group) -> Case:
         [
             Check(rises, rule['alert']),
             Check(rises + hold, rule['alert']),
-            Check(until, rule['alert'], [Alert(rule, reading='waiting 20% of the time')]),
+            Check(until, rule['alert'], [Alert(rule, reading='20% 的时间在等内存')]),
         ],
     )
 
@@ -2696,7 +2705,7 @@ def _host_units(group: Group) -> Case:
             Check(
                 fails + hold + MARGIN,
                 rule['alert'],
-                [Alert(rule, {'name': 'broken.service'}, subject='broken.service on the homelab host')],
+                [Alert(rule, {'name': 'broken.service'}, subject='broken.service')],
             ),
         ],
     )
@@ -2750,10 +2759,10 @@ def _job_alert(rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timede
     """
     kept = {'namespace': job.namespace, 'cronjob': job.cronjob}
     if rule['alert'].endswith('Stale'):
-        reading = f'no success for {humanized(at - since)}, allowed {humanized(conventions.max_age(job.period))}'
+        reading = f'已 {humanized(at - since)} 没成功，允许 {chinese(conventions.max_age(job.period))}'
     else:
         scheduled = dt.datetime.fromtimestamp(timestamp(since), dt.UTC)
-        reading = f'the run scheduled at {scheduled:%Y-%m-%d %H:%M} UTC'
+        reading = f'{scheduled:%Y-%m-%d %H:%M} UTC 排定的那一次'
     return Alert(rule, kept, f'{job.namespace}/{job.cronjob}', reading)
 
 
@@ -3047,7 +3056,7 @@ def scrape_targets(group: Group) -> Iterator[Case]:
 
     def down(job: str, *, at: dt.timedelta) -> Check:
         rule = group.rule(TARGET_DOWN, **{JOB_LABEL: job})
-        return Check(at, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job})])
+        return Check(at, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job}, job)])
 
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, TARGET_DOWN) for time in at]
@@ -3370,8 +3379,8 @@ def etcd(group: Group) -> Iterator[Case]:
         inputs,
         [
             *_quiet(group, slow - MARGIN),
-            Check(fired, stall['alert'], [Alert(stall, node(first), f'etcd on {first}', count=10)]),
-            Check(fired, alone['alert'], [Alert(alone, node(first), f'etcd on {first}')]),
+            Check(fired, stall['alert'], [Alert(stall, node(first), first, count=10)]),
+            Check(fired, alone['alert'], [Alert(alone, node(first), first)]),
         ],
         samples=[
             Sample(
@@ -3403,7 +3412,7 @@ def etcd(group: Group) -> Iterator[Case]:
         members(*nodes[:2], at_minute=slow),
         [
             Check(slow + _pending(lost) - MARGIN, lost['alert']),
-            Check(fired, lost['alert'], [Alert(lost, reading=f'1 of {len(nodes)} members have a leader')]),
+            Check(fired, lost['alert'], [Alert(lost, reading=f'{len(nodes)} 个成员中 1 个有领导者')]),
         ],
         samples=[Sample(late, group.record('etcd_quorum'), [({}, 0)])],
     )
@@ -3452,7 +3461,7 @@ def _etcd_store(group: Group) -> Iterator[Case]:
         ],
         [
             Check(grown - MARGIN, filling),
-            Check(grown + 2 * MARGIN, filling, [Alert(outgrowing, reading='the largest file 1000MiB')]),
+            Check(grown + 2 * MARGIN, filling, [Alert(outgrowing, reading='最大的文件 1000MiB')]),
         ],
     )
     yield Case(
@@ -3466,8 +3475,8 @@ def _etcd_store(group: Group) -> Iterator[Case]:
                 grown,
                 filling,
                 [
-                    Alert(outgrowing, reading='the largest file 600MiB'),
-                    Alert(full, reading="a member's file 58.59% of its quota"),
+                    Alert(outgrowing, reading='最大的文件 600MiB'),
+                    Alert(full, reading='有个成员的文件占上限的 58.59%'),
                 ],
             ),
         ],
@@ -4201,13 +4210,13 @@ def _application_targets(group: Group) -> Iterator[Case]:
         [elsewhere, series('up', instance, {start: 1, stops: 0}, until)],
         [
             *quiet(stops + pending - MARGIN),
-            Check(stops + pending + MARGIN, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job})]),
+            Check(stops + pending + MARGIN, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job}, job)]),
         ],
     )
     yield Case(
         f'{job}: no target ever reports',
         [elsewhere],
-        [*quiet(pending - MARGIN), Check(pending + MARGIN, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job})])],
+        [*quiet(pending - MARGIN), Check(pending + MARGIN, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job}, job)])],
     )
 
 

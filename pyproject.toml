@@ -323,7 +323,9 @@ select = [
 # a security defect.
 # The en dash is typography this tree uses on purpose (`§1–2`, `M0–M4`); the
 # confusable-character rules (RUF001-RUF003) still catch every other lookalike.
-allowed-confusables = ["–"]
+# The rest is the punctuation of the alerts' Chinese text
+# (`kluster.components.monitoring.rules`).
+allowed-confusables = ["–", "，", "：", "（", "）", "；"]
 
 [tool.ruff.lint.flake8-import-conventions]
 # Modules the test harness replaces an attribute of, which are imported as a

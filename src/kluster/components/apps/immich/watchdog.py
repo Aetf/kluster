@@ -158,6 +158,8 @@ def watchdog_job(namespace: str) -> ScheduledJob:
     """The watchdog as the scheduled-job family reads it: its CronJob, its cadence, its deadlines and its playbook."""
     return ScheduledJob(
         alert='ImmichJobSlotWatchdog',
+        does='immich任务看门狗',
+        means='immich 有后台任务卡住（看门狗清理时会重启 immich 并报失败），或看门狗自己没在跑。',
         namespace=namespace,
         cronjob=NAME,
         period=_PERIOD,

@@ -18,17 +18,26 @@ named for each one of a delivered tier, every tier but `heartbeat`
 the playbook rule -- an alert whose response procedure is not written down is
 not shipped (architecture.md §4.3).
 
-**Every summary names who is in trouble and what is wrong, and a reading
-says how much** (architecture.md §4.3). A rule declares its `subject`, its
-`state` and its `reading`, none with a default, and `rule_group_spec`
-renders them as the `subject` and `reading` annotations and the summary,
-`<subject>: <state>`, so a rule that names nobody cannot be written. The
-subject is a template over the alert's labels, or plain text, and reads no
-value; the reading is one over the alert's value, a `query`, and the bounds
-and dates the program holds; and the state, plain words, holds neither. A
-subject that reads a value, and a state that holds a template, are refused
-when the rule is built, so the summary stays the same for the alert's whole
-life while the reading follows it. **An alert's labels are its rule's own
+**An alert says who is in trouble, what is wrong, what that means, what to do
+first, and how much** (architecture.md §4.3). A rule declares its `subject`,
+its `title`, its `meaning`, its `first_step` and its `reading`, none with a
+default, and `rule_group_spec` renders each as the annotation of its name,
+beside the summary, `<subject> <title>`, or the title alone where the rule
+has no subject.
+
+- **A subject is the values of the labels that tell one alert of its rule
+  from another, joined by punctuation, and no word of either language.** A
+  rule that raises one alert has none, and its title names the thing.
+- **An alert's text is Chinese and plain**: a title of at most `TITLE_LENGTH`
+  characters, a meaning and a first step of at most `LINE_LENGTH` each, one
+  line each and no template. The first step is the playbook entry's own first
+  step, and runs no command the entry's first step does not.
+
+The reading is a template over the alert's value, a `query`, and the bounds
+and dates the program holds, and the only text that moves: a subject reads no
+value, so the summary stays the same for the alert's whole life while the
+reading follows it. `AlertRule` refuses what of that form a check can read
+(its docstring says what). **An alert's labels are its rule's own
 and the labels its subject names, and no other** (`named`): the
 expression aggregates to what tells one alert of the rule from another, so
 the summary names each of them, and a restart of an exporter, which changes
@@ -193,6 +202,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -237,6 +247,7 @@ __all__ = (
     'CLAIM_FILLING_SHARE',
     'CLAIM_UNREAD',
     'CLASS_LABEL',
+    'COUNT',
     'DRIVER_REQUESTS',
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
@@ -249,6 +260,7 @@ __all__ = (
     'ISSUE_LEG_WINDOW',
     'KIND_LABEL',
     'KUBECONFIG_COPY',
+    'LINE_LENGTH',
     'LOGS_DROPPED',
     'NODE_BOOTED_WINDOW',
     'PLAYBOOK_URL_ANNOTATION',
@@ -261,11 +273,13 @@ __all__ = (
     'SERVER_LABEL',
     'SLO_ALERTS',
     'TIER_LABEL',
+    'TITLE_LENGTH',
     'VOLUME_RULES',
     'AlertRule',
     'RecordingRule',
     'RuleGroup',
     'ScrapeJob',
+    'chinese',
     'counted',
     'failed',
     'inputs',
@@ -407,38 +421,57 @@ CERTIFICATE_READY_TRANSITION_TIME = 'kube_customresource_certmanager_certificate
 #: holds none, so the summary stays the same for the alert's whole life.
 _VALUE = re.compile(r'\{\{(?:(?!\}\}).)*?(\$value|\.Value\b|\bquery\b)')
 
+#: An action of a template, whole: what is left of a subject without them is
+#: its own text.
+_ACTION = re.compile(r'\{\{.*?\}\}')
+
+#: The most characters a title holds, and a meaning or a first step.
+TITLE_LENGTH = 16
+LINE_LENGTH = 60
+
 #: A label a subject names: `$labels.<name>` in its template.
 _NAMED = re.compile(r'\$labels\.([A-Za-z_][A-Za-z0-9_]*)')
 
 
-def named(subject: str) -> frozenset[str]:
-    """The labels a subject names: each one its template reads off the alert, as `$labels.<name>`."""
-    return frozenset(_NAMED.findall(subject))
+def named(subject: str | None) -> frozenset[str]:
+    """The labels a subject names: each one its template reads off the alert, as `$labels.<name>`; none where there is no subject."""
+    return frozenset(_NAMED.findall(subject or ''))
 
 
 @dataclass(frozen=True, kw_only=True)
 class AlertRule:
     """One alerting rule, with the fields every rule here carries and no default for any of them.
 
-    Refused when built: a blank subject or state, either of them over more
-    than one line, a state that reads a label or a value, and a subject that
-    reads a value.
+    Refused when built: a title, a meaning or a first step that is blank, over
+    more than one line, longer than its bound, or a template; and a subject
+    that is blank or over more than one line, that reads a value, or that
+    holds anything but punctuation and spaces outside its template's actions.
+    A text that holds no `{{` renders as it is written, so the three plain
+    ones cannot fail in vmalert.
     """
 
     alert: str
     expr: str
     tier: Tier
-    subject: str
-    """Who the alert is about: a template over the alert's labels, or plain
-    text where the rule raises one alert. The labels the alert keeps beyond
-    `labels` are the ones it names (`named`)."""
-    state: str
-    """What is wrong, in a few plain words, with no label and no value in it,
-    so the summary, `<subject>: <state>`, holds for the alert's whole life."""
+    subject: str | None
+    """Who the alert is about: the values of the labels that tell it from
+    another alert of its rule, joined by punctuation, as a template over
+    `$labels`; `None` where the rule raises one alert, whose title names the
+    thing. The labels the alert keeps beyond `labels` are the ones it names
+    (`named`)."""
+    title: str
+    """What is wrong, in Chinese, in at most `TITLE_LENGTH` characters."""
+    meaning: str
+    """What the fault means now for the person reading it, in Chinese, in at
+    most `LINE_LENGTH` characters."""
+    first_step: str
+    """The first step of the playbook's entry in plain Chinese, in at most
+    `LINE_LENGTH` characters. It runs no command the entry's first step does
+    not."""
     reading: str | None
     """How much: a count against what is wanted, or a value against its
-    bound, as a template over `$value`, a `query` and the program's own
-    constants; `None` where the alert counts nothing."""
+    bound, as a Chinese template over `$value`, a `query` and the program's
+    own constants; `None` where the alert counts nothing."""
     playbook: Citation
     """Where the response is written. For an alert of either delivered tier,
     `URGENT` or `ROUTINE`, whether the cluster raises it or a workflow does,
@@ -451,18 +484,34 @@ class AlertRule:
     """Labels beside the tier, which tell two alerts of one name apart."""
 
     def __post_init__(self) -> None:
-        for name, text in (('subject', self.subject), ('state', self.state)):
+        plain = (
+            ('title', self.title, TITLE_LENGTH),
+            ('meaning', self.meaning, LINE_LENGTH),
+            ('first step', self.first_step, LINE_LENGTH),
+        )
+        for name, text, most in plain:
             if not text.strip() or '\n' in text:
                 raise ValueError(f'{self.alert}: its {name} is no line of text: {text!r}')
-        if '{{' in self.state:
-            raise ValueError(f'{self.alert}: its state reads a label or a value, which its subject or reading holds')
+            if '{{' in text:
+                raise ValueError(f'{self.alert}: its {name} is a template, which only its subject and reading may be')
+            if len(text) > most:
+                raise ValueError(f'{self.alert}: its {name} is {len(text)} characters, over the {most} it may hold')
+        if self.subject is None:
+            return
+        if not self.subject.strip() or '\n' in self.subject:
+            raise ValueError(f'{self.alert}: its subject is no line of text: {self.subject!r}')
         if _VALUE.search(self.subject):
             raise ValueError(f'{self.alert}: its subject reads a value, which its reading holds')
+        beside = _ACTION.sub('', self.subject)
+        if any(not (it.isspace() or unicodedata.category(it).startswith('P')) for it in beside):
+            raise ValueError(
+                f'{self.alert}: its subject holds {beside!r} beside its labels, where only punctuation goes'
+            )
 
     @property
     def summary(self) -> str:
-        """The alert's one line, its subject and then its state, which every notification of it leads with."""
-        return f'{self.subject}: {self.state}'
+        """The alert's one line, its subject and then its title, or its title alone where it has no subject."""
+        return self.title if self.subject is None else f'{self.subject} {self.title}'
 
 
 @dataclass(frozen=True)
@@ -548,8 +597,10 @@ HEARTBEAT = AlertRule(
     alert='ClusterCheckIn',
     expr=f'sum({_ISSUE_LEG_WRITES})',
     tier=Tier.HEARTBEAT,
-    subject='the cluster',
-    state='evaluating its alerts and delivering them',
+    subject=None,
+    title='集群报到',
+    meaning='一直存在的心跳：集群在检查告警，写 issue 的路也通。不用处理。',
+    first_step='不用处理。',
     reading=None,
     playbook=Citation('docs/operations.md', '4'),
 )
@@ -565,8 +616,10 @@ ISSUE_LEG_CHECK_IN = AlertRule(
     alert='IssueLegCheckIn',
     expr='vector(1)',
     tier=Tier.HEARTBEAT,
-    subject="the cluster's issue leg",
-    state="writing the ops repository's alert issues",
+    subject=None,
+    title='issue 通道心跳',
+    meaning='一直存在的心跳：集群每次改写它，就证明写 issue 的路还通。不用处理。',
+    first_step='不用处理。',
     reading=None,
     playbook=Citation('docs/operations.md', '4'),
 )
@@ -589,8 +642,10 @@ def slo(
     *,
     alert: str,
     tier: Tier,
-    subject: str,
-    state: str,
+    subject: str | None,
+    title: str,
+    meaning: str,
+    first_step: str,
     reading: str | None,
     section: str,
     pending: dt.timedelta | None = None,
@@ -612,7 +667,9 @@ def slo(
         expr=source.budget.breach(source.record),
         tier=tier,
         subject=subject,
-        state=state,
+        title=title,
+        meaning=meaning,
+        first_step=first_step,
         reading=reading,
         playbook=Citation(_SLO_PLAYBOOKS, section),
         pending=pending,
@@ -638,7 +695,7 @@ _QUORUM_LOST = f'({readings.QUORUM_HELD}) == 0'
 #: `_QUORUM_LOST`'s value, 0, does not hold, read by a query of its own, and
 #: nothing where no member reports.
 _LEADERS_READING = (
-    f'{{{{ with query `{readings.LEADERS}` }}}}{{{{ . | first | value }}}} of {readings.MEMBERS} members have a leader'
+    f'{{{{ with query `{readings.LEADERS}` }}}}{readings.MEMBERS} 个成员中 {{{{ . | first | value }}}} 个有领导者'
     '{{ end }}'
 )
 
@@ -692,36 +749,46 @@ def _replicas(*, ready: bool) -> str:
 #: across a restart of it.
 _REPLICAS_READING = (
     f'{{{{ with {_replicas(ready=True)} }}}}{{{{ $ready := . | first | value }}}}'
-    f'{{{{ with {_replicas(ready=False)} }}}}{{{{ $ready }}}} of {{{{ . | first | value }}}} ready{{{{ end }}}}{{{{ end }}}}'
+    f'{{{{ with {_replicas(ready=False)} }}}}就绪 {{{{ $ready }}}}/{{{{ . | first | value }}}}{{{{ end }}}}{{{{ end }}}}'
 )
 
 #: A route at the front door, by the backend Envoy names its cluster for and
 #: the Gateway: `gateways/cilium-gateway-internet-gw/app_web_8080` reads as
-#: `app/web:8080 at internet-gw` (`readings.ROUTES`). A name of another form
+#: `app/web:8080@internet-gw` (`readings.ROUTES`). A name of another form
 #: reads as Envoy writes it.
 _ROUTE_SUBJECT = (
-    '{{ reReplaceAll "^[^/]+/cilium-gateway-([^/]+)/([^_]+)_(.+)_([0-9]+)$" "$2/$3:$4 at $1" '
-    '$labels.envoy_cluster_name }}'
+    '{{ reReplaceAll "^[^/]+/cilium-gateway-([^/]+)/([^_]+)_(.+)_([0-9]+)$" "$2/$3:$4@$1" $labels.envoy_cluster_name }}'
 )
 
-_GATE_CHECK = "the gate's ExternalAuth check"
-
 #: A percentile in seconds, as the slow alerts read it.
-_P99 = 'p99 {{ $value | humanizeDuration }}'
+_P99 = '最慢 1%：{{ $value | humanizeDuration }}'
 
-
-def _count(what: str, window: dt.timedelta) -> str:
-    """A reading of how many of `what` the alert's value counts within `window`."""
-    return f'{what} in {conventions.duration(window)}: {{{{ $value | humanize }}}}'
-
+#: A count the alert's value holds, as a reading writes it.
+COUNT = '{{ $value | humanize }}'
 
 #: An age the alert's value holds, in seconds.
 _AGE = '{{ $value | humanizeDuration }}'
 
+#: The units a length is written in, largest first.
+_UNITS = (
+    ('天', dt.timedelta(days=1)),
+    ('小时', dt.timedelta(hours=1)),
+    ('分钟', dt.timedelta(minutes=1)),
+    ('秒', dt.timedelta(seconds=1)),
+)
 
-def _humanized(length: dt.timedelta) -> str:
-    """A length the program holds, written as `_AGE` writes the alert's value, so a bound and an age read alike."""
-    return f'{{{{ {int(length.total_seconds())} | humanizeDuration }}}}'
+
+def chinese(length: dt.timedelta) -> str:
+    """A length the program holds, a window or a bound, as an alert's text writes it: `36 小时`, `10 天 12 小时`.
+
+    The largest unit it holds at least two of, or exactly one, and then what
+    is left of it, so a day and a half reads in hours.
+    """
+    for unit, one in _UNITS:
+        count, rest = divmod(length, one)
+        if count > 1 or (count == 1 and not rest):
+            return f'{count} {unit}' + (f' {chinese(rest)}' if rest else '')
+    raise ValueError(f'{length} is no positive whole number of seconds')
 
 
 _RESTARTS = _reading('container_restarts', dt.timedelta(hours=2))
@@ -742,9 +809,11 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='EtcdDiskStall',
                 expr=f'{_reading("etcd_wal_fsyncs_over_1s", _FIVE).record}{{{readings.CONTROL_PLANE}}} > 0',
                 tier=Tier.ROUTINE,
-                subject='etcd on {{ $labels.node }}',
-                state='a WAL fsync took over a second',
-                reading=_count('fsyncs over a second', _FIVE),
+                subject='{{ $labels.node }}',
+                title='集群数据库写盘慢',
+                meaning='这台控制面写盘超过 1 秒；持续下去会频繁换领导者，集群写入变慢或失败。',
+                first_step='在仪表盘上把这台的磁盘和集群数据库放在一起看。',
+                reading=f'{chinese(_FIVE)}内 {COUNT} 次',
                 playbook=Citation(_SLO_PLAYBOOKS, '8.1'),
             ),
             # Quorum lost is the control plane's objective breached (nodes.md
@@ -757,8 +826,10 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='EtcdNoLeader',
                 expr=_QUORUM_LOST,
                 tier=Tier.URGENT,
-                subject='etcd',
-                state='no quorum of its members has a leader',
+                subject=None,
+                title='集群停写：数据库失去多数',
+                meaning='集群的一切改动都停了，不能部署、调度或重启应用；正在跑的应用暂时不受影响。',
+                first_step='看三台控制面还有几台在运行；两台都停了，按「法定人数丢失」那一节处理。',
                 reading=_LEADERS_READING,
                 playbook=Citation(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
@@ -767,8 +838,10 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='EtcdNoLeader',
                 expr=f'max by (node) ({_HAS_LEADER}) == 0 unless on() ({_QUORUM_LOST})',
                 tier=Tier.ROUTINE,
-                subject='etcd on {{ $labels.node }}',
-                state='no leader',
+                subject='{{ $labels.node }}',
+                title='集群数据库成员失联',
+                meaning='这台控制面的数据库成员 1 分钟没有领导者，它那里的请求在失败；其余成员照常工作。',
+                first_step='先确认是不是计划内的升级或重启在挪领导者；不是的话，看各成员眼中的领导者。',
                 reading=None,
                 playbook=Citation(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
@@ -779,18 +852,22 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='EtcdStoreFilling',
                 expr=f'max({_STORE_FILE}) > {_STORE_OUTGROWING}',
                 tier=Tier.ROUTINE,
-                subject='etcd',
-                state='its store is outgrowing its snapshots',
-                reading='the largest file {{ $value | humanize1024 }}B',
+                subject=None,
+                title='集群数据库文件偏大',
+                meaning='数据库文件已超过每小时快照容量的一半；文件涨到那个容量时快照会停，恢复演练停得更早。',
+                first_step='运行 talosctl etcd status，看文件里有多少是真正在用的。',
+                reading='最大的文件 {{ $value | humanize1024 }}B',
                 playbook=Citation(_SLO_PLAYBOOKS, '8.8'),
             ),
             AlertRule(
                 alert='EtcdStoreFilling',
                 expr=f'max({_STORE_FILE} / on (node) {_STORE_QUOTA}) > {_STORE_QUOTA_SHARE}',
                 tier=Tier.URGENT,
-                subject='etcd',
-                state='its store is past half of its quota',
-                reading="a member's file {{ $value | humanizePercentage }} of its quota",
+                subject=None,
+                title='集群数据库已用过半',
+                meaning='文件超过上限的一半，每小时的快照已经停了；写满后集群的一切改动都会停，正在跑的应用暂时不受影响。',
+                first_step='运行 talosctl etcd status，看是否已报 NOSPACE，再找出是什么在占空间。',
+                reading='有个成员的文件占上限的 {{ $value | humanizePercentage }}',
                 playbook=Citation(_SLO_PLAYBOOKS, '8.8'),
             ),
         ),
@@ -800,8 +877,10 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='ContainerRestartLoop',
                 tier=Tier.ROUTINE,
                 subject=_CONTAINER_SUBJECT,
-                state='restarting',
-                reading=_count('restarts', _RESTARTS.window),
+                title='容器反复重启',
+                meaning=f'这个容器 {chinese(_RESTARTS.window)}内重启了不止一次，它的服务时有时无。',
+                first_step='看 pod 的事件和上一次运行的日志。',
+                reading=f'{chinese(_RESTARTS.window)}内重启 {COUNT} 次',
                 section='13.1',
             ),
             slo(
@@ -809,7 +888,9 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='ContainerOomKilled',
                 tier=Tier.ROUTINE,
                 subject=_CONTAINER_SUBJECT,
-                state='killed for its memory',
+                title='容器因内存超限被杀',
+                meaning='这个容器用的内存超过了上限，被杀掉后重启。',
+                first_step='比较它用的内存和上限：是用量真涨了，还是上限设低了。',
                 reading=None,
                 section='13.2',
             ),
@@ -818,7 +899,9 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='WorkloadShort',
                 tier=Tier.URGENT,
                 subject=_WORKLOAD_SUBJECT,
-                state='short of its ready replicas',
+                title='应用实例不足',
+                meaning=f'能用的实例 {chinese(_TEN)}都少于应有的数，这个服务可能已经停了。',
+                first_step='看它的状态和事件，找出实例起不来的原因；同时来很多条，多半是一台节点挂了。',
                 reading=_REPLICAS_READING,
                 section='13.3',
             ),
@@ -826,9 +909,11 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 _reading('gate_check_errors', _FIVE),
                 alert='GateCheckErrors',
                 tier=Tier.URGENT,
-                subject=_GATE_CHECK,
-                state='failing to reach the portal',
-                reading=_count('errors', _FIVE),
+                subject=None,
+                title='登录检查连不上登录服务',
+                meaning='所有要登录的应用现在都打不开，已经登录的人也进不去。',
+                first_step='看登录服务是否在运行、日志里报什么错。',
+                reading=f'{chinese(_FIVE)}内 {COUNT} 次错误',
                 section='13.4',
                 pending=_TEN,
             ),
@@ -836,8 +921,10 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 _reading('gate_check_seconds', _FIVE),
                 alert='GateCheckSlow',
                 tier=Tier.ROUTINE,
-                subject=_GATE_CHECK,
-                state='answered slower than 1 s at the 99th percentile',
+                subject=None,
+                title='登录检查变慢',
+                meaning='每个要登录的请求都要等登录检查，现在最慢的 1% 超过 1 秒。',
+                first_step='在仪表盘上看登录服务那一行：密码验证是不是太多。',
                 reading=_P99,
                 section='13.5',
                 pending=_TEN,
@@ -847,8 +934,10 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='RouteErrors',
                 tier=Tier.URGENT,
                 subject=_ROUTE_SUBJECT,
-                state='answering server errors',
-                reading=_count('server errors', _FIVE),
+                title='对外服务在报错',
+                meaning=f'{chinese(_TEN)}以来，从外面访问这个服务一直收到服务器错误。',
+                first_step='先看错误码：503 多半是后端没在运行，500 是应用自己出错。',
+                reading=f'{chinese(_FIVE)}内 {COUNT} 次错误',
                 section='13.6',
                 pending=_TEN,
             ),
@@ -857,7 +946,9 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='RouteSlow',
                 tier=Tier.ROUTINE,
                 subject=_ROUTE_SUBJECT,
-                state='answered slower than 1 s at the 99th percentile',
+                title='对外服务变慢',
+                meaning='从外面访问这个服务，最慢的 1% 请求超过 1 秒。',
+                first_step='在仪表盘上看它的线：一直高，就是后端自己慢。',
                 reading=_P99,
                 section='13.7',
                 pending=_TEN,
@@ -904,9 +995,11 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
         alert='BackupStale',
         expr=f'time() - max by (namespace, name, {KIND_LABEL}) ({last}) > {retention.max_age}',
         tier=Tier.ROUTINE,
-        subject=f'{{{{ $labels.namespace }}}}/{{{{ $labels.name }}}} ({{{{ $labels.{KIND_LABEL} }}}})',
-        state=f'older than its {retention.name} class allows',
-        reading=f'no success for {_AGE}, allowed {_humanized(conventions.max_age(retention.period))}',
+        subject=f'{{{{ $labels.namespace }}}}/{{{{ $labels.name }}}}（{{{{ $labels.{KIND_LABEL} }}}}）',
+        title='卷备份太久没成功',
+        meaning='这个卷的备份停在上次成功时，现在坏盘会丢掉那之后写的数据。',
+        first_step='看这个备份的状态和上次运行的日志。',
+        reading=f'已 {_AGE} 没成功，允许 {chinese(conventions.max_age(retention.period))}',
         playbook=Citation('docs/cluster/storage.md', '5'),
         labels={CLASS_LABEL: retention.name},
     )
@@ -947,7 +1040,9 @@ BACKUP_EMPTY = AlertRule(
     expr=f'{_of_claims(CLAIM_FILES)} == 0',
     tier=Tier.ROUTINE,
     subject=_CLAIM_SUBJECT,
-    state='its last copy is empty',
+    title='最新备份是空的',
+    meaning='最新一份备份里没有文件，用它恢复只会得到一个空卷。',
+    first_step='看这次备份的同步记录，确认它读的是应用真正写数据的地方。',
     reading=None,
     pending=conventions.STANDARD.period + dt.timedelta(hours=1),
     playbook=_COPY_PLAYBOOK,
@@ -960,7 +1055,9 @@ BACKUP_FILES_UNREAD = AlertRule(
     expr=f'{_of_claims(CLAIM_UNREAD)} > 0',
     tier=Tier.ROUTINE,
     subject=_CLAIM_SUBJECT,
-    state='what its last copy read is unknown, and may be nothing',
+    title='最新备份读了多少不清楚',
+    meaning='备份成功了，但看不出它读到多少文件，可能是空的。',
+    first_step='像「最新备份是空的」那样，看这次同步的状态记录。',
     reading=None,
     playbook=_COPY_PLAYBOOK,
 )
@@ -1006,8 +1103,10 @@ def stale(job: ScheduledJob) -> AlertRule:
         expr=f'time() - {_last_success(job)} > {conventions.duration(conventions.max_age(job.period))}',
         tier=Tier.ROUTINE,
         subject=_JOB_SUBJECT,
-        state='no success for one and a half of its periods',
-        reading=f'no success for {_AGE}, allowed {_humanized(conventions.max_age(job.period))}',
+        title=f'{job.does}太久没成功',
+        meaning=job.means,
+        first_step='先处理同时来的「失败」告警；没有的话，看这个定时任务是否被暂停、最近有没有排上。',
+        reading=f'已 {_AGE} 没成功，允许 {chinese(conventions.max_age(job.period))}',
         playbook=job.playbook,
     )
 
@@ -1029,8 +1128,10 @@ def failed(job: ScheduledJob) -> AlertRule:
         ),
         tier=Tier.ROUTINE,
         subject=_JOB_SUBJECT,
-        state='its last run failed',
-        reading='the run scheduled at {{ ($value | toTime).Format "2006-01-02 15:04 MST" }}',
+        title=f'{job.does}失败',
+        meaning=job.means,
+        first_step='看上次运行的日志，找出失败的那一步。',
+        reading='{{ ($value | toTime).Format "2006-01-02 15:04 MST" }} 排定的那一次',
         playbook=job.playbook,
         pending=job.deadline,
     )
@@ -1092,8 +1193,10 @@ CERTIFICATE_RENEWAL_OVERDUE = AlertRule(
     ),
     tier=Tier.ROUTINE,
     subject='{{ $labels.namespace }}/{{ $labels.name }}',
-    state='overdue for renewal, or not ready',
-    reading=f'for {_AGE}',
+    title='证书没按时续期',
+    meaning='这张证书过了续期时间一天还没续上，或两小时没就绪；到期后用它的网站会打不开。',
+    first_step='运行 cmctl status certificate，看它卡在哪一步。',
+    reading=f'已 {_AGE}',
     playbook=Citation('docs/operations.md', '14.1'),
 )
 
@@ -1147,9 +1250,11 @@ LOGS_DROPPED = AlertRule(
         )
     ),
     tier=Tier.ROUTINE,
-    subject=f'{{{{ $labels.{JOB_LABEL} }}}}{{{{ with $labels.node }}}} on {{{{ . }}}}{{{{ end }}}} ({{{{ $labels.{_CAUSE_LABEL} }}}})',
-    state='losing lines on their way into the log store',
-    reading=_count('lines lost', _LOGS_DROPPED_WINDOW),
+    subject=f'{{{{ $labels.{JOB_LABEL} }}}}{{{{ with $labels.node }}}}@{{{{ . }}}}{{{{ end }}}}（{{{{ $labels.{_CAUSE_LABEL} }}}}）',
+    title='日志在丢失',
+    meaning='有日志没进日志库，事后查问题会缺这一段。',
+    first_step='先看原因，处理步骤里每种原因各有一条。',
+    reading=f'{chinese(_LOGS_DROPPED_WINDOW)}内丢 {COUNT} 行',
     playbook=Citation('docs/operations.md', '15.1'),
 )
 
@@ -1214,7 +1319,7 @@ def _of_driver(metric: str, *matchers: str) -> str:
 #: listing that failed. With it go:
 #:
 #: - in this module, `DRIVER_REQUESTS` and `POOL_READ_WINDOW`; in `PoolMissing`,
-#:   the join to this, the half of `state` on figures that stand still and the
+#:   the join to this, the half of `meaning` on figures that stand still and the
 #:   half of the rule's comment on the window; and the same half of what the
 #:   module's docstring says of `PoolMissing`;
 #: - in `components.monitoring.TOPOLVM_NODE_ENDPOINT`, the count's name in the
@@ -1274,15 +1379,17 @@ def _claim_filling() -> str:
 _POOL_PLAYBOOK = Citation('docs/operations.md', '12.3')
 
 
-def _pool_filling(space: str, percent: str, bound: int) -> AlertRule:
+def _pool_filling(space: str, percent: str, bound: int, *, title: str, meaning: str) -> AlertRule:
     """`PoolFilling` for one of a pool's two spaces, past `bound` percent of it."""
     return AlertRule(
         alert='PoolFilling',
         expr=f'max by (node) ({_of_driver(percent)}) > {bound}',
         tier=Tier.ROUTINE,
-        subject='the thin pool on {{ $labels.node }}',
-        state=f'its {space} space is filling',
-        reading=f'{{{{ $value | humanize }}}} % of its {space} space in use',
+        subject='{{ $labels.node }}',
+        title=title,
+        meaning=meaning,
+        first_step='列出池里的卷和各自写了多少，找出谁在涨。',
+        reading=f'已用 {COUNT}%，上限 {bound}%',
         playbook=_POOL_PLAYBOOK,
         pending=dt.timedelta(minutes=15),
         labels={'space': space},
@@ -1298,7 +1405,9 @@ VOLUME_RULES: tuple[AlertRule, ...] = (
         expr=_claim_pending(),
         tier=Tier.ROUTINE,
         subject=_PVC_SUBJECT,
-        state='still pending, with a pod waiting to mount it',
+        title='卷一直没分到存储',
+        meaning='有应用在等这个卷，30 分钟还没分到，那个应用起不来。',
+        first_step='看这个卷和等它的 pod 的事件，找出为什么分不到。',
         reading=None,
         playbook=Citation('docs/operations.md', '12.2'),
         pending=dt.timedelta(minutes=30),
@@ -1308,8 +1417,10 @@ VOLUME_RULES: tuple[AlertRule, ...] = (
         expr=_claim_filling(),
         tier=Tier.ROUTINE,
         subject=_PVC_SUBJECT,
-        state='its volume is filling',
-        reading='{{ $value | humanizePercentage }} of its size in use',
+        title='卷快满了',
+        meaning=f'已用超过 {CLAIM_FILLING_SHARE:.0%}，满了以后应用写不进数据。',
+        first_step='看是什么在占空间：正常增长就扩容，异常就清理。',
+        reading='已用 {{ $value | humanizePercentage }}',
         playbook=Citation('docs/operations.md', '12.4'),
         pending=dt.timedelta(minutes=15),
     ),
@@ -1320,8 +1431,20 @@ VOLUME_RULES: tuple[AlertRule, ...] = (
     # can map, so three quarters of it is past anything they explain, with the
     # group's free extents still there to grow it into (cluster/storage.md
     # §3.4).
-    _pool_filling('data', POOL_DATA_PERCENT, 90),
-    _pool_filling('metadata', POOL_METADATA_PERCENT, 75),
+    _pool_filling(
+        'data',
+        POOL_DATA_PERCENT,
+        90,
+        title='本地存储池数据快满',
+        meaning='这台节点的本地卷共用这个池，满了以后它们会同时写不进去。',
+    ),
+    _pool_filling(
+        'metadata',
+        POOL_METADATA_PERCENT,
+        75,
+        title='本地存储池元数据快满',
+        meaning='元数据满了，这台节点的本地卷也会同时写不进去。',
+    ),
     # A node whose driver answers, and which serves no thin pool or has not
     # read its pool within the window (`_POOL_READ`). The hold is past the ten
     # minutes the driver takes to see a pool built after it started. A driver
@@ -1336,7 +1459,9 @@ VOLUME_RULES: tuple[AlertRule, ...] = (
         ),
         tier=Tier.ROUTINE,
         subject='{{ $labels.node }}',
-        state='serves no thin pool, or its figures stand still',
+        title='本地存储池不见了',
+        meaning='这台节点没提供本地存储池，或它的数字停住了，「快满」告警因此不会响。',
+        first_step='看建池的那个容器给出的结论。',
         reading=None,
         playbook=_POOL_PLAYBOOK,
         pending=dt.timedelta(minutes=30),
@@ -1370,7 +1495,13 @@ HOST_MEMORY_WINDOW = dt.timedelta(minutes=5)
 #: long an alert over one stays firing after the last it counted.
 HOST_FAULT_WINDOW = dt.timedelta(hours=1)
 
-_HOST = 'the homelab host'
+#: What the loss of each of the host's pools means.
+_POOL_LOST = MappingProxyType(
+    {
+        'fast': 'worker 的数据盘在这个池上：worker 的应用写不了数据，重启后 worker 起不来。',
+        'nas': '挂 NAS 的应用现在都在出错。',
+    }
+)
 
 
 def _host_playbook(section: str) -> Citation:
@@ -1412,7 +1543,7 @@ _ROOT_SHARE = f'{_of_root(_of_host(homelab_host.BTRFS_UNUSED))} / {_of_root(_of_
 #: written on a clock of its own.
 _COUNTS_WRITTEN = _of_host(homelab_host.TEXTFILE_TIME, f'file="{homelab_host.KERNEL_LOG_FILE}"')
 
-_ROOT_READING = '{{ $value | humanizePercentage }} of its device unallocated'
+_ROOT_READING = '未分配 {{ $value | humanizePercentage }}'
 
 
 def _host_faults(metric: str, by: str) -> str:
@@ -1432,8 +1563,10 @@ def _host_pool_unavailable(pool: str) -> AlertRule:
         alert='HostPoolUnavailable',
         expr=f'{_HOST_ANSWERS} unless on () (max({serving}) == 1)',
         tier=Tier.URGENT,
-        subject=f'the pool {pool} on {_HOST}',
-        state='not imported, or serving nothing',
+        subject='{{ $labels.zpool }}',
+        title='存储池不可用',
+        meaning=_POOL_LOST[pool],
+        first_step=f'在家里服务器上运行 zpool status {pool}。',
         reading=None,
         playbook=_host_playbook('7.3'),
         # Past a scrape that the exporter's ZFS collector failed in.
@@ -1448,8 +1581,10 @@ HOST_RULES: tuple[AlertRule, ...] = (
         alert='HostRootDiskFilling',
         expr=f'{_ROOT_SHARE} < {HOST_ROOT_MARGIN}',
         tier=Tier.ROUTINE,
-        subject=f'the root filesystem of {_HOST}',
-        state='running low on unallocated space',
+        subject=None,
+        title='家里服务器系统盘空间不足',
+        meaning=f'系统盘未分配空间不到 {HOST_ROOT_MARGIN:.0%}；用完时 worker 虚拟机会被暂停。',
+        first_step='在家里服务器上看系统盘的未分配空间，找出是什么在占。',
         reading=_ROOT_READING,
         playbook=_host_playbook('7.1'),
         pending=dt.timedelta(minutes=30),
@@ -1463,8 +1598,10 @@ HOST_RULES: tuple[AlertRule, ...] = (
         alert='HostRootDiskRunningOut',
         expr=f'{_ROOT_SHARE} < {HOST_ROOT_MARGIN} and on () {_root_unused_ahead()} <= 0',
         tier=Tier.URGENT,
-        subject=f'the root filesystem of {_HOST}',
-        state='out of unallocated space within hours, which pauses the worker',
+        subject=None,
+        title='家里服务器系统盘几小时内会满',
+        meaning=f'照最近一小时的速度 {chinese(HOST_ROOT_AHEAD)}内用完；用完时 worker 虚拟机会被暂停，告警也跟着停。',
+        first_step='在家里服务器上看系统盘的未分配空间，几分钟后再看是否还在减少。',
         reading=_ROOT_READING,
         playbook=_host_playbook('7.1'),
         # Past the first minutes of a series, where one chunk taken is a rate
@@ -1482,17 +1619,21 @@ HOST_RULES: tuple[AlertRule, ...] = (
             f' * on (device) group_left (model, serial) {_of_host(homelab_host.NVME_INFO)})'
         ),
         tier=Tier.ROUTINE,
-        subject=f'{{{{ $labels.model }}}} {{{{ $labels.serial }}}} on {_HOST}',
-        state='commands to it are timing out',
-        reading=_count('commands timed out', HOST_FAULT_WINDOW),
+        subject='{{ $labels.model }} {{ $labels.serial }}',
+        title='家里服务器有块硬盘卡住',
+        meaning='发往这块盘的命令在超时，盘可能快坏了，上面的数据有风险。',
+        first_step='在家里服务器的内核日志里查这块盘的超时记录。',
+        reading=f'{chinese(HOST_FAULT_WINDOW)}内超时 {COUNT} 次',
         playbook=_host_playbook('7.2'),
     ),
     AlertRule(
         alert='HostPoolDegraded',
         expr=f'max by (zpool) ({_of_host(homelab_host.POOL_STATE, 'state="degraded"')}) == 1',
         tier=Tier.ROUTINE,
-        subject=f'the pool {{{{ $labels.zpool }}}} on {_HOST}',
-        state='serving with less redundancy than it was built with',
+        subject='{{ $labels.zpool }}',
+        title='存储池少了冗余',
+        meaning='池还在工作，但有盘缺失或坏了；再坏一块就可能丢数据。',
+        first_step='在家里服务器上运行 zpool status，看是哪块盘。',
         reading=None,
         playbook=_host_playbook('7.3'),
     ),
@@ -1504,9 +1645,11 @@ HOST_RULES: tuple[AlertRule, ...] = (
             f' > {HOST_MEMORY_STALLED_SHARE}'
         ),
         tier=Tier.ROUTINE,
-        subject=_HOST,
-        state='every task on it is waiting for memory',
-        reading='waiting {{ $value | humanizePercentage }} of the time',
+        subject=None,
+        title='家里服务器内存紧张',
+        meaning='机器上的任务都在等内存，它和上面的虚拟机会变得很慢。',
+        first_step='在家里服务器上看哪些进程和虚拟机占内存最多。',
+        reading='{{ $value | humanizePercentage }} 的时间在等内存',
         playbook=_host_playbook('7.4'),
         pending=dt.timedelta(minutes=15),
     ),
@@ -1514,17 +1657,21 @@ HOST_RULES: tuple[AlertRule, ...] = (
         alert='HostOutOfMemory',
         expr=_host_faults(homelab_host.OOM_KILLS, ''),
         tier=Tier.ROUTINE,
-        subject=_HOST,
-        state='out of memory, so its kernel is killing processes',
-        reading=_count('processes killed', HOST_FAULT_WINDOW),
+        subject=None,
+        title='家里服务器内存耗尽',
+        meaning='系统在杀进程腾内存，被杀的可能是 worker 或 Home Assistant。',
+        first_step='在家里服务器的内核日志里查被杀的是什么。',
+        reading=f'{chinese(HOST_FAULT_WINDOW)}内杀了 {COUNT} 个进程',
         playbook=_host_playbook('7.4'),
     ),
     AlertRule(
         alert='HostUnitFailed',
         expr=f'max by (name) ({_of_host(homelab_host.UNIT_STATE, 'state="failed"')}) == 1',
         tier=Tier.ROUTINE,
-        subject=f'{{{{ $labels.name }}}} on {_HOST}',
-        state='failed',
+        subject='{{ $labels.name }}',
+        title='家里服务器上的服务失败',
+        meaning='这个系统服务停在失败状态，它负责的事没有在做。',
+        first_step='在家里服务器上用 systemctl status 看这个服务。',
         reading=None,
         playbook=_host_playbook('7.5'),
         pending=dt.timedelta(minutes=10),
@@ -1543,8 +1690,10 @@ HOST_RULES: tuple[AlertRule, ...] = (
             f' <= {conventions.duration(conventions.max_age(homelab_host.KERNEL_LOG_PERIOD))})'
         ),
         tier=Tier.ROUTINE,
-        subject=f'the kernel-log counter of {_HOST}',
-        state='writing no counts, so the alerts that read them are silent',
+        subject=None,
+        title='家里服务器内核日志计数停了',
+        meaning='「硬盘卡住」和「内存耗尽」两个告警读它的数，现在都不会响。',
+        first_step='在家里服务器上看内核日志计数器的定时器和上次运行。',
         reading=None,
         playbook=_host_playbook('7.6'),
         pending=dt.timedelta(minutes=10),
@@ -1566,8 +1715,11 @@ def _rule_spec(rule: AlertRule | RecordingRule) -> dict[str, object]:
         **({'for': conventions.duration(rule.pending)} if rule.pending is not None else {}),
         'labels': {**rule.labels, TIER_LABEL: rule.tier.value},
         'annotations': {
-            'subject': rule.subject,
+            **({'subject': rule.subject} if rule.subject is not None else {}),
             'summary': rule.summary,
+            'title': rule.title,
+            'meaning': rule.meaning,
+            'first_step': rule.first_step,
             **({'reading': rule.reading} if rule.reading is not None else {}),
             'playbook': str(rule.playbook),
             PLAYBOOK_URL_ANNOTATION: playbook_url(rule.playbook),
@@ -1638,9 +1790,11 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 alert='AlertNotificationsFailing',
                 expr=f'sum by (integration, reason) (increase(alertmanager_notifications_failed_total[{_NOTIFICATIONS}])) > 0',
                 tier=Tier.ROUTINE,
-                subject="alertmanager's {{ $labels.integration }} ({{ $labels.reason }})",
-                state='failing to deliver notifications',
-                reading=_count('failed notifications', _NOTIFICATIONS_WINDOW),
+                subject='{{ $labels.integration }}（{{ $labels.reason }}）',
+                title='告警通知发不出去',
+                meaning='有推送或 issue 没送到；Home Assistant 那边失败时，紧急告警不会响。',
+                first_step='看告警发送程序的日志：被拒多半是 Home Assistant，服务器错误是写 issue 那边。',
+                reading=f'{chinese(_NOTIFICATIONS_WINDOW)}内失败 {COUNT} 次',
                 playbook=Citation('docs/operations.md', '4'),
             ),
             HEARTBEAT,
@@ -1662,7 +1816,9 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 expr=f'max by (node) ({bridged(_NODE_READY)}) == 0',
                 tier=Tier.URGENT,
                 subject='{{ $labels.node }}',
-                state='not ready',
+                title='节点不可用',
+                meaning='这台机器 10 分钟没向集群报告正常，上面的应用可能都停了。',
+                first_step='先看这台节点自己报的原因；如果刚升级过系统，先按升级那一节处理。',
                 reading=None,
                 playbook=Citation('docs/operations.md', '3'),
                 pending=dt.timedelta(minutes=10),
@@ -1682,8 +1838,10 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 expr=f'max by (node) (last_over_time({_BOOT_TIME}[{_BOOTED}])) > time() - {_BOOTED}',
                 tier=Tier.ROUTINE,
                 subject='{{ $labels.node }}',
-                state='booted',
-                reading='at {{ $value | humanizeTimestamp }}',
+                title='节点重启过',
+                meaning='这台机器刚启动过；不是你安排的升级或重启，就是崩溃、断电或复位。',
+                first_step='先确认这个时间有没有安排过升级、重启或换机。',
+                reading='{{ $value | humanizeTimestamp }} 启动',
                 playbook=Citation('docs/operations.md', '3'),
             ),
         ),
@@ -1708,9 +1866,11 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 alert='MetricsDropped',
                 expr=f'sum by (job, reason) ({counted("vm_rows_ignored_total", _ROWS_WINDOW, up="up")})',
                 tier=Tier.ROUTINE,
-                subject='{{ $labels.job }} ({{ $labels.reason }})',
-                state='ignoring rows it is sent',
-                reading=_count('rows ignored', _ROWS_WINDOW),
+                subject='{{ $labels.job }}（{{ $labels.reason }}）',
+                title='监控数据被丢弃',
+                meaning='监控存储在拒收一部分数据，相关的图表和告警会缺这些数据。',
+                first_step='先看原因，处理步骤里每种原因各有一条。',
+                reading=f'{chinese(_ROWS_WINDOW)}内丢 {COUNT} 行',
                 playbook=Citation('docs/operations.md', '6.1'),
             ),
         ),
@@ -1747,9 +1907,14 @@ def kubeconfig_copy(expiry: dt.datetime) -> RuleGroup:
                 alert=KUBECONFIG_COPY,
                 expr=f'vector(time()) > {int(threshold.timestamp())}',
                 tier=Tier.ROUTINE,
-                subject="the cluster-admin kubeconfig's copies",
-                state='their client certificate is near its expiry',
-                reading=f'it expires at {expiry.astimezone(dt.UTC):%Y-%m-%d %H:%M} UTC',
+                subject=None,
+                title='集群管理员凭证快过期',
+                meaning=(
+                    f'部署里存的集群管理员凭证 {chinese(conventions.KUBECONFIG_ALERT_MARGIN)}内过期，'
+                    '过期后集群上的两个部署都会连不上集群。'
+                ),
+                first_step='运行 credentials derived sync --only kubeconfig，再合并它改出的文件。',
+                reading=f'{expiry.astimezone(dt.UTC):%Y-%m-%d} 过期',
                 playbook=Citation('docs/operations.md', '2.5'),
             ),
         ),
@@ -1781,8 +1946,10 @@ SCRAPER_DOWN = AlertRule(
     alert='ScraperDown',
     expr='absent(up)',
     tier=Tier.URGENT,
-    subject='the scraper',
-    state='no target is reporting, so every alert that reads one is silent',
+    subject=None,
+    title='监控采集停了',
+    meaning='没有任何监控目标在上报，所有依赖监控数据的告警都不会响。',
+    first_step='看监控采集程序是否在运行，日志里是否写不进存储。',
     reading=None,
     playbook=_TARGETS_PLAYBOOK,
     pending=TARGET_DOWN_PENDING,
@@ -1810,8 +1977,10 @@ def target_down(job: str) -> AlertRule:
         alert='ScrapeTargetDown',
         expr=f'(min by ({JOB_LABEL}) ({selector}) == 0 or absent({selector})) unless on() ({SCRAPER_DOWN.expr})',
         tier=Tier.ROUTINE,
-        subject=job,
-        state='reports nothing, so the alerts that read it are silent',
+        subject=f'{{{{ $labels.{JOB_LABEL} }}}}',
+        title='没有上报监控数据',
+        meaning='读它数据的告警现在都不会响。',
+        first_step='先看它是在列但抓取失败，还是根本没被列为目标。',
         reading=None,
         playbook=_TARGETS_PLAYBOOK,
         pending=TARGET_DOWN_PENDING,

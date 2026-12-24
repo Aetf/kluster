@@ -52,6 +52,12 @@ class ScheduledJob:
 
     Jobs that one playbook answers share it: each alert carries its job's
     namespace and CronJob, which tell the two apart."""
+    does: str
+    """What the job does, as a Chinese noun phrase that its alerts' titles
+    open with, `<does>失败` and `<does>太久没成功`
+    (`components.monitoring.rules.failed` and `stale`)."""
+    means: str
+    """What it means that the job does not succeed, in Chinese: both of its alerts' meaning."""
     namespace: str
     cronjob: str
     """The CronJob's name, which its alerts select it by and name."""
@@ -111,6 +117,8 @@ METRICS_BACKUPS: Mapping[str, ScheduledJob] = MappingProxyType(
     {
         store: ScheduledJob(
             alert='MetricsBackup',
+            does='监控数据备份',
+            means='监控数据的备份停在上次成功时，存储坏了会丢掉那之后的监控数据。',
             namespace=MONITORING_NAMESPACE,
             cronjob=f'vmbackup-{store}',
             period=dt.timedelta(hours=1),
@@ -126,6 +134,8 @@ METRICS_BACKUPS: Mapping[str, ScheduledJob] = MappingProxyType(
 #: are.
 OCI_METRICS_PULL = ScheduledJob(
     alert='OciMetricsPull',
+    does='云盘和网卡数据拉取',
+    means='云上机器的磁盘和网络数据缺了这一段，看不出它们有没有被限速。',
     namespace=MONITORING_NAMESPACE,
     cronjob='oci-metrics-pull',
     period=dt.timedelta(hours=1),
@@ -139,6 +149,8 @@ OCI_METRICS_PULL = ScheduledJob(
 #: ten minutes is left to the next hour's.
 ETCD_SNAPSHOT = ScheduledJob(
     alert='EtcdSnapshot',
+    does='集群数据库快照',
+    means='集群数据库的备份停在上次成功时；控制面全坏时会丢掉那之后的集群改动。',
     namespace=ETCD_BACKUP_NAMESPACE,
     cronjob='etcd-snapshot',
     period=dt.timedelta(hours=1),
@@ -154,6 +166,8 @@ ETCD_SNAPSHOT = ScheduledJob(
 #: is left to the next day's.
 ETCD_RESTORE_VERIFY = ScheduledJob(
     alert='EtcdRestoreVerify',
+    does='集群数据库快照恢复演练',
+    means='无法确认最新的快照真能恢复。',
     namespace=ETCD_BACKUP_NAMESPACE,
     cronjob='etcd-restore-verify',
     period=dt.timedelta(days=1),
@@ -170,6 +184,8 @@ ETCD_RESTORE_VERIFY = ScheduledJob(
 #: is left to the next day's.
 STATE_UPKEEP = ScheduledJob(
     alert='StateUpkeep',
+    does='部署状态库每日维护',
+    means='部署状态库的旧记录没清理，会一直涨到上限。',
     namespace=STATE_UPKEEP_NAMESPACE,
     cronjob='state-upkeep',
     period=dt.timedelta(days=1),
@@ -189,6 +205,8 @@ STATE_UPKEEP = ScheduledJob(
 #: finding, which the run's log names, to its own.
 STATE_BACKEND_DUMPS = ScheduledJob(
     alert='StateBackendDumps',
+    does='部署状态库备份检查',
+    means='状态库的最新备份可能太旧，或者检查没能跑完。',
     namespace=MONITORING_NAMESPACE,
     cronjob='state-backend-dumps',
     period=dt.timedelta(hours=1),
@@ -197,6 +215,8 @@ STATE_BACKEND_DUMPS = ScheduledJob(
 )
 STATE_BACKEND_CERTIFICATE = ScheduledJob(
     alert='StateBackendCertificate',
+    does='部署状态库证书检查',
+    means='状态库的证书可能有问题或快过期，或者检查没能跑完。',
     namespace=MONITORING_NAMESPACE,
     cronjob='state-backend-certificate',
     period=dt.timedelta(hours=1),
@@ -205,6 +225,8 @@ STATE_BACKEND_CERTIFICATE = ScheduledJob(
 )
 STATE_BACKEND_CHECKPOINT = ScheduledJob(
     alert='StateBackendCheckpoint',
+    does='部署状态库地址检查',
+    means='状态库的地址可能指向了记录之外的机器，或者检查没能跑完。',
     namespace=MONITORING_NAMESPACE,
     cronjob='state-backend-checkpoint',
     period=dt.timedelta(hours=1),

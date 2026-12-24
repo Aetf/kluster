@@ -71,7 +71,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps.metrics import Metrics, scraped
-from kluster.components.monitoring.rules import AlertRule
+from kluster.components.monitoring.rules import COUNT, AlertRule
 from kluster.conventions.alert import Citation, Tier
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -201,9 +201,11 @@ METRICS = Metrics(
             alert='MailQueueStuck',
             expr=f'max({bridged(f'exim_queue{{job="{NAME}"}}')}) > 0',
             tier=Tier.ROUTINE,
-            subject='the mail relay',
-            state='its queue has held a message through two retry intervals',
-            reading='messages in the queue: {{ $value | humanize }}',
+            subject=None,
+            title='邮件发不出去',
+            meaning='邮件中转的队列里有邮件卡了半小时，系统发的邮件没有送到。',
+            first_step='列出队列（exim -bp），看卡住的是哪封、为什么。',
+            reading=f'队列里 {COUNT} 封',
             playbook=Citation('docs/operations.md', '10.5'),
             pending=_STUCK,
         ),

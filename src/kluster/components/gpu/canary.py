@@ -98,6 +98,8 @@ CANARY_NAMESPACE = 'gpu-canary'
 #: both fit the period's slack.
 GPU_CANARY = ScheduledJob(
     alert='GpuCanary',
+    does='显卡巡检',
+    means='无法确认应用还能用显卡，视频转码和照片识别可能会失败。',
     namespace=CANARY_NAMESPACE,
     cronjob='gpu-canary',
     period=dt.timedelta(minutes=10),

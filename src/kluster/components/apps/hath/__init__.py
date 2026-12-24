@@ -189,7 +189,7 @@ from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.storage import NodeVolumeClaim, claim, node_volume_claim, off
-from kluster.components.monitoring.rules import TARGET_DOWN_PENDING, AlertRule, counted
+from kluster.components.monitoring.rules import COUNT, TARGET_DOWN_PENDING, AlertRule, chinese, counted
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib import templates
@@ -350,9 +350,6 @@ TRAFFIC_WINDOW = dt.timedelta(minutes=40)
 
 _PLAYBOOK = Citation('docs/operations.md', '10.4')
 
-#: Who hath's alerts are about.
-_HATH = 'hath'
-
 
 def _counted(metric: str, *matchers: str, window: dt.timedelta) -> str:
     """The lines a counter of the job counted within `window`, those of a gap in its scrapes that ends in the window among them (`rules.counted`, which says what it gives up); no value where it has no series, or counted none."""
@@ -387,8 +384,10 @@ METRICS = Metrics(
             alert='HathOffline',
             expr=f'({_REPORTS}) unless on() {_CONTACTS} unless on() {_UNANSWERED}',
             tier=Tier.URGENT,
-            subject=_HATH,
-            state='holds no session at the H@H network and is not calling it',
+            subject=None,
+            title='hath 离线',
+            meaning=f'hath {chinese(OFFLINE_HOLD)}没有和 H@H 网络保持连接，也没在重连。',
+            first_step='看 hath 日志里有没有 Startup Failure 或 stillAlive 失败的行。',
             reading=None,
             playbook=_PLAYBOOK,
             pending=OFFLINE_HOLD,
@@ -397,18 +396,22 @@ METRICS = Metrics(
             alert='HathStartFailed',
             expr=_counted('hath_start_failures_total', window=START_WINDOW),
             tier=Tier.ROUTINE,
-            subject=_HATH,
-            state='the H@H network refused a start',
-            reading=f'refused starts in {conventions.duration(START_WINDOW)}: {{{{ $value | humanize }}}}',
+            subject=None,
+            title='hath 启动被拒',
+            meaning='H@H 网络拒绝了 hath 的启动，它可能在没有会话的情况下空转。',
+            first_step='看 hath 日志里 Startup Failure 后面的原因码。',
+            reading=f'{chinese(START_WINDOW)}内被拒 {COUNT} 次',
             playbook=_PLAYBOOK,
         ),
         AlertRule(
             alert='HathServerUnreachable',
             expr=f'{_UNANSWERED} unless on() {_CONTACTS}',
             tier=Tier.ROUTINE,
-            subject=_HATH,
-            state='the H@H network answers none of the calls it keeps making',
-            reading=f'unanswered calls in {conventions.duration(CONTACT_WINDOW)}: {{{{ $value | humanize }}}}',
+            subject=None,
+            title='hath 连不上 H@H 网络',
+            meaning='hath 一直在呼叫 H@H 网络却没有回应；网络恢复后它会自己连上。',
+            first_step='从 hath 里试着访问 H@H 网络，看卡在哪个地址。',
+            reading=f'{chinese(CONTACT_WINDOW)}内 {COUNT} 次没回应',
             playbook=_PLAYBOOK,
             pending=UNREACHABLE_HOLD,
         ),
@@ -416,8 +419,12 @@ METRICS = Metrics(
             alert='HathNoTraffic',
             expr=f'({_CONTACTS} unless on() {_ANSWERED}) and on() ({_READ_TRAFFIC_WINDOW})',
             tier=Tier.ROUTINE,
-            subject=_HATH,
-            state='holds a session at the H@H network and answers no request',
+            subject=None,
+            title='hath 收不到请求',
+            meaning=(
+                f'hath 在线，但 {chinese(TRAFFIC_WINDOW)}没有成功回应任何请求：入站的路断了，或网络没给它派请求。'
+            ),
+            first_step='从集群外连它的专用地址和端口，再看它在 H@H 网站上的状态。',
             reading=None,
             playbook=_PLAYBOOK,
         ),

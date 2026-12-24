@@ -84,11 +84,14 @@ from kluster.components.monitoring.rules import (
     HEARTBEAT_TIMER,
     ISSUE_LEG_CHECK_IN,
     KUBECONFIG_COPY,
+    LINE_LENGTH,
     PLAYBOOK_URL_ANNOTATION,
     SCRAPER_DOWN,
     TIER_LABEL,
+    TITLE_LENGTH,
     AlertRule,
     ScrapeJob,
+    chinese,
     inputs,
     kubeconfig_copy,
     slo,
@@ -1241,35 +1244,89 @@ def test_an_slo_alerts_subject_names_its_readings_labels_and_no_other() -> None:
                 alert='Restarting',
                 tier=Tier.ROUTINE,
                 subject=subject,
-                state='restarting',
+                title='重启',
+                meaning='它重启了。',
+                first_step='看日志。',
                 reading=None,
                 section='13.1',
             )
 
 
+def _broken(
+    subject: str | None = None, title: str = '坏了', meaning: str = '它坏了。', first_step: str = '看日志。'
+) -> AlertRule:
+    return AlertRule(
+        alert='Broken',
+        expr='vector(1)',
+        tier=Tier.ROUTINE,
+        subject=subject,
+        title=title,
+        meaning=meaning,
+        first_step=first_step,
+        reading=None,
+        playbook=Citation('docs/operations.md', '3'),
+    )
+
+
 @pytest.mark.parametrize(
-    ('subject', 'state'),
+    'subject',
     [
-        ('', 'not ready'),
-        ('{{ $labels.node }}', ' '),
-        ('{{ $labels.node }}', '{{ $value }} not ready'),
-        ('{{ $labels.node }} at {{ $value }}', 'not ready'),
-        ('{{ $labels.node }} {{ query "up" | first | value }}', 'not ready'),
-        ('{{ $labels.node }} {{ printf "%s}" $value }}', 'not ready'),
+        '',
+        '{{ $labels.node }}\n{{ $labels.name }}',
+        '{{ $labels.node }}@{{ $value }}',
+        '{{ $labels.node }} {{ query "up" | first | value }}',
+        '{{ $labels.node }} {{ printf "%s}" $value }}',
+        '{{ $labels.node }} at {{ $labels.zone }}',
+        '节点 {{ $labels.node }}',
     ],
 )
-def test_an_alert_rule_names_somebody_and_states_what_is_wrong_in_plain_words(subject: str, state: str) -> None:
-    """A blank subject or state is refused, and so is a state or a subject that reads a value, which would rewrite the summary."""
-    with pytest.raises(ValueError, match=r'its (subject|state)'):
-        _ = AlertRule(
-            alert='Broken',
-            expr='vector(1)',
-            tier=Tier.ROUTINE,
-            subject=subject,
-            state=state,
-            reading=None,
-            playbook=Citation('docs/operations.md', '3'),
-        )
+def test_an_alerts_subject_is_the_values_of_its_labels_and_punctuation(subject: str) -> None:
+    """A subject is refused where it is no line of text, reads a value, which would rewrite the summary, or holds a word."""
+    with pytest.raises(ValueError, match='its subject'):
+        _ = _broken(subject)
+
+
+@pytest.mark.parametrize('text', ['', ' ', '坏了。\n看日志。', '{{ . }}坏了'])
+@pytest.mark.parametrize('field', ['title', 'meaning', 'first_step'])
+def test_the_plain_texts_of_an_alert_are_one_line_with_no_template(field: str, text: str) -> None:
+    """A blank one says nothing, one over two lines breaks a notification's form, and a template can fail to render."""
+    with pytest.raises(ValueError, match=f'its {field.replace("_", " ")} is'):
+        _ = _broken(**{field: text})
+
+
+@pytest.mark.parametrize(
+    ('field', 'most'), [('title', TITLE_LENGTH), ('meaning', LINE_LENGTH), ('first_step', LINE_LENGTH)]
+)
+def test_an_alerts_text_past_its_length_is_refused(field: str, most: int) -> None:
+    """A notification cuts a text longer than its bound; one of exactly the bound stands."""
+    _ = _broken(**{field: '坏' * most})
+    with pytest.raises(ValueError, match=f'its {field.replace("_", " ")} is'):
+        _ = _broken(**{field: '坏' * (most + 1)})
+
+
+@pytest.mark.parametrize(
+    ('length', 'written'),
+    [
+        (dt.timedelta(minutes=1), '1 分钟'),
+        (dt.timedelta(minutes=7, seconds=30), '7 分钟 30 秒'),
+        (dt.timedelta(minutes=90), '90 分钟'),
+        (dt.timedelta(hours=36), '36 小时'),
+        (dt.timedelta(days=1), '1 天'),
+        (dt.timedelta(days=10, hours=12), '10 天 12 小时'),
+    ],
+)
+def test_a_length_reads_in_the_largest_unit_it_holds_more_than_one_of(length: dt.timedelta, written: str) -> None:
+    """A bound beside a measured age is a length a reader takes in at once, with nothing of it dropped."""
+    assert chinese(length) == written
+
+
+def test_every_declared_rule_sends_each_text_a_notification_reads(applied: Run, wired: Recorder) -> None:
+    """The summary, the title, the meaning and the first step reach alertmanager with every alert, and the title inside the summary."""
+    for rule in [*_declared_rules(applied), *_alert_rules(wired)]:
+        annotations = cast('Mapping[str, str]', rule['annotations'])
+        assert annotations.keys() >= {'summary', 'title', 'meaning', 'first_step'}, rule['alert']
+        assert annotations['summary'].endswith(annotations['title']), rule['alert']
+        assert ('subject' in annotations) == (annotations['summary'] != annotations['title']), rule['alert']
 
 
 def test_every_declared_rule_carries_a_census_tier_a_summary_and_a_playbook_that_resolves(
@@ -4358,6 +4415,8 @@ def _row(
         period=period,
         deadline=deadline,
         starting_deadline=starting_deadline,
+        does='演练',
+        means='演练没做成。',
         playbook=conventions.alert.Citation('docs/operations.md', '4'),
     )
 

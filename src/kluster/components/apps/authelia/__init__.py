@@ -194,7 +194,14 @@ from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
-from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec, scheduled_job_rules
+from kluster.components.monitoring.rules import (
+    COUNT,
+    AlertRule,
+    RuleGroup,
+    chinese,
+    rule_group_spec,
+    scheduled_job_rules,
+)
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Exposure, Gate, Proxied, Route
 from kluster.conventions.schedule import ScheduledJob
@@ -489,9 +496,6 @@ _METRICS_PLAYBOOK = Citation('docs/operations.md', '10.3')
 
 _EVENTS = conventions.duration(EVENT_WINDOW)
 
-#: Who the portal's alerts are about.
-_PORTAL = 'the portal'
-
 #: The server's metrics, the scrape of them and the alerts that read them
 #: (the module's docstring, under the server's own metrics).
 METRICS = Metrics(
@@ -503,9 +507,11 @@ METRICS = Metrics(
             alert='PortalServerErrors',
             expr=f'sum(increase(authelia_request{{job="{AUTHELIA_JOB}", code=~"5.."}}[{_EVENTS}])) > 0',
             tier=Tier.ROUTINE,
-            subject=_PORTAL,
-            state='answered a server error, a panic or an OpenID Connect sign-in that failed',
-            reading=f'server errors in {_EVENTS}: {{{{ $value | humanize }}}}',
+            subject=None,
+            title='登录服务出了服务器错误',
+            meaning='登录服务崩溃过，或某个 App 的单点登录失败了，有人可能登不进去。',
+            first_step='在图表里看错误码，再看登录服务的日志。',
+            reading=f'{chinese(EVENT_WINDOW)}内 {COUNT} 次',
             playbook=_METRICS_PLAYBOOK,
         ),
         AlertRule(
@@ -515,18 +521,25 @@ METRICS = Metrics(
                 f' > {MAX_RETRIES}'
             ),
             tier=Tier.ROUTINE,
-            subject=_PORTAL,
-            state='more sign-ins failed in one window than regulation lets one user fail',
-            reading=f'failed sign-ins in {conventions.duration(FIND_TIME)}: {{{{ $value | humanize }}}}, regulation allows {MAX_RETRIES}',
+            subject=None,
+            title='登录失败次数异常',
+            meaning=(
+                f'{chinese(FIND_TIME)}内失败的登录超过一个用户被封前允许的 {MAX_RETRIES} 次：'
+                '有人被锁在外面，或有人在猜密码。'
+            ),
+            first_step='看登录服务的日志，找出是哪些账号在失败。',
+            reading=f'{chinese(FIND_TIME)}内失败 {COUNT} 次，允许 {MAX_RETRIES} 次',
             playbook=_METRICS_PLAYBOOK,
         ),
         AlertRule(
             alert='PortalSecondFactorFailed',
             expr=f'sum(increase(authelia_authn_second_factor{{job="{AUTHELIA_JOB}", success="false"}}[{_EVENTS}])) > 0',
             tier=Tier.ROUTINE,
-            subject=_PORTAL,
-            state='a correct password was followed by a wrong second factor',
-            reading=f'wrong second factors in {_EVENTS}: {{{{ $value | humanize }}}}',
+            subject=None,
+            title='密码对了，第二步验证错了',
+            meaning='有人输对了密码却没过第二步；如果不是本人在登录，这个密码已经泄露。',
+            first_step='看日志里是哪个账号；不是本人在登录，就马上重置它的密码。',
+            reading=f'{chinese(EVENT_WINDOW)}内 {COUNT} 次',
             playbook=_METRICS_PLAYBOOK,
         ),
     ),
@@ -548,6 +561,8 @@ _CANARY_ADMISSION = Admission(Group('admins'), Factor.ONE)
 #: deadline is skipped rather than run late, so the next run is its retry.
 AUTH_CANARY = ScheduledJob(
     alert='AuthCanary',
+    does='登录保护巡检',
+    means='每 5 分钟一次的登录保护检查没通过或没在跑，登录保护失效时可能没人发现。',
     namespace=CANARY_NAMESPACE,
     cronjob='auth-canary',
     period=dt.timedelta(minutes=5),
@@ -632,12 +647,11 @@ GATE_RULES = RuleGroup(
             alert='GateOpen',
             expr=_let_through(),
             tier=Tier.URGENT,
-            subject='the sign-in gate',
-            state="let a request through to the canary's page, so it may stand open",
-            reading=(
-                f'requests let through, the most in any {conventions.duration(_GATE_READING)} of the last '
-                f'{conventions.duration(GATE_WINDOW)}: {{{{ $value | humanize }}}}'
-            ),
+            subject=None,
+            title='登录保护可能失效',
+            meaning='有请求不该通过却通过了登录检查，所有需要登录的应用现在可能谁都能打开。',
+            first_step='如果刚才不是你自己在测试，马上停掉这些应用。',
+            reading=f'放行 {COUNT} 个请求（近 {chinese(GATE_WINDOW)}最多的 {chinese(_GATE_READING)}）',
             playbook=AUTH_CANARY.playbook,
         ),
     ),

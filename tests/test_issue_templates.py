@@ -222,7 +222,8 @@ def test_the_issue_carries_every_value_its_alert_has_and_its_title_opens_with_th
     """For every set of annotations a rule carries, both templates render, and the issue shows what the alert says.
 
     The body holds every annotation's value, apart from the subject, which
-    the summary opens with, and every label's; neither holds `<no value>`.
+    the summary opens with, and the meaning and the first step, which the
+    issue does not print, and every label's; neither holds `<no value>`.
     The title opens with the summary (cluster/architecture.md §4.3 says
     why), and names the alert and, once it resolves, that it has.
     """
@@ -233,7 +234,7 @@ def test_the_issue_carries_every_value_its_alert_has_and_its_title_opens_with_th
         assert NO_VALUE not in title, f'{alert}: {title}'
         assert NO_VALUE not in body, f'{alert}: {body}'
         for name, value in rule['annotations'].items():
-            if name != 'subject':
+            if name not in ('subject', 'meaning', 'first_step'):
                 assert value in body, f'{alert}: the body does not show its {name}, {value!r}: {body}'
         for name, value in payload(rule, status)['commonLabels'].items():
             assert value in body, f'{alert}: the body does not show its label {name}, {value!r}: {body}'

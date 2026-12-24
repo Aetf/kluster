@@ -33,8 +33,10 @@ def _alert(name: str, expr: str) -> AlertRule:
         alert=name,
         expr=expr,
         tier=Tier.ROUTINE,
-        subject='an application',
-        state=f'{name} fired',
+        subject=None,
+        title='应用有问题',
+        meaning='应用出了问题。',
+        first_step='看日志。',
         reading=None,
         playbook=Citation('docs/operations.md', '6.4'),
     )

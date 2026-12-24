@@ -381,6 +381,8 @@ def drill_job(namespace: str, name: str) -> ScheduledJob:
     """A database's drill as the scheduled-job family reads it: its CronJob, its cadence, its deadlines and its playbook."""
     return ScheduledJob(
         alert='DatabaseRestoreDrill',
+        does='数据库恢复演练',
+        means='无法确认这个数据库的备份真能恢复。',
         namespace=namespace,
         cronjob=f'{name}{_DRILL_SUFFIX}',
         period=_DRILL_PERIOD,
