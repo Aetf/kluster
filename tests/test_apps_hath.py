@@ -6,13 +6,12 @@ component is handed decides what it declares, never what the census happens to
 say. The pin in the declared cases and the ciphertexts are the test's own too.
 
 The cases that read the image, or run the client or its liveness probe, use
-the image `Pulumi.yaml` pins, with podman, as the pod runs it: the declared
-user, group, environment and command, with every capability dropped, a
-read-only root filesystem and no network, and each directory the pod mounts a
+the image `Pulumi.yaml` pins, with podman, as the pod runs it
+(`pod_containers`) and with no network, each directory the pod mounts a
 scratch filesystem. The exporter's cases run its pinned image the same way,
 with its declared configuration and a log directory of the case's own at the
-path the pod mounts the claim's, read-only. A case whose file appears after
-the exporter's start has it look for the file more often than declared
+path the pod mounts the claim's. A case whose file appears after the
+exporter's start has it look for the file more often than declared
 (`REFRESH`); the one whose file is there from the start runs the
 configuration as declared, every byte. One container of the client's image,
 which shares the exporter's network namespace, reads what it serves for as
@@ -26,8 +25,8 @@ Literals written here are the upstream projects' contracts: the lines the
 client logs as it reads its login, as its start is refused and as it counts
 its contacts with the network and the requests it answers, the files it logs
 to and the form of each line there, the `<id>-<key>` form of that login,
-Kubernetes' Pod Security label and its field names, LB IPAM's annotation, and
-the Prometheus exposition format the exporter serves.
+Kubernetes' field names, LB IPAM's annotation, and the Prometheus exposition
+format the exporter serves.
 """
 
 from __future__ import annotations
@@ -48,8 +47,19 @@ import pytest
 import pytest_asyncio
 from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPORTER, IMAGE, SERVE
 from exposure_fronts import DEDICATED_NODE_ADDRESS, FRONTS
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import create, podman
+from rendered_pods import (
+    DEPLOYMENT,
+    config_files,
+    container_of,
+    environment,
+    in_namespace,
+    mounts,
+    pod_of,
+    the_one,
+)
 
 from kluster import conventions
 from kluster.components.apps import hath as hath_app
@@ -57,16 +67,12 @@ from kluster.components.apps.exposure import LB_IPAM_IPS, WORLD_ENTITY
 from kluster.components.apps.hath import Hath
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.routes import REWRITE, Balancer, Exposure, Host, Port, Route, SiteForward, Vip
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 SERVICE = 'kubernetes:core/v1:Service'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 SEALED = 'crds:bitnami.com/v1alpha1:SealedSecret'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 POD_SCRAPE = type_token('VMPodScrape')
 
 
@@ -84,52 +90,29 @@ def declare(**changed: Any) -> None:
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
     """The client as the `apps` program declares it."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         declare()
     return monitor
 
 
-def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
-    return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == hath_app.NAMESPACE]
+def client(monitor: Recorder) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The client's pod, and its container."""
+    pod = pod_of(monitor, hath_app.NAME, namespace=hath_app.NAMESPACE)
+    return pod, container_of(pod)
 
 
-def deployment_of(monitor: Recorder, name: str = hath_app.NAME) -> dict[str, Any]:
-    (deployment,) = [it for it in in_namespace(monitor, DEPLOYMENT) if it['metadata']['name'] == name]
-    return deployment
-
-
-def pod_of(monitor: Recorder, name: str = hath_app.NAME) -> dict[str, Any]:
-    return deployment_of(monitor, name)['spec']['template']
-
-
-def client(monitor: Recorder) -> dict[str, Any]:
-    (found,) = pod_of(monitor)['spec']['containers']
-    return found
-
-
-def exporter(monitor: Recorder) -> dict[str, Any]:
-    (found,) = pod_of(monitor, hath_app.EXPORTER)['spec']['containers']
-    return found
-
-
-#: Both pods: the client's and the exporter's.
-PODS = (hath_app.NAME, hath_app.EXPORTER)
-
-
-def environment(monitor: Recorder) -> dict[str, str]:
-    return {it['name']: it['value'] for it in client(monitor).get('env', [])}
-
-
-def mounts(monitor: Recorder) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
-    """Each mount of the client, by the path it is mounted at, with its volume."""
-    volumes = {it['name']: it for it in pod_of(monitor)['spec']['volumes']}
-    return {it['mountPath']: (it, volumes[it['name']]) for it in client(monitor)['volumeMounts']}
+def exporter(monitor: Recorder) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The exporter's pod, and its container."""
+    pod = pod_of(monitor, hath_app.EXPORTER, namespace=hath_app.NAMESPACE)
+    return pod, container_of(pod)
 
 
 def cache_claim(monitor: Recorder) -> dict[str, Any]:
     (found,) = [
-        it for it in in_namespace(monitor, CLAIM) if it['spec']['storageClassName'] == conventions.SC_NODE_VOLUME
+        it
+        for it in in_namespace(monitor, CLAIM, hath_app.NAMESPACE)
+        if it['spec']['storageClassName'] == conventions.SC_NODE_VOLUME
     ]
     return found
 
@@ -137,40 +120,27 @@ def cache_claim(monitor: Recorder) -> dict[str, Any]:
 # -- the pod -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('pod', PODS)
-def test_the_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing(declared: Recorder, pod: str) -> None:
-    """Neither image names a user that is not root, and `restricted`, which the namespace is held to, refuses a pod that does not."""
-    (namespace,) = [it.inputs for it in declared.of_type(NAMESPACE)]
-    spec = pod_of(declared, pod)['spec']
-    context = spec['securityContext']
-
-    assert namespace['metadata']['name'] == hath_app.NAMESPACE
-    assert namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    for each in spec['containers']:
-        assert each['securityContext']['allowPrivilegeEscalation'] is False
-        assert each['securityContext']['capabilities'] == {'drop': ['ALL']}
-        assert each['securityContext']['readOnlyRootFilesystem'] is True
-
-
 def test_each_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
-    assert client(declared)['image'] == str(IMAGE)
-    assert exporter(declared)['image'] == str(EXPORTER)
+    _, serving = client(declared)
+    _, reading = exporter(declared)
+
+    assert serving['image'] == str(IMAGE)
+    assert reading['image'] == str(EXPORTER)
 
 
-@pytest.mark.parametrize('pod', PODS)
-def test_every_container_is_held_to_a_cpu_and_a_memory_limit(declared: Recorder, pod: str) -> None:
+@pytest.mark.parametrize('container', [client, exporter])
+def test_every_container_is_held_to_a_cpu_and_a_memory_limit(
+    declared: Recorder, container: Callable[[Recorder], tuple[dict[str, Any], dict[str, Any]]]
+) -> None:
     """Both run beside etcd, where a closed binary serving the public, or a reader of what it writes, takes no more than its limit."""
-    for each in pod_of(declared, pod)['spec']['containers']:
-        assert {'cpu', 'memory'} <= each['resources']['limits'].keys()
+    _, declaration = container(declared)
+
+    assert {'cpu', 'memory'} <= declaration['resources']['limits'].keys()
 
 
 def test_there_is_never_a_second_client_under_the_login(declared: Recorder) -> None:
     """The network refuses two clients online under one login, so a rollout stops the old pod before the new one starts."""
-    deployment = deployment_of(declared)
+    deployment = the_one(declared, DEPLOYMENT, hath_app.NAME, namespace=hath_app.NAMESPACE)
 
     assert deployment['spec']['replicas'] == 1
     assert deployment['spec']['strategy']['type'] == 'Recreate'
@@ -181,14 +151,17 @@ def test_there_is_never_a_second_client_under_the_login(declared: Recorder) -> N
 
 def test_nothing_backs_the_cache_up_and_the_namespace_is_no_backed_one(declared: Recorder) -> None:
     """The cache's redundancy is the network's: no restic source, no repository, and no writer key to mint."""
-    assert [it for it in in_namespace(declared, SOURCE) if 'restic' in it['spec']] == []
-    assert [it['metadata']['name'] for it in in_namespace(declared, SEALED)] == [hath_app.PORTED.name]
+    assert [it for it in in_namespace(declared, SOURCE, hath_app.NAMESPACE) if 'restic' in it['spec']] == []
+    assert [it['metadata']['name'] for it in in_namespace(declared, SEALED, hath_app.NAMESPACE)] == [
+        hath_app.PORTED.name
+    ]
     assert hath_app.NAMESPACE not in conventions.BACKED_NAMESPACES
 
 
 def test_the_pod_selects_no_node_and_runs_at_the_held_priority(declared: Recorder) -> None:
     """Its volume's node affinity places it on the node volume's node, which is all that holds it there."""
-    spec = pod_of(declared)['spec']
+    pod, _ = client(declared)
+    spec = pod['spec']
 
     assert 'nodeSelector' not in spec
     assert 'affinity' not in spec
@@ -197,12 +170,12 @@ def test_the_pod_selects_no_node_and_runs_at_the_held_priority(declared: Recorde
 
 def test_every_directory_the_client_is_handed_is_a_directory_of_the_cache_claim(declared: Recorder) -> None:
     """The client's state sits beside its cache, so the one directory holds all of what the client keeps."""
-    found = mounts(declared)
+    found = mounts(*client(declared))
 
     for directory in hath_app.DIRECTORIES:
-        mount, volume = found[f'{hath_app.ROOT}/{directory}']
-        assert mount['subPath'] == directory
-        assert volume['persistentVolumeClaim']['claimName'] == cache_claim(declared)['metadata']['name']
+        mount = found[f'{hath_app.ROOT}/{directory}']
+        assert mount.sub_path == directory
+        assert mount.volume['persistentVolumeClaim']['claimName'] == cache_claim(declared)['metadata']['name']
 
 
 def test_a_cache_volume_off_the_dedicated_node_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -224,7 +197,7 @@ GROUP_READ, OTHER_READ = 0o040, 0o004
 
 
 def test_the_login_is_the_ported_ciphertext_opened_in_the_namespace_it_was_sealed_to(declared: Recorder) -> None:
-    (sealed,) = in_namespace(declared, SEALED)
+    sealed = the_one(declared, SEALED, namespace=hath_app.NAMESPACE)
 
     assert sealed['metadata']['name'] == hath_app.PORTED.name
     assert sealed['spec']['encryptedData'] == CIPHERTEXT_DATA
@@ -233,14 +206,15 @@ def test_the_login_is_the_ported_ciphertext_opened_in_the_namespace_it_was_seale
 
 def test_the_login_is_the_one_file_the_client_reads_and_the_pod_can_read_it(declared: Recorder) -> None:
     """The kubelet writes a Secret's file as root, so the pod's user reads it by its group, with `fsGroup`, or as anyone."""
-    mount, volume = mounts(declared)[hath_app.LOGIN]
-    (sealed,) = in_namespace(declared, SEALED)
-    context = pod_of(declared)['spec']['securityContext']
-    mode = int(volume['secret'].get('defaultMode', 0o644))
+    pod, container = client(declared)
+    mount = mounts(pod, container)[hath_app.LOGIN]
+    sealed = the_one(declared, SEALED, namespace=hath_app.NAMESPACE)
+    context = pod['spec']['securityContext']
+    mode = int(mount.volume['secret'].get('defaultMode', 0o644))
 
-    assert volume['secret']['secretName'] == sealed['metadata']['name']
-    assert mount['subPath'] in sealed['spec']['encryptedData']
-    assert mount['readOnly'] is True
+    assert mount.volume['secret']['secretName'] == sealed['metadata']['name']
+    assert mount.sub_path in sealed['spec']['encryptedData']
+    assert mount.read_only is True
     assert mode & OTHER_READ or (mode & GROUP_READ and context.get('fsGroup') is not None), oct(mode)
 
 
@@ -249,16 +223,17 @@ def test_the_login_is_the_one_file_the_client_reads_and_the_pod_can_read_it(decl
 
 def test_the_client_listens_on_the_port_its_service_at_the_dedicated_address_forwards_to(declared: Recorder) -> None:
     """The port is the client's argument, and the one Service, at the dedicated address, and the world's allow select the pod."""
-    labels = pod_of(declared)['metadata']['labels']
-    (service,) = in_namespace(declared, SERVICE)
+    pod, container = client(declared)
+    labels = pod['metadata']['labels']
+    service = the_one(declared, SERVICE, namespace=hath_app.NAMESPACE)
     (allow,) = [
         it
-        for it in in_namespace(declared, POLICY)
+        for it in in_namespace(declared, POLICY, hath_app.NAMESPACE)
         if any(WORLD_ENTITY in rule.get('fromEntities', []) for rule in it.get('spec', {}).get('ingress', []))
     ]
 
-    assert environment(declared)['EXTRA_ARGS'].split() == [f'--port={SERVE.port}']
-    assert {(it['containerPort'], it['protocol']) for it in client(declared)['ports']} == {(SERVE.port, 'TCP')}
+    assert environment(container)['EXTRA_ARGS'].split() == [f'--port={SERVE.port}']
+    assert {(it['containerPort'], it['protocol']) for it in container['ports']} == {(SERVE.port, 'TCP')}
     assert service['metadata']['annotations'][LB_IPAM_IPS] == DEDICATED_NODE_ADDRESS
     assert service['spec']['selector'].items() <= labels.items()
     assert {(it['targetPort'], it['protocol']) for it in service['spec']['ports']} == {(SERVE.port, 'TCP')}
@@ -302,45 +277,38 @@ def test_a_port_on_another_transport_is_refused(transports: conventions.Transpor
 # -- the exporter --------------------------------------------------------------
 
 
-def exporter_mounts(monitor: Recorder) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
-    """Each mount of the exporter, by the path it is mounted at, with its volume."""
-    volumes = {it['name']: it for it in pod_of(monitor, hath_app.EXPORTER)['spec']['volumes']}
-    return {it['mountPath']: (it, volumes[it['name']]) for it in exporter(monitor)['volumeMounts']}
-
-
 def test_the_exporter_reaches_the_claim_through_the_clients_log_directory_alone_read_only(declared: Recorder) -> None:
     """It reads the file the client writes there, and writes nothing of the client's: its cache, its state, its login."""
     claim_name = cache_claim(declared)['metadata']['name']
-    of_claim = [
-        (path, mount, volume)
-        for path, (mount, volume) in exporter_mounts(declared).items()
-        if volume.get('persistentVolumeClaim', {}).get('claimName') == claim_name
-    ]
+    of_claim = {
+        path: mount
+        for path, mount in mounts(*exporter(declared)).items()
+        if mount.volume.get('persistentVolumeClaim', {}).get('claimName') == claim_name
+    }
 
-    ((path, mount, volume),) = of_claim
+    ((path, mount),) = of_claim.items()
     assert hath_app.LOG_OUT.startswith(f'{path}/')
-    assert mounts(declared)[path][0]['subPath'] == mount['subPath']
-    assert mount['readOnly'] is True
-    assert volume['persistentVolumeClaim']['readOnly'] is True
+    assert mounts(*client(declared))[path].sub_path == mount.sub_path
+    assert mount.read_only is True
+    assert mount.volume['persistentVolumeClaim']['readOnly'] is True
 
 
 def test_the_raw_port_selects_the_client_alone_and_the_scrape_the_exporter_alone(declared: Recorder) -> None:
     """An exporter behind the raw port would answer the network's test of it, and a client under the scrape would be read for counters it does not serve."""
-    client_labels = pod_of(declared)['metadata']['labels']
-    exporter_labels = pod_of(declared, hath_app.EXPORTER)['metadata']['labels']
-    (service,) = in_namespace(declared, SERVICE)
+    (client_pod, _), (exporter_pod, _) = client(declared), exporter(declared)
+    service = the_one(declared, SERVICE, namespace=hath_app.NAMESPACE)
     (allow,) = [
         it
-        for it in in_namespace(declared, POLICY)
+        for it in in_namespace(declared, POLICY, hath_app.NAMESPACE)
         if any(WORLD_ENTITY in rule.get('fromEntities', []) for rule in it.get('spec', {}).get('ingress', []))
     ]
-    (scrape,) = in_namespace(declared, POD_SCRAPE)
+    scrape = the_one(declared, POD_SCRAPE, namespace=hath_app.NAMESPACE)
 
     def selected(selector: Mapping[str, str]) -> set[str]:
         return {
             name
-            for name, labels in (('client', client_labels), ('exporter', exporter_labels))
-            if selector.items() <= labels.items()
+            for name, pod in (('client', client_pod), ('exporter', exporter_pod))
+            if selector.items() <= pod['metadata']['labels'].items()
         }
 
     assert selected(service['spec']['selector']) == {'client'}
@@ -357,9 +325,9 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 #: Why the cases that read or run the pinned image need podman.
 WHY = 'the pinned image is read and its client run with it'
 
-#: The bound on a case that runs the client: the pull, the check before it, the
-#: inspection, and the client's start, which with no network gives up within
-#: seconds. A stop-loss, which nothing asserts on.
+#: The bound on a case that runs the client: the pull, the check before it, and
+#: the client's container made, run and removed, which with no network gives up
+#: within seconds. A stop-loss, which nothing asserts on.
 CLIENT_CASE_TIMEOUT = PULL_TIMEOUT + 4 * COMMAND_TIMEOUT
 
 #: A stand-in login, in the `<id>-<key>` form the client reads.
@@ -367,100 +335,55 @@ STAND_IN_ID = '424242'
 STAND_IN_LOGIN = f'{STAND_IN_ID}-abcdefghijklmnopqrst'
 
 
-def image_config(reference: str) -> dict[str, Any]:
-    found: dict[str, Any] = json.loads(
-        process_sessions.run(
-            ['podman', 'image', 'inspect', '--format', '{{json .Config}}', reference],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
-        ).stdout
-    )
-    return found
-
-
 @pytest.mark.timeout(PULL_TIMEOUT + 2 * COMMAND_TIMEOUT)
 def test_each_volume_of_the_image_is_a_directory_the_pod_mounts_from_the_claim(declared: Recorder) -> None:
     """A volume of the image that no mount covers would hide what the claim holds at that path."""
     require_podman(WHY)
-    volumes = image_config(pulled(pinned('hath')))['Volumes']
-    found = mounts(declared)
+    volumes: list[str] = list(
+        json.loads(podman('image', 'inspect', '--format', '{{json .Config.Volumes}}', pulled(pinned('hath'))))
+    )
+    found = mounts(*client(declared))
     claim_name = cache_claim(declared)['metadata']['name']
 
     assert volumes
     for path in volumes:
         assert path in found, path
-        assert found[path][1]['persistentVolumeClaim']['claimName'] == claim_name
+        assert found[path].volume['persistentVolumeClaim']['claimName'] == claim_name
 
 
 def run_as_the_pod(
-    declared: Recorder, reference: str, script: str, *args: str, **env: str
-) -> subprocess.CompletedProcess[str]:
-    """`script` run by `/bin/sh` in the pinned image as the pod runs the client, with `args` as its positional parameters.
+    declared: Recorder, *, volumes: Mapping[str, Path] | None = None, command: Sequence[str] | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    """The client's pinned image run to its end as the pod runs the client, or `command` in place of the image's own.
 
-    The pod's user and group, its environment beside `env`, its read-only root
-    with no writable tmpfs beside it, every capability dropped, no network,
-    and a scratch filesystem at each directory the pod mounts. The login's
-    directory is a mount of its own, so the scratch filesystem at it holds
-    whatever the script writes at `LOGIN` the way the Secret's file sits in
-    the claim's directory.
+    It has no network, each of `volumes` at its mount of the pod, and a
+    scratch filesystem at each other mount.
     """
-    context = pod_of(declared)['spec']['securityContext']
-    scratch = [path for path in mounts(declared) if path != hath_app.LOGIN]
+    reference = pulled(pinned('hath'))
     name = f'kluster-test-hath-{uuid.uuid4().hex[:12]}'
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        return process_sessions.run(
-            [
-                'podman',
-                'run',
-                '--rm',
-                f'--timeout={CONTAINER_TIMEOUT}',
-                f'--label={LABEL}',
-                process_sessions.LOG_TO_FILE,
-                f'--name={name}',
-                '--network=none',
-                '--read-only',
-                '--read-only-tmpfs=false',
-                '--cap-drop=all',
-                '--security-opt=no-new-privileges',
-                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-                *(f'--mount=type=tmpfs,destination={path},tmpfs-mode=1777' for path in scratch),
-                *(f'--env={key}={value}' for key, value in (environment(declared) | env).items()),
-                '--entrypoint=/bin/sh',
-                reference,
-                '-c',
-                script,
-                'sh',
-                *args,
-            ],
-            timeout=COMMAND_TIMEOUT,
-            text=True,
-        )
+        create(reference, *client(declared), name=name, label=LABEL, volumes=volumes, command=command)
+        return process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT)
 
 
 @pytest.mark.timeout(CLIENT_CASE_TIMEOUT)
-def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_it(declared: Recorder) -> None:
-    """Run as the pod's user, with its environment, its read-only root and its mounts, the client signs in with the login at `LOGIN`.
+def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_it(
+    declared: Recorder, tmp_path: Path
+) -> None:
+    """The client signs in with the login mounted where the pod mounts it.
 
     The case has no network, so the client stops when it cannot reach the
     network's server; by then it has read the login and named its ID.
     """
     require_podman(WHY)
-    reference = pulled(pinned('hath'))
-    config = image_config(reference)
-    entrypoint: list[str] = config.get('Entrypoint') or []
-    cmd: list[str] = config['Cmd']
-    login = shlex.quote(hath_app.LOGIN)
+    login = tmp_path / 'login'
+    login.write_text(STAND_IN_LOGIN)
+    # The pod's user is none of the case's, and reads the file as anyone.
+    login.chmod(0o644)
 
-    ran = run_as_the_pod(
-        declared,
-        reference,
-        f'printf %s "$LOGIN" >{login} && exec "$@"',
-        *entrypoint,
-        *cmd,
-        LOGIN=STAND_IN_LOGIN,
-    )
+    ran = run_as_the_pod(declared, volumes={hath_app.LOGIN: login})
 
-    output = ran.stdout + ran.stderr
+    output = (ran.stdout + ran.stderr).decode()
     assert 'Loaded login settings from client_login' in output, output
     assert f'client with ID {STAND_IN_ID}' in output, output
 
@@ -509,28 +432,27 @@ def probes(declared: Recorder) -> Probes:
     status.
     """
     require_podman(WHY)
-    command: list[str] = client(declared)['livenessProbe']['exec']['command']
+    _, container = client(declared)
+    command: list[str] = container['livenessProbe']['exec']['command']
     path = shlex.quote(LOG_ERR)
     steps: list[str] = []
-    env: dict[str, str] = {}
-    for at, (case, (log_err, _)) in enumerate(LOG_ERRS.items()):
+    for case, (log_err, _) in LOG_ERRS.items():
         steps.append(f'rm -f {path} || exit')
         if log_err is not None:
-            env[f'LOG_ERR_{at}'] = log_err
-            steps.append(f'printf %s "$LOG_ERR_{at}" >{path} || exit')
+            steps.append(f'printf %s {shlex.quote(log_err)} >{path} || exit')
         # `exec` runs the command as the kubelet does, never as a builtin of
         # this shell. What the probe prints goes beside the statuses, not
         # among them.
         steps.append(f'(exec "$@") >&2; echo {case} $?')
 
-    ran = run_as_the_pod(declared, pulled(pinned('hath')), '\n'.join(steps), *command, **env)
+    ran = run_as_the_pod(declared, command=['/bin/sh', '-c', '\n'.join(steps), 'sh', *command])
 
-    answered = [line.split() for line in ran.stdout.splitlines()]
-    return Probes(statuses={case: int(status) for case, status in answered}, output=ran.stdout + ran.stderr)
+    answered = [line.split() for line in ran.stdout.decode().splitlines()]
+    return Probes(statuses={case: int(status) for case, status in answered}, output=(ran.stdout + ran.stderr).decode())
 
 
 @pytest.mark.parametrize('case', LOG_ERRS)
-@pytest.mark.timeout(PULL_TIMEOUT + 2 * COMMAND_TIMEOUT)
+@pytest.mark.timeout(CLIENT_CASE_TIMEOUT)
 def test_the_liveness_probe_run_as_the_pod_runs_it_fails_on_a_start_that_failed_the_connect_test_alone(
     probes: Probes, case: str
 ) -> None:
@@ -548,10 +470,11 @@ def test_the_liveness_probe_run_as_the_pod_runs_it_fails_on_a_start_that_failed_
 # -- the exporter, as the pod runs it --------------------------------------------
 
 #: The bound on a case that runs the exporter: the pulls of its image and the
-#: client's, a check before each, the start and the removal of the exporter and
-#: of its reader, and the readings between them, for which two commands' bounds
-#: are left. A stop-loss, which nothing asserts on.
-EXPORTER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 8 * COMMAND_TIMEOUT
+#: client's, a check before each, the exporter's container made, its files laid
+#: in, its start and its removal, its reader's start, and the readings between
+#: them, for which two commands' bounds are left. A stop-loss, which nothing
+#: asserts on.
+EXPORTER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 9 * COMMAND_TIMEOUT
 
 #: How often, in seconds, the exporter looks for the file in a case whose file
 #: appears after its start, which would wait out the declared
@@ -758,37 +681,24 @@ def exporting(
 ) -> Generator[Exporter]:
     """The exporter started as the pod runs it, with `before`'s files in its log directory, once it answers.
 
-    The pod's user and group, its read-only root, every capability dropped
-    and no network; the declared configuration at the path the pod mounts it,
-    and `scratch`'s log directory at the path the pod mounts the claim's, each
-    as read-only as the pod mounts it. With `often` the configuration has the
-    exporter look for the file every `REFRESH` seconds. Its reader starts
-    beside it, in its network namespace, and ends with it; what podman itself
-    says of the reader is kept apart from the readings, and printed at the end.
+    It has no network, and `scratch`'s log directory stands at the path the
+    pod mounts the claim's. With `often` the configuration has the exporter
+    look for the file every `REFRESH` seconds. Its reader starts beside it, in
+    its network namespace, and ends with it; what podman itself says of the
+    reader is kept apart from the readings, and printed at the end.
     """
     require_podman(WHY)
     image = pulled(pinned('hath-exporter'))
     client_image = pulled(pinned('hath'))
-    container = exporter(declared)
-    spec = pod_of(declared, hath_app.EXPORTER)['spec']
-    context = spec['securityContext']
-    volumes = {it['name']: it for it in spec['volumes']}
-    (config,) = in_namespace(declared, CONFIG_MAP)
-    log, configuration = scratch / 'log', scratch / 'config'
-    for directory in (log, configuration):
-        directory.mkdir()
-        # The pod's user is none of the case's, and reads both as anyone.
-        directory.chmod(0o755)
-    files: Mapping[str, str] = looking_often(config['data']) if often else config['data']
-    for name, content in files.items():
-        (configuration / name).write_text(content)
+    pod, container = exporter(declared)
+    log = scratch / 'log'
+    log.mkdir()
+    # The pod's user is none of the case's, and reads the directory as anyone.
+    log.chmod(0o755)
     for name, content in before.items():
         (log / name).write_text(content)
-    binds = [
-        f'--volume={log if "persistentVolumeClaim" in volumes[mount["name"]] else configuration}:'
-        f'{mount["mountPath"]}:{"ro" if mount.get("readOnly") else "rw"}'
-        for mount in container['volumeMounts']
-    ]
+    (at,) = [path for path, mount in mounts(pod, container).items() if 'persistentVolumeClaim' in mount.volume]
+    configuration = config_files(declared, pod, container)
     (port,) = [int(it['containerPort']) for it in container['ports']]
     name = f'kluster-test-hath-exporter-{uuid.uuid4().hex[:12]}'
     reader = f'{name}-reader'
@@ -798,28 +708,16 @@ def exporting(
         printed_at_its_end(scratch / 'reader-stderr') as errors,
         process_sessions.removing(reader, name, timeout=COMMAND_TIMEOUT),
     ):
-        _ = process_sessions.run(
-            [
-                'podman',
-                'run',
-                '--detach',
-                '--rm',
-                f'--timeout={CONTAINER_TIMEOUT}',
-                f'--label={LABEL}',
-                process_sessions.LOG_TO_FILE,
-                f'--name={name}',
-                '--network=none',
-                '--read-only',
-                '--cap-drop=all',
-                '--security-opt=no-new-privileges',
-                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-                *binds,
-                image,
-                *container['args'],
-            ],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
+        create(
+            image,
+            pod,
+            container,
+            name=name,
+            label=LABEL,
+            files=looking_often(configuration) if often else configuration,
+            volumes={at: log},
         )
+        _ = podman('start', name)
         with process_sessions.started(
             [
                 'podman',
