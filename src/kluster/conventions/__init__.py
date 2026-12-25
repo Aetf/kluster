@@ -134,7 +134,7 @@ zone
 
 anchor
     A DNS name that exists to hold a public address, so that no other name
-    repeats it (`dns.ANCHOR_CLUSTER`, `dns.ANCHOR_TTL`; declarative/dns.md
+    repeats it (`dns.FRONT_CLUSTER`, `dns.ANCHOR_TTL`; declarative/dns.md
     §2). The word names that role and no label. A zone's apex holds an
     address and is a site's own name, and an overlay member's address is
     private, so neither is an anchor. The trust anchors of credentials.md §5
@@ -400,10 +400,7 @@ from kluster.conventions.cluster import (
 )
 from kluster.conventions.dns import (
     ALL_ZONES,
-    ANCHOR_CLUSTER,
-    ANCHOR_LABEL,
     ANCHOR_TTL,
-    ANCHOR_VIP1,
     DKIM_K8S,
     FRONT_CLUSTER,
     FRONT_HOME,
@@ -490,10 +487,7 @@ from kluster.conventions.site import (
 __all__ = (
     'ALL_NODES',
     'ALL_ZONES',
-    'ANCHOR_CLUSTER',
-    'ANCHOR_LABEL',
     'ANCHOR_TTL',
-    'ANCHOR_VIP1',
     'API_CLIENT_LABEL',
     'B2_ACCOUNT',
     'BACKED_NAMESPACES',

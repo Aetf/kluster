@@ -59,7 +59,6 @@ from physical_installation import (
     TALOSCONFIG,
     TENANCY_ID,
     VERSIONS_CONFIG,
-    VIP1_ADDRESS,
     WORKER_GUA,
     Installation,
     install,
@@ -821,8 +820,8 @@ class ExportedPhysical(Recorder):
     """A `physical` whose StackReference hands out exactly what the program exported.
 
     Each output's value is the one the program exported, resolved, so a read of
-    a name the program never exported is an absence -- which the `dns` anchors
-    refuse by name -- rather than an invented address.
+    a name the program never exported is an absence -- which `dns` refuses
+    by name -- rather than an invented address.
     """
 
     def __init__(self, exported: dict[str, object]) -> None:
@@ -844,12 +843,11 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
 
     Both spell the names from `conventions.PHYSICAL_OUTPUTS`, so what is left
     to disagree is the programs themselves: an export this one dropped, or a
-    member `dns` reads that nothing here writes under. The anchors are declared
+    member `dns` reads that nothing here writes under. The front is declared
     against a reference carrying this program's exports, resolved, and nothing
-    else. An output the reference does not carry is one the anchors refuse,
-    naming it (`ValueError`), so a dropped export fails the run here;
-    and each anchor is checked to carry the address of its own family, or a
-    dual-stack anchor could be two records of one family.
+    else. An output the reference does not carry is refused by name
+    (`ValueError`), so a dropped export fails the run here; and each of the
+    front's records is checked to carry the address of its own family.
     """
     from kluster.stacks import dns
 
@@ -868,15 +866,11 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
     async with declaring():
         await dns.main()
 
-    anchors = [
-        reader.inputs_of(f'{conventions.ZONE_PRIMARY}-{anchor}-{family}')['content']
-        for anchor, family in (
-            (conventions.ANCHOR_CLUSTER, 'a'),
-            (conventions.ANCHOR_CLUSTER, 'aaaa'),
-            (conventions.ANCHOR_VIP1, 'a'),
-        )
+    front = [
+        reader.inputs_of(f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-{family}')['content']
+        for family in ('a', 'aaaa')
     ]
-    assert anchors == [LB_ADDRESS, LB_ADDRESS_V6, VIP1_ADDRESS]
+    assert front == [LB_ADDRESS, LB_ADDRESS_V6]
 
 
 def test_the_program_exports_every_name_the_enumeration_carries_and_nothing_else(ran: Run) -> None:

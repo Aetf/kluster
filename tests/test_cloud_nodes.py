@@ -593,9 +593,9 @@ async def test_each_node_exports_the_gua_its_own_vnic_holds(monitor: Oci, nodes:
 
 @pytest.mark.asyncio
 async def test_the_balancer_publishes_a_public_address_of_each_family(balancer: NodeLoadBalancer) -> None:
-    """Both halves of the cluster anchor, and neither of them the private one.
+    """Both addresses of the cluster's front, and neither of them the private one.
 
-    The balancer is declared dual-stack, so the `dns` stack's anchor takes an
+    The balancer is declared dual-stack, so the front's name in `dns` takes an
     A and an AAAA from here; the address list it reads them out of also holds
     the balancer's private address, which is not either of them.
     """

@@ -4,7 +4,7 @@ A census by any reading — one row per record, read top to bottom, asserted on
 by tests — and one only the `dns` program decides and declares from, so it is
 data in this area rather than a convention (style/pulumi.md, dns.md §1). What
 is here is what has nothing to co-locate with: mail, site verifications,
-certificate authority authorization, the family zones, the anchors, and the
+certificate authority authorization, the family zones, the cluster's front, and the
 web origin: the apex of each zone an `Apex` row of the exposure census names,
 for which `apps` publishes nothing, and the parked zones' apex and `www`,
 which the legacy VPS answers.
@@ -17,17 +17,16 @@ and a block header does not. Cloudflare's API is per zone, so the per-zone
 view a zone component receives is derived in front of it by
 `record.zone_records`, never by filtering inside it.
 
-Application records are not here. The ones that have not yet moved to a
-component are in `legacy.py` and leave one block at a time; the ones that have
-moved are beside their application in the `apps` stack (dns.md §1). This
+Application records are not here: each is beside its application in the
+`apps` stack (dns.md §1). `legacy.py` holds the retiring VPS's own anchor. This
 module reads `legacy.py` for the retiring VPS's address and anchor name, so
 that both retire with the module that empties at Wave F.
 
-Two blocks carry addresses another stack decides: the cluster anchors, and the
-served apexes, which carry the cluster anchor's addresses rather than alias it
+Two blocks carry addresses another stack decides: the cluster's front, and the
+served apexes, which carry the front's addresses rather than alias it
 (dns.md §2). The served apexes' zones are the exposure census's
 (`conventions.routes.apex_zones`). The two blocks' labels, families, TTLs and
-comments are here with the rest of the records, and the three addresses behind
+comments are here with the rest of the records, and the addresses behind
 them come across the `dns` stack's one StackReference. The overlay block
 reaches no other stack — it is derived from the roster in `conventions`, the
 same table `physical` admits members by, and a roster entry carries the
@@ -205,7 +204,7 @@ def caa_blocks(zone_issuers: Mapping[str, tuple[str, ...]]) -> tuple[Block, ...]
 
 @dataclass(frozen=True)
 class AnchorAddresses:
-    """The three addresses the cluster anchors carry.
+    """The addresses the cluster's front carries, one of each family.
 
     They are the `physical` stack's, so they arrive as outputs the `dns`
     program has already checked: each resolves to an address of its record's
@@ -216,15 +215,13 @@ class AnchorAddresses:
 
     cluster_v4: pulumi.Input[str]
     cluster_v6: pulumi.Input[str]
-    vip1_v4: pulumi.Input[str]
 
 
-#: Both families of a name at the balancer say the same thing to a reader of
+#: Both families of the front say the same thing to a reader of
 #: the Cloudflare dashboard, so they say it in the same words.
-ANCHOR_CLUSTER_COMMENT = 'cluster ingress; every app record is a CNAME here'
 FRONT_CLUSTER_COMMENT = "the cluster's front: the addresses of its load balancer"
 
-#: Why an anchor is direct, which every anchor shares: it hands out an
+#: Why the front is direct: an anchor hands out an
 #: origin's address, which the names aliased to it resolve through. Proxied,
 #: it would hand out the edge's instead and take every such name along, since
 #: Cloudflare proxies a name when any record on its CNAME chain is proxied.
@@ -234,46 +231,25 @@ ANCHOR_UNPROXIED = (
 )
 
 
-def _balancer_records(label: str, comment: str, anchors: AnchorAddresses) -> tuple[Record, ...]:
-    """One anchor at the network load balancer.
+def _front_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
+    """The cluster's front, `kluster.front`, over the addresses the program supplies.
 
-    The balancer is dual-stack (architecture.md §3.2), so the anchor carries
-    both an A and an AAAA, and a CNAME to it inherits both families.
+    The balancer is dual-stack (architecture.md §3.2), so its name carries
+    both an A and an AAAA, and a CNAME to it inherits both families. The state
+    backend deliberately has no anchor: its clients pin its IP, and its hot
+    path must not depend on this stack.
     """
+    label = conventions.FRONT_CLUSTER.label
+    ttl = conventions.ANCHOR_TTL
     return (
-        a(label, anchors.cluster_v4, ttl=conventions.ANCHOR_TTL, comment=comment, unproxied=ANCHOR_UNPROXIED),
-        aaaa(label, anchors.cluster_v6, ttl=conventions.ANCHOR_TTL, comment=comment, unproxied=ANCHOR_UNPROXIED),
-    )
-
-
-def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
-    """The anchors, over the addresses the program supplies.
-
-    `kluster.front` and `kluster.hosts` both name the cluster's balancer and
-    give one answer; an application's CNAME points to `kluster.front`.
-    `vip1.hosts` is the dedicated VIP, which nothing resolves in anger: it is
-    there so an operator can name the address without looking it up. It is
-    IPv4 only by construction — the VIP is a reserved public IPv4 that OCI
-    1:1-NATs onto its node's primary private address, and that mechanism has
-    no IPv6 counterpart. The state backend deliberately has no anchor: its clients pin
-    its IP, and its hot path must not depend on this stack.
-    """
-    return (
-        *_balancer_records(conventions.FRONT_CLUSTER.label, FRONT_CLUSTER_COMMENT, anchors),
-        *_balancer_records(conventions.ANCHOR_CLUSTER, ANCHOR_CLUSTER_COMMENT, anchors),
-        a(
-            conventions.ANCHOR_VIP1,
-            anchors.vip1_v4,
-            ttl=conventions.ANCHOR_TTL,
-            comment='dedicated VIP, operator convenience; IPv4 only by construction',
-            unproxied=ANCHOR_UNPROXIED,
-        ),
+        a(label, anchors.cluster_v4, ttl=ttl, comment=FRONT_CLUSTER_COMMENT, unproxied=ANCHOR_UNPROXIED),
+        aaaa(label, anchors.cluster_v6, ttl=ttl, comment=FRONT_CLUSTER_COMMENT, unproxied=ANCHOR_UNPROXIED),
     )
 
 
 #: Every record that belongs to no application, one row per block, with the
 #: zone set in the first column. The blocks whose addresses the program
-#: supplies, the served apexes and the anchors, are added by `blocks`.
+#: supplies, the served apexes and the front, are added by `blocks`.
 BASE_RECORDS: tuple[Block, ...] = (
     # The parked zones' web origin: the apex and `www`, addressed at the legacy
     # VPS, whose catch-all answers them. They retire with the machine rather
@@ -351,15 +327,15 @@ BASE_RECORDS: tuple[Block, ...] = (
 
 #: Both families of a served apex say the same thing to a reader of the
 #: Cloudflare dashboard, so they say it in the same words.
-SERVED_APEX_COMMENT = 'web origin: the balancer, at the addresses of kluster.hosts'
+SERVED_APEX_COMMENT = "web origin: the balancer's addresses"
 
 
-def _served_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
-    """The web origin of a zone the cluster answers at its apex: a copy of the cluster anchor's address records.
+def _served_apex(front_records: Iterable[Record]) -> tuple[Record, ...]:
+    """The web origin of a zone the cluster answers at its apex: a copy of the front's address records.
 
     The apex is the one name of a site that no row publishes. Where every other
     name aliases `kluster.front`, the apex carries the types and contents of
-    the records of `kluster.hosts`, which gives the same answer (dns.md §2), so
+    that name's records (dns.md §2), so
     it carries exactly the families the balancer does. It is proxied, as the
     sites behind it are, and its TTL is the edge's. Every other name a site
     there answers at is a row's (`conventions.routes`), which `apps`
@@ -367,21 +343,20 @@ def _served_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
     """
     return tuple(
         Record(label='@', type=record.type, content=record.content, comment=SERVED_APEX_COMMENT)
-        for record in anchor_records
-        if record.label == conventions.ANCHOR_CLUSTER
+        for record in front_records
     )
 
 
 def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
-    """The base census, with the blocks whose addresses the program supplies: the served apexes and the anchors.
+    """The base census, with the blocks whose addresses the program supplies: the served apexes and the cluster's front.
 
     The served apexes are those the exposure census's `Apex` rows name, so a
     row is what addresses its zones' apexes at the balancer, and no apex is
     addressed there without one.
     """
-    anchor_records = _anchor_records(anchors)
+    front_records = _front_records(anchors)
     return (
         *BASE_RECORDS,
-        Block(conventions.routes.apex_zones(), _served_apex(anchor_records)),
-        Block(conventions.PRIMARY_ONLY, anchor_records),
+        Block(conventions.routes.apex_zones(), _served_apex(front_records)),
+        Block(conventions.PRIMARY_ONLY, front_records),
     )

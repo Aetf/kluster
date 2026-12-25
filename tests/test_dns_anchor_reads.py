@@ -1,6 +1,6 @@
 """The dns program against a `physical` stack that does not hand it a usable address.
 
-The anchors are where this stack reaches across a StackReference. A
+The front's addresses are what this stack reads across a StackReference. A
 `physical` stack that exists and has never been applied, as a fresh
 installation's is before its first `up`, publishes nothing, and what a
 StackReference reads back in place of an address is then not an address --
@@ -8,7 +8,7 @@ StackReference reads back in place of an address is then not an address --
 targeted apply left holding Pulumi's unknown sentinel, `None` for that
 sentinel in an update, `{}` for a secret the reader cannot decrypt
 (framework/pulumi.md §1.4, §3.1) -- and a record's content is whatever the
-program hands on. So the anchors refuse each of them by name, in a preview as
+program hands on. So each of them is refused by name, in a preview as
 in an update, and no record is ever declared with one as its content: neither
 an `up` against such a `physical` nor a preview read as the plan publishes
 `None` as an address.
@@ -43,21 +43,17 @@ FAMILIES = {'A': 4, 'AAAA': 6}
 
 OUTPUTS = conventions.PHYSICAL_OUTPUTS
 
-#: Every output an anchor reads, with the family its record needs, and an
+#: Every output the front's records read, with the family its record needs, and an
 #: address of that family `physical` could publish under it.
 ANCHOR_OUTPUTS: dict[str, tuple[Family, str]] = {
     OUTPUTS.cluster_endpoint: (4, '203.0.113.10'),
     OUTPUTS.cluster_endpoint_v6: (6, '2001:db8::10'),
-    OUTPUTS.vip1: (4, '203.0.113.20'),
 }
 
-#: The anchor records, by logical name, each with the output its address is read from.
+#: The front's records, by logical name, each with the output its address is read from.
 ANCHOR_RECORDS = {
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-a': OUTPUTS.cluster_endpoint,
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-aaaa': OUTPUTS.cluster_endpoint_v6,
-    f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_CLUSTER}-a': OUTPUTS.cluster_endpoint,
-    f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_CLUSTER}-aaaa': OUTPUTS.cluster_endpoint_v6,
-    f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_VIP1}-a': OUTPUTS.vip1,
 }
 
 #: What a StackReference can read back in place of an IPv4 address: the value,
@@ -78,7 +74,7 @@ UNUSABLE: dict[str, tuple[object, bool]] = {
 
 
 def refusal(output: str, value: object) -> str:
-    """What the address read says of `value` read as `output`, for the family its anchor needs."""
+    """What the address read says of `value` read as `output`, for the family its record needs."""
     with pytest.raises(ValueError) as refused:
         _ = usable_address(output, ANCHOR_OUTPUTS[output][0], value)
     return str(refused.value)
@@ -132,7 +128,7 @@ async def declare(published: dict[str, Any], *, preview: bool) -> Run:
 
 
 async def declare_reading(output: str, value: object, *, preview: bool) -> Run:
-    """The program against a `physical` whose `output` reads back as `value`, the other anchors' as addresses."""
+    """The program against a `physical` whose `output` reads back as `value`, the other as an address."""
     published = {name: address for name, (_, address) in ANCHOR_OUTPUTS.items()}
     with reading_back({output: value}):
         return await declare(published, preview=preview)
@@ -160,8 +156,8 @@ def non_addresses(run: Run) -> dict[str, object]:
 async def unapplied(request: pytest.FixtureRequest) -> Run:
     """The program against a `physical` that has never been applied: its stack publishes nothing.
 
-    Every anchor reads an absent output then, and each refuses on its own:
-    `declare` catches the refusal that surfaces first, and the others are
+    Every output reads as absent then, and each is refused on its own:
+    `declare` catches the refusal that surfaces first, and the other is
     received here, onto the run.
     """
     preview: bool = request.param
@@ -170,11 +166,11 @@ async def unapplied(request: pytest.FixtureRequest) -> Run:
     return run
 
 
-def test_an_unapplied_physical_stops_the_run_at_every_anchor_by_name(unapplied: Run) -> None:
-    """Each anchor refuses once, as the address read refuses an absent output under its name and family.
+def test_an_unapplied_physical_stops_the_run_at_every_output_by_name(unapplied: Run) -> None:
+    """Each output is refused once, as the address read refuses an absent one under its name and family.
 
     Which refusal surfaces first is the order the reads resolve in, so the
-    case asks for every anchor among all of them rather than for a particular
+    case asks for every output among all of them rather than for a particular
     one first.
     """
     assert unapplied.refused is not None
@@ -213,11 +209,11 @@ def test_the_rest_of_the_census_is_declared_too(unapplied: Run) -> None:
 
 @pytest.mark.parametrize('found', UNUSABLE)
 @pytest.mark.asyncio
-async def test_an_anchor_output_that_is_not_an_address_stops_the_run_by_name(found: str) -> None:
+async def test_an_output_that_is_not_an_address_stops_the_run_by_name(found: str) -> None:
     """Each thing a StackReference can read back in place of an address is refused, and never quoted.
 
-    The other two outputs read back as addresses, so the refusal is the one
-    output's and the records that carry the others are declared.
+    The other output reads back as an address, so the refusal is the one
+    output's and the record that carries the other is declared.
     """
     value, preview = UNUSABLE[found]
     output = OUTPUTS.cluster_endpoint
@@ -235,7 +231,7 @@ async def test_an_anchor_output_that_is_not_an_address_stops_the_run_by_name(fou
 
 @pytest.mark.parametrize('output', ANCHOR_OUTPUTS)
 @pytest.mark.asyncio
-async def test_each_anchor_takes_only_its_own_family(output: str) -> None:
+async def test_each_output_takes_only_its_records_family(output: str) -> None:
     """An address of the other family is refused under the output's own name.
 
     An A record cannot carry an IPv6 address nor an AAAA an IPv4 one, so the

@@ -542,7 +542,7 @@ def _lands(port: Port, row: PortRedirect) -> bool:
     """Whether a client the redirect sends on lands on `port`, whichever Gateway the redirect answered it at.
 
     The client dials the redirect's own host again, at the redirect's port
-    and over TCP. From outside, the host's record is the cluster anchor,
+    and over TCP. From outside, the host's record leads to the cluster's front,
     which the balancer answers. At home, it is the rewrite of the redirect's
     side, which is that Gateway's VIP; the port answers there only where its
     own side on that Gateway is `Vip(host)`.
@@ -773,7 +773,7 @@ def apex_zones(exposures: Iterable[Exposure] | None = None) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class PublicName:
-    """One name the census publishes a record for: a CNAME to the cluster anchor, in one zone."""
+    """One name the census publishes a record for: a CNAME to the cluster's front, in one zone."""
 
     host: str
     zone: str

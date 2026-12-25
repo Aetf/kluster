@@ -78,7 +78,7 @@ contract), which is what makes this package the only shared home.
 A `StackReference` therefore carries only machine facts — values no
 program can know until an apply produces them. Nearly all of them are
 the `physical` stack's outputs, enumerated in
-[physical.md](physical.md) §0: the `dns` stack reads the anchors'
+[physical.md](physical.md) §0: the `dns` stack reads the front's
 addresses; `k8s-base` and `apps` read the addresses the pools are made
 of, each read so that anything but an address stops the run, `k8s-base`
 to declare the pools and `apps` to hand a raw port's Service the

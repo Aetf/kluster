@@ -52,16 +52,15 @@ SECRET_VALUE = 'value'
 ROUTE = conventions.routes.Route(host='photos', internet=conventions.routes.PROXIED, lan=conventions.routes.REWRITE)
 EXPOSURE = conventions.routes.Exposure(routes=(ROUTE,))
 
-#: The addresses the `physical` stack hands the anchors (documentation ranges).
+#: The addresses the `physical` stack hands the cluster's front (documentation ranges).
 PHYSICAL_OUTPUTS = {
     conventions.PHYSICAL_OUTPUTS.cluster_endpoint: '203.0.113.10',
     conventions.PHYSICAL_OUTPUTS.cluster_endpoint_v6: '2001:db8::10',
-    conventions.PHYSICAL_OUTPUTS.vip1: '203.0.113.20',
 }
 
 
 class AppliedPhysical(Recorder):
-    """A `physical` that has run: its stack reference hands out the anchors' addresses."""
+    """A `physical` that has run: its stack reference hands out the front's addresses."""
 
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
         if args.typ == 'pulumi:pulumi:StackReference':

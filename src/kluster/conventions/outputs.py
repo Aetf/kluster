@@ -38,11 +38,11 @@ class _PhysicalOutputs(Name):
     """
 
     cluster_endpoint = 'cluster_endpoint'
-    """The load balancer's public IPv4: the cluster endpoint, and the `dns` anchor's A."""
+    """The load balancer's public IPv4: the cluster endpoint."""
     cluster_endpoint_v6 = 'cluster_endpoint_v6'
-    """The load balancer's public IPv6, which only the `dns` anchor's AAAA names."""
+    """The load balancer's public IPv6."""
     vip1 = 'vip1'
-    """The reserved public IPv4 of the dedicated VIP's node (the `dns` `vip1` anchor).
+    """The reserved public IPv4 of the dedicated VIP's node.
 
     OCI 1:1-NATs it onto that node's entry of `node_private_ips`.
     """

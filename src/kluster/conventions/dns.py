@@ -1,4 +1,4 @@
-"""The zones this installation publishes in, the anchors app records point at, and the mail relay's DKIM key."""
+"""The zones this installation publishes in, the front app records point at, and the mail relay's DKIM key."""
 
 from __future__ import annotations
 
@@ -56,10 +56,7 @@ ALL_ZONES = (*WEB_ZONES, *PARKED_ZONES, *ZONE_FAMILY)
 #: An anchor is a name that exists to hold a public address, with a low TTL.
 #: Apps are CNAMEs to one, so an address that moves touches no application's
 #: record. The word says nothing of the label: a front's name (`FrontName`) is
-#: an anchor too, and `ANCHOR_LABEL` is the label of the others.
-ANCHOR_LABEL = 'hosts'
-ANCHOR_CLUSTER = f'kluster.{ANCHOR_LABEL}'
-ANCHOR_VIP1 = f'vip1.{ANCHOR_LABEL}'
+#: an anchor too.
 ANCHOR_TTL = 300
 
 

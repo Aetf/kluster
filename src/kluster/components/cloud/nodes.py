@@ -347,10 +347,10 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
 
     @property
     def address_v6(self) -> pulumi.Output[str]:
-        """The public IPv6, which only the `dns` stack's cluster anchor names.
+        """The public IPv6.
 
         The balancer is dual-stack, so it holds one public address of each
-        family and the anchor's AAAA is as much a machine fact as its A
+        family and the front's AAAA is as much a machine fact as its A
         (docs/declarative/dns.md §2). The endpoint and the certificate SANs
         stay on the IPv4 alone: they are what a node's machine configuration
         is written with, and a Talos node reaches its own cluster over the

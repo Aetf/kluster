@@ -502,8 +502,8 @@ async def main() -> None:
     # Machine facts only: the downstream stacks read addresses and ids, never
     # conventions — those they share as code.
     #
-    # Both families of the balancer are published, because the cluster anchor
-    # in `dns` carries an A and an AAAA and both are `internet` pool members
+    # Both families of the balancer are published, because the cluster's
+    # front in `dns` carries an A and an AAAA and both are `internet` pool members
     # (rfc-007 §4.4); the VIP below is IPv4 only, and that is a property of
     # the address rather than an omission here.
     pulumi.export(outputs.cluster_endpoint, load_balancer.address)

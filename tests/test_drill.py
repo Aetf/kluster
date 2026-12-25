@@ -439,8 +439,6 @@ def estate() -> Estate:
     anchors = {
         readings.ANCHORS[0]: '203.0.113.10\n',
         readings.ANCHORS[1]: '2001:db8::10\n',
-        readings.ANCHORS[2]: '203.0.113.20\n',
-        readings.ANCHORS[3]: '',
     }
     for (name, kind), printed in anchors.items():
         stand.answer('doggo', '--short', name, kind, reply=done(printed))

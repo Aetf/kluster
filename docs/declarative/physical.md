@@ -73,7 +73,7 @@ one back into a node and a name; a reader takes it through
 OCID OCI generated for it (`vnic_ids` — OCI's VNIC metrics name a
 VNIC by its OCID alone, and the map is what turns one back into a
 node; a reader takes it through `kluster.lib.stack_vnics`), both
-of the NLB's public addresses (IPv4 and IPv6 — the cluster anchor in
+of the NLB's public addresses (IPv4 and IPv6 — the cluster's front in
 `dns` carries an A and an AAAA), the
 dedicated VIP's reserved public address (`vip1`), the
 shared backup bucket's name and S3 endpoint, the backup keys (one application
@@ -1683,7 +1683,7 @@ key, and a scope declared on both buckets refuses the run.
 Order within the first `pulumi up`: OCI network → instances (user_data
 configs) ∥ libvirt VM → bootstrap (first CP) → health → outputs; the
 NLB and the site's BGP configuration settle in parallel once IPs exist, and the `dns`
-stack's anchors follow from the IP outputs. The commands this section
+stack's `kluster.front` follows from the balancer's addresses. The commands this section
 gives run from the root of the checkout.
 Manual preconditions: OCI tenancy on PAYG and the homelab host-prep
 change-set (§3); beside them, the `state-backend` stack applied

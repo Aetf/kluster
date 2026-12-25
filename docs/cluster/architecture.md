@@ -68,7 +68,7 @@ graph TD
  end  
   
  subgraph "Cloud Site (OCI Phoenix, one VCN)"  
- NLB(OCI Network Load Balancer <br> free; stable public v4+v6 <br> DNS anchor; source-IP preserving)  
+ NLB(OCI Network Load Balancer <br> free; stable public v4+v6 <br> the cluster's front; source-IP preserving)  
  CP1[cp1 CP+ingress <br> 2 OCPU / 8 GB <br> hath + its dedicated VIP]  
  CP2[cp2 CP+ingress <br> 2 OCPU / 8 GB]  
  CP3[cp3 CP+ingress <br> 2 OCPU / 8 GB]  
@@ -225,7 +225,7 @@ Mechanics every pool shares:
 
 Internet ingress is two layers, both free:
 
-1.  **The NLB is the stable public anchor.** All public A/AAAA records
+1.  **The NLB is the stable public front.** All public A/AAAA records
     point at the free OCI Network Load Balancer's IPs — one public IPv4
     and one public IPv6, independent of every instance, so node rebuilds
     never touch DNS. The NLB is L3/4 pass-through with **source-IP

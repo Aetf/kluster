@@ -22,7 +22,8 @@ __all__ = ('ANCHOR_ARCHVPS', 'IP_ARCHVPS', 'LEGACY')
 #: The legacy VPS's address, and the name of the one record that holds it for
 #: every CNAME that points at the machine.
 IP_ARCHVPS = '45.77.144.92'
-ANCHOR_ARCHVPS = f'archvps.{conventions.ANCHOR_LABEL}.{conventions.ZONE_PRIMARY}'
+_LABEL = 'archvps.hosts'
+ANCHOR_ARCHVPS = f'{_LABEL}.{conventions.ZONE_PRIMARY}'
 
 #: The blocks that still point at the VPS.
 LEGACY: tuple[Block, ...] = (
@@ -33,7 +34,7 @@ LEGACY: tuple[Block, ...] = (
         conventions.PRIMARY_ONLY,
         (
             a(
-                f'archvps.{conventions.ANCHOR_LABEL}',
+                _LABEL,
                 IP_ARCHVPS,
                 ttl=conventions.ANCHOR_TTL,
                 comment='legacy VPS anchor; retires with the VPS',

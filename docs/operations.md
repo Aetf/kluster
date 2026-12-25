@@ -3574,11 +3574,11 @@ With the setup above:
     So every identity that a consumer outside the cluster holds
     survives:
 
-    -   the reserved VIP, which the A record of `vip1.hosts` names and
+    -   the reserved VIP, which
         the H@H network holds for hath's client while it is online, read
         from the client's own calls;
     -   the balancer's two addresses, which the records of
-        `kluster.hosts` name, and the IPv4 among them the cluster
+        `kluster.front` name, and the IPv4 among them the cluster
         endpoint: the certificate SANs of every control plane and every
         machine configuration, and the server of the kubeconfig;
     -   the worker's IPv4, a convention, which the gateway's BGP
@@ -4022,13 +4022,11 @@ With the setup above:
     `protected` or `outside`, neither of which is empty for the stack as
     it stands; an anchor query that got no answer; an `ids` that counted
     nothing; and a `metrics` with no rows, which a failed read gives
-    rather than a count of zero. An anchor answered with no record of
-    its type holds no address, which is a reading. Every baseline is
+    rather than a count of zero. Every baseline is
     shown where it is taken, and the word is not asked for until each is
     whole, since a later comparison against one that is not reads as a
     pass where the reading it is compared with failed the same way:
-    three of the four `anchors` name an address, all but `vip1.hosts
-    AAAA`, a name that is IPv4 only; `ids` finds one partition with its
+    each of the `anchors` names an address; `ids` finds one partition with its
     partition UUID, whose filesystem `uuid` may read `null` on the boot
     that provisioned the volume (physical/gateway-cutover.md §8.1);
     `metrics` holds a count of rows and the time of its earliest sample;
@@ -6499,7 +6497,7 @@ With the setup above:
 
     The pull request is then merged, the hold is released, and
     `deploy.yml` is dispatched, as §3.8 writes both. The run finds
-    `physical` without a diff; `up-dns` moves the cluster anchor's records
+    `physical` without a diff; `up-dns` moves the records of `kluster.front`
     and the apexes of the web origins; `up-k8s-base` moves Cilium's
     frontends for the balancer's two addresses; and `up-apps` follows. A
     job that fails on a controller whose token is still refused is run
@@ -6559,8 +6557,8 @@ With the setup above:
 
     **After it** the balancer holds the reserved address, and a later loss
     is this runbook with nothing to move: the endpoint, the certificates,
-    the kubeconfig and the anchor's A record stay, no API server restarts,
-    and the anchor's AAAA follows the new IPv6 in the chain's run.
+    the kubeconfig and the front's A record stay, no API server restarts,
+    and the front's AAAA follows the new IPv6 in the chain's run.
 
     **Not established, and read by the first run that meets it:**
 

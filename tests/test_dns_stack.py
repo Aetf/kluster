@@ -1,7 +1,7 @@
 """The dns program as a whole, declared against mocks.
 
 What it catches is wiring rather than data: that every zone is declared with
-its records, that the anchors carry the physical stack's addresses rather
+its records, that the front carries the physical stack's addresses rather
 than literals, and that each resolver is handed the one configuration the
 censuses imply, through one resource per instance.
 
@@ -32,7 +32,6 @@ from kluster.providers import adguard, configured
 
 LB_ADDRESS = '203.0.113.10'
 LB_ADDRESS_V6 = '2001:db8::10'
-VIP1_ADDRESS = '203.0.113.20'
 API_TOKEN = 'a-zones-token'
 
 ZONE = 'cloudflare:index/zone:Zone'
@@ -78,7 +77,6 @@ class AppliedPhysical(Recorder):
                 'outputs': {
                     outputs.cluster_endpoint: LB_ADDRESS,
                     outputs.cluster_endpoint_v6: LB_ADDRESS_V6,
-                    outputs.vip1: VIP1_ADDRESS,
                 }
             }
         return {}
@@ -171,23 +169,18 @@ def test_records_are_declared_by_their_fully_qualified_name(stack: AppliedPhysic
             assert inputs['name'] == zone or inputs['name'].endswith(f'.{zone}'), zone
 
 
-@pytest.mark.parametrize(
-    'name', [conventions.FRONT_CLUSTER.name, f'{conventions.ANCHOR_CLUSTER}.{conventions.ZONE_PRIMARY}']
-)
-def test_a_name_at_the_balancer_answers_with_both_its_addresses_past_the_proxy(
-    stack: AppliedPhysical, name: str
-) -> None:
+def test_the_front_answers_with_both_of_the_balancers_addresses_past_the_proxy(stack: AppliedPhysical) -> None:
     """The name carries the balancer's addresses, machine facts `physical` publishes, in both families.
 
     An A-only name would publish an IPv4-only front door: an app record is a
-    CNAME to one of these, so the families it carries are the families the
+    CNAME to it, so the families it carries are the families the
     application is reachable on. Proxied, it would hand out the edge's
     addresses, and take a name published direct through the proxy with it.
     """
     answers = {
         (record['type'], record['content'], record['proxied'], record['ttl'])
         for record in records_of(stack, conventions.ZONE_PRIMARY).values()
-        if record['name'] == name
+        if record['name'] == conventions.FRONT_CLUSTER.name
     }
 
     assert answers == {
@@ -196,16 +189,15 @@ def test_a_name_at_the_balancer_answers_with_both_its_addresses_past_the_proxy(
     }
 
 
-def test_the_anchors_live_only_in_the_primary_zone(stack: AppliedPhysical) -> None:
+def test_the_front_lives_only_in_the_primary_zone(stack: AppliedPhysical) -> None:
     # Every application record in every zone is a CNAME to the primary's
-    # anchor, so an address that moves changes none of them. Names are fully
+    # front, so an address that moves changes none of them. Names are fully
     # qualified, so this asks about the name a copy would have.
     for zone in conventions.ALL_ZONES:
         if zone == conventions.ZONE_PRIMARY:
             continue
         declared_names = {record['name'] for record in records_of(stack, zone).values()}
-        for anchor in (conventions.FRONT_CLUSTER.label, conventions.ANCHOR_CLUSTER, conventions.ANCHOR_VIP1):
-            assert f'{anchor}.{zone}' not in declared_names, zone
+        assert f'{conventions.FRONT_CLUSTER.label}.{zone}' not in declared_names, zone
 
 
 def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_its_zone(routed: AppliedPhysical) -> None:
@@ -228,20 +220,6 @@ def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_it
         assert addresses == (balancer if zone in APEX.zones else set()), zone
 
 
-def test_the_vip_anchor_is_declared_and_is_v4_only(stack: AppliedPhysical) -> None:
-    """The dedicated VIP has no IPv6 counterpart to publish.
-
-    It is a reserved public IPv4 that OCI 1:1-NATs onto its node's primary
-    private address (architecture.md §3.2); no such mechanism exists for v6, so an
-    AAAA here would name an address nothing answers on.
-    """
-    records = records_of(stack, conventions.ZONE_PRIMARY)
-    anchor = records[f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_VIP1}-a']
-
-    assert anchor['content'] == VIP1_ADDRESS
-    assert f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_VIP1}-aaaa' not in records
-
-
 def overlay_record(stack: AppliedPhysical, zone: str, member: str) -> dict[str, Any]:
     return records_of(stack, zone)[f'{zone}-{overlay_label(member)}.{conventions.OVERLAY_LABEL}-a']
 
@@ -249,7 +227,7 @@ def overlay_record(stack: AppliedPhysical, zone: str, member: str) -> dict[str, 
 def test_the_overlay_block_is_the_roster_and_reaches_across_no_reference(stack: AppliedPhysical) -> None:
     """Names and addresses alike come from the roster, which is code.
 
-    The anchors' three addresses are the only `physical` outputs this stack
+    The front's addresses are the only `physical` outputs this stack
     reads. A member is a name and an address in the same entry, so this whole
     block is known while previewing, and a `physical` that has never run costs
     it nothing.

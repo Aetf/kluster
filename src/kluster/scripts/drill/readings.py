@@ -142,16 +142,9 @@ def outside(export: Completed, within: re.Pattern[str]) -> Reading[str]:
 #: this estate runs.
 RESOLVER = '@1.1.1.1'
 
-#: The names a consumer outside the cluster dials, and the record types read
-#: for each.
-ANCHORS = tuple(
-    (f'{name}.{conventions.ZONE_PRIMARY}', kind)
-    for name in (conventions.ANCHOR_CLUSTER, conventions.ANCHOR_VIP1)
-    for kind in ('A', 'AAAA')
-)
-
-#: The anchors that hold no record of the type: the dedicated VIP is IPv4 only.
-EMPTY_ANCHORS = frozenset({(f'{conventions.ANCHOR_VIP1}.{conventions.ZONE_PRIMARY}', 'AAAA')})
+#: The name of the cluster's front, which an application's public name leads
+#: to, and the record types read for it. It holds an address of each.
+ANCHORS = tuple((conventions.FRONT_CLUSTER.name, kind) for kind in ('A', 'AAAA'))
 
 
 @dataclass(frozen=True)
@@ -462,11 +455,7 @@ def _anchors_unwhole(anchors: tuple[Anchor, ...]) -> str | None:
     unanswered = [f'{each.name} {each.kind}' for each in anchors if each.addresses is None]
     if unanswered:
         return f'no answer for {", ".join(unanswered)}'
-    empty = [
-        f'{each.name} {each.kind}'
-        for each in anchors
-        if not each.addresses and (each.name, each.kind) not in EMPTY_ANCHORS
-    ]
+    empty = [f'{each.name} {each.kind}' for each in anchors if not each.addresses]
     return f'no address for {", ".join(empty)}' if empty else None
 
 

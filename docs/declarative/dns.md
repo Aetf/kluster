@@ -447,17 +447,15 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
 -   **A name's suffix says its layer.** `<service>.<zone>` is a service,
     something to use wherever it runs (§5). `*.zt.<zone>` is a member's
     overlay address and nothing else. `*.front.<zone>` is the name of a
-    front that several services share. `*.hosts.<zone>` holds other names
-    of public addresses: `kluster.hosts`, `vip1.hosts` and
-    `archvps.hosts`.
+    front that several services share. `*.hosts.<zone>` holds one other
+    name of a public address, the legacy VPS's `archvps.hosts`.
 -   **An anchor is a name that exists to hold a public address**, with a
     low TTL, in either of those last two labels. **A public address is written
     only at an anchor**, and one clause names where it may sit outside
     one: **at a zone apex**, where the web origin is an address. In each
     zone an `Apex` row of the exposure census (§5) names
     (`conventions.routes.apex_zones`), it is an `A` and an `AAAA`
-    carrying the cluster anchor's own two addresses, which the program
-    supplies as it supplies the anchor's; in the parked zones it is an
+    carrying the addresses of `kluster.front`; in the parked zones it is an
     `A` at the legacy VPS. An application publishes nothing for its
     `Apex` row: the row's record is this web origin, which the `dns`
     stack derives from the row.
@@ -476,7 +474,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
         client is given the edge's addresses under either record
         ([Example diagram](https://developers.cloudflare.com/dns/cname-flattening/cname-flattening-diagram/)).
     -   **No address is stated twice.** A served apex's records are
-        copies of the cluster anchor's records, made where those are
+        copies of the records of `kluster.front`, made where those are
         built, and a parked zone's apex reads the constant the legacy
         VPS's anchor reads, so an apex and its anchor cannot differ.
     -   **The change leaves the apex with no address for a time.** The
@@ -490,16 +488,12 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
         resource, which the engine creates before it deletes the old
         ones. Cloudflare refuses it, and the preview does not say so.
 
-    New anchors:
-    `kluster.hosts` and `kluster.front` → the NLB, each an A *and* an
+    The cluster's anchor:
+    `kluster.front` → the NLB, an A *and* an
     AAAA because the load balancer is dual-stack and serves every port
-    it forwards on both families (architecture.md §3.2, physical.md §1),
-    and `vip1.hosts` → the dedicated VIP (operator convenience; hath
-    itself needs no DNS). They read `physical`'s outputs rather than
-    literals: `cluster_endpoint` and `cluster_endpoint_v6` for the
-    balancer, `vip1` for the VIP. The VIP is A-only by construction —
-    it is a reserved public IPv4 that OCI 1:1-NATs onto its node's primary
-    private address, and that mechanism has no IPv6 counterpart. Dropped at
+    it forwards on both families (architecture.md §3.2, physical.md §1).
+    It reads `physical`'s outputs rather than
+    literals: `cluster_endpoint` and `cluster_endpoint_v6`. Dropped at
     import: `abacus.hosts` (the machine no longer exists — its
     dependents, the Abacus overlay entry and the jupyter/mc records, went
     with it). `archvps.hosts` is **not** dropped: every CNAME that still
@@ -515,22 +509,21 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     `archvps.hosts` is in the primary zone alone for the same reason:
     every CNAME that names the VPS, in every zone, targets that one
     record, and it goes before the machine is cancelled.
-    Declaring the anchors, and the apex of each zone an `Apex` row
-    names, which carries the cluster anchor's addresses, reaches across a
+    Declaring `kluster.front`, and the apex of each zone an `Apex` row
+    names, which carries its addresses, reaches across a
     StackReference and nothing else in this stack does, and each address
     is checked where it is read: one `physical` has not published, or one that is not an
     address of its record's family, stops the run naming the output, in
-    a preview and an update alike. All three names are exported by
-    `physical`, so what stands between those records and a value is
-    `physical`'s own apply, and `dns` runs after it.
+    a preview and an update alike. What stands between those records and
+    a value is `physical`'s own apply, and `dns` runs after it.
     Publishing the AAAA is not the same as it working — that the
     balancer answers on the address is the NLB's dual-stack
     verification (physical.md §6).
 -   **A front has a name only where several public names share its
     address, and only a CNAME points to it.** `kluster.front` names the
-    cluster's balancer, and `kluster.hosts` gives the same answer: the
-    records of both are built from one pair of outputs. The dedicated VIP
-    serves hath alone, so `*.front` holds no name for it. The zone is part
+    cluster's balancer. The dedicated VIP
+    serves hath alone, which needs no DNS, so it has no name:
+    the address is `physical`'s output `vip1`. The zone is part
     of a front's name (`conventions.dns.FrontName`), since not all are in
     the primary: the home's is `home.front.ucw.phd`, at which nothing is
     published.
@@ -564,9 +557,9 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     client, whose resolver is alice or bob for every name, gets the
     rule's answer too, and every other device resolves the block
     through the public records.
--   **Apps are CNAMEs to anchors**: `<app>.<zone>` → `kluster.front.…`
+-   **Apps are CNAMEs to the front**: `<app>.<zone>` → `kluster.front.…`
     declared inside the app component. An address that moves touches
-    the records of the anchors and of the served apexes, previewed in
+    the records of the front and of the served apexes, previewed in
     `dns`, and no application's record.
 -   **A public record needs a listener and a certificate.** A public
     record is published in a zone only where a listener and a

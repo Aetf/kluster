@@ -37,9 +37,9 @@ from kluster.conventions import routes
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
-#: Three addresses stand in for the `physical` stack's, so the anchor block is
+#: Two addresses stand in for the `physical` stack's, so the front's block is
 #: part of what the census assertions see.
-ANCHORS = base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', vip1_v4='203.0.113.20')
+ANCHORS = base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10')
 
 
 def _blocks() -> tuple[Block, ...]:
@@ -59,18 +59,17 @@ def _labels(zone: str) -> set[str]:
     return {record.label for record in _records(zone)}
 
 
-def _anchor_aliases(blocks: Iterable[Block]) -> list[Record]:
-    """Every CNAME to an anchor in the `hosts` label.
+def _vps_aliases(blocks: Iterable[Block]) -> list[Record]:
+    """Every CNAME to the legacy VPS's anchor.
 
     Among this stack's records that is an application's name, and a parked
-    zone's `www` too, which aliases the legacy VPS's anchor.
+    zone's `www` too.
     """
-    anchors = f'.{conventions.ANCHOR_LABEL}.{conventions.ZONE_PRIMARY}'
     return [
         record
         for block in blocks
         for record in block.records
-        if record.type == 'CNAME' and isinstance(record.content, str) and record.content.endswith(anchors)
+        if record.type == 'CNAME' and record.content == ANCHOR_ARCHVPS
     ]
 
 
@@ -214,21 +213,6 @@ def test_overlay_labels_are_dns_labels() -> None:
         label = overlay_label(entry.name)
         assert label == label.lower()
         assert ' ' not in label
-
-
-def test_the_anchor_block_belongs_to_the_census_and_the_program_supplies_addresses() -> None:
-    """Labels, families, TTLs and comments are census data like any other.
-
-    What the program knows is three addresses out of the `physical` stack; the
-    shape of the records they land in is here, so a reader of the table sees
-    every record the primary zone carries in one place.
-    """
-    anchors = {record.resource_key: record for record in _records(conventions.ZONE_PRIMARY)}
-
-    assert anchors[f'{conventions.ANCHOR_CLUSTER}-a'].content == ANCHORS.cluster_v4
-    assert anchors[f'{conventions.ANCHOR_CLUSTER}-aaaa'].content == ANCHORS.cluster_v6
-    assert anchors[f'{conventions.ANCHOR_VIP1}-a'].content == ANCHORS.vip1_v4
-    assert f'{conventions.ANCHOR_VIP1}-aaaa' not in anchors
 
 
 def test_the_spf_record_is_quoted() -> None:
@@ -442,26 +426,24 @@ def _row_records(exposures: Iterable[routes.Exposure], anchor: str) -> tuple[Blo
 
 
 def test_a_direct_row_resolves_through_no_proxied_record() -> None:
-    """A row published direct holds the chain relation the blocks do, through the anchor it aliases.
+    """A row published direct holds the chain relation the blocks do, through the front it aliases.
 
-    Its name is a CNAME to the cluster anchor, so its reason holds only while
-    the anchor is direct as well. Checked against the program's own anchor,
-    and against an anchor declared proxied, which makes the direct row's
+    Its name is a CNAME to the cluster's front, so its reason holds only while
+    the front is direct as well. Checked against the program's own front,
+    and against a front declared proxied, which makes the direct row's
     reason false.
     """
     primary = conventions.ZONE_PRIMARY
-    anchor = f'{conventions.ANCHOR_CLUSTER}.{primary}'
+    front = conventions.FRONT_CLUSTER.name
     census = (
         routes.Exposure(routes=(routes.Route('photos', internet=routes.Direct('uploads'), lan=routes.REWRITE),)),
         routes.Exposure(routes=(routes.Route('auth', internet=routes.PROXIED),)),
     )
-    proxied_anchor = Block(conventions.PRIMARY_ONLY, (a(conventions.ANCHOR_CLUSTER, '203.0.113.10'),))
+    proxied_front = Block(conventions.PRIMARY_ONLY, (a(conventions.FRONT_CLUSTER.label, '203.0.113.10'),))
 
-    assert _through_a_proxied_record((*_blocks(), *_row_records(routes.EXPOSURES.values(), anchor)), [primary]) == []
-    assert _through_a_proxied_record((*_blocks(), *_row_records(census, anchor)), [primary]) == []
-    assert _through_a_proxied_record((proxied_anchor, *_row_records(census, anchor)), [primary]) == [
-        f'photos.{primary}'
-    ]
+    assert _through_a_proxied_record((*_blocks(), *_row_records(routes.EXPOSURES.values(), front)), [primary]) == []
+    assert _through_a_proxied_record((*_blocks(), *_row_records(census, front)), [primary]) == []
+    assert _through_a_proxied_record((proxied_front, *_row_records(census, front)), [primary]) == [f'photos.{primary}']
 
 
 def _proxied_where_the_edge_cannot_reach(blocks: Iterable[Block]) -> list[str]:
@@ -576,9 +558,9 @@ def test_the_website_co_host_carries_no_name_of_the_primarys_applications() -> N
 
 
 def _primary_application_names(exposures: Iterable[routes.Exposure]) -> set[str]:
-    """Every application's name in the primary: a CNAME to an anchor there, or a row's host published there."""
+    """Every application's name in the primary: a CNAME to the legacy VPS's anchor there, or a row's host published there."""
     primary = [block for block in _blocks() if conventions.ZONE_PRIMARY in block.zones]
-    return {record.label for record in _anchor_aliases(primary)} | {
+    return {record.label for record in _vps_aliases(primary)} | {
         row.host
         for exposure in exposures
         for row in map(routes.unwrapped, exposure.routes)
