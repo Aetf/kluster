@@ -44,8 +44,8 @@ lock-in, and declarative management using Pulumi.
     `internet` (the cloud nodes' primary addresses as seen on the wire,
     §3.2; publicly reachable via OCI's 1:1 NAT and fronted by the free
     OCI NLB), `lan` (dedicated dual-stack subnet BGP-announced to the
-    UDM SE), or `worker` (the worker's own addresses, for a port the
-    site forwards, §3.1). HTTP/S goes through Cilium Gateway API (Envoy)
+    UDM SE), or `worker` (the worker's own addresses, where the home
+    site's front on the internet is, §3.1). HTTP/S goes through Cilium Gateway API (Envoy)
     gateways that are themselves LoadBalancer Services from these pools
     (§3).
 -   **Egress**: default per-node local egress; bulk egress stays on the home
@@ -180,7 +180,7 @@ reach the VIP differs:
 | --- | --- | --- |
 | `internet` | The three cloud nodes' primary addresses **as seen on the wire** (§3.2): v4 = the primary **private** IPs (OCI 1:1-NATs each public IPv4 to its VNIC private IP — the interface never carries the public address), v6 = the GUAs (no NAT, on-interface); and the NLB's two public addresses, answered for connections that start in the cluster (§3.2) | OCI routes each public IP to its node; the free NLB fans the stable public front IP out across healthy nodes; no announcement needed |
 | `lan` | Dedicated dual-stack subnet, `192.168.71.0/24` + a ULA `/64` — deliberately *not* inside any home network, the nodes' own VLAN 7 (`192.168.70.0/24`) included | BGP-announced to the UDM SE (§3.4) |
-| `worker` | The homelab worker's own IPv4 and GUA, the same kind of member as the `internet` pool's node addresses | Routed to the worker as the node it is; the site's forward and pinhole end there, for a port whose inbound traffic must arrive where its outbound leaves (§3.5) |
+| `worker` | The homelab worker's own IPv4 and GUA, the same kind of member as the `internet` pool's node addresses | Routed to the worker as the node it is: `wan-gw` answers there (§3.3), and the site's forward and pinhole end there, for a port whose inbound traffic must arrive where its outbound leaves (§3.5) |
 
 This works because Cilium's kube-proxy replacement installs BPF service
 entries for LoadBalancer frontends on the node regardless of whether any
@@ -201,7 +201,7 @@ Mechanics every pool shares:
     primary IPs, and the NLB's two addresses beside them
     (`lbipam.cilium.io/ips` + a `sharing-key`, ports disambiguate —
     §3.2); a raw `lan` port shares its Gateway's VIP the same way, under
-    that Gateway's own key, so `lan-gw` and `media-gw` each hold one VIP
+    that Gateway's own key, so each home Gateway holds one VIP
     and no raw port adds an address. Every side of a share admits every
     namespace, since the Services sharing a front are in their
     applications' namespaces.
@@ -377,22 +377,53 @@ VIP — DNAT preserves the source address end-to-end. Costs: home-IP DNS
 (dynamic) and home upload bandwidth. No current workload needs this; it
 exists, so the constraint never forces a redesign.
 
-### 3.3 HTTP/S: three Gateways, shared routes
+### 3.3 HTTP/S: the Gateways, shared routes
 
-Cilium Gateway API provides three `Gateway`s: `internet-gw`, `lan-gw`,
-and `media-gw` (a second `lan`-pool VIP whose attachment means
-"reachable from the IoT VLAN" — §3.4, cluster-infra.md §2), each a
-LoadBalancer Service from its pool. An app publishes an `HTTPRoute`
-with the matching `parentRefs`; split-horizon apps (immich) attach to
-`internet-gw` + `lan-gw` both.
+**What tells one Gateway from another is its row of one table**,
+`conventions.GATEWAYS`: its name, the audience it serves, its addresses
+and their pool, and the listeners it has beside the ones every Gateway
+has. Everything else is common to them (cluster-infra.md §2).
+
+`internet-gw` is the cluster's front on the internet, and `wan-gw` the
+home site's. `lan-gw` is the home's, and `media-gw` the home's on a
+second VIP, where attaching a route means "reachable from the IoT VLAN"
+(§3.4). Each is a LoadBalancer Service from its pool, and an app
+publishes an `HTTPRoute` with the matching `parentRefs`; split-horizon
+apps (immich) attach to `internet-gw` + `lan-gw` both.
+
+No row attaches to `wan-gw`, so over HTTPS it answers `404` to every
+name under a served zone, and plain HTTP with the redirect, as every
+Gateway does. The site gateway admits nothing from the internet to the
+ports `wan-gw` listens on.
+
+**An audience is a set of clients a row can name, with a resolver view
+of its own. A Gateway is a front: addresses with an admission of their
+own, serving one audience.** An audience has a second front where a
+name can be published at other addresses than the first's, since which
+names answer there is then the row's to say. A path that brings a client
+to addresses a Gateway already holds, as the overlay's tunnel does, gets
+neither.
+
+`internet`, `lan` and `media` differ in their clients and in what each
+is trusted with, which is what a row chooses between (rfc-008 §4.1,
+declarative/dns.md §5). `internet` has two fronts because a name can be
+published at the cluster's addresses or at the home's, and a Gateway of
+its own at the home's keeps every name published at the cluster's from
+answering there.
+
+The overlay's tunnel (§5.3) is a path: a household device that opens it
+from away is a `lan` client, with `lan`'s trust, reached at the same
+VIPs and answered by the same resolvers, and differs from one at home
+only in the path, a network-layer fact. So no row names the overlay, no
+Gateway or VIP is announced on it, and the resolvers keep one home view.
 
 Envoy is Cilium's per-node DaemonSet, on every node, and Gateway
 traffic goes to the Envoy on the node it arrives at before any backend
 is chosen. So **where a Gateway answers is decided by where its address
 is routed**, not by where an Envoy runs: `internet-gw`'s addresses are
 the cloud nodes' own, so the NLB decides it — every NLB backend has a
-local Envoy — while `lan-gw`'s and `media-gw`'s are announced by the
-homelab VM alone (§3.4), so only it receives them.
+local Envoy — while `wan-gw`'s are the worker's own and the home VIPs
+are announced by the worker alone (§3.4), so only it receives those.
 
 Client-IP note: every Gateway's Service takes `Cluster` (rfc-007 §5.1;
 on the `internet` pool's node addresses §3.1 leaves no other choice),
@@ -402,18 +433,6 @@ flow through the pass-through NLB into Envoy's access logs and auth
 decisions without X-Forwarded-For games. The Gateways share one
 `GatewayClass` whose configuration states `Cluster`, no node ports and
 both IP families (cluster-infra.md §2).
-
-**An audience is a set of clients a row can name, with a Gateway and a
-resolver view of its own. A path that brings a client into an existing
-audience is not an audience, and gets neither.** `internet`, `lan` and
-`media` differ in their clients and in what each is trusted with,
-which is what a row chooses between (rfc-008 §4.1, declarative/dns.md §5).
-The overlay's tunnel (§5.3) is such a path: a household device that
-opens it from away is a `lan` client, with `lan`'s trust, reached at the
-same VIPs and answered by the same resolvers, and differs from one at
-home only in the path, a network-layer fact. So no row names the
-overlay, no Gateway or VIP is announced on it, and the resolvers keep
-one home view.
 
 ### 3.4 LAN specifics: BGP to the UDM, dedicated subnet, split DNS
 
@@ -479,8 +498,9 @@ one home view.
     convention derives rather than states (physical/gateway.md §4.2). It covers `lan`, `media` and any raw VIP, so
     a row on a home Gateway is reachable from Home Assistant on the day
     it lands, and no row names a client. A node's own address stays
-    behind the IoT drop of the inbound pair, since nothing answers a
-    client there.
+    behind the IoT drop of the inbound pair, since no home client is
+    sent to one: the Gateway at the worker's, `wan-gw`, serves the
+    internet (§3.3).
     Declared via the unifi provider (§5.1). The complete
     firewall target state — full rules census and the deferred
     IoT→LAN tightening — is
@@ -548,11 +568,11 @@ one home view.
 
 ### 3.6 Workload Routing Decision Matrix
 
-Deploying an app answers exactly two questions — *which Gateway* and
-*how*, by name through its proxy or raw at its address — and its
-`Exposure` (`conventions.routes`, declarative/dns.md §5) is those two
-questions: *which Gateway* is three peer fields, `internet`, `lan` and
-`media`, on every row, and *how* is the row's type. One component call,
+Deploying an app answers exactly two questions — *which audience* and
+*how*, by name through a Gateway's proxy or raw at a front's address —
+and its `Exposure` (`conventions.routes`, declarative/dns.md §5) is those
+two questions: *which audience* is three peer fields, `internet`, `lan`
+and `media`, on every row, and *how* is the row's type. One component call,
 `expose(exposure)`, emits what each cell says:
 
 | How | `internet` | `lan` | `media` |
@@ -565,12 +585,12 @@ A `Passthrough` row, TLS the pod terminates on 443 by name, is refused:
 Cilium drops a passthrough listener together with the zone's wildcard
 listener on the same port (§6.7). Such a pod is a raw `Port` instead,
 and a client that names it with no port is answered by a `PortRedirect`
-row: on each Gateway it sets, an HTTPRoute on the zone's wildcard
-listener whose one rule is a `308` to the same name at that port, with
+row: at the Gateway of each audience it sets, an HTTPRoute on the zone's
+wildcard listener whose one rule is a `308` to the same name at that port, with
 no backend and no gate. The discovery server is the case
 ([Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)).
 
-A row sets one field per Gateway it is reached on, so a split-horizon
+A row sets one field per audience it is reached by, so a split-horizon
 application (immich) is one row on `internet` and `lan`, under one
 name. A raw home row takes its Gateway's VIP rather than an address of
 its own, and its ports tell it apart from the Gateway's; a raw row of

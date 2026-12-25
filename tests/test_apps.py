@@ -148,7 +148,10 @@ async def exposed() -> Recorder:
             'gateways',
             gateway_class='cilium',
             exposures=(),
-            internet=async_output(lambda: gateway_addresses(FRONTS.internet)),
+            pools={
+                conventions.POOL_INTERNET: async_output(lambda: gateway_addresses(FRONTS.internet)),
+                conventions.POOL_WORKER: [str(conventions.HOMELAB_NODE_IPV4), WORKER_GUA],
+            },
             after=(),
         )
         for application, exposure in EXPOSURES.items():

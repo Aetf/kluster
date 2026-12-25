@@ -4801,8 +4801,9 @@ leg itself, and the controller stores the shape with the flag off (read
     IoT VLAN's address groups as their source and Home Assistant's
     allow its own address as a literal, and a group or a literal holds
     one family, so every rule comes in a v4 and a ULA policy. A node's own address
-    stays behind rule 4's drop for Home Assistant too, since nothing
-    answers a client there.
+    stays behind rule 4's drop for Home Assistant too, since no home
+    client is sent to one: the Gateway at the worker's, `wan-gw`, serves
+    the internet (cluster/architecture.md §3.3).
     **The firewall names only the stable media VIP** (a
     `conventions` literal): which apps are IoT-reachable is decided
     at the Gateway layer — the names the media VIP answers are the

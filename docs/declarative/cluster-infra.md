@@ -1311,9 +1311,10 @@ All decided behavior from architecture.md §3, expressed as config:
     alike), and `worker` (`conventions.cluster.POOL_WORKER`: the
     worker's own IPv4, a convention, and its GUA, a physical output — the
     same kind of member as the `internet` pool's node addresses, for a
-    Service whose traffic arrives at the worker as the node it is: the
-    site's forward and pinhole end there, so a `SiteForward` port's
-    Service asks for them, and no advertisement selects it). Pool
+    Service whose traffic arrives at the worker as the node it is:
+    `wan-gw` sits at them, and the site's forward and pinhole end there,
+    so a `SiteForward` port's Service asks for them; no advertisement
+    selects it). Pool
     membership via the `serviceSelector` label from `conventions`. **Every Service on the `internet` pool's node
     addresses takes `Cluster`** (architecture.md §3.1), and **a Service
     whose raw port the balancer fronts asks for the balancer's two
@@ -1376,25 +1377,27 @@ All decided behavior from architecture.md §3, expressed as config:
     the node it arrives at before any backend is chosen, so where a
     Gateway answers is decided by where its address is routed, and the
     client's address reaches Envoy under either traffic policy
-    (rfc-007 §5.1). Three `Gateway`s in `conventions.GATEWAY_NAMESPACE`,
-    each asking for its addresses in its own `spec.addresses`, which
+    (rfc-007 §5.1). **The `Gateway`s, in `conventions.GATEWAY_NAMESPACE`,
+    are the rows of `conventions.GATEWAYS`**, and what one has that
+    another has not is a value of its row (architecture.md §3.3). Each
+    asks for its addresses in its own `spec.addresses`, which
     Cilium's operator turns into the generated Service's
-    `lbipam.cilium.io/ips`, and carrying in `spec.infrastructure` the
+    `lbipam.cilium.io/ips`, and carries in `spec.infrastructure` the
     labels and annotations it copies onto that Service, the pool label
-    among them — `internet-gw` (the `internet` pool's node members and
-    the balancer's two addresses), `lan-gw` (the
-    `lan` pool's default VIP, which the homelab worker announces), and
-    `media-gw` (same shape as `lan-gw` on a **second,
-    dedicated `lan`-pool VIP** — a `conventions` literal, because
-    the UDM firewall's IoT→media allow names it,
-    physical/gateway.md §4.2). **Each shares its addresses with the
-    census's raw Services on its front**: `internet-gw` with the
-    `Balancer` ports' and the `Dedicated` ports', whose one address is
-    the dedicated VIP's node's own, under `lbipam.cilium.io/sharing-key`
-    set to the pool's name, and `lan-gw` and `media-gw` with the home ports' at
-    their VIP, each under its own name as the key, so a raw home port
-    adds no address and is never handed the other VIP. Every side of a
-    share carries `lbipam.cilium.io/sharing-cross-namespace` set to `*`,
+    among them. A Gateway is at every address of its pool, as
+    `internet-gw` is (the node members and the balancer's two addresses)
+    and `wan-gw` (the worker's IPv4 and GUA), or at one VIP of it:
+    `lan-gw` at the `lan` pool's default VIP, which the homelab worker
+    announces, and `media-gw` at a **second, dedicated `lan`-pool VIP**,
+    a `conventions` literal, because the UDM firewall's IoT→media allow
+    names it (physical/gateway.md §4.2). **Each carries the key its
+    addresses are shared under**, `lbipam.cilium.io/sharing-key`, with
+    the census's raw Services on its front: the pool's name where it is
+    at the whole pool, and its own name where it is at one VIP, so a raw
+    home port adds no address and is never handed the other VIP. The
+    raw Services at `internet-gw`'s addresses are those of the
+    `Balancer` ports and of the `Dedicated` ports, whose one address is
+    the dedicated VIP's node's own. Every side of a share carries `lbipam.cilium.io/sharing-cross-namespace` set to `*`,
     since the raw Services live in their applications' namespaces and
     more than one may share a front (rfc-008 §4.1). Attaching a route to `media-gw` *is*
     the decision "reachable from the IoT VLAN", and the row records it
@@ -1436,12 +1439,18 @@ All decided behavior from architecture.md §3, expressed as config:
     Two more kinds of listener are derived from the exposure census,
     each only where a row asks for it (rfc-008 §4.1): an **apex
     listener** on `internet-gw` for each zone an `Apex` names, HTTPS on
-    the zone's own name with the zone's certificate; and a **bare
+    the zone's own name with the zone's certificate, since the apex's
+    record is the balancer's own addresses (dns.md §2); and a **bare
     listener** on `lan-gw` for each bare name of a `Bare` row, plain HTTP
     on the label and on the label under the device plane's zone, where
     the row's route redirects the bare name to the full one over HTTPS. Each admits routes from a namespace carrying the route label,
     and a held row's listener stands while the legacy VPS holds its name,
-    since its route attaches all the same. Cilium refuses two listeners
+    since its route attaches all the same. **A handshake that names no
+    host is closed, on every Gateway**: every HTTPS listener names one,
+    and the operator makes those hosts the server names Envoy matches a
+    connection on (`toFilterChainMatch`,
+    `operator/pkg/model/translation/envoy_listener.go` at the pinned
+    v1.20.4). Cilium refuses two listeners
     of one protocol on one port only where their hostnames are
     identical, which neither kind's ever is. **A `Passthrough` row is
     refused by name, by the Gateways and by `expose` alike**: Cilium
@@ -1485,7 +1494,7 @@ All decided behavior from architecture.md §3, expressed as config:
     and the reply. What carries it is a second `HTTPRoute` on
     `internet-gw`'s HTTP listener, matching the path exactly, which the
     Gateway API ranks ahead of the redirect's match of every path; every
-    other path there, and every path on `lan-gw` and `media-gw`, is the
+    other path there, and every path on every other Gateway, is the
     redirect. The responder is the stock static server under a pin of
     its own, `versions:image-node-check`, answering every request with
     `200` and writing no line per request. A policy selecting it admits

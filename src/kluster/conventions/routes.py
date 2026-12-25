@@ -1,7 +1,7 @@
 """How each application is reached: its `Exposure`, and what the census of them derives.
 
 An application's exposure answers the two questions cluster/architecture.md
-§3.6 asks of every deployment: *which Gateway* and *how*. Which Gateway is
+§3.6 asks of every deployment: *which audience* and *how*. Which audience is
 three peers, `internet`, `lan` and `media`, the same fields on every row where
 they mean something. How is the row's type: a `Route`, a `Passthrough` or a
 `PortRedirect` goes through a Gateway's proxy, by name, and a `Port` is raw, at

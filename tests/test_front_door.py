@@ -21,6 +21,8 @@ cert-manager's issuer kind.
 
 from __future__ import annotations
 
+import ipaddress
+import itertools
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any, cast
@@ -245,61 +247,33 @@ def test_the_issuer_answers_dns01_with_the_sealed_token(moved: Run) -> None:
 # -- The Gateways ------------------------------------------------------------------
 
 
-def test_each_gateways_addresses_are_its_pools(applied: Run) -> None:
-    """`internet-gw` asks for the node members and the balancer's two; `lan-gw` and `media-gw` for their VIPs.
-
-    Each asks from the pool its Service is labeled into, and `internet-gw`
-    never for the dedicated VIP, which is hath's alone.
-    """
-    gateways = _gateways(applied)
-    lan = conventions.LAN_POOL
-    expected = {
-        conventions.GATEWAY_INTERNET: (
-            conventions.POOL_INTERNET,
-            {
-                *cast('dict[str, str]', PUBLISHED[OUTPUTS.node_private_ips]).values(),
-                *cast('dict[str, str]', PUBLISHED[OUTPUTS.node_guas]).values(),
-                cast('str', PUBLISHED[OUTPUTS.cluster_endpoint]),
-                cast('str', PUBLISHED[OUTPUTS.cluster_endpoint_v6]),
-            },
-        ),
-        conventions.GATEWAY_LAN: (lan.name, {str(lan.default_vip.v4), str(lan.default_vip.v6)}),
-        conventions.GATEWAY_MEDIA: (lan.name, {str(lan.media_vip.v4), str(lan.media_vip.v6)}),
-    }
-
-    assert gateways.keys() == expected.keys()
-    for name, (pool, addresses) in expected.items():
-        spec = gateways[name]['spec']
-        assert {address['type'] for address in spec['addresses']} == {'IPAddress'}
-        assert sorted(address['value'] for address in spec['addresses']) == sorted(addresses), name
-        assert spec['infrastructure']['labels'] == {conventions.LB_POOL_LABEL: pool}, name
+def _asked(gateway: dict[str, Any]) -> set[str]:
+    """The addresses a Gateway asks for."""
+    return {address['value'] for address in gateway['spec']['addresses']}
 
 
-def test_the_internet_pool_is_exactly_internet_gws_addresses(applied: Run) -> None:
-    """An address the pool does not hold is one LB IPAM never allocates, and the Service then holds none.
+def test_each_gateway_asks_for_addresses_of_the_pool_its_service_is_labeled_into(applied: Run) -> None:
+    """An address the pool does not hold is one LB IPAM never allocates, and the Service then holds none."""
+    pools = [it.inputs['spec'] for it in applied.monitor.of_type(POOL)]
+    for name, gateway in _gateways(applied).items():
+        labels = gateway['spec']['infrastructure']['labels']
+        (pool,) = [it for it in pools if it['serviceSelector']['matchLabels'].items() <= labels.items()]
+        blocks = [ipaddress.ip_network(block['cidr']) for block in pool['blocks']]
 
-    Every other front on the pool shares `internet-gw`'s addresses, so the
-    pool holds nothing beside them.
-    """
-    (pool,) = [
-        it.inputs for it in applied.monitor.of_type(POOL) if it.inputs['metadata']['name'] == conventions.POOL_INTERNET
-    ]
-    blocks = {block['cidr'].split('/')[0] for block in pool['spec']['blocks']}
-    asked = {address['value'] for address in _gateways(applied)[conventions.GATEWAY_INTERNET]['spec']['addresses']}
-
-    assert asked == blocks
+        assert {address['type'] for address in gateway['spec']['addresses']} == {'IPAddress'}, name
+        assert {ipaddress.ip_address(it).version for it in _asked(gateway)} == {4, 6}, name
+        for address in _asked(gateway):
+            assert any(ipaddress.ip_address(address) in block for block in blocks), (name, address)
 
 
-def test_each_gateway_shares_its_addresses_with_other_namespaces_under_a_key_of_its_own(
-    applied: Run,
-) -> None:
+def test_two_gateways_have_one_sharing_key_exactly_where_they_share_addresses(applied: Run) -> None:
     """The census's raw Services hold each Gateway's addresses from their own namespaces (rfc-007 §4.4, rfc-008 §4.1).
 
     LB IPAM shares an address only between Services carrying one sharing key,
     and across namespaces only where both carry the cross-namespace
-    annotation, so every Gateway carries both. `lan-gw` and `media-gw` hold
-    one VIP each out of one pool, so their keys differ: a shared key would let
-    a raw port at one VIP be allocated the other.
+    annotation, so every Gateway carries both. Two Gateways at one address
+    under two keys leave the second without it, and two at different
+    addresses under one key let a raw port at the one be allocated the other's.
     """
     gateways = _gateways(applied)
     keys: dict[str, str] = {}
@@ -309,7 +283,9 @@ def test_each_gateway_shares_its_addresses_with_other_namespaces_under_a_key_of_
         assert annotations['lbipam.cilium.io/sharing-cross-namespace'] == '*', name
 
     assert all(keys.values())
-    assert keys[conventions.GATEWAY_LAN] != keys[conventions.GATEWAY_MEDIA]
+    for one, other in itertools.combinations(gateways, 2):
+        share = bool(_asked(gateways[one]) & _asked(gateways[other]))
+        assert (keys[one] == keys[other]) == share, (one, other)
 
 
 def test_the_listeners_ports_are_the_gateway_ports(moved: Run) -> None:
@@ -362,10 +338,11 @@ def test_plain_http_is_answered_with_the_redirect_and_on_internet_gw_with_the_no
 
     The program declares two routes there: the redirect, and the node
     check's, on `internet-gw` alone, which matches its one path exactly and
-    forwards it to a Service of that namespace. So `lan-gw` and `media-gw`
-    answer the redirect alone, and neither route attaches anywhere else. The namespace carries no route label, so
-    neither attaches to an HTTPS listener, and a route the program declares
-    in any other namespace, Grafana's among them, names no HTTP listener.
+    forwards it to a Service of that namespace. So every other Gateway
+    answers the redirect alone, and neither route attaches anywhere else.
+    The namespace carries no route label, so neither attaches to an HTTPS
+    listener, and a route the program declares in any other namespace,
+    Grafana's among them, names no HTTP listener.
     """
     gateways = _gateways(applied)
     services = {
@@ -417,11 +394,15 @@ def test_plain_http_is_answered_with_the_redirect_and_on_internet_gw_with_the_no
 
 
 def test_an_apex_listener_exists_exactly_for_each_zone_an_apex_names(moved: Run) -> None:
-    """On `internet-gw` alone, on the zone's own name, with the zone's certificate, which covers the apex.
+    """Where the apex's record leads, on the zone's own name, with the zone's certificate, which covers the apex.
 
-    The zones are the installation's apexes and the probe's; the third zone
-    is served, and no `Apex` names it, so it has none.
+    An apex's record is the balancer's own addresses (declarative/dns.md §2),
+    so a Gateway has the listeners exactly where it holds them: one anywhere
+    else answers for a name that no record brings there. The zones are the
+    installation's apexes and the probe's; the third zone is served, and no
+    `Apex` names it, so it has none.
     """
+    balancer = {cast('str', PUBLISHED[it]) for it in (OUTPUTS.cluster_endpoint, OUTPUTS.cluster_endpoint_v6)}
     secrets = {
         name: certificate['spec']['secretName']
         for certificate in _certificates(moved)
@@ -429,12 +410,13 @@ def test_an_apex_listener_exists_exactly_for_each_zone_an_apex_names(moved: Run)
     }
     gateways = _gateways(moved)
 
-    apexes = _apexes(gateways[conventions.GATEWAY_INTERNET])
-    assert sorted(listener['hostname'] for listener in apexes) == sorted((*INSTALLED_APEXES, SECOND_ZONE))
-    for apex in apexes:
-        assert apex['tls'] == {'mode': 'Terminate', 'certificateRefs': [{'name': secrets[apex['hostname']]}]}
-    for name in (conventions.GATEWAY_LAN, conventions.GATEWAY_MEDIA):
-        assert _apexes(gateways[name]) == [], name
+    assert any(balancer <= _asked(gateway) for gateway in gateways.values())
+    for name, gateway in gateways.items():
+        apexes = _apexes(gateway)
+        expected = (*INSTALLED_APEXES, SECOND_ZONE) if balancer <= _asked(gateway) else ()
+        assert sorted(listener['hostname'] for listener in apexes) == sorted(expected), name
+        for apex in apexes:
+            assert apex['tls'] == {'mode': 'Terminate', 'certificateRefs': [{'name': secrets[apex['hostname']]}]}
 
 
 @pytest.mark.asyncio
@@ -465,20 +447,22 @@ async def test_a_census_holding_a_passthrough_is_refused_naming_it() -> None:
             _ = await applied()
 
 
-def test_a_bare_listener_exists_on_lan_gw_exactly_for_each_name_of_each_bare_row(moved: Run) -> None:
-    """Plain HTTP on each of the row's bare names, where they arrive, on `lan-gw` alone.
+def test_a_bare_listener_exists_exactly_for_each_name_of_each_bare_row(moved: Run) -> None:
+    """Plain HTTP on each of the row's bare names, on the Gateway at the VIP the names are rewritten to.
 
-    The IoT VLAN reaches only 443, and a bare name is a value of `lan` alone,
-    so neither other Gateway has one; a `Route` whose `lan` is a plain
-    rewrite asks for none either.
+    The resolvers answer a bare name at the LAN VIP (declarative/dns.md §3),
+    so a listener anywhere else answers for a name nobody brings there; a
+    `Route` whose `lan` is a plain rewrite asks for none either.
     """
+    vip = conventions.LAN_POOL.default_vip
     gateways = _gateways(moved)
 
-    assert [listener['hostname'] for listener in _bare(gateways[conventions.GATEWAY_LAN])] == [
-        name for label in (*INSTALLED_BARE, BARE_LABEL) for name in bare_names(label)
-    ]
-    for name in (conventions.GATEWAY_INTERNET, conventions.GATEWAY_MEDIA):
-        assert _bare(gateways[name]) == [], name
+    assert any(str(vip.v4) in _asked(gateway) for gateway in gateways.values())
+    for name, gateway in gateways.items():
+        labels = (*INSTALLED_BARE, BARE_LABEL) if str(vip.v4) in _asked(gateway) else ()
+        assert [listener['hostname'] for listener in _bare(gateway)] == [
+            bare for label in labels for bare in bare_names(label)
+        ], name
 
 
 def test_a_redirect_asks_no_gateway_for_a_listener(moved: Run) -> None:

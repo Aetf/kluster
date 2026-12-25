@@ -337,7 +337,6 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
-        self._internet_pool = internet_pool
 
         self.gateway_api = k8s.yaml.v2.ConfigGroup(
             f'{name}-gateway-api', yaml=gateway_api_definitions, opts=self.child_opts()
@@ -392,11 +391,18 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
             ),
             opts=self.child_opts(depends_on=[self.gateway_api, self.class_config]),
         )
+        # Every address of the two pools whose members are machine facts, each
+        # of which a Gateway sits at whole: the pool holds what the Gateway
+        # asks for.
+        internet_addresses = async_output(lambda: gateway_addresses(internet_pool))
+        worker_addresses = pulumi.Output.from_input(worker_gua).apply(
+            lambda gua: [str(conventions.HOMELAB_NODE_IPV4), gua]
+        )
         self.gateways = Gateways(
             f'{name}-gateways',
             gateway_class=GATEWAY_CLASS,
             exposures=exposures,
-            internet=async_output(lambda: gateway_addresses(internet_pool)),
+            pools={conventions.POOL_INTERNET: internet_addresses, conventions.POOL_WORKER: worker_addresses},
             after=[self.gateway_api, self.gateway_class],
             opts=self.child_opts(),
         )
@@ -405,7 +411,7 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
             f'{name}-{conventions.POOL_INTERNET}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=conventions.POOL_INTERNET),
             spec=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecArgs(
-                blocks=async_output(self._internet_blocks),
+                blocks=internet_addresses.apply(_single_address_blocks),
                 service_selector=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecServiceSelectorArgs(
                     match_labels=lb_pool_labels(conventions.POOL_INTERNET)
                 ),
@@ -429,21 +435,13 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         )
 
         # The worker's own addresses, for a Service whose traffic arrives at
-        # the worker as the node it is: the site's forward and pinhole end
-        # there (`conventions.routes.SiteForward`). No advertisement selects
-        # it, since the addresses are already the worker's.
+        # the worker as the node it is. No advertisement selects it, since
+        # the addresses are already the worker's.
         self.worker_pool = crds.cilium.v2.CiliumLoadBalancerIPPool(
             f'{name}-{conventions.POOL_WORKER}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=conventions.POOL_WORKER),
             spec=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecArgs(
-                blocks=[
-                    crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs(
-                        cidr=str(ipaddress.ip_network(conventions.HOMELAB_NODE_IPV4))
-                    ),
-                    crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs(
-                        cidr=pulumi.Output.from_input(worker_gua).apply(lambda gua: str(ipaddress.ip_network(gua)))
-                    ),
-                ],
+                blocks=worker_addresses.apply(_single_address_blocks),
                 service_selector=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecServiceSelectorArgs(
                     match_labels=lb_pool_labels(conventions.POOL_WORKER)
                 ),
@@ -483,9 +481,10 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
 
         self.register_outputs({})
 
-    async def _internet_blocks(self) -> list[crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs]:
-        """One single-address block per member: each of `internet-gw`'s addresses."""
-        return [
-            crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs(cidr=str(ipaddress.ip_network(address)))
-            for address in await gateway_addresses(self._internet_pool)
-        ]
+
+def _single_address_blocks(addresses: Sequence[str]) -> list[crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs]:
+    """A pool's blocks where its members are addresses and no range: one block per address."""
+    return [
+        crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs(cidr=str(ipaddress.ip_network(address)))
+        for address in addresses
+    ]

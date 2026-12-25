@@ -1,4 +1,8 @@
-"""The three Gateways: their namespace, their addresses, their listeners and the redirect off plain HTTP.
+"""The Gateways: their namespace, their addresses, their listeners and the redirect off plain HTTP.
+
+What tells one Gateway from another is its row of `conventions.GATEWAYS`: the
+audience it serves, its addresses and their pool, and which listeners it has
+beside the ones every Gateway has. This module declares each row.
 
 Every Gateway answers the same base listeners (rfc-007 §5.2): one HTTPS listener per
 served zone, on that zone's wildcard with that zone's certificate, and one HTTP
@@ -11,18 +15,25 @@ them (physical.md §2) and the balancer forwards, so a port moved there moves
 all three.
 
 Two more kinds of listener are derived from the exposure census
-(`conventions.routes`), each only where a row asks for it (rfc-008 §4.1):
+(`conventions.routes`), each only where a row asks for it (rfc-008 §4.1), and
+on the Gateways whose entry says so:
 
--   **An apex listener** on `internet-gw` for each zone an `Apex` names: HTTPS
-    on the zone's own name, with the zone's certificate, which covers the
-    apex beside the wildcard.
--   **A bare listener** on `lan-gw` for each bare name of a `Bare` row
-    (`conventions.routes.bare_names`): plain HTTP on the row's label, and
-    on the label under the device plane's zone, where the route the row
-    emits redirects either name to the full one
+-   **An apex listener** for each zone an `Apex` names (`GatewayEntry.apexes`):
+    HTTPS on the zone's own name, with the zone's certificate, which covers
+    the apex beside the wildcard.
+-   **A bare listener** for each bare name of a `Bare` row
+    (`GatewayEntry.bare_names`, `conventions.routes.bare_names`): plain HTTP
+    on the row's label, and on the label under the device plane's zone, where
+    the route the row emits redirects either name to the full one
     (`kluster.components.apps.exposure.route`). The HTTP listener above
     admits only the Gateways' own namespace, so a route an application
     declares attaches here instead.
+
+Every HTTPS listener names a host, and the operator turns those hosts into the
+server names of the listener's filter chain in Envoy (`toFilterChainMatch` in
+`operator/pkg/model/translation/envoy_listener.go`, v1.20.4). So a handshake
+that names no host, or one under no served zone, matches no chain, and Envoy
+closes it, on every Gateway.
 
 Cilium refuses two listeners of one protocol on one port only where their
 hostnames are identical, which neither kind ever is. **A `Passthrough` row is
@@ -42,21 +53,13 @@ Cilium hands its traffic to the Envoy on the node it arrives at (rfc-007
 §5.1). So each Gateway asks for its addresses in its own spec, which Cilium's
 operator turns into the address annotation of the Service it generates, and
 its infrastructure labels and annotations are copied onto that Service, which
-is how the pool label and the sharing annotations reach it:
+is how the pool label and the sharing annotations reach it.
 
--   `internet-gw`, the `internet` pool's node members and the balancer's two
-    addresses, the latter answering on the caller's own node a connection
-    that starts in the cluster (architecture.md §3.2).
--   `lan-gw`, the `lan` pool's default VIP; `media-gw`, its media VIP. The
-    worker alone announces either.
-
-Each Gateway shares its addresses with the raw Services of the census's
-ports on its front (`conventions.routes.Port`): `internet-gw` with the
-`Balancer` ports', `lan-gw` and `media-gw` with the home ports' at their VIP
-(rfc-008 §4.1). Those Services live in their applications' namespaces, and
-more than one application may share a front, so every side of a share --
-each Gateway and each raw Service -- carries its front's sharing key
-(`sharing_key`) and admits every namespace.
+A Gateway shares its addresses with the raw Services of the census's ports on
+its front (`conventions.routes.Port`; rfc-008 §4.1). Those Services live in
+their applications' namespaces, and more than one application may share a
+front, so every side of a share -- each Gateway and each raw Service --
+carries its front's sharing key (`sharing_key`) and admits every namespace.
 
 The certificates are cert-manager's to issue (`components.certificates`), into
 the Secrets this module names, in the Gateways' own namespace, so no listener
@@ -118,16 +121,13 @@ SHARING_CROSS_NAMESPACE = 'lbipam.cilium.io/sharing-cross-namespace'
 def sharing_key(gateway: str) -> str:
     """The key the Services at a Gateway's addresses share them under.
 
-    `internet-gw`'s is its pool's name, since every Service on the pool's node
-    addresses shares them. `lan-gw` and `media-gw` hold one VIP each out of one
-    pool, so each shares under its own name, and a raw port at one VIP is
-    never handed the other.
+    A Gateway at every address of its pool shares under the pool's name, since
+    whatever else is on the pool is at those addresses too. A Gateway at one
+    VIP shares under its own name, so a raw port at one VIP of a pool is never
+    handed another.
     """
-    if gateway == conventions.GATEWAY_INTERNET:
-        return conventions.POOL_INTERNET
-    if gateway in (conventions.GATEWAY_LAN, conventions.GATEWAY_MEDIA):
-        return gateway
-    raise ValueError(f'no such Gateway: {gateway}')
+    entry = conventions.GATEWAYS[gateway]
+    return entry.pool if entry.vip is None else gateway
 
 
 def sharing_annotations(gateway: str) -> dict[str, str]:
@@ -169,12 +169,12 @@ def bare_labels(exposures: Iterable[Exposure]) -> tuple[str, ...]:
 
 
 def apex_listener(zone: str) -> str:
-    """The name of `internet-gw`'s HTTPS listener on a zone's apex."""
+    """The name of the HTTPS listener on a zone's apex."""
     return f'apex-{zone}'
 
 
 def bare_listener(name: str) -> str:
-    """The name of `lan-gw`'s plain HTTP listener on one of a `Bare` row's names (`conventions.routes.bare_names`).
+    """The name of the plain HTTP listener on one of a `Bare` row's names (`conventions.routes.bare_names`).
 
     Each bare name has one, where the row's route redirects it to the full
     name: a name with none falls to the redirect off plain HTTP, which sends
@@ -219,10 +219,10 @@ class InternetPoolMembers:
 
 
 async def gateway_addresses(members: InternetPoolMembers) -> list[str]:
-    """The addresses `internet-gw` sits at, which a `Balancer` raw port's Service shares under the same key.
+    """Every address of the `internet` pool (cluster-infra.md §2, rfc-008 §4.1).
 
     The node members, in node order, IPv4 then IPv6, then the balancer's IPv4
-    and IPv6: every member of the pool (cluster-infra.md §2, rfc-008 §4.1).
+    and IPv6.
     """
     node_private_ips, node_guas, balancer_v4, balancer_v6 = await resolve(
         members.node_private_ips, members.node_guas, members.balancer_v4, members.balancer_v6
@@ -236,17 +236,18 @@ async def gateway_addresses(members: InternetPoolMembers) -> list[str]:
 
 
 class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
-    """The Gateways' namespace, `internet-gw`, `lan-gw` and `media-gw`, and the redirect off their HTTP listener.
+    """The Gateways' namespace, each Gateway of `conventions.GATEWAYS`, and the redirect off their HTTP listener.
 
     `exposures` is the exposure census, which the listeners derive from: one
     HTTPS listener per served zone (`conventions.routes.served_zones`), and
     `certificates` names the Secret each zone's certificate is to be issued
     into; and the apex and bare listeners its rows ask for. A census holding a
-    `Passthrough` row is refused, naming it. `internet` is the addresses
-    `internet-gw` sits at, `gateway_addresses` of the `internet` pool's members.
-    `after` is what the Gateways are declared behind -- the Gateway API's
-    definitions and the class they name -- stated on the children, since
-    Pulumi does not push a component's own `depends_on` down to them.
+    `Passthrough` row is refused, naming it. `pools` is every address of each
+    pool a Gateway sits at whole, by the pool's name; a Gateway at one VIP
+    has it from its entry. `after` is what the Gateways are declared behind --
+    the Gateway API's definitions and the class they name -- stated on the
+    children, since Pulumi does not push a component's own `depends_on` down
+    to them.
     """
 
     def __init__(
@@ -255,12 +256,11 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         *,
         gateway_class: str,
         exposures: Sequence[Exposure],
-        internet: pulumi.Input[Sequence[str]],
+        pools: Mapping[str, pulumi.Input[Sequence[str]]],
         after: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
-        ports = conventions.GATEWAY_PORTS
         #: Each served zone's certificate Secret, by zone.
         self.certificates: Mapping[str, str] = {zone: certificate_secret(zone) for zone in served_zones(exposures)}
         for row in passthroughs(exposures):
@@ -273,35 +273,15 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         )
         behind = self.child_opts(depends_on=[*after, self.namespace])
 
-        lan = conventions.LAN_POOL
         self.gateways = {
-            conventions.GATEWAY_INTERNET: self._gateway(
-                name,
-                conventions.GATEWAY_INTERNET,
+            gateway: self._gateway(
+                f'{name}-{gateway}',
+                gateway,
                 gateway_class=gateway_class,
-                ports=ports,
-                addresses=pulumi.Output.from_input(internet).apply(_ip_addresses),
-                pool=conventions.POOL_INTERNET,
+                addresses=pools[entry.pool] if entry.vip is None else [str(entry.vip.v4), str(entry.vip.v6)],
                 opts=behind,
-            ),
-            conventions.GATEWAY_LAN: self._gateway(
-                name,
-                conventions.GATEWAY_LAN,
-                gateway_class=gateway_class,
-                ports=ports,
-                addresses=_ip_addresses([str(lan.default_vip.v4), str(lan.default_vip.v6)]),
-                pool=lan.name,
-                opts=behind,
-            ),
-            conventions.GATEWAY_MEDIA: self._gateway(
-                name,
-                conventions.GATEWAY_MEDIA,
-                gateway_class=gateway_class,
-                ports=ports,
-                addresses=_ip_addresses([str(lan.media_vip.v4), str(lan.media_vip.v6)]),
-                pool=lan.name,
-                opts=behind,
-            ),
+            )
+            for gateway, entry in conventions.GATEWAYS.items()
         }
 
         # The redirect off plain HTTP matches every path: the HTTP listener
@@ -340,17 +320,16 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         gateway: str,
         *,
         gateway_class: str,
-        ports: conventions.GatewayPorts,
-        addresses: pulumi.Input[Sequence[crds.gateway.v1.GatewaySpecAddressesArgs]],
-        pool: str,
+        addresses: pulumi.Input[Sequence[str]],
         opts: pulumi.ResourceOptions,
     ) -> crds.gateway.v1.Gateway:
-        """One Gateway, on its addresses and its pool, answering every served zone and redirecting plain HTTP.
+        """One Gateway of the table, at `addresses`, answering every served zone and redirecting plain HTTP.
 
-        Beside those, the listeners the census's rows ask of this Gateway:
-        an apex listener per `Apex` zone on `internet-gw`, and a bare
-        listener per name of each `Bare` row on `lan-gw`.
+        Beside those, the listeners the census's rows ask for, where its
+        entry has them: one per apex, and one per bare name.
         """
+        entry = conventions.GATEWAYS[gateway]
+        ports = conventions.GATEWAY_PORTS
         # A route attaches to the HTTPS listeners from a namespace that
         # carries the route label, and from no other: one a chart installs
         # attaches to nothing.
@@ -376,7 +355,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
             )
             for zone, secret in self.certificates.items()
         ]
-        if gateway == conventions.GATEWAY_INTERNET:
+        if entry.apexes:
             listeners.extend(
                 crds.gateway.v1.GatewaySpecListenersArgs(
                     name=apex_listener(zone),
@@ -393,7 +372,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
                 )
                 for zone in self._apex_zones
             )
-        if gateway == conventions.GATEWAY_LAN:
+        if entry.bare_names:
             listeners.extend(
                 crds.gateway.v1.GatewaySpecListenersArgs(
                     name=bare_listener(name),
@@ -415,13 +394,13 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
             )
         )
         return crds.gateway.v1.Gateway(
-            f'{name}-{gateway}',
+            name,
             metadata=k8s.meta.v1.ObjectMetaArgs(name=gateway, namespace=conventions.GATEWAY_NAMESPACE),
             spec=crds.gateway.v1.GatewaySpecArgs(
                 gateway_class_name=gateway_class,
-                addresses=addresses,
+                addresses=pulumi.Output.from_input(addresses).apply(_ip_addresses),
                 infrastructure=crds.gateway.v1.GatewaySpecInfrastructureArgs(
-                    labels=lb_pool_labels(pool), annotations=sharing_annotations(gateway)
+                    labels=lb_pool_labels(entry.pool), annotations=sharing_annotations(gateway)
                 ),
                 listeners=listeners,
             ),

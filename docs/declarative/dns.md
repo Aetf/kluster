@@ -950,7 +950,7 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers
-(cluster/architecture.md §3.6). *Which Gateway* is three peer fields,
+(cluster/architecture.md §3.6). *Which audience* is three peer fields,
 `internet`, `lan` and `media`, the same fields on every row where they
 mean something. *How* is the row's type:
 
@@ -1000,7 +1000,7 @@ host that is empty or `@`.
 in `tests/test_conventions.py` against the census and against a census
 that breaks it: each zone a row names is declared by the installation;
 a port is claimed once on each front, the Gateways' ports
-(`conventions.GATEWAY_PORTS`) counted on the balancer and on both VIPs;
+(`conventions.GATEWAY_PORTS`) counted on every front;
 a row is held exactly while a legacy record holds its name (below); and
 **one host, one answer** — rows that share a host publish one record and one rewrite,
 so they agree on both. A raw port's `Host` shares a name only with a

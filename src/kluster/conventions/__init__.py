@@ -93,10 +93,9 @@ container service
 gateway
     The machine at the middle, named for what it does for the site, and the
     component (`conventions.gateway`; rfc-002 §3.2). The cluster's own
-    gateways — `cluster.GATEWAY_INTERNET`, `GATEWAY_LAN`, `GATEWAY_MEDIA` —
-    are Gateway API objects, and a sentence that could mean either says "the
-    site gateway" (`routes.SiteForward`). Neither is a prefix:
-    rfc-002 §3.1 retired `GW_*`.
+    gateways (`cluster.GATEWAYS`) are Gateway API objects, and a sentence
+    that could mean either says "the site gateway" (`routes.SiteForward`).
+    Neither is a prefix: rfc-002 §3.1 retired `GW_*`.
     Not: gw.
 
 device
@@ -143,9 +142,10 @@ anchor
 
 front
     The addresses traffic enters the cluster at: from the internet the
-    balancer's, the dedicated node's or the site forward's
+    balancer's, the dedicated node's or, at the home site, the worker's
     (`routes.Port.internet`), and at home a home Gateway's VIP
-    (`cluster.GATEWAY_LAN`, `cluster.GATEWAY_MEDIA`). A public front that
+    (`cluster.GATEWAY_LAN`, `cluster.GATEWAY_MEDIA`). Each Gateway is a front
+    (`cluster.GATEWAYS`; cluster/architecture.md §3.3). A public front that
     several names share has a name, which is the anchor their records point to
     (`dns.FrontName`, `dns.FRONT_CLUSTER`; declarative/dns.md §2).
 
@@ -339,6 +339,8 @@ from kluster.conventions.cluster import (
     GATEWAY_NAMESPACE,
     GATEWAY_PORTS,
     GATEWAY_UPSTREAM_IDLE_TIMEOUT,
+    GATEWAY_WAN,
+    GATEWAYS,
     HELD_PRIORITY_CLASS,
     HISTORY_RETENTION,
     HISTORY_STORE,
@@ -387,6 +389,7 @@ from kluster.conventions.cluster import (
     VOLSYNC_NAMESPACE,
     WRITER_KEY_FIELDS,
     BlockioClass,
+    GatewayEntry,
     GatewayPorts,
     ManagementPorts,
     PolicyPeer,
@@ -531,12 +534,14 @@ __all__ = (
     'FOLLOWS_DEDICATED_VIP',
     'FRONT_CLUSTER',
     'FRONT_HOME',
+    'GATEWAYS',
     'GATEWAY_INTERNET',
     'GATEWAY_LAN',
     'GATEWAY_MEDIA',
     'GATEWAY_NAMESPACE',
     'GATEWAY_PORTS',
     'GATEWAY_UPSTREAM_IDLE_TIMEOUT',
+    'GATEWAY_WAN',
     'HELD_PRIORITY_CLASS',
     'HISTORY_RETENTION',
     'HISTORY_STORE',
@@ -653,6 +658,7 @@ __all__ = (
     'Compartment',
     'CompartmentMissing',
     'FollowsDedicatedVip',
+    'GatewayEntry',
     'GatewayPorts',
     'ManagementPorts',
     'NodeVolumeEntry',

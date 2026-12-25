@@ -1066,9 +1066,9 @@ def test_the_apex_zones_are_each_zone_an_apex_names_once_in_census_order() -> No
 
 
 # A front is an address a port is claimed at: the balancer, the dedicated
-# node's address, the site's forward, and the two VIPs. The balancer answers
-# the management ports and the Gateways' ports besides its raw rows, and each
-# VIP the Gateways' ports besides its own.
+# node's address, the worker's behind the site's forward, and the `lan` and
+# `media` VIPs. A Gateway answers at each, so each has the Gateways' ports
+# besides its raw rows, and the balancer the management ports as well.
 type Claim = tuple[str, int, str]
 
 
@@ -1076,7 +1076,8 @@ def _claims(exposures: Iterable[routes.Exposure]) -> list[Claim]:
     """Every port claimed on a front, by front, port and protocol."""
     gateway = [(port, 'tcp') for port in conventions.GATEWAY_PORTS]
     claims: list[Claim] = [('balancer', port, 'tcp') for port in conventions.MANAGEMENT_PORTS]
-    claims += [(front, port, protocol) for front in ('balancer', 'lan', 'media') for port, protocol in gateway]
+    fronted = ('balancer', 'dedicated', 'site', 'lan', 'media')
+    claims += [(front, port, protocol) for front in fronted for port, protocol in gateway]
     for port in routes.ports(exposures):
         fronts: list[str] = []
         match port.internet:
@@ -1101,8 +1102,8 @@ def _claimed_twice(exposures: Iterable[routes.Exposure]) -> list[Claim]:
 def test_a_port_is_claimed_once_on_each_front() -> None:
     """Two rows on one port at one address are two Services the address cannot tell apart.
 
-    The Gateways' ports count on every front a Gateway answers, so a raw port
-    on 443 at the LAN VIP is as much a collision as two raw rows on one port.
+    The Gateways' ports count on every front, since a Gateway answers at each,
+    so a raw port on 443 is as much a collision as two raw rows on one port.
     The same port on two fronts is two addresses and no collision.
     """
     assert _claimed_twice(_census()) == []
@@ -1114,9 +1115,11 @@ def test_a_port_is_claimed_once_on_each_front() -> None:
             )
         )
     ) == [('balancer', 4000, 'tcp')]
-    assert _claimed_twice(_census(_of(routes.Port('raw', 443, conventions.Transports.TCP, lan=routes.Vip('raw'))))) == [
-        ('lan', 443, 'tcp')
-    ]
+    for front, raw in (
+        ('lan', routes.Port('raw', 443, conventions.Transports.TCP, lan=routes.Vip('raw'))),
+        ('site', routes.Port('raw', 443, conventions.Transports.TCP, internet=routes.SiteForward())),
+    ):
+        assert _claimed_twice(_census(_of(raw))) == [(front, 443, 'tcp')]
     assert (
         _claimed_twice(
             _census(

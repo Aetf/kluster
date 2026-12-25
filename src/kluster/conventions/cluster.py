@@ -1,4 +1,4 @@
-"""Inside the cluster: its address ranges, its ports, its mesh's MTU, its routing session, its pools, its nodes' sites, its namespaces, its metrics history, its storage classes, its blockio class, the renewal of its admin credential."""
+"""Inside the cluster: its address ranges, its ports, its mesh's MTU, its routing session, its pools, its nodes' sites, its namespaces, its Gateways, its metrics history, its storage classes, its blockio class, the renewal of its admin credential."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from typing import Literal, NamedTuple
 
 from kluster.conventions.cloud import NODE_VOLUMES, USER_VOLUME_ROOT
 from kluster.conventions.identity import LABEL_DOMAIN
+from kluster.conventions.site import LAN_POOL, Vip
 
 #: Talos/Cilium pod and service ranges, IPv4 first (architecture.md §1.3).
 #: Deliberately not 10.42/10.43: those are the legacy k3s cluster's, and the
@@ -88,8 +89,9 @@ POOL_INTERNET = 'internet'
 #: pool's node addresses. A `SiteForward` port's Service asks for them,
 #: because the site's forward and pinhole end at the worker's own address,
 #: which is the address its outbound traffic wears, and no Service may hold a
-#: host port (rfc-008 §4.1). Nothing announces it: the addresses are the
-#: worker's own, routed to it as the node it is.
+#: host port (rfc-008 §4.1); and `wan-gw` sits at them (`GATEWAYS`). Nothing
+#: announces it: the addresses are the worker's own, routed to it as the node
+#: it is.
 POOL_WORKER = 'worker'
 
 #: The label Talos puts on every control plane node, with an empty value,
@@ -225,10 +227,55 @@ WRITER_KEY_FIELDS = frozenset({'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'})
 
 GATEWAY_NAMESPACE = 'gateways'
 GATEWAY_INTERNET = 'internet-gw'
+GATEWAY_WAN = 'wan-gw'
 GATEWAY_LAN = 'lan-gw'
-#: Same shape as lan-gw on its own VIP; attaching a route here *is* the
-#: decision "reachable from the IoT VLAN" (cluster-infra.md §2).
 GATEWAY_MEDIA = 'media-gw'
+
+#: A set of clients a row of the exposure census can name, each one a field of
+#: the row (`conventions.routes`; architecture.md §3.3).
+type Audience = Literal['internet', 'lan', 'media']
+
+
+@dataclass(frozen=True, kw_only=True)
+class GatewayEntry:
+    """One Gateway: what it does not have in common with the others.
+
+    A Gateway is a front: addresses with an admission of their own, serving
+    one audience (architecture.md §3.3). Every Gateway has the class, the
+    wildcard listener and certificate of each served zone, the redirect off
+    plain HTTP, and the label a namespace needs to attach a route to it.
+    """
+
+    audience: Audience
+    pool: str
+    """The address pool its addresses are out of."""
+    vip: Vip | None = None
+    """The one VIP it holds out of the pool; `None` for a Gateway at every
+    address of its pool."""
+    apexes: bool = False
+    """Whether it has a listener on each apex a `conventions.routes.Apex`
+    names. An apex's record is the balancer's own addresses
+    (declarative/dns.md §2), so a client asks for it there alone."""
+    bare_names: bool = False
+    """Whether it has a listener on each bare name of a
+    `conventions.routes.Bare` row. A bare name is rewritten to the LAN VIP,
+    so a client asks for it there alone."""
+
+
+#: The Gateways, by name.
+GATEWAYS: Mapping[str, GatewayEntry] = MappingProxyType(
+    {
+        # The cluster's front on the internet: the cloud nodes and the balancer.
+        GATEWAY_INTERNET: GatewayEntry(audience='internet', pool=POOL_INTERNET, apexes=True),
+        # The home site's front on the internet: the worker's own addresses.
+        GATEWAY_WAN: GatewayEntry(audience='internet', pool=POOL_WORKER),
+        GATEWAY_LAN: GatewayEntry(audience='lan', pool=LAN_POOL.name, vip=LAN_POOL.default_vip, bare_names=True),
+        # The one front the IoT VLAN reaches: attaching a route here is the
+        # decision "reachable from the IoT VLAN" (cluster-infra.md §2).
+        GATEWAY_MEDIA: GatewayEntry(audience='media', pool=LAN_POOL.name, vip=LAN_POOL.media_vip),
+    }
+)
+
 #: How long the Gateways' Envoy keeps a connection to a backend that carries
 #: no request before it closes it, timed from the connect and from the end of
 #: each request (cluster-infra.md §2): the Cilium chart's
@@ -457,14 +504,13 @@ class GatewayPorts(NamedTuple):
     The Gateways' own and no application's: each Gateway answers its HTTPS
     listeners on one and redirects plain HTTP off the other (rfc-007 §5.2),
     `internet-gw` answering the node check there too (`NODE_CHECK_PATH`).
-    The balancer forwards both to every cloud node, always, since the
-    Gateways answer there and nowhere else on the internet; the node firewall
-    opens both, since a Gateway's packets are handed up the host's stack to
-    the node's Envoy (rfc-007 §4.3); and every Gateway's listeners take
-    them. An application's raw port is a `conventions.routes.Port` instead,
-    and none may claim one of these on a front a Gateway answers. Iterating
-    it yields the set the balancer and the firewall enumerate, each named
-    after its field.
+    The balancer forwards both to every cloud node, always, since
+    `internet-gw` answers there; the node firewall opens both, since a
+    Gateway's packets are handed up the host's stack to the node's Envoy
+    (rfc-007 §4.3); and every Gateway's listeners take them. An application's
+    raw port is a `conventions.routes.Port` instead, and none may claim one of
+    these on a front a Gateway answers. Iterating it yields the set the
+    balancer and the firewall enumerate, each named after its field.
     """
 
     http: int
@@ -480,7 +526,7 @@ GATEWAY_PORTS = GatewayPorts(http=80, https=443)
 #: responder held at the home site, so a `200` says the node's Gateway
 #: answers, its datapath forwards, and its path to the home site carries the
 #: request and the reply. Every other path on that port, and every path on
-#: `lan-gw` and `media-gw`, is the redirect to HTTPS. It is public, as the
+#: every other Gateway, is the redirect to HTTPS. It is public, as the
 #: redirect beside it is: anyone may ask it, and learn that the cluster is up.
 #: It is the question for the balancer to ask of each cloud node; what each of
 #: its backend sets checks is physical.md §1.

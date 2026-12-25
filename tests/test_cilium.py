@@ -408,9 +408,9 @@ def test_the_lan_pool_is_its_range_and_selects_its_own_services(applied: Run) ->
 def test_the_worker_pool_is_the_workers_two_addresses_and_selects_its_own_services(applied: Run) -> None:
     """The worker's IPv4, a convention, and the GUA `physical` published for it, one single-address block each.
 
-    A `SiteForward` port's Service asks for them, since the site's forward and
-    pinhole end at the worker's own address (rfc-008 §4.1); no other address
-    belongs here, and the label is the pool's own.
+    A Service here answers what arrives at the worker as the node it is
+    (rfc-008 §4.1); no other address belongs here, and the label is the
+    pool's own.
     """
     spec = _pool(applied, conventions.POOL_WORKER)
 
@@ -622,8 +622,8 @@ def test_the_advertisement_selects_the_lan_pools_services(applied: Run) -> None:
     """The load-balancer address of a Service is announced exactly when the `lan` pool hands it one.
 
     Held against the Services the Gateways make, which carry their
-    infrastructure labels: `lan-gw` and `media-gw` are announced, `internet-gw`
-    is not. An absent selector announces nothing.
+    infrastructure labels: one at the `lan` pool's VIPs is announced, and one
+    at the nodes' own addresses is not. An absent selector announces nothing.
     """
     (advertisement,) = _one(applied, BGP_ADVERTISEMENT)['spec']['advertisements']
     lan_pool = _pool(applied, conventions.LAN_POOL.name)['serviceSelector']
