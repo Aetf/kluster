@@ -71,6 +71,7 @@ from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.memhub.store import DEADLINE
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
@@ -83,7 +84,6 @@ from kluster.lib.k8s import (
     application_namespace,
     immutable_config_map,
     restricted_container,
-    restricted_pod,
 )
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -313,7 +313,7 @@ class Memhub(Component, pulumi_type='kluster:apps:Memhub'):
             read_only=False,
             opts=self.child_opts(depends_on=[self.namespace.namespace]),
         )
-        self.constraints = declared_constraints(exposure, self.namespace) & self.notes.constraints
+        self.constraints = declared_constraints(exposure, self.namespace)
         self.program = immutable_config_map(
             f'{name}-program', namespace=namespace, data=PROGRAM, opts=self.child_opts()
         )
@@ -327,31 +327,15 @@ class Memhub(Component, pulumi_type='kluster:apps:Memhub'):
                 # each compare and change a note without the other.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(LABELS)),
-                    spec=k8s.core.v1.PodSpecArgs(
-                        # It speaks HTTP to its callers and the portal, and
-                        # never Kubernetes.
-                        automount_service_account_token=False,
-                        enable_service_links=False,
-                        termination_grace_period_seconds=GRACE_PERIOD,
-                        host_aliases=issuer_aliases(issuer),
-                        **self.constraints.pod_fields(),
-                        security_context=restricted_pod(USER),
-                        containers=[_container(image, issuer=issuer, audience=audience)],
-                        volumes=[
-                            k8s.core.v1.VolumeArgs(
-                                name='notes',
-                                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                                    claim_name=self.notes.claim.metadata.name
-                                ),
-                            ),
-                            k8s.core.v1.VolumeArgs(
-                                name='program',
-                                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.program.metadata.name),
-                            ),
-                        ],
-                    ),
+                template=pod(
+                    self.constraints,
+                    labels=LABELS,
+                    user=USER,
+                    enable_service_links=False,
+                    termination_grace_period_seconds=GRACE_PERIOD,
+                    host_aliases=issuer_aliases(issuer),
+                    containers=[_container(image, issuer=issuer, audience=audience)],
+                    volumes={'notes': self.notes, 'program': self.program},
                 ),
             ),
             opts=self.child_opts(),

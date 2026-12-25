@@ -10412,10 +10412,10 @@ names both Deployments (§13.3), and the pods' events end in
     Where nothing is mounted there, the line makes nothing and ends in
     `container exited with code 1`: back to step 1. The listing shows
     `cache-g0` with the owner `0`, the group `1000` and the mode
-    `dgrwxrwx---`. That is the state the kubelet would give it, and only
-    for a pod that mounts it to write: the exporter mounts it to read, and
-    may be first. The kubelet tries both pods again by itself, and makes
-    the client's directories inside it.
+    `dgrwxrwx---`. That is the state the kubelet would give it at the first
+    mount, whichever of the two pods comes first, so it finds nothing to
+    change. The kubelet tries both pods again by itself, and makes the
+    client's directories inside it.
 3.  Confirm: both pods are `Running`, and `Start notification successful`
     is in the client's log. The client starts on an empty cache, which the
     network fills again over time.

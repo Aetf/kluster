@@ -91,11 +91,6 @@ def test_the_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
     assert container_of(pod_of(declared))['image'] == str(IMAGE)
 
 
-def test_no_volume_of_the_pod_is_given_to_a_group(declared: Recorder) -> None:
-    """An `fsGroup` has the kubelet walk the volume and change its owners, which the export refuses."""
-    assert 'fsGroup' not in pod_of(declared)['spec']['securityContext']
-
-
 def test_a_rollout_stops_the_old_pod_before_it_starts_the_new(declared: Recorder) -> None:
     """A replacement compares and then replaces, which is exact within one process alone."""
     spec = the_one(declared, DEPLOYMENT)['spec']

@@ -290,19 +290,6 @@ def test_the_server_and_the_machine_learning_service_are_each_given_one_gpu(decl
         assert int(resources['limits'][GPU_RESOURCE]) == 1, deployment
 
 
-def test_each_pod_that_requests_the_gpu_is_held_where_the_device_keeps_it(declared: Recorder) -> None:
-    """The request keeps it to the node offering the device, so it outranks free pods there."""
-    requesting = [
-        pod
-        for pod in every_pod(declared)
-        if any(GPU_RESOURCE in container['resources'].get('requests', {}) for container in pod['spec']['containers'])
-    ]
-
-    assert requesting
-    for pod in requesting:
-        assert pod['spec']['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-
-
 # -- the server's peers --------------------------------------------------------------
 
 

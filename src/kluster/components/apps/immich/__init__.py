@@ -15,7 +15,7 @@ the ported ciphertexts are sealed to it (declarative/workloads.md §5):
 
 **The server runs at the home site, and the machine-learning service beside the
 GPU.** The library is on the NAS, which the home site alone reaches, so the
-server states the NAS claim's constraints (`NasClaim.constraints`). Both the
+claim on it holds the server's pod there (`NasClaim.constraints`). Both the
 server and the machine-learning service use the GPU, through the namespace's
 one request of it (`kluster.components.gpu.gpu_request`), the server for
 ffmpeg's QSV transcodes and the service for OpenVINO, which keeps each to the
@@ -117,7 +117,6 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import (
-    GPU_HOLD,
     Backend,
     Fronts,
     declared_constraints,
@@ -127,6 +126,7 @@ from kluster.components.apps import (
 )
 from kluster.components.apps.database import Database, Drill, OwnArchive, database
 from kluster.components.apps.immich import watchdog
+from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
@@ -582,13 +582,6 @@ def _constant(text: str) -> str:
 # -- the pods --------------------------------------------------------------------------
 
 
-def _claim_volume(name: str, claim_name: pulumi.Input[str]) -> k8s.core.v1.VolumeArgs:
-    return k8s.core.v1.VolumeArgs(
-        name=name,
-        persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(claim_name=claim_name),
-    )
-
-
 def _env(name: str, value: pulumi.Input[str]) -> k8s.core.v1.EnvVarArgs:
     return k8s.core.v1.EnvVarArgs(name=name, value=value)
 
@@ -607,7 +600,7 @@ def _server(
     constraints: Constraints,
     issuer: Issuer,
     gpu: GpuRequest,
-) -> k8s.core.v1.PodSpecArgs:
+) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod, started after the database and Redis: the library at `MEDIA`, the configuration at `CONFIG_FILE`, the service by name, the issuer at its alias, the GPU."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/api/server/ping', port='http')
     container = k8s.core.v1.ContainerArgs(
@@ -641,34 +634,32 @@ def _server(
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=_CONFIG_DIRECTORY, read_only=True),
         ],
     )
-    return k8s.core.v1.PodSpecArgs(
-        automount_service_account_token=False,
+    return pod(
+        constraints,
+        # The relay admits a sender by its label.
+        labels={**SERVER_LABELS, **conventions.MAIL_SENDER_LABEL},
+        user=USER,
+        gpu=gpu,
         enable_service_links=False,
-        **(constraints & library.constraints & GPU_HOLD).pod_fields(),
-        **gpu.pod_fields(),
         host_aliases=issuer_aliases(issuer),
-        security_context=restricted_pod(USER, fs_group=USER),
         init_containers=starts_after(database, redis),
         containers=[container],
-        volumes=[
-            _claim_volume('library', library.claim.metadata.name),
-            k8s.core.v1.VolumeArgs(
-                name='config',
-                secret=k8s.core.v1.SecretVolumeSourceArgs(
-                    secret_name=config,
-                    # The rendered file alone: the sealed key stays out of the
-                    # container's filesystem.
-                    items=[k8s.core.v1.KeyToPathArgs(key=_CONFIG_KEY, path=_CONFIG_KEY)],
-                    default_mode=0o440,
-                ),
+        volumes={
+            'library': library,
+            'config': k8s.core.v1.SecretVolumeSourceArgs(
+                secret_name=config,
+                # The rendered file alone: the sealed key stays out of the
+                # container's filesystem.
+                items=[k8s.core.v1.KeyToPathArgs(key=_CONFIG_KEY, path=_CONFIG_KEY)],
+                default_mode=0o440,
             ),
-        ],
+        },
     )
 
 
 def _machine_learning(
     constraints: Constraints, image: ImagePin, cache: Claim, gpu: GpuRequest
-) -> k8s.core.v1.PodSpecArgs:
+) -> k8s.core.v1.PodTemplateSpecArgs:
     """The machine-learning service's pod: its models on their claim, whose node keeps it as the GPU does."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/ping', port='http')
     container = k8s.core.v1.ContainerArgs(
@@ -691,18 +682,17 @@ def _machine_learning(
         security_context=restricted_container(read_only=False),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='cache', mount_path=CACHE)],
     )
-    return k8s.core.v1.PodSpecArgs(
-        automount_service_account_token=False,
+    return pod(
+        constraints,
+        labels=ML_LABELS,
+        gpu=gpu,
         enable_service_links=False,
-        **(constraints & cache.constraints & GPU_HOLD).pod_fields(),
-        **gpu.pod_fields(),
-        security_context=restricted_pod(USER, fs_group=USER),
         containers=[container],
-        volumes=[_claim_volume('cache', cache.claim.metadata.name)],
+        volumes={'cache': cache},
     )
 
 
-def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
+def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodTemplateSpecArgs:
     """Redis's pod: the queues in memory alone, behind the ported password, with its metrics exporter beside it."""
     container = k8s.core.v1.ContainerArgs(
         name='redis',
@@ -734,14 +724,17 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
         resources=_EXPORTER_RESOURCES.requirements(),
         security_context=restricted_container(),
     )
-    return k8s.core.v1.PodSpecArgs(
-        automount_service_account_token=False,
-        enable_service_links=False,
-        **constraints.pod_fields(),
-        security_context=restricted_pod(REDIS_USER, fs_group=REDIS_USER),
-        containers=[container, exporter],
-        # Its working directory, which it keeps nothing in.
-        volumes=[k8s.core.v1.VolumeArgs(name='data', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs())],
+    return k8s.core.v1.PodTemplateSpecArgs(
+        metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(REDIS_LABELS)),
+        spec=k8s.core.v1.PodSpecArgs(
+            automount_service_account_token=False,
+            enable_service_links=False,
+            **constraints.pod_fields(),
+            security_context=restricted_pod(REDIS_USER, fs_group=REDIS_USER),
+            containers=[container, exporter],
+            # Its working directory, which it keeps nothing in.
+            volumes=[k8s.core.v1.VolumeArgs(name='data', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs())],
+        ),
     )
 
 
@@ -875,14 +868,12 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             _machine_learning(self.constraints, ml_image, self.cache, self.gpu),
             namespace=namespace,
             strategy=None,
-            annotations=self.cache.pod_annotations,
         )
         self.ml_service = self._service(f'{name}-machine-learning', ML_SERVICE, ML_LABELS, ML_PORT, 'http', namespace)
         self.server = self._deployment(
             f'{name}-server',
             SERVER_SERVICE,
-            # The relay admits a sender by this label.
-            {**SERVER_LABELS, **conventions.MAIL_SENDER_LABEL},
+            SERVER_LABELS,
             _server(
                 server_image,
                 database=self.database,
@@ -895,7 +886,6 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             ),
             namespace=namespace,
             strategy=_STOP_FIRST,
-            selector=SERVER_LABELS,
             reload=True,
         )
         self.service = self._service(f'{name}-server', SERVER_SERVICE, SERVER_LABELS, SERVER_PORT, 'http', namespace)
@@ -926,20 +916,17 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         self,
         resource_name: str,
         name: str,
-        labels: Mapping[str, str],
-        pod: k8s.core.v1.PodSpecArgs,
+        selector: Mapping[str, str],
+        template: k8s.core.v1.PodTemplateSpecArgs,
         *,
         namespace: pulumi.Input[str],
         strategy: k8s.apps.v1.DeploymentStrategyArgs | None,
-        selector: Mapping[str, str] | None = None,
         reload: bool = False,
-        annotations: Mapping[str, str] | None = None,
     ) -> k8s.apps.v1.Deployment:
-        """One replica of `pod`, rolled by Reloader where it reads a Secret at its start.
+        """One replica of `template`'s pod, rolled by Reloader where it reads a Secret at its start.
 
         `strategy` is how it rolls, each Deployment's own: `None` is the
         Deployment's default, the successor started beside its predecessor.
-        `annotations` are its pod's, the blockio class of a claim it mounts.
         """
         return k8s.apps.v1.Deployment(
             resource_name,
@@ -951,13 +938,8 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=1,
                 strategy=strategy,
-                selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(selector or labels)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(labels), annotations=dict(annotations) if annotations else None
-                    ),
-                    spec=pod,
-                ),
+                selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(selector)),
+                template=template,
             ),
             opts=self.child_opts(),
         )

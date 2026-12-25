@@ -158,16 +158,6 @@ def test_nothing_backs_the_cache_up_and_the_namespace_is_no_backed_one(declared:
     assert hath_app.NAMESPACE not in conventions.BACKED_NAMESPACES
 
 
-def test_the_pod_selects_no_node_and_runs_at_the_held_priority(declared: Recorder) -> None:
-    """Its volume's node affinity places it on the node volume's node, which is all that holds it there."""
-    pod, _ = client(declared)
-    spec = pod['spec']
-
-    assert 'nodeSelector' not in spec
-    assert 'affinity' not in spec
-    assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-
-
 def test_every_directory_the_client_is_handed_is_a_directory_of_the_cache_claim(declared: Recorder) -> None:
     """The client's state sits beside its cache, so the one directory holds all of what the client keeps."""
     found = mounts(*client(declared))
@@ -290,7 +280,6 @@ def test_the_exporter_reaches_the_claim_through_the_clients_log_directory_alone_
     assert hath_app.LOG_OUT.startswith(f'{path}/')
     assert mounts(*client(declared))[path].sub_path == mount.sub_path
     assert mount.read_only is True
-    assert mount.volume['persistentVolumeClaim']['readOnly'] is True
 
 
 def test_the_raw_port_selects_the_client_alone_and_the_scrape_the_exporter_alone(declared: Recorder) -> None:

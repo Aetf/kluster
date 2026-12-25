@@ -161,8 +161,7 @@ every mount, so a claim whose directory was lost with its node, by any
 of the losses above, keeps its pod pending until the claim is made
 again. A node volume's directory (§6) is of the same type of volume, and
 a person makes it as the kubelet would leave it, `0:<group> 2770`
-(operations.md §10.4), since a pod that mounts it read-only may be the
-first.
+(operations.md §10.4), so its first mount finds nothing to change.
 
 **Every pod that mounts a claim states its `fsGroup`**, the one
 statement that gives a root to its workload, whoever made the claim.

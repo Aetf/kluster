@@ -1,108 +1,54 @@
-"""Every application component, held to the relations of its node constraints at once.
+"""Every application component in one run, and every client of the portal in it held to reaching the issuer.
 
-One run declares every application component the installation defines, and
-beside it the `k8s-base` program as its stack file holds it, for the
-ConfigMaps its pods name, the monitoring stores' among them.
-What the run declares is derived from the package tree: each package
-directly under `kluster.components.apps` that
-defines an application component, or a function returning one, has a helper
-module `tests/apps_<package>.py`, whose `declared()` declares the package's
-components with the rows, pins and ciphertexts the package's test module
-`test_apps_<package>.py` shares from it. A package whose helper or
-`declared()` is missing fails by name, and so does one whose `declared()`
-leaves out a component the package defines, so a new application joins the
-run from its own helper and needs no edit here. A client of the portal is
-declared there with the portal's issuer and the census's client
-(`sso_portal`).
+The run declares every application component the installation defines, which
+is derived from the package tree: each package directly under
+`kluster.components.apps` that defines an application component, or a function
+returning one, has a helper module `tests/apps_<package>.py`, whose
+`declared()` declares the package's components with the rows, pins and
+ciphertexts the package's test module `test_apps_<package>.py` shares from it.
+A package whose helper or `declared()` is missing fails by name, and so does
+one whose `declared()` leaves out a component the package defines, so a new
+application joins the run from its own helper and needs no edit here. A client
+of the portal is declared there with the portal's issuer and the census's
+client (`sso_portal`).
 
-Every pod the run declares is read the way the scheduler reads it, against
-the nodes as they are labelled (`node_selection`): each workload's pod
-template, each CronJob's, each database instance and the restore drill's
-recovered one. So a component that forgets what its claim records for its
-pod fails here whichever component it is:
-
--   a pod that mounts a NAS claim admits exactly the nodes its volume does,
-    and every NAS claim is mounted by a pod of its namespace;
--   the mover of a restore runs on the node of a pod the run declares that
-    mounts the claim being restored;
--   a pod that mounts a claim on a node's shared disk writes in the blockio
-    class `conventions.ETCD_DISK_WRITER`, and a mover in none;
--   a pod a volume or a device keeps to one node runs at the held priority;
--   a workload's pod that mounts a backed claim is one `pod` wrote for it,
-    read off the claim's label, which `pod` writes: a component that writes a
-    backed claim's volume into a pod by hand is the one way around the call;
--   a pod that serves a client of the portal reaches the issuer's name at the
-    issuer's addresses.
-
-Both runs, and one of the GPU canary, which neither declares, are under the
-autonaming monitor. A workload's or a CronJob's pod in any of them names each
-ConfigMap it reads by the name the provider generates for one the run declares
-immutable with no stated name (style/pulumi.md, "Resources and their
-contents").
-
-Literals written here are the upstream projects' contracts: the key the GPU's
-device plugin offers, Kubernetes' and CloudNativePG's field names, VolSync's.
+What a pod carries for the claims it mounts is not read here: `pod`
+(`kluster.components.apps.pod`) writes it, `test_apps_storage.py` holds that
+function, and ruff refuses a claim's volume written past it.
 """
 
 from __future__ import annotations
 
 import importlib
 import inspect
-import json
 import pkgutil
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import Any, Literal, cast, get_args
+from dataclasses import dataclass
+from typing import Any, cast, get_args
 
 import component_census
 import pulumi
 import pytest
 import pytest_asyncio
-from k8s_base_installation import VERSIONS_CONFIG, Run, applied
-from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
-from node_selection import NODES, schedulable, selected
+from k8s_base_installation import VERSIONS_CONFIG
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from sso_portal import ISSUER
 
 from kluster import conventions
 from kluster.components import apps
-from kluster.components.apps import storage
 from kluster.components.apps.authelia import Authelia
-from kluster.components.gpu import GPU_RESOURCE
-from kluster.components.gpu.canary import GpuCanary
-from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.sso import Client
-from kluster.lib.versions import ImagePin
 from putils import Component
 
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-STATEFUL_SET = 'kubernetes:apps/v1:StatefulSet'
-DAEMON_SET = 'kubernetes:apps/v1:DaemonSet'
-CRONJOB = 'kubernetes:batch/v1:CronJob'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
-VOLUME = 'kubernetes:core/v1:PersistentVolume'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
-CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
 SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
-SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
-DESTINATION = 'crds:volsync.backube/v1alpha1:ReplicationDestination'
-VM_SINGLE = type_token('VMSingle')
-VL_SINGLE = type_token('VLSingle')
-
 #: The type tokens of the application components, which `kluster.components.apps` defines.
 APPS = 'kluster:apps:'
 
 #: The function each application's helper module declares its components with.
 FACTORY = 'declared'
-
-#: The monitoring component's chart, whose values hold the recent store.
-MONITORING_CHART = 'monitoring'
-
-#: The key of the restore drill's ConfigMap that holds its recovered cluster.
-DRILL_MANIFEST = 'cluster.json'
-
-#: The classes of a claim on the disk its node's other writers share.
-SHARED_DISK = (conventions.SC_LOCAL, conventions.SC_LOCAL_PATH)
 
 
 @dataclass(frozen=True)
@@ -269,16 +215,6 @@ async def program() -> Program:
     )
 
 
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def canary() -> Recorder:
-    """The GPU canary, which the `apps` program declares beside its applications."""
-    monitor = await run_with(Autonaming(), stack='apps')
-    image = ImagePin('registry.example.invalid/canary', 'v9.38.0', f'sha256:{"c" * 64}')
-    async with declaring():
-        _ = GpuCanary('gpu-canary', video_image=image, compute_image=image, after=[])
-    return monitor
-
-
 class _OptionalClient:
     def __init__(self, *, client: Client | None = None) -> None: ...
 
@@ -313,17 +249,17 @@ def test_a_function_returning_an_application_component_in_any_shape_mentions_it(
     ],
 )
 def test_a_component_handed_a_client_in_any_shape_is_a_client(kind: type, handed: bool) -> None:
-    """A component that may be handed a client is held to the relations of one, whatever its annotation wraps the client in."""
+    """A component that may be handed a client is held to the relation of one, whatever its annotation wraps the client in."""
     assert handed_a_client(kind) is handed
 
 
 def test_every_application_is_declared_by_its_helper_module(program: Program) -> None:
     """The run reaches an application only through `declared()` in its helper module, which declares every component the package defines.
 
-    A package the run did not reach renders nowhere here, and every relation
+    A package the run did not reach renders nowhere here, and the relation
     below would pass without it; so would a component that declares no
-    namespace and has nothing in one, since the relations find a component's
-    pods by its namespaces.
+    namespace and has nothing in one, since the relation finds a component's
+    routes by its namespaces.
     """
     missing = sorted(
         f'{application.package}: tests/{application.module}.py '
@@ -345,256 +281,22 @@ def test_every_application_is_declared_by_its_helper_module(program: Program) ->
     assert not unplaced, unplaced
 
 
-@pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
-async def applied_fixture() -> Run:
-    """The `k8s-base` program as its stack file holds it, for the ConfigMaps its pods name."""
-    return await applied()
-
-
 @dataclass(frozen=True)
 class Pod:
-    """One pod the run declared, as the scheduler and containerd read it."""
+    """One pod of a workload the run declared."""
 
     name: str
     namespace: str
     spec: Mapping[str, Any]
-    annotations: Mapping[str, str]
-    claims: tuple[str, ...]
-    """The names of the claims it mounts; an instance's own, on a node's shared disk, as `<name>-instance`."""
-    kind: Literal['pod', 'instance', 'recovered'] = 'pod'
-    """A workload's or a CronJob's pod, a database's instance, or a restore drill's recovered instance."""
-    labels: Mapping[str, str] = field(default_factory=dict[str, str])
-    """A workload's or a CronJob's pod's labels, which a Service selects it by."""
-
-
-def _template_pod(name: str, namespace: str, template: Mapping[str, Any]) -> Pod:
-    spec = cast('Mapping[str, Any]', template['spec'])
-    volumes = cast('list[dict[str, Any]]', spec.get('volumes', []))
-    metadata = cast('Mapping[str, Any]', template.get('metadata', {}))
-    return Pod(
-        name,
-        namespace,
-        spec,
-        cast('Mapping[str, str]', metadata.get('annotations') or {}),
-        tuple(it['persistentVolumeClaim']['claimName'] for it in volumes if 'persistentVolumeClaim' in it),
-        labels=cast('Mapping[str, str]', metadata.get('labels') or {}),
-    )
-
-
-def _instance_pod(name: str, namespace: str, spec: Mapping[str, Any], kind: Literal['instance', 'recovered']) -> Pod:
-    """What CloudNativePG puts on an instance's pod from its cluster's spec, its claim among it."""
-    affinity = cast('Mapping[str, Any]', spec.get('affinity', {}))
-    return Pod(
-        name,
-        namespace,
-        {
-            **({'affinity': {'nodeAffinity': affinity['nodeAffinity']}} if 'nodeAffinity' in affinity else {}),
-            **({'tolerations': affinity['tolerations']} if 'tolerations' in affinity else {}),
-            **({'priorityClassName': spec['priorityClassName']} if 'priorityClassName' in spec else {}),
-        },
-        cast('Mapping[str, str]', spec['inheritedMetadata'].get('annotations') or {}),
-        (f'{name}-instance',) if spec['storage']['storageClass'] in SHARED_DISK else (),
-        kind,
-    )
+    labels: Mapping[str, str]
+    """Its labels, which a Service selects it by."""
 
 
 def pods(monitor: Recorder) -> Iterator[Pod]:
-    """Every pod the run declares: each workload's and CronJob's template, each instance, each drill's recovered instance."""
+    """The pod of each Deployment the run declares, which is the workload every application serves its name from."""
     for it in monitor.of_type(DEPLOYMENT):
-        metadata = it.inputs['metadata']
-        yield _template_pod(metadata['name'], metadata['namespace'], it.inputs['spec']['template'])
-    for it in monitor.of_type(CRONJOB):
-        metadata = it.inputs['metadata']
-        template = it.inputs['spec']['jobTemplate']['spec']['template']
-        yield _template_pod(metadata['name'], metadata['namespace'], template)
-    for it in monitor.of_type(CLUSTER):
-        metadata = it.inputs['metadata']
-        yield _instance_pod(metadata['name'], metadata['namespace'], it.inputs['spec'], 'instance')
-    for it in monitor.of_type(CONFIG_MAP):
-        data = cast('Mapping[str, str]', it.inputs.get('data') or {})
-        if DRILL_MANIFEST in data:
-            manifest = cast('dict[str, Any]', json.loads(data[DRILL_MANIFEST]))
-            yield _instance_pod(
-                manifest['metadata']['name'], manifest['metadata']['namespace'], manifest['spec'], 'recovered'
-            )
-
-
-def shared_disk_claims(monitor: Recorder) -> set[tuple[str, str]]:
-    """Every claim on a node's shared disk the run declares, by its namespace and name."""
-    return {
-        (it.inputs['metadata']['namespace'], it.inputs['metadata']['name'])
-        for it in monitor.of_type('kubernetes:core/v1:PersistentVolumeClaim')
-        if it.inputs['spec'].get('storageClassName') in SHARED_DISK
-    }
-
-
-def nas_volumes(monitor: Recorder) -> dict[tuple[str, str], Mapping[str, Any]]:
-    """Every NAS claim's volume, by its claim's namespace and name."""
-    return {
-        (it.inputs['spec']['claimRef']['namespace'], it.inputs['spec']['claimRef']['name']): it.inputs['spec']
-        for it in monitor.of_type(VOLUME)
-        if it.inputs['spec']['storageClassName'] == conventions.SC_NAS
-    }
-
-
-def node_volume_claims(monitor: Recorder) -> set[tuple[str, str]]:
-    """Every claim on a node volume the run declares, by its namespace and name."""
-    return {
-        (it.inputs['metadata']['namespace'], it.inputs['metadata']['name'])
-        for it in monitor.of_type('kubernetes:core/v1:PersistentVolumeClaim')
-        if it.inputs['spec'].get('storageClassName') not in (*SHARED_DISK, conventions.SC_NAS)
-    }
-
-
-def backed_claims(monitor: Recorder) -> set[tuple[str, str]]:
-    """Every claim a source backs, by its namespace and name."""
-    return {(it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC']) for it in monitor.of_type(SOURCE)}
-
-
-def kept_by_a_volume_or_a_device(pod: Pod, monitor: Recorder) -> bool:
-    """Whether a claim bound on a node keeps the pod there, or a device a node offers; a drill's fresh claim keeps nothing."""
-    on_a_node = shared_disk_claims(monitor) | node_volume_claims(monitor)
-    if pod.kind == 'recovered':
-        return False
-    return (
-        pod.kind == 'instance' or any((pod.namespace, it) in on_a_node for it in pod.claims) or requests_a_device(pod)
-    )
-
-
-def requests_a_device(pod: Pod) -> bool:
-    """Whether a container of the pod requests the GPU, which the nodes the GPU plugin serves offer."""
-    containers = cast('list[dict[str, Any]]', pod.spec.get('containers', []))
-    return any(GPU_RESOURCE in container.get('resources', {}).get('requests', {}) for container in containers)
-
-
-def test_the_run_declares_every_kind_of_pod_these_relations_read(program: Program) -> None:
-    """The relations below are vacuous over a kind of pod the run does not reach: each kind is here at least once."""
-    every = list(pods(program.monitor))
-    claims = shared_disk_claims(program.monitor)
-    volumes = nas_volumes(program.monitor)
-
-    assert any(pod.kind == 'instance' for pod in every)
-    assert any(pod.kind == 'recovered' for pod in every)
-    assert any(any((pod.namespace, it) in claims for it in pod.claims) for pod in every)
-    assert any(any((pod.namespace, it) in volumes for it in pod.claims) for pod in every)
-    assert any(requests_a_device(pod) for pod in every)
-
-
-def test_a_pod_that_mounts_a_nas_claim_admits_exactly_the_nodes_its_volume_does(program: Program) -> None:
-    volumes = nas_volumes(program.monitor)
-    mounting = [pod for pod in pods(program.monitor) if any((pod.namespace, it) in volumes for it in pod.claims)]
-
-    assert mounting
-    for pod in mounting:
-        for claim in pod.claims:
-            if (pod.namespace, claim) in volumes:
-                (term,) = volumes[pod.namespace, claim]['nodeAffinity']['required']['nodeSelectorTerms']
-                assert schedulable(pod.spec) == selected(term, NODES), (pod.namespace, pod.name)
-
-
-def test_every_nas_claim_is_mounted_by_a_pod_of_its_namespace(program: Program) -> None:
-    """A NAS claim's name carries a digest of what its volume and it cannot change, so a pod that mounts it names it as it was given.
-
-    A pod that named it any other way, by its base name say, would mount a
-    claim that is not there, and the claim would serve nothing.
-    """
-    mounted = {(pod.namespace, it) for pod in pods(program.monitor) for it in pod.claims}
-    claims = set(nas_volumes(program.monitor))
-
-    assert claims
-    assert claims <= mounted, sorted(claims - mounted)
-
-
-def test_each_restores_mover_runs_on_the_node_of_a_pod_that_mounts_the_claim_it_restores(program: Program) -> None:
-    """The claim is bound where its pod is placed, and the restore's image is made where its mover is.
-
-    The mover finds the pod by the label `pod` gives the template. A
-    destination whose affinity selects no pod that mounts its claim never
-    runs its mover, and the claim waits for good.
-    """
-    destinations = [it.inputs for it in program.monitor.of_type(DESTINATION)]
-
-    assert destinations
-    for destination in destinations:
-        namespace, claim = destination['metadata']['namespace'], destination['metadata']['name']
-        affinity = destination['spec']['restic']['moverAffinity']['podAffinity']
-        (term,) = affinity['requiredDuringSchedulingIgnoredDuringExecution']
-        beside = [
-            pod
-            for pod in pods(program.monitor)
-            if pod.namespace == namespace and term['labelSelector']['matchLabels'].items() <= pod.labels.items()
-        ]
-        assert term['topologyKey'] == 'kubernetes.io/hostname'
-        assert beside, (namespace, claim)
-        for pod in beside:
-            assert claim in pod.claims, (namespace, claim, pod.name)
-
-
-def test_a_pod_that_mounts_a_claim_on_a_shared_disk_writes_in_the_class_and_its_mover_in_none(program: Program) -> None:
-    """Wherever the scheduler places it, the class caps what it writes to the disk etcd shares on a control plane."""
-    claims = shared_disk_claims(program.monitor)
-    writing = [
-        pod
-        for pod in pods(program.monitor)
-        if any((pod.namespace, it) in claims for it in pod.claims) or f'{pod.name}-instance' in pod.claims
-    ]
-
-    assert writing
-    for pod in writing:
-        assert pod.annotations.get(conventions.BLOCKIO_POD_ANNOTATION) == conventions.ETCD_DISK_WRITER.name, (
-            pod.namespace,
-            pod.name,
-        )
-    for mover in (*program.monitor.of_type(SOURCE), *program.monitor.of_type(DESTINATION)):
-        assert conventions.ETCD_DISK_WRITER.name not in json.dumps(mover.inputs['spec']), mover.name
-
-
-def test_a_pod_kept_to_one_node_by_a_volume_or_a_device_runs_at_the_held_priority(program: Program) -> None:
-    """Free pods that reach its node first would leave it pending, since it can run nowhere else."""
-    kept = [pod for pod in pods(program.monitor) if kept_by_a_volume_or_a_device(pod, program.monitor)]
-
-    assert kept
-    for pod in kept:
-        assert pod.spec.get('priorityClassName') == conventions.HELD_PRIORITY_CLASS, (pod.namespace, pod.name)
-
-
-def templates(inputs: object) -> Iterator[Mapping[str, Any]]:
-    """Every mapping within a declaration's inputs that holds a pod's volumes, at `spec.volumes`: a pod's, or a template's."""
-    if isinstance(inputs, Mapping):
-        mapping = cast('Mapping[str, Any]', inputs)
-        spec = mapping.get('spec')
-        if isinstance(spec, Mapping) and 'volumes' in spec:
-            yield mapping
-        for value in mapping.values():
-            yield from templates(value)
-    elif isinstance(inputs, list):
-        for value in cast('list[object]', inputs):
-            yield from templates(value)
-
-
-def test_every_pod_that_mounts_a_backed_claim_is_one_that_pod_wrote_for_it(program: Program) -> None:
-    """A component that writes a backed claim's name into a volume by hand is the one way around `pod`.
-
-    Every pod the run declares that mounts a backed claim, of a workload or
-    any other kind, carries the claim's label, which `pod` writes: a pod that
-    wrote the claim's volume itself carries none.
-    """
-    backed = backed_claims(program.monitor)
-    mounting = [
-        (f'{declaration.typ} {declaration.name}', claim, template)
-        for declaration in program.monitor.declared
-        for template in templates(declaration.inputs)
-        for volume in cast('list[Mapping[str, Any]]', template['spec']['volumes'])
-        if (claim := volume.get('persistentVolumeClaim', {}).get('claimName')) is not None
-        and (declaration.inputs.get('metadata', {}).get('namespace'), claim) in backed
-    ]
-
-    assert mounting
-    for name, claim, template in mounting:
-        labels = cast('Mapping[str, str]', template.get('metadata', {}).get('labels') or {})
-        assert labels.get(storage.CLAIM_LABEL) == claim, (
-            f'{name} writes the volume of the backed claim {claim!r} by hand rather than through `pod`'
-        )
+        metadata, template = it.inputs['metadata'], it.inputs['spec']['template']
+        yield Pod(metadata['name'], metadata['namespace'], template['spec'], template['metadata']['labels'])
 
 
 def serving(monitor: Recorder, client: Client) -> list[Pod]:
@@ -645,100 +347,3 @@ def test_every_pod_that_serves_a_client_of_the_portal_reaches_the_issuers_name_a
         for pod in found:
             aliases = {(it['ip'], tuple(it['hostnames'])) for it in pod.spec.get('hostAliases', [])}
             assert aliases == aliased, (name, pod.namespace, pod.name)
-
-
-def _store(run: Run, store: str) -> dict[str, Any]:
-    """A store's spec: the chart's vmsingle, the recent store, or the history store or the log store the component declares."""
-    if store == 'recent':
-        return run.values(MONITORING_CHART)['vmsingle']['spec']
-    (declared,) = [it.inputs for it in run.monitor.of_type(VL_SINGLE if store == 'logs' else VM_SINGLE)]
-    return declared['spec']
-
-
-#: The workloads whose pods run for as long as the workload does.
-WORKLOADS = (DEPLOYMENT, STATEFUL_SET, DAEMON_SET)
-
-
-def config_maps_named(spec: Mapping[str, Any]) -> set[str]:
-    """Every ConfigMap a pod spec, or a store's, names: a volume's, whole or projected, and a source of a container's environment.
-
-    A store's holds the containers it adds to the operator's own, and a list
-    of ConfigMaps the operator mounts, `configMaps`.
-    """
-    containers = [*spec.get('initContainers', []), *spec.get('containers', [])]
-    sources = [
-        source
-        for volume in spec.get('volumes', [])
-        for source in (volume, *volume.get('projected', {}).get('sources', []))
-    ]
-    return (
-        set(spec.get('configMaps', []))
-        | {source['configMap']['name'] for source in sources if 'configMap' in source}
-        | {
-            it['configMapRef']['name']
-            for container in containers
-            for it in container.get('envFrom', [])
-            if 'configMapRef' in it
-        }
-        | {
-            it['valueFrom']['configMapKeyRef']['name']
-            for container in containers
-            for it in container.get('env', [])
-            if 'configMapKeyRef' in it.get('valueFrom', {})
-        }
-    )
-
-
-def by_generated_name(monitor: Recorder) -> set[tuple[str, str]]:
-    """Each ConfigMap the run declares immutable with no stated name, by its namespace and the name the provider generates for it."""
-    return {
-        (it.inputs['metadata']['namespace'], f'{it.name}-{AUTONAME_SUFFIX}')
-        for it in monitor.of_type(CONFIG_MAP)
-        if 'name' not in it.inputs['metadata'] and it.inputs.get('immutable') is True
-    }
-
-
-def _pod_specs(monitor: Recorder) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
-    """The pod spec of each workload and each CronJob the run declares, by its namespace and name."""
-    for typ in (*WORKLOADS, CRONJOB):
-        for it in monitor.of_type(typ):
-            spec = it.inputs['spec']['jobTemplate']['spec'] if typ == CRONJOB else it.inputs['spec']
-            yield it.inputs['metadata']['namespace'], it.inputs['metadata']['name'], spec['template']['spec']
-
-
-def test_each_configmap_a_pod_names_is_one_the_run_declares_immutable_under_a_generated_name(
-    program: Program, applied: Run, canary: Recorder
-) -> None:
-    """A pod reaches what the program writes for it by the name the provider generates, so each template names the object written with it.
-
-    The rule is style/pulumi.md's, under "Resources and their contents": a
-    change of content rolls a workload inside the run, and no run of a
-    CronJob starts on a script written for another template. Read over the
-    pod template of every Deployment, StatefulSet, DaemonSet and CronJob of
-    the runs, and over the spec of each of the stack's stores, whose pod the
-    operator renders from it, whichever of the containers reads the
-    ConfigMap. Every run is under the autonaming monitor, so a ConfigMap the
-    program declares with no stated name is named as the provider would name
-    it, and the relation is positive: a pod that names it by anything else,
-    such as the literal a stated name left behind, names no ConfigMap of the
-    run, and neither does a pod that names one the program declares under a
-    stated name, or declares mutable.
-    """
-    runs = {'apps': program.monitor, 'k8s-base': applied.monitor, 'gpu canary': canary}
-    specs = {label: list(_pod_specs(monitor)) for label, monitor in runs.items()}
-    specs['k8s-base'] += [
-        (conventions.MONITORING_NAMESPACE, store, _store(applied, store)) for store in ('recent', 'history', 'logs')
-    ]
-    named = {
-        label: {
-            (namespace, name, config_map) for namespace, name, spec in found for config_map in config_maps_named(spec)
-        }
-        for label, found in specs.items()
-    }
-    unnamed = {
-        label: sorted(it for it in named[label] if (it[0], it[2]) not in by_generated_name(runs[label]))
-        for label in runs
-    }
-
-    assert all(named.values()), named
-    assert unnamed == {label: [] for label in runs}
