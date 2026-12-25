@@ -47,8 +47,9 @@ and all of `check` but the run of its command; every case of
 `tests/test_typecheck.py` but the one over a stray `.venv`; and the sentences
 that say the gate's check runs under a heap (AGENTS.md's gate bullet, the Types
 step of `checks.yml`, the comment beside `reportUnnecessaryTypeIgnoreComment`
-in `pyproject.toml`). Outside the repository, anything that admits a
-`typecheck` run by free memory is sized for `HEAP_MB`, and goes with the layer.
+in `pyproject.toml`). What admits a `typecheck` run by free memory is sized for
+`HEAP_MB`, today `HEAVY_GIB` of `kluster.scripts.gate_run`, and is measured
+again with the layer.
 The layer goes once basedpyright reports an unnecessary ignore in a file it
 parsed again, which is when the removal case in `tests/test_typecheck.py`
 fails. An emptied cache then costs time and loses nothing, `main` runs

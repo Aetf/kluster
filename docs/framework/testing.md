@@ -65,6 +65,22 @@ of slow ones runs on one worker while the others end. And it passes `-rfEs`:
 the summary `pytest` gives by default, failures and errors, with every
 skipped case and its reason added.
 
+**Outside CI, the type check and every run of `pytest` go through
+`gate-run`**, because whole suites and type checks on top of each other can
+exhaust a machine that several agents work on: a suite starts some hundreds
+of containers within minutes, and a type check can hold 11 GiB. It goes in
+front of the command as it stands, so the outer `timeout` counts the run and
+not the wait:
+
+    mise x uv -- uv run gate-run <command>
+
+The machine then runs at most two such commands at once, whichever checkouts
+they are from, and the second only while there is memory for two whole ones
+and the load is no higher than the number of cores. So a small machine runs
+one after another, and a command alone never waits. The rest of the gate is
+light and is run as it is, and so is all of CI, where each job has a runner
+to itself.
+
 CI's gate runs the suite in parts side by side, one job each, and
 `--part I/N` is the part a run takes, counted from zero:
 
