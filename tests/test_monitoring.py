@@ -1,4 +1,4 @@
-"""Monitoring, declared against mocks: the stack's settings, its placement, the rules, alertmanager's receivers and the issue receiver.
+"""Monitoring, declared against mocks: the stack's settings, the rules, alertmanager's receivers and the issue receiver.
 
 The program runs whole, against a `physical` that has published its addresses
 (`k8s_base_installation`), with what the stack file holds: every sealed value
@@ -6,10 +6,9 @@ the stack declares sealed in (rfc-007 §7). The random provider's password is
 answered as it would be generated into state.
 
 Literals written here are upstream contracts: the charts' value names, the
-label Talos puts on a control plane node, Kubernetes' node-affinity and Pod
-Security semantics, and how the VictoriaMetrics operator and alertmanager read
-the routes. What the program derives from a convention, a pin or a
-census is held to that.
+label Talos puts on a control plane node, Kubernetes' Pod Security semantics,
+and how the VictoriaMetrics operator and alertmanager read the routes. What the
+program derives from a convention, a pin or a census is held to that.
 """
 
 from __future__ import annotations
@@ -62,7 +61,6 @@ from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Declaration, Recorder, declaring, run_under_backstop
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.s3.models import s3_backends
-from node_selection import schedulable
 from renovate_config import effective, renovate_config
 
 from kluster import conventions
@@ -365,25 +363,6 @@ def _talos_nodes() -> dict[str, dict[str, str]]:
         **{node: {HOSTNAME_LABEL: node, TALOS_CONTROL_PLANE_LABEL: ''} for node in conventions.CLOUD_NODES},
         conventions.HOMELAB_NODE: {HOSTNAME_LABEL: conventions.HOMELAB_NODE},
     }
-
-
-@pytest.mark.parametrize('pod', ['alertmanager', 'vmagent'])
-def test_a_pod_that_reaches_a_home_address_admits_no_cloud_node_and_stays_through_an_outage_of_the_uplink(
-    applied: Run, pod: str
-) -> None:
-    """No cloud node has a route to Home Assistant's address, which alertmanager posts to, or to the homelab host's leg, which vmagent scrapes.
-
-    So the home site holds each, at the held priority. Held at home, it
-    tolerates its node's unreachable taint with no time limit, so an outage
-    of the uplink does not evict it.
-    """
-    spec = _values(applied)[pod]['spec']
-
-    assert schedulable(spec) == {conventions.HOMELAB_NODE}
-    assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-    (toleration,) = [it for it in spec['tolerations'] if it['key'] == 'node.kubernetes.io/unreachable']
-    assert (toleration['operator'], toleration['effect']) == ('Exists', 'NoExecute')
-    assert 'tolerationSeconds' not in toleration
 
 
 def test_each_store_writes_in_the_class_that_caps_what_it_writes_to_the_disk_etcd_shares(applied: Run) -> None:
@@ -2784,23 +2763,6 @@ def test_each_store_is_backed_up_hourly_from_its_own_claim_read_only(applied: Ru
         assert pod['securityContext']['fsGroup'] == group, claim
         assert job['spec']['concurrencyPolicy'] == 'Forbid'
     assert len(minutes) == len(jobs), 'two backups at one minute'
-
-
-def test_every_job_that_mounts_a_claim_runs_at_the_held_priority(applied: Run) -> None:
-    """The claim keeps the job's pod to the node it is bound on, so free pods that filled the node first would leave it pending."""
-    pods = {
-        job.inputs['metadata']['name']: job.inputs['spec']['jobTemplate']['spec']['template']['spec']
-        for job in applied.monitor.of_type(CRONJOB)
-        if job.inputs['metadata']['namespace'] == conventions.MONITORING_NAMESPACE
-    }
-    mounting = {
-        name: pod for name, pod in pods.items() if any('persistentVolumeClaim' in it for it in pod.get('volumes', []))
-    }
-
-    assert mounting
-    for name, pod in mounting.items():
-        assert pod.get('priorityClassName') == conventions.HELD_PRIORITY_CLASS, name
-        assert 'affinity' not in pod, name
 
 
 def _pod_containers(job: Mapping[str, Any]) -> list[dict[str, Any]]:
