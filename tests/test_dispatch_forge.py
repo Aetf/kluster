@@ -17,13 +17,15 @@ import re
 import subprocess as sp
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
+from memory_forge import Clock
 
-from kluster.scripts.dispatch import audit, brief, claim, forge, ledger, products, serialized
+from kluster.scripts.dispatch import audit, brief, channel, claim, forge, ledger, products, serialized
 from kluster.scripts.dispatch.forge import CODE, LEDGER, QUEUE, Bucket, ForgeError, Gh
 
 ISSUE = 917
@@ -56,6 +58,8 @@ class _GitHub:
     between: Callable[[], object] | None = None
     #: How many changes of an issue's state are refused before one is made.
     refusing: int = 0
+    #: When each comment is written, and each label goes on: the clock its users wait on.
+    clock: Clock = field(default_factory=Clock)
 
     def __post_init__(self) -> None:
         self.issue(ISSUE, 'area/cluster', 'kind/task')
@@ -69,6 +73,8 @@ class _GitHub:
             f'repos/{CODE}/issues': [],
             f'repos/{CODE}/pulls/5': {'number': 5, 'head': {'sha': HEAD}},
             f'repos/{CODE}/pulls/5/files': [{'filename': 'README.md'}],
+            f'repos/{CODE}/issues/comments': [],
+            f'repos/{LEDGER}/issues/events': [],
         }
 
     def issue(self, number: int, *labels: str) -> None:
@@ -80,11 +86,32 @@ class _GitHub:
             'state': 'open',
             'labels': [{'name': name} for name in labels],
             'milestone': {'title': MILESTONE},
+            'comments': 0,
         }
         self.comments[number] = []
 
     def say(self, number: int, body: str) -> None:
-        self.comments[number].append({'body': body, 'user': ACCOUNT})
+        id_ = 1 + sum(map(len, self.comments.values()))
+        page = f'https://github.com/{LEDGER}/issues/{number}'
+        self.comments[number].append(
+            {
+                'id': id_,
+                'body': body,
+                'user': ACCOUNT,
+                'created_at': f'{self.clock.now:%Y-%m-%dT%H:%M:%SZ}',
+                'updated_at': f'{self.clock.now:%Y-%m-%dT%H:%M:%SZ}',
+                'issue_url': f'https://api.github.com/repos/{LEDGER}/issues/{number}',
+                'html_url': f'{page}#issuecomment-{id_}',
+            }
+        )
+        self.issues[number]['comments'] += 1
+
+    def labeled(self, number: int, label: str) -> None:
+        """A label going on an issue, as the ledger lists it among its events."""
+        events = self.answers[f'repos/{LEDGER}/issues/events']
+        at = f'{self.clock.now:%Y-%m-%dT%H:%M:%SZ}'
+        event = {'id': len(events) + 1, 'event': 'labeled', 'label': {'name': label}, 'issue': {'number': number}}
+        events.insert(0, {**event, 'created_at': at})
 
     def labels(self, number: int) -> set[str]:
         return {label['name'] for label in self.issues[number]['labels']}
@@ -149,6 +176,9 @@ class _GitHub:
             ]
         if found := re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)(/comments)?', path):
             return (self.comments if found[2] else self.issues).get(int(found[1]))
+        if path == f'repos/{LEDGER}/issues/comments':
+            every = sorted((c for listed in self.comments.values() for c in listed), key=lambda c: c['id'])
+            return [comment for comment in every if comment['updated_at'] >= asked['since']]
         if path.endswith('/dependencies/blocked_by'):
             return self.answers.get(path, [])
         return self.answers.get(path)
@@ -171,6 +201,7 @@ class _GitHub:
             self.issues[number] |= sent
         elif found[2] == 'comments':
             self.say(number, sent['body'])
+            return self.comments[number][-1]
         elif method == 'POST':
             self.issues[number]['labels'] += [{'name': name} for name in sent['labels']]
         else:
@@ -187,8 +218,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> _GitHub:
 
 @pytest.fixture
 def gh(github: _GitHub, tmp_path: Path) -> Gh:
-    _ = github
-    return Gh(tmp_path / 'answers')
+    return Gh(tmp_path / 'answers', github.clock.wait())
 
 
 def _claimed(gh: Gh) -> None:
@@ -396,3 +426,61 @@ def test_a_run_of_the_deploy_chain_that_waits_for_an_approval_reads_as_one(githu
         (2, Bucket.CANCEL, False),
         (1, Bucket.PASS, False),
     ]
+
+
+def test_two_writes_are_a_second_apart_and_the_first_waits_for_nothing(github: _GitHub, gh: Gh) -> None:
+    """GitHub asks that of a program that writes several times ("Best practices for using the REST API")."""
+    began = github.clock.now
+
+    gh.comment(ISSUE, 'the first')
+    assert github.clock.now == began
+
+    gh.comment(ISSUE, 'the second')
+    assert github.clock.now - began == timedelta(seconds=1)
+
+    github.clock.sleep(60)
+    gh.comment(ISSUE, 'one a minute later')
+    assert github.clock.now - began == timedelta(seconds=61)
+
+    github.clock.now -= timedelta(minutes=30)
+    set_back = github.clock.now
+    gh.comment(ISSUE, 'one after the time of day was set back')
+    assert github.clock.now - set_back == timedelta(seconds=1)
+
+
+def test_a_session_that_listens_for_an_hour_in_which_nothing_comes_spends_nothing(github: _GitHub, gh: Gh) -> None:
+    github.issue(918, channel.CHANNEL)
+    github.say(918, '**session-b → all**\n\nThe first.')
+    first = channel.listen(gh, 'session-a', channel.Place.of(github.clock.now), timedelta(0), gh.wait)
+    assert [item.text for item in first.items] == ['The first.']
+    _ = channel.listen(gh, 'session-a', first.place, timedelta(0), gh.wait)
+    github.spent.clear()
+
+    # Another process, given the place alone.
+    place = channel.Place.read(str(first.place))
+    assert channel.listen(Gh(gh.answers), 'session-a', place, timedelta(hours=1), gh.wait).items == ()
+    assert github.spent == []
+
+    github.say(918, '**session-b → all**\n\nThe second.')
+    second = channel.listen(gh, 'session-a', place, timedelta(0), gh.wait)
+    assert [item.text for item in second.items] == ['The second.']
+
+
+def test_what_github_does_not_have_is_told_from_a_call_that_failed(github: _GitHub, gh: Gh) -> None:
+    with pytest.raises(forge.Gone):
+        _ = gh.issue(999999)
+
+    github.refusing = 1
+    with pytest.raises(ForgeError) as failed:
+        gh.close(ISSUE, 'done')
+    assert not isinstance(failed.value, forge.Gone)
+
+
+def test_a_label_is_read_past_a_page_of_later_events(github: _GitHub, gh: Gh) -> None:
+    since = github.clock.now
+    github.labeled(ISSUE, 'decision/lgtm')
+    for _ in range(forge.PAGE):
+        github.labeled(918, 'kind/task')
+
+    assert [change.number for change in gh.relabeled(since) if change.label == 'decision/lgtm'] == [ISSUE]
+    assert not gh.relabeled(since + timedelta(seconds=1))

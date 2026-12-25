@@ -29,6 +29,7 @@ import pytest
 
 from kluster.scripts.dispatch import brief, claim, ledger, merge, record, train
 from kluster.scripts.dispatch.forge import (
+    LEDGER,
     MAIN,
     QUEUE,
     Bucket,
@@ -36,10 +37,13 @@ from kluster.scripts.dispatch.forge import (
     Comment,
     Deploy,
     ForgeError,
+    Gone,
     Issue,
     Milestone,
+    Posted,
     Pull,
     PullRequest,
+    Relabeled,
     Run,
     Update,
     Wait,
@@ -50,6 +54,9 @@ from kluster.scripts.dispatch.products import Products
 
 #: The session that holds every member's dispatch in a `World`.
 SESSION = 'session-of-the-dispatcher'
+
+#: The account that every session of the ledger writes as.
+ACCOUNT = 'operator'
 
 #: The bound on each command `run` starts: a stop-loss, which nothing asserts on.
 TIMEOUT = 60
@@ -64,6 +71,23 @@ ALERT = (
 )
 #: How long a run takes on `RemoteForge`, in seconds.
 TAKES = 20 * 60
+
+
+@dataclass
+class Clock:
+    """A clock only a pause advances."""
+
+    now: datetime = datetime(2026, 12, 24, 12, tzinfo=UTC)
+    #: Each called once, in a pause of its own, the first of them first.
+    in_pause: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
+
+    def sleep(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+        if self.in_pause:
+            self.in_pause.pop(0)()
+
+    def wait(self) -> Wait:
+        return Wait(sleep=self.sleep, now=lambda: self.now)
 
 
 @dataclass
@@ -90,6 +114,13 @@ class MemoryForge:
     queue: list[int] = field(default_factory=list[int])
     #: The issues that block each issue, by the forge's link.
     links: dict[int, list[int]] = field(default_factory=dict[int, list[int]])
+    #: What the comments and the labels are dated by.
+    clock: Clock = field(default_factory=Clock)
+    #: Every comment `write` wrote, on either repository, and every label put on or taken off, the oldest first.
+    posts: list[Posted] = field(default_factory=list[Posted])
+    relabels: list[Relabeled] = field(default_factory=list[Relabeled])
+    #: When each comment that was edited was last, by its id.
+    edited: dict[int, datetime] = field(default_factory=dict[int, datetime])
     #: Called after each write to an issue, with what it was: the command that made it dying there, say.
     after_write: Callable[[str], object] | None = None
 
@@ -102,9 +133,14 @@ class MemoryForge:
     ) -> None:
         self.issues_[number] = _Issue(number, title, milestone, set(labels), open_)
 
+    def _issue(self, number: int) -> _Issue:
+        if number not in self.issues_:
+            raise Gone('Not Found (HTTP 404)')
+        return self.issues_[number]
+
     def issue(self, number: int) -> Issue:
-        i = self.issues_[number]
-        return Issue(i.number, i.title, i.open, frozenset(i.labels), i.milestone, i.body)
+        i = self._issue(number)
+        return Issue(i.number, i.title, i.open, frozenset(i.labels), i.milestone, i.body, comments=len(i.comments))
 
     def issues(self, *, label: str | None = None, closed: bool = False) -> list[Issue]:
         return [
@@ -117,20 +153,62 @@ class MemoryForge:
         return list(self.milestones_.values())
 
     def comments(self, number: int) -> list[Comment]:
-        return list(self.issues_[number].comments)
+        return list(self._issue(number).comments)
 
     def comment(self, number: int, body: str) -> None:
-        self.issues_[number].comments.append(Comment(body, mine=True))
+        _ = self.tell(LEDGER, number, body)
+
+    def tell(self, repository: str, number: int, body: str) -> str:
+        url = self.write(repository, number, body)
         self._wrote(f'comment on #{number}: {body}')
+        return url
+
+    def write(self, repository: str, number: int, body: str, author: str = ACCOUNT) -> str:
+        """A comment by `author` on an issue of either repository, or on a pull request; its URL."""
+        id_, on_pull = len(self.posts) + 1, repository != LEDGER and number in self.requests
+        if repository == LEDGER:
+            self.issues_[number].comments.append(Comment(body, mine=author == ACCOUNT))
+        kind = 'pull' if on_pull else 'issues'
+        url = f'https://github.com/{repository}/{kind}/{number}#issuecomment-{id_}'
+        # GitHub's times are to the second.
+        at = self.clock.now.replace(microsecond=0)
+        self.posts.append(Posted(body, author == ACCOUNT, id_, at, author, repository, number, on_pull, url))
+        return url
+
+    def amend(self, id_: int, body: str) -> None:
+        """Edit the comment `write` gave `id_`."""
+        old = self.posts[id_ - 1]
+        self.posts[id_ - 1] = replace(old, body=body)
+        self.edited[id_] = self.clock.now
+        if old.repository == LEDGER:
+            held = self.issues_[old.number].comments
+            held[held.index(Comment(old.body, old.mine))] = Comment(body, old.mine)
+
+    def posted(self, repository: str, since: datetime) -> list[Posted]:
+        # GitHub goes by the last edit.
+        return [c for c in self.posts if c.repository == repository and self.edited.get(c.id, c.at) >= since]
+
+    def thread(self, number: int) -> list[Posted]:
+        _ = self._issue(number)
+        return [comment for comment in self.posts if (comment.repository, comment.number) == (LEDGER, number)]
+
+    def relabeled(self, since: datetime) -> list[Relabeled]:
+        return [change for change in self.relabels if change.at >= since]
+
+    def _relabeled(self, number: int, label: str, *, on: bool) -> None:
+        self.relabels.append(Relabeled(len(self.relabels) + 1, self.clock.now, number, label, on))
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
         labels = self.issues_[number].labels
         assert not set(remove) - labels, 'GitHub refuses to remove a label the issue does not carry'
         if add:
+            for label in sorted(set(add) - labels):
+                self._relabeled(number, label, on=True)
             labels.update(add)
             self._wrote(f'label #{number}: {", ".join(add)}')
         for label in remove:
             labels.remove(label)
+            self._relabeled(number, label, on=False)
             self._wrote(f'unlabel #{number}: {label}')
 
     def _turn(self, number: int, comment: str, *, open_: bool) -> None:
@@ -173,6 +251,8 @@ class MemoryForge:
         return list(self.pulls_)
 
     def pull_request(self, number: int) -> PullRequest:
+        if number not in self.requests:
+            raise Gone('Not Found (HTTP 404)')
         return self.requests[number]
 
     def queued(self) -> list[int]:
@@ -242,23 +322,6 @@ class Remote:
 
 
 @dataclass
-class Clock:
-    """A clock only a pause advances."""
-
-    now: datetime = datetime(2026, 12, 24, 12, tzinfo=UTC)
-    #: Each called once, in a pause of its own, the first of them first.
-    in_pause: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
-
-    def sleep(self, seconds: float) -> None:
-        self.now += timedelta(seconds=seconds)
-        if self.in_pause:
-            self.in_pause.pop(0)()
-
-    def wait(self) -> Wait:
-        return Wait(sleep=self.sleep, now=lambda: self.now)
-
-
-@dataclass
 class _Started:
     """A run of every check at one head."""
 
@@ -306,7 +369,6 @@ class RemoteForge(MemoryForge):
     """
 
     remote: Remote | None = None
-    clock: Clock = field(default_factory=Clock)
     #: The checks that fail at a head whose tree holds these files.
     fails: Callable[[frozenset[str]], Collection[str]] = lambda files: ()
     #: Whether a head that is pushed starts a run.

@@ -19,6 +19,9 @@ KIND = 'kind/'
 #: The family whose labels are the states of a decision (dispatch.md §4.1).
 DECISION = 'decision/'
 
+#: What a dispatcher session's name is made of (dispatch.md §2.1), as a pattern.
+SESSION = '[A-Za-z0-9_-]+'
+
 #: A keyword that closes the ledger issue it names when the pull request
 #: merges, as GitHub reads one: any of these words, in any case, with or
 #: without a colon after it (GitHub's "Linking a pull request to an issue").

@@ -207,9 +207,8 @@ repository (ci.md §3), `alert` on the ops repository (operations.md
 §4) — with the labels of the dispatch protocol beside them: `merge-ready`
 on this repository, which `dispatch` reads ([dispatch.md](dispatch.md)
 §2.1), and on the ops repository `blocks-main`, which it reads too, and
-`channel` of
-[rfc-010](../rfc/rfc-010-dispatch-for-many-sessions.md), which nothing
-reads yet; the identities it
+`channel`, which `dispatch say` and `dispatch listen` read
+([dispatch.md](dispatch.md) §4); the identities it
 tests a pull request's author against — today renovate's — and the repository variables it reads, today the client id
 of each App a workflow mints a token of, on the repository whose
 workflow mints it: the
@@ -307,8 +306,8 @@ in the component. It is the same shape, and the same name, as the
     reads. `merge-ready` is the queue at `main`, and `blocks-main` is on
     the issue that holds it
     ([dispatch.md](dispatch.md) §2.1).
-    `channel` is declared ahead of the command that reads it
-    ([rfc-010](../rfc/rfc-010-dispatch-for-many-sessions.md) §12). A
+    `channel` is on the issues that dispatcher sessions write to each
+    other on ([dispatch.md](dispatch.md) §4). A
     workflow that reads a label nothing declares fails in the quietest
     way there is — the condition is simply never true, so the escape
     hatch is unavailable at the moment somebody needs it and nothing

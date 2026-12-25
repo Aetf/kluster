@@ -12,11 +12,13 @@
                    [--operator-word <quote> [--past <check>...] [--step <what a preview of physical showed>]]
     dispatch merge --land
     dispatch hold <issue> (<why> | --lift [<why>])
+    dispatch say <to> (<text> | --body-file <file>)
+    dispatch listen --minutes <n> [--place <place> | --keep <directory>]
 
 Run from the dispatcher's checkout under `mise x uv -- uv run`, which puts the
-pinned `gh` and `jj` on `PATH`. `claim`, `abandon`, `merge` and `hold` name
-the dispatcher by `DISPATCH_SESSION`, which the session sets to a text of
-its own, and refuse without it. Every command that asks a model
+pinned `gh` and `jj` on `PATH`. `claim`, `abandon`, `merge`, `hold`, `say` and
+`listen` name the dispatcher by `DISPATCH_SESSION`, which the session sets to a
+text of its own, and refuse without it. Every command that asks a model
 gate (`gates/`) asks with the key the register files for them, and nothing
 else here reads it: today `gates` and `gates calibrate`, and `claim`, which
 asks about the brief. docs/framework/dispatch.md is the protocol.
@@ -29,14 +31,31 @@ import logging
 import os
 import re
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import anthropic
 
-from kluster.lib import workstation
+from kluster.lib import Refused, workstation
 
-from . import audit, brief, claim, deploy, filing, holds, hooks, merge, prcheck, products, record, serialized, train
-from .forge import ForgeError, Gh
+from . import (
+    audit,
+    brief,
+    channel,
+    claim,
+    deploy,
+    filing,
+    holds,
+    hooks,
+    ledger,
+    merge,
+    prcheck,
+    products,
+    record,
+    serialized,
+    train,
+)
+from .forge import CODE, LEDGER, ForgeError, Gh, Wait
 from .gates import appeal, calibrate, calibration, cases, comment, gate, harvest, model, run
 from .gates.forge import GateGh
 
@@ -51,7 +70,7 @@ REFUSED = 1
 #: holds a claim. It is a name and proves nothing.
 SESSION = 'DISPATCH_SESSION'
 #: What a session's name is made of.
-SESSION_NAME = re.compile(r'[A-Za-z0-9_-]+')
+SESSION_NAME = re.compile(ledger.SESSION)
 
 #: The steps of `dispatch gates` beside the check of a pull request, which is `dispatch gates <pr>`.
 GATE_STEPS = ('calibrate', 'harvest', 'appeal')
@@ -210,6 +229,41 @@ def build_parser() -> argparse.ArgumentParser:
     _ = holding.add_argument('issue', type=int)
     _ = holding.add_argument('why', nargs='?', help='what holds `main` and what ends it, for every other session')
     _ = holding.add_argument('--lift', action='store_true', help='let the others land again')
+    saying = commands.add_parser(
+        'say',
+        help='write to the other dispatcher sessions, or on an issue or a pull request',
+        description=(
+            'Write a message on the channel, where it reaches the sessions that listen, or a comment on an issue or a '
+            'pull request, where it reaches the one that holds it (dispatch.md §4). A pull request is public.'
+        ),
+    )
+    _ = saying.add_argument(
+        'to',
+        help=f"`{channel.ALL}`, a session's `{SESSION}` in full, or `{LEDGER}#<n>` or `{CODE}#<n>`",
+    )
+    words = saying.add_mutually_exclusive_group(required=True)
+    _ = words.add_argument('text', nargs='?')
+    _ = words.add_argument('--body-file', type=Path, help='a file that holds the text')
+    listening = commands.add_parser(
+        'listen',
+        help='wait for what concerns this session',
+        description=(
+            'Wait until another session writes to this one or to all, or somebody comments on an issue or a pull '
+            'request this session holds, or a decision/* label changes there. Print that, and the place read to, '
+            'which the next call takes. Where nothing comes, it says so and exits 0 as well (dispatch.md §4).'
+        ),
+    )
+    _ = listening.add_argument('--minutes', type=int, required=True, help='how long to wait at most')
+    begin = listening.add_mutually_exclusive_group()
+    _ = begin.add_argument(
+        '--place', help='where the last call ended, or a time; without it, hear what is written from now on'
+    )
+    _ = begin.add_argument(
+        '--keep',
+        type=Path,
+        metavar='DIRECTORY',
+        help="a directory to keep the place in from call to call, in a file of the session's own",
+    )
     return parser
 
 
@@ -299,6 +353,32 @@ def _merge(forge: Gh, args: argparse.Namespace, session: str) -> int:
     return REFUSED if args.pr in out else DONE
 
 
+def _keep(file: Path, place: channel.Place) -> None:
+    """Write `place` to `file`, whole or not at all."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    written = file.with_name(f'{file.name}.new')
+    _ = written.write_text(f'{place}\n')
+    _ = written.replace(file)
+
+
+def _listen(forge: Gh, args: argparse.Namespace, session: str) -> int:
+    wait = Wait(poll=channel.POLL)
+    file = Path(args.keep) / session if args.keep is not None else None
+    given: str | None = file.read_text() if file is not None and file.exists() else args.place
+    place = channel.Place.read(given) if given is not None else channel.Place.of(wait.now())
+    if file is not None:
+        _keep(file, place)  # a first call that is stopped has the next begin where it did
+    heard = channel.listen(forge, session, place, timedelta(minutes=args.minutes), wait)
+    for item in heard.items:
+        print(item, end='\n\n')
+    if not heard.items:
+        print(f'nothing came in {args.minutes} minutes')
+    print(f'place: {heard.place}', flush=True)
+    if file is not None:
+        _keep(file, heard.place)  # after the messages: what stops the command before this has them come again
+    return DONE
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.command == 'gates':
         return _gate_step(args)
@@ -349,6 +429,12 @@ def _run(args: argparse.Namespace) -> int:
             holds.hold(forge, args.issue, args.why or '', session)
             log.info('#%d holds `main`: `dispatch hold %d --lift` lifts it', args.issue, args.issue)
         return DONE
+    if args.command == 'say':
+        text = args.text if args.body_file is None else Path(args.body_file).read_text()
+        log.info('said at %s', channel.say(forge, session, args.to, text))
+        return DONE
+    if args.command == 'listen':
+        return _listen(forge, args, session)
     content = Path(args.brief).read_bytes()
     dispatch = claim.Dispatch(
         brief=brief.read(content),
@@ -401,6 +487,7 @@ def main(argv: list[str] | None = None) -> int:
         record.RecordUnreadable,
         serialized.SetUnreadable,
         ForgeError,
+        Refused,
         OSError,
     ) as exc:
         log.error('refused: %s', exc)

@@ -17,6 +17,9 @@ hourly budget, or the new answer (GitHub's "Best practices for using the REST
 API"). So no kept answer is used unasked, and one that is stale, torn or gone
 costs a request. The files hold what the private ledger holds, so the directory
 is its user's alone.
+
+**Two writes of one `Gh` are a second apart**, as the same page asks of a
+program that makes many (`PAUSE`).
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ import re
 import subprocess as sp
 import tempfile
 import time
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,12 +69,23 @@ TIMEOUT = 120
 #: How many entries a page of a listing holds, the most GitHub gives.
 PAGE = 100
 
+#: How long after a write the next one is sent, in seconds.
+PAUSE = 1
+
 #: How long an answer no read has asked for is kept, in seconds.
 KEPT = 24 * 60 * 60
 
 
 class ForgeError(RuntimeError):
     """A call to the forge failed, or answered in a shape this module does not read."""
+
+
+class Gone(ForgeError):
+    """What was asked for is not there, or is there no longer: asked again, the forge answers the same."""
+
+
+#: How `gh` ends its line on such an answer.
+_GONE = ('(HTTP 404)', '(HTTP 410)')
 
 
 def run_local(
@@ -107,6 +121,8 @@ class Issue:
     body: str = ''
     #: The repository it is of: a "blocked by" link may name an issue of another.
     repository: str = LEDGER
+    #: How many comments it holds.
+    comments: int = 0
 
     def __str__(self) -> str:
         return f'{self.repository}#{self.number} ({self.title})'
@@ -133,6 +149,37 @@ class Comment:
     body: str
     #: Whether the account `gh` runs as wrote it.
     mine: bool
+
+
+@dataclass(frozen=True)
+class Posted(Comment):
+    """A comment with its place: the issue or pull request it stands on, and where it falls among a repository's."""
+
+    #: Greater than that of every comment written before it.
+    id: int
+    #: When it was written, to the second.
+    at: datetime
+    #: The login of the account that wrote it.
+    author: str
+    repository: str
+    number: int
+    #: Whether what it stands on is a pull request.
+    on_pull: bool
+    url: str
+
+
+@dataclass(frozen=True)
+class Relabeled:
+    """A label going on or off an issue of the ledger."""
+
+    #: Greater than that of every change before it.
+    id: int
+    #: When it was, to the second.
+    at: datetime
+    number: int
+    label: str
+    #: Whether it went on.
+    on: bool
 
 
 @dataclass(frozen=True)
@@ -171,6 +218,8 @@ class PullRequest:
     #: The full SHA of the last commit it put there once merged: its head where the branch was fast-forwarded over it,
     #: and one the forge wrote anew where the forge rebased it.
     landed: str = ''
+    #: Whether the account `gh` runs as opened it, which every session of the ledger does.
+    mine: bool = True
 
     @property
     def url(self) -> str:
@@ -276,8 +325,8 @@ class Wait:
         return self.head + self.checks
 
 
-class Forge(Protocol):
-    """The operations the subcommands make. Issue numbers are the ledger's."""
+class Issues(Protocol):
+    """The issues of the ledger, as a reader of its dispatches asks for them."""
 
     def issue(self, number: int) -> Issue: ...
 
@@ -285,12 +334,16 @@ class Forge(Protocol):
         """The open issues, narrowed to a label; with `closed`, the closed ones too."""
         ...
 
-    def milestones(self) -> list[Milestone]:
-        """Every milestone, open and closed."""
-        ...
-
     def comments(self, number: int) -> list[Comment]:
         """An issue's comments, oldest first."""
+        ...
+
+
+class Forge(Issues, Protocol):
+    """The operations the subcommands make. Issue numbers are the ledger's."""
+
+    def milestones(self) -> list[Milestone]:
+        """Every milestone, open and closed."""
         ...
 
     def comment(self, number: int, body: str) -> None: ...
@@ -348,7 +401,13 @@ def _issue(raw: dict[str, Any]) -> Issue:
         milestone=str(milestone['title']) if milestone else None,
         body=str(raw.get('body') or '').replace('\r\n', '\n'),
         repository=str(raw['repository_url']).rpartition('/repos/')[2],
+        comments=int(raw['comments']),
     )
+
+
+def _since(moment: datetime) -> str:
+    """`moment` as the API takes it."""
+    return moment.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def _answers() -> Path:
@@ -363,6 +422,10 @@ class Gh:
     #: The directory the answers are kept in. Every session of a user shares
     #: it, and what is in it may be deleted at any time.
     answers: Path = field(default_factory=_answers)
+    #: The clock the pause between two writes is taken on.
+    wait: Wait = field(default_factory=Wait)
+    #: When it last wrote; empty until it has.
+    _wrote: list[datetime] = field(default_factory=list[datetime], init=False, repr=False)
 
     def _run(self, args: Sequence[str], *, stdin: str | None = None) -> str:
         """One `gh` command, its standard output, and its failure turned into a `ForgeError`.
@@ -382,7 +445,8 @@ class Gh:
             raise ForgeError(f'`gh {" ".join(args)}` did not finish within {TIMEOUT}s') from exc
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout).strip().splitlines()
-            raise ForgeError(f'`gh {" ".join(args)}` failed: {detail[-1] if detail else completed.returncode}')
+            refusal = f'`gh {" ".join(args)}` failed: {detail[-1] if detail else completed.returncode}'
+            raise (Gone if refusal.endswith(_GONE) else ForgeError)(refusal)
         return completed.stdout
 
     def _json(self, args: Sequence[str]) -> Any:
@@ -444,7 +508,11 @@ class Gh:
         return self._read(path)[0]
 
     def _pages(self, path: str, under: str | None = None) -> list[dict[str, Any]]:
-        """Every entry of the listing at `path`, whose answer holds them itself or under the key `under`.
+        """Every entry of the listing at `path`, whose answer holds them itself or under the key `under`."""
+        return [entry for page in self._each_page(path, under) for entry in page]
+
+    def _each_page(self, path: str, under: str | None = None) -> Iterator[list[dict[str, Any]]]:
+        """The pages of that listing, each read as it is asked for.
 
         Each page is a read of its own, and names the next. For the issues
         that is a place in the listing and no count, so an entry that leaves
@@ -453,22 +521,25 @@ class Gh:
         is followed by the next all the same.
         """
         first = f'{path}{"&" if "?" in path else "?"}per_page={PAGE}'
-        entries: list[dict[str, Any]] = []
         page, pages = first, 1
         while True:
             answer, after = self._read(page)
             listed = cast(list[dict[str, Any]], answer if under is None else answer[under])
-            entries += listed
+            yield listed
             pages += 1
             if after:
                 page = f'{path.partition("?")[0]}?{after}'
             elif len(listed) >= PAGE:
                 page = f'{first}&page={pages}'
             else:
-                return entries
+                return
 
     def _send(self, method: str, path: str, payload: Mapping[str, object] | None = None) -> str:
         """One write, its `payload` the request's JSON body, and what GitHub answers."""
+        for last in self._wrote:
+            if (left := PAUSE - (self.wait.now() - last).total_seconds()) > 0:
+                self.wait.sleep(min(left, PAUSE))  # the time of day may have been set back since
+        self._wrote[:] = [self.wait.now()]
         if payload is None:
             return self._run(['api', '-X', method, path])
         return self._run(['api', '-X', method, path, '--input', '-'], stdin=json.dumps(payload))
@@ -504,7 +575,61 @@ class Gh:
         ]
 
     def comment(self, number: int, body: str) -> None:
-        _ = self._send('POST', f'repos/{LEDGER}/issues/{number}/comments', {'body': body})
+        _ = self.tell(LEDGER, number, body)
+
+    def tell(self, repository: str, number: int, body: str) -> str:
+        """Comment on an issue or a pull request of `repository`; the comment's URL."""
+        return str(
+            json.loads(self._send('POST', f'repos/{repository}/issues/{number}/comments', {'body': body}))['html_url']
+        )
+
+    def posted(self, repository: str, since: datetime) -> list[Posted]:
+        # GitHub narrows this listing by when a comment was last edited, `since` itself included.
+        return self._posted(repository, f'issues/comments?since={_since(since)}')
+
+    def thread(self, number: int) -> list[Posted]:
+        return self._posted(LEDGER, f'issues/{number}/comments')
+
+    def _posted(self, repository: str, listing: str) -> list[Posted]:
+        """The comments of a listing of `repository`, by id."""
+        # An edit between two pages can put a comment on both.
+        listed = {int(raw['id']): raw for raw in self._pages(f'repos/{repository}/{listing}')}
+        return [
+            Posted(
+                body=str(raw['body']),
+                mine=raw['user']['login'] == self._login,
+                id=id_,
+                at=datetime.fromisoformat(raw['created_at']),
+                author=str(raw['user']['login']),
+                repository=repository,
+                number=int(str(raw['issue_url']).rpartition('/')[2]),
+                on_pull='/pull/' in str(raw['html_url']),
+                url=str(raw['html_url']),
+            )
+            for id_, raw in sorted(listed.items())
+        ]
+
+    def relabeled(self, since: datetime) -> list[Relabeled]:
+        # The listing takes no time to begin at, and has the latest event first.
+        # One that comes between two pages puts the last of the first on the second as well.
+        events: dict[int, dict[str, Any]] = {}
+        for page in self._each_page(f'repos/{LEDGER}/issues/events'):
+            events |= {int(raw['id']): raw for raw in page}
+            if page and datetime.fromisoformat(page[-1]['created_at']) < since:
+                break
+        return [
+            Relabeled(
+                id=id_,
+                at=datetime.fromisoformat(raw['created_at']),
+                number=int(raw['issue']['number']),
+                label=str(raw['label']['name']),
+                on=raw['event'] == 'labeled',
+            )
+            for id_, raw in sorted(events.items())
+            if raw['event'] in ('labeled', 'unlabeled')
+            and raw['issue'] is not None  # an issue that was deleted since
+            and datetime.fromisoformat(raw['created_at']) >= since
+        ]
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
         labels = f'repos/{LEDGER}/issues/{number}/labels'
@@ -565,14 +690,14 @@ class Gh:
             draft=raw['draft'] is True,
             into=str(raw['base']['ref']),
             landed=str(raw['merge_commit_sha'] or ''),
+            mine=raw['user']['login'] == self._login,
         )
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
         # The endpoint lists the comments of issues and pull requests alike, and only the page's URL tells them apart.
-        moment = since.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
         return [
             (int(str(raw['issue_url']).rsplit('/', 1)[1]), str(raw['body']))
-            for raw in self._pages(f'repos/{CODE}/issues/comments?since={moment}')
+            for raw in self._pages(f'repos/{CODE}/issues/comments?since={_since(since)}')
             if '/pull/' in str(raw['html_url'])
         ]
 

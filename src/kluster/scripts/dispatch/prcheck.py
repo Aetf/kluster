@@ -40,7 +40,7 @@ from pathlib import Path
 
 from . import ledger, prbody, record
 from .brief import FrontMatter, Role
-from .forge import Forge, ForgeError, Gh, Issue, PullForge, PullRequest
+from .forge import ForgeError, Gh, Issue, Issues, PullForge, PullRequest
 from .paths import OwnedPath, section_lines
 
 log = logging.getLogger(__name__)
@@ -131,7 +131,7 @@ def _ending(
     return (opener, *of_pull.values())
 
 
-def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False, on: int | None = None) -> Dispatched:
+def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int | None = None) -> Dispatched:
     """The live dispatch that opened `pull`; with `ended`, one an `end` ended is read beside the live.
 
     One order holds within an issue and across them: with `ended`, a dispatch

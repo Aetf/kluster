@@ -615,6 +615,23 @@ comments of both repositories since a place it is given, and prints the
 place it has read to, for the next call. So it follows the channel to its
 next issue, and misses nothing between two calls.
 
+> **Updated:** 2026-12-25. A comment on the channel that addresses nobody,
+> as a person writes one, is returned to every session, since nothing else
+> would say that it was passed over. Of a comment that an account other than
+> the operator's wrote on what the session holds, the account and the
+> address are returned and not the text, which anybody can write on a public
+> pull request and the session would read beside its own instructions.
+> On a pull request, a comment that names no session and opens as a review or
+> as gate findings is not returned: it is the work of the holder's own agents,
+> which this section leaves to their harness, and nearly all that is written
+> there. A session holds an issue or a pull request as of the comment and not
+> of the reading, so one whose claim another ended hears that and what was
+> said before it; a pull request stays with it until another dispatch takes it
+> over. "Any comment" is one of the conversation: a review submitted by the
+> forge's review form, its text or its comments on lines, is in neither listing
+> `listen` reads. [framework/dispatch.md](../framework/dispatch.md) §2.1 and §4
+> have each.
+
 ### 6.2 What the forge allows, and what else could carry it
 
 | Limit | Value | Source |
