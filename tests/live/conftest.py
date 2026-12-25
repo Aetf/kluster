@@ -2,10 +2,11 @@
 
 Everything in this directory talks to a real tenancy with real credentials and
 changes real state, so it is not collected at all unless the operator asks for
-it by setting `RUN_LIVE_DRILLS=1`. Collection is skipped rather than the tests
-being marked skipped: the ordinary `pytest` run stays green and says nothing
-about a tier it did not run, and the opt-in is the whole mechanism — there is
-no marker and no `addopts` entry to keep in sync with it.
+it by setting `RUN_LIVE_DRILLS=1`. `pytest_collect_file` below is the whole
+mechanism, and there is no marker and no `addopts` entry to keep in sync with
+it. Without the opt-in, a run that walks into the directory passes over it,
+green and silent about a tier it did not run, and a run that names a file of it
+is refused, with the variable's name, before the file is imported.
 
 The one thing this directory adds on top is the absence of a per-case bound.
 `pyproject.toml` bounds every case with `pytest-timeout`, a hang guard sized
@@ -43,19 +44,42 @@ import file_layer
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator, Iterator
 
 #: Set to `1` to collect this directory. Any other value, including unset,
 #: leaves the drills uncollected.
 OPT_IN = 'RUN_LIVE_DRILLS'
 
-#: pytest consults this in the conftest of the directory being collected; the
-#: conftest itself is loaded first either way, so the constant above stays
-#: importable by the drills.
-collect_ignore_glob: list[str] = [] if os.environ.get(OPT_IN) == '1' else ['*.py']
-
 #: The directory whose items run under no per-case bound: this one.
 HERE = Path(__file__).parent
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collect_file(
+    file_path: Path, parent: pytest.Collector
+) -> Generator[None, list[pytest.Collector], list[pytest.Collector]]:
+    """Collect nothing from this directory without the opt-in, and refuse a file of it the command line names.
+
+    This hook, because it is the first that pytest calls for a path it was
+    given as well as for one it found. `collect_ignore`, `collect_ignore_glob`
+    and `pytest_ignore_collect` are not asked about a path it was given:
+    `Dir.collect` in `_pytest/main.py` calls that hook only where
+    `Session.isinitpath` is false. Every collector a plugin makes of the file
+    is dropped here, before one of them imports it.
+
+    The refusal is a collection error, so none of the run's cases runs, those
+    of the other files it names included: whoever names a drill means to run
+    it, and a green rest would read as the whole list having passed.
+    """
+    if os.environ.get(OPT_IN) == '1':
+        return (yield)
+    if parent.session.isinitpath(file_path):
+        raise pytest.Collector.CollectError(
+            f'{OPT_IN}=1 is what collects {file_path}: '
+            'the live tier changes real accounts (docs/framework/testing.md §5)'
+        )
+    yield
+    return []
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:

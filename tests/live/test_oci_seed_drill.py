@@ -58,8 +58,10 @@ ROUNDS = 2
 WORST_CASE = ROUNDS * (2 * (oci_iam.KEY_QUOTA - 1) + 1) * (oci_iam.PROPAGATION_DEADLINE + oci_iam.PROPAGATION_INTERVAL)
 
 
+# `operator_kit` is the conftest's, and the conftest holds the opt-in: a run
+# that did not load it stops here for want of the fixture, the kit unopened.
 @pytest.fixture(scope='module')
-def kit() -> KdbxStore:
+def kit(operator_kit: None) -> KdbxStore:
     """The kit, opened exactly the way the `credentials` command opens it.
 
     `from_env` reads `$KLUSTER_KDBX`, and `unlock` asks for the master password:

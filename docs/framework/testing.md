@@ -1088,10 +1088,31 @@ between the waits. `tests/test_gate_command.py` holds the
 command's bound above that sum, so a deadline that grows fails there
 first.
 
-`tests/live/conftest.py` is the entire mechanism: without `RUN_LIVE_DRILLS=1`
-it declines to collect the directory, so an ordinary `pytest` run neither
-executes a drill nor reports one as skipped. There is no marker to keep
-in sync. The command's `-n 0` overrides the workers `addopts` starts
+`tests/live/conftest.py` is the entire mechanism, in its
+`pytest_collect_file`, which sees each file of the directory before it is
+imported, and there is no marker to keep in sync. Without `RUN_LIVE_DRILLS=1`:
+
+-   **A run that walks into the directory passes over it**, so an ordinary
+    `pytest` run neither executes a drill nor reports one as skipped. A
+    run that names the directory itself is one of these, and collects nothing
+    and exits 5 where it names nothing else.
+-   **A run that names a drill is refused**, with a collection error that
+    names the variable, whether it names the file or a case in it. None of the
+    run's cases runs, those of the other files it names included, because
+    a list that passed without its drill would read as the whole of it having
+    passed. Where the run names a directory above the drill as well, `pytest`
+    drops the drill's own name as a duplicate, and the run is one that walks.
+
+The hook holds where `pytest` loads `tests/live/conftest.py`, so a drill is
+named by its path in the directory and in no other way. `--noconftest` passes
+the hook by, and also leaves open what §1.1 closes. A link to the file from
+outside the directory passes it by as well, and so does the drill's bare
+module name under `--pyargs`, with `tests/live` on `PYTHONPATH`. Such a run
+imports the drill's module and stops at set-up, before the kit is opened,
+because the fixture through which a drill opens the kit asks for
+`operator_kit`, which `tests/live/conftest.py` alone defines.
+
+The command's `-n 0` overrides the workers `addopts` starts
 (§1): a drill runs in the `pytest` process itself, because a worker's
 output and its live log reach no terminal.
 
