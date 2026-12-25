@@ -33,6 +33,7 @@ from inside a mint.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
@@ -419,6 +420,7 @@ class Session:
         The seed leaves the database for the duration of one call and never
         reaches an environment variable or a shell history.
         """
+        log.info('opening the B2 seed from the kit')
         key_id = store.get(entry, attribute='UserName')
         key = store.get(entry)
         missing = tuple(name for name, value in (('UserName', key_id), ('Password', key)) if not value)
@@ -613,15 +615,33 @@ def create_seed(*, root: masters.Credential, seeds: KdbxStore, seed_entry: str) 
     here: an account root typed in from the wrong console would otherwise put
     this installation's whole B2 chain somewhere nothing records.
     """
-    session = Session.authorize(root[masters.B2_ACCOUNT_ID], root[masters.B2_KEY])
-    verify_account(session.account_id, root=True)
+
+    def mint() -> Delivery[AppKey]:
+        session = Session.authorize(root[masters.B2_ACCOUNT_ID], root[masters.B2_KEY])
+        verify_account(session.account_id, root=True)
+        return _pending_seed(session)
+
+    return _keep_seed(seeds, seed_entry, mint)
+
+
+def _pending_seed(session: Session) -> Delivery[AppKey]:
+    """A seed key minted by `session`, which retires every other key of the seed's name once it is stored.
+
+    Retired as the key just minted: the predecessor is one of the keys being
+    deleted, and its session stops working the moment it is. The retirement
+    is also what clears the key an interrupted run left, which no kit names:
+    a seed key whose secret nobody holds is a live permission, not a spare.
+    """
     minted = _mint_verified(session, SEED)
-    seeds.put(seed_entry, minted.app_key.key_id, minted.app_key.key)
-    # Stored first, retired second: an interrupted run leaves a key the kit does
-    # not name, and this is the only thing that can clear it -- a seed key whose
-    # secret nobody holds is a live permission, not a spare.
-    retire_others(minted.session, SEED, keep=minted.app_key.key_id)
-    return minted.app_key.key_id
+    return Delivery.of(minted.app_key, lambda: retire_others(minted.session, SEED, keep=minted.app_key.key_id))
+
+
+def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[AppKey]]) -> str:
+    """Store in `kit` the seed key `mint` makes. Returns its key id."""
+    key, _ = Delivery.deliver(
+        open_slot=kit.open_for_writing, mint=mint, push=lambda key: kit.put(entry, key.key_id, key.key)
+    )
+    return key.key_id
 
 
 def holds_seed(store: KdbxStore, entry: str) -> bool:
@@ -662,18 +682,15 @@ def rotate_seed(store: KdbxStore, *, seed_entry: str, into: KdbxStore | None = N
         retire_others(successor, SEED, keep=kept)
         return kept
 
-    session = Session.from_entry(store, seed_entry)
-    verify_account(session.account_id)
+    def mint() -> Delivery[AppKey]:
+        session = Session.from_entry(store, seed_entry)
+        verify_account(session.account_id)
+        return _pending_seed(session)
+
     previous = store.get(seed_entry, attribute='UserName')
-
-    minted = _mint_verified(session, SEED)
-    (into or store).put(seed_entry, minted.app_key.key_id, minted.app_key.key)
-
-    # As the successor, not as the predecessor: the predecessor is one of the
-    # keys being deleted, and its session stops working the moment it is.
-    retire_others(minted.session, SEED, keep=minted.app_key.key_id)
-    log.info('seed rotated: %s -> %s', previous, minted.app_key.key_id)
-    return minted.app_key.key_id
+    current = _keep_seed(into or store, seed_entry, mint)
+    log.info('seed rotated: %s -> %s', previous, current)
+    return current
 
 
 def mint_management(store: KdbxStore, *, seed_entry: str, role: Role = MANAGEMENT) -> Delivery[AppKey]:

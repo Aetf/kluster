@@ -118,7 +118,11 @@ def test_a_row_no_api_can_create_stops_rather_than_inventing_one(
     # command and the command still stops -- with the console steps, not with a
     # stack trace.
     kit = KdbxStore.create(tmp_path / 'kit.kdbx', 'pw')
-    monkeypatch.setattr('getpass.getpass', lambda _prompt='': '')
+
+    def no_token(prompt: str = '') -> str:
+        return 'pw' if kit.path.name in prompt else ''
+
+    monkeypatch.setattr('getpass.getpass', no_token)
 
     assert main(['--kdbx', str(kit.path), 'seed', 'cloudflare', 'create']) == 1
     for line in entries.SEEDS['cloudflare'].console.splitlines():

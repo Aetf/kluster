@@ -92,6 +92,21 @@ class KdbxError(Refused):
     pass
 
 
+class NoPassword(Refused):
+    """The prompt for a kit's password was ended and not answered.
+
+    Not a `KdbxError`, which a caller may answer by asking again.
+    """
+
+
+def ask_password(name: str, *, what: str = 'master password') -> str:
+    """The password typed for the kit `name`, unechoed; Ctrl-D refuses (`NoPassword`)."""
+    try:
+        return getpass.getpass(f'{what} for {name}: ')
+    except EOFError as exc:
+        raise NoPassword(f'no password was given for {name}, so it was neither opened nor made') from exc
+
+
 def store(account: str, secret: str) -> None:
     """Put a secret in the desktop store under `account` (`acquisition.store`).
 
@@ -122,6 +137,25 @@ def locate(given: Path | None = None) -> Path:
     return Path(raw).expanduser()
 
 
+def require_writable(path: Path) -> None:
+    """Refuse a kit's path whose directory takes no file: a read-only medium, or a directory that is not the operator's.
+
+    The directory and not the kit, because a save writes a file beside the
+    kit and moves it over the kit. For a kit named by a link that is the
+    directory of the kit the link leads to, where `KdbxStore` saves. Where the
+    directory is not there yet the nearest one above it is asked, which is
+    where the missing levels are made; a link that leads nowhere is one that
+    takes no file.
+
+    What it does not see is a write that fails for another reason: a full
+    medium, or one that goes away after the question.
+    """
+    kit = path.resolve() if os.path.exists(path) else path.absolute()
+    above = next(level for level in kit.parents if os.path.lexists(level))
+    if not (above.is_dir() and os.access(above, os.W_OK | os.X_OK)):
+        raise Refused(f'{path} cannot be written: nothing can be put in {above}')
+
+
 def _path(entry: str) -> list[str]:
     """An entry path as pykeepass addresses it: `'seeds/B2 seed key'` -> `['seeds', 'B2 seed key']`."""
     return [part for part in entry.strip('/').split('/') if part]
@@ -143,8 +177,8 @@ def _first[T](found: T | list[T] | None) -> T | None:
 class KdbxStore:
     """One KeePassXC database, unlocked at most once per process.
 
-    The master password is prompted for on first use and kept only in memory
-    for the lifetime of the run, so a bring-up that touches the kit five times
+    The master password is asked for once, when the kit is first unlocked, and
+    kept only in memory for the lifetime of the run, so a bring-up that touches the kit five times
     still asks once (§4.1).
     """
 
@@ -181,6 +215,7 @@ class KdbxStore:
 
         if path.exists():
             raise KdbxError(f'{path} already exists; rotation writes a new file rather than replacing one')
+        require_writable(path)
         # A directory this makes is `0700`, the operator's alone; what is done
         # to one that already exists is `secret_dir`'s rule.
         _ = workstation.secret_dir(path.parent)
@@ -213,7 +248,17 @@ class KdbxStore:
             # ends that is cheaper than the operator wondering whether the
             # store is broken.
             log.info('no password stored for %s; `credentials kit password remember` stops this prompt', self.path.name)
-        self.unlock_with(getpass.getpass(f'master password for {self.path.name}: '))
+        self.unlock_with(ask_password(self.path.name))
+
+    def open_for_writing(self) -> None:
+        """Unlock the kit and hold that it can be saved, so that what is made to be stored in it has where to go.
+
+        For a command to call before it asks a platform or the operator for
+        anything: the kit is otherwise opened by its first use, which for a
+        row that is only written is the write, after the credential exists.
+        """
+        self.unlock()
+        require_writable(self.path)
 
     @property
     def account(self) -> str:
@@ -270,7 +315,10 @@ class KdbxStore:
         if self._db is not None:
             return
         try:
-            db = PyKeePass(str(self.path), password=password)
+            # The kit itself where `path` is a link to it: a save moves a file
+            # over the name the kit was opened by, which would replace the
+            # link and leave the kit behind it without what was saved.
+            db = PyKeePass(str(self.path.resolve()), password=password)
             # A format version the library does not know parses to no payload,
             # and raises only here.
             _ = db.tree

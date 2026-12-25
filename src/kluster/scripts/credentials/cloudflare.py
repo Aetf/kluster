@@ -322,6 +322,7 @@ class Session:
     @classmethod
     def from_entry(cls, store: KdbxStore, entry: str) -> Session:
         """Authorize with the seed held in the offline store."""
+        log.info('opening the Cloudflare seed from the kit')
         return cls.authorize(store.get(entry))
 
     def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> object:

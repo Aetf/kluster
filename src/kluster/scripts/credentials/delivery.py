@@ -20,13 +20,16 @@ class Delivery[T]:
     """A credential live at its provider, with what it supersedes not yet retired.
 
     Both fields are private, so a row that reaches for the credential directly
-    is a type error rather than a working shortcut. That is the half this type
-    enforces. What is left is the callables it hands the value to -- `deliver`'s
-    `push` and `about`'s `describe` -- and of those only `deliver` pushes before
-    it retires: a `describe` that keeps the value instead of returning a
-    description of it defeats the order exactly as a public field would. Python
-    cannot constrain what a caller's function does with its argument, so that
-    much stays a convention, and it is the one to look for in review.
+    is a type error rather than a working shortcut, and `deliver` is what
+    spends one. That is the half this type enforces. What is left is the
+    callables the value is handed to -- `deliver`'s `push` and `about`'s
+    `describe` -- and of those only `deliver` pushes before it retires: a
+    `describe` that keeps the value instead of returning a description of it
+    defeats the order exactly as a public field would. Python cannot constrain
+    what a caller's function does with its argument, so that much stays a
+    convention to look for in review. So does where the mint is called: one
+    made ahead of `deliver` and handed to it as `lambda: pending` has asked its
+    platform already.
 
     The retirement is a closure the mint built rather than a call the caller
     makes, because which credential may run it is the mint's knowledge.
@@ -57,12 +60,27 @@ class Delivery[T]:
         """
         return Delivery(_credential=describe(self._credential), _retire=self._retire)
 
-    def deliver[R](self, push: Callable[[T], R]) -> tuple[T, R]:
-        """Push the credential into its slot, and only then retire what it supersedes.
+    @staticmethod
+    def deliver[U, R](
+        *, open_slot: Callable[[], object], mint: Callable[[], Delivery[U]], push: Callable[[U], R]
+    ) -> tuple[U, R]:
+        """Open the slot, mint the credential, push it into the slot, and only then retire what it supersedes.
+
+        The one way to a minted credential, so the order is this function's and
+        not each row's. `open_slot` comes first because a slot that turns out not
+        to open -- a kit whose password was mistyped, a stack this machine has no
+        passphrase for -- costs nothing while no platform has been asked for
+        anything; met at the push it leaves a credential live at its provider and
+        held by nobody. So `open_slot` refuses what can be known of the slot
+        without writing it, and everything that asks a platform, the seed's own
+        authorization included, belongs in `mint`.
 
         Answers with the credential and with whatever `push` returned, because
         a caller may need either and this is where both become reachable.
         """
-        pushed = push(self._credential)
-        self._retire()
-        return self._credential, pushed
+        _ = open_slot()
+        pending = mint()
+        credential = pending._credential
+        pushed = push(credential)
+        pending._retire()
+        return credential, pushed

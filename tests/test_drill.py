@@ -863,8 +863,9 @@ class Drill:
     kit: KdbxStore
     said: list[str] = field(default_factory=list[str])
     #: What is typed at each prompt for the kit's password in turn, `PASSWORD`
-    #: once these run out, and how many commands had run at each prompt.
-    typed: list[str] = field(default_factory=list[str])
+    #: once these run out and `None` for Ctrl-D, and how many commands had run
+    #: at each prompt.
+    typed: list[str | None] = field(default_factory=list[str | None])
     prompts: list[int] = field(default_factory=list[int])
     #: The sealing key each restore was given, and a refusal the next one ends on.
     restored: list[kept.Generations] = field(default_factory=list[kept.Generations])
@@ -885,7 +886,10 @@ class Drill:
 
     def password(self, _prompt: str) -> str:
         self.prompts.append(len(self.stand.calls))
-        return self.typed.pop(0) if self.typed else PASSWORD
+        answer = self.typed.pop(0) if self.typed else PASSWORD
+        if answer is None:
+            raise EOFError
+        return answer
 
     def _restore(self, keys: kept.Generations) -> sealing.Restore:
         if (refused := self.refuses) is not None:
@@ -1404,6 +1408,15 @@ def test_everything_the_operator_gives_is_given_once_and_ahead_of_any_stop(drill
     assert [f'Type `{steps.GO}`' in question for question in drill.person.asked] == [True]
     assert len(drill.prompts) == 2
     assert max(drill.prompts) < min(scaled)
+
+
+def test_ending_the_kits_prompt_stands_the_run_down_before_anything_is_stopped(drill: Drill) -> None:
+    drill.typed = [None]
+
+    assert drill.run() == cli.STOPPED
+
+    assert len(drill.prompts) == 1
+    assert drill.record().verdict('3') is not Verdict.PASS
 
 
 def test_the_kits_password_reaches_the_restore_and_nothing_the_run_starts_or_writes(drill: Drill) -> None:

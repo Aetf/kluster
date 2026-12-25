@@ -24,9 +24,10 @@ class MemoryKit(KdbxStore):
 
     A subclass rather than a look-alike so that everything typed against the
     store keeps type-checking, and so the parts a caller does not touch
-    (unlocking, the secret store) stay exactly the ones it does not touch: an
+    (the secret store) stay exactly the ones it does not touch: an
     override that drifts from `KdbxStore` is a type error rather than a
-    surprise.
+    surprise. It is open from the start and can always be written: there is
+    no password and no file.
     """
 
     def __init__(self) -> None:
@@ -35,6 +36,12 @@ class MemoryKit(KdbxStore):
         self.files: dict[str, dict[str, bytes]] = {}
         self.identity: str = str(uuid4())
         self.description: str | None = None
+
+    def unlock(self) -> None:
+        pass
+
+    def open_for_writing(self) -> None:
+        pass
 
     @property
     def uuid(self) -> str:

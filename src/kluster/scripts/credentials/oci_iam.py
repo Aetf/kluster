@@ -1325,11 +1325,11 @@ def _discovered_domain(iam: Iam, *, whose: str) -> str | None:
         return None
 
 
-def _store(kit: KdbxStore, entry: str, *, tenancy: str, user_id: str, private_pem: str, domain: str | None) -> None:
+def _store(kit: KdbxStore, entry: str, row: SeedRow, *, domain: str | None) -> None:
     """Write the row: user OCID, PEM attachment, tenancy and domain attributes (§2)."""
-    kit.put(entry, user_id, '')
-    kit.attach(entry, entries.OCI_KEY_ATTACHMENT, private_pem.encode())
-    kit.set_attribute(entry, entries.OCI_TENANCY_ATTRIBUTE, tenancy)
+    kit.put(entry, row.user, '')
+    kit.attach(entry, entries.OCI_KEY_ATTACHMENT, row.private_key.encode())
+    kit.set_attribute(entry, entries.OCI_TENANCY_ATTRIBUTE, row.tenancy)
     if domain:
         kit.set_attribute(entry, entries.OCI_DOMAIN_ATTRIBUTE, domain)
 
@@ -1388,7 +1388,7 @@ def load_domain(store: KdbxStore, entry: str) -> str | None:
 
 @dataclass(frozen=True)
 class _SeedSession:
-    """The seed, authorized, together with the row it was opened from.
+    """The seed, authorized, together with the row that holds it.
 
     Named apart from `b2.Session` and `cloudflare.Session`, which are the
     authorized client itself: here that is `iam`, and this is the pair.
@@ -1495,49 +1495,72 @@ def create_seed(
     Needed once at bring-up, and again only if the seed is lost — routine
     rotation is `rotate_seed`, which never touches the account root.
     """
-    # Above everything, because everything below it writes: the group, the
-    # user, the membership, the policy and a live signing key are all made in
-    # whatever tenancy the operator's root names, and a root naming another
-    # account is exactly what a hand-assembled kit gets wrong. Held afterwards
-    # it would be a refusal that leaves four IAM principals and a usable key in
-    # an account nothing here records -- and the kit, having stored that
-    # tenancy, would then refuse every later mint correctly, so the orphan
-    # would never be mentioned again.
-    verify_tenancy(root[masters.OCI_TENANCY])
 
-    # The account root is the credential that can read the tenancy's identity
-    # domains, and this is the one moment it is in hand: stored on the row,
-    # rotation retires keys without ever borrowing it again. It is also read
-    # first, because the domain is where the user, the group and the key are
-    # made -- the root is the domain administrator, and a session that does
-    # not know its domain can only reach them through the legacy shim.
-    iam = Iam.authorize(
-        root[masters.OCI_TENANCY], root[masters.OCI_USER], root[masters.OCI_PRIVATE_KEY], connect=connect
-    )
-    domain = _discovered_domain(iam, whose='account root')
-    if domain is not None:
+    def mint() -> Delivery[_SeedSession]:
+        # Above everything, because everything below it writes: the group, the
+        # user, the membership, the policy and a live signing key are all made
+        # in whatever tenancy the operator's root names, and a root naming
+        # another account is exactly what a hand-assembled kit gets wrong. Held
+        # afterwards it would be a refusal that leaves four IAM principals and
+        # a usable key in an account nothing here records -- and the kit,
+        # having stored that tenancy, would then refuse every later mint
+        # correctly, so the orphan would never be mentioned again.
+        verify_tenancy(root[masters.OCI_TENANCY])
+
+        # The account root is the credential that can read the tenancy's
+        # identity domains, and this is the one moment it is in hand: stored on
+        # the row, rotation retires keys without ever borrowing it again. It is
+        # also read first, because the domain is where the user, the group and
+        # the key are made -- the root is the domain administrator, and a
+        # session that does not know its domain can only reach them through the
+        # legacy shim.
         iam = Iam.authorize(
-            root[masters.OCI_TENANCY],
-            root[masters.OCI_USER],
-            root[masters.OCI_PRIVATE_KEY],
-            connect=connect,
-            domain_url=domain,
+            root[masters.OCI_TENANCY], root[masters.OCI_USER], root[masters.OCI_PRIVATE_KEY], connect=connect
         )
+        domain = _discovered_domain(iam, whose='account root')
+        if domain is not None:
+            iam = Iam.authorize(
+                root[masters.OCI_TENANCY],
+                root[masters.OCI_USER],
+                root[masters.OCI_PRIVATE_KEY],
+                connect=connect,
+                domain_url=domain,
+            )
 
-    user = ensure(iam, SEED)
+        user = ensure(iam, SEED)
 
-    # No `live` key: this creates the seed, so there is nothing in the kit
-    # yet whose private half would tell one of the strays from the others.
-    _room_for_one_more(iam, user.ocid, name=SEED.name, live=None)
+        # No `live` key: this creates the seed, so there is nothing in the kit
+        # yet whose private half would tell one of the strays from the others.
+        _room_for_one_more(iam, user.ocid, name=SEED.name, live=None)
+        return _pending_seed(iam, user)
+
+    return _keep_seed(seeds, seed_entry, mint).user
+
+
+def _pending_seed(iam: Iam, user: Principal) -> Delivery[_SeedSession]:
+    """A seed key minted on `user` by `iam`, which retires every other key on the user once it is stored.
+
+    A run that died between upload and store left a key whose private half
+    no longer exists anywhere; a user holds at most three keys, so orphans
+    eventually block minting. Only the stored key survives (`_sweep`), swept
+    as itself.
+    """
     private_pem = _mint_verified(iam, user, name=SEED.name)
-    _store(seeds, seed_entry, tenancy=iam.tenancy, user_id=user.ocid, private_pem=private_pem, domain=domain)
+    minted = _SeedSession(
+        iam=Iam.authorize(iam.tenancy, user.ocid, private_pem, connect=iam.connect, domain_url=iam.domain_url),
+        row=SeedRow(tenancy=iam.tenancy, user=user.ocid, private_key=private_pem),
+    )
+    return Delivery.of(minted, lambda: _sweep(minted.iam, user.ocid, fingerprint(private_pem)))
 
-    # A run that died between upload and store left a key whose private half
-    # no longer exists anywhere; a user holds at most three keys, so orphans
-    # eventually block minting. Only the stored key survives (_sweep).
-    seed_iam = Iam.authorize(iam.tenancy, user.ocid, private_pem, connect=iam.connect, domain_url=domain)
-    _sweep(seed_iam, user.ocid, fingerprint(private_pem))
-    return user.ocid
+
+def _keep_seed(kit: KdbxStore, entry: str, mint: Callable[[], Delivery[_SeedSession]]) -> SeedRow:
+    """Store in `kit` the seed key `mint` makes. Returns its row."""
+    minted, _ = Delivery.deliver(
+        open_slot=kit.open_for_writing,
+        mint=mint,
+        push=lambda minted: _store(kit, entry, minted.row, domain=minted.domain),
+    )
+    return minted.row
 
 
 def rotate_seed(
@@ -1573,39 +1596,32 @@ def rotate_seed(
         _sweep(seed.iam, seed.row.user, kept)
         return kept
 
-    seed = _seed_session(store, seed_entry, connect=connect)
+    previous = fingerprint(load_seed(store, seed_entry).private_key)
 
-    # Before the sweep, which is this path's first write and a destructive one:
-    # a row naming an account `conventions` does not record is a row whose keys
-    # this program has no business deleting or adding to. Lower stakes than
-    # `create_seed`, which makes principals, and the same shape.
-    verify_tenancy(seed.row.tenancy)
+    def mint() -> Delivery[_SeedSession]:
+        seed = _seed_session(store, seed_entry, connect=connect)
 
-    # Everything but the signing key is dead weight, and the quota (three)
-    # must have room for the successor before it can be minted.
-    live = fingerprint(seed.row.private_key)
-    _sweep(seed.iam, seed.row.user, live)
-    # The one path where the live key is knowable: it is the key the kit holds
-    # and the one this session signs with, so a refusal here names it as the
-    # key to keep rather than telling the operator to spend it.
-    _room_for_one_more(seed.iam, seed.row.user, name=SEED.name, live=live)
-    # The row stores the OCID and nothing else, which is all a rotation needs:
-    # the key it registers goes on its own user, and the self-service endpoint
-    # takes no subject at all.
-    private_pem = _mint_verified(seed.iam, Principal(ocid=seed.row.user, handle=seed.row.user), name=SEED.name)
-    _store(
-        into or store,
-        seed_entry,
-        tenancy=seed.row.tenancy,
-        user_id=seed.row.user,
-        private_pem=private_pem,
-        domain=seed.domain,
-    )
+        # Before the sweep, which is this path's first write and a destructive
+        # one: a row naming an account `conventions` does not record is a row
+        # whose keys this program has no business deleting or adding to. Lower
+        # stakes than `create_seed`, which makes principals, and the same
+        # shape.
+        verify_tenancy(seed.row.tenancy)
 
-    previous = live
-    current = fingerprint(private_pem)
-    successor = Iam.authorize(seed.row.tenancy, seed.row.user, private_pem, connect=connect, domain_url=seed.domain)
-    _sweep(successor, seed.row.user, current)
+        # Everything but the signing key is dead weight, and the quota (three)
+        # must have room for the successor before it can be minted.
+        _sweep(seed.iam, seed.row.user, previous)
+        # The one path where the live key is knowable: it is the key the kit
+        # holds and the one this session signs with, so a refusal here names it
+        # as the key to keep rather than telling the operator to spend it.
+        _room_for_one_more(seed.iam, seed.row.user, name=SEED.name, live=previous)
+        # The row stores the OCID and nothing else, which is all a rotation
+        # needs: the key it registers goes on its own user, and the
+        # self-service endpoint takes no subject at all.
+        user = Principal(ocid=seed.row.user, handle=seed.row.user)
+        return _pending_seed(seed.iam, user)
+
+    current = fingerprint(_keep_seed(into or store, seed_entry, mint).private_key)
     log.info('seed rotated: %s -> %s', previous, current)
     return current
 

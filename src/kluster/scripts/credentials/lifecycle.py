@@ -37,7 +37,7 @@ from pathlib import Path
 from kluster.lib import bundle, stack_environment
 
 from . import b2, cloudflare, entries, escrow, masters, oci_iam, pulumi_config, workstation
-from .kdbx import KdbxError, KdbxStore
+from .kdbx import KdbxError, KdbxStore, require_writable
 from .masters import CredentialRejected, Prompt
 
 log = logging.getLogger(__name__)
@@ -186,7 +186,13 @@ def create_seed(
 
     `entry` overrides where the row is written, which is what `seed <member>
     create --entry` passes; the register's own path is the default.
+
+    The kit is opened, and held to be one that can be saved, ahead of every
+    arm: before an account root is asked for, before a console's steps are
+    printed, and so before any platform or person has made what only the kit
+    would hold.
     """
+    kit.open_for_writing()
     where = entry or seed.entry
     match seed.member:
         case entries.RECOVERY:
@@ -650,8 +656,14 @@ def rotate(
     creating a KeePass file writes it, and a file a refusal left behind would
     be an empty successor to open on the re-run. Its lineage marker is
     written at creation, before any row, so that the re-run finds it.
+
+    Those checks ask the platforms, so ahead of them the kit in hand is
+    unlocked, and the successor's directory held to take a file without one
+    being made there.
     """
     require_member(only)
+    kit.unlock()
+    require_writable(successor.path)
     walk = [(member, seed) for member, seed in entries.SEEDS.items() if only is None or member == only]
     into: KdbxStore | None = None
     if successor.path.exists():

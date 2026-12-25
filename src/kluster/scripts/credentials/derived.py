@@ -1,16 +1,17 @@
 """The derived credentials (docs/credentials.md §3): minted from a seed, pushed to a slot.
 
-One function per register row, each of them account check -> mint -> push ->
-verify -> retire inside a single run, and therefore idempotent: rotating a row
-is re-running it. The account check is there where `conventions` records that
-platform's account, which `docs/credentials.md` §4 states along with the rest
-of the shape. Nothing here ever writes to the kit — a derived credential in the
-offline store would be the staging area §1 rule 2 forbids.
+One function per register row, each of them open the slot -> account check ->
+mint -> push -> verify -> retire inside a single run (`Delivery.deliver`), and
+therefore idempotent: rotating a row is re-running it. The account check is
+there where `conventions` records that platform's account, which
+`docs/credentials.md` §4 states along with the rest of the shape. Nothing here
+ever writes to the kit — a derived credential in the offline store would be the
+staging area §1 rule 2 forbids.
 
-**No row spells the last two steps in the right order, because no row spells
-them at all.** A mint returns a `Delivery` (`delivery.py`), whose `deliver`
-pushes and only then retires, and which keeps the credential behind that call —
-so reaching for the value directly is a type error rather than a shortcut. What
+**No row spells its steps in the right order, because no row orders them.** A
+mint returns a `Delivery` (`delivery.py`), which keeps the credential behind
+`deliver` — that opens the slot, mints, pushes and only then retires — so
+reaching for the value directly is a type error rather than a shortcut. What
 that buys, and what a failed push costs instead, is the register's to say.
 
 A row appears here when it has a slot to be delivered into: a mint with no
@@ -110,6 +111,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import functools
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -395,12 +397,11 @@ def cloudflare_zones(
     """
     if not stacks:
         raise pulumi_config.SlotRefused(f'the {ZONES_ROW} row names no stack to deliver its token into')
-    for stack in stacks:
-        _deliverable(stack)
     zones = conventions.ALL_ZONES
-    log.info('opening the Cloudflare seed from the kit')
-    session = cloudflare.Session.from_entry(kit, seed_entry)
-    pending = cloudflare.mint_zone_token(session, role=cloudflare.ZONES, zones=zones)
+
+    def every_stack_deliverable() -> None:
+        for stack in stacks:
+            _deliverable(stack)
 
     def fill_every_stack(token: cloudflare.ZoneToken) -> None:
         for stack in stacks:
@@ -410,7 +411,13 @@ def cloudflare_zones(
                 holds=f'a token scoped to {", ".join(zones)}',
             )
 
-    _ = pending.deliver(fill_every_stack)
+    _ = Delivery.deliver(
+        open_slot=every_stack_deliverable,
+        mint=lambda: cloudflare.mint_zone_token(
+            cloudflare.Session.from_entry(kit, seed_entry), role=cloudflare.ZONES, zones=zones
+        ),
+        push=fill_every_stack,
+    )
 
 
 def cloudflare_gateway_acme(
@@ -440,18 +447,17 @@ def cloudflare_gateway_acme(
     The stack's passphrase and backend are found before the seed is read
     (`_stack_in_reach`).
     """
-    _stack_in_reach(stack)
     zones = GATEWAY_ACME_ZONES
-    log.info('opening the Cloudflare seed from the kit')
-    session = cloudflare.Session.from_entry(kit, seed_entry)
-    pending = cloudflare.mint_zone_token(session, role=cloudflare.GATEWAY_ACME, zones=zones)
-
-    delivered, _ = pending.deliver(
-        lambda token: stack.fill(
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: _stack_in_reach(stack),
+        mint=lambda: cloudflare.mint_zone_token(
+            cloudflare.Session.from_entry(kit, seed_entry), role=cloudflare.GATEWAY_ACME, zones=zones
+        ),
+        push=lambda token: stack.fill(
             secret={GATEWAY_ACME_KEY: token.value},
             plain={},
             holds=f'{cloudflare.GATEWAY_ACME.name} ({token.token_id}), scoped to {", ".join(zones)}',
-        )
+        ),
     )
     return delivered.token_id
 
@@ -486,13 +492,14 @@ def cloudflare_dns01(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str 
             f'the cluster serves no zone, so the {DNS01_ROW} token would be scoped to nothing; '
             'the primary zone is served by definition, so the route census or its derivation is broken'
         )
-    _ = sealer.stack(value)
-    log.info('opening the Cloudflare seed from the kit')
-    session = cloudflare.Session.from_entry(kit, seed_entry)
-    pending = cloudflare.mint_zone_token(session, role=cloudflare.DNS01, zones=zones)
-
     (key,) = value.keys
-    delivered, _ = pending.deliver(lambda token: sealer.deliver(value, {key: token.value}))
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: sealer.stack(value),
+        mint=lambda: cloudflare.mint_zone_token(
+            cloudflare.Session.from_entry(kit, seed_entry), role=cloudflare.DNS01, zones=zones
+        ),
+        push=lambda token: sealer.deliver(value, {key: token.value}),
+    )
     log.info(
         'cert-manager answers DNS-01 challenges in %s as %s from the next apply', ', '.join(zones), delivered.token_id
     )
@@ -1153,13 +1160,12 @@ def oci_physical(
     The stack's passphrase and backend are found before the seed is read
     (`_stack_in_reach`).
     """
-    _stack_in_reach(stack)
-    pending = oci_iam.mint_api_key(
-        kit, consumer=PHYSICAL_STACK, compartment_id=compartment_id, seed_entry=seed_entry, connect=connect
-    )
-
-    delivered, _ = pending.deliver(
-        lambda key: _push_api_key(stack, key, holds=f'a key for {oci_iam.Identity.name_for(PHYSICAL_STACK)}')
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: _stack_in_reach(stack),
+        mint=lambda: oci_iam.mint_api_key(
+            kit, consumer=PHYSICAL_STACK, compartment_id=compartment_id, seed_entry=seed_entry, connect=connect
+        ),
+        push=lambda key: _push_api_key(stack, key, holds=f'a key for {oci_iam.Identity.name_for(PHYSICAL_STACK)}'),
     )
     return delivered.user
 
@@ -1177,8 +1183,8 @@ def oci_state_backend(
     The shape `oci_physical` delivers, confined to the compartment
     `conventions` names for the appliance: the stack program builds its OCI
     provider from these three values (rfc-006 §4.1). Refused before anything
-    is minted while the stack has no checkpoint (`_require_initialized`) or
-    while this machine cannot give its passphrase (`_stack_in_reach`).
+    is minted while the stack has no checkpoint or while this machine cannot
+    give its passphrase (`_state_backend_in_reach`).
 
     The account is held against `conventions.OCI_TENANCY` here as it is for the
     row above: this key builds the appliance the whole installation's state
@@ -1187,18 +1193,18 @@ def oci_state_backend(
     pointed at a drill tenancy and is not held to it, exactly as the row above
     is not.
     """
-    _require_initialized(stack)
-    _stack_in_reach(stack)
-    pending = oci_iam.mint_api_key(
-        kit,
-        consumer=conventions.STATE_BACKEND,
-        compartment_id=compartment_id,
-        seed_entry=seed_entry,
-        connect=connect,
-    )
-
-    delivered, _ = pending.deliver(
-        lambda key: _push_api_key(stack, key, holds=f'a key for {oci_iam.Identity.name_for(conventions.STATE_BACKEND)}')
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: _state_backend_in_reach(stack),
+        mint=lambda: oci_iam.mint_api_key(
+            kit,
+            consumer=conventions.STATE_BACKEND,
+            compartment_id=compartment_id,
+            seed_entry=seed_entry,
+            connect=connect,
+        ),
+        push=lambda key: _push_api_key(
+            stack, key, holds=f'a key for {oci_iam.Identity.name_for(conventions.STATE_BACKEND)}'
+        ),
     )
     return delivered.user
 
@@ -1275,8 +1281,11 @@ def _sealed_reader(
     records. A live key on the reader's user is retired only once the
     ciphertext is written, so a run that fails leaves the working key alone.
     """
-    _ = sealer.stack(value)
-    delivered, _ = mint().deliver(lambda key: sealer.deliver(value, _reader_data(key)))
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: sealer.stack(value),
+        mint=mint,
+        push=lambda key: sealer.deliver(value, _reader_data(key)),
+    )
     log.info('the sealed %s signs as %s from the apply that hands it to its reader', value.name, delivered.user)
     return delivered.user
 
@@ -1291,16 +1300,14 @@ def b2_management(kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str
     credential. The stack's passphrase and backend are found before the seed
     is read (`_stack_in_reach`).
     """
-    _stack_in_reach(stack)
-    log.info('opening the B2 seed from the kit')
-    pending = b2.mint_management(kit, seed_entry=seed_entry)
-
-    delivered, _ = pending.deliver(
-        lambda key: stack.fill(
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: _stack_in_reach(stack),
+        mint=lambda: b2.mint_management(kit, seed_entry=seed_entry),
+        push=lambda key: stack.fill(
             secret={B2_KEY_ID_KEY: key.key_id, B2_KEY_KEY: key.key},
             plain={},
             holds=f'{b2.MANAGEMENT.name} ({key.key_id})',
-        )
+        ),
     )
     return delivered.key_id
 
@@ -1328,6 +1335,12 @@ def _require_initialized(stack: pulumi_config.Stack) -> None:
         )
 
 
+def _state_backend_in_reach(stack: pulumi_config.Stack) -> None:
+    """`_stack_in_reach` for the `state-backend` stack, refused first before its first checkpoint (`_require_initialized`)."""
+    _require_initialized(stack)
+    _stack_in_reach(stack)
+
+
 def _fill_state_backend(
     stack: pulumi_config.Stack, *, secret: dict[str, str], plain: dict[str, str], holds: str
 ) -> None:
@@ -1346,18 +1359,15 @@ def b2_state_backend_management(kit: KdbxStore, *, stack: pulumi_config.Stack, s
     Its checkpoint and its passphrase are asked for before the seed is read,
     as for the appliance's OCI key.
     """
-    _require_initialized(stack)
-    _stack_in_reach(stack)
-    log.info('opening the B2 seed from the kit')
-    pending = b2.mint_management(kit, seed_entry=seed_entry, role=b2.STATE_BACKEND_MANAGEMENT)
-
-    delivered, _ = pending.deliver(
-        lambda key: _fill_state_backend(
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: _state_backend_in_reach(stack),
+        mint=lambda: b2.mint_management(kit, seed_entry=seed_entry, role=b2.STATE_BACKEND_MANAGEMENT),
+        push=lambda key: _fill_state_backend(
             stack,
             secret={B2_KEY_ID_KEY: key.key_id, B2_KEY_KEY: key.key},
             plain={},
             holds=f'{b2.STATE_BACKEND_MANAGEMENT.name} ({key.key_id})',
-        )
+        ),
     )
     return delivered.key_id
 
@@ -1804,6 +1814,19 @@ def _push_drill_api_key(forge: Forge, key: oci_iam.ApiKey) -> None:
     _push(forge, DRILL_OCI_PRIVATE_KEY_SLOT, key.private_key.strip())
 
 
+def _drill_environment_in_reach(forge: Forge) -> None:
+    """Refuse a drill credential the ops repository's `drill` Environment has no way to take, before it is minted.
+
+    The admin token lists the Environment's secrets, which one that is
+    revoked, or was not given the repository, does not, and which an
+    Environment that is not declared does not answer. Every slot of the row is
+    in that one collection, so any of them stands for it. A token that may
+    read the secrets and not write them passes here and is met at the push.
+    """
+    log.info('asking %s what its %s Environment holds', DRILL_OCI_USER_SLOT.repository, DRILL_OCI_USER_SLOT.environment)
+    _ = forge.listing(DRILL_OCI_USER_SLOT)
+
+
 def _dump_bucket(session: b2.Session) -> str:
     """The id of the bucket the appliance dumps into, which is what confines the drill's key.
 
@@ -1857,11 +1880,12 @@ def drill_credentials(
     one.
 
     **Every refusal the run can know before minting fires before anything is
-    minted.** The B2 half's preconditions -- the seed opens, the account is
-    the recorded one, the dump bucket exists -- are resolved ahead of the OCI
-    half whenever the B2 half runs, so a run against an account with no
-    bucket creates nothing on either platform, rather than rotating the OCI
-    key and then refusing with nothing said about it.
+    minted.** The Environment the halves are pushed into is listed first of
+    all (`_drill_environment_in_reach`). The B2 half's preconditions -- the
+    seed opens, the account is the recorded one, the dump bucket exists -- are
+    resolved ahead of the OCI half whenever the B2 half runs, so a run against
+    an account with no bucket creates nothing on either platform, rather than
+    rotating the OCI key and then refusing with nothing said about it.
 
     Nothing here writes a file: the carriers exist in this process, on `gh`'s
     standard input and in the Environment. Assembling a signing configuration
@@ -1876,28 +1900,39 @@ def drill_credentials(
     halves = DRILL_HALVES if only is None else (only,)
     delivered: dict[str, str] = {}
 
-    reader_scope: tuple[b2.Session, str] | None = None
-    if DRILL_B2_HALF in halves:
-        log.info('opening the B2 seed from the kit')
+    @functools.cache
+    def reader_scope() -> tuple[b2.Session, str]:
         session = b2.Session.from_entry(kit, b2_seed_entry)
         b2.verify_account(session.account_id)
-        reader_scope = (session, _dump_bucket(session))
+        return session, _dump_bucket(session)
+
+    def mint_oci() -> Delivery[oci_iam.ApiKey]:
+        if DRILL_B2_HALF in halves:
+            _ = reader_scope()
+        return oci_iam.mint_api_key(kit, consumer=conventions.DRILL, seed_entry=oci_seed_entry, connect=connect)
+
+    def mint_b2() -> Delivery[b2.AppKey]:
+        session, bucket_id = reader_scope()
+        return b2.mint_drill_read_key(session, bucket_id=bucket_id)
 
     if DRILL_OCI_HALF in halves:
-        pending_key = oci_iam.mint_api_key(kit, consumer=conventions.DRILL, seed_entry=oci_seed_entry, connect=connect)
-        key, _ = pending_key.deliver(lambda key: _push_drill_api_key(forge, key))
+        key, _ = Delivery.deliver(
+            open_slot=lambda: _drill_environment_in_reach(forge),
+            mint=mint_oci,
+            push=lambda key: _push_drill_api_key(forge, key),
+        )
         log.info('the drill signs as %s (%s) from now on', oci_iam.Identity.name_for(conventions.DRILL), key.user)
         delivered[DRILL_OCI_HALF] = key.user
 
-    if reader_scope is not None:
-        session, bucket_id = reader_scope
-        pending_read = b2.mint_drill_read_key(session, bucket_id=bucket_id)
+    if DRILL_B2_HALF in halves:
 
         def push_read_key(read_key: b2.AppKey) -> None:
             _push(forge, DRILL_B2_KEY_ID_SLOT, read_key.key_id)
             _push(forge, DRILL_B2_KEY_SLOT, read_key.key)
 
-        read_key, _ = pending_read.deliver(push_read_key)
+        read_key, _ = Delivery.deliver(
+            open_slot=lambda: _drill_environment_in_reach(forge), mint=mint_b2, push=push_read_key
+        )
         log.info('the drill reads the dump prefix as %s (%s) from now on', b2.DRILL_READ_NAME, read_key.key_id)
         delivered[DRILL_B2_HALF] = read_key.key_id
 
@@ -1939,14 +1974,17 @@ def b2_freshness_dumps(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: st
     check then reports as never dumped into.
     """
     value = conventions.sealed.B2_FRESHNESS_DUMPS
-    _ = sealer.stack(value)
-    log.info('opening the B2 seed from the kit')
-    session = b2.Session.from_entry(kit, seed_entry)
-    b2.verify_account(session.account_id)
-    bucket_id = _dump_bucket(session)
-    pending = b2.mint_freshness_dumps_key(session, bucket_id=bucket_id)
 
-    delivered, _ = pending.deliver(lambda key: sealer.deliver(value, _freshness_data(key)))
+    def mint() -> Delivery[b2.AppKey]:
+        session = b2.Session.from_entry(kit, seed_entry)
+        b2.verify_account(session.account_id)
+        return b2.mint_freshness_dumps_key(session, bucket_id=_dump_bucket(session))
+
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: sealer.stack(value),
+        mint=mint,
+        push=lambda key: sealer.deliver(value, _freshness_data(key)),
+    )
     log.info(
         "the cluster's dump-age check lists the dump prefix as %s (%s) from the apply that hands it the sealed %s",
         b2.FRESHNESS_DUMPS_NAME,

@@ -581,18 +581,17 @@ def _interrupt_after_oci_store(patch: pytest.MonkeyPatch, successor: Path) -> No
     """Dies once the successor's OCI row is stored and before the run signs as it to sweep.
 
     The user holds the predecessor and the successor both, and the successor
-    kit holds the only private half of the second. The first session opened
-    after the row is stored is the sweep's, whatever the run authorized as
-    before that.
+    kit holds the only private half of the second. The first listing of the
+    user's keys after the row is stored is the sweep's.
     """
-    authorized = oci_iam.Iam.authorize
+    listed = oci_iam.Iam.key_fingerprints
 
-    def until_stored(*args: Any, **kwargs: Any) -> oci_iam.Iam:
+    def until_stored(iam: oci_iam.Iam, user_id: str) -> list[str]:
         if oci_iam.holds_seed(_unlocked(successor), entries.SEEDS['oci'].entry):
             raise Interrupted('died before the sweep as the successor')
-        return authorized(*args, **kwargs)
+        return listed(iam, user_id)
 
-    patch.setattr(oci_iam.Iam, 'authorize', until_stored)
+    patch.setattr(oci_iam.Iam, 'key_fingerprints', until_stored)
 
 
 def _interrupt_after_b2_put(patch: pytest.MonkeyPatch, _successor: Path) -> None:

@@ -185,7 +185,7 @@ def _delivered[T](pending: Delivery[T]) -> T:
     what is under test is the order, and the slot this key goes into belongs to
     another module.
     """
-    return pending.deliver(lambda credential: credential)[0]
+    return Delivery.deliver(open_slot=lambda: None, mint=lambda: pending, push=lambda credential: credential)[0]
 
 
 #: A public key, and the fingerprint the procedure Oracle documents prints for

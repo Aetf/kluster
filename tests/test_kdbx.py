@@ -9,6 +9,7 @@ written and is not.
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import types
 from collections.abc import Callable
@@ -19,8 +20,8 @@ from credentials_command_tree import named_commands
 from keyring import errors as keyring_errors
 
 from kluster.lib import Refused
-from kluster.scripts.credentials import kdbx
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore
+from kluster.scripts.credentials import cli, kdbx
+from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore, require_writable
 
 PASSWORD = 'correct horse battery staple'
 
@@ -225,6 +226,61 @@ def test_a_mistyped_password_is_refused_rather_than_read_as_a_missing_entry(
 
     with pytest.raises(KdbxError):
         _ = KdbxStore(path=path).has('seeds/one')
+
+
+@pytest.mark.parametrize('command', [['ls'], ['password', 'remember'], ['bootstrap']], ids=' '.join)
+def test_ending_the_password_prompt_ends_the_command_as_a_refusal(
+    command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / 'kit.kdbx'
+    if command != ['bootstrap']:
+        _ = KdbxStore.create(path, PASSWORD)
+
+    def ended(_prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr('getpass.getpass', ended)
+
+    assert cli.main(['--kdbx', str(path), 'kit', *command]) == 1
+
+    # `bootstrap` was to make the kit under the password it asked for.
+    assert path.exists() == (command != ['bootstrap'])
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root writes a directory whatever its mode')
+def test_a_kit_named_by_a_link_is_judged_and_saved_where_the_link_leads(tmp_path: Path) -> None:
+    held = tmp_path / 'synced'
+    kit = KdbxStore.create(held / 'kit.kdbx', PASSWORD)
+    link = tmp_path / 'link.kdbx'
+    link.symlink_to(kit.path)
+    named = KdbxStore(link)
+    named.unlock_with(PASSWORD)
+
+    held.chmod(0o500)
+    try:
+        with pytest.raises(Refused):
+            named.open_for_writing()
+    finally:
+        held.chmod(0o700)
+    named.put('seeds/a row', 'an-identifier', 'a-secret')
+
+    behind = KdbxStore(kit.path)
+    behind.unlock_with(PASSWORD)
+    assert behind.get('seeds/a row') == 'a-secret'
+    assert link.is_symlink()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root enters a directory whatever its mode')
+@pytest.mark.parametrize('barred', [True, False], ids=['a-directory-not-to-be-entered', 'a-link-that-leads-nowhere'])
+def test_a_kit_that_cannot_be_made_where_it_is_named_is_refused(barred: bool, tmp_path: Path) -> None:
+    above = tmp_path / 'above'
+    if barred:
+        above.mkdir(mode=0o000)
+    else:
+        above.symlink_to(tmp_path / 'not mounted')
+
+    with pytest.raises(Refused):
+        require_writable(above / 'kits' / 'kit.kdbx')
 
 
 def _cut_short(path: Path) -> None:

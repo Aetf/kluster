@@ -15,19 +15,18 @@ what its command does and how, for a reader with no document open, and a
 pointer to the register is a trailing `See also` line rather than the
 explanation itself.
 
-Every minting action is account check -> mint -> push to every slot -> verify
--> retire the predecessor, and therefore idempotent: rotation is a re-run, not
-a second procedure. Every platform this program mints from records its account
-in `conventions`, so no minting row is without the first step; `generate` keeps
-the same shape around a value it makes rather than mints, and the reading verbs
-have no shape to keep.
+Every minting action is open the slot -> account check -> mint -> push to every
+slot -> verify -> retire the predecessor, and therefore idempotent: rotation is
+a re-run, not a second procedure. Every platform this program mints from records
+its account in `conventions`, so no minting row is without its account check;
+`generate` keeps the same shape around a value it makes rather than mints, and
+the reading verbs have no shape to keep.
 """
 
 from __future__ import annotations
 
 import argparse
 import functools
-import getpass
 import logging
 import sys
 from collections.abc import Callable
@@ -58,7 +57,7 @@ from . import (
     workstation,
 )
 from .escrow import EscrowError
-from .kdbx import PATH_ENV, KdbxError, KdbxStore, locate
+from .kdbx import PATH_ENV, KdbxError, KdbxStore, ask_password, locate
 
 log = logging.getLogger(__name__)
 
@@ -440,6 +439,7 @@ def build_parser() -> argparse.ArgumentParser:
     # identity domain: reading the tenancy's domains is the account root's
     # call, so this is the only seed command that borrows one.
     def adopt_oci_domain(args: argparse.Namespace, context: _Context) -> None:
+        context.kit.open_for_writing()
         _ = oci_iam.adopt_domain(context.kit, seed_entry=args.entry, root=lifecycle.root(masters.OCI, input))
 
     # By member, because the module that rotates or repairs a seed is the one
@@ -524,9 +524,9 @@ def build_parser() -> argparse.ArgumentParser:
             'reads, so none of those opens it. A `credentials` command looks for it when it acts on the kit '
             'itself, reads or writes a seed, opens the escrow with the recovery key, or delivers a derived '
             'credential into its slot, since the delivery may open a stack whose passphrase only the kit '
-            'recovers; it is unlocked only once something in it is needed, and a command that does none of these runs on a '
-            'machine with no kit. The `state-backend` commands that reach the CA or the backup identities '
-            'unlock it too. '
+            'recovers; it is unlocked ahead of anything made to be stored in it, and otherwise only once '
+            'something in it is needed, and a command that does none of these runs on a machine with no kit. '
+            'The `state-backend` commands that reach the CA or the backup identities unlock it too. '
             "It is one file in the operator's synced folder, which $KLUSTER_KDBX names; `--kdbx` names "
             'another for one run, and a command that looks for it with neither is refused. The verbs here act '
             'on the whole of it: `bootstrap` fills one, `rotate` writes a successor, `rewrap` re-encrypts '
@@ -546,7 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
             kit = context.kit
         else:
             log.info('no kit at %s; creating it', path)
-            kit = KdbxStore.create(path, getpass.getpass(f'new master password for {path.name}: '))
+            kit = KdbxStore.create(path, ask_password(path.name, what='new master password'))
         created = lifecycle.bootstrap(kit, prompt=input, only=args.only, registry=context.registry)
         log.info('created %s', ', '.join(created) if created else 'nothing; the kit was already complete')
         # The recovery row is the one whose creation leaves something outside
@@ -595,7 +595,7 @@ def build_parser() -> argparse.ArgumentParser:
             lifecycle.Successor(
                 path=args.into,
                 open=KdbxStore.from_env,
-                create=lambda path: KdbxStore.create(path, getpass.getpass(f'master password for {path.name}: ')),
+                create=lambda path: KdbxStore.create(path, ask_password(path.name)),
             ),
             prompt=input,
             only=args.only,
@@ -707,7 +707,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Proven to open the database before it is stored: a remembered password
     # that does not work is worse than none.
     def remember_password(_args: argparse.Namespace, context: _Context) -> None:
-        password = getpass.getpass(f'master password for {context.kit.path.name}: ')
+        password = ask_password(context.kit.path.name)
         context.kit.unlock_with(password)
         context.kit.remember(password)
 

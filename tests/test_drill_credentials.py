@@ -88,8 +88,12 @@ class TimedGh:
     timeline: Timeline
     #: The secret names whose push fails.
     refuses: set[str] = field(default_factory=set[str])
+    #: The listing fails, as it does for a revoked token.
+    shut: bool = False
 
     def __call__(self, args: Sequence[str], *, token: str, stdin: str | None) -> str:
+        if self.shut and list(args[:2]) == ['secret', 'list']:
+            raise SlotRefused('`gh secret list` failed: HTTP 401')
         if list(args[:2]) == ['secret', 'set']:
             self.timeline.append(('gh', args[2]))
             if args[2] in self.refuses:
@@ -298,6 +302,21 @@ def test_each_half_retires_only_after_its_carriers_are_in_the_listing(
     # And the OCI half ends with the one key this run minted.
     assert tenancy.identity.keys[_drill_user(tenancy)] == [oci_iam.fingerprint(_pushed(gh, 'DRILL_OCI_PRIVATE_KEY'))]
     assert first_user_keys == 0
+
+
+@pytest.mark.parametrize('only', [None, derived.DRILL_B2_HALF], ids=['both-halves', 'b2-only'])
+def test_an_environment_that_cannot_be_listed_is_refused_before_either_half_is_minted(
+    kit: KdbxStore, forge: Forge, sink: TimedGh, tenancy: Tenancy, api: B2Api, bucket_id: str, only: str | None
+) -> None:
+    sink.shut = True
+
+    with pytest.raises(SlotRefused):
+        _ = _mint(kit, forge, tenancy, only=only)
+
+    # The Environment is the only place either key would be held, so neither
+    # platform has made one, and the tenancy has no principal for it.
+    assert [user.name for user in tenancy.identity.users.values()] == [oci_iam.SEED_NAME]
+    assert api.named(b2.DRILL_READ_NAME) == []
 
 
 def test_a_push_that_fails_leaves_the_predecessors_live_and_the_other_half_unminted(

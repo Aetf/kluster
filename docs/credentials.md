@@ -1514,10 +1514,22 @@ name.
 
 §4.1 carries the ordering, because a command list
 shaped like the register answers neither "where do I start" nor "which
-of these destroys something". Every minting subcommand is **account
-check → mint → push to every slot → verify → retire the predecessor**,
-and therefore idempotent: rotation is a re-run, not a second procedure.
-The first step is a precondition rather than a courtesy: a seed
+of these destroys something". Every minting subcommand is **open the
+slot → account check → mint → push to every slot → verify → retire the
+predecessor**, and therefore idempotent: rotation is a re-run, not a
+second procedure.
+
+**The slot is opened before the platform is asked for anything**, the
+account check included. A slot found shut at the push — a kit whose
+password was mistyped, a stack this machine has no passphrase for —
+leaves the new credential live at its provider and held by nobody. So
+opening it refuses whatever can be known of the slot without writing it:
+a kit that does not unlock, or whose directory takes no file; a stack
+the backend does not hold, or that opens under no passphrase found here;
+an Environment the admin token cannot list. A slot that opens and then
+refuses the write is what the last step is for, below.
+
+The account check is a precondition rather than a courtesy: a seed
 belonging to an account this installation does not own is knowable
 before anything is created — from the seed's own row for OCI, from the
 zone listing for Cloudflare, from what `b2_authorize_account` answers
@@ -1525,7 +1537,7 @@ with for B2 — and a run that discovered it afterward would refuse while
 leaving a live credential behind in that account, recorded in no
 register and known to nobody who could revoke it. Every platform this
 program mints from records its account in `conventions`, so no minting
-subcommand is without that first step. An installation that has recorded no account
+subcommand is without that check. An installation that has recorded no account
 for a platform is refused rather than waved through, with the identifier
 to record named in the refusal: a check skipped where the fact is missing
 is skipped exactly where nothing has ever pinned the account down.
@@ -1845,12 +1857,13 @@ variable, or a prompt where a machine has none of them. The kit's own
 master password is asked of the same store first
 (`credentials kit password remember` puts it there),
 because a run that then goes on for minutes should not be guarded by a
-password typed into a process nobody is watching. It is asked for when a
-command first reads the kit, and not before: a command whose work reads
-nothing from it, such as `credentials derived state-backend-host-key
-generate`, which writes only a stack under the operator passphrase,
-never asks for it, and one that reads it several times asks once.
-Nothing is written
+password typed into a process nobody is watching. A command that writes a
+row of the kit asks for it first, ahead of an account root's prompt and
+of a console's steps. Any other asks when it first reads the kit, and
+not before: one whose work reads nothing from it, such as `credentials
+derived state-backend-host-key generate`, which writes only a stack
+under the operator passphrase, never asks for it. A command asks once,
+however often it uses the kit. Nothing is written
 to the store as a side effect of a run: each write is a command the
 operator ran by name — `credentials kit password remember`,
 `credentials root <name> remember`, and the `generate` and `recover` of
