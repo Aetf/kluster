@@ -148,8 +148,9 @@ gives no verdict passes, and a blocking one refuses (§2.1).
 **`dispatch gates <pr>` asks the gates the pull request's paths
 trigger**, after its deterministic checks ([dispatch.md](dispatch.md)
 §2.1), and exits non-zero on any finding of a blocking gate, or place it
-left undecided, that no appeal answers, and on a blocking gate that gave
-no verdict. A shadow gate decides nothing here.
+left undecided, that no appeal answers, on a blocking gate that gave
+no verdict, and where none of the gates it triggers could be asked, since
+that run judged nothing. Otherwise, a shadow gate decides nothing here.
 
 Three steps of the command keep the gates honest:
 

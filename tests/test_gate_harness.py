@@ -315,29 +315,28 @@ def test_a_planted_findings_comment_by_another_account_is_neither_edited_nor_rea
     assert run.findings_comment(forge.pull_comments(PULL), head) == forge.pull_comments(PULL)[1]
 
 
-def test_a_gate_no_model_can_ask_still_posts_and_refuses_only_where_it_blocks(tmp_path: Path, repository: Path) -> None:
+@pytest.mark.parametrize('blocks', [False, True], ids=['shadow', 'blocking'])
+def test_a_run_whose_gates_no_model_can_be_asked_posts_that_and_refuses(
+    tmp_path: Path, repository: Path, blocks: bool
+) -> None:
+    """It judged nothing, so it is not passed as one that found nothing."""
+
     def no_key() -> Model:
         raise KeyMissing('no model gates key on this machine')
 
     forge = _forge(repository)
-    shadow = run.review(forge, Git(repository), PULL, [stub_gate(tmp_path / 'shadow')], no_key)
-    blocking_gate = stub_gate(tmp_path / 'blocking')
-    _blocking(blocking_gate)
-    blocking = run.review(_forge_again(forge), Git(repository), PULL, [blocking_gate], no_key)
+    gate = stub_gate(tmp_path)
+    if blocks:
+        _blocking(gate)
 
-    assert shadow is not None
-    assert blocking is not None
-    (ran,) = shadow.evidence.gates
-    assert (ran.asked, ran.entries) == (False, ())
+    posted = run.review(forge, Git(repository), PULL, [gate], no_key)
+
+    assert posted is not None
+    (ran,) = posted.evidence.gates
+    assert (ran.asked, ran.entries, ran.status is Status.BLOCKING) == (False, (), blocks)
     assert 'no model gates key on this machine' in forge.pull_comments(PULL)[0].body
-    assert (run.refuses(0, shadow), run.refuses(0, blocking)) == (False, True)
-
-
-def _forge_again(forge: GateMemoryForge) -> GateMemoryForge:
-    """A forge holding the same pull request as `forge`, and none of its comments."""
-    again = GateMemoryForge()
-    again.requests = dict(forge.requests)
-    return again
+    assert posted.unasked
+    assert run.refuses(0, posted)
 
 
 def test_a_call_the_api_fails_is_a_sample_that_answered_nothing_and_the_comment_is_posted(

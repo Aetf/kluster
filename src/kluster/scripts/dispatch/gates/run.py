@@ -55,6 +55,11 @@ class Posted:
     #: Whether it edited a comment the head already had, rather than posting one.
     edited: bool
 
+    @property
+    def unasked(self) -> bool:
+        """Whether none of the gates that were triggered could be asked, so that the run judged nothing."""
+        return bool(self.evidence.gates) and all(not ran.asked and not ran.dropped for ran in self.evidence.gates)
+
 
 def findings_comment(comments: Sequence[PullComment], head: str) -> PullComment | None:
     """The findings comment of `head` this account wrote, the latest where there are several."""
@@ -191,14 +196,20 @@ def review(forge: GateForge, git: Git, number: int, gates: Sequence[Gate], model
 def refuses(deterministic: int, posted: Posted | None) -> bool:
     """Whether `dispatch gates` exits non-zero: on a deterministic finding, or where a blocking gate cannot pass.
 
-    A blocking gate cannot pass while it holds a finding or a place its
-    samples left undecided that no appeal answers, or asked nothing, so a gate
-    that blocks never fails open. A shadow gate decides nothing here, whatever
-    it found or failed to ask.
+    So does a run whose triggered gates could none of them be asked
+    (`Posted.unasked`), which judged nothing. A blocking gate cannot pass while
+    it holds a finding or a place its samples left undecided that no appeal
+    answers, or asked nothing, so a gate that blocks never fails open. A shadow
+    gate decides nothing here, whatever it found, or failed to ask beside one
+    that was.
     """
     if deterministic:
         return True
     if posted is None:
         return False
     evidence = posted.evidence
-    return bool(evidence.unanswered) or any(r.status is Status.BLOCKING and r.unheard for r in evidence.gates)
+    return (
+        posted.unasked
+        or bool(evidence.unanswered)
+        or any(r.status is Status.BLOCKING and r.unheard for r in evidence.gates)
+    )
