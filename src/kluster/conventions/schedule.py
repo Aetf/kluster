@@ -234,6 +234,21 @@ STATE_BACKEND_CHECKPOINT = ScheduledJob(
     playbook=Citation('docs/physical/state-backend.md', '6'),
 )
 
+#: The nodes' disk check (`components.monitoring.node_disks`): whether any
+#: node's kernel log, in the log store, holds a failed read or write of a disk.
+#: Hourly and cut off as the state backend's checks are, since it runs as they
+#: do: a run retries a dropped connection twice. The alerts name the check, and
+#: the run's log the node.
+NODE_DISK_CHECK = ScheduledJob(
+    alert='NodeDiskCheck',
+    does='节点磁盘读写检查',
+    means='有节点的内核报告磁盘读写出错，那块盘上的数据可能已经坏了；或者检查没能跑完。',
+    namespace=MONITORING_NAMESPACE,
+    cronjob='node-disk-check',
+    period=dt.timedelta(hours=1),
+    deadline=dt.timedelta(minutes=15),
+    playbook=Citation('docs/operations.md', '12.5'),
+)
 
 #: Every job whose CronJob and rules two components declare, as a row of the
 #: family: `components.monitoring.rules` derives the family's alerts from each
@@ -249,4 +264,5 @@ SCHEDULED_JOBS: Sequence[ScheduledJob] = (
     STATE_BACKEND_DUMPS,
     STATE_BACKEND_CERTIFICATE,
     STATE_BACKEND_CHECKPOINT,
+    NODE_DISK_CHECK,
 )

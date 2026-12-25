@@ -357,16 +357,17 @@ classes its objects fall into (§1.2):
     `VictoriaLogs` asks to find. The two newest days are
     kept whatever they take, so the bound holds while two days' lines
     fit in it. **A policy of its own admits to its port** the scraper,
-    the monitoring namespace's log agents and every other node, and
-    refuses every other pod, the namespace's own among them. Another
-    node is how an API server there arrives with the request of a
-    reader at the workstation, through its service proxy: under the
-    cluster's tunnel routing that request leaves its control plane from
-    the node's address in the pod range, which Cilium identifies as the
-    node rather than as the `kube-apiserver` identity. So every process
-    in another node's host network namespace reaches the port, which is
-    accepted under [threat-model.md](../threat-model.md) §4 on its
-    second clause, since such a process already holds its node. Nothing
+    the monitoring namespace's log agents, the check of the nodes' disks
+    below and every other node, and refuses every other pod, the
+    namespace's others among them. Another node is how an API server there
+    arrives with the request of a reader at the workstation, through its
+    service proxy: under the cluster's tunnel routing that request leaves
+    its control plane from the node's address in the pod range, which
+    Cilium identifies as the node rather than as the `kube-apiserver`
+    identity. So every process in another node's host network namespace
+    reaches the port, which is accepted under
+    [threat-model.md](../threat-model.md) §4 on its second clause, since
+    such a process already holds its node. Nothing
     narrower exists without a change to Cilium's configuration, which
     selects a node by its labels or its address only under settings the
     cilium component leaves off (`components/monitoring/logs.py`). That
@@ -483,6 +484,25 @@ classes its objects fall into (§1.2):
     physical/state-backend.md §6, which routes the finding the run's
     log names. A run is retried twice before it fails, since every
     check crosses the internet.
+    **The nodes' disks are checked every hour**, by a CronJob of the same
+    kind: `node-disk-check` runs a program of this repository, beside its
+    settings in a `ConfigMap`, in the `oci-sdk` image, as a free pod
+    (`components/monitoring/node_disks.py`). It asks the log store whether
+    any node's kernel reported a failed read or write of a disk. No series
+    shows one: the kernel's disk statistics count no error, and an
+    application that went on before its write failed is not told. The store
+    is asked twice, for such lines of the last three hours, and for the
+    times of each node's first and last line. So **a node with no line in
+    seven days fails the run too**, once the store reaches back that far.
+    A line that reached the store more than about two hours after its agent
+    read it can be behind every run, and is asked for by hand
+    (operations.md §12.5).
+    The check holds no credential. It prints each finding with the kernel's
+    own line and the playbook, and it cannot find its own log, which the
+    store holds as a container's and not as a node's kernel log. It is a row
+    of the family: a failed run raises `NodeDiskCheckFailed`, and a check
+    that has not passed in an hour and a half `NodeDiskCheckStale`
+    (operations.md §12.5).
     **The control planes and the workloads are read by readings defined
     once**
     (`lib/monitoring/readings.py`): each a name, a window, a

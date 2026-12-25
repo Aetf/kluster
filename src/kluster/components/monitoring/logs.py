@@ -38,12 +38,13 @@ start on a node, or what they buffered while the store was away. Its row
 says how the two figures were read (`memory.LOG_STORE`).
 
 **Who reaches its port** is a policy of its own (`policy_spec`): the scraper,
-the namespace's log agents, and every other node, which is how an API server
-on another node arrives with a reader's request through its service proxy.
-Every other pod is refused, the other pods of the monitoring namespace among
-them. The store's own node is the one peer no policy decides: Cilium admits
-it whatever the policies say (`kluster.lib.k8s.application_namespace`),
-which is how the kubelet's probes, and an API server on that node, arrive.
+the namespace's log agents, the pods the component names as its readers, and
+every other node, which is how an API server on another node arrives with a
+request of someone at the workstation, through its service proxy. Every other
+pod is refused, the other pods of the monitoring namespace among them. The
+store's own node is the one peer no policy decides: Cilium admits it whatever
+the policies say (`kluster.lib.k8s.application_namespace`), which is how the
+kubelet's probes, and an API server on that node, arrive.
 
 **An API server arrives as its node**, `REMOTE_NODE_ENTITY`, and not as the
 `kube-apiserver` identity. Under the cluster's tunnel routing
@@ -189,6 +190,7 @@ classes, with their source at VictoriaLogs v1.55.0:
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from fractions import Fraction
 from types import MappingProxyType
 
@@ -216,6 +218,7 @@ __all__ = (
     'STORE_DROPPED',
     'STORE_LABELS',
     'TOO_LONG_LINES',
+    'URL',
     'WORKLOAD',
     'agent_spec',
     'max_disk_bytes',
@@ -235,6 +238,9 @@ WORKLOAD = f'vlsingle-{NAME}'
 #: metrics at: VictoriaLogs' default, stated so that the policy and the store
 #: read one spelling of it.
 PORT = 9428
+
+#: Where the store answers, inside the cluster: its Service, at its port.
+URL = f'http://{WORKLOAD}.{conventions.MONITORING_NAMESPACE}.svc:{PORT}'
 
 #: How long the store keeps a line: the recent metrics store's retention.
 RETENTION = stores.RECENT_RETENTION
@@ -419,7 +425,7 @@ def agent_spec(*, image: ImagePin) -> dict[str, object]:
             'fileCollector.hostnameField': '',
         },
         'extraEnvs': [{'name': 'NODE_NAME', 'valueFrom': {'fieldRef': {'fieldPath': 'spec.nodeName'}}}],
-        'remoteWrite': [{'url': f'http://{WORKLOAD}.{conventions.MONITORING_NAMESPACE}.svc:{PORT}/insert/native'}],
+        'remoteWrite': [{'url': f'{URL}/insert/native'}],
         'remoteWriteSettings': {'maxDiskUsagePerURL': f'{BUFFER_GIB}GiB'},
         'priorityClassName': conventions.NODE_AGENT_PRIORITY_CLASS,
         'podMetadata': {'annotations': dict(conventions.ETCD_DISK_WRITER.pod_annotation)},
@@ -439,15 +445,17 @@ def agent_spec(*, image: ImagePin) -> dict[str, object]:
     }
 
 
-def policy_spec() -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
-    """The policy on the store's pods: its port, over TCP, to the scraper, the namespace's log agents and every other node.
+def policy_spec(*, readers: Sequence[conventions.PolicyPeer]) -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
+    """The policy on the store's pods: its port, over TCP, to the scraper, the namespace's log agents, `readers` and every other node.
 
-    Another node is how an API server there arrives with a reader's request,
-    and with it every process in that node's host network namespace (the
-    module's docstring says why nothing narrower exists). Each policy peer is matched
-    on its label and on its namespace, the label Cilium gives every endpoint
-    for it, so a pod of another namespace carrying the same label gains nothing. Default-deny on ingress is stated,
-    since imposing it is what the policy is for; on egress it is left off.
+    `readers` are pods that query the store. Another node is how an API server
+    there arrives with a request made at the workstation, and with it every
+    process in that node's host network namespace (the module's docstring says
+    why nothing narrower exists). Each policy peer is matched on its label and
+    on its namespace, the label Cilium gives every endpoint for it, so a pod of
+    another namespace carrying the same label gains nothing. Default-deny on
+    ingress is stated, since imposing it is what the policy is for; on egress
+    it is left off.
     """
     agents = conventions.PolicyPeer(conventions.MONITORING_NAMESPACE, AGENT_LABELS)
     port = [
@@ -455,15 +463,14 @@ def policy_spec() -> crds.cilium.v2.CiliumNetworkPolicySpecArgs:
             ports=[crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsPortsArgs(port=str(PORT), protocol='TCP')]
         )
     ]
-    scraper = conventions.SCRAPER
     return crds.cilium.v2.CiliumNetworkPolicySpecArgs(
-        description='Admit the scraper, the log agents and every other node to the log store, at its port alone.',
+        description='Admit the scraper, the log agents, the readers and every other node to the log store, at its port alone.',
         endpoint_selector=crds.cilium.v2.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels=dict(STORE_LABELS)),
         ingress=[
             crds.cilium.v2.CiliumNetworkPolicySpecIngressArgs(
                 from_endpoints=[
-                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=scraper.selector),
-                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=agents.selector),
+                    crds.cilium.v2.CiliumNetworkPolicySpecIngressFromEndpointsArgs(match_labels=peer.selector)
+                    for peer in (conventions.SCRAPER, agents, *readers)
                 ],
                 to_ports=port,
             ),

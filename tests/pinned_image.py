@@ -130,6 +130,8 @@ DEPLOYED = (
     'immich-server',
     'issue-receiver',
     'jellyfin',
+    'logs-agent',
+    'logs-store',
     'matrix',
     'metrics-backup',
     'metrics-bucket',

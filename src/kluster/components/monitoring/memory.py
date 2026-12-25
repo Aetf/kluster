@@ -12,8 +12,9 @@ bound on its caches beside its row (`LOG_STORE_CACHES`), and the recent
 store's row with the bound on a query beside it (`RECENT_QUERY_BOUND`). A
 job's container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
-`STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
-`VMRESTORE` for the restore that runs ahead of each store).
+`STATE_BACKEND_CHECKPOINT`, `NODE_DISK_CHECK`, `VMBACKUP`, `BUCKET_STEP`,
+`SNAPSHOT_STEP`, and `VMRESTORE` for the restore that runs ahead of each
+store).
 Every container carries a request and a limit of both, since the scheduler
 may place any of these pods on a cloud node (workloads.md §1), each built as
 `kluster.lib.k8s.Resources` on the basis it rests on. How the figures are
@@ -42,6 +43,7 @@ __all__ = (
     'LOG_STORE',
     'LOG_STORE_CACHES',
     'METRICS_SERVER_CHART',
+    'NODE_DISK_CHECK',
     'OCI_PULL',
     'RECENT_QUERIES_AT_ONCE',
     'RECENT_QUERY_BOUND',
@@ -527,6 +529,11 @@ STATE_BACKEND_CERTIFICATE = Resources(Memory(request=40, limit=128), _JOB_CPU, _
 #: that reading with room for the parse, and the limit `OCI_PULL`'s, an
 #: estimate.
 STATE_BACKEND_CHECKPOINT = Resources(Memory(request=72, limit=256), _JOB_CPU, _JOB)
+
+#: The nodes' disk check, a job's one container: the interpreter and the
+#: standard library's HTTP client, about 26 MiB resident at the end of a run,
+#: read in the image. The store holds what it answers to a few lines a node.
+NODE_DISK_CHECK = Resources(Memory(request=32, limit=128), _JOB_CPU, _JOB)
 
 #: `vmbackup`, in a store's backup job: it streams the snapshot's parts to the
 #: bucket over TLS. The request is VictoriaMetrics' tools' floor and the limit

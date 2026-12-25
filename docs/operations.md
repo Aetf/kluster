@@ -6785,6 +6785,7 @@ reads it from outside.
 | State-backend dump age, hourly | The cluster: the CronJob `state-backend-dumps` in `monitoring`, listing `pulumi-state/` (state-backend.md §6) | The list-only `B2 freshness key (state dumps)`, sealed | The family's rules (state-backend.md §6), then the cluster's check-in |
 | State-backend server certificate's expiry, hourly | The cluster: the CronJob `state-backend-certificate` in `monitoring`, reading the leaf off a Postgres STARTTLS handshake with the appliance (state-backend.md §6) | None: the box sends its certificate before anything authenticates | The family's rules (state-backend.md §6), then the cluster's check-in |
 | State-backend box against the checkpoint on `main`, hourly | The cluster: the CronJob `state-backend-checkpoint` in `monitoring`, reading which box OCI has the appliance's address assigned to against the box the checkpoint on the forge's `main` records, which it fetches as a public file (state-backend.md §6). It acts on nothing on GitHub, and its key reads identifiers the committed checkpoint already publishes | The `OCI API key (address reader)`, sealed (credentials.md §3) | The family's rules (state-backend.md §6), then the cluster's check-in |
+| Each node's kernel log for a disk's failed read or write, hourly | The cluster: the CronJob `node-disk-check` in `monitoring`, asking the log store, which holds every node's kernel log (declarative/cluster-infra.md §1, item 6). One job asks for every node, so none runs on the node it watches alone | None: the store asks for none, and its policy admits the check's pod | The family's rules (§12.5), then the cluster's check-in |
 | The kubeconfig copies' expiry, `KubeconfigCopyExpiring` | The cluster: a rule vmalert evaluates against the expiry `k8s-base` reads off its own copy, `conventions.cluster.KUBECONFIG_ALERT_MARGIN` ahead of it. It holds no credential, and it watches a date in `k8s-base`'s configuration rather than the cluster it runs on (§2.5) | None: the date is the certificate's public half | The cluster's check-in |
 | The other credential expiry tripwires | Each placed by the same rule. In the cluster, the state backend's server certificate is checked by the CronJob above, the kubeconfig copies' client certificate by the rule above, and every certificate cert-manager issues by the cert-manager row above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
 | etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
@@ -7305,6 +7306,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §12.2 here | `ClaimPending` |
 | §12.3 here, an entry each | `PoolMissing`; `PoolFilling` |
 | §12.4 here | `ClaimFilling` |
+| §12.5 here | `NodeDiskCheckStale`, `NodeDiskCheckFailed` |
 | §13.1 here | `ContainerRestartLoop` |
 | §13.2 here | `ContainerOomKilled` |
 | §13.3 here | `WorkloadShort` |
@@ -7347,7 +7349,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The mail relay's own alert (a queue that holds a message through two retry intervals) | §10.5 here |
 | The GPU canary (a run that was not handed the GPU, or could not do its work on it, or a canary gone stale), and whether an application's work ran on the GPU | §11 here |
-| The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
+| The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up; a disk's read or write that failed, by a node's kernel) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
@@ -10714,8 +10716,9 @@ transcode nobody watches anymore.
 
 What to do when a backed claim's last copy is empty, or when what it read
 goes unread (§12.1); when a claim gets no volume (§12.2); when a node's
-thin pool is missing or fills (§12.3); and when a claim of `local` fills
-(§12.4). The commands below run from the root of the checkout, with
+thin pool is missing or fills (§12.3); when a claim of `local` fills
+(§12.4); and when a node's kernel reports a failed read or write (§12.5).
+The commands below run from the root of the checkout, with
 `<namespace>` the claim's namespace.
 
 A backed claim is declared through `claim` on the application base under a
@@ -10762,8 +10765,8 @@ does not end so is no reading.
 the alert's issue rather than repeated: a partition `r-local` dropped alone
 and made again, and the physical volume of no group a cut-off making should
 leave; a driver whose readings stopped, and its return with its pod; a
-volume no object names read, and removed; a pool's metadata grown; and a
-claim of `local` grown.
+volume no object names read, and removed; a pool's metadata grown; a claim
+of `local` grown; and a volume whose filesystem shut down, mounted again.
 
 ### 12.1 A volume's empty copy
 
@@ -11524,6 +11527,170 @@ claim never raises it, since its figures are its node's disk's.
 5.  **Done when** `kub -n <namespace> get pvc <claim>` shows the new size
     under `CAPACITY` and the alert resolves.
 
+### 12.5 A node's kernel reported a failed read or write
+
+**Trigger: `NodeDiskCheckStale` and `NodeDiskCheckFailed`**, the
+scheduled-job family's two alerts on the CronJob `node-disk-check` in
+`monitoring`, both `routine` (`conventions.schedule.NODE_DISK_CHECK`, the
+rule in §4). Each hour the check asks the log store whether any node's
+kernel said in the last three hours that a disk failed a read or a write
+(`kluster.components.monitoring.node_disk_check`). A finding fails the run,
+so the alerts name the check, and the run's log names the node. **A write
+that failed is data already lost**: the application had been told that the
+write was done, unless it had asked for it to be on disk, and it reports
+nothing.
+
+1.  **Read the last run.** The first line lists the namespace's runs from the
+    oldest, the check's named `node-disk-check-<n>`, and the second prints
+    the log of one:
+
+        kub -n monitoring get jobs --sort-by=.metadata.creationTimestamp
+        kub -n monitoring logs job/<run>
+
+    `NodeDiskCheckStale` alone, with every listed run complete, is a job that
+    does not run: read the CronJob as §6.2's first step does. Each `FAILED`
+    line of a run that failed is one of:
+
+    -   **A node, a time and a line of its kernel's.** Go on with step 2.
+        The time is the kernel's own, and at most five lines of a node are
+        printed, the earliest first. A time well before the run is a line an
+        agent read late or sent again (§8.7): where this alert's issue
+        already holds the answer to it, there is nothing more to do.
+    -   **A node with no line of its kernel's log in 7 days.** Its disks are
+        not watched until its lines arrive again. Read whether Talos still
+        writes the file, `tal -n "$ADDR" read /var/log/kernel.log`, which a
+        release can move. Then read the log of the agent on that node (§15.1,
+        steps 1 and 2) and its flags for the file, `fileCollector` in
+        `kluster.components.monitoring.logs`.
+    -   **The log store, with no answer that can be read.** Nothing is known
+        of any node. A store that is down is read by §6.4 for its scrape,
+        `log-store`, and by §13.3 for its Deployment. One that runs and
+        refuses the query says why in the line. **Once it answers again, ask
+        it for the time it was away**, with step 3's query, its `_time:3h`
+        made `_time:[<from>, <to>]`, in UTC and ending `Z`: a run finds only
+        what the agents read in the last three hours, and the alert resolves
+        whatever they read before. `<from>` is an hour before the store went
+        away, since a line can have reached it after the last run that read
+        it. For a node the query prints, the run's own query over the same
+        time prints the lines, and they go to step 2. A node the uplink cut
+        off from the store for more than two hours is asked for in the same
+        way, since no run may have failed.
+2.  **Name what was hit.** The setup above, with `NODE` the node.
+
+    -   `dm-<n>` is a volume. The first line prints each volume's name with
+        its number `<n>`, and the second the claim that name is of:
+
+            node_lvm lvs -a --noheadings -o lv_name,lv_kernel_minor
+            volumes
+
+        The numbers are given out anew at a boot, so one read before the
+        node's last boot can be another volume's. Then every claim of the
+        node is what may have been hit.
+    -   A disk or a partition, `vdc` or `sda4`, is told by the partition's
+        label. This prints each partition of the node with its label, and its
+        first sector and the first past its end, counted as the kernel counts
+        the `sector` of a line, 512 bytes each. A line that names the whole
+        disk is of the partition its sector is in:
+
+            parts=$(tal -n "$ADDR" get discoveredvolumes -o json) && mise x -- jq -rs '.[] | select(.spec.partition_label) | "\(.metadata.id) \(.spec.partition_label)"' <<<"$parts" | while read -r part label; do
+              start=$(tal -n "$ADDR" read "/sys/class/block/$part/start" </dev/null) && size=$(tal -n "$ADDR" read "/sys/class/block/$part/size" </dev/null) && echo "$part $label $start $((start + size))"
+            done
+
+        The sectors are the kernel's own, since the offset Talos gives of a
+        partition that holds LVM is the volume's inside it. A partition whose
+        read failed prints an error and no line of its own. Sector 0 is in
+        none of them: the line is of a flush the disk failed, and any volume
+        written shortly before can have been hit.
+
+        -   **`r-local`** is the pool, on the worker's `vdc` and on a control
+            plane's boot volume, `sda`. It holds every volume of the node, and
+            the `dm-<n>` lines of the same second name the one. Without such a
+            line, any of them may have been hit.
+        -   **`EPHEMERAL`** is the node's own `/var`, `sda4` on a control plane
+            and `vda5` on the worker: images, logs, the claims of
+            `local-path`, and on a control plane etcd's data (cluster/nodes.md
+            §1.2). No claim of `local` is on it, and step 4 has its repair.
+        -   **`u-hath-cache`**, on the one node that carries it, holds the
+            cache of hath. It is a block volume of its own, `sdb`, mounted at
+            `/var/mnt/hath-cache` and in no pool, so `volumes` does not list
+            it.
+        -   Any other label is of Talos' own partitions, which go with their
+            disk: §3.1 replaces a control plane, and §3.2 the worker's `vda`.
+    -   `inode <n>` is a file of that volume. The second step of §12.1 prints
+        the pods that mount a claim, their containers and `<mountPath>`, and
+        an image that has `find` names the file:
+
+            kub -n <namespace> exec <pod> -c <container> -- find <mountPath> -xdev -inum <n>
+3.  **Read whether it goes on**: the first query the run's log prints, sent
+    by §8.7's `vl` in single quotes, with its `_time:3h` made `_time:1d`, and
+    its end from `| first` on made
+    `| stats by (node) count() lines, min(said) first, max(said) last`. It
+    prints each node's count of such lines in the day, and the time of the
+    first and of the last.
+
+    **On the worker, `vdc` is a file on the homelab host, so read first
+    whether the host refused the write**: physical/homelab-host.md §1, "The
+    dataset takes no direct write", names the property and what shows
+    such a write. Without it the host refuses further writes until it is set
+    again, and no alert of the host's says so. `vda` is a file there too, on
+    the host's root filesystem, which physical/homelab-host.md §7 reads.
+
+    -   **A line once**, or a few of one moment, and a node that is healthy
+        otherwise: go on with step 4.
+    -   **Lines that keep coming** are a disk that fails, and step 4 waits
+        for its repair. For the worker's disks that is the host's
+        (physical/homelab-host.md §7). A control plane's boot volume is
+        replaced with its node (§3.1). hath's volume is replaced alone, and
+        its node stays.
+    -   **`XFS (dm-<n>): … shut down`**: the volume refuses every read and
+        write until it is mounted again. Scale the workload that mounts it to
+        zero, wait until its pods are gone, and scale it back, since a pod
+        that starts beside the old one mounts the same dead filesystem. The
+        pod of a StatefulSet or of a database comes back only once the old
+        one is gone, and its delete is enough:
+
+            kub -n <namespace> scale deployment/<name> --replicas=0
+            kub -n <namespace> get pods
+            kub -n <namespace> scale deployment/<name> --replicas=<count>
+
+        A metrics store and the log store are not scaled, since their operator
+        sets the count back: their claims are given up, by step 6 of §6.2 and
+        by the end of §15.2.
+
+        **Whether it is alive again, the kernel says**, and not the pod, which
+        starts on a dead filesystem too:
+
+            tal -n "$ADDR" read /var/log/kernel.log | grep -F 'XFS (dm-<n>)' | tail -n 8
+
+        After the line of the shutdown it reads `Unmounting Filesystem`, then
+        `Mounting V5 Filesystem` with the same identifier, then
+        `Ending clean mount` or `Ending recovery`. Without the first of them
+        something still holds the dead filesystem: §12.1's second step prints
+        the pods that mount the claim, and the steps above are run again once
+        it prints none. Where the mount fails, the claim is restored, step 4.
+    -   **`XFS (dm-<n>): log record CRC mismatch`**: the volume does not
+        mount, so its pod does not start, and the claim is restored, step 4.
+4.  **Prove what was hit, or restore it.** Compare the file with its source,
+    or with the application's second copy. Without one to compare with, or
+    where the line is the filesystem's own rather than a file's, restore the
+    claim or the database from a backup **older than the line** (§3.8), since a
+    newer one can hold the damage. A read that failed has changed nothing: read
+    the file again, and restore it where it cannot be read.
+
+    -   **The node's own `/var`** is made again rather than proved, since
+        nothing compares it with what was written. On a control plane that is
+        §3.1's "EPHEMERAL made again in place", after which its etcd member
+        takes its data from the other two. On the worker it is the rebuild of
+        §3.2, which keeps the pool's disk. The claims of `local-path` on the
+        node go with either.
+    -   **hath's cache** is in no backup, since its redundancy is its
+        network (cluster/storage.md §3.3). What the client says of it is in
+        its log (§10.4).
+5.  **Done when** what was hit is proved whole or restored, and a day has
+    passed with no new line: step 3's query prints nothing for the node. The
+    alerts are no proof of either: they resolve about three hours after the
+    last line, whatever the data holds.
+
 ## 13. The workloads' playbooks
 
 What to do when a container or a workload the cluster runs does not
@@ -12029,10 +12196,10 @@ declared in `components.monitoring.logs`
 item 6): one `VictoriaLogs`, the `VLSingle` `logs`, whose Deployment and
 claim are `vlsingle-logs`, and an agent on every node, the DaemonSet
 `vlagent-logs` of the `VLAgent` `logs`. Each agent reads the kubelet's
-file of every container on its node and sends its lines to the store,
-keeping its position and a buffer of at most 1 GiB in
-`/var/lib/vlagent-data` on the node. The commands below run from the
-root of the checkout.
+file of every container on its node, and Talos' file of the node's kernel
+log, and sends their lines to the store, keeping its position and a
+buffer of at most 1 GiB in `/var/lib/vlagent-data` on the node. The
+commands below run from the root of the checkout.
 
 ### 15.1 Lines lost on their way into the log store
 
@@ -12040,8 +12207,11 @@ root of the checkout.
 the last 30 minutes, under the `job`, the `node` and the `reason` the
 alert carries: an agent's, `log-agent`, with the node it runs on, or the
 store's, `log-store`, with none. A lost line is not in the store and
-never will be. While the pod that wrote it stands, the kubelet's file of
-it is where it can still be read, on its node (§8.7).
+never will be. It can still be read on its node (§8.7): a container's in
+the kubelet's file of it, while the pod that wrote it stands, and the
+kernel's in the file Talos keeps, `/var/log/kernel.log`, or the one before
+it. The count does not say which of the two was lost, and the agent's log
+names the file.
 
 **The reasons**:
 
@@ -12089,8 +12259,8 @@ it is where it can still be read, on its node (§8.7).
    away for. A refusal after a release is the agent and the store at
    two releases: their pins move together, in one renovate group
    (`renovate.json5`), and a refusal outside one is read in the store's
-   log. A line too long, unreadable or stamped wrong is its container's,
-   and the repair, if any, is in the application that writes it.
+   log. A container's line that is too long, unreadable or stamped wrong
+   is repaired, if at all, in the application that writes it.
 4. **Confirm**: the count reads 0 over 30 minutes, and the alert
    resolves 30 minutes after the last loss.
 
@@ -12115,20 +12285,23 @@ whose pool has room.
    on another node, nothing below applies.
 2. **Take out what is still wanted**, while the store runs. After the
    `Node` is deleted its lines are gone, but for what each remaining
-   node's kubelet still holds of its own pods. §8.7 reads both. The store
+   node still holds: its kubelet's files of its own pods, and its kernel
+   log. §8.7 reads all of them. The store
    ends a query at 30 seconds, so a wide one is asked a day at a time.
 3. **From the drain to the delete of the `Node`** the store is pending,
    since its claim holds it to the drained node, and so is one whose node
    was lost. The agents on the other nodes keep what they read and deliver
    it once the store answers. A drain leaves the node's own agent running
    (`--ignore-daemonsets`), and what it still holds goes with the node.
-   The new node's agent starts with nothing and reads its pods' files from
-   their start.
+   The new node's agent starts with nothing and reads its pods' files, and
+   its kernel log, from their start.
 4. **Confirm**: `mise x -- kubectl -n monitoring get vlsingle logs`
    reads `operational`,
    `mise x -- kubectl -n monitoring get pvc vlsingle-logs` reads `Bound`
    at an age since the delete, and `ScrapeTargetDown` for `log-store` is
-   silent.
+   silent. A disk's failed write that a kernel reported while the store was
+   away is found by no run of the check of the nodes' disks: ask the store
+   for that time as §12.5's first step says.
 
 **To give the claim up while its node stands**, which empties the store:
 

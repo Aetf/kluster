@@ -44,22 +44,22 @@ backup is a row of the scheduled-job family
 raises `MetricsBackupStale`, and one whose last run failed
 `MetricsBackupFailed` (`rules`).
 
-**A log store keeps for a month the lines containers write** (`logs`):
-a VictoriaLogs, a `VLSingle` the component declares, on a claim of `local`
-in the same blockio class, which drops its oldest day at a bound derived from
-its claim's size, and is backed up nowhere: one whose claim is made again
-starts empty. On every node an agent of a `VLAgent` the component declares
-reads the kubelet's file of each run of each container there and sends its
-lines to the store, keeping its position and a buffer bounded at a GiB in a
-directory on the node's disk, in the same blockio class. A line an agent or
-the store counts as dropped raises `LogsDropped` (`rules`), and one lost any
-other way raises nothing (`logs`). A policy of its own admits to its port the
-scraper, the namespace's log agents and every other node, and refuses every
-other pod. Another node is how an API server there arrives
-with the request of a reader at the workstation, so every process in that
-node's host network namespace reaches the port: Cilium tells such a request
-by its node alone, and nothing narrower exists without a change to Cilium's
-configuration (`logs`).
+**A log store keeps for a month the lines containers and the nodes' kernels
+write** (`logs`): a VictoriaLogs, a `VLSingle` the component declares, on a
+claim of `local` in the same blockio class, which drops its oldest day at a
+bound derived from its claim's size, and is backed up nowhere: one whose claim
+is made again starts empty. On every node an agent of a `VLAgent` the component
+declares reads the kubelet's file of each run of each container there, and
+Talos' of the node's kernel log, and sends their lines to the store, keeping
+its position and a buffer bounded at a GiB in a directory on the node's disk,
+in the same blockio class. A line an agent or the store counts as dropped
+raises `LogsDropped` (`rules`), and one lost any other way raises nothing
+(`logs`). A policy of its own admits to its port the scraper, the namespace's
+log agents, the nodes' disk check and every other node, and refuses every other
+pod. Another node is how an API server there arrives with the request of a
+reader at the workstation, so every process in that node's host network
+namespace reaches the port: Cilium tells such a request by its node alone, and
+nothing narrower exists without a change to Cilium's configuration (`logs`).
 
 **OCI's volume and VNIC series are pulled into the stores every hour**
 (`oci_metrics`): a CronJob runs `oci_pull`, a program of this repository
@@ -86,6 +86,16 @@ is a row of the scheduled-job family (`conventions.schedule.STATE_BACKEND_DUMPS`
 `STATE_BACKEND_CERTIFICATE`, `STATE_BACKEND_CHECKPOINT`): a `…Failed` alert for
 a run that failed, and a `…Stale` alert for a check that has not passed in an
 hour and a half, all naming physical/state-backend.md §6.
+
+**The nodes' disks are checked every hour** (`node_disks`): the CronJob
+`node-disk-check` runs `node_disk_check`, a program of this repository rendered
+into a ConfigMap, in the same `oci-sdk` image, and asks the log store whether
+any node's kernel reported a read or a write of a disk that failed. It needs
+no credential. It is a row of the scheduled-job family
+(`conventions.schedule.NODE_DISK_CHECK`): a finding, a store that does not
+answer, or a node whose kernel log stopped arriving raises
+`NodeDiskCheckFailed`, and a check that has not passed in an hour and a half
+`NodeDiskCheckStale` (`rules`).
 
 **What the chart would install that this cluster does not** is switched off
 (`stack_values`): the sync job, a Helm hook that fetches rules and dashboards
@@ -259,6 +269,7 @@ from kluster.components.monitoring import (
     issues,
     logs,
     memory,
+    node_disks,
     oci_metrics,
     rules,
     state_backend,
@@ -918,8 +929,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     output, read through `kluster.lib.stack_volumes`; and `vnic_ids`, its
     `vnic_ids` output, read through `kluster.lib.stack_vnics`.
     `oci_sdk_image` is the pin it runs, and the pin the state backend's
-    certificate check and checkpoint reading run. `dumps_image` is the pin the
-    state backend's dump-age check runs, rclone's.
+    certificate check and checkpoint reading and the nodes' disk check run.
+    `dumps_image` is the pin the state backend's dump-age check runs, rclone's.
 
     `freshness_key` is the ciphertext the stack's configuration holds for
     `conventions.sealed.B2_FRESHNESS_DUMPS`, which the dump-age check reads,
@@ -1315,7 +1326,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         self.log_store_policy = crds.cilium.v2.CiliumNetworkPolicy(
             f'{name}-{logs.NAME}-policy',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=logs.WORKLOAD, namespace=self.namespace.metadata.name),
-            spec=logs.policy_spec(),
+            spec=logs.policy_spec(readers=[node_disks.READER]),
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
 
@@ -1417,6 +1428,24 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                 image=oci_sdk_image, checks=self.state_backend_checks.metadata.name, constraints=UNCONSTRAINED
             ),
             opts=self.child_opts(depends_on=[self.state_backend_checks, self.address_reader_key]),
+        )
+
+        self.node_disk_program = immutable_config_map(
+            f'{name}-{schedule.NODE_DISK_CHECK.cronjob}',
+            namespace=self.namespace.metadata.name,
+            data=node_disks.files(),
+            opts=self.child_opts(depends_on=[self.namespace]),
+        )
+        # Behind the store it asks, the policy that admits it there, and what its pod mounts.
+        self.node_disk_check = k8s.batch.v1.CronJob(
+            f'{name}-{schedule.NODE_DISK_CHECK.cronjob}',
+            metadata=k8s.meta.v1.ObjectMetaArgs(
+                name=schedule.NODE_DISK_CHECK.cronjob, namespace=self.namespace.metadata.name
+            ),
+            spec=node_disks.cronjob_spec(
+                image=oci_sdk_image, program=self.node_disk_program.metadata.name, constraints=UNCONSTRAINED
+            ),
+            opts=self.child_opts(depends_on=[self.log_store, self.log_store_policy, self.node_disk_program]),
         )
 
         self.register_outputs({})
