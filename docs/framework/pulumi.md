@@ -737,7 +737,10 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     wherever it stands, since `pulumi` takes a flag between a command's
     words: `stack --color=never import` is a `stack import`.
 -   Exit 2 is a refusal, a failed preview, or a committed checkpoint that
-    failed its checks. Exit 5 is a committed checkpoint that was written
+    failed its checks. A preview that fails because a platform refuses the
+    credential the state records is a rotation without its last step
+    ([credentials.md](../credentials.md) §4, "An operator stack's state").
+    Exit 5 is a committed checkpoint that was written
     and checked and did not land (below). A passed-through `pulumi`
     killed by signal N exits 128+N, as a shell reports it
     (`manual_run.exit_status`).

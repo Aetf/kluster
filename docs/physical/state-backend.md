@@ -1901,8 +1901,8 @@ The statuses are an interface, so a script can branch on them
 | --- | --- | --- |
 | `0` | Nothing planned, or what was planned applied, and the backend serves its stacks. | Where the run wrote a checkpoint, review and merge the pull request it names. |
 | other | `pulumi up` itself failed, and the backend serves its stacks: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
-| `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. |
-| `2` | A refusal, a failed preview or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, under `--force` or `--replace` a `deploy` run that is not over or a forge that does not say ("Replacing the box"), no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. Where the preview failed, the cause is in the messages above the refusal. |
+| `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. No `up` is run for a plan that deletes the image the box was launched from ("Replacing the box" below), nor for an `update` of `state-backend-fcos-<release>` alone ("Rotating a provider's credential" below). |
+| `2` | A refusal, a failed preview or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, under `--force` or `--replace` a `deploy` run that is not over or a forge that does not say ("Replacing the box"), no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. Where the preview failed, the cause is in the messages above the refusal: a provider that refuses its credential is "Rotating a provider's credential" below. |
 | `3` | The estate's backend answers and serves no stack: a box owed a restore, or a site before its first `pulumi stack init`. | `state-backend restore <file>` of the dump the replacement took or of the newest nightly one, whichever carries the later time in its name; a new site needs only its first `stack init`. |
 | `4` | The estate's backend does not answer at the address the run names. | `state-backend ssh` reaches the box for diagnosis (§6); after a replacement whose box has not served its stacks yet, "Replacing the box" below, and otherwise "Losing it". |
 | `5` | The run wrote its checkpoint and the checks passed, and the checkpoint did not land: the commit, the push or the pull request failed. | Read the refusal: `operator-stack state-backend land --issue N` where it names it; a branch another run holds takes the reconcile it names. |
@@ -2036,6 +2036,80 @@ Because the OS and Postgres both follow their streams automatically, and
 because the machine carries nothing that `pg_dump` plus a replacement cannot
 rebuild, "the repo describes the box" stays true without a configuration agent
 to enforce it.
+
+#### Rotating a provider's credential
+
+The stack's state records each provider with the credential it last ran
+under, OCI's API key and B2's management key, and the refresh of every
+`plan` and `up` reads under the recorded one. The mint of either retires
+the old key in the run that delivers the new one (credentials.md §4). From
+then until the state holds the new one, `plan` and `up` fail in the
+refresh and write nothing. OCI's errors then read `401-NotAuthenticated`,
+and B2's end in `(unauthorized)`. So a rotation has a step of its own:
+
+1.  **Before the mint**, `operator-stack state-backend plan` exits 0 or 1,
+    and creates, deletes or replaces no provider. Where it does, that
+    change is applied first or reverted on `main`: step 3 cannot run
+    beside it, and no `plan` can once the old key is gone. **Nothing else
+    that it plans is applied for the rotation's sake**, since step 3
+    leaves it as it is. Where the Fedora CoreOS pin has moved, an `up`
+    here can delete the old image under its box ("Replacing the box",
+    below), so a provider's change is then reverted and not applied. Where
+    `plan` names a landing, that one merges first, since step 3 is refused
+    while it stands. And no rotation begins while "Replacing the box" holds
+    the merges, since the two pull requests of steps 2 and 3 have to merge.
+2.  The mint, `credentials derived oci-state-backend mint` or
+    `credentials derived b2-state-backend-management mint`, and a commit
+    of the stack file it wrote.
+3.  **At once, the new credential goes into the state**:
+
+        operator-stack state-backend pulumi --issue N up --target '**pulumi:providers:*::*'
+
+    Its preview lists `state-backend-oci`, `state-backend-b2` or both as
+    an `update` and a step of no other resource, and it asks before it
+    applies. The checkpoint lands like any other. The pull request of the
+    stack file merges no later than the checkpoint's: an `up` from a
+    `main` without it writes the retired key back into the state. One run
+    serves both mints.
+4.  `operator-stack state-backend plan` reads the platforms again, and
+    plans no more than at step 1. After the OCI mint there is one more, an
+    `update` of `state-backend-fcos-<release>`: the object is marked with
+    the credential it was last written under. The next `up --issue N`,
+    whatever it is for, moves the mark and uploads nothing. None is made
+    for the mark alone, since it can delete the old image, as at step 1.
+
+**Step 3 is an `up` without a refresh, aimed at the providers alone.** It
+reads the platforms only for the lookups the program makes, under the new
+credential, and creates, replaces and deletes no other resource, the box
+included, whatever else the program has changed: that waits in the next
+`plan`. The driver holds it as it holds every `pulumi` command it passes
+through: the working copy at the forge's `main`, no landing standing, the
+stack's lock, and the checks of the checkpoint before it lands. It does
+not ask the backend, so it never exits `3` or `4`, and a `0` of it does
+not say that the backend serves its stacks. The target is what keeps the
+box out of it: the same command without `--target` goes past the gate that
+names what moved, and only the hook on the box then stops its delete.
+
+**Where its preview is another**, answer no and read which:
+
+-   **A provider is listed as a create, a delete or a replacement, or the
+    error ends in `due to a change of providers mixed with --target`.** That
+    is a changed declaration of the provider and no rotation. The step is
+    not run, with `--skip-preview` or without: it would leave the state
+    with resources under a provider that is on its way out. Revert the
+    change on `main`, run the step, and put the change back after it.
+-   **The provider is listed as an `update`, and the preview fails**,
+    either because a resource `will be destroyed but was not specified in
+    --target list`, one that the program no longer declares or the old
+    copy of a replaced one, or because the program looks up a box that OCI
+    no longer has (`has 0 attached network interfaces`). Nothing is
+    written. The same command with `--skip-preview` asks nothing, writes
+    the providers, ends on the same error with exit 1 and deletes nothing,
+    and `plan` and `up` then run again. **Take neither way out that the
+    error itself offers**, to `include resource in --target list or pass
+    --target-dependents`. A resource that is named is deleted, and every
+    resource of the stack depends on a provider, so `--target-dependents`
+    applies the whole program past the gate.
 
 #### Replacing the box
 

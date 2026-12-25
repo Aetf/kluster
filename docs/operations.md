@@ -195,12 +195,15 @@ which is what lets a recovery's preview past the health gate in
 delete running the binding the state recorded, by name. For each, the
 review reads what the engine does under a targeted run (`--replace`,
 `--target-replace`), a refresh (`pulumi refresh`, `--refresh`) and a
-`destroy`. The review of the CLI's pin, which travels in the `toolchain`
-group and waits for a person, reads the changelog between the two
-versions for each of them and says on the pull request what it found
-for each; so does the review of an SDK bump that waits for a person. An
-SDK relock inside its bounds merges through noop-automerge, read by no
-one. The SDK carries the options to the engine, which decides what to do
+`destroy`. It reads the changelog for `--target` and its patterns as
+well, which the step that writes a rotated credential rests on
+(physical/state-backend.md §7.5, "Rotating a provider's credential").
+The review of the CLI's pin, which travels in the `toolchain` group and
+waits for a person, reads the changelog between the two versions for
+each of them and says on the pull request what it found for each; so
+does the review of an SDK bump that waits for a person. An SDK relock
+inside its bounds merges through noop-automerge, read by no one. The SDK
+carries the options to the engine, which decides what to do
 with them. A hook is the one the SDK runs itself: it calls the function
 with the arguments it builds from the engine's request. On a relock,
 `tests/test_homelab_engine.py`'s rebuild cases run a `before_delete`
@@ -5412,7 +5415,7 @@ With the setup above:
         control plane, none a learner.
     9.  **The stacks agree with the cluster.**
         `mise x uv -- uv run ci-stack physical preview --expect-no-changes`
-        passes. `mise x uv -- uv run ci-stack k8s-base preview --refresh --diff`,
+        passes. `mise x uv -- uv run ci-stack k8s-base preview --refresh --run-program --diff`,
         and the same for `apps`, plan the addresses §3.1 names for a
         re-created node, the `internet` pool's blocks and the Gateways'
         addresses in `k8s-base` and the addresses of the Services the
@@ -6099,7 +6102,7 @@ With the setup above:
         mise x uv -- uv run backup-bucket hide <namespace> --database <name> --live
         kub patch pv "$V" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'
         kub apply -f .claude/<name>-1.json
-        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh "${U[@]/#/--target=}"
+        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh --run-program "${U[@]/#/--target=}"
 
     Once the `Cluster` reads `Ready`, a base backup is the first thing in
     its archive, and `make-again` gives the application back behind it:
@@ -6386,7 +6389,7 @@ With the setup above:
         tal -n "$CPS" version --short
         credentials derived oci-physical read "$(ocid oci:Core/publicIp:PublicIp kluster-nlb-address)"
         curl --noproxy '*' --resolve <name>:443:"$NEW" -sS -o /dev/null -w '%{http_code}\n' https://<name>/
-        mise x uv -- uv run ci-stack physical preview --refresh --diff
+        mise x uv -- uv run ci-stack physical preview --refresh --run-program --diff
 
     The API and every control plane answer at the new address; the
     address reads `ASSIGNED`; a public name on `internet-gw` answers at

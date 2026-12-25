@@ -44,10 +44,13 @@ stack's committed configuration, `githubAdminToken` in
 Cloudflare or OCI credentials beside it is only how the value is
 obtained. GitHub publishes no API that creates a personal access token,
 so no seed mints it and no command can rotate it unattended: it is made
-on the account's own settings page, `credentials derived github-admin
-record` takes it from there into the stack file, and a rotation is that
-console visit plus that command plus deleting the superseded token on
-the same page. It is not an account root — the account root is the
+on the account's own settings page, and `credentials derived github-admin
+record` takes it from there into the stack file. A rotation is that
+console visit, that command, the step that writes the new token into the
+stack's state ([credentials.md](../credentials.md) §4, "An operator
+stack's state"), and only then the superseded token deleted on the same
+page, since every `plan` and `up` first reads the forge under the token
+the state holds. It is not an account root — the account root is the
 GitHub login behind that page, which stays in the personal estate and
 which nothing in this repository opens.
 

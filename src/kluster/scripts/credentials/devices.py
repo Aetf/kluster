@@ -361,9 +361,12 @@ DEVICES: dict[str, Device] = {
                 '  settings that never clears.\n'
                 '  GitHub publishes no API that creates a personal access token, so\n'
                 '  this page is the only thing that can make one and nothing here\n'
-                '  can mint a successor: re-running this command with a token made\n'
-                '  there is the whole of a rotation, and the superseded token is\n'
-                '  deleted on the same page.\n'
+                '  can mint a successor. A rotation is a token made there and given\n'
+                "  to this command, then the step that writes it into the stack's\n"
+                '  state, under which every `plan` and `up` first reads the forge:\n'
+                "    operator-stack github pulumi up --target '**pulumi:providers:*::*'\n"
+                '  and only then the superseded token deleted on the same page\n'
+                '  (credentials.md §4).\n'
                 '  It administers those repositories — settings, contents, branch\n'
                 '  protection, Environments — and so can unguard `main`, which is\n'
                 '  why no workflow names the `github` stack at all\n'
