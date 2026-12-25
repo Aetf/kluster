@@ -56,7 +56,6 @@ from pulumi.runtime import rpc
 from kluster import conventions
 from kluster.conventions import schedule
 from kluster.lib import Refused, stack_addresses, versions, workstation
-from kluster.lib.monitoring.vmsingle import store_workload
 from kluster.lib.secret import Secret
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
@@ -3064,21 +3063,50 @@ def _host_memory(ctx: Context) -> str:
     return f'{int(found[1]) / (1 << 20):.1f} GiB' if found else 'not read from here'
 
 
+#: How long a metrics store may stay in `Init` with nothing more of it restored. What comes in no byte is shorter: its
+#: pod placed and its images pulled, the five minutes at most before the kubelet starts a failed container again, the
+#: last files synced to the disk, and the store opened on them.
+STANDS_STILL = dt.timedelta(minutes=30)
+#: The pause between two reads of a restore, in seconds, and how many reads go by from one line that says how far it is to the next.
+RESTORE_PAUSE, READS_A_LINE = 60.0, 15
+
+
 def _stores(ctx: Context) -> Verdict:
-    namespace = HISTORY_BACKUP.namespace
-    out_of_init = [
-        ctx.kubectl(
-            '-n',
-            namespace,
-            'rollout',
-            'status',
-            f'deployment/{store_workload(store)}',
-            '--timeout=30m',
-            mode=Mode.SHOWN,
-        ).ok
-        for store in schedule.METRICS_BACKUPS
-    ]
+    # Each is waited for, so that one that stands still does not hide how the other fares.
+    out_of_init = [_starts(ctx, store) for store in schedule.METRICS_BACKUPS]
     return _verdict(all(out_of_init))
+
+
+def _starts(ctx: Context, store: str) -> bool:
+    """Whether the metrics store `store` starts, waited for as long as its restore moves; refused where the cluster has not answered for as long as one may stand still."""
+    cluster, furthest, moved = ctx.cluster(), None, ctx.clock()
+    reads = 0
+    while True:
+        started, fetched = None, None
+        try:
+            started = cluster.available(stores.metrics_store(store))
+            if started:
+                ctx.note(f'the {store} store has started')
+                return True
+            fetched = stores.metrics_fetched(cluster, store)
+            said = 'its log names nothing fetched yet' if fetched is None else fetched.said
+        except Refused as exc:
+            said = str(exc)
+        if fetched is not None and fetched.beyond(furthest):
+            furthest, moved = fetched, ctx.clock()
+        if ctx.clock() - moved >= STANDS_STILL:
+            if started is None:
+                # The restore may have moved all the while.
+                raise Refused(f'whether the {store} store has started is not read: {said}; `drill rebuild` waits again')
+            ctx.note(
+                f'the {store} store has not started, and in {STANDS_STILL} its restore came no further: {said}. '
+                'operations.md §6.2 step 7 reads why, and `drill rebuild` waits again'
+            )
+            return False
+        if reads % READS_A_LINE == 0:
+            ctx.note(f'waiting for the {store} store, as long as its restore moves: {said}')
+        reads += 1
+        ctx.pause(RESTORE_PAUSE)
 
 
 def _came_back(ctx: Context) -> Verdict:

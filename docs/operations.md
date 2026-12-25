@@ -4875,6 +4875,28 @@ With the setup above:
     one that started without a restore holds the rebuilt cluster's own
     samples alone. Its rows are not judged.
 
+    **A metrics store is waited for as long as its restore moves**,
+    however long that is, and stops the step once nothing more of it has
+    come in for half an hour. Each minute the drill reads how far the
+    restore is, off the log of the store's `restore` container, and each
+    quarter of an hour it prints that, with the time `vmrestore` takes
+    the rest to be. A restore that starts again keeps every file it had
+    finished, and is held to what it still lacked then. One that stands
+    still is §6.2's step 7, and `drill rebuild` then waits again. A
+    cluster that does not answer for that long is no reading, and the
+    step is run again.
+
+    **How long a restore takes is a size over a rate.** The size is what
+    the store's last backup holds, which step 3 prints. After an actual
+    loss it is read off the drill's lines on the restore, which name it.
+    The rate is that of the node the store is placed on
+    (cluster/storage.md §5). A control plane holds it to 0.8 MB a
+    second, about 20 minutes for each GB. On the worker nothing caps it,
+    and it was 12.6 MB a second on 2026-12-20, less than a minute and a
+    half for each GB. The two stores restore side by side, so the longer
+    of the two is the wait. The history's grows with every day it has
+    kept, until it holds its two years.
+
     **Then the drill stops the peak recorder**, and imports what it
     recorded into the history store, which prints the lines written for
     each control plane (§8.5). The import refuses while vmagent still

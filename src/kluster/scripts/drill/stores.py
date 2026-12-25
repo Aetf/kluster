@@ -71,6 +71,11 @@ TAKEN = re.compile(r' at (.+?) by ')
 BACKED_UP = re.compile(r'backed up (?P<bytes>\d+) bytes in ')
 RESTORED = re.compile(r'restored (?P<bytes>\d+) bytes from backup in ')
 
+#: What `vmrestore` says every ten seconds of a restore, and once more at its end: how much it has fetched of what this
+#: start of it lacked, and how long it takes the rest to be (`lib/backup/actions/restore.go`). The bytes the claim uses
+#: do not say it: a file is given its whole size before the first of it is fetched.
+FETCHED = re.compile(r'(downloaded \S+ out of (?P<lacked>\S+) bytes \((?P<percent>[\d.]+)%\)).*(; estimated .*)')
+
 #: The init container of a metrics store that runs `vmrestore`.
 RESTORE_CONTAINER = 'restore'
 
@@ -117,6 +122,15 @@ class Kubectl(live.Kubectl):
         return self._run(
             'logs', '-n', ref.namespace, f'{KINDS[ref.kind]}/{ref.name}', *named, '--tail=-1', what=f'the log of {ref}'
         )
+
+    def available(self, deployment: Ref) -> bool:
+        """Whether `deployment` is `Available`, which one of a single replica is once that pod is up, however long that took: `rollout status` fails once the deadline a Deployment sets its rollout has passed."""
+        printed = self._run(
+            'get', '-n', deployment.namespace, KINDS[deployment.kind], deployment.name, '-o', 'json',
+            what=f'the reading of {deployment}',
+        )  # fmt: skip
+        conditions = items(json.loads(printed), 'status', 'conditions')
+        return any(at(it, 'type') == 'Available' and at(it, 'status') == 'True' for it in conditions)
 
     def secret_owners(self) -> Mapping[tuple[str, str], tuple[str, ...]]:
         """The uids of what owns each Secret, by its namespace and name; its values are not printed."""
@@ -588,10 +602,41 @@ def database_back(cluster: Kubectl, held: Live, database: str, last: Mapping[str
     return Back(store, Verdict.FAIL, said, LastCopyShortfall(lacks, against, reached))
 
 
+def metrics_store(store: str) -> Ref:
+    """The Deployment of the metrics store `store`."""
+    return Ref(METRICS_BACKUPS[store].namespace, DEPLOYMENT, store_workload(store))
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """How far the restore of a metrics store is."""
+
+    lacked: str
+    """What its container had still to fetch as it started."""
+    percent: float
+    """How much of that it has fetched."""
+    said: str
+
+    def beyond(self, furthest: Fetched | None) -> bool:
+        """Whether more is restored than at `furthest`.
+
+        A restore that starts again keeps each file it had finished and
+        fetches the others anew. So it is further on where it lacks another
+        amount, which on one claim is only ever less, and one that dies at
+        one place each time comes no further.
+        """
+        return furthest is None or self.lacked != furthest.lacked or self.percent > furthest.percent
+
+
+def metrics_fetched(cluster: Kubectl, store: str) -> Fetched | None:
+    """How far the restore of the metrics store `store` says it is, or None where it has fetched nothing yet."""
+    said = list(FETCHED.finditer(cluster.said(metrics_store(store), RESTORE_CONTAINER)))
+    return Fetched(said[-1]['lacked'], float(said[-1]['percent']), said[-1][1] + said[-1][4]) if said else None
+
+
 def metrics_restored(cluster: Kubectl, store: str) -> int | None:
     """The bytes the metrics store `store` says it restored before it started, or None where its pod's log names none."""
-    workload = Ref(METRICS_BACKUPS[store].namespace, DEPLOYMENT, store_workload(store))
-    size = RESTORED.search(cluster.said(workload, RESTORE_CONTAINER))
+    size = RESTORED.search(cluster.said(metrics_store(store), RESTORE_CONTAINER))
     return int(size['bytes']) if size else None
 
 

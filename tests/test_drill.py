@@ -29,11 +29,12 @@ import signal
 import sys
 import time
 import tomllib
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast, override
 
+import image_busybox
 import process_sessions
 import pytest
 import pytest_asyncio
@@ -578,6 +579,11 @@ DECLARED_STORES = {it.name: it.workload for it in monitoring_stores.stores(STACK
 METRICS_NAMESPACE = steps.HISTORY_BACKUP.namespace
 
 
+def _deployed(*, available: bool) -> str:
+    """A Deployment as `kubectl` prints it, whose pods are up or are not."""
+    return json.dumps({'status': {'conditions': [{'type': 'Available', 'status': str(available)}]}})
+
+
 @dataclass
 class Stores:
     """The cluster that holds them, as `kubectl` reads and changes it: each whole reading of it finds it one step on.
@@ -634,7 +640,7 @@ class Stores:
             ('create', '-f', '-'): self._create_backup,
             ('exec',): self._query,
             ('logs',): self._log,
-            ('rollout', 'status'): self._rollout,
+            ('get', KINDS[DEPLOYMENT]): self._deployment,
         }
         for words, reply in answers.items():
             self.stand.answer('kubectl', *words, reply=reply)
@@ -742,11 +748,11 @@ class Stores:
             return done(self.position)
         return done()
 
-    def _rollout(self, argv: tuple[str, ...]) -> Completed:
-        """A metrics store's Deployment comes out of its restore; any other Deployment does not exist."""
-        (name,) = [word.removeprefix('deployment/') for word in argv if word.startswith('deployment/')]
+    def _deployment(self, argv: tuple[str, ...]) -> Completed:
+        """A metrics store's Deployment, which has come out of its restore; any other Deployment does not exist."""
+        name = argv[argv.index(KINDS[DEPLOYMENT]) + 1]
         if name in DECLARED_STORES.values():
-            return done(f'deployment "{name}" successfully rolled out\n')
+            return done(_deployed(available=True))
         return done(exit=1, err=f'Error from server (NotFound): deployments.apps "{name}" not found\n')
 
     def _log(self, argv: tuple[str, ...]) -> Completed:
@@ -3766,6 +3772,115 @@ def _step_9_estate(drill: Drill) -> None:
     drill.directory.mkdir(parents=True, exist_ok=True)
     _ = (drill.checkout / steps.PEAKS).write_text('a line\n')
     stand.answer('perf', 'import', reply=done())
+
+
+def _fetched(lacked: str, percent: float) -> str:
+    return (
+        f'downloaded 1Gi out of {lacked} bytes ({percent:.2f}%) from S3{{bucket: "b", dir: "d"}} to fslocal "/d" in '
+        '10.1s; estimated time to completion: 1h2m3.4s\n'
+    )
+
+
+#: A minute in which the API server does not answer.
+AWAY = None
+
+
+def _restoring(drill: Drill, restore: Iterable[str | None]) -> None:
+    """The history store as step 9 meets it: `restore` is what its restore logs minute by minute, and it is up behind the last."""
+    _step_9_estate(drill)
+    store, minutes, log = DECLARED_STORES[conventions.HISTORY_STORE], iter(restore), ''
+
+    def deployment(_: tuple[str, ...]) -> Completed:
+        nonlocal log
+        drill.now += dt.timedelta(minutes=1)
+        try:
+            logged = next(minutes)
+        except StopIteration:
+            log = 'restored 4863344721 bytes from backup in 1.0 seconds'
+            return done(_deployed(available=True))
+        if logged is None:
+            return done(exit=1, err='The connection to the server 192.0.2.1:6443 was refused')
+        log += logged
+        return done(_deployed(available=False))
+
+    drill.stand.answer('kubectl', 'get', KINDS[DEPLOYMENT], store, reply=deployment)
+    drill.stand.answer('kubectl', 'logs', f'{KINDS[DEPLOYMENT]}/{store}', reply=lambda _: done(log))
+
+
+@pytest.mark.parametrize(
+    'restore',
+    [
+        [_fetched('24Gi', minute / 100) for minute in range(8 * 60)],
+        # Its container failed after three hours, and fetches anew each file it had not finished.
+        [_fetched('24Gi', minute / 100) for minute in range(180)]
+        + [_fetched('20Gi', minute / 100) for minute in range(100)],
+        [_fetched('24Gi', 1), *[AWAY] * 20, *(_fetched('24Gi', minute) for minute in range(2, 50))],
+    ],
+    ids=['longer than the bound', 'started again', 'the cluster away for a while'],
+)
+def test_a_metrics_store_is_waited_for_as_long_as_its_restore_moves(
+    drill: Drill, restore: Sequence[str | None]
+) -> None:
+    _restoring(drill, restore)
+
+    _ = drill.run('9')
+
+    assert 'stores' in drill.record().passed_parts('9')
+
+
+@pytest.mark.parametrize(
+    'restore',
+    [
+        itertools.repeat(''),
+        itertools.chain([_fetched('24Gi', it) for it in range(9)], itertools.repeat(_fetched('24Gi', 9))),
+        itertools.cycle(_fetched('24Gi', it) for it in range(9)),
+    ],
+    ids=['nothing comes in', 'nothing more comes in', 'dies at one place'],
+)
+def test_a_metrics_store_whose_restore_stands_still_fails_the_step(drill: Drill, restore: Iterable[str]) -> None:
+    _restoring(drill, restore)
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert 'stores' not in drill.record().passed_parts('9')
+    assert drill.record().verdict('9') is Verdict.FAIL
+
+
+def test_a_cluster_that_stays_away_from_a_metrics_stores_restore_is_no_reading(drill: Drill) -> None:
+    _restoring(drill, itertools.chain([_fetched('24Gi', 39)], itertools.repeat(AWAY)))
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert 'stores' not in drill.record().passed_parts('9')
+    assert drill.record().verdict('9') is Verdict.NO_READING
+
+
+def test_the_pinned_restore_says_how_far_it_is_as_the_drill_reads_it(
+    request: pytest.FixtureRequest, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """`vmrestore` run over a backup of one file, whose log the drill reads in place of the pod's."""
+    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
+    binary = image_busybox.copied(image_busybox.pinned('metrics-restore'), '/vmrestore-prod', cache)
+    backup, content = tmp_path / 'backup', b'a part'
+    size = f'{len(content):016X}'
+    (backup / 'data' / 'file').mkdir(parents=True)
+    # The size of the whole file, and the place and the size of the part (`lib/backup/common/part.go`).
+    _ = (backup / 'data' / 'file' / f'{size}_{0:016X}_{size}').write_bytes(content)
+    _ = (backup / 'backup_complete.ignore').write_text('')
+    argv = [str(binary), f'-src=fs://{backup}', f'-storageDataPath={tmp_path / "store"}', '-httpListenAddr=']
+    ran = process_sessions.run(argv, text=True, timeout=30)
+
+    def logged(argv: Sequence[str], *, stdin: str | None) -> Completed:
+        del stdin
+        return Completed(tuple(argv), 0, ran.stderr)
+
+    kubectl = stores.Kubectl(tmp_path, logged)
+
+    fetched = stores.metrics_fetched(kubectl, conventions.HISTORY_STORE)
+
+    assert fetched is not None, ran.stderr
+    assert fetched.percent == 100
+    assert stores.metrics_restored(kubectl, conventions.HISTORY_STORE) == len(content)
 
 
 def test_a_dispatched_run_is_the_one_listed_after_the_dispatch_and_not_before() -> None:
