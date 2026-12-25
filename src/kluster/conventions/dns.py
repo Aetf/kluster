@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 ZONE_PRIMARY = 'unlimited-code.works'
 #: The shortest zone, and the one the retiring LAN names sit inside
 #: (`conventions.gateway.ZONE_LEGACY`). It has a name of its own because three
@@ -52,12 +54,44 @@ ZONE_FAMILY = (ZONE_EXTERNALLY_ISSUED, 'jiahui.love')
 #: Every zone the `dns` stack declares, which is what the program loops over.
 ALL_ZONES = (*WEB_ZONES, *PARKED_ZONES, *ZONE_FAMILY)
 
-#: IP literals live only under the anchor namespace, with low TTLs; apps are
-#: CNAMEs to an anchor, so a node rebuild touches exactly one record.
+#: An anchor is a name that exists to hold a public address, with a low TTL.
+#: Apps are CNAMEs to one, so an address that moves touches no application's
+#: record. The word says nothing of the label: a front's name (`FrontName`) is
+#: an anchor too, and `ANCHOR_LABEL` is the label of the others.
 ANCHOR_LABEL = 'hosts'
 ANCHOR_CLUSTER = f'kluster.{ANCHOR_LABEL}'
 ANCHOR_VIP1 = f'vip1.{ANCHOR_LABEL}'
 ANCHOR_TTL = 300
+
+
+@dataclass(frozen=True)
+class FrontName:
+    """The anchor of a front several public names share.
+
+    Only a CNAME points to it (declarative/dns.md §2). The names of the fronts
+    are in different zones, so the zone is part of one rather than its reader's
+    to add.
+    """
+
+    place: str
+    """What the front leads into."""
+    zone: str
+
+    @property
+    def label(self) -> str:
+        """The name relative to its zone's apex."""
+        return f'{self.place}.front'
+
+    @property
+    def name(self) -> str:
+        return f'{self.label}.{self.zone}'
+
+
+#: `kluster.front.unlimited-code.works`: the cluster's balancer.
+FRONT_CLUSTER = FrontName('kluster', ZONE_PRIMARY)
+#: `home.front.ucw.phd`: the public address of the home's uplink. No stack
+#: declares a record for it.
+FRONT_HOME = FrontName('home', ZONE_SHORT)
 
 #: The overlay host block — private addresses in public DNS, an existing
 #: deliberate practice. Its contents are the overlay roster, one record per

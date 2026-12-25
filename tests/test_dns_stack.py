@@ -171,43 +171,40 @@ def test_records_are_declared_by_their_fully_qualified_name(stack: AppliedPhysic
             assert inputs['name'] == zone or inputs['name'].endswith(f'.{zone}'), zone
 
 
-def test_the_cluster_anchor_carries_the_load_balancer_address(stack: AppliedPhysical) -> None:
-    """The anchor carries the balancer's address, a machine fact `physical` publishes.
+@pytest.mark.parametrize(
+    'name', [conventions.FRONT_CLUSTER.name, f'{conventions.ANCHOR_CLUSTER}.{conventions.ZONE_PRIMARY}']
+)
+def test_a_name_at_the_balancer_answers_with_both_its_addresses_past_the_proxy(
+    stack: AppliedPhysical, name: str
+) -> None:
+    """The name carries the balancer's addresses, machine facts `physical` publishes, in both families.
 
-    Every app record is a CNAME to it, so that address is the one each of them
-    resolves to.
+    An A-only name would publish an IPv4-only front door: an app record is a
+    CNAME to one of these, so the families it carries are the families the
+    application is reachable on. Proxied, it would hand out the edge's
+    addresses, and take a name published direct through the proxy with it.
     """
-    anchor = records_of(stack, conventions.ZONE_PRIMARY)[f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_CLUSTER}-a']
+    answers = {
+        (record['type'], record['content'], record['proxied'], record['ttl'])
+        for record in records_of(stack, conventions.ZONE_PRIMARY).values()
+        if record['name'] == name
+    }
 
-    assert anchor['content'] == LB_ADDRESS
-    assert anchor['ttl'] == conventions.ANCHOR_TTL
-
-
-def test_the_cluster_anchor_is_dual_stack(stack: AppliedPhysical) -> None:
-    """The load balancer answers on both families, and this is what says so.
-
-    An A-only anchor would publish an IPv4-only front door: every app record
-    is a CNAME to this name, so the families it carries are the families the
-    whole installation is reachable on.
-    """
-    anchor = records_of(stack, conventions.ZONE_PRIMARY)[
-        f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_CLUSTER}-aaaa'
-    ]
-
-    assert anchor['type'] == 'AAAA'
-    assert anchor['content'] == LB_ADDRESS_V6
-    assert anchor['ttl'] == conventions.ANCHOR_TTL
+    assert answers == {
+        ('A', LB_ADDRESS, False, conventions.ANCHOR_TTL),
+        ('AAAA', LB_ADDRESS_V6, False, conventions.ANCHOR_TTL),
+    }
 
 
 def test_the_anchors_live_only_in_the_primary_zone(stack: AppliedPhysical) -> None:
-    # A rebuild moves one record, not one per zone: every application record
-    # in every zone is a CNAME to the primary's anchor. Names are fully
+    # Every application record in every zone is a CNAME to the primary's
+    # anchor, so an address that moves changes none of them. Names are fully
     # qualified, so this asks about the name a copy would have.
     for zone in conventions.ALL_ZONES:
         if zone == conventions.ZONE_PRIMARY:
             continue
         declared_names = {record['name'] for record in records_of(stack, zone).values()}
-        for anchor in (conventions.ANCHOR_CLUSTER, conventions.ANCHOR_VIP1):
+        for anchor in (conventions.FRONT_CLUSTER.label, conventions.ANCHOR_CLUSTER, conventions.ANCHOR_VIP1):
             assert f'{anchor}.{zone}' not in declared_names, zone
 
 

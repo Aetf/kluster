@@ -446,11 +446,17 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
 
 ## 2. Naming hierarchy (formalizing the existing conventions)
 
--   **`*.hosts.<zone>` is the anchor namespace** — already the live
-    convention (`archvps.hosts`). **IP literals exist only here**, with
-    low TTLs, and one clause names where an address may sit outside it:
-    **at a zone apex**, where the web origin is an address. In each zone
-    an `Apex` row of the exposure census (§5) names
+-   **A name's suffix says its layer.** `<service>.<zone>` is a service,
+    something to use wherever it runs (§5). `*.zt.<zone>` is a member's
+    overlay address and nothing else. `*.front.<zone>` is the name of a
+    front that several services share. `*.hosts.<zone>` holds other names
+    of public addresses: `kluster.hosts`, `vip1.hosts` and
+    `archvps.hosts`.
+-   **An anchor is a name that exists to hold a public address**, with a
+    low TTL, in either of those last two labels. **A public address is written
+    only at an anchor**, and one clause names where it may sit outside
+    one: **at a zone apex**, where the web origin is an address. In each
+    zone an `Apex` row of the exposure census (§5) names
     (`conventions.routes.apex_zones`), it is an `A` and an `AAAA`
     carrying the cluster anchor's own two addresses, which the program
     supplies as it supplies the anchor's; in the parked zones it is an
@@ -487,14 +493,14 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
         ones. Cloudflare refuses it, and the preview does not say so.
 
     New anchors:
-    `kluster.hosts` → the NLB, an A *and* an AAAA because the load
-    balancer is dual-stack and serves every port it forwards on both
-    families (architecture.md §3.2, physical.md §1), and
-    `vip1.hosts` → the dedicated VIP (operator convenience; hath itself
-    needs no DNS). Both read `physical`'s outputs rather than literals:
-    `cluster_endpoint` and `cluster_endpoint_v6` for the balancer,
-    `vip1` for the VIP. The VIP is A-only by construction — it is a
-    reserved public IPv4 that OCI 1:1-NATs onto its node's primary
+    `kluster.hosts` and `kluster.front` → the NLB, each an A *and* an
+    AAAA because the load balancer is dual-stack and serves every port
+    it forwards on both families (architecture.md §3.2, physical.md §1),
+    and `vip1.hosts` → the dedicated VIP (operator convenience; hath
+    itself needs no DNS). They read `physical`'s outputs rather than
+    literals: `cluster_endpoint` and `cluster_endpoint_v6` for the
+    balancer, `vip1` for the VIP. The VIP is A-only by construction —
+    it is a reserved public IPv4 that OCI 1:1-NATs onto its node's primary
     private address, and that mechanism has no IPv6 counterpart. Dropped at
     import: `abacus.hosts` (the machine no longer exists — its
     dependents, the Abacus overlay entry and the jupyter/mc records, went
@@ -506,11 +512,11 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     (physical/state-backend.md §3).
 -   **Anchors are declared in the primary zone only.** An app
     publishing in several zones gets a CNAME in each, and every one of
-    them targets `kluster.hosts.unlimited-code.works`, so a node
-    rebuild moves one record instead of one per zone. The legacy VPS
-    anchor `archvps.hosts` is in the primary zone alone for the same
-    reason: every CNAME that names the VPS, in every zone, targets that
-    one record, and it goes before the machine is cancelled.
+    them targets `kluster.hosts.unlimited-code.works`, so an address
+    that moves changes none of them. The legacy VPS anchor
+    `archvps.hosts` is in the primary zone alone for the same reason:
+    every CNAME that names the VPS, in every zone, targets that one
+    record, and it goes before the machine is cancelled.
     Declaring the anchors, and the apex of each zone an `Apex` row
     names, which carries the cluster anchor's addresses, reaches across a
     StackReference and nothing else in this stack does, and each address
@@ -522,6 +528,14 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     Publishing the AAAA is not the same as it working — that the
     balancer answers on the address is the NLB's dual-stack
     verification (physical.md §6).
+-   **A front has a name only where several public names share its
+    address, and only a CNAME points to it.** `kluster.front` names the
+    cluster's balancer, and `kluster.hosts` gives the same answer: the
+    records of both are built from one pair of outputs. The dedicated VIP
+    serves hath alone, so `*.front` holds no name for it. The zone is part
+    of a front's name (`conventions.dns.FrontName`), since not all are in
+    the primary: the home's is `home.front.ucw.phd`, at which nothing is
+    published.
 -   **`*.zt.<zone>`** — the overlay host block, unchanged as a
     convention (private IPs in public DNS, deliberate and existing
     practice). The label stays `zt` because it is a published DNS name
@@ -553,8 +567,9 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     rule's answer too, and every other device resolves the block
     through the public records.
 -   **Apps are CNAMEs to anchors**: `<app>.<zone>` → `kluster.hosts.…`
-    declared inside the app component. A node rebuild or VIP re-home
-    touches exactly one anchor record, previewed in `dns`.
+    declared inside the app component. An address that moves touches
+    the records of the anchors and of the served apexes, previewed in
+    `dns`, and no application's record.
 -   **A public record needs a listener and a certificate.** A public
     record is published in a zone only where a listener and a
     certificate answer for the name. A route's zone set is what serves

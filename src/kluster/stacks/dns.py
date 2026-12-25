@@ -18,9 +18,9 @@ by `zone_records`, so no zone set is spelled out here, and which instances are
 configured is the gateway census's answer (`conventions.gateway.RESOLVERS`), so
 no instance is spelled out here either.
 
-The addresses of two blocks are not written down: the anchors, `kluster.hosts`
-and `vip1.hosts`, and the apex of each zone an `Apex` row of the exposure
-census names (`conventions.routes.apex_zones`), which carries
+The addresses of two blocks are not written down: the anchors, `kluster.front`,
+`kluster.hosts` and `vip1.hosts`, and the apex of each zone an `Apex` row of the
+exposure census names (`conventions.routes.apex_zones`), which carries
 `kluster.hosts`'s two addresses rather than alias it (dns.md §2). Those
 addresses are machine facts the `physical` stack hands out, so they come
 across the StackReference, and they are the only thing that does. The blocks'

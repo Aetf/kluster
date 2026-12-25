@@ -133,6 +133,22 @@ zone
     is a site (`cluster.SITE_LABEL`).
     Not: mirrored, alias zone.
 
+anchor
+    A DNS name that exists to hold a public address, so that no other name
+    repeats it (`dns.ANCHOR_CLUSTER`, `dns.ANCHOR_TTL`; declarative/dns.md
+    §2). The word names that role and no label. A zone's apex holds an
+    address and is a site's own name, and an overlay member's address is
+    private, so neither is an anchor. The trust anchors of credentials.md §5
+    share the noun alone.
+
+front
+    The addresses traffic enters the cluster at: from the internet the
+    balancer's, the dedicated node's or the site forward's
+    (`routes.Port.internet`), and at home a home Gateway's VIP
+    (`cluster.GATEWAY_LAN`, `cluster.GATEWAY_MEDIA`). A public front that
+    several names share has a name, which is the anchor their records point to
+    (`dns.FrontName`, `dns.FRONT_CLUSTER`; declarative/dns.md §2).
+
 installation
     This deployment as a whole, what every census here is written in the
     terms of (style/pulumi.md under "Data"; rfc-003 §11). "Estate" survives in
@@ -386,6 +402,8 @@ from kluster.conventions.dns import (
     ANCHOR_TTL,
     ANCHOR_VIP1,
     DKIM_K8S,
+    FRONT_CLUSTER,
+    FRONT_HOME,
     OVERLAY_LABEL,
     PARKED_ZONES,
     PRIMARY_ONLY,
@@ -510,6 +528,8 @@ __all__ = (
     'ETCD_SNAPSHOT_PREFIX',
     'ETCD_SNAPSHOT_RETENTION_DAYS',
     'FOLLOWS_DEDICATED_VIP',
+    'FRONT_CLUSTER',
+    'FRONT_HOME',
     'GATEWAY_INTERNET',
     'GATEWAY_LAN',
     'GATEWAY_MEDIA',

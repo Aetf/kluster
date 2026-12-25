@@ -60,10 +60,10 @@ def _labels(zone: str) -> set[str]:
 
 
 def _anchor_aliases(blocks: Iterable[Block]) -> list[Record]:
-    """Every CNAME to an anchor.
+    """Every CNAME to an anchor in the `hosts` label.
 
-    That is what an application name is (`conventions.ANCHOR_LABEL`), and it
-    is a parked zone's `www` too, which aliases the legacy VPS's anchor.
+    Among this stack's records that is an application's name, and a parked
+    zone's `www` too, which aliases the legacy VPS's anchor.
     """
     anchors = f'.{conventions.ANCHOR_LABEL}.{conventions.ZONE_PRIMARY}'
     return [

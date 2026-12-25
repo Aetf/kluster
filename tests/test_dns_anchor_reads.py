@@ -53,6 +53,8 @@ ANCHOR_OUTPUTS: dict[str, tuple[Family, str]] = {
 
 #: The anchor records, by logical name, each with the output its address is read from.
 ANCHOR_RECORDS = {
+    f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-a': OUTPUTS.cluster_endpoint,
+    f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-aaaa': OUTPUTS.cluster_endpoint_v6,
     f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_CLUSTER}-a': OUTPUTS.cluster_endpoint,
     f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_CLUSTER}-aaaa': OUTPUTS.cluster_endpoint_v6,
     f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_VIP1}-a': OUTPUTS.vip1,
@@ -214,8 +216,8 @@ def test_the_rest_of_the_census_is_declared_too(unapplied: Run) -> None:
 async def test_an_anchor_output_that_is_not_an_address_stops_the_run_by_name(found: str) -> None:
     """Each thing a StackReference can read back in place of an address is refused, and never quoted.
 
-    The other two anchors read addresses, so the refusal is the one output's
-    and the records they carry are declared.
+    The other two outputs read back as addresses, so the refusal is the one
+    output's and the records that carry the others are declared.
     """
     value, preview = UNUSABLE[found]
     output = OUTPUTS.cluster_endpoint

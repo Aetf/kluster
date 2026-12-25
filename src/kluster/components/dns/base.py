@@ -219,9 +219,10 @@ class AnchorAddresses:
     vip1_v4: pulumi.Input[str]
 
 
-#: Both families of the cluster anchor say the same thing to a reader of the
-#: Cloudflare dashboard, so they say it in the same words.
+#: Both families of a name at the balancer say the same thing to a reader of
+#: the Cloudflare dashboard, so they say it in the same words.
 ANCHOR_CLUSTER_COMMENT = 'cluster ingress; every app record is a CNAME here'
+FRONT_CLUSTER_COMMENT = "the cluster's front: the addresses of its load balancer"
 
 #: Why an anchor is direct, which every anchor shares: it hands out an
 #: origin's address, which the names aliased to it resolve through. Proxied,
@@ -233,12 +234,23 @@ ANCHOR_UNPROXIED = (
 )
 
 
-def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
-    """The anchor namespace, over the addresses the program supplies.
+def _balancer_records(label: str, comment: str, anchors: AnchorAddresses) -> tuple[Record, ...]:
+    """One anchor at the network load balancer.
 
-    `kluster.hosts` is the cluster's front door — the network load balancer,
-    which is dual-stack (architecture.md §3.2), so the anchor carries both an
-    A and an AAAA and an application CNAME to it inherits both families.
+    The balancer is dual-stack (architecture.md §3.2), so the anchor carries
+    both an A and an AAAA, and a CNAME to it inherits both families.
+    """
+    return (
+        a(label, anchors.cluster_v4, ttl=conventions.ANCHOR_TTL, comment=comment, unproxied=ANCHOR_UNPROXIED),
+        aaaa(label, anchors.cluster_v6, ttl=conventions.ANCHOR_TTL, comment=comment, unproxied=ANCHOR_UNPROXIED),
+    )
+
+
+def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
+    """The anchors, over the addresses the program supplies.
+
+    `kluster.front` and `kluster.hosts` both name the cluster's balancer and
+    give one answer; an application's CNAME points to `kluster.hosts`.
     `vip1.hosts` is the dedicated VIP, which nothing resolves in anger: it is
     there so an operator can name the address without looking it up. It is
     IPv4 only by construction — the VIP is a reserved public IPv4 that OCI
@@ -247,20 +259,8 @@ def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
     its IP, and its hot path must not depend on this stack.
     """
     return (
-        a(
-            conventions.ANCHOR_CLUSTER,
-            anchors.cluster_v4,
-            ttl=conventions.ANCHOR_TTL,
-            comment=ANCHOR_CLUSTER_COMMENT,
-            unproxied=ANCHOR_UNPROXIED,
-        ),
-        aaaa(
-            conventions.ANCHOR_CLUSTER,
-            anchors.cluster_v6,
-            ttl=conventions.ANCHOR_TTL,
-            comment=ANCHOR_CLUSTER_COMMENT,
-            unproxied=ANCHOR_UNPROXIED,
-        ),
+        *_balancer_records(conventions.FRONT_CLUSTER.label, FRONT_CLUSTER_COMMENT, anchors),
+        *_balancer_records(conventions.ANCHOR_CLUSTER, ANCHOR_CLUSTER_COMMENT, anchors),
         a(
             conventions.ANCHOR_VIP1,
             anchors.vip1_v4,
