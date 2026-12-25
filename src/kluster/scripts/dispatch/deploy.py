@@ -64,6 +64,8 @@ class Chain:
     wait: Wait
     #: Whether each commit asked about holds each other, which does not change.
     _held: dict[tuple[str, str], bool] = field(default_factory=dict[tuple[str, str], bool])
+    #: The issue filed here for each opening, which the forge's listing may not hold yet.
+    _filed: dict[str, int] = field(default_factory=dict[str, int])
 
     def alert(self) -> Issue | None:
         """The chain's open alert issue, until its newest run and the last to start have succeeded; closed then.
@@ -235,6 +237,8 @@ class Chain:
 
     def _file(self, run: Deploy, opening: str, carried: Collection[int]) -> int:
         """The open issue that asks for the approval of `run`, filed where there is none."""
+        if opening in self._filed:
+            return self._filed[opening]
         filed = next((i for i in self.forge.issues(label=OPERATOR) if opening in i.body), None)
         if filed is not None:
             return filed.number
@@ -248,7 +252,8 @@ class Chain:
             ),
             labels=['area/physical', 'kind/ops', OPERATOR],
         )
-        return int(url.rsplit('/', 1)[1])
+        self._filed[opening] = int(url.rsplit('/', 1)[1])
+        return self._filed[opening]
 
 
 #: What closes each question, after what the plan is.

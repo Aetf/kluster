@@ -54,6 +54,8 @@ class _GitHub:
     answers: dict[str, Any] = field(default_factory=dict[str, Any])
     #: The requests that count against the account's hourly budget.
     spent: list[str] = field(default_factory=list[str])
+    #: The issues whose last change of a label the listing by label does not hold yet.
+    late: set[int] = field(default_factory=set[int])
     #: Called once, as a page of a listing has been given: what changes between two of them.
     between: Callable[[], object] | None = None
     #: How many changes of an issue's state are refused before one is made.
@@ -74,6 +76,7 @@ class _GitHub:
             f'repos/{CODE}/pulls/5': {'number': 5, 'head': {'sha': HEAD}},
             f'repos/{CODE}/pulls/5/files': [{'filename': 'README.md'}],
             f'repos/{CODE}/issues/comments': [],
+            f'repos/{CODE}/issues/events': [],
             f'repos/{LEDGER}/issues/events': [],
         }
 
@@ -110,7 +113,7 @@ class _GitHub:
         """A label going on an issue, as the ledger lists it among its events."""
         events = self.answers[f'repos/{LEDGER}/issues/events']
         at = f'{self.clock.now:%Y-%m-%dT%H:%M:%SZ}'
-        event = {'id': len(events) + 1, 'event': 'labeled', 'label': {'name': label}, 'issue': {'number': number}}
+        event = {'id': len(events) + 1, 'event': 'labeled', 'label': {'name': label}, 'issue': self.issues[number]}
         events.insert(0, {**event, 'created_at': at})
 
     def labels(self, number: int) -> set[str]:
@@ -173,7 +176,7 @@ class _GitHub:
                 raw
                 for number, raw in sorted(self.issues.items(), reverse=True)
                 if asked['state'] in ('all', raw['state'])
-                and ('labels' not in asked or asked['labels'] in self.labels(number))
+                and ('labels' not in asked or (asked['labels'] in self.labels(number)) != (number in self.late))
             ]
         if found := re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)(/comments)?', path):
             return (self.comments if found[2] else self.issues).get(int(found[1]))
@@ -370,10 +373,30 @@ def test_the_queue_is_in_the_order_in_which_the_label_went_on_last(github: _GitH
         8: [event(3, 'labeled', QUEUE, '10:00:00')],
     }
     pulls: list[dict[str, Any]] = [{'number': number, 'pull_request': {}} for number in events]
-    github.answers[f'repos/{CODE}/issues'] = [*pulls, {'number': 9}]
+    # The listing by label lacks 8, which only the repository's events have yet.
+    github.answers[f'repos/{CODE}/issues'] = [*pulls[:-1], {'number': 9}]
+    github.answers[f'repos/{CODE}/issues/events'] = [
+        {'issue': {**pulls[-1], 'state': 'closed', 'labels': [{'name': QUEUE}]}}
+    ]
     github.answers |= {f'repos/{CODE}/issues/{number}/events': listed for number, listed in events.items()}
 
     assert gh.queued() == [7, 8, 5, 6]
+
+
+def test_an_issue_is_listed_by_a_label_as_it_stands_though_the_listing_by_label_is_late(
+    github: _GitHub, gh: Gh
+) -> None:
+    """The label went on 101 and off 102 just now, 103 was closed, and 104 was labeled longer ago than the events go."""
+    for number, labels in ((101, ['held']), (102, []), (103, ['held']), (104, ['held'])):
+        github.issue(number, *labels)
+        github.labeled(number, 'held')
+    github.late = {101, 102}
+    github.issues[103]['state'] = 'closed'
+    events = github.answers[f'repos/{LEDGER}/issues/events']
+    events[0] = {'issue': None}  # what it was about is deleted
+
+    assert {issue.number for issue in gh.issues(label='held')} == {101, 104}
+    assert {issue.number for issue in gh.issues(label='held', closed=True)} == {101, 103, 104}
 
 
 def test_a_required_check_that_is_not_reported_yet_is_pending(github: _GitHub, gh: Gh) -> None:
@@ -485,6 +508,7 @@ def test_what_github_does_not_have_is_told_from_a_call_that_failed(github: _GitH
 
 
 def test_a_label_is_read_past_a_page_of_later_events(github: _GitHub, gh: Gh) -> None:
+    github.issue(918)
     since = github.clock.now
     github.labeled(ISSUE, 'decision/lgtm')
     for _ in range(forge.PAGE):

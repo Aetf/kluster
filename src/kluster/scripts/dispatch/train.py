@@ -74,6 +74,15 @@ log = logging.getLogger(__name__)
 #: deploy, and what one red top sends back.
 TRAIN = 8
 
+#: What a landing says that finds nothing in the queue.
+EMPTY = 'nothing is queued, so nothing lands: `dispatch merge <pr> <head> --queue` queues a pull request'
+#: Why the pull request a landing was given has not landed, where the landing did not find it in the queue.
+UNQUEUED = (
+    'it was not in the queue as this landing read it: another landing left it out, and says why beside its ready '
+    'record, or its label was taken off, or went on so lately that the forge did not list it yet. '
+    '`dispatch merge <pr> <head> --queue` queues it again'
+)
+
 #: The name of a stack preview's check: preview.yml's `preview` job, a matrix
 #: over the stacks a change touches, reports `preview (<stack>)` for each, or
 #: `preview` alone where no stack is touched and the job is skipped whole.
@@ -204,6 +213,8 @@ class _Lander:
     session: str
     wait: Wait
     built: products.Products
+    #: Whether the queue has been read.
+    read: bool = False
     #: The commit of `main` this round builds on.
     main: str = ''
     #: The front of a train whose top was red, until it has landed or is left out.
@@ -259,6 +270,9 @@ class _Lander:
     def round(self) -> bool:
         """One round, from the reading of the queue; whether another may move what this one did not."""
         queued = self.forge.queued()
+        if not queued and not self.read:
+            log.info(EMPTY)
+        self.read = True
         self.owed = {number: self.aside[number] for number in queued if number in self.aside}
         members = self._queue([number for number in queued if number not in self.aside])
         judged = {m.number: self._judge(m, m.head, m.past) for m in members if self._own_position(m, members)}
@@ -806,6 +820,8 @@ def _until_deployed(lander: _Lander, pull: int | None) -> None:
             lander.chain.rest()
             continue
         if pull is not None:
+            if pull not in {*lander.out, *lander.held, *lander.owed}:
+                lander.out[pull] = UNQUEUED
             return
         fresh = lander.moved if lander.moved != followed else None
         waited = lander.chain.follow(fresh)

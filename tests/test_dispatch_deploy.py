@@ -514,6 +514,20 @@ def test_a_deploy_at_the_approval_that_no_record_names_is_asked_for_on_an_issue_
     assert not ledger.missing(asked.labels)
 
 
+def test_a_landing_that_asks_for_an_approval_again_files_no_second_issue(world: World) -> None:
+    """It asks in its round and again as it follows the deploy, before the forge lists by its label what it filed."""
+    world.add(A)
+    _green(world, A)
+    world.queue(A)
+    world.forge.stepping = {'a.txt'}
+    world.forge.late = 10
+
+    with pytest.raises(Stopped, match=OPERATOR):
+        _ = world.land()
+
+    assert len([issue for issue in world.forge.issues() if OPERATOR in issue.labels]) == 1
+
+
 def test_an_approval_is_asked_for_while_the_queue_still_moves(world: World) -> None:
     for name in (A, B):
         world.add(name)

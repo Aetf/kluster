@@ -564,9 +564,33 @@ class Gh:
 
     def issues(self, *, label: str | None = None, closed: bool = False) -> list[Issue]:
         # GitHub lists pull requests among the issues.
-        narrowed = f'&labels={quote(label, safe="")}' if label is not None else ''
-        listed = self._pages(f'repos/{LEDGER}/issues?state={"all" if closed else "open"}{narrowed}')
+        listed = (
+            self._pages(f'repos/{LEDGER}/issues?state={"all" if closed else "open"}')
+            if label is None
+            else self._labeled(LEDGER, label, closed=closed)
+        )
         return [_issue(raw) for raw in listed if 'pull_request' not in raw]
+
+    def _labeled(self, repository: str, label: str, *, closed: bool) -> list[dict[str, Any]]:
+        """The open issues and pull requests of `repository` that carry `label`; with `closed`, the closed ones too.
+
+        GitHub's listing by label holds a change of one only some seconds
+        after it was made. The repository's events have it within about a
+        second, each with the issue as it now is, so whatever the latest page
+        of them is about is read there.
+        """
+        state = 'all' if closed else 'open'
+        listed = self._pages(f'repos/{repository}/issues?state={state}&labels={quote(label, safe="")}')
+        carrying = {int(raw['number']): raw for raw in listed}
+        for event in self._get(f'repos/{repository}/issues/events?per_page={PAGE}'):
+            raw = event['issue']
+            if raw is None:  # it was deleted since
+                continue
+            if (closed or raw['state'] == 'open') and any(on['name'] == label for on in raw['labels']):
+                carrying[int(raw['number'])] = raw
+            else:
+                _ = carrying.pop(int(raw['number']), None)
+        return list(carrying.values())
 
     def milestones(self) -> list[Milestone]:
         return [
@@ -757,8 +781,8 @@ class Gh:
             # One whose event is not listed yet went on last. The forge's times sort as text.
             return (False, *max(events)) if events else (True, '', number)
 
-        listed = self._pages(f'repos/{CODE}/issues?state=all&labels={quote(QUEUE, safe="")}')
-        return sorted((int(raw['number']) for raw in listed if 'pull_request' in raw), key=went_on)
+        labeled = self._labeled(CODE, QUEUE, closed=True)
+        return sorted((int(raw['number']) for raw in labeled if 'pull_request' in raw), key=went_on)
 
     def label_pull(self, number: int, label: str) -> None:
         _ = self._send('POST', f'repos/{CODE}/issues/{number}/labels', {'labels': [label]})

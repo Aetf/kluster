@@ -121,6 +121,9 @@ class MemoryForge:
     relabels: list[Relabeled] = field(default_factory=list[Relabeled])
     #: When each comment that was edited was last, by its id.
     edited: dict[int, datetime] = field(default_factory=dict[int, datetime])
+    #: How long after an issue was filed the listing by label lacks it, in seconds, and when each was filed.
+    late: float = 0
+    filed: dict[int, datetime] = field(default_factory=dict[int, datetime])
     #: Called after each write to an issue, with what it was: the command that made it dying there, say.
     after_write: Callable[[str], object] | None = None
 
@@ -146,8 +149,11 @@ class MemoryForge:
         return [
             self.issue(i.number)
             for i in self.issues_.values()
-            if (closed or i.open) and (label is None or label in i.labels)
+            if (closed or i.open) and (label is None or (label in i.labels and self._listed(i.number)))
         ]
+
+    def _listed(self, number: int) -> bool:
+        return number not in self.filed or self.clock.now - self.filed[number] >= timedelta(seconds=self.late)
 
     def milestones(self) -> list[Milestone]:
         return list(self.milestones_.values())
@@ -231,6 +237,7 @@ class MemoryForge:
         number = max(self.issues_, default=0) + 1
         self.add(number, *labels, title=title, milestone=milestone)
         self.issues_[number].body = body
+        self.filed[number] = self.clock.now
         self._wrote(f'file #{number}')
         return f'https://github.com/Aetf/kluster-ops/issues/{number}'
 

@@ -12,6 +12,7 @@ commits are by the accounts a case names. What one pull request does alone is
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -22,7 +23,7 @@ import pinned_tools
 import pytest
 from memory_forge import BODY, SESSION, TAKES, Member, World, run
 
-from kluster.scripts.dispatch import cli, ledger, merge, prcheck, ready, record
+from kluster.scripts.dispatch import cli, ledger, merge, prcheck, ready, record, train
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, Comment, ForgeError, Issue, PullRequest
 from kluster.scripts.dispatch.merge import Jj
@@ -245,6 +246,31 @@ def test_of_two_that_are_red_together_the_second_is_left_out_whichever_write_a_l
     _ = _stopped_after_each_write(world)
 
     assert (world.main(), world.queued(), len(world.answers(B))) == ([A], [], 1)
+
+
+def test_a_landing_given_a_pull_request_that_has_left_the_queue_says_that_it_did_not_land(world: World) -> None:
+    """Another landing leaves it out while this one waits for its turn."""
+    world.add(A)
+    world.forge.fails = lambda files: ('checks',)
+    _ran(world)
+    world.queue(A)
+    assert A in world.land()
+
+    assert A in world.land(asked=A)
+
+
+def test_a_landing_that_finds_nothing_queued_says_so_once(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """It reads the queue again once the deploy that it finds under way has ended."""
+    world.add(A)
+    world.forge.deploying = TAKES
+    world.forge.merge_by_hand(world.members[A].number)
+    since = world.forge.clock.now
+
+    with caplog.at_level(logging.INFO):
+        assert not world.land()
+
+    assert world.forge.clock.now - since >= timedelta(seconds=TAKES)
+    assert [said.message for said in caplog.records].count(train.EMPTY) == 1
 
 
 @pytest.mark.parametrize('unreported', [0, 120], ids=['under-way', 'not-reported-yet'])
