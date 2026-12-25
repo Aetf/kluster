@@ -61,6 +61,7 @@ from kluster.lib import Refused, dependency_sets, pulumi_engine, stack_environme
 from kluster.scripts import manual_run
 from kluster.scripts.dispatch import forge as dispatch_forge
 from kluster.scripts.dispatch import prbody
+from kluster.scripts.operator_stack.checkpoint import reconcile
 
 log = logging.getLogger(__name__)
 
@@ -813,11 +814,19 @@ class Landing:
         elif on_forge is None:
             assert path is not None, 'a landing bookmark stands for a stack with no checkpoint'
             relative = path.relative_to(self.checkout).as_posix()
+            if self.vcs.read(main, relative) != self.vcs.read(f'{local.commit}^', relative):
+                raise Refused(
+                    f"main's {self.stack} checkpoint has moved since the commit on the bookmark {self.branch} was made, "
+                    f'so that commit cannot merge. Take the bookmark off it (`jj bookmark delete {self.branch}`), which '
+                    f'leaves the commit {local.commit} reachable by its id. {reconcile(relative)} Where the side kept '
+                    "is that commit's, `land` commits it on main"
+                )
             if self.vcs.read(local.commit, relative) != path.read_bytes():
+                bring = ('jj', 'restore', '--from', local.commit, relative)
                 raise Refused(
                     f'the bookmark {self.branch} holds a {self.stack} checkpoint the working copy does not, so the '
-                    f'checks cannot be run over it: rebase @ onto it (`jj rebase -b @ -d {self.branch}`), or move the '
-                    'bookmark off it, and land again'
+                    f'checks cannot be run over it: bring it into the working copy ({manual_run.spelled(bring)}), and '
+                    'land again'
                 )
             self.require_ready(main, issue)
             check()
@@ -891,7 +900,6 @@ class Landing:
         """The refusal of a run whose checkpoint is not the one landing, `theirs`; `commit` None where it made no commit."""
         path = stack_environment.checkpoint(self.checkout, self.stack)
         relative = path.relative_to(self.checkout).as_posix() if path is not None else 'the checkpoint'
-        restore = ('jj', 'restore', '--from', 'main', relative)
         where, stands = (
             ('the bookmark', "This run's checkpoint stands in the working copy's @ and nowhere else")
             if commit is None
@@ -899,10 +907,8 @@ class Landing:
         )
         return NotLanded(
             f"{where} {self.branch} holds another run's commit {theirs} ({self._pull_request_named()}): two "
-            f'runs started from one base. {stands}. Once that '
-            f"pull request lands, keep main's side ({manual_run.spelled(restore)}), run a refreshed `plan`, and "
-            "bring in through the program's `import_` what this run created, or delete it by hand; an instance is "
-            f'terminated by hand. Ledger: {dispatch_forge.LEDGER}#{issue}.'
+            f'runs started from one base. {stands}. The rest waits until that commit has landed. '
+            f'{reconcile(relative)} Ledger: {dispatch_forge.LEDGER}#{issue}.'
         )
 
     def _uncommitted(self, issue: int, cause: str) -> NotLanded:

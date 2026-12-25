@@ -1442,10 +1442,12 @@ with no box answering comes to it by §7.5, "Replacing the box":
     (§7.5).
 -   A run killed in the launch of the new box leaves its lock on the
     stack, and can leave a box running that the stack does not record.
-    Once the lock is released the next run launches another beside it, so
-    the unrecorded one is an orphan, terminated by hand (§7.5, "Replacing
-    the box"). The way out of every case is to finish on the workstation
-    that started the run and land its checkpoint.
+    Once the lock is released the next run launches another beside it, and
+    the unrecorded one, which never held a state, is an orphan. It is
+    terminated by hand, once its OCID says that it is neither the old box
+    nor the one that the checkpoint records (§7.5, "Replacing the box").
+    The way out of every case is to finish on the workstation that started
+    the run and land its checkpoint.
 -   A replacement of the dump key — its generation bumped — deletes the
     old key at the end of the run that launched the box carrying its
     successor; a run that stopped before that end leaves the old key
@@ -2180,9 +2182,6 @@ terminated:
     has been written after that. No later dump takes its place.
 3.  **What answers**: `operator-stack state-backend plan`, which writes
     nothing. A `2`, of `up` too, is a refusal, answered by what it names.
-    One that finds the reserved address held by a box the stack does not
-    record is answered by §7.7: that box can hold every stack, and is not
-    terminated for the refusal.
 
 **Any `0` in what follows, and a `1` of `plan`,** says that the backend
 serves a stack, and not each. What it serves is compared with the list of
@@ -2485,6 +2484,15 @@ the one serving, and the stack's guard refuses it (§1, "A create beside
 a held address"). What is owed is the landing of the run that launched
 the box, which recorded it.
 
+**The driver sends here as well**, where it refuses to launch a box
+beside one that the address is assigned to (§1), and where two runs wrote
+the checkpoint from one base. No alert names a run of the reading then,
+and step 1 reads one that is started now. It names the box that the
+address serves whether it passes or fails, or says that the address is
+assigned to nothing:
+
+    mise x -- kubectl -n monitoring create job --from=cronjob/state-backend-checkpoint state-backend-checkpoint-manual-<stamp>
+
 **Outline**, from the root of the checkout:
 
 1.  **Read the run's line.** It names the instance and the private IP
@@ -2501,7 +2509,9 @@ the box, which recorded it.
     stands in its primary repository, or the checkpoint in its primary
     `@` differs from `main`'s: `operator-stack state-backend land --issue
     N` there pushes it and opens its pull request (§7.5, "Running the
-    stack"), and step 2 follows.
+    stack"), and step 2 follows. Where that refuses because two runs wrote
+    the checkpoint from one base, "Two runs from one base" below has the
+    way on.
 4.  **Neither holds it.** The run's commit is in `jj op log` on the
     workstation that ran it, addressable by its commit id after its
     bookmark is gone: `jj new <id>` revives it with its files
@@ -2521,3 +2531,50 @@ same case read from the address's side: the reservation the stack
 declares is not the one serving `settings.ADDRESS`. Steps 2 to 4 find
 the landing that records it; without one, step 5 imports the
 reservation that holds the address.
+
+**Two runs from one base.** The pull request that the forge holds merges
+first, by step 2 above, and its checkpoint is `main`'s. The run that did
+not land has its checkpoint in the primary `@`, where the fetch and the
+rebase that the driver names leave the file conflicted. The commit that
+still holds it whole is the one that the driver's refusal says this run is
+committed as, or else the newest without a conflict that `jj evolog -r @`
+lists. This prints the instance that a commit records:
+
+    jj file show -r <commit> checkpoints/.pulumi/stacks/kluster-py/state-backend.json | mise x -- jq -r '.checkpoint.latest.resources[] | select(.urn | endswith("::state-backend-vm")) | .id'
+
+1.  **Keep the side that records the instance the address serves**, which
+    the reading of step 1 above names. Where `main@origin` does, that is
+    `jj restore --from main@origin
+    checkpoints/.pulumi/stacks/kluster-py/state-backend.json`. Where only
+    the commit that did not land does, it is the same command with that
+    commit. A plain `up` from a side that records another box can point the
+    address at that one, and is not held for `--force`. Where the address
+    is assigned to nothing, no box serves: keep the side of `main@origin`,
+    and once step 3 is through, "Replacing the box" (§7.5) goes on from
+    what `plan` exits with. Where it serves a box that neither side
+    records, take step 5 above.
+2.  **Take the bookmark off the commit that did not land**, where it stands
+    on it: `jj bookmark delete checkpoint-state-backend`. The commit stays
+    reachable by its id. With the bookmark left there, `land` refuses.
+3.  **Land the side kept**: `operator-stack state-backend land --issue N`
+    opens its pull request, which merges by step 2 above, or says that
+    there is nothing to land.
+4.  **Settle what the side left out alone recorded.** A refreshed `plan`
+    lists what the side kept lacks, and each is brought in through the
+    program's `import_`, but for what "Losing it" (§7.5) gives no id. A box
+    is never brought in. The image is made again, by the targeted `up` of
+    "Replacing the box", and the one that the side left out records is a
+    leftover, as below. `plan` says nothing where both runs made an object
+    under one name, as each did a box. This prints every object that a
+    commit records, by name and id. It is run on both sides before step 3,
+    since `main@origin` is the side kept once that has merged:
+
+        jj file show -r <commit> checkpoints/.pulumi/stacks/kluster-py/state-backend.json | mise x -- jq -r '.checkpoint.latest.resources[] | select(.id) | "\(.urn | split("::") | last) \(.id)"'
+
+    An id that only the side left out prints is a leftover, once the
+    console shows that nothing uses it, and is deleted by hand. **The box
+    that only the side left out records is terminated**, its boot volume
+    with it, once the backend serves every stack of the list ("Replacing
+    the box", step 1) and its OCID is not the one the address serves. Left
+    running with stacks of its own, it goes on writing nightly dumps, and
+    the newest nightly object can then be one of a state that has stopped.

@@ -102,6 +102,10 @@ class Finding:
 # Before a run: the working copy.
 # --------------------------------------------------------------------------
 
+#: The section that finds out which box the reserved address serves, and what
+#: records it: where a refusal goes that cannot say which box it is about.
+WHICH_BOX = 'docs/physical/state-backend.md §7.7'
+
 
 def require_current(checkout: Path, checkpoint: Path | None) -> str:
     """Refuse a run from a working copy behind the forge's `main`, or over a conflicted checkpoint; that `main`'s commit.
@@ -115,14 +119,28 @@ def require_current(checkout: Path, checkpoint: Path | None) -> str:
     """
     main = manual_run.forge_main(checkout)
     if checkpoint is not None and conflicted(checkpoint):
-        restore = ('jj', 'restore', '--from', 'main', str(checkpoint.relative_to(checkout)))
         raise manual_run.CheckRefused(
-            f"{checkpoint} is conflicted: two runs wrote it from one base. Keep main's side "
-            f'({manual_run.spelled(restore)}), run a refreshed `plan`, and bring in '
-            "through the program's `import_` what the other run created, or delete it by hand. An instance "
-            'the other run created is terminated by hand, never imported.'
+            f'{checkpoint} is conflicted: two runs wrote it from one base. '
+            f'{reconcile(str(checkpoint.relative_to(checkout)))}'
         )
     return main
+
+
+def reconcile(checkpoint: str) -> str:
+    """The way back to one checkpoint where two runs wrote it from one base.
+
+    An instance decides which side is kept: either run's can be the one that
+    serves, and the side that records it is the only record of it. What else
+    the run of the side left out created is deleted only once the provider
+    shows that nothing uses it, which the checkpoints do not say.
+    """
+    restore = ('jj', 'restore', '--from', f'main@{manual_run.REMOTE}', checkpoint)
+    return (
+        f'Where either run created an instance, {WHICH_BOX} comes first: it finds out which one serves, and which side '
+        f"records it, and that side is kept. Otherwise main's is ({manual_run.spelled(restore)}). Then run a refreshed "
+        "`plan`, and bring in through the program's `import_` what else the run of the side left out created, or "
+        'delete by hand what of it the provider shows nothing uses.'
+    )
 
 
 def conflicted(checkpoint: Path) -> bool:

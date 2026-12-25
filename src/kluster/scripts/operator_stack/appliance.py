@@ -51,7 +51,8 @@ from kluster.lib import workstation as lib_workstation
 from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived
-from kluster.scripts.operator_stack.preview import Preview, Step
+from kluster.scripts.operator_stack.checkpoint import WHICH_BOX
+from kluster.scripts.operator_stack.preview import OLD_COPY_DELETE, Preview, Step
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +150,9 @@ class Moved(enum.Enum):
     CREATE = 'create'
     #: The program no longer declares the box: a delete.
     DELETE = 'delete'
+    #: The state holds an old copy of the box, marked for deletion by a
+    #: replacement cut before it: that copy's delete.
+    OLD_COPY = 'old copy'
     #: A digest of the bill of materials moved.
     DIGEST = 'digest'
     #: Another input the provider names as different.
@@ -170,6 +174,8 @@ class Movement:
                 return 'no box in the state: a create'
             case Moved.DELETE:
                 return 'the program no longer declares the box: a delete'
+            case Moved.OLD_COPY:
+                return 'an old copy of the box, which a cut replacement left in the state marked for deletion'
             case Moved.DIGEST:
                 return f'the {self.name} digest'
             case Moved.INPUT:
@@ -186,15 +192,19 @@ def moved(steps: Sequence[Step]) -> list[Movement]:
     emits first under `delete_before_replace` with the old state alone: each
     digest of the bill of materials that moved, by component, and each other
     input the provider names as different. A create has no old box to compare
-    with, and a lone delete no new one, and each says so.
+    with, and a delete no new one, and each says so. A `delete-replaced` with
+    no other step beside it is the old copy a cut replacement left in the
+    state (`preview.OLD_COPY_DELETE`), whatever the program declares.
     """
     ops = {step.op for step in steps}
     reasons: list[Movement] = []
     for step in steps:
         if step.op == 'create':
             reasons.append(Movement(Moved.CREATE))
-        elif step.op == 'delete' or (step.op == 'delete-replaced' and ops <= {'delete-replaced'}):
+        elif step.op == 'delete':
             reasons.append(Movement(Moved.DELETE))
+        elif ops == {OLD_COPY_DELETE}:
+            reasons.append(Movement(Moved.OLD_COPY))
         elif step.old and step.new:
             before, after = _inputs(step.old, BILL_OF_MATERIALS), _inputs(step.new, BILL_OF_MATERIALS)
             reasons += [
@@ -272,9 +282,8 @@ def creates_beside_held_address(preview: Preview) -> str | None:
     )
     if state in ADDRESS_ASSIGNED:
         return launch + (
-            f'is {state} to {outputs.get("assignedEntityId")}: that is a box another workstation launched and has '
-            'not landed the checkpoint of, or one the stack never declared. Land that checkpoint, or terminate that '
-            'box by hand (never import it), and plan again'
+            f'is {state} to {outputs.get("assignedEntityId")}: a box this state does not record, and it can be the one '
+            f'serving every stack. {WHICH_BOX} finds out which box it is, and what follows'
         )
     if not outputs:
         return launch + (
@@ -375,8 +384,8 @@ class Gate:
             return None
         return (
             f'this run would create, replace or delete the {STACK} box, for {", ".join(map(str, moved(box)))}; '
-            f'nothing is applied. `{permission.REMEDY}` is the run that does, dumping the box before it goes and '
-            'restoring into the new one'
+            f'nothing is applied. `{permission.REMEDY}` is the run that does, dumping what the reserved address serves '
+            'before a delete, and restoring that dump into a box it launches'
         )
 
     def report(self, preview: Preview) -> None:
@@ -405,7 +414,7 @@ class Gate:
             return Backend.SERVING
         log.warning(
             "the estate's backend answers and serves no stack: a box owed a restore -- `state-backend restore "
-            '<file>` with the dump its replacement took, or the newest nightly one -- or a site before its first '
-            '`pulumi stack init`, which needs nothing more'
+            '<file>` with the dump its replacement took or the newest nightly one, whichever carries the later time '
+            'in its name -- or a site before its first `pulumi stack init`, which needs nothing more'
         )
         return Backend.EMPTY

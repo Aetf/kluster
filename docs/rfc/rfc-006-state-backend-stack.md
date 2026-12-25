@@ -372,6 +372,12 @@ The driver refuses a passed-through `import` for such a stack (§9.2),
 and a box another run created is never imported: it is terminated by
 hand, as at the cutover (§14, slice 6).
 
+> **Updated:** 2026-12-24. A box another run created is not terminated for
+> being that, since it can be the one that serves every stack.
+> [physical/state-backend.md](../physical/state-backend.md) §7.7 finds out
+> which box serves, and the checkpoint that records it is the one kept. A
+> box is still never imported.
+
 Both name the property they found. A provider release that stops marking
 a field, or an output that echoes a secret input under another name,
 fails there rather than in a public commit. The second check also runs
@@ -480,6 +486,12 @@ order:
     remedy would throw that unlanded run away; checked second, the
     ancestry refusal sends the operator to the rebase, which resolves
     it.
+
+    > **Updated:** 2026-12-24. `main`'s side is not always the one kept, and
+    > the other run's box is not terminated for being that: either run's box
+    > can be the one that serves, and the side that records it is kept.
+    > [framework/pulumi.md](../framework/pulumi.md) §3.3 has the reconcile.
+
 3.  **A run that changed nothing.** `up` runs only when the refreshed
     preview plans a step (§7), or while a failed check of §3.3 is
     recorded. A writing command whose deployment, read from the

@@ -1193,7 +1193,7 @@ def test_a_conflicted_checkpoint_is_refused_naming_the_reconcile(repository: Rep
     with pytest.raises(manual_run.CheckRefused) as refused:
         _ = run.plan()
     # Keeping main's side of the one file that is conflicted.
-    assert ['jj', 'restore', '--from', 'main', str(path.relative_to(repository.checkout))] in _named_commands(
+    assert ['jj', 'restore', '--from', 'main@origin', str(path.relative_to(repository.checkout))] in _named_commands(
         refused.value
     )
     assert fake.streamed == []
@@ -3615,6 +3615,8 @@ def test_a_real_replacement_cut_before_its_old_copys_delete_is_finished_by_the_n
     gated = replace(made.run, pulumi=pulumi, gate=gate)
     assert gated.up(yes=True) == driver.PLANNED
     assert preview.read_preview(pulumi.printed[-1]).stepped
+    # The program declares the box still, so this is no delete of it.
+    assert _moved(pulumi.printed[-1]) == [appliance.Moved.OLD_COPY]
     assert copies() == {'box-g1': True, 'box-g2': False}
 
     assert made.run.plan() == driver.PLANNED
@@ -4306,8 +4308,71 @@ def test_a_real_landing_of_another_checkpoint_than_the_one_landing_is_refused_na
             _ = lands()
         assert landed.commit in str(refused.value)
         assert (LANDED_URL in str(refused.value)) == pushed
-        assert ['jj', 'restore', '--from', 'main', str(path.relative_to(other))] in _named_commands(refused.value)
+        assert ['jj', 'restore', '--from', 'main@origin', str(path.relative_to(other))] in _named_commands(
+            refused.value
+        )
         assert not _land_named(str(refused.value), committed)
+
+
+@needs_jj
+@pytest.mark.parametrize('merged', ['another run', 'another change'])
+def test_a_real_bookmark_that_land_refuses_over_is_cleared_by_what_the_refusal_names(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch, merged: str
+) -> None:
+    # A run's commit never reached the forge, `main` moved past the base it
+    # stands on, and the working copy holds `main`'s checkpoint.
+    def merge(resources: list[dict[str, Any]], time: str) -> None:
+        theirs = _checkpoint(repository.other, resources, time=time)
+        _ = _git('add', '-f', str(theirs), cwd=repository.other)
+        _ = _git('commit', '-q', '-m', 'a landed checkpoint', cwd=repository.other)
+        _ = _git('push', '-q', 'origin', 'main', cwd=repository.other)
+
+    merge([BOX], 't0')
+    repository.fetch()
+    _ = _git('reset', '-q', '--hard', 'origin/main', cwd=repository.checkout)
+    checkout, main = _jj_landing(repository, monkeypatch)
+    lands = landing.Landing(committed, checkout, landing.Jj(checkout), FakeForge())
+    url = _git('remote', 'get-url', 'origin', cwd=checkout).strip()
+    _ = _git('remote', 'set-url', 'origin', str(checkout.parent / 'no-such-forge.git'), cwd=checkout)
+    with pytest.raises(landing.NotLanded):
+        _ = lands.publish(main, ISSUE, command='up', status=0)
+    _ = _git('remote', 'set-url', 'origin', url, cwd=checkout)
+    if merged == 'another run':
+        merge([BOX], 't1')
+    else:
+        repository.advance_the_forge()
+    _ = _jj('git', 'fetch', cwd=checkout)
+    _ = _jj('new', 'main@origin', cwd=checkout)
+    main = manual_run.forge_main(checkout)
+
+    with pytest.raises(Refused) as refused:
+        _ = lands.land(main, ISSUE, check=lambda: None)
+    named = {tuple(command[:2]): command[1:] for command in _named_commands(refused.value)}
+
+    if merged == 'another run':
+        # The commit cannot merge beside the one that landed, so it is not
+        # pushed with its own checkpoint in the working copy either.
+        ours = landing.Jj(checkout).bookmark(lands.branch)
+        assert ours is not None
+        keep_ours = ('restore', '--from', ours.commit, *named['jj', 'restore'][3:])
+        _ = _jj(*keep_ours, cwd=checkout)
+        with pytest.raises(Refused):
+            _ = lands.land(main, ISSUE, check=lambda: None)
+        # Off the bookmark, `main`'s side leaves nothing to land and lets the
+        # next write start, and the commit's lands on the `main` that moved.
+        _ = _jj(*named['jj', 'bookmark'], cwd=checkout)
+        _ = _jj(*named['jj', 'restore'], cwd=checkout)
+        assert lands.land(main, ISSUE, check=lambda: None) is None
+        assert lands.standing(main, ISSUE, unchecked=False) is None
+        _ = _jj(*keep_ours, cwd=checkout)
+        landed = lands.land(main, ISSUE, check=lambda: None)
+        assert landed is not None
+        assert _git('rev-parse', f'{landed.commit}^', cwd=checkout).strip() == main
+    else:
+        _ = _jj(*named['jj', 'restore'], cwd=checkout)
+        landed = lands.land(main, ISSUE, check=lambda: None)
+        assert landed is not None
+        assert _git('ls-remote', 'origin', f'refs/heads/{landed.branch}', cwd=checkout).split()[0] == landed.commit
 
 
 @needs_jj

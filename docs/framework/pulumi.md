@@ -897,7 +897,10 @@ request where none is open, and otherwise names the open one. Before it
 publishes anything it runs the checks below again over the file,
 against a fresh export and the configuration's secrets, and it refuses
 while a failed check is recorded, so the publication is the push for
-`land` exactly as for a run.
+`land` exactly as for a run. It refuses a commit on the bookmark that
+`main`'s checkpoint has moved past, since that commit cannot merge: the
+bookmark comes off it, and the side that the reconcile keeps is
+committed on `main`.
 
 **A second run while a landing stands is refused** before `pulumi`
 starts, after the ancestry and conflict checks, naming:
@@ -946,11 +949,18 @@ such a stack:
     refused**, as for every stack (above). For this one, an older working
     copy is also an older checkpoint, and a run from it plans against a
     state that is not the latest.
-2.  **Then a conflicted checkpoint is refused**, naming the reconcile:
-    keep `main`'s side (`jj restore --from main <path>`), run a refreshed
-    `plan`, and bring in through the program's `import_` what the other
-    run created, or delete it by hand. Two runs from one base meet as a
-    conflict in the file because each rewrites the manifest's timestamp.
+2.  **Then a conflicted checkpoint is refused**, naming the reconcile.
+    Where neither run created an instance, `main`'s side is kept (`jj
+    restore --from main@origin <path>`). Where either did, it is the side
+    that records the one serving, and
+    [physical/state-backend.md](../physical/state-backend.md) §7.7 finds
+    out which that is. What else the run of the side left out created is
+    settled after it: a refreshed `plan` shows what the side kept lacks,
+    which is brought in through the program's `import_`. Where both runs
+    made an object under one name, only the ids that the two sides record
+    show the second, which is deleted by hand once the provider shows that
+    nothing uses it. Two runs from one base meet as a conflict in the
+    file because each rewrites the manifest's timestamp.
     The ancestry comes first because of this remedy: after a checkpoint
     lands, the fetch that abandons the landed change can leave a second,
     unlanded run's checkpoint conflicted until the rebase resolves it,

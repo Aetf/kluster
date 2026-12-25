@@ -169,8 +169,9 @@ class Replacement:
             )
         raise RuntimeError(
             f'{table.endpoint(target.url)} serves no stack, and this run took no dump to restore into it: '
-            '`state-backend restore <file>` restores the dump the box was replaced from, or the newest nightly '
-            'one; a site with no state yet needs only its first `pulumi stack init` against it'
+            '`state-backend restore <file>` restores the dump the box was replaced from or the newest nightly '
+            'one, whichever carries the later time in its name; a site with no state yet needs only its first '
+            '`pulumi stack init` against it'
         )
 
     async def permit(self, _args: pulumi.ResourceHookArgs) -> None:

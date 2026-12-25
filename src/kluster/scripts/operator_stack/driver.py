@@ -780,8 +780,8 @@ class Run:
             log.error('%s', finding)
         log.error(
             'the %s checkpoint must not be pushed as it stands. Mark each property above secret in the program, '
-            'remove each stray file, and run `operator-stack %s up --issue %s`: it checks again even with nothing '
-            'planned while %s stands.',
+            'move each stray file out of the checkout, and run `operator-stack %s up --issue %s`: it checks again '
+            'even with nothing planned while %s stands.',
             self.stack,
             self.stack,
             self.issue if self.issue is not None else 'N',
