@@ -1066,7 +1066,8 @@ added to a list is part of the list's refreshed state (rfc-006 §4.1).
         generational pair makes per-object key attribution
         unnecessary (deploys are intentionally manual, so git dates
         prove nothing about which key an object carries): any object
-        in retention decrypts with the current *or* previous key,
+        in retention decrypts with the current *or* previous key, save
+        after a compromise, which moves the pair past both (below),
         and 30 days after a rotation the current key alone covers
         the entire retention window. Before the first rotation there
         is no previous key and the window is generation 1 alone —
@@ -1092,8 +1093,8 @@ added to a list is part of the list's refreshed state (rfc-006 §4.1).
         new one → a fresh dump the drill opens: no N−1 bookkeeping,
         and between the overwrite and that dump the drill cannot open
         the newest object, a gap bounded by one nightly.
-    -   **Rotate at least yearly** (and on compromise or custody
-        change): bump the appliance's generation pin, which moves the
+    -   **Rotate at least yearly** (and on custody change; a compromise
+        moves the pin further, below): bump the appliance's generation pin, which moves the
         pair the box encrypts to from `[N, N−1]` to `[N+1, N]` and
         brings the row `backup-age-<N+1>` into the register, then
         `credentials derived backup-age-<N+1> generate`, which writes
@@ -1102,8 +1103,13 @@ added to a list is part of the list's refreshed state (rfc-006 §4.1).
         playbook §7.4. The pin and the escrow's
         expectations come from the same constant, so `credentials
         derived check` fails until the new generation exists, and until
-        the recipients file names it. The path stays warm because the apply
-        is the same replacement as everything else.
+        the recipients file names it. In a rotation left half done, it
+        names what finishes it: the pin's bump where a generation newer
+        than the pin is on file or escrowed, and otherwise the row of
+        each generation of the pair that is missing, with the bump beside
+        it for the case that a compromise took that one out. The path stays
+        warm because the apply is the same replacement as everything
+        else.
     -   **Old keys get a definite end of life**: generation N−1
         becomes destroyable once every object it can uniquely decrypt
         has aged out — everything newer also carries key N. For the
@@ -1124,10 +1130,12 @@ added to a list is part of the list's refreshed state (rfc-006 §4.1).
         [credential register](../credentials.md), which inventories
         every credential in the system; this label is one of its
         escrowed rows.)
-    -   **Compromise variant**: drop the compromised key from the
-        recipients entirely (don't keep dual-encrypting to it),
-        take a fresh dump, delete the old objects early (their
-        hidden versions persist ≤30 days by the anti-ransomware
+    -   **Compromise variant**: move the pin two past the compromised key,
+        which drops it from the recipients entirely (don't keep
+        dual-encrypting to it, and don't delete its line by hand, since
+        the pin still names it), take a fresh dump and a fresh etcd
+        snapshot, which are what the kit opens from then on (§7.4), and
+        delete the old objects early (their hidden versions persist ≤30 days by the anti-ransomware
         floor — accepted: the dump's payload is still
         passphrase-encrypted underneath, so a leaked age key alone
         reads nothing of a dump; of an etcd snapshot it reads every
@@ -1541,33 +1549,146 @@ is the moment nobody can afford to find out later:
     ground is covered by hand: §7.3.1, which opens the object with the
     kit.
 -   **§7.4 age identity rotation.** Trigger: yearly cadence, key
-    compromise, custody change. Outline: bump the generation pin
+    compromise, custody change.
+
+    **Which generation goes decides how far the pin moves**, and it is
+    decided before the pin is touched. The recipients are always the pin
+    and the generation below it, so with the pin at N they are `[N, N−1]`,
+    or the first generation alone where N is 1, and a generation leaves
+    them when the pin stands two past it. The yearly step moves the pin by
+    one, to N+1, and so does a compromise of N−1 alone. **A compromise of N,
+    alone or with N−1, moves it by two, to N+2.** Moved by one it keeps N a
+    recipient, and no command says so: `credentials derived check` cannot
+    tell that pin from a yearly step's, and reads clean. A custody change
+    takes the yearly step where the former custodian kept nothing that opens
+    the escrow. Where a copy of the kit may have stayed with them, it is a
+    compromise of the whole pair, and of the kit:
+
+    **Where the kit's recovery key is out, a new kit comes first.** The
+    private halves are kept nowhere but under `escrow/`, in a public
+    repository, so whoever holds that key opens N, N−1 and every generation
+    drawn while `escrow/RECIPIENTS` names it. The kit is rotated before the
+    steps after a compromise begin, which are then one part of
+    [credentials.md](../credentials.md) §4.2, "A compromised recovery key is
+    a full production rotation". Rows run ahead of it give the new pair to
+    the same reader. An identity file that a recovery of N left behind gives
+    away N alone, and the kit stays.
+
+    **The yearly step.** Bump the generation pin
     (`settings.AGE_GENERATION`) to N+1, which moves the pair the box
     encrypts to from `[N, N−1]` to `[N+1, N]` and brings the row
     `backup-age-<N+1>` into the register →
-    `credentials derived backup-age-<N+1> generate` → commit the pin,
+    `credentials derived backup-age-<N+1> generate` → `credentials derived
+    check`, which names what is still missing → commit the pin,
     the new generation's ciphertext under `escrow/` and the recipients
-    file together → `operator-stack state-backend up --force --issue N`,
-    which dumps the box, replaces it and restores into the new one, and
-    the `k8s-base` apply the merge carries, from which the etcd
+    file together → `operator-stack state-backend up --force --issue
+    <issue>`, which dumps the box, replaces it and restores into the new
+    one, and the `k8s-base` apply the merge carries, from which the etcd
     snapshots are encrypted to the new pair → note the rotation date and
     N−1's earliest-destroy date, whichever comes last of 30 days after
     the rotation for the dumps and 44 days after that `k8s-base` apply
     for the etcd snapshots (§5), where the next offline day will read them (nothing
     stores either — §5) → verify both decrypt paths →
-    destroy N−1 on its date by deleting its escrow ciphertext
-    (compromise: the recipients are always the pin and the generation
-    below it, so dropping N now is the pin at N+2 with
-    `backup-age-<N+1>` and `backup-age-<N+2>` both generated, then a
-    fresh dump; the objects written under N, the dumps and the etcd
-    snapshots, are deleted from their buckets by hand, which no command
-    here does). The etcd snapshots are encrypted to one more recipient
+    destroy N−1 on its date by deleting its escrow ciphertext.
+
+    **After a compromise of N**, in this order:
+
+    1.  Set the pin, `AGE_GENERATION` in
+        `src/kluster/lib/state_backend/settings.py`, to N+2. The line of N
+        is not deleted from the recipients file by hand: the rows of the
+        next step drop it.
+    2.  `credentials derived backup-age-<N+2> generate`, then
+        `credentials derived backup-age-<N+1> generate`, then `credentials
+        derived check`, which names what is still missing.
+    3.  Commit the pin, both ciphertexts and the recipients file together,
+        in one pull request, and merge it. From the `k8s-base` apply the
+        merge carries, the etcd snapshots are encrypted to the new pair.
+    4.  `operator-stack state-backend up --force --issue <issue>`, by §7.5,
+        "Replacing the box". The dump it takes of the old box is encrypted
+        to the new pair already.
+    5.  Once that and the `k8s-base` apply are done, take a dump and a
+        snapshot at once, rather than wait for the nightly and the hourly
+        run:
+
+        ```sh
+        mise x uv -- uv run state-backend ssh sudo systemctl start state-dump.service
+        mise x -- kubectl -n etcd-backup create job --from=cronjob/etcd-snapshot etcd-snapshot-manual-<stamp>
+        ```
+
+        The first returns once the dump is in its bucket, and exits
+        non-zero where the dump failed. The second's job reads `Complete`
+        once the snapshot is.
+    6.  Open the snapshot just taken with the kit. `<snapshot>` is a new
+        file outside any checkout, deleted once it is written, since it
+        holds every Secret:
+
+        ```sh
+        mise x uv -- uv run etcd-snapshot fetch --output <snapshot>
+        ```
+
+        This is the check of the new pair, for the dumps too, since both
+        take their recipients from the one file.
+    7.  **Only then** delete, by hand in B2, which no command here does,
+        every dump under `pulumi-state/` of the bucket
+        `kluster-state-backend` that is older than the one of step 5, and
+        every etcd snapshot under `etcd/` of `aetf-kluster-backup` that is
+        older than its snapshot. The other prefixes of that bucket are
+        encrypted to neither generation, and stay. The names carry the
+        times, and nothing on an object says which generation opens it.
+    8.  30 days after that, when the last hidden version is gone, delete the
+        ciphertexts of N and, where there is one, N−1 under `escrow/`.
+
+    After a compromise of N−1 alone the steps are the same with the pin at
+    N+1 and the row of N+1 alone, and step 8 deletes the ciphertext of N−1
+    and no other, since N is still in the pair.
+
+    The etcd snapshots are encrypted to one more recipient
     beside the pair, the etcd restore-verify's identity
     ([cluster/storage.md](../cluster/storage.md) §5), which this rotation
     leaves as it is: it stands outside the generations, is escrowed
     nowhere, so it has no destroy date, and turns over when
     `credentials derived etcd-drill-age-identity generate` draws it again
     (credentials.md §3).
+
+    **What the kit opens after the pin has moved.** `state-backend
+    restore` and `etcd-snapshot fetch` try the generations of the pair the
+    pin names, and no other the escrow holds. After the yearly step that is
+    every object still kept: with a year between two rotations, each was
+    encrypted to `[N, N−1]`, and N is still in the pair. After a compromise
+    of N it is no object written before. A restore from the kit works again
+    from the dump of step 4 on, and out of the buckets from the dump and
+    the snapshot of step 5.
+
+    **An object from before a compromise opens with generation N**, whose
+    ciphertext is under `escrow/` until step 8. It is needed where the
+    replacement left no dump and §7.5 falls back to a nightly object, or
+    where the state wanted is older than the compromise. The row of N left
+    the register with the pin, so N is recovered in a checkout of the
+    commit that `main` held before the rotation, where the pin is N. From
+    the root of the primary checkout:
+
+    ```sh
+    jj workspace add -r <that commit> .claude/workspaces/before-rotation
+    (cd .claude/workspaces/before-rotation && umask 077 &&
+        mise x uv -- uv run credentials --escrow ../../../escrow derived backup-age-<N> recover > <identity file>)
+    ```
+
+    `<identity file>` is an absolute path outside any checkout, since it
+    then holds the private half. `--escrow` has the row read the primary's
+    registry, which opens with the kit in hand where the kit was rotated
+    after that commit. In the primary, and with no kit, the first of these
+    then restores a dump written under N, and the second opens the newest
+    snapshot of the hour it names:
+
+    ```sh
+    mise x uv -- uv run state-backend restore <file> --identity-file <identity file>
+    mise x uv -- uv run etcd-snapshot fetch etcd/kluster-<YYYY-MM-DDTHH> --output <snapshot> --identity-file <identity file>
+    ```
+
+    The hour is given because the fetch takes the newest snapshot of all
+    without it, which N no longer opens once a snapshot is encrypted to the
+    new pair. Afterward the identity file is deleted, and the checkout goes with
+    `jj workspace forget before-rotation` and `rm -rf` of its directory.
 
 ### 7.3.1 Restore rehearsal
 

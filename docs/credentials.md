@@ -2566,8 +2566,10 @@ registry is public, so an attacker who holds that key holds every
 escrowed value; re-wrapping is no answer, because it changes none of
 them. The order is a new kit first — so that what comes next is wrapped
 to a key the attacker does not have — and then a new value for every
-row, adopted consumer by consumer: a next generation, a new label for a
-backup identity, and for Authelia's storage key the order above. No
+row, adopted consumer by consumer: a next generation, two new labels for
+the backup identities, since the pair in use is out whole
+(physical/state-backend.md §7.4), and for Authelia's storage key the
+order above. No
 design escapes this: one offline secret able to reproduce every
 generated credential is what buys the ability to recover them at all,
 and the derivation seed concentrated exposure the same way.
