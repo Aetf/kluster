@@ -118,8 +118,8 @@ config:
   # operator would otherwise run at its own default releases. VictoriaLogs
   # releases the two together and apart from VictoriaMetrics, so they travel in
   # a renovate group of their own. Each digest is the image index's.
-  versions:image-logs-store: docker.io/victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
-  versions:image-logs-agent: docker.io/victoriametrics/vlagent:v1.56.0@sha256:e23adaea225dfbccb1c7667779e48389225b398570485b43d587e00c46312063
+  versions:image-logs-store: docker.io/victoriametrics/victoria-logs:v1.57.0@sha256:371f181146fcf9c3797f9f0a5dbbde2acf202def80529c455b8e889875ab6e3a
+  versions:image-logs-agent: docker.io/victoriametrics/vlagent:v1.57.0@sha256:70f755c897146c4903b7237cf1303d9309b8aff478aa4e199a6c1dfe7a66f3f1
   # The runtime the pull of OCI's volume and VNIC series runs in: the interpreter
   # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
   # the program a ConfigMap of the monitoring component's. The digest is the
