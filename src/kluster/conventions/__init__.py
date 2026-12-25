@@ -125,11 +125,11 @@ resolver
 
 zone
     One of the DNS zones the installation holds (`conventions.dns`;
-    declarative/dns.md §2): served (`WEB_ZONES`) or parked (`PARKED_ZONES`),
-    and a record is published in a zone only where something answers for the
-    name there — nothing mirrors (rfc-003 §11). The node label
-    `topology.kubernetes.io/zone` is Kubernetes' key, and what it carries
-    is a site (`cluster.SITE_LABEL`).
+    declarative/dns.md §2): its apex and `www` are served (`WEB_ZONES`) or
+    held and not served (`PARKED_ZONES`), and a record is published in a zone
+    only where something answers for the name there — nothing mirrors (rfc-003 §11).
+    The node label `topology.kubernetes.io/zone` is Kubernetes' key, and what
+    it carries is a site (`cluster.SITE_LABEL`).
     Not: mirrored, alias zone.
 
 anchor

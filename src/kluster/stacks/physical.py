@@ -518,7 +518,8 @@ async def main() -> None:
     # The worker's GUA, derived from the cluster network's /64 this run read:
     # beside its IPv4, which is a convention, the worker's own pool in
     # `k8s-base` and the address a `SiteForward` port's Service asks for in
-    # `apps` (rfc-008 §4.1). A run that reads a new /64 exports the new address, and the
+    # `apps` (rfc-008 §4.1); and the `AAAA` of the home site's front in `dns`
+    # (declarative/dns.md §2). A run that reads a new /64 exports the new address, and the
     # readers follow in the same deploy chain. Each reader refuses an absent
     # value by name.
     pulumi.export(outputs.worker_gua, gateway.worker_gua)

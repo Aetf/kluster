@@ -1,4 +1,4 @@
-"""The zones this installation publishes in, the front app records point at, and the mail relay's DKIM key."""
+"""The zones this installation publishes in, the fronts app records point at, and the mail relay's DKIM key."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ ZONE_PRIMARY = 'unlimited-code.works'
 #: proxy holds under it, and the scope of the token that buys the wildcard.
 ZONE_SHORT = 'ucw.phd'
 
-#: The primary alone: every route's default, the anchor blocks, and the overlay
-#: block. A public record is published in a zone only where a listener and a
+#: The primary alone: every route's default, the cluster's anchor and the
+#: legacy VPS's, and the overlay block. A public record is published in a zone only where a listener and a
 #: certificate answer for the name (declarative/dns.md §2), and the primary is
 #: the only zone where both are true of an application.
 PRIMARY_ONLY = (ZONE_PRIMARY,)
@@ -27,12 +27,13 @@ PRIMARY_ONLY = (ZONE_PRIMARY,)
 #: against its own host names.
 WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 
-#: The two zones this installation holds and does not serve. What resolves in
-#: them is copies addressed at the legacy VPS, answered by that machine's
-#: catch-all rather than by anything of this installation's, and those names
-#: retire with the machine; each zone then carries the CAA set and nothing
-#: else (declarative/dns.md §2). Parked is a state and not a stage: `ZONE_SHORT`
-#: outlives its last record, because it is the zone the gateway's proxy holds
+#: The two zones whose apex and `www` this installation holds and does not
+#: serve. Those are copies addressed at the legacy VPS, answered by that
+#: machine's catch-all rather than by anything of this installation's, and they
+#: retire with the machine; what each zone's apex then carries is the CAA set
+#: and nothing else (declarative/dns.md §2). No application is published in
+#: either. `ZONE_SHORT` is parked and holds the home site's front besides
+#: (`FRONT_HOME`), and it is the zone the gateway's proxy holds
 #: `*.lan.ucw.phd` under.
 PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 
@@ -85,8 +86,10 @@ class FrontName:
 
 #: `kluster.front.unlimited-code.works`: the cluster's balancer.
 FRONT_CLUSTER = FrontName('kluster', ZONE_PRIMARY)
-#: `home.front.ucw.phd`: the public address of the home's uplink. No stack
-#: declares a record for it.
+#: `home.front.ucw.phd`: the home site's front on the internet. The `dns` stack
+#: declares its `AAAA`, the worker's own address, and never an `A`: the home's
+#: IPv4 address is leased to the site gateway, which is the one writer of a
+#: record at it (declarative/dns.md §2).
 FRONT_HOME = FrontName('home', ZONE_SHORT)
 
 #: The overlay host block — private addresses in public DNS, an existing

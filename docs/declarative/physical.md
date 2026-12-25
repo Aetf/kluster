@@ -59,8 +59,9 @@ private IPv4s and the NLB's two addresses, the `internet` pool's
 members, which `k8s-base` and `apps` read; rfc-007 §4.4), the worker's GUA (`worker_gua`, derived on every run from the
 cluster network's /64 of the site's delegated prefix, which the run
 reads off the gateway, §4, and so
-always present — the worker's own pool in `k8s-base` and a
-`SiteForward` port's Service in `apps` read it; rfc-008 §4.1), the
+always present — the worker's own pool in `k8s-base`, a
+`SiteForward` port's Service in `apps`, and the home site's front in
+`dns` read it; rfc-008 §4.1, [dns.md](dns.md) §2), the
 site's delegated prefix with its length (`delegated_prefix`, from the
 same read, §4), each
 cloud node's volumes by name to the OCID OCI generated for each

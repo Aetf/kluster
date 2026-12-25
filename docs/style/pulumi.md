@@ -170,7 +170,9 @@ which the cloud assigns when the zone is created and a public record
 of a route row is declared in: `apps`, for an application's, and
 `k8s-base`, for Grafana's where its roll of route rows publishes a
 name (`kluster.stacks.k8s_base`). The rest read `physical`:
-the `dns` stack reading the addresses of the cluster's front; `k8s-base` reading the
+the `dns` stack reading the addresses of the cluster's front and the
+worker's address, which the home site's front carries
+([dns.md](../declarative/dns.md) §2); `k8s-base` reading the
 addresses its `internet` pool and the worker's pool are made of
 (rfc-007 §4.4, rfc-008 §4.1), and the OCID of each
 cloud node's volume and of its primary VNIC, which the pull of OCI's volume

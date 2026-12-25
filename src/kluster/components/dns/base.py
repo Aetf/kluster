@@ -4,7 +4,7 @@ A census by any reading — one row per record, read top to bottom, asserted on
 by tests — and one only the `dns` program decides and declares from, so it is
 data in this area rather than a convention (style/pulumi.md, dns.md §1). What
 is here is what has nothing to co-locate with: mail, site verifications,
-certificate authority authorization, the family zones, the cluster's front, and the
+certificate authority authorization, the family zones, the fronts, and the
 web origin: the apex of each zone an `Apex` row of the exposure census names,
 for which `apps` publishes nothing, and the parked zones' apex and `www`,
 which the legacy VPS answers.
@@ -22,12 +22,13 @@ Application records are not here: each is beside its application in the
 module reads `legacy.py` for the retiring VPS's address and anchor name, so
 that both retire with the module that empties at Wave F.
 
-Two blocks carry addresses another stack decides: the cluster's front, and the
-served apexes, which carry the front's addresses rather than alias it
-(dns.md §2). The served apexes' zones are the exposure census's
-(`conventions.routes.apex_zones`). The two blocks' labels, families, TTLs and
-comments are here with the rest of the records, and the addresses behind
-them come across the `dns` stack's one StackReference. The overlay block
+Three blocks carry addresses another stack decides: the cluster's front, the
+served apexes, which carry that front's addresses rather than alias it
+(dns.md §2), and the home site's front. The served apexes' zones are the
+exposure census's (`conventions.routes.apex_zones`). The blocks' labels,
+families, TTLs and comments are here with the rest of the records, and the
+addresses behind them come across the `dns` stack's one StackReference. The
+overlay block
 reaches no other stack — it is derived from the roster in `conventions`, the
 same table `physical` admits members by, and a roster entry carries the
 member's address itself.
@@ -204,7 +205,11 @@ def caa_blocks(zone_issuers: Mapping[str, tuple[str, ...]]) -> tuple[Block, ...]
 
 @dataclass(frozen=True)
 class AnchorAddresses:
-    """The addresses the cluster's front carries, one of each family.
+    """The addresses the fronts carry: the cluster's one of each family, and the home site's IPv6.
+
+    The home site's IPv4 address is not among them: the site gateway leases
+    it, no program reads it, and an `A` at that front is the gateway's to
+    write (dns.md §2).
 
     They are the `physical` stack's, so they arrive as outputs the `dns`
     program has already checked: each resolves to an address of its record's
@@ -215,13 +220,14 @@ class AnchorAddresses:
 
     cluster_v4: pulumi.Input[str]
     cluster_v6: pulumi.Input[str]
+    home_v6: pulumi.Input[str]
 
 
-#: Both families of the front say the same thing to a reader of
+#: Both families of the cluster's front say the same thing to a reader of
 #: the Cloudflare dashboard, so they say it in the same words.
 FRONT_CLUSTER_COMMENT = "the cluster's front: the addresses of its load balancer"
 
-#: Why the front is direct: an anchor hands out an
+#: Why a front is direct: an anchor hands out an
 #: origin's address, which the names aliased to it resolve through. Proxied,
 #: it would hand out the edge's instead and take every such name along, since
 #: Cloudflare proxies a name when any record on its CNAME chain is proxied.
@@ -231,7 +237,7 @@ ANCHOR_UNPROXIED = (
 )
 
 
-def _front_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
+def _cluster_front(anchors: AnchorAddresses) -> tuple[Record, ...]:
     """The cluster's front, `kluster.front`, over the addresses the program supplies.
 
     The balancer is dual-stack (architecture.md §3.2), so its name carries
@@ -247,14 +253,44 @@ def _front_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
     )
 
 
+def _home_front(anchors: AnchorAddresses) -> tuple[Record, ...]:
+    """The home site's front, `home.front`: its `AAAA`, and the CAA that lets no authority issue for the name.
+
+    The `A` at the name is the site gateway's to write and is no record of
+    this stack's (dns.md §2). The CAA holds for the name, for any name under
+    it, and for each name that is a `CNAME` to it: an address the home has
+    given up can be a stranger's while a record still names it, and the
+    stranger would otherwise pass an authority's check there (dns.md §1.1).
+
+    The CAA is keyed by its label, as every record is by default: `caa` keys
+    a zone's authorizations by the authority each names, and this names none.
+    """
+    label = conventions.FRONT_HOME.label
+    return (
+        aaaa(
+            label,
+            anchors.home_v6,
+            ttl=conventions.ANCHOR_TTL,
+            comment="the home's front: the worker's own address",
+            unproxied=ANCHOR_UNPROXIED,
+        ),
+        Record(
+            label=label,
+            type='CAA',
+            data={'flags': 0, 'tag': 'issue', 'value': ';'},
+            comment='no authority issues for a name at an address that changes hands',
+        ),
+    )
+
+
 #: Every record that belongs to no application, one row per block, with the
 #: zone set in the first column. The blocks whose addresses the program
-#: supplies, the served apexes and the front, are added by `blocks`.
+#: supplies, the served apexes and the fronts, are added by `blocks`.
 BASE_RECORDS: tuple[Block, ...] = (
     # The parked zones' web origin: the apex and `www`, addressed at the legacy
     # VPS, whose catch-all answers them. They retire with the machine rather
-    # than being repointed, since neither zone holds anything for the cluster
-    # to serve. Why the apex is an address rather than an alias is dns.md §2.
+    # than being repointed, since the cluster serves nothing at either name.
+    # Why the apex is an address rather than an alias is dns.md §2.
     Block(
         conventions.PARKED_ZONES,
         (
@@ -331,7 +367,7 @@ SERVED_APEX_COMMENT = "web origin: the balancer's addresses"
 
 
 def _served_apex(front_records: Iterable[Record]) -> tuple[Record, ...]:
-    """The web origin of a zone the cluster answers at its apex: a copy of the front's address records.
+    """The web origin of a zone the cluster answers at its apex: a copy of the address records of `kluster.front`.
 
     The apex is the one name of a site that no row publishes. Where every other
     name aliases `kluster.front`, the apex carries the types and contents of
@@ -348,15 +384,16 @@ def _served_apex(front_records: Iterable[Record]) -> tuple[Record, ...]:
 
 
 def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
-    """The base census, with the blocks whose addresses the program supplies: the served apexes and the cluster's front.
+    """The base census, with the blocks whose addresses the program supplies: the served apexes and the fronts.
 
     The served apexes are those the exposure census's `Apex` rows name, so a
     row is what addresses its zones' apexes at the balancer, and no apex is
     addressed there without one.
     """
-    front_records = _front_records(anchors)
+    cluster_front = _cluster_front(anchors)
     return (
         *BASE_RECORDS,
-        Block(conventions.routes.apex_zones(), _served_apex(front_records)),
-        Block(conventions.PRIMARY_ONLY, front_records),
+        Block(conventions.routes.apex_zones(), _served_apex(cluster_front)),
+        Block(conventions.PRIMARY_ONLY, cluster_front),
+        Block((conventions.FRONT_HOME.zone,), _home_front(anchors)),
     )

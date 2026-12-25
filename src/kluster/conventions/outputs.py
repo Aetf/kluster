@@ -59,8 +59,9 @@ class _PhysicalOutputs(Name):
 
     The worker's own pool's IPv6 member, beside its IPv4, which is a
     convention (`HOMELAB_NODE_IPV4`): `k8s-base` declares the pool from it,
-    and `apps` hands it to a `SiteForward` port's Service, whose address the
-    site's forward and pinhole end at (rfc-008 §4.1).
+    `apps` hands it to a `SiteForward` port's Service, whose address the
+    site's forward and pinhole end at (rfc-008 §4.1), and `dns` publishes it
+    at the home site's front (`FRONT_HOME`).
     """
     delegated_prefix = 'delegated_prefix'
     """The site's delegated prefix with its length, as the run reads it off the gateway (physical/gateway.md §4.2).

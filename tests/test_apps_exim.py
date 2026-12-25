@@ -156,7 +156,7 @@ def test_the_relay_signs_under_the_selector_every_mail_zone_publishes_in_a_zone_
     config = configuration(relay)
     selector = option(config, 'dkim_selector')
     domain = option(config, 'dkim_domain')
-    anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10')
+    anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', home_v6='2001:db8:70::10')
 
     assert domain in dns_base.MAIL_ZONES
     for zone in dns_base.MAIL_ZONES:

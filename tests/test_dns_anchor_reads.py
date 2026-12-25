@@ -1,6 +1,6 @@
 """The dns program against a `physical` stack that does not hand it a usable address.
 
-The front's addresses are what this stack reads across a StackReference. A
+The fronts' addresses are what this stack reads across a StackReference. A
 `physical` stack that exists and has never been applied, as a fresh
 installation's is before its first `up`, publishes nothing, and what a
 StackReference reads back in place of an address is then not an address --
@@ -43,17 +43,19 @@ FAMILIES = {'A': 4, 'AAAA': 6}
 
 OUTPUTS = conventions.PHYSICAL_OUTPUTS
 
-#: Every output the front's records read, with the family its record needs, and an
+#: Every output the fronts' records read, with the family its record needs, and an
 #: address of that family `physical` could publish under it.
 ANCHOR_OUTPUTS: dict[str, tuple[Family, str]] = {
     OUTPUTS.cluster_endpoint: (4, '203.0.113.10'),
     OUTPUTS.cluster_endpoint_v6: (6, '2001:db8::10'),
+    OUTPUTS.worker_gua: (6, '2001:db8:70::10'),
 }
 
-#: The front's records, by logical name, each with the output its address is read from.
+#: The fronts' records, by logical name, each with the output its address is read from.
 ANCHOR_RECORDS = {
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-a': OUTPUTS.cluster_endpoint,
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-aaaa': OUTPUTS.cluster_endpoint_v6,
+    f'{conventions.FRONT_HOME.zone}-{conventions.FRONT_HOME.label}-aaaa': OUTPUTS.worker_gua,
 }
 
 #: What a StackReference can read back in place of an IPv4 address: the value,
@@ -128,7 +130,7 @@ async def declare(published: dict[str, Any], *, preview: bool) -> Run:
 
 
 async def declare_reading(output: str, value: object, *, preview: bool) -> Run:
-    """The program against a `physical` whose `output` reads back as `value`, the other as an address."""
+    """The program against a `physical` whose `output` reads back as `value`, every other as an address."""
     published = {name: address for name, (_, address) in ANCHOR_OUTPUTS.items()}
     with reading_back({output: value}):
         return await declare(published, preview=preview)
@@ -157,7 +159,7 @@ async def unapplied(request: pytest.FixtureRequest) -> Run:
     """The program against a `physical` that has never been applied: its stack publishes nothing.
 
     Every output reads as absent then, and each is refused on its own:
-    `declare` catches the refusal that surfaces first, and the other is
+    `declare` catches the refusal that surfaces first, and the others are
     received here, onto the run.
     """
     preview: bool = request.param
@@ -212,8 +214,8 @@ def test_the_rest_of_the_census_is_declared_too(unapplied: Run) -> None:
 async def test_an_output_that_is_not_an_address_stops_the_run_by_name(found: str) -> None:
     """Each thing a StackReference can read back in place of an address is refused, and never quoted.
 
-    The other output reads back as an address, so the refusal is the one
-    output's and the record that carries the other is declared.
+    Every other output reads back as an address, so the refusal is the one
+    output's and the records that carry the others are declared.
     """
     value, preview = UNUSABLE[found]
     output = OUTPUTS.cluster_endpoint

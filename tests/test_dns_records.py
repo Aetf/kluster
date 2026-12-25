@@ -37,9 +37,9 @@ from kluster.conventions import routes
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
-#: Two addresses stand in for the `physical` stack's, so the front's block is
+#: Addresses that stand in for the `physical` stack's, so the fronts' blocks are
 #: part of what the census assertions see.
-ANCHORS = base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10')
+ANCHORS = base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', home_v6='2001:db8:70::10')
 
 
 def _blocks() -> tuple[Block, ...]:
@@ -311,10 +311,11 @@ def test_the_mail_zones_carry_one_identical_block() -> None:
 
 
 def _issuers(zone: str, tag: str) -> set[str]:
+    """Who the CAA at a zone's apex authorizes, which is what holds for every name with no CAA of its own."""
     return {
         str(record.data['value'])
         for record in _records(zone)
-        if record.type == 'CAA' and record.data is not None and record.data['tag'] == tag
+        if record.label == '@' and record.type == 'CAA' and record.data is not None and record.data['tag'] == tag
     }
 
 
@@ -529,11 +530,12 @@ async def test_the_zone_hands_the_provider_a_long_txt_value_as_its_character_str
 
 
 def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> None:
-    """A parked zone serves nothing of this installation's, so it publishes nothing.
+    """No application is published in a parked zone, so it carries no application's name.
 
     What resolves in one is the apex and `www`, addressed at the legacy VPS
     and answered by that machine's catch-all; those retire with the machine
-    and leave the zone dark but for its CAA. CAA is the exception by
+    and leave the apex dark but for its CAA. The home site's front, which one
+    of them holds, is an anchor and no part of this. CAA is the exception by
     construction -- the policy is a property of the zone, not of what serves
     it -- and the edge mints a certificate for a zone it hosts whether or not
     anything of ours answers in it.
@@ -542,7 +544,12 @@ def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> 
 
     assert origin
     for zone in conventions.PARKED_ZONES:
-        assert {record.resource_key for record in _records(zone) if record.type != 'CAA'} == origin, zone
+        carried = {
+            record.resource_key
+            for record in _records(zone)
+            if record.type != 'CAA' and record.fqdn(zone) != conventions.FRONT_HOME.name
+        }
+        assert carried == origin, zone
 
 
 def test_the_website_co_host_carries_no_name_of_the_primarys_applications() -> None:

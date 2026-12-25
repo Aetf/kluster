@@ -34,7 +34,9 @@ ISSUER = 'letsencrypt'
 
 #: Let's Encrypt's production directory. The cluster obtains its certificates
 #: for names in a zone from no other authority, and every CAA record set the
-#: `dns` stack declares names it (dns.md §1.1).
+#: `dns` stack declares at a zone's apex names it. The set at the home site's
+#: front names none, so no certificate is issued for a name published there
+#: by itself (dns.md §1.1).
 ACME_DIRECTORY = 'https://acme-v02.api.letsencrypt.org/directory'
 
 

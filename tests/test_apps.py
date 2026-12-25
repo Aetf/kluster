@@ -757,7 +757,7 @@ def test_each_record_is_a_cname_to_the_front_its_row_is_at(exposed: Recorder) ->
     A row at the home site's front aliases that front's name, and every other
     the cluster's, which the `dns` stack declares in the primary.
     """
-    anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10')
+    anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', home_v6='2001:db8:70::10')
     declared = {
         record.fqdn(zone)
         for block in dns_base.blocks(anchors=anchors)

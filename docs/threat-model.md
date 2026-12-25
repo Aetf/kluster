@@ -1007,3 +1007,10 @@ read would reach them as a sealed copy, renewed by hand each time the
 prefix moves. The read of the prefix, its refusals, some of which quote
 the lease, and what `physical` declares on the gateway from it, the
 worker's pinhole among it, would have to be masked as well.
+
+**That a public name states the worker's global address is accepted** by
+the operator's ruling, and it answers to anyone on the internet (§2.8).
+The name is the home site's front, `home.front.ucw.phd`
+([declarative/dns.md](declarative/dns.md) §2). It fails the second clause
+as the log's copy does: the address is no credential, and what it opens is
+what the gateway's firewall admits.

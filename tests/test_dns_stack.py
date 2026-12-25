@@ -1,7 +1,7 @@
 """The dns program as a whole, declared against mocks.
 
 What it catches is wiring rather than data: that every zone is declared with
-its records, that the front carries the physical stack's addresses rather
+its records, that the fronts carry the physical stack's addresses rather
 than literals, and that each resolver is handed the one configuration the
 censuses imply, through one resource per instance.
 
@@ -32,6 +32,7 @@ from kluster.providers import adguard, configured
 
 LB_ADDRESS = '203.0.113.10'
 LB_ADDRESS_V6 = '2001:db8::10'
+WORKER_GUA = '2001:db8:70::10'
 API_TOKEN = 'a-zones-token'
 
 ZONE = 'cloudflare:index/zone:Zone'
@@ -77,6 +78,7 @@ class AppliedPhysical(Recorder):
                 'outputs': {
                     outputs.cluster_endpoint: LB_ADDRESS,
                     outputs.cluster_endpoint_v6: LB_ADDRESS_V6,
+                    outputs.worker_gua: WORKER_GUA,
                 }
             }
         return {}
@@ -200,6 +202,20 @@ def test_the_front_lives_only_in_the_primary_zone(stack: AppliedPhysical) -> Non
         assert f'{conventions.FRONT_CLUSTER.label}.{zone}' not in declared_names, zone
 
 
+def test_the_homes_front_answers_with_the_workers_own_address_and_no_ipv4_of_this_stacks(
+    stack: AppliedPhysical,
+) -> None:
+    """The `AAAA` is the worker's address and not the balancer's; the `A` there has another writer, the site gateway."""
+    addresses = {
+        record['type']: record['content']
+        for zone in conventions.ALL_ZONES
+        for record in records_of(stack, zone).values()
+        if record['name'] == conventions.FRONT_HOME.name and record['type'] in ('A', 'AAAA')
+    }
+
+    assert addresses == {'AAAA': WORKER_GUA}
+
+
 def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_its_zone(routed: AppliedPhysical) -> None:
     """The row is what declares the apex's records: both of the balancer's families in its zones, and no address elsewhere.
 
@@ -227,7 +243,7 @@ def overlay_record(stack: AppliedPhysical, zone: str, member: str) -> dict[str, 
 def test_the_overlay_block_is_the_roster_and_reaches_across_no_reference(stack: AppliedPhysical) -> None:
     """Names and addresses alike come from the roster, which is code.
 
-    The front's addresses are the only `physical` outputs this stack
+    The fronts' addresses are the only `physical` outputs this stack
     reads. A member is a name and an address in the same entry, so this whole
     block is known while previewing, and a `physical` that has never run costs
     it nothing.
@@ -264,16 +280,19 @@ def test_the_overlay_block_is_declared_in_the_primary_zone_alone(stack: AppliedP
 
 
 def test_a_parked_zone_is_declared_with_its_web_origin_and_its_caa(stack: AppliedPhysical) -> None:
-    """The whole of what the program declares in a parked zone, by record type.
+    """The whole of what the program declares in a parked zone, by record type, the home site's front apart.
 
-    A parked zone holds nothing of this installation's: its apex and `www` are
-    addressed at the legacy VPS and answered by that machine's catch-all, and
-    its CAA authorizes the certificate the edge mints for a zone it hosts.
-    Read as a set of types, this is the shape that says no application name
-    and no host address is declared there.
+    A parked zone's apex and `www` are addressed at the legacy VPS and
+    answered by that machine's catch-all, and its CAA authorizes the
+    certificate the edge mints for a zone it hosts. Read as a set of types,
+    this is the shape that says no application name and no host address is
+    declared there. The home site's front is in one of the zones, and is
+    neither.
     """
     for zone in conventions.PARKED_ZONES:
-        declared = records_of(stack, zone).values()
+        declared = [
+            inputs for inputs in records_of(stack, zone).values() if inputs['name'] != conventions.FRONT_HOME.name
+        ]
         by_type = {inputs['type'] for inputs in declared}
 
         assert by_type == {'A', 'CNAME', 'CAA'}, zone

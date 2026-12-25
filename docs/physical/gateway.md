@@ -3801,17 +3801,18 @@ unless the entry says otherwise.
     apart:
     -   **The lease names a new prefix**: the ISP moved it. The firmware
         has renumbered every network; the pinhole, the `worker_gua`
-        export, the worker's pool and the peer Service still name the
-        old address, and inbound IPv6 to the worker is down until they
-        move. Dispatch the deploy chain and approve `up-physical`; the
-        chain's `up-k8s-base` and `up-apps` follow in the same run. From
-        a workstation it is an `up` of `physical`, then of `k8s-base`,
-        then of `apps`.
+        export, the `AAAA` of the home site's front, the worker's pool and
+        the peer Service still name the old address, and inbound IPv6 to
+        the worker is down until they move. Dispatch the deploy chain and
+        approve `up-physical`; the chain's `up-dns`, `up-k8s-base` and
+        `up-apps` follow in the same run. From a workstation it is an `up`
+        of `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
     -   **The lease names the old prefix at another /64**: the firmware
         numbered the bridge anew, which is its own decision (§1). The
-        pinhole, the `worker_gua` export, the worker's pool and the peer
-        Service still name the old address, and the same deploy chain
-        moves them: the `physical` run reads the bridge's new line.
+        pinhole, the `worker_gua` export, the front's `AAAA`, the
+        worker's pool and the peer Service still name the old address,
+        and the same deploy chain moves them: the `physical` run reads
+        the bridge's new line.
 -   **The PD lease no longer reads as declared** — trigger:
     `gateway-health` reports the lease missing, or the bridge's line
     missing or of another shape or /64, while the bridge holds the /64
@@ -4888,10 +4889,11 @@ leg itself, and the controller stores the shape with the flag off (read
     run is applied the rule is stale, which degrades to the accepted
     outbound-only-v6 stage (inbound v4 unaffected) — annoying, not
     urgent. The same address is the stack's `worker_gua` export: the
+    `AAAA` of the home site's front in `dns` (declarative/dns.md §2), the
     IPv6 member of the cluster's `worker` pool in `k8s-base` and the
     address the peer port's Service asks for in `apps` (rfc-008 §4.1),
-    so a rotation is re-declared in three stacks, in order: `physical`,
-    then `k8s-base`, then `apps`, which the deploy chain runs in that
+    so a rotation is re-declared in each, in order: `physical`, then
+    `dns`, then `k8s-base`, then `apps`, which the deploy chain runs in that
     order (§3, "The site's delegated prefix rotated").
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the

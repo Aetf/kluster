@@ -61,8 +61,8 @@ values so SPF strings don't get split on spaces.
 
 ### 1.1 CAA is per zone, set by who issues
 
-A CAA record set speaks for every name under the apex, so it has to
-name every certificate authority that issues for any of them. Who
+A CAA record set at the apex speaks for every name under it that has none
+of its own, so it has to name every certificate authority that issues for any of them. Who
 those are differs by zone, which makes the classification declared
 data (`dns/base.py`, `ZONE_ISSUERS`) rather than something derived
 from the records:
@@ -99,6 +99,31 @@ from the records:
 
 Both tags are written out: `issuewild` does not inherit from `issue`,
 and the LAN-only names are covered by per-zone wildcards (§4).
+
+**One name has a set of its own, and it lets no authority issue**: the
+home site's front, `home.front.ucw.phd` (§2), with `issue ";"` alone. An
+authority climbs from the name it is asked for toward the root and obeys
+the first set it finds, and at a `CNAME` it reads the target's
+([RFC 8659](https://www.rfc-editor.org/rfc/rfc8659) §3;
+[Let's Encrypt](https://letsencrypt.org/docs/caa/)). So the record covers
+the front's name, every name under it, and every name published at the
+front, whichever zone that is in. A set with no `issuewild` answers for
+wildcards by its `issue`.
+
+It is there because the home's addresses change hands. One the home has
+given up can be a stranger's for as long as a record still names it: until
+the site gateway has written the new one in IPv4, and until a deploy is
+approved in IPv6 (§2). The zone's own set would let that stranger pass an
+authority's check at a name on the front, hold a real certificate for it,
+and read the passwords sent there.
+
+It refuses no certificate this installation asks for. Those are for a
+zone's apex and wildcard, or for `*.lan.ucw.phd` (§4), whose check starts
+at the zone or at `lan.ucw.phd` and never meets the front's name; or for
+the names a raw port that serves its own TLS is dialed at, none of which
+is published at this front (§4 item 2). Nor does it refuse the edge's pair for
+`ucw.phd`, which is checked at the apex. What Cloudflare injects is
+served at the apex, and the front's name answers with its own record.
 
 The zones as classified: unlimited-code.works, unlimitedcodeworks.xyz,
 peifeng.phd, ucw.phd and jiahui.love hold proxied names and take the
@@ -303,7 +328,10 @@ gateway asks for the wildcard and never the apex (§4,
 (`dns/base.py`, `dns/legacy.py`) or a route row
 (`conventions/routes.py`) declares; and, for a raw port of the route
 census that serves its own TLS, the names it is dialed at, together in
-one certificate from the cluster's issuer (§4 item 2). A lone `*.<zone>`
+one certificate from the cluster's issuer (§4 item 2). The home site's
+front, though a record block declares it, is not among them: no authority
+may issue for its name, nor for a name published at it (§1.1), so a
+certificate for either alone is a finding. A lone `*.<zone>`
 from a permitted issuer for a zone outside that scope is as much a
 finding as a name nothing declares — only a token scoped like the
 gateway's produces that shape.
@@ -498,11 +526,44 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     dependents, the Abacus overlay entry and the jupyter/mc records, went
     with it). `archvps.hosts` is **not** dropped: every CNAME that still
     names the VPS targets it, and it is deleted in Wave F, before the
-    VPS is cancelled (§6). The state-backend micro deliberately gets
+    VPS is cancelled (§6).
+
+    The home site's anchor: `home.front` in `ucw.phd` → the home's uplink,
+    where the Gateway `wan-gw` answers (cluster/architecture.md §3.3). Its
+    two families lead to two addresses, and **each record has one writer,
+    the one that knows the address**:
+
+    -   **The `AAAA` is this stack's**, the worker's own global address,
+        read from `physical`'s output `worker_gua`. `physical` derives it on
+        every run from the prefix the internet provider delegates to the
+        home (physical/gateway.md §4.2). When that prefix changes, the
+        record names the old address until a deploy is approved, and the
+        run whose `physical` reads the new prefix moves the record in its
+        `dns`. A client falls back to IPv4 meanwhile, where the
+        front has it.
+    -   **An `A` is the site gateway's**, which leases the address. No
+        program reads the lease, so this stack declares no `A` there, and
+        none may be added or imported: it would be a second writer. The two
+        share one thing, whether they are proxied: Cloudflare proxies every
+        address record of a name once one of them is
+        ([Proxy status](https://developers.cloudflare.com/dns/proxy-status/#mix-proxied-and-unproxied)),
+        so the `A` is direct too. Cloudflare's provider creates a record as a new one
+        and reads, updates and deletes it by its identifier alone
+        (`internal/services/dns_record/resource.go` in the Terraform
+        provider that pulumi-cloudflare bridges), so a record this stack did
+        not create is in no plan of it.
+
+    Beside them stands the `CAA` of §1.1.
+
+    The state-backend micro deliberately gets
     **no anchor**: clients pin its IP (`verify-full`, SAN = IP literal)
     so the state backend's hot path never depends on this stack
     (physical/state-backend.md §3).
--   **Anchors are declared in the primary zone only.** An app
+-   **An anchor is declared in one zone**: the primary, except for the
+    home site's. That one is in `ucw.phd` because the site
+    gateway writes at it, and Cloudflare scopes a token to a whole zone: the
+    gateway's reaches no record of the primary
+    ([credentials.md](../credentials.md) §3). An app
     publishing in several zones gets a CNAME in each, and every one of
     them that leads to the cluster targets
     `kluster.front.unlimited-code.works`, so an address that moves
@@ -510,9 +571,10 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     `archvps.hosts` is in the primary zone alone for the same reason:
     every CNAME that names the VPS, in every zone, targets that one
     record, and it goes before the machine is cancelled.
-    Declaring `kluster.front`, and the apex of each zone an `Apex` row
-    names, which carries its addresses, reaches across a
-    StackReference and nothing else in this stack does, and each address
+    Declaring `kluster.front`, the apex of each zone an `Apex` row
+    names, which carries its addresses, and the `AAAA` of
+    `home.front.ucw.phd` reaches across a StackReference, and nothing else
+    in this stack does. Each address
     is checked where it is read: one `physical` has not published, or one that is not an
     address of its record's family, stops the run naming the output, in
     a preview and an update alike. What stands between those records and
@@ -526,8 +588,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     serves hath alone, which needs no DNS, so it has no name:
     the address is `physical`'s output `vip1`. The zone is part
     of a front's name (`conventions.dns.FrontName`), since not all are in
-    the primary: the home's is `home.front.ucw.phd`, at which nothing is
-    published.
+    the primary: the home site's is `home.front.ucw.phd`.
 -   **`*.zt.<zone>`** — the overlay host block, unchanged as a
     convention (private IPs in public DNS, deliberate and existing
     practice). The label stays `zt` because it is a published DNS name
@@ -562,7 +623,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     or the home's front for a row at it (§5), declared inside the app
     component. An address of the cluster's that moves touches the
     records of `kluster.front` and of the served apexes, previewed in
-    `dns`, and no application's record.
+    `dns`, and one of the home's the records of its front; neither touches
+    an application's record.
 -   **A public record needs a listener and a certificate.** A public
     record is published in a zone only where a listener and a
     certificate answer for the name. A route's zone set is what serves
@@ -589,10 +651,11 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     [style/pulumi.md](../style/pulumi.md).
 -   **Zone sets, not copy-paste**: `conventions` names the zone sets a
     route row is declared against and a record block names in its header.
-    `PRIMARY_ONLY` is the primary alone — every route's default, both
-    anchor blocks, and the overlay block. `WEB_ZONES` is the zones whose
+    `PRIMARY_ONLY` is the primary alone — every route's default, the
+    anchors of the cluster and of the legacy VPS, and the overlay block. `WEB_ZONES` is the zones whose
     apex and `www` are served: the primary and the website co-host.
-    `PARKED_ZONES` is the pair held and not served (below).
+    `PARKED_ZONES` is the pair whose apex and `www` are held and not
+    served (below).
     `ZONE_FAMILY` is the family pair, taxonomy only, so that
     `ALL_ZONES` — every zone the stack declares, which is what the
     program loops over — can be written as a union of named sets. A zone
@@ -602,23 +665,21 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     another zone, and naming one is what says that zone serves the
     application too; its records fan across whatever the row names
     (§5).
--   **A parked zone is held and not served.** peifeng.phd and ucw.phd
-    hold nothing of this installation's: what resolves in either is a
-    copy of one of the primary's names addressed at the legacy VPS,
-    answered by that machine's own catch-all with a redirect to the
-    primary, and no certificate has ever been issued at an origin for
-    one. Parked is a state and not a stage — ucw.phd outlives its last
-    record, because it is the zone the gateway's proxy holds
-    `*.lan.ucw.phd` under (§4), so its CAA is load-bearing for the
-    gateway's renewals long after its last record goes; peifeng.phd is
-    held because a domain in hand is cheaper than a domain reacquired.
-    What each carries is the apex and `www` and the CAA set, and the
+-   **A parked zone's apex and `www` are held and not served.** In
+    peifeng.phd and ucw.phd they are copies of the primary's names
+    addressed at the legacy VPS, answered by that machine's own catch-all
+    with a redirect to the primary, and no certificate has ever been
+    issued at an origin for one. No application is published in either
+    zone. What each carries is the apex and `www` and the CAA set, and the
     apex and `www` go before the machine they address is cancelled (§6)
-    rather than being repointed, since neither zone holds anything for
-    the cluster to serve. **The end state is that both zones are dark**: an old
+    rather than being repointed, since the cluster serves nothing at them.
+    **The end state is that both apexes are dark**: an old
     link that used to land on the primary's front page stops resolving
-    rather than arriving somewhere else. Nothing in any repository,
-    configuration file or certificate references either name.
+    rather than arriving somewhere else. peifeng.phd is
+    held because a domain in hand is cheaper than a domain reacquired.
+    ucw.phd is in use besides: it holds the home site's front (above), and
+    the gateway's proxy holds `*.lan.ucw.phd` under it (§4), so its CAA is
+    load-bearing for the gateway's renewals whatever its apex carries.
 -   **A record published direct says why, at its declaration.** Every
     record of a type Cloudflare's proxy can front — A, AAAA and CNAME —
     is proxied unless it carries a reason not to be, in the record's
@@ -873,6 +934,11 @@ plane names:
     name with no public record and no address, which reaches nothing.
     Today's instances are the discovery server and emailproxy; every
     row the Gateways carry stays under its zone's wildcard.
+    **Such a port takes no name published at the home site's front**: an
+    authority asked for the name follows its `CNAME` to the front's own
+    set, which admits none, so the certificate is never issued (§1.1).
+    The census does not refuse the pair, a `Port` whose `Vip` names the
+    host of a `Route` at `SiteForward`.
 3.  **`lan.ucw.phd` retires.** Its two historical roles are both
     superseded: split-horizon duplicates collapse into the rewrites on
     the public names, and LAN-only names become rewrite-only names in
