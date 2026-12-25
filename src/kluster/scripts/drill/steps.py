@@ -1276,8 +1276,8 @@ def _domains(ctx: Context) -> frozenset[str] | None:
     return scope.domains(listed, INSTANCE, [_display(node) for node in conventions.CLOUD_NODES])
 
 
-def _open_kit(ctx: Context) -> bool:
-    """The sealing key's generations opened with the kit, and left with a holder; False where no password was typed.
+def _open_kit(ctx: Context) -> None:
+    """The sealing key's generations opened with the kit, and left with a holder; refused where no password is typed.
 
     The password and the recovery key go with this function's own names.
     """
@@ -1289,8 +1289,6 @@ def _open_kit(ctx: Context) -> bool:
             break
         except KdbxError as exc:
             ctx.note(str(exc))
-        except EOFError:
-            return False
     vault = escrow.Vault.open(kit, _registry(ctx))
     ctx.sitting.keys = keys = Generations(derived.sealing_keys(vault))
     _ = _let_go(ctx)
@@ -1298,7 +1296,6 @@ def _open_kit(ctx: Context) -> bool:
         ctx.record.keep_fact(HOLDER, list(ctx.sitting.holder.start(ctx.record.path.parent, keys.packed())))
     except NotKept as exc:
         ctx.note(f"a run gone on from later asks for the kit's password again: {exc}")
-    return True
 
 
 def _registry(ctx: Context) -> escrow.Registry:
@@ -1344,12 +1341,12 @@ def _let_go(ctx: Context) -> Verdict:
     return PASS
 
 
-def _ready_for_the_keys(ctx: Context) -> bool:
+def _have_the_keys(ctx: Context) -> None:
     """What step 8 needs of this machine, had ahead of the first step where this run comes to it: the sealing key."""
-    if KEYS not in ctx.sitting.ahead:
-        return True
-    passed = ctx.record.passed_parts(KEYS)
-    return 'sealing' in passed or ctx.sitting.keys is not None or _had_kept(ctx) or _open_kit(ctx)
+    if KEYS not in ctx.sitting.ahead or 'sealing' in ctx.record.passed_parts(KEYS):
+        return
+    if ctx.sitting.keys is None and not _had_kept(ctx):
+        _open_kit(ctx)
 
 
 def _word_refusal(ctx: Context) -> str | None:
@@ -1402,8 +1399,7 @@ def _go(ctx: Context) -> Verdict:
     if not _baselines_whole(ctx):
         return NO_READING
     _legacy_at_the_opening(ctx)
-    if not _ready_for_the_keys(ctx):
-        return NO_READING
+    _have_the_keys(ctx)
     if not _report_capacity(ctx):
         _paste_capacity(ctx)
     if (refusal := _capacity_refusal(ctx)) is not None:
@@ -1419,8 +1415,7 @@ def at_start(ctx: Context) -> Verdict:
     if 'go' not in ctx.record.passed_parts(STEPS[0].key):
         return PASS
     _legacy_at_the_opening(ctx)
-    if not _ready_for_the_keys(ctx):
-        return NO_READING
+    _have_the_keys(ctx)
     if after_a_loss(ctx) or 'stop' in ctx.record.passed_parts(LOSS):
         # The word and the reading licensed the stop, and what they licensed runs on to the termination. After an
         # actual loss there is neither, and the word stands for the run.
@@ -1905,8 +1900,7 @@ def _go_after_a_loss(ctx: Context) -> Verdict:
     if not _baselines_whole(ctx):
         return NO_READING
     _legacy_at_the_opening(ctx)
-    if not _ready_for_the_keys(ctx):
-        return NO_READING
+    _have_the_keys(ctx)
     _not_judged(
         ctx,
         f'what `{APPS}` declares each store to start from',

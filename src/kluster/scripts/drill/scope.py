@@ -198,7 +198,7 @@ def planned(preview: str) -> list[tuple[str, str]] | None:
     return [
         (str(step.get('op')), str(step.get('urn')))
         for step in cast('list[dict[str, Any]]', steps)
-        if step.get('op') != 'same'
+        if step.get('op') != pulumi_engine.SAME
     ]
 
 
