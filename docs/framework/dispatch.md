@@ -813,9 +813,15 @@ fails between the two leaves a record no reader reads, and the retry
 starts afresh:
 
 -   **`dispatch file`** files a task, and refuses one that lacks an
-    `area/*` label, a `kind/*` label or an open milestone (§4).
+    `area/*` label, a `kind/*` label or an open milestone (§4). With
+    `--blocks <issue>` it links the new issue as what blocks that one, by
+    the forge's own "blocked by" link, and refuses where that one is
+    closed. **That is how one pull request is held**: what it waits for,
+    a reading, a ruling or a window, is an issue that blocks its own, and
+    it lands once that issue is closed or the link is off (below).
 -   **`dispatch claim <issue> <brief>`** is the claim of rule 1. It
     refuses unless the issue is open, carries its labels and milestone,
+    which the alert issue of the deploy chain needs none of,
     and is the one the front matter names; the front matter names a
     workspace or a branch, which name the dispatch; no other dispatcher holds
     it; a session that builds holds no second issue, and one that holds
@@ -866,6 +872,16 @@ starts afresh:
     leaves, `dispatch audit` names. Ending a dispatch another session
     holds, or a claim with no record, takes the operator's word, which
     the `end` record quotes.
+-   **`dispatch hold <issue> '<why>'`** holds `main`: it writes the
+    reason on the issue and puts `blocks-main` on it, and nothing lands
+    then but a pull request whose ledger line names that issue, and the
+    repair of a failed deploy (below). It refuses while another open
+    issue carries the label, and names it. **`dispatch hold <issue>
+    --lift ['<why>']`** takes the label off, for any session that sees
+    that the reason is over, and for any at all once the session that put
+    it on has given no sign for 24 hours. A change around which somebody takes readings
+    lands this way: its own issue holds `main`, and the merge leaves that
+    issue open until they are taken.
 -   **`dispatch audit`** lists the ledger's anomalies and changes
     nothing. Each kind is a member of `audit.Anomaly`, among them an
     open issue lacking a label family or a milestone (an `alert`
@@ -908,16 +924,20 @@ starts afresh:
 -   **`dispatch merge <pr> <head> --queue`** puts a pull request in the
     queue at `main`, at the full head SHA its latest review read, and
     returns. **`dispatch merge --land`** lands the queue, whoever queued
-    what is in it, and goes on until nothing in it can move.
-    `dispatch merge <pr> <head> --land` does both.
+    what is in it, and goes on until nothing is left in it but what is
+    held (below), and the last deploy has ended.
+    `dispatch merge <pr> <head> --land` does both, and stays until the
+    deploy that carries that pull request has ended, whoever landed it,
+    or until that one is left out or held.
 
     **The caller says which, and the command has no default.** It reads
     neither the machine nor the harness to choose. A session that may not
     move `main`, or is about to end, says `--queue`, and is told when a
     session last moved `main`, which is the last moment at which one read
-    the queue. A landing takes a run of CI for each train, so it runs
-    where nothing bounds its life, detached from the session, and not as a
-    harness's background task, whose time limit terminates it:
+    the queue. A landing takes a run of CI for each train, and then a
+    run of the deploy chain, so it runs where nothing bounds its life,
+    detached from the session, and not as a harness's background task,
+    whose time limit terminates it:
 
         setsid nohup mise x uv -- uv run dispatch merge --land > <log> 2>&1 &
 
@@ -925,14 +945,18 @@ starts afresh:
     runs in, not one in the dispatch's workspace or its directory, which
     the close-out removes. The command's outcome is the end of `<log>`,
     which the dispatcher reads again until the command has ended: nothing
-    tells the session that it did. It exits non-zero, and says why, where
-    the pull request it was given did not land, where a run that does not
-    end, a record that does not read or a call that goes on failing keeps
-    one in the queue, and where a close-out is still owed.
+    tells the session that it did. Its last lines say of each pull request
+    that did not land why it was left out, or what it waits for. It exits
+    non-zero, and says why, where the pull request it was given did not
+    land, where a run that does not end, a record that does not read or a
+    call that goes on failing keeps one in the queue, where a close-out is
+    still owed, and where the deploy failed, waits for the operator or
+    never started.
 
     `fuser "$(jj git root)/kluster-dispatch-merge.lock"` names the
-    processes of the landings on this machine, one that waits for another
-    included, and any of them may be terminated: it leaves nothing to undo.
+    processes of the landings on this machine that move the queue, or wait
+    for one that does. One that follows a deploy holds no lock and is not
+    among them. Any landing may be terminated: it leaves nothing to undo.
 
     **Queueing refuses, before it changes anything**, unless the pull
     request is open, no draft, and asks to merge into `main`; a live
@@ -1012,7 +1036,7 @@ starts afresh:
         which its own commits begin;
     -   what remains of the issue, where the merge leaves that open;
     -   the operator's word, where one is given, quoted whole, with the
-        stack previews it covers.
+        stack previews or the resource step of `physical` it covers.
 
     It authorizes an exact rebase of those commits and the push of it, the
     move of `main` to the result, and the close-out below. It authorizes
@@ -1052,7 +1076,8 @@ starts afresh:
     round reads the queue and every record anew, and does these in order:
 
     1.  It closes out what has merged, and leaves out what its record no
-        longer covers, by the checks that queueing makes.
+        longer covers, by the checks that queueing makes. What is held
+        keeps its place, and the train goes without it.
     2.  It builds a train of the members whose own run was green, from the
         front of the queue, at most `train.TRAIN` of them, each on the one
         below it and the first on `main`. A run is a member's own where
@@ -1068,7 +1093,50 @@ starts afresh:
         them all, and the runs below it are cancelled.
     4.  It reads each member again, whole, and moves `main` to the top
         where each is still in the queue, by the record and at the head
-        that it was built from.
+        that it was built from, and nothing holds it.
+
+    **What holds a pull request** is read from the forge as a train is
+    built and again right before `main` moves. The landing says of each
+    held one what it waits for, and nobody has to queue it again:
+
+    | What | Holds |
+    | --- | --- |
+    | An open issue that blocks the pull request's own, by the forge's "blocked by" link | that one, unless the merge of a member below it closes the blocker |
+    | The pull request it is built on, while that has not landed | that one, unless the other is a member below it |
+    | The open alert issue of the deploy chain ([ci.md](ci.md) §3.4), until the run of the newest commit and the last run to start have both succeeded | every one whose ledger line does not name it |
+    | `blocks-main` on an open issue | every one whose ledger line names neither it nor that alert issue |
+
+    **What lands under `blocks-main` lands by itself**, and only once no
+    run of the deploy chain is under way or waiting. So its deploy carries
+    nothing else, and what is read live after it is read of that change
+    alone.
+
+    **The deploy is followed to its end**, which is that of a run of the
+    chain whose commit holds the pull request, since a run that a newer
+    push replaced is carried by the newer one:
+
+    -   *It succeeds*, and the chain's alert issue is closed if one is
+        open.
+    -   *It fails*, and the alert issue it raised holds every landing but
+        its repair ([ci.md](ci.md) §3.4). The session answers it. A
+        repair whose merge would close that issue is refused, since only a
+        deploy that succeeds ends it.
+    -   *It waits at the approval of `physical`*, or one it waits behind
+        does. The issue of each pull request whose record names a resource
+        step is given `operator/action`, with the run and the operator's
+        word. Where no record names one, an issue is filed that asks. A
+        landing asks in each of its rounds, and lands what it can
+        meanwhile. The approval is the operator's to give, and no session
+        gives it, though each acts as the account that could.
+        Whoever sees the approved deploy end takes the label off.
+
+    **A resource step of `physical` is said as the pull request is
+    queued**, where the session knows of one, since no pull request
+    previews that stack ([ci.md](ci.md) §3):
+    `--step '<what a preview of physical showed>'` with
+    `--operator-word '<quote>'`. The approval is asked for on the issue,
+    so the record's `closes` is false, and a plan that shows more than
+    the word covers goes back to the operator.
 
     **After a red top** the front member lands by itself before another
     train is built, and each of the others gets a run of its own on `main`.
@@ -1112,8 +1180,9 @@ starts afresh:
     again.
 
     **Any number of sessions may land at once.** On one machine a lock on
-    a file beside the repository's store lets one landing run at a time,
-    and another waits for it. Between machines nothing locks. A lander
+    a file beside the repository's store lets one landing move the queue
+    at a time, and another waits for it. None holds it while it waits for
+    a deploy. Between machines nothing locks. A lander
     that finds a train on the tip of `main` builds the same members, and
     where the commits come out the same, it pushes nothing and waits for
     the run that is under way. Where they come out otherwise, it waits for
@@ -1188,7 +1257,8 @@ starts afresh:
     after a rebase onto a `main` that moved, is a stop and not a pass.
     A pull request with such a word lands by itself, since a red preview
     at a train's top would stop each member whose record does not name it.
-    `--past` with no word is refused, and so is a blank word. The `end`
+    `--past` or `--step` with no word is refused, and so is a blank word.
+    The `end`
     record quotes the word beside each preview it named that did not pass
     at the head that merged, with its run, as the `end` record of
     `dispatch abandon` quotes it beside the dispatches it ends. The word
@@ -1239,7 +1309,7 @@ starts afresh:
     (§1.2), and rule 5's rebase of the primary's `@` after it stays the
     dispatcher's.
 
-`claim`, `abandon` and `merge` name the dispatcher by
+`claim`, `abandon`, `merge` and `hold` name the dispatcher by
 `DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other
 session has and that stays the same for as long as the session holds a
 claim, and refuse without it. Under Claude Code a hook sets it (§2.2).
@@ -1565,7 +1635,9 @@ merge can report once:
     `kind/*` label, and a **milestone** (the roadmap's phases M0–M4
     plus `Parallel`; the index is the roadmap issue). Issues that gate
     the next milestone carry `blocker`; issues needing an operator
-    ruling carry a `decision/*` label (§4.1). `dispatch file` is how a
+    ruling carry a `decision/*` label (§4.1), and issues that wait for a
+    step only the operator can take, such as an approval, carry
+    `operator/action`. `dispatch file` is how a
     task is filed, and it refuses one that lacks any of the three
     (§2.1); `gh issue create` is denied to every session here (§2.2).
 -   **A milestone is formally closed, including its review checkpoint

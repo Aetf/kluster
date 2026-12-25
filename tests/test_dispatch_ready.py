@@ -25,8 +25,9 @@ def _comment(found: Ready, *, mine: bool = True) -> Comment:
     [
         Ready('session-a', 7, HEAD),
         Ready('session-a', 7, HEAD, start=START, on=6, remains='the drill,\nand its record', word=QUOTED),
+        Ready('session-a', 7, HEAD, remains='the approval', word=Word('Go.', step='the worker is replaced')),
     ],
-    ids=['least', 'most'],
+    ids=['least', 'most', 'step'],
 )
 @pytest.mark.parametrize('ending', ['', f'\n{record.ATTRIBUTION}'], ids=['bare', 'attributed'])
 def test_a_ready_record_reads_back_as_it_was_written(written: Ready, ending: str) -> None:

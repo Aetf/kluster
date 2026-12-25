@@ -72,14 +72,14 @@ log = logging.getLogger(__name__)
 
 
 class Precondition(enum.StrEnum):
-    """A precondition of a claim, an abandonment or a merge (`merge`), by what fails it.
+    """A precondition of a claim, an abandonment, a merge (`merge`) or a hold on `main` (`holds`), by what fails it.
 
     Its value is the word that leads the refusal's line.
     """
 
     #: The issue is closed (dispatch.md §4: a dispatch is of an open task).
     ISSUE_CLOSED = 'issue-closed'
-    #: The issue lacks an `area/*` or `kind/*` label or a milestone (§4).
+    #: The issue lacks an `area/*` or `kind/*` label or a milestone (§4), and is not the deploy chain's alert issue.
     UNLABELED = 'unlabeled'
     #: The front matter names another issue than the one being claimed (§1.1).
     BRIEF_ISSUE = 'brief-issue'
@@ -129,6 +129,13 @@ class Precondition(enum.StrEnum):
     REVIEW = 'review'
     #: A record that leaves its issue open, and no word of what remains (§4).
     REMAINS = 'remains'
+    #: A ready record that names a resource step of `physical`, of a merge
+    #: that closes the issue its approval is asked for on (§2.1).
+    APPROVAL = 'approval'
+    #: Another issue holds `main` already (§2.1).
+    MAIN_HELD = 'main-held'
+    #: A hold on `main` with no word of why.
+    REASON = 'reason'
 
 
 @dataclass(frozen=True)
@@ -141,7 +148,7 @@ class Refusal:
 
 
 class Refused(Exception):
-    """A claim, an abandonment or a merge fails a precondition; nothing on the forge or in the repository was changed."""
+    """A step fails a precondition of its own; nothing on the forge or in the repository was changed."""
 
     def __init__(self, refusals: Sequence[Refusal]) -> None:
         super().__init__('\n'.join(map(str, refusals)))
@@ -417,7 +424,7 @@ def check(
         refusals.append(Refusal(Precondition.ISSUE_CLOSED, f'#{number} is closed'))
     refusals += [
         Refusal(Precondition.UNLABELED, f'#{number} lacks {lack}')
-        for lack in ledger.missing(issue.labels, issue.milestone)
+        for lack in (ledger.missing(issue.labels, issue.milestone) if not issue.deploy_alert else ())
     ]
     held = _held(issue, own, dispatch)
     if held is not None:

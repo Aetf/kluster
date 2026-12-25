@@ -85,8 +85,8 @@ class NothingToQueue(ValueError):
     """What `dispatch merge` was given names no pull request at a head; nothing was read or changed."""
 
 
-class PastRefused(ValueError):
-    """Previews named to go past with no operator's word to license them; nothing was read or changed."""
+class NoWord(ValueError):
+    """Previews to go past, or a step of `physical`, named with no operator's word on them; nothing was read or changed."""
 
 
 @dataclass(frozen=True)
@@ -109,16 +109,18 @@ class Asked:
         remains: str | None = None,
         operator_word: str | None = None,
         past: Collection[str] = (),
+        step: str | None = None,
     ) -> Self:
         """The pull request as a command line gives it.
 
-        Raises `WordRefused` for a blank word, and `PastRefused` for previews
-        named with no word.
+        Raises `WordRefused` for a blank word, and `NoWord` for previews or a
+        step named with none.
         """
         refuse_blank_word(operator_word)
-        if past and operator_word is None:
-            raise PastRefused(f"{', '.join(past)} named to go past with no operator's word to license it")
-        word = Word(operator_word, frozenset(past)) if operator_word is not None else None
+        if operator_word is None and (past or step is not None):
+            named = ', '.join(past) or 'a step of `physical`'
+            raise NoWord(f"{named} is named with no operator's word on it: quote it with `--operator-word`")
+        word = Word(operator_word, frozenset(past), step) if operator_word is not None else None
         return cls(number, head, remains, word)
 
 
@@ -513,7 +515,7 @@ def _review(dispatch: Dispatched, pull: PullRequest, head: str) -> Refusal | Non
     return None
 
 
-def _closing(pull: PullRequest, dispatch: Dispatched) -> set[int]:
+def closing(pull: PullRequest, dispatch: Dispatched) -> set[int]:
     """The issues the merge closes: each the description closes, and the dispatch's own where its front says so."""
     own = {dispatch.issue.number} if dispatch.front.closes else set[int]()
     return {int(n) for n in ledger.CLOSES.findall(pull.body)} | own
@@ -540,7 +542,7 @@ def _standing(forge: MergeForge, pull: PullRequest, dispatch: Dispatched) -> lis
     """
     number = dispatch.issue.number
     found: list[Standing] = []
-    for issue in sorted(_closing(pull, dispatch)):
+    for issue in sorted(closing(pull, dispatch)):
         if issue == number:
             if dispatch.others:
                 found.append(Standing(issue, live=dispatch.others))
@@ -605,6 +607,15 @@ def check(
         refusals.append(Refusal(Precondition.NOT_HELD, f'#{issue} is claimed by dispatcher session {holder}'))
     refusals += _lacking(dispatch, stands)
     refusals += [_refusal(pull, dispatch, standing) for standing in _standing(forge, pull, dispatch)]
+    refusals += [
+        Refusal(
+            Precondition.DESCRIPTION,
+            f'the merge closes #{closed}, the alert issue of a failed deploy, which holds the queue until a deploy has '
+            'succeeded: name it with `Refs`, and brief a dispatch on it with `closes: false` (ci.md §3.4)',
+        )
+        for closed in sorted(closing(pull, dispatch))
+        if forge.issue(closed).deploy_alert
+    ]
     rfc, closes = dispatch.front.rfc, dispatch.front.closes
     if rfc is not None and not pull.title.startswith(f'{rfc}:'):
         refusals.append(Refusal(Precondition.RFC_TITLE, f'the title of #{number} does not lead with `{rfc}:`'))
@@ -626,6 +637,14 @@ def _lacking(dispatch: Dispatched, stands: Ready) -> list[Refusal]:
     issue, closes = dispatch.issue.number, dispatch.front.closes
     if closes is None:
         return [Refusal(Precondition.DESCRIPTION, f'the record of #{issue} says nothing of `closes`')]
+    if closes and stands.word is not None and stands.word.step is not None:
+        return [
+            Refusal(
+                Precondition.APPROVAL,
+                f'its deploy waits for the approval of `physical`, which is asked for on #{issue}, and the merge closes '
+                'that: brief the dispatch with `closes: false`',
+            )
+        ]
     if closes or (stands.remains and stands.remains.strip()):
         return []
     return [
@@ -775,7 +794,7 @@ def close_out(
     finds it. Raises `PullUnreadable` where a record posted since does not
     read, with the label left on.
 
-    The steps: each issue the merge closes (`_closing`) closed where the
+    The steps: each issue the merge closes (`closing`) closed where the
     merge left it open, except one a live dispatch the merge does not end
     stands on or whose records do not read (`_standing`); or the comment on
     what remains; the `end` record naming the dispatches it ends, and quoting
@@ -787,11 +806,11 @@ def close_out(
     """
     dispatch = replace(dispatched(forge, pull, ended=True, on=front.issue), front=front)
     number = dispatch.issue.number
-    closing = _closing(pull, dispatch)
+    to_close = closing(pull, dispatch)
     for standing in _standing(forge, pull, dispatch):
         log.warning('not closing #%d: %s', standing.issue, _why(standing))
-        closing.discard(standing.issue)
-    for issue in sorted(closing):
+        to_close.discard(standing.issue)
+    for issue in sorted(to_close):
         if forge.issue(issue).open:
             log.info('closing #%d, which the merge left open', issue)
             forge.close(issue, f'Closed by {pull.url}, merged through `dispatch merge`.')

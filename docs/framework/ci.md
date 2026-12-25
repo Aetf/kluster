@@ -667,6 +667,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     whose approval upgrades it before the apply (the Kubernetes bullet
     below).
 
+    **The approval is asked for on the ledger.** A `dispatch merge --land`
+    that follows a deploy to its approval puts `operator/action` on the
+    issue of each pull request whose ready record names a resource step,
+    with the run, what a preview showed and the operator's word, or files
+    an issue that asks ([dispatch.md](dispatch.md) §2.1). It then ends,
+    since every deploy waits behind that one.
+
     **The approval gate guards every resource change of `physical`, not
     every apply of it.** A layer that can root the gateway changes
     nothing a provider holds before a human has read the plan; a
@@ -1790,8 +1797,20 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     chain failed in one of its jobs, so `main` is not what is deployed:
     the stacks the failed job and every job after it would have applied
     still run the code of the last chain that reached them. A repeat is
-    a comment on the open issue, so several failed runs are one issue,
-    which is closed once a run of the chain on `main` is green. Read the
+    a comment on the open issue, so several failed runs are one issue.
+    **While it is open, `dispatch merge --land` lands nothing but its
+    repair** ([dispatch.md](dispatch.md) §2.1), a pull request whose
+    description names it. The landing that follows a deploy, or the next
+    one, closes it once the run of the newest commit and the last run to
+    start, which is another where an older run was run again, have both
+    succeeded. A run stopped by hand has not succeeded: dispatch the
+    workflow from `main`, as below.
+    So a repair is briefed `closes: false` on it, and `dispatch merge`
+    refuses one that would close it: its own deploy is what
+    ends the issue, and until then nothing else lands. Where the failure
+    concerns nothing else that lands, whoever finds that out closes the
+    issue with the reason. `dispatch claim` takes the issue as it is,
+    without the labels and the milestone other issues need. Read the
     run: the failed job names the stack, and its failed step what
     stopped it.
     -   **A step that timed out**, an `Up` among them, is §3.3, which

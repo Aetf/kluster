@@ -6,7 +6,8 @@ nothing in the queue can move (`_Lander.round`), and each round reads it whole
 from the forge:
 
 1.  It closes out what has merged and carries the label still, whoever landed
-    it, and leaves out what its record no longer covers (`merge.check`).
+    it, and leaves out what its record no longer covers (`merge.check`). What
+    something holds (`holds`) keeps its place, and no more is done for it.
 2.  It takes the train that stands on `main`'s tip already, or builds one: the
     members whose own runs were green, from the front of the queue, each
     rebased onto the one below it. A member none of whose runs says anything is
@@ -16,16 +17,19 @@ from the forge:
     protection of `main` takes only to a commit whose required checks passed
     (github.md §3).
 
+**The deploy is followed once nothing in the queue can move**, and without the
+lock that keeps a second landing on this machine waiting (`land`, `deploy`).
+
 **What lands was built here, from the records as they stand.** No commit is
 taken because it is on a branch: each is made again from the reviewed ones
-(`merge.Repository.rebuild`), and right before `main` moves each member is
-read again. The same commits on the same `main` come out with the same ids,
-so a train that stands is recognized by building it, whoever pushed it: a
-lander that died is taken up, and two landers on two machines watch one run
-where each would have started its own. Nothing else rests on that. Two that
-read the queue at different moments build different trains; a push names the
-commit each branch had and lands whole or not at all, so one of them goes
-round again, and what each may move `main` to is the same in either case.
+(`merge.Repository.rebuild`), and right before `main` moves each member and
+what holds it are read again. The same commits on the same `main` come out
+with the same ids, so a train that stands is recognized by building it, whoever
+pushed it: a lander that died is taken up, and two landers on two machines
+watch one run where each would have started its own. Nothing else rests on that.
+Two that read the queue at different moments build different trains; a push
+names the commit each branch had and lands whole or not at all, so one of them
+goes round again, and what each may move `main` to is the same in either case.
 
 **A lander that stops leaves nothing to undo.** The branches of a train stand
 on one another until somebody lands next, and the label says what waits. So
@@ -55,12 +59,13 @@ from datetime import datetime, timedelta
 from functools import wraps
 from typing import Concatenate, Protocol
 
-from . import products, ready
+from . import holds, products, ready
 from .claim import Precondition
-from .forge import MAIN, MERGED, QUEUE, Bucket, Check, ForgeError, PullRequest, Run, Wait
-from .merge import MergeForge, Repository, check, close_out, closing_as_described
+from .deploy import Chain, ChainForge, Stopped
+from .forge import MAIN, MERGED, QUEUE, Bucket, Check, ForgeError, Issue, PullRequest, Run, Wait
+from .holds import Holds, Member
+from .merge import Repository, check, close_out, closing_as_described
 from .prcheck import Dispatched, PullUnreadable, dispatched
-from .ready import Ready
 from .record import RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
@@ -77,10 +82,6 @@ PREVIEW = re.compile(r'preview(?: \(.+\))?')
 JUDGING = frozenset({'checks', 'preview'})
 
 
-class Stopped(Exception):
-    """A landing ended with something in the queue that it could not move, or a close-out that is still owed."""
-
-
 def _refused(branch: str, why: ForgeError) -> bool:
     """Whether git says in `why` that `branch` is what kept a push of several from being made.
 
@@ -92,7 +93,7 @@ def _refused(branch: str, why: ForgeError) -> bool:
     )
 
 
-class LandForge(MergeForge, Protocol):
+class LandForge(ChainForge, Protocol):
     """The forge, with what landing the queue takes."""
 
     def checks(self, number: int) -> list[Check]:
@@ -148,34 +149,6 @@ class _Judged:
 _PLACED = _Judged(Verdict.GREEN)
 
 
-@dataclass(frozen=True, eq=False)
-class _Member:
-    """An open pull request of the queue that may land by its record."""
-
-    pull: PullRequest
-    dispatch: Dispatched
-    stands: Ready
-    #: Its own commits as they were reviewed, the lowest first.
-    own: tuple[str, ...]
-    #: What they stand on at its head.
-    on: str
-    #: The pull request it is built on, while that one is open.
-    lower: int | None
-
-    @property
-    def number(self) -> int:
-        return self.pull.number
-
-    @property
-    def head(self) -> str:
-        return self.pull.head
-
-    @property
-    def past(self) -> frozenset[str]:
-        """The previews its record goes past, which would stop every other member of a train: it lands by itself."""
-        return self.stands.word.past if self.stands.word is not None else frozenset()
-
-
 def _numbers(numbers: Collection[int]) -> str:
     return ', '.join(f'#{number}' for number in numbers)
 
@@ -197,7 +170,7 @@ class _About(ForgeError):
         self.why = why
 
 
-def _for_one[One: int | PullRequest | _Member, **P, R](
+def _for_one[One: int | PullRequest | Member, **P, R](
     step: Callable[Concatenate[_Lander, One, P], R],
 ) -> Callable[Concatenate[_Lander, One, P], R]:
     """Have a call that fails in `step` name the pull request that `step` is given.
@@ -222,10 +195,11 @@ def _for_one[One: int | PullRequest | _Member, **P, R](
 
 @dataclass
 class _Lander:
-    """One run of `land`."""
+    """The landings of one `land`."""
 
     forge: LandForge
     repository: Repository
+    chain: Chain
     #: The dispatcher session that lands, which the `end` records name.
     session: str
     wait: Wait
@@ -238,8 +212,14 @@ class _Lander:
     apart: set[int] = field(default_factory=set[int])
     #: What `main` was moved to for each member, by this run.
     landed: dict[int, str] = field(default_factory=dict[int, str])
-    #: Why each pull request that this run left out was, or stays in the queue for another it is built on.
+    #: What `main` was last moved to, by this run.
+    moved: str | None = None
+    #: Why each pull request that this run left out was.
     out: dict[int, str] = field(default_factory=dict[int, str])
+    #: What each pull request that keeps its place in the queue waits for, as the last round had it.
+    held: dict[int, str] = field(default_factory=dict[int, str])
+    #: The pull request that lands once the deploy chain is at rest.
+    behind: int | None = None
     #: What the last round could not do for a pull request, which another try may.
     owed: dict[int, str] = field(default_factory=dict[int, str])
     #: The pull requests this run goes on without, each with what went on failing for it.
@@ -257,6 +237,7 @@ class _Lander:
         What goes on failing for one pull request alone is then gone on
         without, and what fails otherwise is `Stopped`.
         """
+        self.behind = None
         while True:
             try:
                 again = self.round()
@@ -273,9 +254,7 @@ class _Lander:
                 self.wait.sleep(self.wait.poll)
                 continue
             if not again:
-                break
-        if self.owed:
-            raise Stopped('. '.join(f'#{number}: {why}' for number, why in self.owed.items()))
+                return
 
     def round(self) -> bool:
         """One round, from the reading of the queue; whether another may move what this one did not."""
@@ -290,9 +269,15 @@ class _Lander:
                 members.remove(member)
                 self._leave_out(member, f'Its own run at {member.head} failed: {", ".join(verdict.red)}.')
         late = {number for number, verdict in judged.items() if verdict.verdict is Verdict.LATE}
-        if self.first not in {m.number for m in members} - late:
+        self.held = {m.number: self.held[m.number] for m in members if m.number in self.held}
+        hold = self._holds(members)
+        self._ask()
+        free = self._free(members, hold)
+        if self.first not in {m.number for m in free} - late:
             self.first = None
-        train = self._standing(members) if self.first is None else {}
+        train = self._standing(free) if self.first is None else {}
+        if not hold.fit(list(train)):
+            train = {}
         if any(commit != m.head for m, commit in train.items()):
             top = list(train)[-1]
             if self._judge(top, top.head).verdict is Verdict.PENDING:
@@ -302,23 +287,19 @@ class _Lander:
                 self.wait.sleep(self.wait.poll)
                 return True
             train = {}
-        train = train or self._train(members, judged)
-        alone = self._alone([m for m in members if m not in train], judged)
+        train = train or self._train(free, judged, hold)
+        alone = self._alone([m for m in free if m not in train], judged)
         if not self._push({**train, **alone}):
             return True
         for member, commit in alone.items():
             self._run_again(member, commit)
         if train:
             self._land(train)
-            return True
-        waiting = alone | {m: m.head for m in members if judged.get(m.number, _PLACED).verdict is Verdict.PENDING}
+            return self.behind is None
+        waiting = alone | {m: m.head for m in free if judged.get(m.number, _PLACED).verdict is Verdict.PENDING}
         if not waiting:
-            for member in members:
-                if member.lower is not None:
-                    self.out[member.number] = (
-                        f'it stays in the queue, and waits for #{member.lower}, which it is built on'
-                    )
-                    log.info('#%d: %s', member.number, self.out[member.number])
+            # What only another member of the queue could free waits for that one, which stays.
+            _ = self._free(free, hold, among=())
             # The front of a red train that could not go by itself is out of the way of the others now.
             return self.first is not None
         log.info('waiting for the own runs of %s', _numbers([m.number for m in waiting]))
@@ -329,7 +310,7 @@ class _Lander:
 
     # -- the queue -------------------------------------------------------------
 
-    def _queue(self, numbers: Sequence[int]) -> list[_Member]:
+    def _queue(self, numbers: Sequence[int]) -> list[Member]:
         """Those of `numbers` that wait to land, in that order, once `main` is fetched.
 
         One that merged is closed out, and one that cannot land is left out.
@@ -342,7 +323,7 @@ class _Lander:
         for pull in pulls:
             if pull.state == MERGED:
                 self._close(pull)
-        members: list[_Member] = []
+        members: list[Member] = []
         for pull in pulls:
             if pull.state == MERGED:
                 continue
@@ -354,6 +335,34 @@ class _Lander:
             if member is not None:
                 members.append(member)
         return members
+
+    def _holds(self, members: Sequence[Member]) -> Holds:
+        """What holds pull requests on the forge now, `members` among them."""
+        return Holds(self.chain.alert(), holds.blocking(self.forge), {m.number: self._blockers(m) for m in members})
+
+    @_for_one
+    def _blockers(self, member: Member) -> tuple[Issue, ...]:
+        return tuple(issue for issue in self.forge.blockers(member.dispatch.issue.number) if issue.open)
+
+    def _ask(self) -> None:
+        """Have the ledger ask for the approval that a deploy waits at, which the landings behind it do not wait for."""
+        try:
+            _ = self.chain.asks()
+        except ForgeError as exc:
+            log.warning('the approval that a deploy waits at is asked for in a later round: %s', exc)
+
+    def _free(self, members: Sequence[Member], hold: Holds, among: Sequence[Member] | None = None) -> list[Member]:
+        """Those of `members` that nothing holds above the ones before them, or above `among`; `held` says why each other is."""
+        free: list[Member] = []
+        for member in members:
+            why = hold.on(member, free if among is None else among)
+            if why is None:
+                free.append(member)
+                _ = self.held.pop(member.number, None)
+            elif self.held.get(member.number) != why:
+                log.info('#%d stays in the queue, and %s', member.number, why)
+                self.held[member.number] = why
+        return free
 
     @_for_one
     def _pull(self, number: int) -> PullRequest:
@@ -380,7 +389,7 @@ class _Lander:
         return seen[-1]
 
     @_for_one
-    def _member(self, pull: PullRequest) -> _Member | None:
+    def _member(self, pull: PullRequest) -> Member | None:
         """`pull` as a member of the queue; None where it is not one any longer, and is left out, or has landed."""
         number = pull.number
         try:
@@ -412,7 +421,7 @@ class _Lander:
         on = self.repository.base(stands.head, stands.start, pull.head)
         assert on is not None, '`check` refuses a head that is no rebase of the reviewed one'
         on_open = stands.on if stands.on is not None and self.forge.pull_request(stands.on).state != MERGED else None
-        member = _Member(
+        member = Member(
             pull=pull,
             dispatch=dispatch,
             stands=stands,
@@ -448,7 +457,7 @@ class _Lander:
             self.wait.sleep(self.wait.poll)
 
     @_for_one
-    def _leave_out(self, member: _Member, why: str) -> None:
+    def _leave_out(self, member: Member, why: str) -> None:
         """Leave `member` out, its branch back at its reviewed head where other pull requests' commits are under it."""
         if not self._own_position(member):
             self.repository.push({member.pull.branch: (member.head, member.stands.head)})
@@ -466,7 +475,7 @@ class _Lander:
     # -- the train -------------------------------------------------------------
 
     @_for_one
-    def _own_position(self, member: _Member, members: Sequence[_Member] = ()) -> bool:
+    def _own_position(self, member: Member, members: Sequence[Member] = ()) -> bool:
         """Whether what ran at the member's head was a run of its own.
 
         Nothing stands under its commits but `main`, or what it was reviewed
@@ -478,16 +487,16 @@ class _Lander:
         return member.head not in {m.on for m in members} and self.repository.contains(self.main, member.on)
 
     @_for_one
-    def _rebuild(self, member: _Member, onto: str) -> str | None:
+    def _rebuild(self, member: Member, onto: str) -> str | None:
         return self.repository.rebuild(member.own, onto)
 
-    def _standing(self, members: Sequence[_Member]) -> dict[_Member, str]:
+    def _standing(self, members: Sequence[Member]) -> dict[Member, str]:
         """The longest train of `members` that stands on the tip of `main`, each as it is built here; empty for none.
 
         One that is built on another stands in it above that one alone.
         """
 
-        def above(commit: str, under: frozenset[int]) -> list[_Member]:
+        def above(commit: str, under: frozenset[int]) -> list[Member]:
             stacked = [
                 [m, *above(m.head, under | {m.number})]
                 for m in members
@@ -496,43 +505,43 @@ class _Lander:
             return max(stacked, key=len) if stacked else []
 
         chain = above(self.main, frozenset())
-        train: dict[_Member, str] = {}
+        train: dict[Member, str] = {}
         for member in chain if len(chain) > 1 else []:
             train[member] = self._rebuild(member, list(train.values())[-1] if train else self.main) or ''
         return train
 
-    def _train(self, members: Sequence[_Member], judged: Mapping[int, _Judged]) -> dict[_Member, str]:
+    def _train(self, members: Sequence[Member], judged: Mapping[int, _Judged], hold: Holds) -> dict[Member, str]:
         """The next train, the bottom member first, each with the commit it is built as; empty where none can go.
 
         A member that stands on others' commits was green before it was put
         there. One that conflicts with a member below it, which may not land,
         keeps its place, and is judged against `main` alone.
         """
-        train: dict[_Member, str] = {}
+        train: dict[Member, str] = {}
         for member in members:
             if self.first not in (None, member.number):
                 continue
             green = judged.get(member.number, _PLACED).verdict is Verdict.GREEN and member.number not in self.apart
-            under = {m.number: m.stands.head for m in train}
-            if member.lower is not None and under.get(member.lower) != member.stands.start:
-                log.info('#%d waits for #%d, which it is built on', member.number, member.lower)
+            why = hold.on(member, list(train))
+            if why is not None:
+                log.info('the train goes without #%d, which %s', member.number, why)
             elif self.first is None and not green:
                 log.info('the train goes without #%d, whose own run is not green', member.number)
-            elif train and member.past:
+            elif train and (member.past or not hold.fit([*train, member])):
                 break
             else:
                 commit = self._rebuild(member, list(train.values())[-1] if train else self.main)
                 if commit is not None:
                     train[member] = commit
                 else:
-                    log.info('#%d conflicts with %s', member.number, _numbers(under) or 'main')
+                    log.info('#%d conflicts with %s', member.number, _numbers([m.number for m in train]) or 'main')
                 if member.past or len(train) == TRAIN:
                     break
         return train
 
-    def _alone(self, members: Sequence[_Member], judged: Mapping[int, _Judged]) -> dict[_Member, str]:
+    def _alone(self, members: Sequence[Member], judged: Mapping[int, _Judged]) -> dict[Member, str]:
         """Each of `members` that has to have a run of its own, with the commit to run at; one that conflicts is left out."""
-        alone: dict[_Member, str] = {}
+        alone: dict[Member, str] = {}
         for member in members:
             verdict = judged.get(member.number, _PLACED).verdict
             if member.lower is not None:
@@ -559,7 +568,7 @@ class _Lander:
                     )
         return alone
 
-    def _push(self, placed: Mapping[_Member, str]) -> bool:
+    def _push(self, placed: Mapping[Member, str]) -> bool:
         """Have the forge hold each member's branch at the commit beside it; False where somebody else moved one first."""
         moving = {m: commit for m, commit in placed.items() if commit != m.head}
         if not moving:
@@ -580,7 +589,7 @@ class _Lander:
         return True
 
     @_for_one
-    def _reported(self, member: _Member, commit: str) -> None:
+    def _reported(self, member: Member, commit: str) -> None:
         """Wait until the forge reports `commit`, which was pushed, as the member's head."""
         self._until(
             member.number,
@@ -591,7 +600,7 @@ class _Lander:
     # -- the checks ------------------------------------------------------------
 
     @_for_one
-    def _judge(self, member: _Member, head: str, past: Collection[str] = ()) -> _Judged:
+    def _judge(self, member: Member, head: str, past: Collection[str] = ()) -> _Judged:
         """What the runs at `head`, which is `member`'s on the forge, say; a red preview that `past` names is not red.
 
         A run with a job that was cancelled says nothing, whatever it ends in:
@@ -623,7 +632,7 @@ class _Lander:
         return [run for run in self.forge.runs(head) if run.name in JUDGING]
 
     @_for_one
-    def _run_again(self, member: _Member, head: str) -> None:
+    def _run_again(self, member: Member, head: str) -> None:
         """Run again what was cancelled at `head`, where nothing there says anything and none is under way."""
         if self._judge(member, head).verdict is not Verdict.SILENT:
             return
@@ -649,7 +658,7 @@ class _Lander:
 
     # -- the landing -----------------------------------------------------------
 
-    def _land(self, train: Mapping[_Member, str]) -> None:
+    def _land(self, train: Mapping[Member, str]) -> None:
         """Move `main` to the train's top once its checks pass; the next round reads what came of it, whatever that is."""
         *below, top = train
         commit, numbers = train[top], [m.number for m in train]
@@ -680,6 +689,14 @@ class _Lander:
         if not stands or self.main != onto:
             log.info('main, or a member of the train, moved in the wait')
             return
+        hold = self._holds(list(now.values()))
+        if not hold.fit([now[n] for n in numbers]):
+            log.info('something holds a member of the train that did not when it was built')
+            return
+        if hold.by_itself(now[top.number]) and self.chain.busy():
+            self.behind = top.number
+            log.info('#%d lands once the deploy chain is at rest, so that its deploy carries nothing else', top.number)
+            return
         log.info('moving main to %s, the head of #%d, which lands %s', commit, top.number, _numbers(numbers))
         try:
             self.forge.fast_forward(commit)
@@ -689,6 +706,7 @@ class _Lander:
             log.info('main moved first: %s', exc)
             return
         self.landed |= {m.number: head for m, head in train.items()}
+        self.moved = commit
 
     def _close(self, pull: PullRequest) -> None:
         """Close out the merged `pull`, its label last; what stops it is said at the end, and stops no landing."""
@@ -723,16 +741,64 @@ def land(
     repository: Repository,
     session: str,
     *,
+    pull: int | None = None,
     wait: Wait | None = None,
     built: products.Products,
 ) -> dict[int, str]:
-    """Land what is in the queue, and close out what of it has merged; each pull request that did not land, with why.
+    """Land what is in the queue, close out what of it has merged, and follow the deploy; what did not land, with why.
 
-    One landing runs at a time on a machine. `built` is where a close-out
-    finds the directory of each dispatch it ends. Raises `Stopped` where the
-    queue still holds what this could not move, or a close-out is owed.
+    With `pull`, it ends once the deploy that carries that pull request has
+    ended, whoever landed it, or once that one is left out or held. Without,
+    it ends once nothing is left in the queue but what is held, and no deploy
+    is under way.
+
+    One landing moves the queue at a time on a machine, and none holds
+    another off while it waits for a deploy. `built` is where a close-out
+    finds the directory of each dispatch it ends. Raises `Stopped` where a
+    call goes on failing, and, with everything else done, where the queue
+    holds what this could not move for another reason than a hold, a
+    close-out is owed, or the deploy did not succeed.
     """
-    with repository.alone():
-        lander = _Lander(forge, repository, session, wait or Wait(), built)
-        lander.land()
-    return {number: why for number, why in lander.out.items() if number not in lander.landed}
+    wait = wait or Wait()
+    chain = Chain(forge, repository, wait)
+    lander = _Lander(forge, repository, chain, session, wait, built)
+    undone: list[str] = []
+    try:
+        _until_deployed(lander, pull)
+    except Stopped as exc:
+        undone.append(str(exc))
+    waiting = dict(lander.held)
+    if lander.behind is not None:
+        waiting[lander.behind] = 'waits for the deploy chain to be at rest, so that its deploy carries nothing else'
+    out = {n: why for n, why in lander.out.items() if n not in lander.landed} | {
+        n: f'it stays in the queue, and {why}' for n, why in waiting.items()
+    }
+    for number, why in out.items():
+        log.info('#%d has not landed: %s', number, why)
+    undone += [f'#{number}: {why}' for number, why in lander.owed.items()]
+    if undone:
+        raise Stopped('\n'.join(undone))
+    return out
+
+
+def _until_deployed(lander: _Lander, pull: int | None) -> None:
+    """Land, and follow the deploy, until what `land` was asked for is done."""
+    followed: str | None = None
+    while True:
+        with lander.repository.alone():
+            lander.land()
+        if pull is not None:
+            landed = lander.chain.patient(lambda: lander.forge.pull_request(pull))
+            if landed.state == MERGED:
+                _ = lander.chain.follow(landed.landed)
+                return
+        if lander.behind is not None and pull not in lander.out and pull not in lander.held:
+            lander.chain.rest()
+            continue
+        if pull is not None:
+            return
+        fresh = lander.moved if lander.moved != followed else None
+        waited = lander.chain.follow(fresh)
+        followed = lander.moved
+        if fresh is None and not waited:
+            return

@@ -8,10 +8,10 @@ passes over it, and it neither starts nor ends a dispatch.
 It names the pull request, the head its review read, and, where it is built
 on another, that one and the commit its own commits begin after; what remains
 of the issue, where the merge leaves that open; and the operator's word, with
-the stack previews it covers. **It authorizes** an exact rebase of those
-commits (`merge.Repository.rebuild`) and the push of it, the move of `main`
-to the result, and the close-out, and nothing else: no change of a line, no
-resolving of a conflict, and the end of no other dispatch.
+the stack previews or the step of `physical` it covers. **It authorizes** an
+exact rebase of those commits (`merge.Repository.rebuild`) and the push of it,
+the move of `main` to the result, and the close-out, and nothing else: no
+change of a line, no resolving of a conflict, and the end of no other dispatch.
 
 **The latest record of a pull request counts** (`latest`). It is void once the
 pull request's head is neither the reviewed one nor an exact rebase of it, or
@@ -46,13 +46,18 @@ FULL_SHA = re.compile(r'[0-9a-f]{40}')
 
 @dataclass(frozen=True)
 class Word:
-    """The operator's word, quoted whole, and the stack previews it licenses a merge past, by their check names.
+    """The operator's word, quoted whole, and what it covers.
 
-    A red preview it does not name stops the merge as it would with no word.
+    That is stack previews, by their check names, which it licenses a merge
+    past, or a resource step of `physical`, whose approval it is given ahead
+    of. A red preview it does not name stops the merge as it would with no
+    word.
     """
 
     quote: str
-    past: frozenset[str]
+    past: frozenset[str] = frozenset()
+    #: What a preview of `physical` showed of the step, which no pull request previews (ci.md §3).
+    step: str | None = None
 
 
 @dataclass(frozen=True)
@@ -93,11 +98,14 @@ class Ready:
             lines += ['', f'It leaves this issue open: {self.remains}']
         if self.word is not None:
             past = sorted(self.word.past)
-            data['word'] = {'quote': self.word.quote, 'past': past}
+            data['word'] = {'quote': self.word.quote, 'past': past, 'step': self.word.step}
             covered = ', '.join(f'`{check}`' for check in past) or 'no preview'
+            if self.word.step is not None:
+                lines += ['', f'Its deploy makes a resource step of `physical`: {self.word.step}']
             lines += [
                 '',
-                f"**On the operator's word**, which goes past {covered} where it is red:",
+                f"**On the operator's word**, which goes past {covered} where it is red"
+                f'{" and covers that step" if self.word.step is not None else ""}:',
                 '',
                 *(f'> {line}' for line in self.word.quote.splitlines()),
             ]
@@ -108,6 +116,11 @@ def _commit(value: object) -> str:
     if not isinstance(value, str) or FULL_SHA.fullmatch(value) is None:
         raise ValueError(f'{value!r} is not a full commit id')
     return value
+
+
+def _word(raw: dict[str, Any]) -> Word:
+    step = raw.get('step')
+    return Word(str(raw['quote']), frozenset(map(str, raw['past'])), str(step) if step is not None else None)
 
 
 def parse(issue: int, comment: Comment) -> Ready | None:
@@ -125,7 +138,7 @@ def parse(issue: int, comment: Comment) -> Ready | None:
             start=_commit(start) if start is not None else None,
             on=int(on) if on is not None else None,
             remains=str(remains) if remains is not None else None,
-            word=Word(str(word['quote']), frozenset(map(str, word['past']))) if word is not None else None,
+            word=_word(word) if word is not None else None,
         )
     except (ValueError, KeyError, TypeError) as exc:
         raise RecordUnreadable(f'#{issue}: a ready record whose block does not read: {exc}') from exc

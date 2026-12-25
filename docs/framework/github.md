@@ -206,9 +206,10 @@ branches on: the labels it reads — `expect-changes` on this
 repository (ci.md §3), `alert` on the ops repository (operations.md
 §4) — with the labels of the dispatch protocol beside them: `merge-ready`
 on this repository, which `dispatch` reads ([dispatch.md](dispatch.md)
-§2.1), and `blocks-main` and `channel` of
-[rfc-010](../rfc/rfc-010-dispatch-for-many-sessions.md) on the ops
-repository, which nothing reads yet; the identities it
+§2.1), and on the ops repository `blocks-main`, which it reads too, and
+`channel` of
+[rfc-010](../rfc/rfc-010-dispatch-for-many-sessions.md), which nothing
+reads yet; the identities it
 tests a pull request's author against — today renovate's — and the repository variables it reads, today the client id
 of each App a workflow mints a token of, on the repository whose
 workflow mints it: the
@@ -302,10 +303,11 @@ in the component. It is the same shape, and the same name, as the
     `alert`, `blocks-main` and `channel` on `kluster-ops`. `alert` is the
     label every alert issue there carries, one issue per `routine` alert
     (operations.md §4). A label that `dispatch`
-    reads on this repository is a census entry like one a workflow
-    reads. `merge-ready` is the queue at `main`
-    ([dispatch.md](dispatch.md) §2.1). `blocks-main` and
-    `channel` are declared ahead of the commands that read them
+    reads is a census entry like one a workflow
+    reads. `merge-ready` is the queue at `main`, and `blocks-main` is on
+    the issue that holds it
+    ([dispatch.md](dispatch.md) §2.1).
+    `channel` is declared ahead of the command that reads it
     ([rfc-010](../rfc/rfc-010-dispatch-for-many-sessions.md) §12). A
     workflow that reads a label nothing declares fails in the quietest
     way there is — the condition is simply never true, so the escape

@@ -22,7 +22,7 @@ from memory_forge import BODY, RUN, TAKES, Remote, RemoteForge, cloned, reposito
 from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, merge, prcheck, ready, record, train
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Comment, Milestone, PullRequest
-from kluster.scripts.dispatch.merge import Asked, Jj, PastRefused
+from kluster.scripts.dispatch.merge import Asked, Jj, NoWord
 from kluster.scripts.dispatch.products import NameRefused, NotRemoved, Products
 from kluster.scripts.dispatch.train import Stopped
 
@@ -78,7 +78,7 @@ class World:
         asked = Asked.of(PULL, self.reviewed, remains=remains, operator_word=word, past=past)
         repository = repository or Jj(self.checkout)
         merge.queue(self.forge, repository, asked, session)
-        out = train.land(self.forge, repository, session, wait=self.forge.clock.wait(), built=self.built)
+        out = train.land(self.forge, repository, session, pull=PULL, wait=self.forge.clock.wait(), built=self.built)
         if PULL in out:
             raise LeftOut(out[PULL])
         return self.forge.pull_request(PULL)
@@ -336,7 +336,7 @@ def test_a_close_out_told_what_remains_says_that_and_not_what_the_ready_record_d
 ) -> None:
     world = _world(tmp_path, monkeypatch, closes=False)
     world.forge.comment(ISSUE, ready.Ready(SESSION, PULL, world.reviewed, remains='all of it').render())
-    world.forge.requests[PULL] = replace(world.forge.pull_request(PULL), state='MERGED')
+    world.forge.merge_by_hand(PULL)
 
     _ = world.merge(remains='the rest')
 
@@ -349,7 +349,7 @@ def test_a_pull_request_merged_by_hand_is_closed_out_on_what_its_holder_says_rem
 ) -> None:
     """No ready record stands, so nothing but the command line says what remains."""
     world = _world(tmp_path, monkeypatch, closes=False)
-    world.forge.requests[PULL] = replace(world.forge.pull_request(PULL), state='MERGED')
+    world.forge.merge_by_hand(PULL)
 
     with pytest.raises(Refused) as refused:
         _ = world.merge()
@@ -405,7 +405,7 @@ def test_a_merged_pull_request_with_no_ready_record_of_its_holders_is_closed_out
     ]
     if posted:
         world.forge.comment(ISSUE, ready.Ready(SESSION, PULL, world.reviewed).render())
-    world.forge.requests[PULL] = replace(world.forge.requests[PULL], state='MERGED')
+    world.forge.merge_by_hand(PULL)
 
     with pytest.raises(Refused) as refused:
         _ = world.merge()
@@ -570,7 +570,7 @@ def test_the_close_out_of_a_merged_pull_request_leaves_another_issue_open_under_
     """Merged outside `dispatch merge`, its keywords not fired: the close-out closes its own issue and not #918."""
     world = _world(tmp_path, monkeypatch)
     _claim_other(world)
-    world.forge.requests[PULL] = replace(world.forge.requests[PULL], state='MERGED')
+    world.forge.merge_by_hand(PULL)
 
     _ = world.merge()
 
@@ -1023,7 +1023,7 @@ def test_a_word_naming_another_preview_leaves_it_out_naming_the_red_one(
 
 
 @pytest.mark.parametrize(
-    ('word', 'refusal'), [('  ', claim.WordRefused), (None, PastRefused)], ids=['blank-word', 'past-without-a-word']
+    ('word', 'refusal'), [('  ', claim.WordRefused), (None, NoWord)], ids=['blank-word', 'past-without-a-word']
 )
 def test_a_word_that_licenses_nothing_is_refused_before_anything_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str | None, refusal: type[Exception]
@@ -1044,7 +1044,7 @@ def test_the_end_record_of_a_merge_by_hand_quotes_the_word_it_is_closed_out_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     world = _world(tmp_path, monkeypatch)
-    world.forge.requests[PULL] = replace(world.forge.pull_request(PULL), state='MERGED')
+    world.forge.merge_by_hand(PULL)
     world.forge.fails = _red_preview
     world.forge.clock.now += timedelta(seconds=TAKES)
     word = "The preview's credential is missing; merge it."

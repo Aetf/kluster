@@ -249,10 +249,12 @@ EXPECT_CHANGES = Label('expect-changes', 'Opts a PR out of the noop-automerge ze
 #: (framework/dispatch.md §2.1).
 MERGE_READY = Label('merge-ready', 'A pull request that waits for main (dispatch.md §2.1)')
 
-#: The two labels of rfc-010 that say where its hold on `main` and its channel
-#: are. They are declared ahead of the commands that branch on them (rfc-010
-#: §12), so a session finds the label wherever it finds the command.
+#: The label that `dispatch hold` puts on the ledger issue that holds `main`,
+#: and a landing reads (framework/dispatch.md §2.1).
 BLOCKS_MAIN = Label('blocks-main', 'A ledger issue that holds main (rfc-010 §4.5)')
+#: The label that says where the channel of rfc-010 is. It is declared ahead of
+#: the command that branches on it (rfc-010 §12), so a session finds the label
+#: wherever it finds the command.
 CHANNEL = Label('channel', 'A ledger issue dispatcher sessions write to each other on (rfc-010 §6)')
 
 #: Renovate's login, as the API reports it: the hosted app's own login is what

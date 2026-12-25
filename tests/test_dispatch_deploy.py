@@ -1,0 +1,552 @@
+"""What holds a landing at `main`, and the deploy followed after it, run with the pinned `jj` against `memory_forge`.
+
+The deploy chain is `memory_forge.RemoteForge`'s, on the clock that only a
+pause advances. What a pause of a landing runs stands for another session: a
+label it puts on, or a landing of its own on the same machine, which goes on
+only where the first one does not hold the machine's lock.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pinned_tools
+import pytest
+from memory_forge import PARALLEL, SESSION, TAKES, World
+
+from kluster.scripts.dispatch import brief, claim, filing, holds, ledger
+from kluster.scripts.dispatch.claim import Precondition, Refused
+from kluster.scripts.dispatch.deploy import OPERATOR, Stopped
+from kluster.scripts.dispatch.forge import CODE, Bucket, Deploy, ForgeError, Issue
+from kluster.scripts.dispatch.merge import Asked, NoWord
+
+ELSEWHERE = 'session-of-another-machine'
+#: An issue of the ledger that is no member's.
+READING = 800
+LABELS = ('area/ops', 'kind/task')
+A, B, C = 'a', 'b', 'c'
+#: How long a run of the deploy chain takes where a case waits for one, in
+#: seconds: longer than the checks of one train and of the next.
+DEPLOYING = 3 * TAKES
+
+
+@pytest.fixture(scope='module', autouse=True)
+def pinned_jj() -> None:
+    """The pinned `jj`, refused when missing rather than skipped."""
+    pinned_tools.require('jj')
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    """A repository with an empty queue, and the issue `READING` on its ledger."""
+    world = World.made(tmp_path, monkeypatch)
+    world.forge.add(READING, PARALLEL, *LABELS, title='the reading')
+    return world
+
+
+def _green(world: World, *names: str) -> None:
+    """The own run of each member ends."""
+    for name in names:
+        _ = world.head(name)
+    world.forge.clock.now += timedelta(hours=1)
+
+
+def _once_landed(world: World, name: str, then: Callable[[], object]) -> Callable[[], None]:
+    """`then`, in the first pause with `name` on `main`, which is one of the wait for its deploy."""
+
+    def pause() -> None:
+        if world.forge.requests[world.members[name].number].state == 'MERGED':
+            _ = then()
+        else:
+            world.forge.clock.in_pause.insert(0, pause)
+
+    return pause
+
+
+def _carried(world: World) -> list[list[str]]:
+    """The members that each run of the chain carried which was not replaced, the oldest run first."""
+    seen: set[str] = set()
+    carried: list[list[str]] = []
+    for one in world.forge.chain:
+        if one.bucket is Bucket.CANCEL:
+            continue
+        files = {path.removesuffix('.txt') for path in world.git('ls-tree', '-r', '--name-only', one.head).split()}
+        carried.append(sorted((files & world.members.keys()) - seen))
+        seen |= files
+    return carried
+
+
+# -- what holds a landing ------------------------------------------------------
+
+
+def _blocked(world: World) -> str:
+    world.forge.link(READING, world.members[A].issue)
+    return f'#{READING}'
+
+
+def _main_held(world: World) -> str:
+    holds.hold(world.forge, READING, 'A reading is under way.', ELSEWHERE)
+    return f'#{READING}'
+
+
+def _deploy_failed(world: World) -> str:
+    return f'#{world.forge.raise_alert()}'
+
+
+@pytest.mark.parametrize('late', [False, True], ids=['as-the-train-is-built', 'as-its-checks-run'])
+@pytest.mark.parametrize('held', [_blocked, _main_held, _deploy_failed])
+def test_a_held_pull_request_keeps_its_place_and_says_what_it_waits_for(
+    world: World, held: Callable[[World], str], late: bool
+) -> None:
+    world.add(A)
+    world.queue(A)
+    named: list[str] = []
+    if late:
+        # Its own run is under way as the landing starts.
+        world.forge.clock.in_pause = [lambda: named.append(held(world))]
+    else:
+        _green(world, A)
+        named.append(held(world))
+
+    out = world.land()
+
+    world.ended()
+    assert world.queued() == [A] and not world.answers(A)
+    assert named[0] in out[A]
+
+
+def test_what_holds_one_member_as_its_train_waits_lets_the_others_land(world: World) -> None:
+    world.add(A)
+    world.add(B)
+    _green(world, A, B)
+    world.queue(A, B)
+    world.forge.clock.in_pause = [lambda: _blocked(world)]
+
+    assert list(world.land()) == [A]
+
+    world.ended(B)
+    assert world.queued() == [A]
+
+
+def test_a_pull_request_built_on_one_that_is_held_waits_for_that_one(world: World) -> None:
+    world.add(A)
+    world.add(B, on='the-a')
+    _green(world, A, B)
+    world.queue(A, B)
+    _ = _blocked(world)
+
+    out = world.land()
+
+    world.ended()
+    assert f'#{world.members[A].number}' in out[B]
+
+
+@pytest.mark.parametrize(('order', 'moves'), [((A, B), 1), ((B, A), 2)], ids=['below-it', 'behind-it'])
+def test_a_blocker_that_another_member_closes_holds_until_that_one_lands(
+    world: World, order: tuple[str, str], moves: int
+) -> None:
+    world.add(A)
+    world.add(B)
+    _green(world, A, B)
+    world.queue(*order)
+    world.forge.link(world.members[A].issue, world.members[B].issue)
+
+    assert not world.land()
+
+    world.ended(A, B)
+    assert (world.main(), world.moves()) == ([A, B], moves)
+
+
+def test_a_blocker_of_another_repository_is_not_closed_by_the_merge_of_the_same_number_here(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in (A, B):
+        world.add(name)
+    _green(world, A, B)
+    world.queue(B, A)
+    elsewhere = replace(world.forge.issue(world.members[B].issue), repository=CODE)
+
+    def blockers(number: int) -> list[Issue]:
+        return [elsewhere] if number == world.members[A].issue else []
+
+    monkeypatch.setattr(world.forge, 'blockers', blockers)
+
+    out = world.land()
+
+    world.ended(B)
+    assert f'{CODE}#{elsewhere.number}' in out[A]
+
+
+def test_the_repair_of_a_failed_deploy_lands_alone_and_its_deploy_lets_the_others_land(world: World) -> None:
+    """It goes past an issue that holds `main` too."""
+    alert = world.forge.raise_alert()
+    world.add(A)
+    world.add(B, refs=alert)
+    world.add(C, refs=READING)
+    _green(world, A, B, C)
+    _ = _main_held(world)
+    world.queue(A, B, C)
+    world.forge.deploying = DEPLOYING
+
+    out = world.land()
+
+    assert list(out) == [A] and f'#{READING}' in out[A]
+    world.ended(B, C)
+    assert not world.forge.issue(alert).open
+    assert _carried(world) == [[B], [C]]
+
+
+@pytest.mark.parametrize('unlisted', [0, 60], ids=['listed', 'not-listed-yet'])
+def test_what_lands_under_a_hold_has_a_deploy_of_its_own(world: World, unlisted: float) -> None:
+    """One deploy runs as it lands, a second waits for its turn, and another member names the issue that holds `main`."""
+    for name in (A, B):
+        world.add(name)
+    for name in (C, 'd'):
+        world.add(name, refs=READING)
+    _green(world, A, B, C, 'd')
+    world.forge.deploying, world.forge.unlisted = DEPLOYING, unlisted
+    world.queue(A)
+    world.forge.clock.in_pause = [_once_landed(world, A, lambda: _second_deploy(world))]
+
+    assert not world.land(asked=A)
+    assert not world.land(asked='d')
+
+    world.ended(A, B, C, 'd')
+    assert _carried(world) == [[A], [B], [C], ['d']]
+
+
+def test_two_that_are_held_apart_as_their_train_waits_have_a_deploy_each(world: World) -> None:
+    """The upper one is green on the lower one by the time that lands."""
+    for name in (A, B):
+        world.add(name, refs=READING)
+    _green(world, A, B)
+    world.forge.deploying = DEPLOYING
+    world.queue(A, B)
+    world.forge.clock.in_pause = [lambda: _main_held(world)]
+
+    assert not world.land()
+
+    world.ended(A, B)
+    assert _carried(world) == [[A], [B]]
+
+
+def test_a_landing_does_not_stay_for_another_that_waits_for_the_chain_and_names_it(world: World) -> None:
+    for name in (A, B):
+        world.add(name, refs=READING)
+    _green(world, A, B)
+    _ = _main_held(world)
+    world.queue(A, B)
+    world.forge.deploying = DEPLOYING
+
+    assert list(world.land(asked=A)) == [B]
+
+    world.ended(A)
+    assert world.queued() == [B]
+
+
+def _second_deploy(world: World) -> None:
+    """Another session lands `B`, holds `main`, and queues what names the issue that does."""
+    world.queue(B)
+    world.forge.clock.in_pause = [_once_landed(world, B, _stop)]
+    with pytest.raises(_Killed):
+        _ = world.land(session=ELSEWHERE, asked=B)
+    _ = _main_held(world)
+    world.queue(C, 'd')
+
+
+class _Killed(BaseException):
+    """The command of another session ending where it stands."""
+
+
+def _stop() -> None:
+    raise _Killed
+
+
+def test_a_hold_that_is_lifted_holds_nothing(world: World) -> None:
+    world.add(A)
+    _green(world, A)
+    world.queue(A)
+    _ = _main_held(world)
+    assert list(world.land()) == [A]
+
+    holds.lift(world.forge, READING, None, SESSION)
+
+    assert not world.land()
+    world.ended(A)
+
+
+def test_a_hold_is_refused_while_another_issue_holds_main(world: World) -> None:
+    world.forge.add(READING + 1, PARALLEL, *LABELS)
+    _ = _main_held(world)
+
+    with pytest.raises(Refused, match=f'#{READING}') as refused:
+        holds.hold(world.forge, READING + 1, 'Another reading.', SESSION)
+
+    assert [refusal.precondition for refusal in refused.value.refusals] == [Precondition.MAIN_HELD]
+    assert [issue.number for issue in holds.blocking(world.forge)] == [READING]
+
+
+def test_a_hold_on_a_closed_issue_is_refused(world: World) -> None:
+    world.forge.close(READING, 'Done.')
+
+    with pytest.raises(Refused) as refused:
+        holds.hold(world.forge, READING, 'A reading is under way.', SESSION)
+
+    assert [refusal.precondition for refusal in refused.value.refusals] == [Precondition.ISSUE_CLOSED]
+
+
+def test_a_filed_issue_blocks_the_one_it_is_filed_for(world: World) -> None:
+    world.add(A)
+    _green(world, A)
+    world.queue(A)
+
+    url = filing.file(
+        world.forge, title='a ruling', body='', labels=LABELS, milestone=PARALLEL, blocks=world.members[A].issue
+    )
+
+    assert f'#{url.rsplit("/", 1)[1]} ' in world.land()[A]
+
+
+def test_nothing_is_filed_to_block_an_issue_that_is_closed(world: World) -> None:
+    world.forge.close(READING, 'Done.')
+    before = len(world.forge.issues())
+
+    with pytest.raises(filing.FilingRefused):
+        _ = filing.file(world.forge, title='a ruling', body='', labels=LABELS, milestone=PARALLEL, blocks=READING)
+
+    assert len(world.forge.issues()) == before
+
+
+def test_a_filed_issue_whose_link_fails_is_named_and_not_filed_again(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(blocker: int, blocked: int) -> None:
+        raise ForgeError(f'no link of #{blocker} to #{blocked}')
+
+    monkeypatch.setattr(world.forge, 'link', fails)
+
+    with pytest.raises(ForgeError) as failed:
+        _ = filing.file(world.forge, title='a ruling', body='', labels=LABELS, milestone=PARALLEL, blocks=READING)
+
+    [filed] = [issue for issue in world.forge.issues() if issue.title == 'a ruling']
+    assert f'/{filed.number} is filed' in str(failed.value)
+
+
+def test_the_alert_issue_of_the_chain_is_claimed_as_it_is_and_no_other_alert(world: World, tmp_path: Path) -> None:
+    alert = world.forge.raise_alert()
+    other = alert + 1
+    world.forge.add(other, None, ledger.ALERT)
+    path = tmp_path / 'brief.md'
+
+    def claims(issue: int) -> None:
+        front = f'issue: {issue}\nrole: builder\ndone: It deploys.\nowned: [a.txt]\ncloses: false\nbranch: repair\n'
+        _ = path.write_text(f'---\n{front}workspace: b-repair-{issue}\n---\n')
+        dispatch = claim.Dispatch(brief.read(path.read_bytes()), SESSION)
+        _ = claim.claim(world.forge, dispatch, issue, frozenset({'AGENTS.md'}))
+
+    claims(alert)
+    assert ledger.claimed(world.forge.issue(alert))
+    with pytest.raises(Refused) as refused:
+        claims(other)
+    assert Precondition.UNLABELED in {refusal.precondition for refusal in refused.value.refusals}
+
+
+# -- the deploy ----------------------------------------------------------------
+
+
+def test_a_landing_stays_until_its_deploy_has_ended_and_holds_no_other_off(world: World) -> None:
+    """Another one runs whole on the same machine as this one waits, and its deploy replaces none that has begun."""
+    world.add(A)
+    world.add(B)
+    _green(world, A, B)
+    world.queue(A)
+    world.forge.deploying = DEPLOYING
+    ended: list[Bucket] = []
+
+    def another() -> None:
+        world.queue(B)
+        assert not world.land(session=ELSEWHERE, asked=B)
+        ended.extend(one.bucket for one in world.forge.chain)
+
+    world.forge.clock.in_pause = [_once_landed(world, A, another)]
+
+    assert not world.land(asked=A)
+
+    world.ended(A, B)
+    assert ended == [Bucket.PASS, Bucket.PASS]
+
+
+def test_a_change_whose_deploy_was_replaced_is_deployed_by_the_newer_one(world: World) -> None:
+    for name in (A, B, C):
+        world.add(name)
+    _green(world, A, B, C)
+    world.forge.deploying = DEPLOYING
+
+    def lands(name: str) -> None:
+        """Another session lands `name`, and ends before its deploy does."""
+        world.queue(name)
+        world.forge.clock.in_pause = [_once_landed(world, name, _stop)]
+        with pytest.raises(_Killed):
+            _ = world.land(session=ELSEWHERE, asked=name)
+
+    lands(A)
+    world.queue(B)
+    world.forge.clock.in_pause = [_once_landed(world, B, lambda: lands(C))]
+
+    assert not world.land(asked=B)
+
+    assert [one.bucket for one in world.forge.chain] == [Bucket.PASS, Bucket.CANCEL, Bucket.PASS]
+    assert _carried(world) == [[A], [B, C]]
+
+
+def test_a_failed_deploy_ends_the_landing_and_holds_the_next(world: World) -> None:
+    world.add(A)
+    world.add(B)
+    _green(world, A, B)
+    world.queue(A)
+    world.forge.undeployable = {'a.txt'}
+
+    with pytest.raises(Stopped) as stopped:
+        _ = world.land(asked=A)
+
+    world.ended(A)
+    [alert] = [issue for issue in world.forge.issues() if issue.deploy_alert]
+    assert f'#{alert.number}' in str(stopped.value)
+    world.queue(B)
+    assert f'#{alert.number}' in world.land()[B]
+    assert world.forge.issue(alert.number).open
+
+
+def _run(number: int, bucket: Bucket, started: int) -> Deploy:
+    """A run of the chain, `started` in minutes; one of a higher `number` is of a newer commit."""
+    return Deploy(number, f'{number:040x}', bucket, datetime(2026, 12, 24, tzinfo=UTC) + timedelta(minutes=started))
+
+
+@pytest.mark.parametrize(
+    'runs',
+    [
+        [_run(2, Bucket.PENDING, 10), _run(1, Bucket.FAIL, 0)],
+        [_run(2, Bucket.CANCEL, 10), _run(1, Bucket.PASS, 0)],
+        [_run(2, Bucket.FAIL, 10), _run(1, Bucket.PASS, 20)],
+        [_run(2, Bucket.PASS, 10), _run(1, Bucket.FAIL, 20)],
+    ],
+    ids=['a-repair-under-way', 'the-newest-stopped-by-hand', 'an-older-run-again', 'an-older-run-again-that-failed'],
+)
+def test_the_alert_of_a_failed_deploy_stands_until_the_newest_run_and_the_last_to_start_succeeded(
+    world: World, monkeypatch: pytest.MonkeyPatch, runs: list[Deploy]
+) -> None:
+    alert = world.forge.raise_alert()
+    monkeypatch.setattr(world.forge, 'chain_runs', lambda: runs)
+    world.add(A)
+    _green(world, A)
+    world.queue(A)
+
+    assert f'#{alert}' in world.land(asked=A)[A]
+    assert world.forge.issue(alert).open
+
+
+def test_a_repair_that_would_close_the_alert_of_a_failed_deploy_is_not_queued(world: World) -> None:
+    alert = world.forge.raise_alert()
+    world.add(A)
+    number = world.members[A].number
+    world.becomes(A, body=f'{world.forge.requests[number].body}\nCloses Aetf/kluster-ops#{alert}\n')
+
+    with pytest.raises(Refused, match=f'closes #{alert}, the alert issue'):
+        world.queue(A)
+
+    assert not world.queued()
+
+
+def test_a_change_that_no_deploy_starts_for_is_waited_for_no_longer_than_a_run_takes_to_be_listed(
+    world: World,
+) -> None:
+    world.add(A)
+    _green(world, A)
+    world.queue(A)
+    world.forge.unlisted = None
+    since = world.forge.clock.now
+
+    with pytest.raises(Stopped, match='no run of the deploy chain'):
+        _ = world.land(asked=A)
+
+    world.ended(A)
+    assert world.forge.clock.now - since < timedelta(hours=1)
+
+
+SHOWN, WORD = 'the worker is replaced', 'Replace the worker.\nTonight is fine.'
+
+
+def test_a_deploy_at_the_approval_is_asked_for_on_the_issue_whose_record_names_the_step(world: World) -> None:
+    world.add(A, closes=False)
+    world.add(B)
+    _green(world, A, B)
+    world.queue(A, step=SHOWN, word=WORD, remains='The approval.')
+    world.queue(B)
+    world.forge.stepping = {'a.txt'}
+    filed = len(world.forge.issues_)
+
+    for _ in range(2):
+        with pytest.raises(Stopped, match=OPERATOR):
+            _ = world.land(asked=A)
+
+    issue = world.members[A].issue
+    assert [i.number for i in world.forge.issues(label=OPERATOR)] == [issue]
+    [asked] = [c.body for c in world.forge.comments(issue) if c.body.startswith('**The deploy waits')]
+    assert f'actions/runs/{world.forge.chain[-1].id}' in asked and SHOWN in asked
+    assert '\n> Replace the worker.\n> Tonight is fine.\n' in asked
+    assert len(world.forge.issues_) == filed
+
+
+def test_a_deploy_at_the_approval_that_no_record_names_is_asked_for_on_an_issue_of_its_own(world: World) -> None:
+    world.add(A)
+    _green(world, A)
+    world.queue(A)
+    world.forge.stepping = {'a.txt'}
+
+    for _ in range(2):
+        with pytest.raises(Stopped, match=OPERATOR):
+            _ = world.land(asked=A)
+
+    [asked] = world.forge.issues(label=OPERATOR)
+    assert f'actions/runs/{world.forge.chain[-1].id}' in asked.body
+    assert f'#{world.members[A].number}' in asked.body
+    assert not ledger.missing(asked.labels, asked.milestone)
+
+
+def test_an_approval_is_asked_for_while_the_queue_still_moves(world: World) -> None:
+    for name in (A, B):
+        world.add(name)
+    _green(world, A)
+    world.queue(A, B)
+    world.forge.stepping = {'a.txt'}
+    # A push whose run is under way as `A` lands.
+    world.build(B, {'b.txt': 'the work of b, again\n'}, 'main@origin')
+    world.push(B)
+    world.review(B)
+    world.queue(B)
+    asked: list[bool] = []
+    world.forge.clock.in_pause = [
+        _once_landed(world, A, lambda: asked.append(bool(world.forge.issues(label=OPERATOR)) and world.queued() == [B]))
+    ]
+
+    with pytest.raises(Stopped, match=OPERATOR):
+        _ = world.land()
+
+    world.ended(A, B)
+    assert asked == [True]
+
+
+def test_a_step_of_physical_is_queued_on_a_word_and_with_its_issue_left_open(world: World) -> None:
+    world.add(A)
+    _green(world, A)
+
+    with pytest.raises(NoWord):
+        _ = Asked.of(world.members[A].number, world.members[A].reviewed, step=SHOWN)
+    with pytest.raises(Refused) as refused:
+        world.queue(A, step=SHOWN, word=WORD)
+
+    assert Precondition.APPROVAL in {refusal.precondition for refusal in refused.value.refusals}
+    assert not world.queued()

@@ -11,25 +11,21 @@ first is the case's to say. What one pull request does alone is
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
 
 import pinned_tools
 import pytest
-from memory_forge import BODY, TAKES, RemoteForge, cloned, repositories, run
+from memory_forge import SESSION, TAKES, World, run
 
-from kluster.scripts.dispatch import brief, claim, cli, merge, ready, record, train
+from kluster.scripts.dispatch import cli, merge, ready, record
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import Comment, ForgeError, Issue, Milestone, PullRequest
-from kluster.scripts.dispatch.merge import Asked, Jj
-from kluster.scripts.dispatch.products import Products
+from kluster.scripts.dispatch.forge import Comment, ForgeError, Issue, PullRequest
+from kluster.scripts.dispatch.merge import Jj
 from kluster.scripts.dispatch.train import Stopped
 
-PARALLEL = 'Parallel — non-blocking'
-SESSION = 'session-of-the-dispatcher'
 #: A session that holds nothing here.
 ELSEWHERE = 'session-of-another-machine'
 RED_PREVIEW = 'preview (k8s-base)'
@@ -41,16 +37,6 @@ A, B, C = 'a', 'b', 'c'
 def pinned_jj() -> None:
     """The pinned `jj`, refused when missing rather than skipped."""
     pinned_tools.require('jj')
-
-
-@dataclass
-class Member:
-    """A pull request ready to land: its issue, its number, its branch, and the head its review read."""
-
-    issue: int
-    number: int
-    branch: str
-    reviewed: str
 
 
 class Killed(BaseException):
@@ -91,144 +77,10 @@ class Otherwise(Jj):
         return self._git('hash-object', '-t', 'commit', '-w', str(path)).strip()
 
 
-@dataclass
-class World:
-    """The forge, the dispatcher's checkout, and the members."""
-
-    checkout: Path
-    forge: RemoteForge
-    built: Products
-    members: dict[str, Member] = field(default_factory=dict[str, Member])
-
-    def add(self, name: str, files: dict[str, str] | None = None, on: str = 'main@origin') -> None:
-        """A reviewed pull request that adds `<name>.txt` and `files`, in one commit on `on`, under a claim."""
-        index = len(self.members)
-        issue, number, branch, workspace = 900 + index, 4900 + index, f'the-{name}', f'b-{name}'
-        _ = run(self.checkout, 'jj', 'workspace', 'add', '-r', on, str(self.place(name)))
-        self.members[name] = Member(issue, number, branch, '')
-        self.build(name, {f'{name}.txt': f'the work of {name}\n'} | (files or {}), on)
-        self.push(name)
-
-        self.forge.add(issue, PARALLEL, 'area/ops', 'kind/task')
-        front = f'issue: {issue}\ndone: It lands.\nworkspace: {workspace}\n'
-        self.claim(issue, f'{front}role: builder\nowned: [{name}.txt]\ncloses: true\nbranch: {branch}\n')
-        body = BODY.format(line=f'Closes Aetf/kluster-ops#{issue}')
-        self.forge.requests[number] = PullRequest(number, f'the {name}', body, 'OPEN', branch, '', '', ())
-        self.review(name)
-        self.claim(issue, f'{front}role: review\nowned: []\npr: {number}\n')
-
-    def place(self, name: str) -> Path:
-        """The member's workspace."""
-        return self.checkout / '.claude' / 'workspaces' / f'b-{name}'
-
-    def build(self, name: str, files: dict[str, str], on: str) -> None:
-        """Commit `files` on `on` in the member's workspace, and have its bookmark name that commit."""
-        place = self.place(name)
-        _ = run(place, 'jj', 'workspace', 'update-stale')
-        _ = run(place, 'jj', 'new', on, '-m', f'the work of {name}')
-        for path, text in files.items():
-            _ = (place / path).write_text(text)
-        _ = run(place, 'jj', 'bookmark', 'set', '--allow-backwards', self.members[name].branch, '-r', '@')
-        _ = run(place, 'jj', 'new')
-
-    def push(self, name: str) -> None:
-        _ = run(self.checkout, 'jj', 'git', 'push', '--bookmark', self.members[name].branch)
-
-    def review(self, name: str) -> None:
-        """A review reads the member's branch as the forge has it."""
-        member = self.members[name]
-        member.reviewed = self.head(name)
-        review = Comment(f'## Review\n\nReviewed head: `{member.reviewed}`.\n\n**Verdict: approve.**', mine=True)
-        held = self.forge.requests[member.number]
-        self.forge.requests[member.number] = replace(held, comments=(*held.comments, review))
-
-    def becomes(self, name: str, **change: Any) -> None:
-        """The member's pull request, changed on the forge."""
-        number = self.members[name].number
-        self.forge.requests[number] = replace(self.forge.requests[number], **change)
-
-    def claim(self, issue: int, front: str) -> None:
-        path = self.checkout.parent / 'brief.md'
-        _ = path.write_text(f'---\n{front}---\n')
-        dispatch = claim.Dispatch(brief.read(path.read_bytes()), SESSION)
-        _ = claim.claim(self.forge, dispatch, issue, frozenset({'AGENTS.md'}))
-
-    def queue(self, *names: str, word: str | None = None, past: Sequence[str] = ()) -> None:
-        for name in names:
-            member = self.members[name]
-            asked = Asked.of(member.number, member.reviewed, operator_word=word, past=past)
-            merge.queue(self.forge, Jj(self.checkout), asked, SESSION)
-
-    def withdraw(self, name: str) -> None:
-        self.forge.unlabel_pull(self.members[name].number, 'merge-ready')
-
-    def land(self, repository: Jj | None = None, session: str = SESSION) -> dict[str, str]:
-        """Land the queue; why each member that did not land did not, by its name."""
-        checkout = repository or Jj(self.checkout)
-        out = train.land(self.forge, checkout, session, wait=self.forge.clock.wait(), built=self.built)
-        return {name: out[member.number] for name, member in self.members.items() if member.number in out}
-
-    def elsewhere(self, name: str = 'elsewhere') -> Path:
-        """A checkout on another machine, which has none of the members' workspaces."""
-        assert self.forge.remote is not None
-        return cloned(self.forge.remote, name)
-
-    def head(self, name: str) -> str:
-        return self.forge.pull_request(self.members[name].number).head
-
-    def queued(self) -> list[str]:
-        return [name for name, member in self.members.items() if member.number in self.forge.queue]
-
-    def git(self, *args: str) -> str:
-        """What git says in the forge's own repository."""
-        assert self.forge.remote is not None
-        return run(self.forge.remote.bare, 'git', *args).strip()
-
-    def moves(self) -> int:
-        """How many times a lander moved `main`."""
-        return len(self.forge.moves.get('main', []))
-
-    def pushes(self, name: str) -> int:
-        """How many heads the member's branch has had on the forge, the one its builder pushed among them."""
-        return len(self.forge.moves[self.members[name].branch])
-
-    def main(self) -> list[str]:
-        """The members whose work is on `main`, the first to land first, each by the one commit that adds its file."""
-        landed = self.git('log', '--reverse', '--format=', '--name-only', '--diff-filter=A', 'main').split()
-        return [path.removesuffix('.txt') for path in landed if path.removesuffix('.txt') in self.members]
-
-    def ended(self, *names: str, elsewhere: bool = False) -> None:
-        """Each member merged, with its dispatch ended and its workspace gone, and every other one is open and live."""
-        assert sorted(self.main()) == sorted(names)
-        for name, member in self.members.items():
-            live = record.dispatches(member.issue, self.forge.comments(member.issue))
-            state, issue = self.forge.requests[member.number].state, self.forge.issue(member.issue)
-            merged = name in names
-            assert (state, bool(live), issue.open) == (('MERGED', False, False) if merged else (state, True, True)), (
-                name
-            )
-            assert self.place(name).exists() is (elsewhere or not merged)
-        assert not set(names) & set(self.queued())
-
-    def answers(self, name: str) -> list[str]:
-        """The comments that left the member out of the queue."""
-        comments = self.forge.comments(self.members[name].issue)
-        return [c.body for c in comments if c.body.startswith('**Left out of the queue**')]
-
-    def end_record(self, name: str) -> record.Record:
-        issue = self.members[name].issue
-        records = [record.parse(issue, comment) for comment in self.forge.comments(issue)]
-        [ended] = [read for read in records if read is not None and read.event is record.Event.END]
-        return ended
-
-
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     """A repository with an empty queue, and no member yet."""
-    remote, checkout = repositories(tmp_path, monkeypatch)
-    forge = RemoteForge(remote=remote)
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
-    return World(checkout, forge, Products(tmp_path / 'dispatch'))
+    return World.made(tmp_path, monkeypatch)
 
 
 def _moves(world: World, path: str = 'base.txt', text: str = 'base.txt once main moved\n') -> Callable[[], str]:

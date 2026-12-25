@@ -1,6 +1,6 @@
 """`dispatch`: the command line.
 
-    dispatch file --title <title> --body-file <file> --label <label>... --milestone <milestone>
+    dispatch file --title <title> --body-file <file> --label <label>... --milestone <milestone> [--blocks <issue>]
     dispatch claim <issue> <brief> [--operator-word <quote>]
     dispatch abandon <issue> [--dispatch <workspace or branch>] [--operator-word <quote>]
     dispatch audit
@@ -8,11 +8,13 @@
     dispatch gates calibrate <gate>
     dispatch gates harvest <pr>...
     dispatch gates appeal <pr> <report>
-    dispatch merge <pr> <head> (--queue | --land) [--remains <what remains>] [--operator-word <quote> --past <check>...]
+    dispatch merge <pr> <head> (--queue | --land) [--remains <what remains>]
+                   [--operator-word <quote> [--past <check>...] [--step <what a preview of physical showed>]]
     dispatch merge --land
+    dispatch hold <issue> (<why> | --lift [<why>])
 
 Run from the dispatcher's checkout under `mise x uv -- uv run`, which puts the
-pinned `gh` and `jj` on `PATH`. `claim`, `abandon` and `merge` name
+pinned `gh` and `jj` on `PATH`. `claim`, `abandon`, `merge` and `hold` name
 the dispatcher by `DISPATCH_SESSION`, which the session sets to a text of
 its own, and refuse without it. Every command that asks a model
 gate (`gates/`) asks with the key the register files for them, and nothing
@@ -33,7 +35,7 @@ import anthropic
 
 from kluster.lib import workstation
 
-from . import audit, brief, claim, filing, hooks, merge, prcheck, products, record, serialized, train
+from . import audit, brief, claim, deploy, filing, holds, hooks, merge, prcheck, products, record, serialized, train
 from .forge import ForgeError, Gh
 from .gates import appeal, calibrate, calibration, cases, comment, gate, harvest, model, run
 from .gates.forge import GateGh
@@ -72,6 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
     _ = filing_.add_argument('--body-file', type=Path, required=True)
     _ = filing_.add_argument('--label', action='append', default=[], help='repeated, one label each')
     _ = filing_.add_argument('--milestone')
+    _ = filing_.add_argument(
+        '--blocks',
+        type=int,
+        metavar='ISSUE',
+        help='the ledger issue that waits for this one: its pull request lands once this one is closed',
+    )
     claiming = commands.add_parser(
         'claim',
         help='label an issue in-flight and post its dispatch record',
@@ -160,7 +168,12 @@ def build_parser() -> argparse.ArgumentParser:
     waiting = merging.add_mutually_exclusive_group(required=True)
     _ = waiting.add_argument('--queue', action='store_true', help='queue it, and return')
     _ = waiting.add_argument(
-        '--land', action='store_true', help='go on until nothing in the queue can move, usually twenty minutes a train'
+        '--land',
+        action='store_true',
+        help=(
+            'go on until the pull request is deployed, or, with none given, until nothing in the queue can move and no '
+            'deploy is under way: usually twenty minutes a train, and ten for its deploy'
+        ),
     )
     _ = merging.add_argument(
         '--remains', help='what is left of an issue the merge leaves open, for the comment on it (§4)'
@@ -168,8 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
     _ = merging.add_argument(
         '--operator-word',
         help=(
-            "the operator's words, quoted whole, licensing the landing past the stack previews --past names; recorded "
-            'on its end record beside each of them that did not pass'
+            "the operator's words, quoted whole: they license the landing past the stack previews --past names, which "
+            'its end record quotes beside each of them that did not pass, or the resource step --step names'
         ),
     )
     _ = merging.add_argument(
@@ -179,6 +192,22 @@ def build_parser() -> argparse.ArgumentParser:
         metavar='CHECK',
         help='repeated, one stack preview each by its check name, as `preview (k8s-base)`: what the word licenses',
     )
+    _ = merging.add_argument(
+        '--step',
+        metavar='SHOWN',
+        help='what a preview of `physical` showed of a resource step the deploy makes, whose approval the word covers',
+    )
+    holding = commands.add_parser(
+        'hold',
+        help='hold `main` for an issue, or lift that',
+        description=(
+            'Hold `main`: say why on the issue, and let nothing land but a pull request whose description names it, '
+            'and the repair of a failed deploy (dispatch.md §2.1).'
+        ),
+    )
+    _ = holding.add_argument('issue', type=int)
+    _ = holding.add_argument('why', nargs='?', help='what holds `main` and what ends it, for every other session')
+    _ = holding.add_argument('--lift', action='store_true', help='let the others land again')
     return parser
 
 
@@ -240,9 +269,14 @@ def asked(args: argparse.Namespace) -> merge.Asked | None:
     """The pull request `dispatch merge` is given to queue; None for `--land` alone. Raises `NothingToQueue`."""
     if args.head is not None:
         return merge.Asked.of(
-            args.pr, args.head, remains=args.remains, operator_word=args.operator_word, past=list[str](args.past)
+            args.pr,
+            args.head,
+            remains=args.remains,
+            operator_word=args.operator_word,
+            past=list[str](args.past),
+            step=args.step,
         )
-    if args.queue or args.pr is not None or args.remains or args.operator_word or args.past:
+    if args.queue or args.pr is not None or args.remains or args.operator_word or args.past or args.step:
         raise merge.NothingToQueue('what is queued is a pull request at its reviewed head: give both, `<pr> <head>`')
     return None
 
@@ -259,7 +293,7 @@ def _merge(forge: Gh, args: argparse.Namespace, session: str) -> int:
             f'at {landed:%Y-%m-%d %H:%M} UTC' if landed is not None else 'longer ago than the forge lists',
         )
         return DONE
-    out = train.land(forge, repository, session, built=products.Products())
+    out = train.land(forge, repository, session, pull=args.pr, built=products.Products())
     return REFUSED if args.pr in out else DONE
 
 
@@ -276,6 +310,7 @@ def _run(args: argparse.Namespace) -> int:
                 body=Path(args.body_file).read_text(),
                 labels=list[str](args.label),
                 milestone=args.milestone,
+                blocks=args.blocks,
             ),
         )
         return DONE
@@ -304,6 +339,14 @@ def _run(args: argparse.Namespace) -> int:
         return DONE
     if args.command == 'merge':
         return _merge(forge, args, session)
+    if args.command == 'hold':
+        if args.lift:
+            holds.lift(forge, args.issue, args.why, session)
+            log.info('#%d holds `main` no longer', args.issue)
+        else:
+            holds.hold(forge, args.issue, args.why or '', session)
+            log.info('#%d holds `main`: `dispatch hold %d --lift` lifts it', args.issue, args.issue)
+        return DONE
     content = Path(args.brief).read_bytes()
     dispatch = claim.Dispatch(
         brief=brief.read(content),
@@ -335,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     except (claim.Refused, appeal.AppealRefused) as exc:
         for refusal in exc.refusals:
             log.error('refused: %s', refusal)
-    except train.Stopped as exc:
+    except deploy.Stopped as exc:
         log.error('stopped: %s', exc)
     except (
         brief.BriefRefused,
@@ -343,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
         cases.CasesUnreadable,
         claim.WordRefused,
         merge.NothingToQueue,
-        merge.PastRefused,
+        merge.NoWord,
         comment.EvidenceTooLong,
         comment.EvidenceUnreadable,
         gate.GateUnreadable,

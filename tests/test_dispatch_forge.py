@@ -73,6 +73,8 @@ class _GitHub:
 
     def issue(self, number: int, *labels: str) -> None:
         self.issues[number] = {
+            'id': 3_000_000_000 + number,
+            'repository_url': f'https://api.github.com/repos/{LEDGER}',
             'number': number,
             'title': 'a task',
             'state': 'open',
@@ -150,6 +152,11 @@ class _GitHub:
         return self.answers.get(path)
 
     def _write(self, method: str, path: str, sent: dict[str, Any]) -> Any:
+        if found := re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)/dependencies/blocked_by', path):
+            blocker = next((raw for raw in self.issues.values() if raw['id'] == sent['issue_id']), None)
+            assert blocker is not None, 'GitHub finds no issue by that id'
+            self.answers.setdefault(path, []).append(blocker)
+            return self.issues[int(found[1])]
         found = re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)(?:/(comments|labels)(?:/(.+))?)?', path)
         assert found is not None, path
         number = int(found[1])
@@ -338,3 +345,39 @@ def test_a_required_check_that_is_not_reported_yet_is_pending(github: _GitHub, g
         ('changes', Bucket.PASS),
         ('checks', Bucket.PENDING),
     }
+
+
+def test_an_issue_is_blocked_by_the_one_linked_to_it(github: _GitHub, gh: Gh) -> None:
+    github.issue(ISSUE + 1, 'area/cluster', 'kind/task')
+
+    gh.link(ISSUE + 1, ISSUE)
+
+    # A link may name an issue of another repository too.
+    listed = github.answers[f'repos/{LEDGER}/issues/{ISSUE}/dependencies/blocked_by']
+    listed.append(github.issues[ISSUE] | {'repository_url': f'https://api.github.com/repos/{CODE}'})
+
+    assert [(issue.repository, issue.number) for issue in gh.blockers(ISSUE)] == [(LEDGER, ISSUE + 1), (CODE, ISSUE)]
+
+
+def test_a_run_of_the_deploy_chain_that_waits_for_an_approval_reads_as_one(github: _GitHub, gh: Gh) -> None:
+    """One behind another run is `pending`, and waits for no approval."""
+
+    def run(id_: int, status: str, conclusion: str | None) -> dict[str, Any]:
+        at = '2026-12-24T12:00:00Z'
+        return {'id': id_, 'head_sha': HEAD, 'status': status, 'conclusion': conclusion, 'run_started_at': at}
+
+    github.answers[f'repos/{CODE}/actions/workflows/deploy.yml/runs'] = {
+        'workflow_runs': [
+            run(4, 'pending', None),
+            run(3, 'waiting', None),
+            run(2, 'completed', 'cancelled'),
+            run(1, 'completed', 'success'),
+        ]
+    }
+
+    assert [(deploy.id, deploy.bucket, deploy.approval) for deploy in gh.chain_runs()] == [
+        (4, Bucket.PENDING, False),
+        (3, Bucket.PENDING, True),
+        (2, Bucket.CANCEL, False),
+        (1, Bucket.PASS, False),
+    ]

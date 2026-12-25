@@ -387,6 +387,12 @@ that is held keeps its place, and the train goes without it.
 | The deploy chain's open alert issue, while no later run of the chain on `main` has succeeded | every pull request whose ledger line does not name it |
 | `blocks-main` on an open issue of the ledger | every pull request whose ledger line names neither it nor that alert issue |
 
+> **Updated:** 2026-12-25. "While no later run has succeeded" is read as
+> "until the run of the newest commit and the last run to start have both
+> succeeded". The two differ where an older run was run again. A run under way
+> may be about to raise the alert again, and what one stopped by hand has
+> deployed is not known, so the issue stands under both.
+
 **To hold one pull request is to say what it waits for**, as an issue that
 blocks its own (§3.3): a reading, a ruling, a window. It keeps its place,
 and lands once that issue is closed, though its session may have ended. A
@@ -413,6 +419,11 @@ labels every other issue needs. A lander that finds a later run succeeded
 closes it and goes on. Whoever finds that the failure concerns nobody else
 closes it with the reason.
 
+> **Updated:** 2026-12-25. A repair is briefed `closes: false` on the alert
+> issue. One that closed it would let the queue land on a deploy that has not
+> been seen to work, so queueing refuses it. An alert issue that a dispatch is live on is left open
+> after a run succeeds, and holds nothing then.
+
 **The unattended route reads none of this.** It merges only a bump that has
 been proven to change nothing, and its merge starts no deploy (ci.md §3).
 
@@ -430,6 +441,12 @@ The lock is free from the close-out on. A run that a newer push replaced is
 carried by the newer one. If the command dies, whatever it would have done
 is read from the forge by the next session (§7).
 
+> **Updated:** 2026-12-25. The lock is free once nothing in the queue can
+> move, and not after each train: a lander lands every train it can before it
+> follows a deploy, and takes the lock again where a deploy lets more land. It
+> asks for an approval that a run waits at in each round, since no deploy
+> passes that run.
+
 -   **It succeeds**: the command closes the chain's alert issue, if one is
     open.
 -   **It fails**: the alert issue holds every landing but its repair. The
@@ -445,6 +462,10 @@ session that knows of one writes into the ready record what a local preview
 showed and the operator's word on it, and its pull request leaves the issue
 open for the approval to stand on. A plan that shows more than the word
 covered goes back to the operator.
+
+> **Updated:** 2026-12-25. The record holds what the preview showed as a field
+> of the operator's word, which `--step` gives and which is refused without
+> one. Queueing refuses a step where the merge closes the issue.
 
 ### 4.7 What a lander checks, and what it takes on the record's word
 

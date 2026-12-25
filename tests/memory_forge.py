@@ -11,7 +11,8 @@ bare git repository beside it, `Remote`, for the cases that push: a pull
 request reads its head from there, so what `dispatch merge` pushes is what the
 forge then reports. `repositories` makes that repository and the dispatcher's
 checkout of it, `cloned` a checkout on another machine, and `Clock` is what
-every wait and every run runs on.
+every wait and every run runs on. `World` puts them together: a queue whose
+members each have an issue, a record, a branch and a review.
 """
 
 from __future__ import annotations
@@ -21,17 +22,19 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import process_sessions
 import pytest
 
-from kluster.scripts.dispatch import ledger, record
+from kluster.scripts.dispatch import brief, claim, ledger, merge, record, train
 from kluster.scripts.dispatch.forge import (
     MAIN,
     QUEUE,
     Bucket,
     Check,
     Comment,
+    Deploy,
     ForgeError,
     Issue,
     Milestone,
@@ -42,6 +45,12 @@ from kluster.scripts.dispatch.forge import (
     Wait,
     said,
 )
+from kluster.scripts.dispatch.merge import Asked, Jj
+from kluster.scripts.dispatch.products import Products
+
+PARALLEL = 'Parallel — non-blocking'
+#: The session that holds every member's dispatch in a `World`.
+SESSION = 'session-of-the-dispatcher'
 
 #: The bound on each command `run` starts: a stop-loss, which nothing asserts on.
 TIMEOUT = 60
@@ -50,6 +59,10 @@ TIMEOUT = 60
 CONTEXTS = frozenset({'checks', 'changes'})
 #: The page of a run, which the forge names beside its checks.
 RUN = 'https://github.com/Aetf/kluster/actions/runs/7/job/9'
+#: The body of the deploy chain's alert issue, as the alert producer writes one (`kluster.scripts.alert`).
+ALERT = (
+    'the deploy chain failed on main\n\nPlaybook: `docs/framework/ci.md §3.4`.\n\n<!-- alert-key: kluster/deploy -->\n'
+)
 #: How long a run takes on `RemoteForge`, in seconds.
 TAKES = 20 * 60
 
@@ -62,6 +75,7 @@ class _Issue:
     labels: set[str] = field(default_factory=set[str])
     open: bool = True
     comments: list[Comment] = field(default_factory=list[Comment])
+    body: str = ''
 
 
 @dataclass
@@ -75,6 +89,8 @@ class MemoryForge:
     requests: dict[int, PullRequest] = field(default_factory=dict[int, PullRequest])
     #: The pull requests in the queue, in the order in which the label went on.
     queue: list[int] = field(default_factory=list[int])
+    #: The issues that block each issue, by the forge's link.
+    links: dict[int, list[int]] = field(default_factory=dict[int, list[int]])
     #: Called after each write to an issue, with what it was: the command that made it dying there, say.
     after_write: Callable[[str], object] | None = None
 
@@ -87,7 +103,7 @@ class MemoryForge:
 
     def issue(self, number: int) -> Issue:
         i = self.issues_[number]
-        return Issue(i.number, i.title, i.open, frozenset(i.labels), i.milestone)
+        return Issue(i.number, i.title, i.open, frozenset(i.labels), i.milestone, i.body)
 
     def issues(self, *, label: str | None = None, milestone: str | None = None, closed: bool = False) -> list[Issue]:
         return [
@@ -132,7 +148,25 @@ class MemoryForge:
     def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
         number = max(self.issues_, default=0) + 1
         self.add(number, milestone, *labels, title=title)
+        self.issues_[number].body = body
+        self._wrote(f'file #{number}')
         return f'https://github.com/Aetf/kluster-ops/issues/{number}'
+
+    def blockers(self, number: int) -> list[Issue]:
+        return [self.issue(blocker) for blocker in self.links.get(number, [])]
+
+    def link(self, blocker: int, blocked: int) -> None:
+        self.links.setdefault(blocked, []).append(blocker)
+
+    def raise_alert(self) -> int:
+        """The deploy chain's alert issue, opened as the chain opens it, or the one that is open already."""
+        found = next((i.number for i in self.issues() if i.deploy_alert), None)
+        if found is None:
+            found = max(self.issues_, default=0) + 1
+            self.issues_[found] = _Issue(
+                found, 'kluster/deploy: the deploy chain failed on main', None, {ledger.ALERT}, body=ALERT
+            )
+        return found
 
     def pulls(self) -> list[Pull]:
         return list(self.pulls_)
@@ -234,6 +268,17 @@ class _Started:
 
 
 @dataclass
+class _Chained:
+    """A run of the deploy chain: made at a move of `main`, and waiting for its turn until it `began`."""
+
+    id: int
+    head: str
+    made: datetime
+    began: datetime | None = None
+    bucket: Bucket = Bucket.PENDING
+
+
+@dataclass
 class RemoteForge(MemoryForge):
     """The forge, with pull requests whose heads are the remote's branches, and `main` theirs to land on.
 
@@ -247,6 +292,12 @@ class RemoteForge(MemoryForge):
     A head pushed to a pull request starts a run of every check, which ends
     `TAKES` later on `clock` as `fails` says of the files at that head, or
     says nothing once it was cancelled.
+
+    A move of `main` starts a run of the deploy chain, which takes `deploying`
+    seconds on `clock` once it has its turn, one at a time, and a newer one
+    replaces one that waits for its turn. It fails at a head whose tree holds
+    a file `undeployable` names, and raises the chain's alert then, and waits
+    at the approval at one that holds a file `stepping` does.
 
     `fail` names calls that fail, each once: `relabel`, `end-record` (the
     comment that posts one), `checks-read`, `pull-request`. `blocked` stands
@@ -275,6 +326,12 @@ class RemoteForge(MemoryForge):
     #: Each move of a branch, `main`'s among them, the latest first.
     moves: dict[str, list[Update]] = field(default_factory=dict[str, list[Update]])
     started: list[_Started] = field(default_factory=list[_Started])
+    chain: list[_Chained] = field(default_factory=list[_Chained])
+    deploying: float = 0
+    undeployable: set[str] = field(default_factory=set[str])
+    stepping: set[str] = field(default_factory=set[str])
+    #: How long after a move of `main` its run of the chain is not listed yet, in seconds; None for one that starts none.
+    unlisted: float | None = 0
 
     def _failing(self, call: str) -> None:
         if call in self.fail:
@@ -385,6 +442,12 @@ class RemoteForge(MemoryForge):
             raise ForgeError('Branch is protected')
         _ = self._git('update-ref', 'refs/heads/main', commit)
         self.moves.setdefault(MAIN, []).insert(0, Update(before=main, after=commit, at=self.clock.now, mine=True))
+        if self.unlisted is not None:
+            _ = self.chain_runs()
+            for waits in self.chain:
+                if waits.bucket is Bucket.PENDING and waits.began is None:
+                    waits.bucket = Bucket.CANCEL
+            self.chain.append(_Chained(len(self.chain) + 1, commit, self.clock.now))
         for number, held in list(self.requests.items()):
             if held.state != 'OPEN':
                 continue
@@ -397,6 +460,40 @@ class RemoteForge(MemoryForge):
                 for issue in ledger.CLOSES.findall(pull.body):
                     self.issues_[int(issue)].open = False
         self._wrote(f'move main to {commit}')
+
+    def merge_by_hand(self, number: int) -> None:
+        """Have the pull request read as merged at the tip of `main`, which a run of the deploy chain carries."""
+        self.requests[number] = replace(self._pull(number), state='MERGED', landed=self.main())
+        self.chain.append(_Chained(len(self.chain) + 1, self.main(), self.clock.now))
+
+    def chain_runs(self) -> list[Deploy]:
+        turn: datetime | None = None
+        for one in self.chain:
+            if one.bucket is Bucket.CANCEL:
+                continue
+            one.began = one.began or max(one.made, turn or one.made)
+            if one.bucket is Bucket.PENDING:
+                files = set(self._git('ls-tree', '-r', '--name-only', one.head).split())
+                ends = one.began + timedelta(seconds=self.deploying)
+                if self.stepping & files or self.clock.now < ends:
+                    break
+                one.bucket = Bucket.FAIL if self.undeployable & files else Bucket.PASS
+                if one.bucket is Bucket.FAIL:
+                    _ = self.raise_alert()
+            turn = one.began + timedelta(seconds=self.deploying)
+        listed = self.clock.now - timedelta(seconds=self.unlisted or 0)
+        return [
+            Deploy(one.id, one.head, one.bucket, one.made, one.bucket is Bucket.PENDING and self._steps(one))
+            for one in reversed(self.chain)
+            if one.made <= listed
+        ]
+
+    def _steps(self, one: _Chained) -> bool:
+        files = self._git('ls-tree', '-r', '--name-only', one.head).split()
+        return one.began is not None and bool(self.stepping & set(files))
+
+    def merges(self) -> list[tuple[int, str]]:
+        return [(number, pull.landed) for number, pull in self.requests.items() if pull.state == 'MERGED']
 
     def updates(self, branch: str = MAIN) -> list[Update]:
         return list(self.moves.get(branch, []))
@@ -457,3 +554,173 @@ def cloned(remote: Remote, name: str) -> Path:
     _ = run(remote.bare.parent, 'jj', 'git', 'clone', '--colocate', str(remote.bare), str(checkout))
     (checkout / '.claude' / 'workspaces').mkdir(parents=True)
     return checkout
+
+
+@dataclass
+class Member:
+    """A pull request ready to land: its issue, its number, its branch, and the head its review read."""
+
+    issue: int
+    number: int
+    branch: str
+    reviewed: str
+
+
+@dataclass
+class World:
+    """The forge, the dispatcher's checkout, and the members."""
+
+    checkout: Path
+    forge: RemoteForge
+    built: Products
+    members: dict[str, Member] = field(default_factory=dict[str, Member])
+
+    @classmethod
+    def made(cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+        remote, checkout = repositories(tmp_path, monkeypatch)
+        forge = RemoteForge(remote=remote)
+        forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
+        return cls(checkout, forge, Products(tmp_path / 'dispatch'))
+
+    def add(
+        self,
+        name: str,
+        files: dict[str, str] | None = None,
+        on: str = 'main@origin',
+        *,
+        closes: bool = True,
+        refs: int | None = None,
+    ) -> None:
+        """A reviewed pull request that adds `<name>.txt` and `files`, in one commit on `on`, under a claim.
+
+        Its description closes its issue, or refers to it, and refers to `refs` too.
+        """
+        index = len(self.members)
+        issue, number, branch, workspace = 900 + index, 4900 + index, f'the-{name}', f'b-{name}'
+        _ = run(self.checkout, 'jj', 'workspace', 'add', '-r', on, str(self.place(name)))
+        self.members[name] = Member(issue, number, branch, '')
+        self.build(name, {f'{name}.txt': f'the work of {name}\n'} | (files or {}), on)
+        self.push(name)
+
+        self.forge.add(issue, PARALLEL, 'area/ops', 'kind/task')
+        front = f'issue: {issue}\ndone: It lands.\nworkspace: {workspace}\n'
+        self.claim(
+            issue, f'{front}role: builder\nowned: [{name}.txt]\ncloses: {str(closes).lower()}\nbranch: {branch}\n'
+        )
+        line = f'{"Closes" if closes else "Refs"} Aetf/kluster-ops#{issue}'
+        body = BODY.format(line=line if refs is None else f'{line}\nRefs Aetf/kluster-ops#{refs}')
+        self.forge.requests[number] = PullRequest(number, f'the {name}', body, 'OPEN', branch, '', '', ())
+        self.review(name)
+        self.claim(issue, f'{front}role: review\nowned: []\npr: {number}\n')
+
+    def place(self, name: str) -> Path:
+        """The member's workspace."""
+        return self.checkout / '.claude' / 'workspaces' / f'b-{name}'
+
+    def build(self, name: str, files: dict[str, str], on: str) -> None:
+        """Commit `files` on `on` in the member's workspace, and have its bookmark name that commit."""
+        place = self.place(name)
+        _ = run(place, 'jj', 'workspace', 'update-stale')
+        _ = run(place, 'jj', 'new', on, '-m', f'the work of {name}')
+        for path, text in files.items():
+            _ = (place / path).write_text(text)
+        _ = run(place, 'jj', 'bookmark', 'set', '--allow-backwards', self.members[name].branch, '-r', '@')
+        _ = run(place, 'jj', 'new')
+
+    def push(self, name: str) -> None:
+        _ = run(self.checkout, 'jj', 'git', 'push', '--bookmark', self.members[name].branch)
+
+    def review(self, name: str) -> None:
+        """A review reads the member's branch as the forge has it."""
+        member = self.members[name]
+        member.reviewed = self.head(name)
+        review = Comment(f'## Review\n\nReviewed head: `{member.reviewed}`.\n\n**Verdict: approve.**', mine=True)
+        held = self.forge.requests[member.number]
+        self.forge.requests[member.number] = replace(held, comments=(*held.comments, review))
+
+    def becomes(self, name: str, **change: Any) -> None:
+        """The member's pull request, changed on the forge."""
+        number = self.members[name].number
+        self.forge.requests[number] = replace(self.forge.requests[number], **change)
+
+    def claim(self, issue: int, front: str) -> None:
+        path = self.checkout.parent / 'brief.md'
+        _ = path.write_text(f'---\n{front}---\n')
+        dispatch = claim.Dispatch(brief.read(path.read_bytes()), SESSION)
+        _ = claim.claim(self.forge, dispatch, issue, frozenset({'AGENTS.md'}))
+
+    def queue(
+        self,
+        *names: str,
+        word: str | None = None,
+        past: Sequence[str] = (),
+        step: str | None = None,
+        remains: str | None = None,
+    ) -> None:
+        for name in names:
+            member = self.members[name]
+            asked = Asked.of(member.number, member.reviewed, remains=remains, operator_word=word, past=past, step=step)
+            merge.queue(self.forge, Jj(self.checkout), asked, SESSION)
+
+    def withdraw(self, name: str) -> None:
+        self.forge.unlabel_pull(self.members[name].number, 'merge-ready')
+
+    def land(self, repository: Jj | None = None, session: str = SESSION, *, asked: str | None = None) -> dict[str, str]:
+        """Land the queue, and stay for the member `asked`; why each member that did not land did not, by its name."""
+        pull = self.members[asked].number if asked is not None else None
+        checkout = repository or Jj(self.checkout)
+        out = train.land(self.forge, checkout, session, pull=pull, wait=self.forge.clock.wait(), built=self.built)
+        return {name: out[member.number] for name, member in self.members.items() if member.number in out}
+
+    def elsewhere(self, name: str = 'elsewhere') -> Path:
+        """A checkout on another machine, which has none of the members' workspaces."""
+        assert self.forge.remote is not None
+        return cloned(self.forge.remote, name)
+
+    def head(self, name: str) -> str:
+        return self.forge.pull_request(self.members[name].number).head
+
+    def queued(self) -> list[str]:
+        return [name for name, member in self.members.items() if member.number in self.forge.queue]
+
+    def git(self, *args: str) -> str:
+        """What git says in the forge's own repository."""
+        assert self.forge.remote is not None
+        return run(self.forge.remote.bare, 'git', *args).strip()
+
+    def moves(self) -> int:
+        """How many times a lander moved `main`."""
+        return len(self.forge.moves.get('main', []))
+
+    def pushes(self, name: str) -> int:
+        """How many heads the member's branch has had on the forge, the one its builder pushed among them."""
+        return len(self.forge.moves[self.members[name].branch])
+
+    def main(self) -> list[str]:
+        """The members whose work is on `main`, the first to land first, each by the one commit that adds its file."""
+        landed = self.git('log', '--reverse', '--format=', '--name-only', '--diff-filter=A', 'main').split()
+        return [path.removesuffix('.txt') for path in landed if path.removesuffix('.txt') in self.members]
+
+    def ended(self, *names: str, elsewhere: bool = False) -> None:
+        """Each member merged, with its dispatch ended and its workspace gone, and every other one is open and live."""
+        assert sorted(self.main()) == sorted(names)
+        for name, member in self.members.items():
+            live = record.dispatches(member.issue, self.forge.comments(member.issue))
+            state, issue = self.forge.requests[member.number].state, self.forge.issue(member.issue)
+            merged = name in names
+            assert (state, bool(live), issue.open) == (('MERGED', False, False) if merged else (state, True, True)), (
+                name
+            )
+            assert self.place(name).exists() is (elsewhere or not merged)
+        assert not set(names) & set(self.queued())
+
+    def answers(self, name: str) -> list[str]:
+        """The comments that left the member out of the queue."""
+        comments = self.forge.comments(self.members[name].issue)
+        return [c.body for c in comments if c.body.startswith('**Left out of the queue**')]
+
+    def end_record(self, name: str) -> record.Record:
+        issue = self.members[name].issue
+        records = [record.parse(issue, comment) for comment in self.forge.comments(issue)]
+        [ended] = [read for read in records if read is not None and read.event is record.Event.END]
+        return ended

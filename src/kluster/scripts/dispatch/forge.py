@@ -40,6 +40,7 @@ from typing import Any, Protocol, cast
 from urllib.parse import quote
 
 from kluster import conventions
+from kluster.scripts import alert
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +54,10 @@ MAIN = 'main'
 MERGED = 'MERGED'
 #: The label that is the queue at `MAIN` (dispatch.md §2.1).
 QUEUE = conventions.forge.MERGE_READY.name
+#: The workflow that is the deploy chain (ci.md §3).
+CHAIN = 'deploy'
+#: The line the body of the alert issue holds that a failed run of the chain opens.
+_CHAIN_ALERT = alert.marker(f'{conventions.forge.DEPLOYMENT.name}/{CHAIN}')
 
 #: How long any one `gh` invocation may take. Each is one request, so a slow
 #: one is a broken one rather than a big one.
@@ -99,6 +104,14 @@ class Issue:
     labels: frozenset[str]
     #: The milestone's title, or None for an issue on none.
     milestone: str | None
+    body: str = ''
+    #: The repository it is of: a "blocked by" link may name an issue of another.
+    repository: str = LEDGER
+
+    @property
+    def deploy_alert(self) -> bool:
+        """Whether it is the alert issue of the deploy chain, which a failed run of that opens (ci.md §3.4)."""
+        return conventions.forge.ALERT.name in self.labels and _CHAIN_ALERT in self.body.splitlines()
 
 
 @dataclass(frozen=True)
@@ -207,6 +220,25 @@ class Run:
 
 
 @dataclass(frozen=True)
+class Deploy:
+    """A run of the deploy chain on `MAIN`."""
+
+    id: int
+    #: The full SHA of the commit it deploys.
+    head: str
+    #: `PENDING` until it has ended; `CANCEL` also where a newer push replaced it before its turn.
+    bucket: Bucket
+    #: When it was made; for one run again, the last time.
+    started: datetime
+    #: Whether it waits for the approval of `physical` (ci.md §3).
+    approval: bool = False
+
+    @property
+    def url(self) -> str:
+        return f'https://github.com/{CODE}/actions/runs/{self.id}'
+
+
+@dataclass(frozen=True)
 class Check:
     """A check of a pull request, as reported at its head."""
 
@@ -270,6 +302,14 @@ class Forge(Protocol):
         """File an issue; its URL."""
         ...
 
+    def blockers(self, number: int) -> list[Issue]:
+        """The issues that block issue `number` by the forge's "blocked by" link, open and closed, of any repository."""
+        ...
+
+    def link(self, blocker: int, blocked: int) -> None:
+        """Have issue `blocker` block issue `blocked`, by that link."""
+        ...
+
     def pulls(self) -> list[Pull]:
         """The code repository's open pull requests."""
         ...
@@ -303,6 +343,8 @@ def _issue(raw: dict[str, Any]) -> Issue:
         open=str(raw['state']).upper() == 'OPEN',
         labels=frozenset(str(label['name']) for label in cast(list[dict[str, Any]], raw['labels'])),
         milestone=str(milestone['title']) if milestone else None,
+        body=str(raw.get('body') or '').replace('\r\n', '\n'),
+        repository=str(raw['repository_url']).rpartition('/repos/')[2],
     )
 
 
@@ -481,6 +523,14 @@ class Gh:
         issue = {'title': title, 'body': body, 'labels': list(labels), 'milestone': number}
         return str(json.loads(self._send('POST', f'repos/{LEDGER}/issues', issue))['html_url'])
 
+    def blockers(self, number: int) -> list[Issue]:
+        return [_issue(raw) for raw in self._pages(f'repos/{LEDGER}/issues/{number}/dependencies/blocked_by')]
+
+    def link(self, blocker: int, blocked: int) -> None:
+        # GitHub names the one that blocks by its id, which is not its number.
+        id_ = self._get(f'repos/{LEDGER}/issues/{blocker}')['id']
+        _ = self._send('POST', f'repos/{LEDGER}/issues/{blocked}/dependencies/blocked_by', {'issue_id': id_})
+
     def _labels(self, repository: str) -> set[str]:
         return {str(raw['name']) for raw in self._pages(f'repos/{repository}/labels')}
 
@@ -600,6 +650,27 @@ class Gh:
             )
             for raw in self._pages(f'repos/{CODE}/actions/runs?head_sha={head}', under='workflow_runs')
             if raw['event'] == 'pull_request'
+        ]
+
+    def chain_runs(self) -> list[Deploy]:
+        listed = self._get(f'repos/{CODE}/actions/workflows/{CHAIN}.yml/runs?branch={MAIN}&per_page={PAGE}')
+        return [
+            Deploy(
+                id=int(raw['id']),
+                head=str(raw['head_sha']),
+                bucket=_bucket(raw),
+                started=datetime.fromisoformat(raw['run_started_at']),
+                approval=raw['status'] == 'waiting',
+            )
+            for raw in cast(list[dict[str, Any]], listed['workflow_runs'])
+        ]
+
+    def merges(self) -> list[tuple[int, str]]:
+        listed = self._get(f'repos/{CODE}/pulls?state=closed&base={MAIN}&sort=updated&direction=desc&per_page={PAGE}')
+        return [
+            (int(raw['number']), str(raw['merge_commit_sha']))
+            for raw in cast(list[dict[str, Any]], listed)
+            if raw['merged_at'] is not None
         ]
 
     def cancel(self, run: int) -> None:
