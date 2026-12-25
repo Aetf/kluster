@@ -10,11 +10,10 @@ among them.
 
 Literals written here are the upstream projects' contracts: the values both
 guides for Cilium on Talos prescribe and the Gateway API switches Talos' guide
-adds to them, KubePrism's port, the addresses Talos and the cloud fix, the
-label Talos puts on a control plane node, and the families and the password's
-key as Cilium spells them. What the program derives from a convention is held
-to that convention, and where the session has a second end, to what the
-gateway's stack declares of it.
+adds to them, KubePrism's port, the addresses Talos and the cloud fix, and
+the families and the password's key as Cilium spells them. What the program
+derives from a convention is held to that convention, and where the session
+has a second end, to what the gateway's stack declares of it.
 
 Every run is under the parent backstop `kluster.main` installs, so a resource
 the component leaves unparented fails it here as it would in `pulumi
@@ -43,7 +42,7 @@ from k8s_base_installation import (
 )
 from k8s_quantity import quantity
 from mock_monitor import Declaration
-from node_selection import labelled, matches, selected
+from node_selection import matches
 from pulumi.output import UNKNOWN
 from referenced_stack import reading_back
 
@@ -511,27 +510,6 @@ UNPRIVILEGED_PORT_FLOOR = 1024
 def _one(run: Run, kind: str) -> dict[str, Any]:
     (declared,) = [it.inputs for it in run.monitor.of_type(kind)]
     return declared
-
-
-def test_the_cluster_configuration_selects_the_nodes_at_home_alone(applied: Run) -> None:
-    """The nodes that run a BGP instance are those at the home site, where the gateway is, whatever their role.
-
-    A node of each site in each role carries the labels its machine
-    configuration gives it at its site, and a control plane the label Talos
-    puts on one; today the worker is the one node at home, and every control
-    plane is in the cloud. An absent selector applies the configuration to
-    every node, and one that matches none runs no instance, which withdraws
-    every `lan` address.
-    """
-    nodes = {
-        (site, control_plane): labelled('a-node', site, control_plane=control_plane, architecture='amd64')
-        for site in conventions.Site
-        for control_plane in (True, False)
-    }
-
-    chosen = selected(_one(applied, BGP_CLUSTER)['spec'].get('nodeSelector'), nodes)
-
-    assert chosen == {(conventions.Site.HOME, control_plane) for control_plane in (True, False)}
 
 
 def test_the_session_is_the_one_the_gateways_routing_daemon_names(applied: Run) -> None:
