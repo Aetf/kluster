@@ -12,6 +12,14 @@
   "hooks": {
     "SessionStart": [
       {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$CLAUDE_ENV_FILE\" ] || echo \"export DISPATCH_SESSION=${CLAUDE_CODE_REMOTE_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}\" >> \"$CLAUDE_ENV_FILE\""
+          }
+        ]
+      },
+      {
         "matcher": "startup|resume",
         "hooks": [
           {

@@ -15,11 +15,9 @@ repository, an operator's ruling in a private one among them.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
-from functools import cached_property
-from typing import Any, Protocol, cast
+from typing import Protocol
 
 from ..forge import CODE, ForgeError
 from ..prcheck import PullForge, PullGh
@@ -76,38 +74,28 @@ class GateForge(PullForge, Protocol):
 class GateGh(PullGh):
     """`GateForge` through the `gh` on `PATH`."""
 
-    @cached_property
-    def _login(self) -> str:
-        return str(self._json(['api', 'user'])['login'])
-
     def pull_comments(self, number: int) -> list[PullComment]:
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/issues/{number}/comments?per_page=100']),
-        )
         return [
             PullComment(
                 id=int(raw['id']),
                 body=str(raw['body']),
-                mine=str(cast(dict[str, Any], raw['user'])['login']) == self._login,
+                mine=raw['user']['login'] == self._login,
                 url=str(raw['html_url']),
                 created=str(raw['created_at']),
             )
-            for page in pages
-            for raw in page
+            for raw in self._pages(f'repos/{CODE}/issues/{number}/comments')
         ]
 
     def post(self, number: int, body: str) -> None:
-        payload = json.dumps({'body': body})
-        _ = self._run(['api', '-X', 'POST', f'repos/{CODE}/issues/{number}/comments', '--input', '-'], stdin=payload)
+        _ = self._send('POST', f'repos/{CODE}/issues/{number}/comments', {'body': body})
 
     def edit(self, comment: int, body: str) -> None:
-        payload = json.dumps({'body': body})
-        _ = self._run(['api', '-X', 'PATCH', f'repos/{CODE}/issues/comments/{comment}', '--input', '-'], stdin=payload)
+        _ = self._send('PATCH', f'repos/{CODE}/issues/comments/{comment}', {'body': body})
 
     def serves(self, commit: str) -> bool:
         try:
-            _ = self._run(['api', f'repos/{CODE}/commits/{commit}', '--jq', '.sha'])
+            # The answer holds the commit's changes a page of files at a time, and nothing here reads one.
+            _ = self._get(f'repos/{CODE}/commits/{commit}?per_page=1')
         except ForgeError as exc:
             # The commits endpoint answers 422 for an id it holds no commit of, a full SHA among them; 404 is
             # the repository itself not found, which a token without access to it reads too, and raises.
@@ -117,11 +105,7 @@ class GateGh(PullGh):
         return True
 
     def pull_commits(self, number: int) -> list[str]:
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/pulls/{number}/commits?per_page=100']),
-        )
-        return [str(raw['sha']) for page in pages for raw in page]
+        return [str(raw['sha']) for raw in self._pages(f'repos/{CODE}/pulls/{number}/commits')]
 
     def comment_at(self, url: str) -> PullComment | None:
         found = _COMMENT_URL.match(url)
@@ -135,7 +119,7 @@ class GateGh(PullGh):
         else:
             endpoint = f'repos/{repository}/issues/{found["number"]}'
         try:
-            raw = cast(dict[str, Any], self._json(['api', endpoint]))
+            raw = self._get(endpoint)
         except ForgeError as exc:
             if any(status in str(exc) for status in _GONE):
                 return None
@@ -143,7 +127,7 @@ class GateGh(PullGh):
         return PullComment(
             id=int(raw['id']),
             body=str(raw.get('body') or ''),
-            mine=str(cast(dict[str, Any], raw['user'])['login']) == self._login,
+            mine=raw['user']['login'] == self._login,
             url=url,
             created=str(raw['created_at']),
         )

@@ -69,6 +69,10 @@
     §9.1 and §14 name describe an actor the installation no longer has,
     and framework/dispatch.md §1.4, which §2, §4.4 and §5.2 cite, is
     gone; threat-model.md leaves the actor out.
+
+    > **Updated:** 2026-12-24. The actor exists again, as the note under
+    > §4.4 says.
+
 *   **Updated:** 2026-12-23. The dispatch App is installed on `kluster`
     alone ([cluster/architecture.md](../cluster/architecture.md) §4.3),
     so its token reaches no file of the operations repository. What
@@ -325,6 +329,11 @@ that can push a branch, they reach `main` through the unattended route
 wherever its admission takes their head (§5.2). What they write under the
 account is data to every other session outside the shapes the protocol gives
 an instruction (§8).
+
+> **Updated:** 2026-12-24. Sessions outside the workstation dispatch on this
+> repository. [threat-model.md](../threat-model.md) §2.3 says what one holds,
+> which may be the key of the model gates, and framework/dispatch.md §2.1
+> what names it.
 
 ### 4.5 Third parties that write into the repositories on their own schedule
 

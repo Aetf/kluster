@@ -624,6 +624,12 @@ on it.
 | Talk within one dispatch | Messages between a session and its agents |
 | A session elsewhere | A cloud container. Its proxy refuses GraphQL, and with it `gh issue` and `gh pr`, and lets git push branches alone ([cloud environments](https://code.claude.com/docs/en/cloud-environments), "GitHub proxy"). Its instructions commonly keep it off `main`, so it queues with `--queue` |
 
+> **Updated:** 2026-12-24. In a cloud session the hook hands on
+> `CLAUDE_CODE_REMOTE_SESSION_ID`, the conversation's id, since the
+> conversation is what a new container restores.
+> [framework/dispatch.md](../framework/dispatch.md) §2.2 states the name of
+> each kind of session.
+
 The directory `.claude/`, which holds workspaces and scratch, is a path of
 this repository and stays, whatever harness works in it.
 
@@ -889,3 +895,6 @@ None for the operator. These are settled on first contact:
 -   Whether Claude Code keeps a cloud session's id when its container is
     replaced. Slice 1 finds out; if it does not, the hook sets
     `DISPATCH_SESSION` from the conversation's id, which is there as well.
+
+    > **Updated:** 2026-12-24. Nothing rests on it: the hook takes the
+    > conversation's id in every cloud session.

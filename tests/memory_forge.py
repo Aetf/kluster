@@ -4,7 +4,7 @@ Its own named module because the cases of `dispatch` and of `dispatch-hook`
 both run against it, and a test module is not imported by another
 (`tests/test_suite_imports.py`). A record `dispatch claim` writes into it is
 read back through the same calls `dispatch` makes of GitHub. `requests` holds
-each pull request as `gh pr view` reads it whole.
+each pull request as `Gh.pull_request` reads it whole.
 
 `MemoryForge` holds the code repository in memory. `RemoteForge` holds it in a
 bare git repository beside it, `Remote`, for the cases that push: a pull
@@ -73,7 +73,7 @@ class MemoryForge:
     issues_: dict[int, _Issue] = field(default_factory=dict[int, _Issue])
     milestones_: dict[str, Milestone] = field(default_factory=dict[str, Milestone])
     pulls_: list[Pull] = field(default_factory=list[Pull])
-    #: Each pull request, by number, as `gh pr view` reads it whole.
+    #: Each pull request, by number, as `Gh.pull_request` reads it whole.
     requests: dict[int, PullRequest] = field(default_factory=dict[int, PullRequest])
     #: The labels the code repository has.
     defined: set[str] = field(default_factory=set[str])
@@ -106,7 +106,7 @@ class MemoryForge:
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
         labels = self.issues_[number].labels
-        assert not set(remove) - labels, 'gh refuses to remove a label the issue does not carry'
+        assert not set(remove) - labels, 'GitHub refuses to remove a label the issue does not carry'
         labels.difference_update(remove)
         labels.update(add)
 
@@ -286,9 +286,10 @@ class RemoteForge(MemoryForge):
             landing()
         head = self._pull(number).head
         if head in self.cancelled:
-            return CUT_SHORT
-        self.reported[head] = self.reports.pop(0) if len(self.reports) > 1 else self.reports[0]
-        return list(self.reported[head])
+            reported = CUT_SHORT
+        else:
+            reported = self.reported[head] = self.reports.pop(0) if len(self.reports) > 1 else self.reports[0]
+        return [*reported, *(Check(name, Bucket.PENDING) for name in CONTEXTS - {c.name for c in reported})]
 
     def checks(self, number: int) -> list[Check]:
         head = self._pull(number).head
@@ -299,11 +300,6 @@ class RemoteForge(MemoryForge):
             return [*reported, *self.stale]
         previews = self.previews.pop(0) if len(self.previews) > 1 else self.previews[0]
         return [*reported, *previews]
-
-    def required_contexts(self) -> frozenset[str]:
-        if 'contexts' in self.fail:
-            raise ForgeError('contexts failed')
-        return CONTEXTS
 
     def main(self) -> str:
         assert self.remote is not None

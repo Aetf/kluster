@@ -703,7 +703,7 @@ class FlakyForge(MemoryForge):
     def comment(self, number: int, body: str) -> None:
         if self.fail_next:
             self.fail_next = False
-            raise ForgeError('Post "https://api.github.com/graphql": unexpected EOF')
+            raise ForgeError('Post "https://api.github.com/repos/Aetf/kluster-ops/issues/17/comments": unexpected EOF')
         super().comment(number, body)
 
 

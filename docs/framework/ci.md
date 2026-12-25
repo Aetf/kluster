@@ -414,9 +414,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 -   **`checks` is not reported until every job it needs has ended.**
     GitHub creates a job's check only then, so while the parts run, the
     pull request reports no `checks` at all rather than a pending one.
-    The unattended merge (below) waits for it to be reported first.
-    `dispatch merge` asks for the merge once, is refused while `checks`
-    is missing, and then waits for it.
+    The unattended merge (below) and `dispatch merge` wait for it to be
+    reported first.
 -   **The suite is in three parts: a third is what brings the longest
     under ten minutes on the slower class of runner, and a fourth would
     end no sooner.** A part pays for its own runner before its first case,

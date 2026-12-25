@@ -125,7 +125,7 @@ class Record:
     """One record comment."""
 
     event: Event
-    #: The `CLAUDE_CODE_SESSION_ID` of the dispatcher that posted it.
+    #: The `DISPATCH_SESSION` of the dispatcher that posted it.
     session: str
     #: The brief's front matter; None on an `end`.
     front: FrontMatter | None = None

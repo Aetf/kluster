@@ -204,8 +204,11 @@ command pushes a secret into every Environment the register names
 a stack declares from. The module also carries the switches a workflow
 branches on: the labels it reads — `expect-changes` on this
 repository (ci.md §3), `alert` on the ops repository (operations.md
-§4) — with the label `dispatch` reads on this repository, `merge-turn`
-([dispatch.md](dispatch.md) §2 rule 9), beside them; the identities it
+§4) — with the labels of the dispatch protocol beside them: `merge-turn` on
+this repository, which `dispatch` reads ([dispatch.md](dispatch.md) §2
+rule 9), and the three of
+[rfc-010](../rfc/rfc-010-dispatch-for-many-sessions.md), which nothing
+reads yet; the identities it
 tests a pull request's author against — today renovate's — and the repository variables it reads, today the client id
 of each App a workflow mints a token of, on the repository whose
 workflow mints it: the
@@ -295,14 +298,17 @@ in the component. It is the same shape, and the same name, as the
     make the door impassable rather than stricter. Admin bypass is
     off for the same reason `enforce_admins` is on below.
 -   **Labels**: one resource per census entry, which today is
-    `expect-changes` and `merge-turn` on `kluster` and `alert` on
-    `kluster-ops`, the label every alert issue there carries, one issue
-    per `routine` alert (operations.md §4). A label that `dispatch`
+    `expect-changes`, `merge-turn` and `merge-ready` on `kluster` and
+    `alert`, `blocks-main` and `channel` on `kluster-ops`. `alert` is the
+    label every alert issue there carries, one issue per `routine` alert
+    (operations.md §4). A label that `dispatch`
     reads on this repository is a census entry like one a workflow
     reads. `merge-turn` is the turn a `dispatch merge` takes
     ([dispatch.md](dispatch.md) §2 rule 9), and the apply that creates
     it is what starts the turns: until then `dispatch merge` finds no
-    such label, says so, and takes none. A
+    such label, says so, and takes none. `merge-ready`, `blocks-main` and
+    `channel` are declared ahead of the commands that read them
+    ([rfc-010](../rfc/rfc-010-dispatch-for-many-sessions.md) §12). A
     workflow that reads a label nothing declares fails in the quietest
     way there is — the condition is simply never true, so the escape
     hatch is unavailable at the moment somebody needs it and nothing

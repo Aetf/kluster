@@ -93,10 +93,10 @@ being restorable, a key that is already public. A declared resource whose
 refresh shows a hand edit is not such a detector; it is what declaring
 the resource does.
 
-### 2.3 Agent sessions on the workstation
+### 2.3 Agent sessions
 
-Every local Claude Code session. They hold what the operator's user can
-read on the workstation:
+**A session on the workstation** holds what the operator's user can read
+there:
 
 -   `.credentials/` (credentials.md §4.4): the passphrase slots, the
     state backend's `operator` bundle, the libvirt identity, and the
@@ -110,8 +110,19 @@ read on the workstation:
 -   the account's `gh` login and SSH key.
 
 On a workstation whose store holds the kit's password, a session holds
-every seed. **In scope as steerable, and defended at the session rather
-than at the installation**, because the installation cannot tell a
+every seed.
+
+**A session elsewhere**, such as a Claude Code session in a cloud
+container, holds none of the installation's credentials, save the key of
+the model gates (credentials.md §3) where it is given that one. It acts
+on the forge as the operator's account, through the proxy of the platform
+it runs on or by a token it is given, and that proxy
+["doesn't limit which branches a push can
+update"](https://code.claude.com/docs/en/cloud-environments), so at the
+merge boundary it is what §3.2 calls a session acting as that account.
+
+Both read the web. **In scope as steerable, and defended at the session
+rather than at the installation**, because the installation cannot tell a
 session from the operator. What bounds a session's decisions is the
 protocol's rule that only the operator and the session's dispatcher give
 it instructions

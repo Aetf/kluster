@@ -1,0 +1,297 @@
+"""`Gh` reaches the forge through a `gh` that serves the REST API and refuses GraphQL.
+
+`_GitHub` answers in the place of the `gh` a machine has. It refuses what the
+GitHub proxy of a Claude Code cloud session refuses (the documentation's cloud
+environments page, "GitHub proxy"), gives each answer an entity tag, answers
+`304` to a read that names the tag of an unchanged one, and counts what the
+rest cost. A listing comes a page at a time, and a page names the next, that of
+the issues by the entry it comes after. A `304` names none, as GitHub's does
+not.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import subprocess as sp
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, cast
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import pytest
+
+from kluster.scripts.dispatch import audit, brief, claim, forge, ledger, products, serialized
+from kluster.scripts.dispatch.forge import CODE, LEDGER, Bucket, ForgeError, Gh
+
+ISSUE = 917
+MILESTONE = 'Parallel'
+ACCOUNT = {'login': 'operator', 'type': 'User'}
+HEAD = 'a' * 40
+BRIEF = """---
+issue: 917
+role: builder
+done: The component merges and the gate passes.
+owned: [src/kluster/components/apps/demo/]
+closes: true
+workspace: b-917-demo
+---
+Write the component.
+"""
+
+
+@dataclass
+class _GitHub:
+    """The ledger with one issue in it, and a code repository with one pull request, behind `gh`."""
+
+    issues: dict[int, dict[str, Any]] = field(default_factory=dict[int, dict[str, Any]])
+    comments: dict[int, list[dict[str, Any]]] = field(default_factory=dict[int, list[dict[str, Any]]])
+    #: What every other path answers.
+    answers: dict[str, Any] = field(default_factory=dict[str, Any])
+    #: The requests that count against the account's hourly budget.
+    spent: list[str] = field(default_factory=list[str])
+    #: Called once, as a page of a listing has been given: what changes between two of them.
+    between: Callable[[], object] | None = None
+
+    def __post_init__(self) -> None:
+        self.issue(ISSUE, 'area/cluster', 'kind/task')
+        self.answers = {
+            'user': ACCOUNT,
+            f'repos/{LEDGER}/milestones': [{'number': 4, 'title': MILESTONE, 'state': 'open', 'description': None}],
+            f'repos/{LEDGER}/labels': [{'name': name} for name in ('area/cluster', 'kind/task', ledger.CLAIMED)],
+            f'repos/{CODE}/pulls': [
+                {'number': 5, 'body': None, 'user': ACCOUNT, 'head': {'sha': HEAD}, 'labels': [], 'updated_at': ''}
+            ],
+            f'repos/{CODE}/pulls/5': {'number': 5, 'head': {'sha': HEAD}},
+            f'repos/{CODE}/pulls/5/files': [{'filename': 'README.md'}],
+        }
+
+    def issue(self, number: int, *labels: str) -> None:
+        self.issues[number] = {
+            'number': number,
+            'title': 'a task',
+            'state': 'open',
+            'labels': [{'name': name} for name in labels],
+            'milestone': {'title': MILESTONE},
+        }
+        self.comments[number] = []
+
+    def say(self, number: int, body: str) -> None:
+        self.comments[number].append({'body': body, 'user': ACCOUNT})
+
+    def labels(self, number: int) -> set[str]:
+        return {label['name'] for label in self.issues[number]['labels']}
+
+    def run(self, command: Sequence[str], *, input: str | None = None, **_: object) -> sp.CompletedProcess[str]:  # noqa: A002 -- `subprocess.run`'s own keyword
+        gh, api, *rest = command
+        assert gh == 'gh'
+        if api != 'api' or 'graphql' in rest:
+            return self._refused(command, 'GitHub GraphQL is not available from this session', 403)
+        method = rest.pop(rest.index('-X') + 1) if '-X' in rest else 'GET'
+        path = next(arg for arg in rest if re.match(r'repos/|user', arg))
+        if method != 'GET':
+            self.spent.append(f'{method} {path}')
+            answer = self._write(method, unquote(path), json.loads(input) if input else {})
+            return sp.CompletedProcess(command, 0, json.dumps(answer), '')
+        url = urlsplit(path)
+        asked = {key: values[0] for key, values in parse_qs(url.query).items()}
+        answer = self._read(url.path, asked)
+        if answer is None:
+            return self._refused(command, 'Not Found', 404)
+        link = ''
+        if 'per_page' in asked:
+            size, page = int(asked['per_page']), int(asked.get('page', '1'))
+            under, listed = (
+                next(iter(cast(dict[str, list[Any]], answer).items()))
+                if isinstance(answer, dict)
+                else ('', cast(list[Any], answer))
+            )
+            start = size * (page - 1)
+            if 'after' in asked:
+                start = sum(raw['number'] >= int(asked['after']) for raw in listed)
+            part = listed[start : start + size]
+            if len(listed) > start + size:
+                place = f'&after={part[-1]["number"]}' if url.path == f'repos/{LEDGER}/issues' else ''
+                kept = '&'.join(f'{key}={value}' for key, value in asked.items() if key not in ('page', 'after'))
+                link = f'Link: <https://api.github.com/{url.path}?{kept}{place}&page={page + 1}>; rel="next"\n'
+            answer = {under: part} if under else part
+            if self.between is not None:
+                between, self.between = self.between, None
+                between()
+        body = json.dumps(answer)
+        tag = f'W/"{hashlib.sha256(body.encode()).hexdigest()}"'
+        if f'If-None-Match: {tag}' in rest:
+            return sp.CompletedProcess(command, 1, 'HTTP/2.0 304 Not Modified\n\n', 'gh: HTTP 304\n')
+        self.spent.append(path)
+        return sp.CompletedProcess(command, 0, f'HTTP/2.0 200 OK\nEtag: {tag}\n{link}\n{body}', '')
+
+    @staticmethod
+    def _refused(command: Sequence[str], why: str, status: int) -> sp.CompletedProcess[str]:
+        return sp.CompletedProcess(command, 1, '', f'gh: {why} (HTTP {status})\n')
+
+    def _read(self, path: str, asked: dict[str, str]) -> Any:
+        if path == f'repos/{LEDGER}/issues':
+            return [
+                raw
+                for number, raw in sorted(self.issues.items(), reverse=True)
+                if asked['state'] in ('all', raw['state'])
+                and ('labels' not in asked or asked['labels'] in self.labels(number))
+            ]
+        if found := re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)(/comments)?', path):
+            return (self.comments if found[2] else self.issues).get(int(found[1]))
+        return self.answers.get(path)
+
+    def _write(self, method: str, path: str, sent: dict[str, Any]) -> Any:
+        found = re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)/(comments|labels)(?:/(.+))?', path)
+        assert found is not None, path
+        number = int(found[1])
+        if found[2] == 'comments':
+            self.say(number, sent['body'])
+        elif method == 'POST':
+            self.issues[number]['labels'] += [{'name': name} for name in sent['labels']]
+        else:
+            self.issues[number]['labels'].remove({'name': found[3]})
+        return {}
+
+
+@pytest.fixture
+def github(monkeypatch: pytest.MonkeyPatch) -> _GitHub:
+    served = _GitHub()
+    monkeypatch.setattr(forge.sp, 'run', served.run)
+    return served
+
+
+@pytest.fixture
+def gh(github: _GitHub, tmp_path: Path) -> Gh:
+    _ = github
+    return Gh(tmp_path / 'answers')
+
+
+def _claimed(gh: Gh) -> None:
+    _ = claim.claim(gh, claim.Dispatch(brief=brief.read(BRIEF.encode()), session='session-a'), ISSUE, serialized.read())
+
+
+def test_a_session_claims_an_issue_and_ends_its_claim_where_graphql_is_refused(github: _GitHub, gh: Gh) -> None:
+    _claimed(gh)
+
+    assert [d.name.workspace for d in ledger.claims(gh).live[ISSUE]] == ['b-917-demo']
+
+    _ = claim.abandon(gh, ISSUE, 'session-a', None)
+
+    assert ledger.CLAIMED not in github.labels(ISSUE)
+    assert not ledger.claims(gh).live
+
+
+def test_an_audit_of_an_unchanged_ledger_spends_nothing_and_one_of_a_changed_ledger_sees_it(
+    github: _GitHub, gh: Gh, tmp_path: Path
+) -> None:
+    built = products.Products(tmp_path / 'dispatch')
+    _claimed(gh)
+    first = audit.audit(gh, ['b-917-demo'], built)
+    github.spent.clear()
+
+    # Another process: nothing but the kept answers is carried over.
+    assert audit.audit(Gh(gh.answers), ['b-917-demo'], built) == first
+    assert github.spent == []
+
+    github.issue(918)
+    assert [f.about for f in audit.audit(Gh(gh.answers), ['b-917-demo'], built) if f not in first] != []
+
+
+def test_what_is_added_after_a_full_last_page_is_read(github: _GitHub, gh: Gh) -> None:
+    """The full page has not changed, and its kept answer named no next."""
+    for n in range(forge.PAGE):
+        github.say(ISSUE, f'comment {n}')
+    assert len(gh.comments(ISSUE)) == forge.PAGE
+
+    github.say(ISSUE, 'one more')
+
+    assert gh.comments(ISSUE)[-1].body == 'one more'
+
+
+def test_an_issue_that_leaves_between_two_pages_hides_no_other(github: _GitHub, gh: Gh) -> None:
+    """One hidden while its dispatch is live would have the audit name that dispatch's directory for removal."""
+    claimed = range(1, forge.PAGE + 2)
+    for number in claimed:
+        github.issue(number, ledger.CLAIMED)
+    github.between = lambda: github.issues.pop(claimed[-1])
+
+    assert {issue.number for issue in gh.issues(label=ledger.CLAIMED, closed=True)} == set(claimed)
+
+
+@pytest.mark.parametrize('torn', ['', '{"tag": "W/', '[]', '{"tag": "W/\\"0\\""}'])
+def test_a_kept_answer_that_does_not_read_is_asked_for_again(gh: Gh, torn: str) -> None:
+    before = gh.issue(ISSUE)
+    for kept in gh.answers.iterdir():
+        _ = kept.write_text(torn)
+
+    assert gh.issue(ISSUE) == before
+
+
+def test_an_answer_that_cannot_be_kept_is_given_all_the_same(github: _GitHub, tmp_path: Path) -> None:
+    _ = github
+    _ = (tmp_path / 'file').write_text('')
+
+    assert Gh(tmp_path / 'file').issue(ISSUE).number == ISSUE
+
+
+def test_a_label_the_ledger_lacks_is_refused_and_files_nothing(github: _GitHub, gh: Gh) -> None:
+    with pytest.raises(ForgeError, match='kind/tsak'):
+        _ = gh.create(title='a task', body='', labels=['area/cluster', 'kind/tsak'], milestone=MILESTONE)
+
+    assert not [spent for spent in github.spent if spent.startswith('POST')]
+
+
+def test_a_check_is_its_latest_run_in_each_workflow_that_reports_it(github: _GitHub, gh: Gh) -> None:
+    def run(id_: int, name: str, suite: int, status: str, conclusion: str | None) -> dict[str, Any]:
+        return {
+            'id': id_,
+            'name': name,
+            'check_suite': {'id': suite},
+            'status': status,
+            'conclusion': conclusion,
+            'details_url': None,
+        }
+
+    github.answers[f'repos/{CODE}/actions/runs'] = {
+        'workflow_runs': [
+            {'check_suite_id': 1, 'name': 'checks', 'event': 'pull_request'},
+            {'check_suite_id': 2, 'name': 'checks', 'event': 'pull_request'},
+            {'check_suite_id': 3, 'name': 'preview', 'event': 'pull_request'},
+        ]
+    }
+    github.answers[f'repos/{CODE}/commits/{HEAD}/check-runs'] = {
+        'check_runs': [
+            run(14, 'changes', 3, 'in_progress', None),
+            run(13, 'alert', 3, 'completed', 'cancelled'),
+            run(12, 'checks', 2, 'completed', 'success'),
+            run(11, 'alert', 2, 'completed', 'timed_out'),
+            run(10, 'checks', 1, 'completed', 'failure'),
+        ]
+    }
+
+    assert {(c.name, c.workflow, c.bucket) for c in gh.checks(5)} == {
+        ('checks', 'checks', Bucket.PASS),
+        ('alert', 'checks', Bucket.FAIL),
+        ('alert', 'preview', Bucket.CANCEL),
+        ('changes', 'preview', Bucket.PENDING),
+    }
+
+
+def test_a_required_check_that_is_not_reported_yet_is_pending(github: _GitHub, gh: Gh) -> None:
+    """`checks` is reported once every job it needs has ended, minutes after the previews."""
+    github.answers[f'repos/{CODE}/branches/main'] = {
+        'protection': {'required_status_checks': {'contexts': ['checks', 'changes']}}
+    }
+    github.answers[f'repos/{CODE}/actions/runs'] = {'workflow_runs': []}
+    changes = {'id': 1, 'name': 'changes', 'check_suite': {'id': 3}, 'details_url': None}
+    github.answers[f'repos/{CODE}/commits/{HEAD}/check-runs'] = {
+        'check_runs': [{**changes, 'status': 'completed', 'conclusion': 'success'}]
+    }
+
+    assert {(c.name, c.bucket) for c in gh.required_checks(5)} == {
+        ('changes', Bucket.PASS),
+        ('checks', Bucket.PENDING),
+    }

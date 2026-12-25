@@ -13,8 +13,8 @@
 
 Run from the dispatcher's checkout under `mise x uv -- uv run`, which puts the
 pinned `gh` and `jj` on `PATH`. `claim`, `abandon` and `merge` name
-the dispatcher by `CLAUDE_CODE_SESSION_ID`, which a Claude Code session's
-commands inherit, and refuse without it. Every command that asks a model
+the dispatcher by `DISPATCH_SESSION`, which the session sets to a text of
+its own, and refuse without it. Every command that asks a model
 gate (`gates/`) asks with the key the register files for them, and nothing
 else here reads it: today `gates` and `gates calibrate`, and `claim`, which
 asks about the brief. docs/framework/dispatch.md is the protocol.
@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -44,8 +45,11 @@ DONE = 0
 #: The exit of a run refused before it changed anything on the forge.
 REFUSED = 1
 
-#: The variable a Claude Code session's commands carry its session id in.
-SESSION = 'CLAUDE_CODE_SESSION_ID'
+#: The variable that names the dispatcher session: a text no other session has, the same for as long as the session
+#: holds a claim. It is a name and proves nothing.
+SESSION = 'DISPATCH_SESSION'
+#: What a session's name is made of.
+SESSION_NAME = re.compile(r'[A-Za-z0-9_-]+')
 
 #: The steps of `dispatch gates` beside the check of a pull request, which is `dispatch gates <pr>`.
 GATE_STEPS = ('calibrate', 'harvest', 'appeal')
@@ -265,9 +269,14 @@ def _run(args: argparse.Namespace) -> int:
             print(finding)
         log.info('%d findings', len(findings))
         return DONE
-    session = os.environ.get(SESSION)
-    if not session:
-        log.error('%s is not set: a claim names the dispatcher session that holds it', SESSION)
+    session = os.environ.get(SESSION, '')
+    if SESSION_NAME.fullmatch(session) is None:
+        log.error(
+            '%s is %r, and a record names the dispatcher session by it: set it to a text of letters, digits, `-` '
+            'and `_` that is this session alone, the same one its claims were made under (dispatch.md §2.1)',
+            SESSION,
+            session,
+        )
         return REFUSED
     if args.command == 'abandon':
         abandoned = claim.abandon(forge, args.issue, session, args.operator_word, args.dispatch)

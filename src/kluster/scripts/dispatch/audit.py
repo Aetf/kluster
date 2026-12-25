@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from . import ledger, products, record
 from .brief import Role
-from .forge import Forge
+from .forge import LEDGER, Forge
 
 log = logging.getLogger(__name__)
 
@@ -108,8 +108,9 @@ def audit(forge: Forge, workspaces: Sequence[str], built: products.Products) -> 
             Finding(
                 Anomaly.CLOSED_CLAIM,
                 ', '.join(f'#{number}' for number in closed),
-                f'closed and carrying `{ledger.CLAIMED}`: `gh issue reopen` one a dispatch is still at work on, '
-                'and `dispatch abandon` the claim of any other. Their records are not read, so a workspace or a '
+                f'closed and carrying `{ledger.CLAIMED}`: reopen one a dispatch is still at work on, with '
+                f'`gh api -X PATCH repos/{LEDGER}/issues/<N> -f state=open`, and `dispatch abandon` the claim of '
+                'any other. Their records are not read, so a workspace or a '
                 'directory listed here as named by no live dispatch may belong to a dispatch live on one of them: '
                 'read those issues before removing it',
             )

@@ -324,7 +324,7 @@ def test_a_stacked_pull_request_lands_by_its_own_commits_once_the_one_under_it_m
     world.review(world.reported)
     arrange(world)
     under = world.remote.ref('main')
-    world.forge.reports = [[Check('checks', Bucket.FAIL)], PASSED]
+    world.forge.reports = [[Check('checks', Bucket.FAIL), Check('changes', Bucket.PASS)], PASSED]
 
     with pytest.raises(Stopped, match='required checks'):
         _ = world.merge()
@@ -1303,21 +1303,19 @@ def test_a_forge_error_on_a_later_round_is_a_stop(tmp_path: Path, monkeypatch: p
     world.unmerged()
 
 
-def test_a_context_reported_late_is_waited_for_without_spending_an_attempt(
+def test_a_check_reported_late_is_waited_for_before_main_is_asked_to_move(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # `checks` comes from a workflow whose run starts after `changes` has
-    # passed, and stays unreported for as many reads as there are attempts.
-    # One merge is refused on it, and the next is asked for once it reports.
+    # `checks` is reported once every job it needs has ended, after `changes`
+    # and the previews have passed.
     world = _world(tmp_path, monkeypatch)
     world.review(world.reported)
-    early = [Check('changes', Bucket.PASS)]
-    world.forge.reports = [early] * train.ATTEMPTS + [PASSED]
+    world.forge.reports = [[Check('changes', Bucket.PASS)], PASSED]
 
     _ = world.merge()
 
     world.landed()
-    assert world.forge.merges == 2
+    assert world.forge.merges == 1
 
 
 def test_a_merge_refused_for_anything_else_stops_with_the_forges_words(
@@ -1342,18 +1340,6 @@ def test_a_failed_read_in_a_wait_is_read_again(tmp_path: Path, monkeypatch: pyte
     _ = world.merge()
 
     world.landed()
-
-
-def test_a_reading_the_forge_never_answers_is_a_stop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    world = _world(tmp_path, monkeypatch)
-    world.review(world.reported)
-    world.forge.reports = [[Check('changes', Bucket.PASS)]]
-    world.forge.fail = {'contexts'}
-
-    with pytest.raises(Stopped, match='the wait for the required contexts ran out'):
-        _ = world.merge()
-
-    world.unmerged()
 
 
 @pytest.mark.parametrize(

@@ -15,6 +15,9 @@ about one. The command line hands the claim the brief's file, so
 A claim whose issue lost its label, or closed, between its check and its last
 step, to a merge or an abandonment, still ends live on an open issue.
 
+The command line names the claim's session from its environment, where Claude
+Code's hook has put the name, and refuses one without a name of the form.
+
 A claim handed the dispatches' directories writes the project's release age
 at their root, or refuses with the forge untouched. The rest of the claim's
 preconditions are `test_dispatch_ledger.py`'s.
@@ -22,6 +25,7 @@ preconditions are `test_dispatch_ledger.py`'s.
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import tomllib
@@ -29,6 +33,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import process_sessions
 import pytest
 from gate_stub import Recorded, reply
 from memory_forge import MemoryForge
@@ -265,6 +270,52 @@ def test_the_command_line_hands_the_claim_the_brief_and_the_gates_ask_about_it(
     assert f'conclusion, shadow: {SHOWN}:{FOUND}' in caplog.text
     assert ledger.CLAIMED in forge.issues_[ISSUE].labels
     assert (built.root / UV_SETTINGS).is_file()
+
+
+@pytest.mark.parametrize('name', [None, '', 'two words', 'session/a', 'session-a\n'])
+def test_a_claim_by_a_session_with_no_name_of_the_form_is_refused_with_the_forge_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str | None
+) -> None:
+    forge = _forge()
+    written = tmp_path / 'b-917-demo.md'
+    _ = written.write_text(TEXT)
+    monkeypatch.setattr(cli, 'Gh', lambda: forge)
+    if name is None:
+        monkeypatch.delenv(cli.SESSION, raising=False)
+    else:
+        monkeypatch.setenv(cli.SESSION, name)
+
+    assert cli.main(['claim', str(ISSUE), str(written)]) == cli.REFUSED
+
+    assert not forge.issues_[ISSUE].comments
+    assert ledger.CLAIMED not in forge.issues_[ISSUE].labels
+
+
+@pytest.mark.parametrize(
+    ('conversation', 'expected'),
+    [({}, 'session-a'), ({'CLAUDE_CODE_REMOTE_SESSION_ID': 'cse_01ab'}, 'cse_01ab')],
+    ids=['on a workstation', 'in a cloud container'],
+)
+def test_the_hook_at_a_sessions_start_names_it_to_the_commands_after(
+    tmp_path: Path, conversation: dict[str, str], expected: str
+) -> None:
+    """Over the name of a session it was started from, whose environment it inherits."""
+    settings = json.loads((workstation.repo_root() / '.claude' / 'settings.json').read_text())
+    [hook] = [
+        hook['command']
+        for entry in settings['hooks']['SessionStart']
+        for hook in entry['hooks']
+        if cli.SESSION in hook['command']
+    ]
+    file = tmp_path / 'environment'
+    env = {'CLAUDE_CODE_SESSION_ID': SESSION, 'CLAUDE_ENV_FILE': str(file), cli.SESSION: 'its-parent', **conversation}
+
+    _ = process_sessions.run(['/bin/sh', '-c', hook], env=env, check=True, timeout=60)
+    read = ['/bin/sh', '-c', f'. "$0" && printf %s "${cli.SESSION}"', str(file)]
+    named = process_sessions.run(read, env=env, check=True, timeout=60, text=True).stdout
+
+    assert named == expected
+    assert cli.SESSION_NAME.fullmatch(named)
 
 
 def test_a_gate_whose_trigger_names_no_brief_asks_nothing_about_one(tmp_path: Path) -> None:

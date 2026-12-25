@@ -3,26 +3,43 @@
 Everything the subcommands read or write on GitHub goes through a `Protocol`
 naming the part of the forge its step reads, `Forge` or one extending it, so
 the cases run against a forge of their own and the real one is reached only
-from `Gh`, which holds every call and so satisfies each of them. `Gh` names
-the repository on every call: `--repo` where the subcommand takes it, the
-path where it is `gh api`. It holds no credential; `gh` authenticates as
-whatever account the workstation logged it in as. The local `jj` and `git`
-commands the steps run go through `run_local`, whose failure is a
-`ForgeError` too.
+from `Gh`, which holds every call and so satisfies each of them. Every call is
+one `gh api` request of the REST API, whose path names the repository, since
+the proxy a session reaches GitHub through may refuse GraphQL, and `gh issue`
+and `gh pr` with it. `Gh` holds no credential; `gh` authenticates as whatever
+account the machine logged it in as. The local `jj` and `git` commands the
+steps run go through `run_local`, whose failure is a `ForgeError` too.
+
+**A read names the answer it holds.** `Gh` keeps the last answer to each read
+in a file under `Gh.answers`, with the entity tag GitHub gave it, and asks again
+with the tag. GitHub then answers `304`, which costs nothing of the account's
+hourly budget, or the new answer (GitHub's "Best practices for using the REST
+API"). So no kept answer is used unasked, and one that is stale, torn or gone
+costs a request. The files hold what the private ledger holds, so the directory
+is its user's alone.
 """
 
 from __future__ import annotations
 
 import enum
+import hashlib
 import json
+import logging
+import os
+import re
 import subprocess as sp
+import tempfile
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Protocol, cast
 from urllib.parse import quote
+
+log = logging.getLogger(__name__)
 
 #: The ledger: the private repository whose issues are the work (dispatch.md §4).
 LEDGER = 'Aetf/kluster-ops'
@@ -31,14 +48,15 @@ CODE = 'Aetf/kluster'
 #: The branch every pull request here merges into, whose protection names the required checks.
 MAIN = 'main'
 
-#: How long any one `gh` invocation may take. Each is a few API calls, so a
-#: slow one is a broken one rather than a big one.
+#: How long any one `gh` invocation may take. Each is one request, so a slow
+#: one is a broken one rather than a big one.
 TIMEOUT = 120
 
-#: The most issues or pull requests one listing returns. Far above what the
-#: ledger holds open; a listing that reaches it is refused rather than read
-#: short.
-LISTING_LIMIT = 2000
+#: How many entries a page of a listing holds, the most GitHub gives.
+PAGE = 100
+
+#: How long an answer no read has asked for is kept, in seconds.
+KEPT = 24 * 60 * 60
 
 
 class ForgeError(RuntimeError):
@@ -165,13 +183,25 @@ class Run:
 
 
 class Bucket(enum.StrEnum):
-    """Where `gh pr checks` puts a check."""
+    """What a check has come to."""
 
     PASS = 'pass'
     FAIL = 'fail'
     PENDING = 'pending'
     SKIPPING = 'skipping'
     CANCEL = 'cancel'
+
+
+#: The query of the page a `Link` header names as the next.
+_NEXT = re.compile(r'\?([^>]*)>; rel="next"')
+
+#: What a check run that is over came to, by its conclusion; any other is a failure.
+_CONCLUDED = {
+    'success': Bucket.PASS,
+    'neutral': Bucket.SKIPPING,
+    'skipped': Bucket.SKIPPING,
+    'cancelled': Bucket.CANCEL,
+}
 
 
 @dataclass(frozen=True)
@@ -284,26 +314,28 @@ def _issue(raw: dict[str, Any]) -> Issue:
     )
 
 
-#: The fields `_issue` reads, as `--json` takes them.
-_ISSUE_FIELDS = 'number,title,state,labels,milestone'
+def _answers() -> Path:
+    """Where this user's reads keep their answers on this machine: under the XDG cache directory."""
+    return Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'kluster' / 'forge'
 
 
 @dataclass(frozen=True)
 class Gh:
     """The forge through the `gh` on `PATH`, which `mise x` makes the pinned one."""
 
+    #: The directory the answers are kept in. Every session of a user shares
+    #: it, and what is in it may be deleted at any time.
+    answers: Path = field(default_factory=_answers)
+
     def _run(self, args: Sequence[str], *, stdin: str | None = None) -> str:
         """One `gh` command, its standard output, and its failure turned into a `ForgeError`.
 
         The refusal quotes the last line of standard error, or of standard
         output where that is empty, and no secret can reach either: what these
-        commands print is the ledger's issues, comments and milestones, the
-        code repository's pull requests, labels, workflow runs, branch
-        protection and the commits `main` moved between, and the URL of an
-        issue filed or edited or a comment written, all of which the caller
-        reads anyway;
-        `gh` prints its own credential only from its `auth` commands, which
-        nothing here runs.
+        commands print is what GitHub holds of the ledger and of the code
+        repository, and the account's own public profile, all of which the
+        caller reads anyway; `gh` prints its own credential only from its
+        `auth` commands, which nothing here runs.
         """
         try:
             completed = sp.run(['gh', *args], input=stdin, capture_output=True, text=True, timeout=TIMEOUT, check=False)
@@ -323,242 +355,256 @@ class Gh:
         except json.JSONDecodeError as exc:
             raise ForgeError(f'`gh {" ".join(args)}` printed no JSON: {exc}') from exc
 
-    def _listing(self, args: Sequence[str]) -> list[dict[str, Any]]:
-        listed = cast(list[dict[str, Any]], self._json([*args, '--limit', str(LISTING_LIMIT)]))
-        if len(listed) >= LISTING_LIMIT:
-            raise ForgeError(f'`gh {" ".join(args)}` reached its limit of {LISTING_LIMIT}; the listing may be short')
-        return listed
+    def _read(self, path: str) -> tuple[Any, str]:
+        """What GitHub answers at `path`, and the query of the page it named as the next when it gave that answer."""
+        kept = self.answers / hashlib.sha256(path.encode()).hexdigest()
+        try:
+            held = json.loads(kept.read_text())
+            tag, answer, after = str(held['tag']), held['answer'], str(held['next'])
+        except (OSError, ValueError, KeyError, TypeError):
+            tag, answer, after = '', None, ''
+        try:
+            # `-i` prints the status line and the headers, then an empty line, then the body.
+            printed = self._run(['api', path, '-i', *(['-H', f'If-None-Match: {tag}'] if tag else [])])
+        except ForgeError as exc:
+            if not tag or not str(exc).endswith('HTTP 304'):
+                raise
+            with suppress(OSError):
+                os.utime(kept)
+            return answer, after
+        head, _, body = printed.partition('\n\n')
+        headers = {
+            name.lower(): value.strip() for name, _, value in (line.partition(':') for line in head.splitlines())
+        }
+        try:
+            answer = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise ForgeError(f'`gh api {path}` printed no JSON: {exc}') from exc
+        link = _NEXT.search(headers.get('link', ''))
+        after = link[1] if link else ''
+        if 'etag' in headers:
+            self._keep(kept, json.dumps({'tag': headers['etag'], 'next': after, 'answer': answer}))
+        return answer, after
+
+    def _keep(self, kept: Path, text: str) -> None:
+        """Write one answer, whole or not at all, and drop those no read has asked for in `KEPT` seconds.
+
+        An answer that cannot be written costs the next read a request, and
+        fails nothing.
+        """
+        try:
+            self.answers.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile('w', dir=self.answers, delete=False) as written:
+                _ = written.write(text)
+            _ = Path(written.name).replace(kept)
+            for other in self.answers.iterdir():
+                if other.stat().st_mtime < time.time() - KEPT:
+                    other.unlink()
+        except OSError as exc:
+            log.debug('an answer of the forge was not kept: %s', exc)
+
+    def _get(self, path: str) -> Any:
+        return self._read(path)[0]
+
+    def _pages(self, path: str, under: str | None = None) -> list[dict[str, Any]]:
+        """Every entry of the listing at `path`, whose answer holds them itself or under the key `under`.
+
+        Each page is a read of its own, and names the next. For the issues
+        that is a place in the listing and no count, so an entry that leaves
+        between two reads hides no other. A page that has not changed says
+        nothing of one that came after it since, so a full one that named none
+        is followed by the next all the same.
+        """
+        first = f'{path}{"&" if "?" in path else "?"}per_page={PAGE}'
+        entries: list[dict[str, Any]] = []
+        page, pages = first, 1
+        while True:
+            answer, after = self._read(page)
+            listed = cast(list[dict[str, Any]], answer if under is None else answer[under])
+            entries += listed
+            pages += 1
+            if after:
+                page = f'{path.partition("?")[0]}?{after}'
+            elif len(listed) >= PAGE:
+                page = f'{first}&page={pages}'
+            else:
+                return entries
+
+    def _send(self, method: str, path: str, payload: Mapping[str, object] | None = None) -> str:
+        """One write, its `payload` the request's JSON body, and what GitHub answers."""
+        if payload is None:
+            return self._run(['api', '-X', method, path])
+        return self._run(['api', '-X', method, path, '--input', '-'], stdin=json.dumps(payload))
+
+    @cached_property
+    def _login(self) -> str:
+        """The account `gh` runs as."""
+        return str(self._get('user')['login'])
 
     def issue(self, number: int) -> Issue:
-        return _issue(self._json(['issue', 'view', str(number), '--repo', LEDGER, '--json', _ISSUE_FIELDS]))
+        return _issue(self._get(f'repos/{LEDGER}/issues/{number}'))
 
     def issues(self, *, label: str | None = None, milestone: str | None = None, closed: bool = False) -> list[Issue]:
-        args = ['issue', 'list', '--repo', LEDGER, '--state', 'all' if closed else 'open', '--json', _ISSUE_FIELDS]
-        if label is not None:
-            args += ['--label', label]
-        if milestone is not None:
-            args += ['--milestone', milestone]
-        return [_issue(raw) for raw in self._listing(args)]
+        # GitHub narrows a listing to a milestone by its number alone, and lists pull requests among the issues.
+        narrowed = f'&labels={quote(label, safe="")}' if label is not None else ''
+        listed = self._pages(f'repos/{LEDGER}/issues?state={"all" if closed else "open"}{narrowed}')
+        issues = [_issue(raw) for raw in listed if 'pull_request' not in raw]
+        return [issue for issue in issues if milestone in (None, issue.milestone)]
 
     def milestones(self) -> list[Milestone]:
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{LEDGER}/milestones?state=all&per_page=100']),
-        )
         return [
             Milestone(title=str(raw['title']), open=raw['state'] == 'open', description=str(raw['description'] or ''))
-            for page in pages
-            for raw in page
+            for raw in self._pages(f'repos/{LEDGER}/milestones?state=all')
         ]
 
     def comments(self, number: int) -> list[Comment]:
-        raw = cast(dict[str, Any], self._json(['issue', 'view', str(number), '--repo', LEDGER, '--json', 'comments']))
+        return self._comments(LEDGER, number)
+
+    def _comments(self, repository: str, number: int) -> list[Comment]:
+        """The comments of an issue or a pull request of `repository`, oldest first."""
         return [
-            Comment(body=str(comment['body']), mine=comment['viewerDidAuthor'] is True)
-            for comment in cast(list[dict[str, Any]], raw['comments'])
+            Comment(body=str(raw['body']), mine=raw['user']['login'] == self._login)
+            for raw in self._pages(f'repos/{repository}/issues/{number}/comments')
         ]
 
     def comment(self, number: int, body: str) -> None:
-        _ = self._run(['issue', 'comment', str(number), '--repo', LEDGER, '--body-file', '-'], stdin=body)
+        _ = self._send('POST', f'repos/{LEDGER}/issues/{number}/comments', {'body': body})
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
-        args = ['issue', 'edit', str(number), '--repo', LEDGER]
-        for label in add:
-            args += ['--add-label', label]
+        labels = f'repos/{LEDGER}/issues/{number}/labels'
+        if add:
+            _ = self._send('POST', labels, {'labels': list(add)})
         for label in remove:
-            args += ['--remove-label', label]
-        _ = self._run(args)
+            _ = self._send('DELETE', f'{labels}/{quote(label, safe="")}')
 
     def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
-        args = ['issue', 'create', '--repo', LEDGER, '--title', title, '--body-file', '-', '--milestone', milestone]
-        for label in labels:
-            args += ['--label', label]
-        return self._run(args, stdin=body).strip()
+        # GitHub makes a label an issue names that the repository lacks, so a misspelled one is refused here.
+        unknown = sorted(set(labels) - self._labels(LEDGER))
+        if unknown:
+            raise ForgeError(f'{LEDGER} has no label {", ".join(unknown)}')
+        listed = self._pages(f'repos/{LEDGER}/milestones?state=open')
+        number = next((raw['number'] for raw in listed if raw['title'] == milestone), None)
+        if number is None:
+            raise ForgeError(f'{LEDGER} has no open milestone {milestone!r}')
+        issue = {'title': title, 'body': body, 'labels': list(labels), 'milestone': number}
+        return str(json.loads(self._send('POST', f'repos/{LEDGER}/issues', issue))['html_url'])
+
+    def _labels(self, repository: str) -> set[str]:
+        return {str(raw['name']) for raw in self._pages(f'repos/{repository}/labels')}
 
     def pulls(self) -> list[Pull]:
-        listed = self._listing(
-            ['pr', 'list', '--repo', CODE, '--state', 'open', '--json', 'number,body,files,changedFiles,author']
-        )
         return [
             Pull(
                 number=int(raw['number']),
-                body=str(raw['body']),
-                files=self._files(raw),
-                by_bot=bool(cast(dict[str, Any], raw['author']).get('is_bot')),
+                body=str(raw['body'] or ''),
+                files=frozenset(
+                    str(changed['filename']) for changed in self._pages(f'repos/{CODE}/pulls/{raw["number"]}/files')
+                ),
+                by_bot=raw['user']['type'] == 'Bot',
             )
-            for raw in listed
+            for raw in self._pages(f'repos/{CODE}/pulls?state=open')
         ]
 
-    def _files(self, raw: dict[str, Any]) -> frozenset[str]:
-        """Every path a listed pull request changes.
-
-        The listing carries a pull request's first hundred files only, so one
-        that changes more is read again through the REST endpoint, which pages
-        through all of them.
-        """
-        files = frozenset(str(f['path']) for f in cast(list[dict[str, Any]], raw['files']))
-        if len(files) >= int(raw['changedFiles']):
-            return files
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/pulls/{raw["number"]}/files?per_page=100']),
-        )
-        return frozenset(str(f['filename']) for page in pages for f in page)
-
     def pull_request(self, number: int) -> PullRequest:
-        fields = 'number,title,body,state,headRefName,headRefOid,baseRefOid,comments,changedFiles,isDraft,baseRefName'
-        raw = cast(dict[str, Any], self._json(['pr', 'view', str(number), '--repo', CODE, '--json', fields]))
+        raw = self._get(f'repos/{CODE}/pulls/{number}')
         return PullRequest(
             number=int(raw['number']),
             title=str(raw['title']),
-            body=str(raw['body']),
-            state=str(raw['state']).upper(),
-            branch=str(raw['headRefName']),
-            head=str(raw['headRefOid']),
-            base=str(raw['baseRefOid']),
-            comments=tuple(
-                Comment(body=str(c['body']), mine=c['viewerDidAuthor'] is True)
-                for c in cast(list[dict[str, Any]], raw['comments'])
-            ),
-            changed_files=int(raw['changedFiles']),
-            draft=raw['isDraft'] is True,
-            into=str(raw['baseRefName']),
+            body=str(raw['body'] or ''),
+            state='MERGED' if raw['merged_at'] is not None else str(raw['state']).upper(),
+            branch=str(raw['head']['ref']),
+            head=str(raw['head']['sha']),
+            base=str(raw['base']['sha']),
+            comments=tuple(self._comments(CODE, number)),
+            changed_files=int(raw['changed_files']),
+            draft=raw['draft'] is True,
+            into=str(raw['base']['ref']),
         )
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
         # The endpoint lists the comments of issues and pull requests alike, and only the page's URL tells them apart.
         moment = since.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/issues/comments?since={moment}&per_page=100']),
-        )
         return [
             (int(str(raw['issue_url']).rsplit('/', 1)[1]), str(raw['body']))
-            for page in pages
-            for raw in page
+            for raw in self._pages(f'repos/{CODE}/issues/comments?since={moment}')
             if '/pull/' in str(raw['html_url'])
         ]
 
     def landing(self, number: int) -> Landing | None:
-        raw = cast(dict[str, Any], self._json(['api', f'repos/{CODE}/pulls/{number}']))
+        raw = self._get(f'repos/{CODE}/pulls/{number}')
         if raw['merged_at'] is None:
             return None
         return Landing(base=str(raw['base']['sha']), tip=str(raw['merge_commit_sha']))
 
     def required_checks(self, number: int) -> list[Check]:
-        return self._checks(number, '--required')
+        # Read off the branch, since its protection's own page takes a token that reads the repository's administration.
+        protection = self._get(f'repos/{CODE}/branches/{MAIN}')['protection']['required_status_checks']
+        required = {str(context) for context in protection['contexts']}
+        reported = [check for check in self.checks(number) if check.name in required]
+        return reported + [Check(name, Bucket.PENDING) for name in sorted(required - {c.name for c in reported})]
 
     def checks(self, number: int) -> list[Check]:
-        return self._checks(number)
+        """The latest run of each check at the pull request's head.
 
-    def _checks(self, number: int, *narrowed: str) -> list[Check]:
-        """The checks `gh pr checks` reports at the pull request's head, `narrowed` by its flags."""
-        args = ['pr', 'checks', str(number), '--repo', CODE, *narrowed, '--json', 'name,bucket,link,workflow']
-        try:
-            done = sp.run(['gh', *args], capture_output=True, text=True, timeout=TIMEOUT, check=False)
-        except (OSError, sp.TimeoutExpired) as exc:
-            raise ForgeError(f'`gh {" ".join(args)}` did not run: {exc}') from exc
-        # The JSON is read whatever the exit status, which is not a verdict on
-        # the checks; a run that prints none is no check reported only where
-        # its error says so.
-        try:
-            raw = cast(list[dict[str, Any]], json.loads(done.stdout))
-        except json.JSONDecodeError:
-            if 'no ' in done.stderr and 'checks reported' in done.stderr:
-                return []
-            raise ForgeError(f'`gh {" ".join(args)}` failed: {done.stderr.strip() or done.returncode}') from None
-        try:
-            return [
-                Check(
-                    name=str(c['name']),
-                    bucket=Bucket(c['bucket']),
-                    link=str(c.get('link') or ''),
-                    workflow=str(c.get('workflow') or ''),
-                )
-                for c in raw
-            ]
-        except (KeyError, ValueError) as exc:
-            raise ForgeError(f'`gh {" ".join(args)}` answered in a shape this module does not read: {exc}') from exc
-
-    def required_contexts(self) -> frozenset[str]:
-        raw = cast(
-            dict[str, Any], self._json(['api', f'repos/{CODE}/branches/{MAIN}/protection/required_status_checks'])
-        )
-        return frozenset(str(context) for context in cast(list[object], raw['contexts']))
+        A check run names no workflow, and shares a check suite with the
+        workflow run that made it. Two workflows, or two events of one, may
+        each report a check of one name, and each stands.
+        A commit status is not read, so whatever `main` requires has to be a
+        check run.
+        """
+        head = self._get(f'repos/{CODE}/pulls/{number}')['head']['sha']
+        runs = self._pages(f'repos/{CODE}/actions/runs?head_sha={head}', under='workflow_runs')
+        made = {run['check_suite_id']: (str(run['name']), str(run['event'])) for run in runs}
+        latest: dict[tuple[str, str, str], Check] = {}
+        reported = self._pages(f'repos/{CODE}/commits/{head}/check-runs', under='check_runs')
+        for raw in sorted(reported, key=lambda raw: int(raw['id'])):
+            name = str(raw['name'])
+            workflow, event = made.get(raw['check_suite']['id'], ('', ''))
+            over = raw['status'] == 'completed'
+            bucket = _CONCLUDED.get(str(raw['conclusion']), Bucket.FAIL) if over else Bucket.PENDING
+            latest[name, workflow, event] = Check(name, bucket, link=str(raw['details_url'] or ''), workflow=workflow)
+        return list(latest.values())
 
     def defines_label(self, label: str) -> bool:
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/labels?per_page=100']),
-        )
-        return any(raw['name'] == label for page in pages for raw in page)
+        return label in self._labels(CODE)
 
     def carriers(self, label: str) -> list[Carrier]:
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/pulls?state=open&per_page=100']),
-        )
         return [
             Carrier(number=int(raw['number']), head=str(raw['head']['sha']), updated=str(raw['updated_at']))
-            for page in pages
-            for raw in page
-            if any(carried['name'] == label for carried in cast(list[dict[str, Any]], raw['labels']))
+            for raw in self._pages(f'repos/{CODE}/pulls?state=open')
+            if any(carried['name'] == label for carried in raw['labels'])
         ]
 
     def labeled(self, number: int, label: str) -> LabelEvent | None:
-        pages = cast(
-            list[list[dict[str, Any]]],
-            self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/issues/{number}/events?per_page=100']),
-        )
         events = [
             LabelEvent(at=str(raw['created_at']), id=int(raw['id']))
-            for page in pages
-            for raw in page
+            for raw in self._pages(f'repos/{CODE}/issues/{number}/events')
             if raw['event'] == 'labeled' and raw['label']['name'] == label
         ]
         return max(events, default=None)
 
     def label_pull(self, number: int, label: str) -> None:
-        _ = self._run(['api', f'repos/{CODE}/issues/{number}/labels', '-f', f'labels[]={label}'])
+        _ = self._send('POST', f'repos/{CODE}/issues/{number}/labels', {'labels': [label]})
 
     def unlabel_pull(self, number: int, label: str) -> None:
-        _ = self._run(['api', '-X', 'DELETE', f'repos/{CODE}/issues/{number}/labels/{quote(label, safe="")}'])
-
-    def _main(self) -> tuple[str, str]:
-        """The node id of `MAIN`'s ref, and the full SHA of its tip."""
-        owner, name = CODE.split('/')
-        query = (
-            'query($owner:String!,$name:String!,$ref:String!)'
-            '{repository(owner:$owner,name:$name){ref(qualifiedName:$ref){id target{oid}}}}'
-        )
-        variables = ['-f', f'owner={owner}', '-f', f'name={name}', '-f', f'ref=refs/heads/{MAIN}']
-        ref = self._json(['api', 'graphql', '-f', f'query={query}', *variables])['data']['repository']['ref']
-        return str(ref['id']), str(ref['target']['oid'])
+        _ = self._send('DELETE', f'repos/{CODE}/issues/{number}/labels/{quote(label, safe="")}')
 
     def main(self) -> str:
-        return self._main()[1]
+        return str(self._get(f'repos/{CODE}/git/ref/heads/{MAIN}')['object']['sha'])
 
     def fast_forward(self, commit: str) -> None:
-        ref, _ = self._main()
-        mutation = (
-            'mutation($ref:ID!,$commit:GitObjectID!)'
-            '{updateRef(input:{refId:$ref,oid:$commit,force:false}){ref{target{oid}}}}'
-        )
-        _ = self._run(['api', 'graphql', '-f', f'query={mutation}', '-f', f'ref={ref}', '-f', f'commit={commit}'])
+        _ = self._send('PATCH', f'repos/{CODE}/git/refs/heads/{MAIN}', {'sha': commit, 'force': False})
 
     def updates(self) -> list[Update]:
-        raw = cast(
-            list[dict[str, Any]],
-            self._json(['api', f'repos/{CODE}/activity?ref=refs/heads/{MAIN}&per_page=100']),
-        )
+        raw = cast(list[dict[str, Any]], self._get(f'repos/{CODE}/activity?ref=refs/heads/{MAIN}&per_page={PAGE}'))
         return [Update(before=str(update['before']), after=str(update['after'])) for update in raw]
 
     def headed(self, commit: str) -> int | None:
-        raw = cast(list[dict[str, Any]], self._json(['api', f'repos/{CODE}/commits/{commit}/pulls?per_page=100']))
+        raw = self._pages(f'repos/{CODE}/commits/{commit}/pulls')
         return next((int(pull['number']) for pull in raw if pull['head']['sha'] == commit), None)
 
     def running(self, heads: Collection[str]) -> list[Run]:
-        raw = self._json(['api', f'repos/{CODE}/actions/runs?event=pull_request&per_page=100'])
+        raw = self._get(f'repos/{CODE}/actions/runs?event=pull_request&per_page={PAGE}')
         return [
             Run(id=int(run['id']), name=str(run['name']), head=str(run['head_sha']))
             for run in cast(list[dict[str, Any]], raw['workflow_runs'])
@@ -566,10 +612,12 @@ class Gh:
         ]
 
     def cancel(self, run: int) -> None:
-        _ = self._run(['api', '-X', 'POST', f'repos/{CODE}/actions/runs/{run}/cancel'])
+        _ = self._send('POST', f'repos/{CODE}/actions/runs/{run}/cancel')
 
     def close(self, number: int, comment: str) -> None:
-        _ = self._run(['issue', 'close', str(number), '--repo', LEDGER, '--reason', 'completed', '--comment', comment])
+        self.comment(number, comment)
+        _ = self._send('PATCH', f'repos/{LEDGER}/issues/{number}', {'state': 'closed', 'state_reason': 'completed'})
 
     def reopen(self, number: int, comment: str) -> None:
-        _ = self._run(['issue', 'reopen', str(number), '--repo', LEDGER, '--comment', comment])
+        self.comment(number, comment)
+        _ = self._send('PATCH', f'repos/{LEDGER}/issues/{number}', {'state': 'open'})

@@ -108,11 +108,7 @@ class TrainForge(MergeForge, turn.TurnForge, Protocol):
     """The forge, with what landing a train takes."""
 
     def required_checks(self, number: int) -> list[Check]:
-        """The pull request's required checks reported at its head; empty while none is."""
-        ...
-
-    def required_contexts(self) -> frozenset[str]:
-        """The status contexts the protection of `forge.MAIN` requires, reported or not."""
+        """Every check the protection of `forge.MAIN` requires, at the pull request's head: pending while not reported."""
         ...
 
     def main(self) -> str:
@@ -555,10 +551,8 @@ class _Train:
         It returns the red previews it went past on the operator's word, each
         named. Right before the move it reads again whether each member still
         stands on the forge as this run left it, open to a merge, and what is
-        live on the issues it closes. A move the forge refuses with
-        `main` where it was and a required context not reported yet waits,
-        within the same bound, until every one is, and then on the checks
-        again. A refusal for anything else stops it.
+        live on the issues it closes. A move the forge refuses with `main`
+        where it was stops it.
         """
         top = stack[-1]
         deadline = self.wait.clock() + self.wait.checks
@@ -567,52 +561,38 @@ class _Train:
             self._thin(stack[:-1])
             return self.forge.required_checks(top.number)
 
-        while True:
-            reported = self._checks(top, required, deadline)
-            passed = self._previews(stack, deadline)
-            for member in stack:
-                _answer(f'#{member.number} as it stands', self.wait, lambda member=member: self._last_look(member))
-            log.info('moving main to %s, the head of #%d, which lands %s', top.at[:12], top.number, _numbers(stack))
-            try:
-                self.forge.fast_forward(top.at)
-            except ForgeError as exc:
-                log.warning('the forge did not move main: %s', exc)
-                main = _answer("main's tip", self.wait, self.forge.main)
-                if main not in (self.main, top.at):
-                    log.info('main moved to %s under the train, going round again', main[:12])
-                    return None
-                if main == self.main:
-                    contexts = _answer('the required contexts', self.wait, self.forge.required_contexts)
-                    unreported = ', '.join(sorted(contexts - {c.name for c in reported}))
-                    if not unreported:
-                        raise Stopped(
-                            f'the forge did not move main to {top.at}, the head of #{top.number}: {exc}'
-                        ) from exc
-                    log.info('%s not reported yet at #%d; waiting', unreported, top.number)
-                    _wait(
-                        f"#{top.number}'s required contexts {unreported} to be reported",
-                        deadline,
-                        self.wait,
-                        lambda expected=contexts: expected <= {c.name for c in required()},
-                    )
-                    continue
-            for member in stack:
-                member.landed = True
-            log.info('main is at %s; waiting for %s to read as merged (usually seconds)', top.at, _numbers(stack))
-            _wait(
-                f'the forge to report {_numbers(stack)} as merged',
-                self.wait.clock() + self.wait.head,
-                self.wait,
-                lambda: all(self.forge.pull_request(m.number).state == MERGED for m in stack),
-            )
-            return passed
+        self._checks(top, required, deadline)
+        passed = self._previews(stack, deadline)
+        for member in stack:
+            _answer(f'#{member.number} as it stands', self.wait, lambda member=member: self._last_look(member))
+        log.info('moving main to %s, the head of #%d, which lands %s', top.at[:12], top.number, _numbers(stack))
+        try:
+            self.forge.fast_forward(top.at)
+        except ForgeError as exc:
+            log.warning('the forge did not move main: %s', exc)
+            main = _answer("main's tip", self.wait, self.forge.main)
+            if main == self.main:
+                raise Stopped(f'the forge did not move main to {top.at}, the head of #{top.number}: {exc}') from exc
+            if main != top.at:
+                log.info('main moved to %s under the train, going round again', main[:12])
+                return None
+        for member in stack:
+            member.landed = True
+        log.info('main is at %s; waiting for %s to read as merged (usually seconds)', top.at, _numbers(stack))
+        _wait(
+            f'the forge to report {_numbers(stack)} as merged',
+            self.wait.clock() + self.wait.head,
+            self.wait,
+            lambda: all(self.forge.pull_request(m.number).state == MERGED for m in stack),
+        )
+        return passed
 
     def _last_look(self, member: _Member) -> None:
         self._still_stands(member)
         refuse_claimed_since(self.forge, member.pull, member.front)
 
-    def _checks(self, top: _Member, required: Callable[[], list[Check]], deadline: float) -> list[Check]:
-        """Wait for the reported required checks of `top` to finish, and return them; `Stopped` on any that failed."""
+    def _checks(self, top: _Member, required: Callable[[], list[Check]], deadline: float) -> None:
+        """Wait for the required checks of `top` to finish; `Stopped` on any that failed."""
         log.info(
             "waiting for #%d's required checks at %s (usually ten to twenty minutes; giving up after %.0f minutes)",
             top.number,
@@ -625,7 +605,6 @@ class _Train:
             raise Stopped(
                 f"#{top.number}'s required checks at {top.at}: {', '.join(f'{c.name} {c.bucket}' for c in red)}"
             )
-        return seen
 
     def _previews(self, stack: Sequence[_Member], deadline: float) -> tuple[str, ...]:
         """Wait for the top's stack previews to finish, and name each red one the operator's word goes past.

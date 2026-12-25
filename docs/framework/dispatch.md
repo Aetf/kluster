@@ -820,9 +820,15 @@ Each of the ledger's steps is a command of the console script `dispatch`
 under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on
 `PATH`. Each refuses before it changes anything on the forge, naming
 every precondition that failed, and every `gh` call it makes names its
-repository. Each posts its record before it changes a claim label, so a
-step that fails between the two leaves a record no reader reads, and the
-retry starts afresh. `dispatch merge` alone checks its preconditions
+repository. Every one of those calls is a request of the REST API, since
+the GitHub proxy of a Claude Code cloud session refuses GraphQL, and
+`gh issue` and `gh pr` with it. A read names the last answer this
+machine's user had to it, which `dispatch` keeps under the user's cache
+directory, and GitHub does not count an unchanged answer against the
+account's hourly budget. The directory may be deleted at any time. Each
+command posts its record before it changes a claim label, so a step that
+fails between the two leaves a record no reader reads, and the retry
+starts afresh. `dispatch merge` alone checks its preconditions
 again after a write, the label of its turn (rule 9), and a refusal there
 takes the label off:
 
@@ -832,7 +838,8 @@ takes the label off:
     refuses unless the issue is open, carries its labels and milestone,
     and is the one the front matter names; the front matter names a
     workspace or a branch, which name the dispatch; no other dispatcher holds
-    it; an RFC slice's issue title leads with the slice
+    it; a session that builds holds no second issue, and one that holds
+    another issue builds none (§1.3); an RFC slice's issue title leads with the slice
     ([rfc.md](rfc.md) §3.4); the milestone gate (§4) and the design gate
     (§3.1) pass; and rule 3 holds. It records rule 2's overlaps and
     prints them. A brief claimed again under the workspace and branch of
@@ -1036,20 +1043,18 @@ takes the label off:
     `main` holds the very commits that were pushed, and the forge marks a
     pull request merged once `main` holds its head. The protection takes
     `main` only to a commit whose required checks passed
-    ([github.md](github.md) §3). A move it refuses is read by where `main`
-    is: moved, another merge landed under this one, which goes round again
-    within its turn, for a bounded number of rounds (`train.ATTEMPTS`);
-    unmoved, with a required context of the protection still unreported,
-    it waits, within the same bound and without spending a round, until
-    every such context is reported, and only then waits on the checks and
-    asks again; and a refusal for anything else stops it, with the forge's
-    words. A rebase that conflicts, a required check that fails, and a
-    wait that runs out stop it too, with nothing merged. So does a
-    dispatch claimed since the first reading that the merge would have
-    been refused for, or a record posted since that does not read: the
-    stop names the issue and its dispatches as the refusal does, and the
-    same command goes on once they have ended or the merge no longer
-    closes their issue. What is claimed after that last reading, as the
+    ([github.md](github.md) §3), and this command asks for the move only
+    once each of them has, one that is not reported yet counting as one
+    that runs. A move the forge refuses is read by where `main` is: moved,
+    another merge landed under this one, which goes round again within its
+    turn, for a bounded number of rounds (`train.ATTEMPTS`); unmoved, it
+    stops, with the forge's words. A rebase that conflicts, a required
+    check that fails, and a wait that runs out stop it too, with nothing
+    merged. So does a dispatch claimed since the first reading that the
+    merge would have been refused for, or a record posted since that does
+    not read: the stop names the issue and its dispatches as the refusal
+    does, and the same command goes on once they have ended or the merge
+    no longer closes their issue. What is claimed after that last reading, as the
     pull request merges, is the close-out's, below. Each wait on the
     checks and on the forge's answers is bounded, so running out is a
     stop-loss and never a verdict on the checks, and a read the forge
@@ -1234,14 +1239,21 @@ takes the label off:
     rebase of the primary's `@` after it stays the dispatcher's.
 
 `claim`, `abandon` and `merge` name the dispatcher by
-`CLAUDE_CODE_SESSION_ID`, which a Claude Code session's commands
-inherit, and refuse without it. The id names a dispatcher session, not
-a role: every agent the session spawns carries the same one, so the id
-does not keep a builder from claiming, and what does is the hook of
-the builder's agent definition, which refuses `claim` and `abandon`
-from a builder (§2.2). A
-forked session has an id of its own, and the claims of the session it
-forked from end and are claimed again on the operator's word.
+`DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other
+session has and that stays the same for as long as the session holds a
+claim, and refuse without it. Under Claude Code a hook sets it (§2.2).
+A session no such hook ran in sets it itself, in front of the command:
+one in another harness, one in a cloud session with several
+repositories, which reads no repository's hooks (the documentation's
+settings page, "Settings in cloud sessions"), or one that started before
+its checkout held the hook. One that holds claims gives the name their
+records carry, and so stays their holder. The name is a dispatcher
+session's, not a role's: every agent the session spawns carries the same
+one, so it does not keep a builder from claiming, and what does is the
+hook of the builder's agent definition, which refuses `claim` and
+`abandon` from a builder (§2.2). A forked session has a name of its own,
+and so has a session on a workstation after `/clear`. The claims of the
+session before it end and are claimed again on the operator's word.
 
 **The dispatch record is a dispatch's evidence**: a comment on the
 ledger issue whose first line is `**Dispatch record**`, then a line for
@@ -1295,9 +1307,9 @@ may name what a public pull request must not.
 
 Claude Code holds a session to this protocol from what `.claude/`
 tracks: hooks and deny rules in `settings.json`, and the builder's
-agent definition. Each hook runs `dispatch-hook <name>`
-(`src/kluster/scripts/dispatch/hooks.py`) in the checkout the session
-runs in, under `mise x uv -- uv run`, and reads the event Claude Code
+agent definition. Each hook but the one that names the session runs
+`dispatch-hook <name>` (`src/kluster/scripts/dispatch/hooks.py`) in the
+checkout the session runs in, under `mise x uv -- uv run`, and reads the event Claude Code
 writes on its standard input (the Claude Code documentation's hooks
 reference, "Hook input and output"). A refusal reaches the agent as
 the reason its call did not run, naming what to fix. A call no hook
@@ -1345,6 +1357,15 @@ refuses goes on to the session's permissions: no hook allows anything.
     `dispatch file` (§4) and a pull request lands through
     `dispatch merge` (§2.1). The rules hold a command the Bash tool
     runs, and not the `gh` that `dispatch` itself runs.
+-   **A session's name** is written at its start, and again when it is
+    resumed, cleared or compacted: the hook exports `DISPATCH_SESSION`
+    into every command the session runs after it, through the file
+    `CLAUDE_ENV_FILE` names (hooks reference, "Persist environment
+    variables"). In a cloud session the name is
+    `CLAUDE_CODE_REMOTE_SESSION_ID`, the id its transcript's address
+    has, so it outlives the container; anywhere else it is
+    `CLAUDE_CODE_SESSION_ID`. The hook refuses nothing. Where it did not
+    run, the commands that ask for the name refuse (§2.1).
 -   **A session's start** carries `dispatch audit`'s findings into its
     context. An audit that cannot run says so there, and the session
     starts regardless.

@@ -231,7 +231,7 @@ def test_a_hook_that_cannot_read_the_forge_refuses_the_call(
     repository: Repository,
 ) -> None:
     def unreachable(number: int) -> object:
-        raise ForgeError(f'`gh issue view {number}` failed: connection refused')
+        raise ForgeError(f'`gh api issues/{number}` failed: connection refused')
 
     monkeypatch.setattr(forge, 'issue', unreachable)
     path = _brief(tmp_path, SLICE)
@@ -560,7 +560,7 @@ def test_a_session_starts_when_the_audit_cannot_run(
     repository: Repository,
 ) -> None:
     def unreachable(**_: object) -> object:
-        raise ForgeError('`gh issue list` failed: connection refused')
+        raise ForgeError('`gh api` failed: connection refused')
 
     monkeypatch.setattr(forge, 'issues', unreachable)
     assert _session_start(monkeypatch, forge, repository) == hooks.RAN
