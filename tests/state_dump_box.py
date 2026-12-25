@@ -29,6 +29,7 @@ unit relies on are read off the script's text instead
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shlex
@@ -45,8 +46,9 @@ import pinned_tools
 import process_sessions
 import pytest
 from moto.core.models import DEFAULT_ACCOUNT_ID
+from moto.iam.models import iam_backends
 from moto.s3.models import s3_backends
-from s3_server import S3Server, serving
+from s3_server import Key, S3Server, serving
 
 from kluster import conventions
 from kluster.lib import bucket as lib_bucket
@@ -318,11 +320,36 @@ class Bucket:
         return {name: key.value for name, key in held.items() if key is not None}
 
 
+#: What the box's key may do, `writeFiles` alone, in the names moto checks a
+#: request against: S3's operations, each multipart call by its own name. A
+#: HEAD or a GET of an object is `s3:GetObject`, which no line here grants.
+_WRITE_ACTIONS = (
+    's3:PutObject',
+    's3:CreateMultipartUpload',
+    's3:UploadPart',
+    's3:CompleteMultipartUpload',
+    's3:AbortMultipartUpload',
+)
+_WRITE_ONLY = json.dumps(
+    {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': _WRITE_ACTIONS, 'Resource': '*'}]}
+)
+
+
+def _hold_to_writing(key: Key) -> None:
+    """Leave the user `key` belongs to the one policy `_WRITE_ONLY`."""
+    iam = iam_backends[DEFAULT_ACCOUNT_ID]['global']
+    user = cast('str', iam.get_access_key_last_used(key.id)['user_name'])
+    for policy in list(iam.list_user_policies(user)):
+        iam.delete_user_policy(user, policy)
+    iam.put_user_policy(user, 'write-only', _WRITE_ONLY)
+
+
 @contextlib.contextmanager
 def dump_bucket(rclone: Path) -> Generator[Bucket]:
-    """The bucket the box uploads to, empty, on a server of its own for the length of the block."""
+    """The bucket the box uploads to, empty, on a server of its own for the length of the block, its key write-only."""
     with serving() as server:
         server.bucket(settings.B2_BUCKET)
+        _hold_to_writing(server.key)
         yield Bucket(server, rclone)
 
 

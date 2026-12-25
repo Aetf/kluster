@@ -146,9 +146,25 @@ def test_a_key_the_bucket_refuses_fails_the_run_with_what_the_bucket_answered(tm
 
     assert ran.returncode != 0
     assert 'SignatureDoesNotMatch' in ran.stderr, ran.stderr
-    assert 'nothing was uploaded' in ran.stderr
+    assert 'state-dump: rclone failed' in ran.stderr
     assert bucket.objects() == {}
     _left_nothing_behind(box)
+
+
+def test_a_dump_over_every_cutoff_of_rclones_lands_under_a_key_that_only_writes(tmp_path: Path, bucket: Bucket) -> None:
+    """A large dump is uploaded without a read, which B2 refuses the box's key.
+
+    rclone picks how to send a file by comparing its size with two cutoffs,
+    of 200 MiB for a multipart upload and 256 MiB for several streams at
+    once, so a cutoff of one byte takes a small file down the path of a
+    large one.
+    """
+    box = Box(tmp_path, bucket)
+
+    ran = box.run(env={'RCLONE_CONFIG_BUCKET_UPLOAD_CUTOFF': '1B', 'RCLONE_MULTI_THREAD_CUTOFF': '1B'})
+
+    assert ran.returncode == 0, ran.stderr
+    assert list(bucket.objects().values()) == [CIPHERTEXT]
 
 
 def test_no_credential_is_an_argument_of_any_call(tmp_path: Path, bucket: Bucket) -> None:

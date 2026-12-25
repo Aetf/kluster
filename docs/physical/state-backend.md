@@ -930,11 +930,18 @@ added to a list is part of the list's refreshed state (rfc-006 §4.1).
     requires it, so the nightly reads nothing from a registry; a pull
     that failed is tried again by the next dump, which fails if the
     pull fails again. The copy sends no HEAD of the object before it or
-    after it (`--no-check-dest`, `--s3-no-head`), because B2 refuses a
-    HEAD to a key that cannot read. The unit's environment file holds
-    the remote's variables (`kluster.lib.bucket`) beside the key's two
-    halves, and `podman` hands that file to the container, so the key
-    is no argument of either. `rclone` tries a request that fails on the
+    after it, whatever the dump's size (`--no-check-dest`,
+    `--s3-no-head`, `--multi-thread-streams 1`), because B2 refuses a
+    HEAD to a key that cannot read. The last of the three is for a dump
+    of `256 MiB` or more, which `rclone` would otherwise send in several
+    streams and then look for with a HEAD that `--s3-no-head` does not
+    hold back: the object is in the bucket by then, and the run fails.
+    A dump below `200 MiB` goes up as one `PutObject`, and a larger one
+    as a multipart upload in parts of `5 MiB`, at most four of them in
+    memory at a time. The unit's environment file holds the remote's
+    variables (`kluster.lib.bucket`) beside the key's two halves, and
+    `podman` hands that file to the container, so the key is no
+    argument of either. `rclone` tries a request that fails on the
     network or on a 429, 500 or 503 again itself, under the bound the
     remote carries, and a refused key is final at once: the run fails
     with `rclone`'s own line, which names the code B2 answered.

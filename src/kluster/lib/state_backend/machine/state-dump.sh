@@ -24,9 +24,10 @@
 #
 # The upload is rclone's, over B2's S3-compatible API, run in its pinned
 # image. The key holds `writeFiles` alone -- it cannot list, read, or delete
-# -- which is why the copy sends no HEAD of the object before or after it
-# (`--no-check-dest`, `--s3-no-head`): B2 refuses a HEAD to that key. And it
-# is why pruning is a bucket lifecycle rule rather than this script's job.
+# -- which is why the copy sends no HEAD of the object before or after it, at
+# any size (`--no-check-dest`, `--s3-no-head`, `--multi-thread-streams 1`):
+# B2 refuses a HEAD to that key. And it is why pruning is a bucket lifecycle
+# rule rather than this script's job.
 # rclone tries a request that fails on the network or on a 429, 500 or 503
 # again itself, under the bound its remote's variables carry
 # (`kluster.lib.bucket`), and B2's refusal of the key is final at once; a
@@ -190,15 +191,22 @@ rclone_in_its_image() {
   podman run --rm --env-file "$ENV_FILE" --volume "$spool:$spool:ro,Z" "$RCLONE_IMAGE" "$@"
 }
 
-# Upload the file `$1` as the object `$2` of the bucket: one `PutObject`
-# below 200 MiB, rclone's single-part cutoff, carrying the file's MD5 as its
-# `Content-MD5`. rclone streams the file from the disk rather than holding it
-# in memory.
+# Upload the file `$1` as the object `$2` of the bucket, writing and never
+# reading: one `PutObject` below 200 MiB, rclone's single-part cutoff, and a
+# multipart upload from there on, the object or each of its parts carrying its
+# MD5 as its `Content-MD5`. rclone reads the file from the disk as it sends
+# it, and holds at most four parts of 5 MiB and a 16 MiB read-ahead of it in
+# memory.
+#
+# `--multi-thread-streams 1` is what holds that for a file of 256 MiB or more,
+# rclone's multi-thread cutoff: given more streams, it sends such a file by a
+# path that asks for the finished object with a HEAD, `--s3-no-head` or not.
 upload() {
   local path=$1 name=$2 status=0
   log "uploading $(stat -c %s "$path") bytes to $B2_BUCKET as $name"
-  "$RCLONE" copyto --no-check-dest --s3-no-head "$path" "bucket:$B2_BUCKET/$name" || status=$?
-  (( status == 0 )) || die "rclone failed ($status), so nothing was uploaded: its lines above say what B2 answered"
+  "$RCLONE" copyto --no-check-dest --s3-no-head --multi-thread-streams 1 \
+    "$path" "bucket:$B2_BUCKET/$name" || status=$?
+  (( status == 0 )) || die "rclone failed ($status): its lines above say what B2 answered, and whether the bucket holds $name is not known here"
 }
 
 main() {
