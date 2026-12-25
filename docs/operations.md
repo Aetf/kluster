@@ -2826,7 +2826,8 @@ With the setup above:
     **A fault in what EPHEMERAL holds** takes the same sitting, one node
     per sitting, after a reboot and ahead of a replacement. Such a fault
     is an etcd member that does not start, on data it cannot read or as
-    a member the cluster has removed; the state of the kubelet or of
+    a member the cluster has removed, or whose data etcd's `CORRUPT`
+    alarm names; the state of the kubelet or of
     `cri`, the containerd that runs the pods; or an EPHEMERAL that is
     full or does not mount. The reboot comes first because it gives
     nothing up, and a member that still has its data joins again with
@@ -2862,7 +2863,29 @@ With the setup above:
         because under `CORRUPT` etcd refuses the deletes and the
         compaction that §8.8 waits for. Item 5's disarm then lifts both,
         §8.8 follows from its step 1, and the closing readings are taken
-        after it. Anything else is a second member at fault: one that
+        after it.
+
+        Beside a `CORRUPT` alarm that names `<node>`, one of the two, or
+        both, can be down with `found data inconsistency with peers` at the
+        end of the log: the member compared its data with its peers' as it
+        started, and exited. The lines ahead of that one,
+        `found different hash values from remote peer`, name each peer it
+        differs from, by the address under `remote-peer-endpoints`.
+
+        -   *They name `<node>` alone*: the member is healthy, and is not
+            reset. `<node>` is rebooted, by
+            `tal -n "$(ip_of <node>)" reboot`, which wipes nothing. The
+            member starts by itself while the etcd of `<node>` is down, and
+            that etcd then exits in its turn, beside the two. This reading
+            is taken again, and nothing is reset before both pass it.
+        -   *They name the third as well*: its data is at fault too, so the
+            third alone is whole. Nothing is rebooted or reset, and which
+            of the two is made again first is decided on the issue.
+
+        While a member is down, the leader raises a second `CORRUPT` alarm,
+        whose `MEMBER` is all zeros, and that one passes too.
+
+        Anything else is a second member at fault: one that
         hangs is cured first, by §3's step 3, and for any other, quorum is
         read before any reset (§3.6). Where `<node>` itself leads, its
         leadership is forfeited first and the reading taken again. The ID
@@ -2876,7 +2899,19 @@ With the setup above:
         not stay `Running` and `OK`, and its log,
         `tal -n "$(ip_of <node>)" logs etcd` for a member, puts the
         cause in what EPHEMERAL holds. A member that runs and has no
-        leader is cut off and not at fault, which is §8.2's step 3.
+        leader is cut off and not at fault, which is §8.2's step 3. Where
+        a `CORRUPT` alarm names `<node>`, the alarm is this reading, since
+        the member can go on reading `Running` and `OK`.
+
+        A log that ends in `found data inconsistency with peers` says that
+        the data differs, and not whose is at fault. The lines ahead of it,
+        `found different hash values from remote peer`, name each peer it
+        differs from by its `remote-peer-endpoints`. Where no alarm names
+        `<node>`, it is at fault only if they name both of the others.
+        Where they name one, nothing is reset: the member starts by itself
+        after the API server's next compaction, which comes every 5 minutes
+        (cluster/nodes.md §1.2), and the alarm that the leader then raises
+        names the member at fault.
 
         An EPHEMERAL that does not mount stops the boot ahead of these
         services: the stage stays `booting`, `services` lists neither
@@ -2974,6 +3009,9 @@ With the setup above:
     -   a graceful reset that fails where the node's member is not
         healthy, and the reboot Talos ends it with;
     -   an alarm that names the failed member disarmed after the join;
+    -   the reboot of `<node>` beside a member that exited on its data,
+        and Talos starting that one again while the etcd of `<node>` is
+        down;
     -   the sitting with a `NOSPACE` alarm beside that one, which is back
         soon after the disarm and refuses the writes of the node's new
         kubelet, its certificate request among them, until §8.8 has run.
@@ -5158,7 +5196,30 @@ With the setup above:
         instead**: quorum returns by itself, nothing is wiped, and this
         runbook does not run. A member that hangs (§2.7 step 1) can,
         where a second control plane is up beside it, and §3's step 3
-        reboots it first, each node once. Every control plane whose etcd
+        reboots it first, each node once. So can two whose logs both end in
+        `found data inconsistency with peers` and name the third, under
+        `found different hash values from remote peer`. The third is then
+        the one at fault, though it alone answers, and its reboot brings
+        the two back, by reading 1 of §3.1's "A fault in what EPHEMERAL
+        holds".
+
+        **A member whose data is at fault is no survivor, whatever its
+        index.** An `alarm:CORRUPT` under `ERRORS`, in any row, carries its
+        ID, in decimal. Where one lost member is gone and the log of the
+        other ends as above, that alarm alone tells the two that are left
+        apart, since a member at fault names a healthy peer the same way:
+
+        -   *It names the one that exited*: the one that runs is the
+            survivor, and is not taken down.
+        -   *It names the one that runs*: the one that exited is the
+            survivor. The one that runs is rebooted, by
+            `tal -n <its address> reboot`, the other's etcd starts while it
+            is down, and step 2 takes the data by its copy of the database
+            file.
+        -   *No alarm carries the ID of either*: nothing is taken down or
+            wiped, and whose data is kept is decided on the issue.
+
+        Every other control plane whose etcd
         answers `ask -n "$(ip_of <node>)" etcd status`, given up or kept, is
         ranked by its row's `RAFT APPLIED INDEX`, the index of what a
         snapshot of it holds
@@ -7156,6 +7217,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §8.1 here | `EtcdDiskStall` |
 | §8.2 here | `EtcdNoLeader` |
 | §8.8 here | `EtcdStoreFilling` |
+| §8.9 here | `EtcdNoWrites` |
 | §9.1 here | `DatabaseRestoreDrillStale`, `DatabaseRestoreDrillFailed` |
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `GateOpen`, `AuthCanaryStale`, `AuthCanaryFailed` |
@@ -7217,7 +7279,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | CI alerts (a red `checks` or `images` run; a drift run that failed, or its trigger; a failed deploy chain) | framework/ci.md §3.1, §3.2 and §3.4 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all; a query the recent store refuses; a rule whose evaluation keeps failing, or many of them) | §6 here |
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |
-| The control planes (etcd slow or stalled, its leader changed or gone, its store filling or full, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
+| The control planes (etcd slow or stalled, its leader changed or gone, its store filling or full, no write landing, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
 
 An alert of either delivered tier that cannot point at a row of the
 table of entries, whichever document holds its playbook, does not
@@ -8176,9 +8238,9 @@ readings, quorum and an API server answering, are held to a budget at a
 wave's gate (§8.6). Every other reading of the control planes is a
 diagnostic: each explains a breach and none is held to a budget, so a
 reading that moved is read beside its baseline rather than repaired on
-its own. Three alerts stand over them, `EtcdDiskStall` (§8.1),
-`EtcdNoLeader` (§8.2) and `EtcdStoreFilling` (§8.8). The readings,
-the rules that record them and the alerts over them are
+its own. The alerts over them are `EtcdDiskStall` (§8.1),
+`EtcdNoLeader` (§8.2), `EtcdStoreFilling` (§8.8) and `EtcdNoWrites`
+(§8.9). The readings, the rules that record them and the alerts are
 `kluster.lib.monitoring.readings` and `kluster.components.monitoring.rules`
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
 item 6). The `Control planes` dashboard in Grafana draws every reading
@@ -8283,7 +8345,9 @@ reading.
     alert is silent at both tiers: `ScrapeTargetDown` on `etcd` (§6.4),
     which is `routine`, says where members are not read, and
     `up{job="etcd"}` names them. Where every disk hangs, every member is
-    read, so that alert is silent too. Where a majority of the gauges is
+    read, so that alert is silent too. A quorum lost behind gauges that
+    stay at 1 raises `EtcdNoWrites` instead (§8.9), five minutes after the
+    last write. Where a majority of the gauges is
     at 1 beside a member at 0, the `routine` tier alone fires, on that
     member, and the member lists say whether the quorum holds.
 -   **`routine`**, naming the member by its `node`: the member has had
@@ -9028,8 +9092,9 @@ inside it included, and the file never shrinks by itself (nodes.md §1.2).
 **At the quota the first member to reach it raises etcd's `NOSPACE`
 alarm**, and every member then refuses each write until the alarm is
 disarmed: `kubectl` prints `etcdserver: mvcc: database space exceeded`.
-The alert reads the same before the alarm and under it, and step 1 tells
-the two apart. Under it reads are answered and what runs keeps running,
+The alert reads the same before the alarm and under it. `EtcdNoWrites`
+(§8.9) is what says that the quota was reached, and step 1 shows the
+alarm. Under it reads are answered and what runs keeps running,
 but the API's objects stay as they were last written. A node that goes
 down still reads `Ready`, none of its pods is placed again, and a
 controller that holds a lease loses it and restarts until the disarm. The
@@ -9190,6 +9255,71 @@ store grows no further.
     about 5 minutes after the last member's defragmentation, alarm or none,
     so it confirms nothing about the alarm. Snapshots that had stopped are
     confirmed by §7.1 step 10 and §7.2 step 13.
+
+### 8.9 No write has landed
+
+**Trigger: `EtcdNoWrites`**, `urgent`: for five minutes no member of etcd
+that is read has applied a put. Every node and every controller renews a
+lease every few seconds, so this is never a quiet cluster: every write it
+makes has stopped, which is the control plane's objective breached
+(nodes.md §1). It can fire with the quorum held, as `EtcdNoLeader` can
+(§8.2), where the one member that is read is cut off from its peers. Step 1
+tells the causes apart, and where each is cured.
+
+What runs keeps running, and `kubectl get` answers with the objects as they
+were last written. So a node that goes down still reads `Ready`, none of
+its pods is placed again, and every alert read off the API's objects,
+`NodeNotReady` and `WorkloadShort` among them, keeps its last verdict until
+writes pass. No scheduled job starts either, and the `Stale` alerts that
+follow, `AuthCanaryStale` first, are this one's.
+
+**No control plane is rebooted, and no etcd restarted, before step 1 has
+named the cause.** etcd compares its data with its peers' as it starts, and
+exits where any differs. So a healthy member that restarts beside one whose
+data is at fault stays down until that one is down too. Its log then ends
+in `found data inconsistency with peers`, which is no fault of its own.
+
+**Gist**:
+
+1.  **Read the members**, each by itself and under a bound:
+
+        for n in <cp1> <cp2> <cp3>; do echo "$n"; timeout 20 mise x -- talosctl -n "$n" etcd status || echo "$n: no row"; done
+
+    A member whose etcd does not run never answers, and holds up a call
+    that names the others with it. An alarm on any row decides, even where
+    the other two print no row:
+
+    -   *`alarm:CORRUPT` under `ERRORS`, behind a `memberID`*: the data of
+        that member, its ID in decimal, differs from its peers'. §3.1's "A
+        fault in what EPHEMERAL holds" makes that member again and lifts
+        the alarm, and comes first where `alarm:NOSPACE` stands beside it.
+        Its reading 1 says what a member that prints no row is.
+        An `alarm:CORRUPT` with no `memberID` beside that one adds nothing:
+        it is raised while a member is down.
+    -   *`alarm:CORRUPT` with no `memberID`, and no other*: no two of the
+        members compared agreed, so nothing says whose data is at fault.
+        Nothing is reset then. Each member's log names the peers it
+        differed from when it last started, by their addresses, under
+        `found different hash values from remote peer`, and whose data is
+        kept is decided on the issue.
+    -   *`alarm:NOSPACE` alone*: the store reached its quota, which is §8.8.
+    -   *No alarm, and a row with no leader, or fewer than two rows*: a
+        member is cut off, or the quorum is lost, which is §8.2's step 3
+        to tell.
+    -   *None of these*: the rows are read again a minute later. A
+        `RAFT INDEX` that moves says that etcd is asked and refuses:
+        `mise x -- talosctl -n <cp1> logs etcd` names the error under
+        `failed to apply request`. One that stands on every row says that
+        nothing reaches etcd, or that a member is stuck, which is §2.7
+        step 1's to tell. Where that passes, no API server reaches etcd:
+        `mise x -- talosctl -n <cp1> containers -k` shows what became of
+        `kube-apiserver` on that node, and
+        `mise x -- talosctl -n <cp1> logs -k <ID>`, with the `ID` it
+        lists, says why it ended. That goes on an issue, with what last
+        changed the API server: its release (§2.9), or `cluster.apiServer`.
+2.  **Confirm**: §8.8's step 7 reads the controller manager's lease twice,
+    and two different times say that writes pass. The alert resolves within
+    a minute of the first write.
 
 ## 9. The databases' playbooks
 

@@ -68,7 +68,8 @@ database file, `routine` past half of what the hourly snapshot has room for
 and `urgent` past half of its quota, at which every write the cluster makes
 stops (nodes.md §1.2). Beside them, `EtcdNoLeader` reads etcd's own
 series of whether each member has a leader, urgent where they show its
-quorum lost.
+quorum lost, and `EtcdNoWrites`, urgent, its count of the puts it applied,
+which stands still where writes stop for any cause.
 
 **Every backed claim's last copy is watched for being empty, beside its
 freshness** (`BACKUP_SIZE_GROUP`), over the files the backup-sizes reader
@@ -729,6 +730,15 @@ _STORE_FILE = f'{_reading("etcd_store_file", _FIVE).record}{{{readings.CONTROL_P
 #: working directory.
 _STORE_OUTGROWING = etcd.LARGEST_DATABASE_MIB * 2**20 // 2
 
+#: How far back `EtcdNoWrites` looks for a put that a member applied, and how
+#: long it holds after finding none. The leases of the nodes and the
+#: controllers are renewed every few seconds, so a window with no put is a stop
+#: and never a quiet cluster. The hold is for a gap in the scrapes longer than
+#: the window: the one sample read as they resume shows no increase, and the
+#: next one does.
+_PUTS_WINDOW = dt.timedelta(minutes=3)
+_PUTS_HOLD = dt.timedelta(minutes=2)
+
 #: The share of its quota at which `EtcdStoreFilling` is `urgent`, and the
 #: quota it is a share of, as each member reports its own.
 _STORE_QUOTA_SHARE = 0.5
@@ -865,6 +875,28 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 reading=None,
                 playbook=Citation(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
+            ),
+            # The member that applied the most puts, so one that is stuck or
+            # behind raises nothing. A member counts its puts from 0 as it
+            # starts, and a refused write is none, so a restart under etcd's
+            # alarm still reads as no write. `EtcdNoLeader` does not hold it
+            # back, so a quorum lost that long pushes twice: held back, a
+            # leader that comes and goes would start the hold again each time,
+            # and neither alert would fire.
+            AlertRule(
+                alert='EtcdNoWrites',
+                expr=(
+                    f'max(increase({readings.series("etcd_mvcc_put_total", job=ETCD_JOB)}'
+                    f'[{conventions.duration(_PUTS_WINDOW)}])) == 0'
+                ),
+                tier=Tier.URGENT,
+                subject=None,
+                title=f'集群停写：{chinese(_PUTS_WINDOW + _PUTS_HOLD)}没有一次写入',
+                meaning='集群的一切改动都停了，不能部署、调度；正在跑的应用不受影响，但节点或应用掉线也不会有告警。',
+                first_step='逐台运行 talosctl etcd status，看 ERRORS 一列写着什么；看清之前不要重启任何控制面。',
+                reading=None,
+                playbook=Citation(_SLO_PLAYBOOKS, '8.9'),
+                pending=_PUTS_HOLD,
             ),
             # The largest member's file, one alert for the cluster: one member
             # past its quota stops every member's writes (nodes.md §1.2).

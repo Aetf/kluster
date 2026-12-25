@@ -1818,9 +1818,9 @@ procedure goes on whatever they say. The item stops only on a control
 plane it did not read, which is read again. What a disk bad enough to
 matter breaks is the control plane's objective, quorum and an API server
 answering at every moment (cluster/nodes.md §1), and that is read where
-the objective is read: `EtcdNoLeader` at every moment (operations.md
-§8.2), and a wave's gate over its window (cluster/migration.md §0
-rule 6).
+the objective is read: `EtcdNoLeader` and `EtcdNoWrites` at every moment
+(operations.md §8.2, §8.9), and a wave's gate over its window
+(cluster/migration.md §0 rule 6).
 
 The share is taken off etcd's `etcd_disk_wal_fsync_duration_seconds`
 histogram, which every control plane serves on its metrics listener (§2), through the API server's

@@ -858,8 +858,8 @@ rule records as its tier where it is declared
 where the tier's members are read. Today they are `NodeNotReady`;
 `EtcdNoLeader` where etcd's members show its quorum lost, which is
 `routine` for a member without a leader while the quorum holds;
-`EtcdStoreFilling` past half of etcd's quota, which is `routine` from a
-smaller size; `WorkloadShort`, `GateOpen`,
+`EtcdNoWrites`; `EtcdStoreFilling` past half of etcd's quota, which is
+`routine` from a smaller size; `WorkloadShort`, `GateOpen`,
 `GateCheckErrors`, `RouteErrors`, `ScraperDown` and `HathOffline`; and
 `HostRootDiskRunningOut` and `HostPoolUnavailable` for the homelab
 host. **Every alert that is neither `urgent` nor `heartbeat` is delivered as an

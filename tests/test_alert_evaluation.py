@@ -3593,7 +3593,7 @@ def _member(node: str, index: int, slow: dt.timedelta | None, until: dt.timedelt
 
 
 def etcd(group: Group) -> Iterator[Case]:
-    """Every member healthy; one turning slow beside healthy peers; members no longer read; the legacy cluster's series alone; and a database that fills.
+    """Every member healthy; one turning slow beside healthy peers; members no longer read; the legacy cluster's series alone; a database that fills; and writes that stop.
 
     A member's stall over a second raises `EtcdDiskStall` on it; one member
     without a leader raises the routine `EtcdNoLeader` on it, and the quorum
@@ -3689,6 +3689,7 @@ def etcd(group: Group) -> Iterator[Case]:
     yield from _etcd_unread(group)
     yield from _etcd_gap(group)
     yield from _etcd_store(group)
+    yield from _etcd_writes(group)
 
 
 def _etcd_unread(group: Group) -> Iterator[Case]:
@@ -3795,6 +3796,59 @@ def _etcd_store(group: Group) -> Iterator[Case]:
                 ],
             ),
         ],
+    )
+
+
+def _etcd_writes(group: Group) -> Iterator[Case]:
+    """Every write refused under etcd's `CORRUPT` alarm; and a member that stands still beside peers that write, and a gap in every member's scrapes.
+
+    The first is a record of three scratch members, a sample a scrape. The
+    alarm comes under a minute before the count stops at 1385. The second
+    member, healthy, restarts under it and counts from 0, and so does the
+    third, the one at fault, once it is made again; writes pass from 14
+    minutes on. In the second case nothing is raised: one member that applies
+    puts is enough, and as the scrapes resume, the one sample read shows no
+    increase until the next.
+    """
+    stopped = group.rule('EtcdNoWrites')
+    nodes = conventions.CLOUD_NODES
+
+    def puts(node: str, values: str) -> Series:
+        return Series('etcd_mvcc_put_total', {JOB_LABEL: ETCD_JOB, 'node': node}, values)
+
+    rising = '768 822 876 929 983 1037 1091 1145 1199 1252 1306 1360'
+    last, passed = _minutes(6), _minutes(14)
+    fired = last + _minutes(5)
+    yield Case(
+        'every write refused under an alarm, across a restart of two members',
+        [
+            puts(node, f'{rising} {then}')
+            for node, then in zip(
+                nodes,
+                (
+                    '1385+0x15 1424 1463 1503',
+                    '1385 1385 1385 stale _ 0+0x10 39 78 118',
+                    '1385 1385 1385 1385 stale _x10 0 39 78 118',
+                ),
+                strict=True,
+            )
+        ],
+        [
+            Check(fired - MARGIN, stopped['alert']),
+            Check(fired + MARGIN, stopped['alert'], [Alert(stopped)]),
+            Check(passed + MARGIN, stopped['alert']),
+        ],
+    )
+    first, *others = nodes
+    read, gap, after = 30, 20, 20
+    resumed = SCRAPE_INTERVAL * (read + gap + 1)
+    yield Case(
+        "one member's count stands still beside peers that write, and every member's scrapes stop for ten minutes",
+        [
+            puts(first, f'500+0x{read} _x{gap} 500+0x{after}'),
+            *(puts(node, f'1000+50x{read} _x{gap} 3500+50x{after}') for node in others),
+        ],
+        _quiet(group, _minutes(12), resumed, resumed + SCRAPE_INTERVAL, resumed + _minutes(8)),
     )
 
 

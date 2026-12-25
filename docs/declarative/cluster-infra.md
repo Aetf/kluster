@@ -540,8 +540,10 @@ classes its objects fall into (§1.2):
     etcd's members, which is quorum lost, by the quorum reading's own
     expression at an instant, and so the control plane's objective
     breached, and `routine` for a member without one while the quorum
-    holds
-    ([operations.md](../operations.md) §8.1, §8.2, §8.8). A
+    holds. `EtcdNoWrites`, `urgent`, reads the count of the puts each
+    member applied: five minutes in which none of them applied one, which
+    is every write stopped, whatever the cause
+    ([operations.md](../operations.md) §8.1, §8.2, §8.8, §8.9). A
     reading whose inputs the history does not keep is drawn from its
     record: the API server's request latency, whose histogram is the
     largest family the store holds; each node's paths to every other,
