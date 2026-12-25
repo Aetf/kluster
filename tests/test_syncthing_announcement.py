@@ -59,6 +59,7 @@ from control_plane import COMMAND_TIMEOUT, READY_TIMEOUT, podman, until
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from rendered_pods import CONFIG_MAP, the_one
 
 from kluster.components.apps import stdiscosrv, syncthing
 from kluster.components.apps.exposure import dialed_names
@@ -90,12 +91,7 @@ async def rendered() -> str:
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = declared()
-    (config_map,) = [
-        it.inputs
-        for it in monitor.of_type('kubernetes:core/v1:ConfigMap')
-        if it.inputs['metadata']['namespace'] == syncthing.NAME
-    ]
-    return config_map['data']['config.xml']
+    return the_one(monitor, CONFIG_MAP, namespace=syncthing.NAME)['data']['config.xml']
 
 
 def archive(config: bytes, hosts: str) -> bytes:
