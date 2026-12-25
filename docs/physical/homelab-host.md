@@ -125,12 +125,12 @@ root's DRAM-less 980 carries none of them:
     defines, and the build makes the directory wherever it is, so that
     run is made with `fast/kluster` mounted and `volumes/` in place
     (§4), which `zfs get mounted fast/kluster` and the directory show.
--   **The dataset inherits the pool's properties**: 16 KiB records,
-    which divide the thin pool's 64 KiB chunk, `lz4`, under which a
-    record of zeros is stored as a hole, so the zeroing of each new
-    chunk takes no space, and `sync=standard`. It takes no snapshot:
-    nothing on the host snapshots `fast`, and a snapshot would pin every
-    block the guest frees.
+-   **The dataset inherits the pool's properties**, all but those
+    that §4's command sets: 16 KiB records, which divide the thin pool's
+    64 KiB chunk, `lz4`, under which a record of zeros is stored as a
+    hole, so the zeroing of each new chunk takes no space, and
+    `sync=standard`. It takes no snapshot: nothing on the host snapshots
+    `fast`, and a snapshot would pin every block the guest frees.
 -   **The dataset reserves the disk's whole length and 1 %, at every
     length** (`refreservation`; 213 GiB for 210 GiB). ZFS allocates a
     file's blocks only as they are written, and QEMU pauses the guest
@@ -140,6 +140,33 @@ root's DRAM-less 980 carries none of them:
     can address. The dataset takes no quota: the disk's length already
     bounds what it references. The legacy etcd keeps its own
     `reservation=8G` against every other dataset, this one included.
+-   **The dataset takes no direct write** (`direct=disabled`), since one
+    can be lost. QEMU opens the disk's file with `O_DIRECT` (`cache=none`,
+    below). Under the default, `direct=standard`, a write of whole records
+    goes to the disk past the ARC, straight from the guest's memory
+    (`zfsprops(7)`), and QEMU pads every smaller write of the guest to
+    whole records (the disk's sectors, below). ZFS checks each such write
+    against its checksum before it commits the block, and answers `EIO`
+    where the buffer changed on the way (`zfs(4)`,
+    `zfs_vdev_direct_write_verify`, on by default on Linux). A guest may
+    change a page that it is writing out. QEMU pauses the guest for want
+    of space alone and passes it any other error, so the whole write is
+    lost, the pages that did not change included, and a program in a pod
+    that never calls `fsync` is not told. With `direct=disabled`, ZFS
+    copies the write into the ARC and writes its own copy, which the guest
+    cannot change.
+
+    `zfs get direct fast/kluster` on the host shows the property, and
+    `grep direct_write_count /proc/spl/kstat/zfs/fast/iostats` shows its
+    effect. The count is the whole pool's: while it stands still, nothing
+    writes to `fast` direct, and one that moves does not name the dataset.
+
+    A write lost this way is an I/O error on a write to the disk in the
+    guest's kernel log. On the host, `sudo zpool events` lists a
+    `dio_verify_wr` for it, and `zpool status -d fast` counts it in the
+    `DIO` column, beside reads that failed the same check. An import of
+    the pool and a `zpool clear` set the column to 0. One that reads 0,
+    with neither since the error, means another cause.
 -   **The disk's capacity is `HOMELAB_POOL_DISK_GIB`**, every claim the
     worker holds through the migration at its declared size, each
     backed claim's size once more and its destination's cache, and the
@@ -152,12 +179,29 @@ root's DRAM-less 980 carries none of them:
     and the file disagree, the `physical` run warns, naming both. The
     disk does not shrink.
 -   **virtio-blk with `cache=none` and `discard=unmap`, 4 KiB sectors
-    and a serial.** `cache=none` opens the file direct, which keeps the
-    guest's reads out of the host's ARC, and passes the guest's flush to
-    the host as an `fdatasync` of the file. ZFS refuses a direct request
-    that is not a whole number of pages, so the disk presents 4096-byte
-    logical and physical sectors, and the guest asks for no less. The
-    serial, `HOMELAB_POOL_DISK_SERIAL`, is what Talos finds the disk by
+    and a serial.** `cache=none` opens the file with `O_DIRECT`, and
+    passes the guest's flush to the host as an `fdatasync` of the file.
+    With `direct=disabled`, ZFS takes each request through the ARC and
+    drops the buffer after use, so the ARC keeps no second copy of what
+    the guest caches. `zfsprops(7)` says that `disabled` ignores the
+    flag, but in the source the flag still marks the request as one whose
+    buffer is not kept
+    ([`zfs_setup_direct`, 2.4.5](https://github.com/openzfs/zfs/blob/zfs-2.4.5/module/zfs/zfs_vnops.c#L251-L311),
+    and `DMU_UNCACHEDIO`, which `zfs_read` and `zfs_write` set from it).
+    A cache mode that opens the file without `O_DIRECT` would have the ARC
+    keep that second copy.
+
+    The disk presents 4096-byte logical and physical sectors, the
+    alignment QEMU takes for the disk's file under `direct=disabled`, so
+    QEMU pads no request of the guest. It pads a write smaller than the
+    alignment, reading the rest first, and under `standard` the alignment
+    is the 16 KiB record
+    ([`raw_probe_alignment`, QEMU 11.1.4](https://github.com/qemu/qemu/blob/v11.1.4/block/file-posix.c#L412-L514),
+    [`zfs_get_direct_alignment`, ZFS 2.4.5](https://github.com/openzfs/zfs/blob/zfs-2.4.5/module/zfs/zfs_vnops.c#L1327-L1363)).
+    QEMU reads the alignment as it opens the file, so a change of `direct`
+    is complete once the worker's domain has been stopped and started; a
+    reboot of the guest does not open the file again. The serial,
+    `HOMELAB_POOL_DISK_SERIAL`, is what Talos finds the disk by
     (declarative/physical.md §2), and gives it
     `/dev/disk/by-id/virtio-kluster-pool` in the guest. What a file
     deleted inside a volume held is discarded down to the disk's file,
@@ -420,12 +464,13 @@ contents, so nothing is discovered mid-bootstrap:
     that defines the pool (§1):
 
     ```
-    zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
+    zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G -o direct=disabled fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
     ```
 
     Every other property is the pool's. The `refreservation` follows
     the disk's length (§1), and a growth raises it on the host before
-    anything else. The directory's mode is the subvolume's, for QEMU's
+    anything else. `direct=disabled` keeps a write of the guest from being
+    lost (§1). The directory's mode is the subvolume's, for QEMU's
     search bit. The comment on the `fast` pool in the host's own file,
     which says what writes to that disk, names the worker's pool disk
     beside the legacy cluster's state;

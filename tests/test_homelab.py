@@ -619,12 +619,12 @@ async def test_the_domain_stylesheet_makes_exactly_its_changes(tmp_path: Path) -
     Both disks are driven in the format their volumes are created in, with
     `cache=none` and `discard=unmap` (homelab-host.md §1). The pool disk
     carries the serial Talos finds it by, and presents 4096-byte sectors,
-    since ZFS refuses a direct request smaller than a page. The seed is
-    read-only, so Talos leaves it out of provisioning. The provider's SPICE
-    display is one the host's QEMU cannot offer. The GPU is a PCI hostdev at
-    the address the convention names, and an unmanaged one, so libvirt takes
-    no device from a driver of the host's (homelab-host.md §3). Nothing else
-    moves.
+    the alignment QEMU takes for its file, so QEMU pads no request of the
+    guest. The seed is read-only, so Talos leaves it out of provisioning.
+    The provider's SPICE display is one the host's QEMU cannot offer. The
+    GPU is a PCI hostdev at the address the convention names, and an
+    unmanaged one, so libvirt takes no device from a driver of the host's
+    (homelab-host.md §3). Nothing else moves.
     """
     host = build()
     xml = await host.domain.xml.future()

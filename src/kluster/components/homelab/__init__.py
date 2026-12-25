@@ -66,9 +66,9 @@ BYTES_PER_GIB = 1 << 30
 #: The disks' format: raw, not qcow2 (physical/homelab-host.md §1).
 DISK_FORMAT = 'raw'
 
-#: The sector size the pool disk presents, logical and physical: ZFS refuses
-#: a direct request that is not a whole number of pages, and `cache=none`
-#: opens the file direct, so the guest is never offered a smaller unit
+#: The sector size the pool disk presents, logical and physical: the
+#: alignment QEMU takes for the disk's file on a dataset with
+#: `direct=disabled`, so it pads no request of the guest
 #: (physical/homelab-host.md §1).
 SECTOR_BYTES = 4096
 
