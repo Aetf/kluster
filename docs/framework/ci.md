@@ -1098,6 +1098,14 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     that runs steps to a label that names a release, resolving a
     matrix-fed label through the matrix, and holds every matrix-fed
     label to the custom manager's pattern.
+-   **Every workflow declares `cache-mode: none`, and no job declares a
+    mode of its own.** An install restored from the Actions cache is
+    checked against no lock, and the jobs that share a cache do not hold
+    the same secrets (threat-model.md §2.5). An action that caches by
+    itself is also told not to where it is called, as `jdx/mise-action` is
+    by `cache: false`, so that it does not ask for what the mode refuses.
+    The mode is the control, and a test in `checks` holds every workflow
+    to it.
 -   **Every job that runs steps has a time bound, an order of magnitude
     above its normal duration.** GitHub's default is six hours, and a
     job holds its runner for as long as it runs — and a job that joins
