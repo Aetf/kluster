@@ -3798,7 +3798,8 @@ With the setup above:
     checked against the forge's `main` (framework/pulumi.md §3.3), and
     one behind it stops the drill wherever it stands, so a merge by hand
     waits for the run. `drill rebuild` goes on once the checkout is at
-    `main` again.
+    `main` again. Where such a merge landed behind step 6, step 8 reads
+    `physical` again ahead of the chain that would deploy it.
 
     **Its record is `.claude/drill/`** in that checkout: `run.json`,
     which holds which kind of run it is of, each step's verdict and
@@ -4536,14 +4537,16 @@ With the setup above:
     new nodes' addresses: until then it read their etcd, through the API
     server, and none of their files. A refreshed preview of `physical`
     with its program run plans no change over the whole stack, the
-    gateway and the overlay included. `protected` reads what its
-    baseline holds, and `outside` what its baseline holds.
+    gateway and the overlay included, and the record keeps the commit of
+    `main` it was read at. `protected` reads what its baseline holds, and
+    `outside` what its baseline holds.
 
     **A plan at step 6 stops it**, since step 5's `up` should have left
     nothing to do. Its diff is in `step-6.log`. Where it is the stack
     converging and stays inside the scope, `mise x uv -- uv run ci-stack
-    physical up` applies it, and `drill rebuild 6` reads again; anything
-    else is a diff nobody expected.
+    physical up` applies it. Where a merge brought it, that is taken back
+    on `main` until the run is over. `drill rebuild` then reads it again.
+    Anything else is a diff nobody expected.
 
     **Step 7: the readings that need no network plugin,**
     physical/gateway-cutover.md §8.1 on the rebuilt cluster. `drill
@@ -4714,6 +4717,24 @@ With the setup above:
     brings. So this step syncs no copy and needs no pull request. The
     chain runs: `plan-physical` finds no diff, and `up-k8s-base` and
     `up-apps` are both stacks' first `up` on an empty cluster.
+
+    **The chain deploys the commit `physical` was read at.** The
+    dispatched run takes `main` as it stands then, so the drill reads
+    which commit that is right ahead of the dispatch. Where `main` has
+    moved since `physical` was last read, it reads `physical` again
+    there, as step 6 does: one that plans no change goes on by itself,
+    and one that plans any stops the step ahead of the enabling, and is
+    settled as at step 6. The commit is read once more when the workflows
+    are enabled, since a merge ahead of that starts no run of its own and
+    would go out with the dispatched one, unread. Where `main` has moved
+    by then, or cannot be read, the drill disables the workflows again
+    and dispatches nothing. A merge that landed once they were enabled
+    has a run of its own all the same, which the disabling does not end:
+    `mise x -- gh run list --repo Aetf/kluster --workflow deploy.yml
+    --event push` shows it. Once there is none, or it has ended, and the
+    checkout is at `main`, `drill rebuild` goes on. A merge by hand that
+    lands after the dispatch has its own run of the chain, as any has.
+    One by `noop-automerge.yml` starts none, and goes out with the next.
 
     **Step 9: the controller serves the escrowed key, and the chain
     converges.** `drill rebuild 9` waits for the controller, holds the

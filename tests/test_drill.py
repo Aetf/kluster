@@ -104,6 +104,9 @@ BASE = {
     'PULUMI_BACKEND_URL': 'postgres://operator@192.0.2.10:5432/pulumi_state',
 }
 
+#: The commit of the forge's `main`, and the one it moves to.
+MAIN, MOVED = 'a' * 40, 'b' * 40
+
 #: What the stand-in prints under `--show-secrets` and nowhere else.
 SECRET = 'a-value-only-show-secrets-prints'
 
@@ -934,6 +937,7 @@ class Drill:
         step: str | None = None,
         *,
         require_main: Callable[[Path], None] = lambda _: None,
+        forge_main: Callable[[Path], str] = lambda _: MAIN,
         base: dict[str, str] = BASE,
         legacy: str | None = None,
         loss: bool = False,
@@ -952,6 +956,7 @@ class Drill:
             exec=self.stand,
             physical=lambda: 'physicals-own-passphrase',
             require_main=require_main,
+            forge_main=forge_main,
             configure=self.configure,
             sitting=steps.Sitting(
                 legacy=given.legacy_context,
@@ -3730,9 +3735,54 @@ def test_no_chain_is_dispatched_over_a_cluster_that_was_not_given_the_sealing_ke
 
 
 def _step_8_estate(drill: Drill) -> None:
-    """Steps 0 to 7 passed."""
+    """Steps 0 to 7 passed, `physical` read at the forge's `main`."""
     drill.passed('0', '1', '2', '3', '4', '5', '6', '7')
+    drill.record().keep_fact(steps.READ_AT, MAIN)
     drill.stand.answer('gh', 'run', 'list', reply=done(json.dumps([_run_row(1)])))
+
+
+@pytest.mark.parametrize(('commit', 'read_again'), [(MAIN, False), (MOVED, True)], ids=['unmoved', 'moved'])
+def test_the_chain_is_dispatched_over_the_commit_physical_was_read_at(
+    drill: Drill, commit: str, read_again: bool
+) -> None:
+    _step_8_estate(drill)
+    drill.record().keep_fact(steps.READ_AT, None)
+    _ = drill.run('6')
+    drill.passed('6')
+    drill.stand.calls.clear()
+
+    assert drill.run('8', forge_main=lambda _: commit) == cli.DONE
+
+    words = [call.argv for call in drill.stand.calls]
+    (dispatched,) = [index for index, argv in enumerate(words) if argv[:3] == ('gh', 'workflow', 'run')]
+    read = [index for index, argv in enumerate(words) if argv[:2] == ('pulumi', 'preview')]
+    assert [index < dispatched for index in read] == [True] * read_again
+
+
+def test_a_merge_that_physical_plans_a_change_for_is_not_deployed_until_it_reads_clean(drill: Drill) -> None:
+    _step_8_estate(drill)
+    drill.stand.answer('pulumi', 'preview', '--stack', steps.PHYSICAL, reply=done(exit=1))
+
+    assert drill.run('8', forge_main=lambda _: MOVED) == cli.STOPPED
+
+    assert drill.stand.ran('gh', 'workflow') == []
+    drill.state.install(drill.stand)
+    _ = drill.run(forge_main=lambda _: MOVED)
+    assert drill.record().verdict('8') is Verdict.PASS
+
+
+def test_a_merge_that_lands_as_the_workflows_are_enabled_is_not_deployed_unread(drill: Drill) -> None:
+    _step_8_estate(drill)
+
+    def moving(_: Path) -> str:
+        return MOVED if drill.stand.ran('gh', 'workflow', 'enable') else MAIN
+
+    assert drill.run('8', forge_main=moving) == cli.STOPPED
+
+    assert drill.stand.ran('gh', 'workflow', 'run') == []
+    assert [call.argv[2] for call in drill.stand.ran('gh', 'workflow')][-len(steps.FROZEN_WORKFLOWS) :] == [
+        'disable' for _ in steps.FROZEN_WORKFLOWS
+    ]
 
 
 def test_only_a_legacy_key_that_starts_ahead_of_generation_1_is_carried_and_no_private_half_is_kept(

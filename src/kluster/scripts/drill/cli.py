@@ -119,6 +119,7 @@ def rebuild(
     exec: Exec = shell,  # noqa: A002 -- the name `Session` gives the same field
     physical: Callable[[], str] = oci_recovery.slot_passphrase,
     require_main: Callable[[Path], None] = manual_run.require_main,
+    forge_main: Callable[[Path], str] = manual_run.forge_main,
     configure: Callable[[steps.Context], None] = lambda _: None,
     sitting: steps.Sitting | None = None,
 ) -> int:
@@ -149,6 +150,7 @@ def rebuild(
                 ask=ask,
                 say=say,
                 require_main=require_main,
+                forge_main=forge_main,
                 sitting=sitting,
             )
             configure(context)

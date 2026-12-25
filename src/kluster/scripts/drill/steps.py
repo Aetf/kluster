@@ -14,7 +14,8 @@ ends it, its verdict the step's. `run.json` records each part that passed, so
 (`manual_run.require_main`), since a rebuild spans hours and merges move
 `main` during it; a working copy that does not is refused before any command
 of the step runs. The termination checks it again as it starts, since the last
-copies stand between it and its step's start.
+copies stand between it and its step's start, and so does the dispatch of the
+chain, which deploys `main` as it stands then (`_dispatch`).
 
 **What the operator gives is given at the opening** (`_go`), in step 0 and
 ahead of anything that stops: the kit's password, a capacity reading where OCI
@@ -167,6 +168,9 @@ class Context:
     #: step makes before its first command and again before an act that
     #: writes from the working copy.
     require_main: Callable[[Path], None] = manual_run.require_main
+    #: The commit of the forge's `main`, refused as `require_main` refuses: read
+    #: where a step goes by which commit it is.
+    forge_main: Callable[[Path], str] = manual_run.forge_main
     #: The cluster's client configurations: the workstation's kubeconfig,
     #: looked up when the context is made rather than bound here, since the
     #: test harness replaces it (`workstation.kubeconfig`), and the
@@ -878,6 +882,8 @@ KEPT = 'kept databases'
 ACCEPTED = 'accepted shortfalls'
 #: What a run after a loss did not judge, each with why.
 NOT_JUDGED = 'not judged'
+#: The commit of `main` at which `physical` was last read to plan no change after the rebuild.
+READ_AT = 'physical read at'
 #: What each plan read in step 5 planned outside the scope, by URN. One that planned any was not applied.
 SCOPE_CHECKS = 'scope checks'
 
@@ -902,6 +908,12 @@ def _back_to_the_baselines(ctx: Context) -> str:
             'and `drill rebuild --loss` takes the baselines again'
         )
     return BACK_TO_THE_BASELINES
+
+
+def _disable(ctx: Context) -> Verdict:
+    """`FROZEN_WORKFLOWS` disabled, each tried whether another took or not."""
+    disabled = [ctx.gh('workflow', 'disable', name, '--repo', chain.REPOSITORY).ok for name in FROZEN_WORKFLOWS]
+    return _verdict(all(disabled))
 
 
 def _enable(ctx: Context) -> list[Completed]:
@@ -1050,8 +1062,7 @@ def _freeze(ctx: Context) -> Verdict:
     ctx.record.keep_fact(OWED, [])
     # Recorded ahead of the command, so that a run killed at it still names it.
     ctx.record.keep_fact(DISABLED, True)
-    disabled = [ctx.gh('workflow', 'disable', name, '--repo', chain.REPOSITORY).ok for name in FROZEN_WORKFLOWS]
-    return _verdict(all(disabled))
+    return _disable(ctx)
 
 
 def _converged(ctx: Context) -> Verdict:
@@ -2237,13 +2248,21 @@ def _restart_recorder(ctx: Context) -> Verdict:
 
 
 def _physical_converges(ctx: Context) -> Verdict:
+    """`physical` read to plan no change, and the commit of `main` it was read at kept.
+
+    What is previewed is the working copy, which holds that commit: one of
+    its own on top is read with it, and is not in what the chain deploys.
+    """
+    commit = ctx.forge_main(ctx.checkout)
     # A preview and no `up`, which would apply an unexpected change ahead of refusing it.
     if _preview(ctx, PHYSICAL):
+        ctx.record.keep_fact(READ_AT, commit)
         return PASS
     ctx.note(
-        f'`physical` plans a change after the rebuild: read it in {record.DIRECTORY}/step-6.log. Where it is the '
+        f'`physical` plans a change after the rebuild, at {commit[:12]}, which the preview above shows. Where it is the '
         'stack converging and touches nothing outside the scope, apply it with `mise x uv -- uv run ci-stack '
-        'physical up`, and `drill rebuild 6` reads it again; anything else is a diff nobody expected'
+        'physical up`. Where a merge brought it, take that back on `main` until the run is over. `drill rebuild` then '
+        'reads it again. Anything else is a diff nobody expected'
     )
     return FAIL
 
@@ -2602,10 +2621,39 @@ def _run_workflow(ctx: Context, databases: Sequence[Ref] = ()) -> Verdict:
     return PASS
 
 
+def _still_where_physical_was_read(ctx: Context) -> bool:
+    """Whether the forge's `main` is the commit `physical` was read at; False, said, where it is not read."""
+    try:
+        return ctx.forge_main(ctx.checkout) == ctx.record.fact(READ_AT)
+    except manual_run.CheckRefused as exc:
+        ctx.note(f'refused: {exc}')
+        return False
+
+
 def _dispatch(ctx: Context) -> Verdict:
+    """The chain dispatched over the commit `physical` was read at, read again where `main` has moved since.
+
+    A merge starts a run of the chain of its own only once the workflows are
+    enabled, so `main` is held to that commit behind the enabling: the
+    dispatched run would deploy one that landed ahead of it with nobody having
+    read it.
+    """
     # A dispatch starts step 9 over, on the run it creates.
     ctx.record.forget(STEP_9)
+    if (commit := ctx.forge_main(ctx.checkout)) != ctx.record.fact(READ_AT):
+        ctx.note(f'`physical` has not been read at {commit[:12]}, where `main` is now, and is read again')
+        if (read := _physical_converges(ctx)) is not PASS:
+            return read
     if _enable(ctx):
+        return FAIL
+    if not _still_where_physical_was_read(ctx):
+        again = 'disabled again' if _disable(ctx) is PASS else 'not all disabled again'
+        ctx.note(
+            f'`main` is not read to be where `physical` was: the drill dispatches nothing, and the workflows are {again}. '
+            'A merge that landed once they were enabled has a run of its own, which that does not end: `mise x -- gh run '
+            f'list --repo {chain.REPOSITORY} --workflow {chain.WORKFLOW} --event push` shows it. Once there is none, or '
+            'it has ended, `drill rebuild` goes on from here'
+        )
         return FAIL
     return _run_workflow(ctx)
 
