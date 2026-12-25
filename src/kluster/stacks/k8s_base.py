@@ -73,12 +73,13 @@ The chart set is pinned on first contact (declarative/README.md, "Deliberately
 not pre-decided"), and each chart is a project-level `versions:chart-<name>`
 pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 (framework/pulumi.md §3.2), as the Gateway API definitions are a
-`versions:manifest-<name>` pin, the volume snapshot definitions a
-`versions:source-<name>` pin and the images a component runs beside a chart,
-local-path-provisioner's two, the snapshot controller's, TopoLVM's, the monitoring stack's history store, log store,
+`versions:manifest-<name>` pin and the images a component runs beside a chart,
+local-path-provisioner's and its helper's, the snapshot controller's, TopoLVM's, the monitoring stack's history store, log store,
 log agents, backups, restores, OCI pull, issue receiver and its commenter, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
-through `kluster.lib.versions` and hands it. The custom resources are written
+through `kluster.lib.versions` and hands it. The volume snapshot definitions are
+a file of this repository, at the release of the snapshot controller's image
+(`kluster.lib.snapshot_definitions`). The custom resources are written
 against `sdks/crds`, which `mise x -- uv run update_crds` regenerates from the
 same pins, but for the VictoriaMetrics operator's, whose classes the type check
 cannot afford yet (`kluster.components.monitoring.operator_objects`).
@@ -114,7 +115,7 @@ from kluster.lib import etcd_backup, stack_addresses, stack_vnics, stack_volumes
 from kluster.lib.k8s import KUBECONFIG_KEY, client_certificate_expiry, kubeconfig_from, sealed_ciphertext
 from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
 from kluster.lib.release_assets import fetch_manifest
-from kluster.lib.source_files import fetch_source_files
+from kluster.lib.snapshot_definitions import snapshot_definitions
 from kluster.lib.state_backend import committed
 from kluster.lib.versions import versions
 
@@ -150,10 +151,9 @@ GRAFANA_SSO_CLIENT: conventions.sso.Client | None = conventions.sso.client_of(co
 async def main() -> None:
     config = pulumi.Config()
 
-    # Fetched before anything is declared: they read no output, and each is
-    # refused unless its bytes are the pin's.
+    # Fetched before anything is declared: it reads no output, and is refused
+    # unless its bytes are the pin's.
     gateway_api_definitions = await asyncio.to_thread(fetch_manifest, versions.manifest['gateway-api'])
-    snapshot_definitions = await asyncio.to_thread(fetch_source_files, versions.source['external-snapshotter'])
 
     # Read so that anything but a kubeconfig stops the run, naming what it
     # found: no copy in this stack's configuration, or one that is blank or
@@ -252,7 +252,9 @@ async def main() -> None:
     )
     # VolSync's controller watches volume snapshots, so it is behind their
     # definitions.
-    snapshots = SnapshotDefinitions('snapshot-definitions', definitions=snapshot_definitions, after=[cilium], opts=opts)
+    snapshots = SnapshotDefinitions(
+        'snapshot-definitions', definitions=snapshot_definitions(), after=[cilium], opts=opts
+    )
     # The controller exits at its start when the kinds are not served.
     _ = SnapshotController(
         'snapshot-controller', image=versions.image['snapshot-controller'], after=[cilium, snapshots], opts=opts

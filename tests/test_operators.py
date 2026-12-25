@@ -36,7 +36,7 @@ import pytest
 import pytest_asyncio
 import yaml
 from control_plane import CASE_TIMEOUT, ApiServer, running, typed, until
-from k8s_base_installation import Run, applied, source_file
+from k8s_base_installation import Run, applied
 
 from kluster import conventions
 from kluster.components.apps import storage
@@ -282,14 +282,6 @@ def test_volsync_is_installed_behind_the_snapshot_definitions_it_watches(applied
 
     assert children
     assert [(typ, name) for typ, name, dependencies in children if behind not in dependencies] == []
-
-
-def test_the_snapshot_definitions_are_the_files_of_their_pin(applied: Run) -> None:
-    """Every file the source pin names, each as the fetch returned it, and nothing else."""
-    pin = versions.source['external-snapshotter']
-    applied_text = applied.inputs(CONFIG_GROUP, SNAPSHOT_DEFINITIONS)['yaml']
-
-    assert applied_text.split('\n---\n') == [source_file(pin, path) for path in pin.files]
 
 
 @pytest.mark.parametrize(

@@ -422,15 +422,15 @@ namespace may carry a value but neither a type nor a default.
 
 Every version pin a stack program reads lives in that block, in one
 `versions:` namespace with **the kind in the key** —
-`versions:talos`, `versions:kubernetes`, `versions:image-<name>`, `versions:chart-<name>`,
-`versions:manifest-<name>` and `versions:source-<name>`, a container
-root filesystem being an image like any other. One namespace because they are one kind of fact, a
-build somebody else produced and this repository selects by version;
+`versions:talos`, `versions:kubernetes`, `versions:image-<name>`,
+`versions:chart-<name>` and `versions:manifest-<name>`, a container root
+filesystem being an image like any other. One namespace because they are
+one kind of fact, a build somebody else produced and this repository selects by version;
 the prefix because it is what lets renovate's managers for a kind match
 its own entries and nothing else.
 
-The Talos and Kubernetes releases and an image are plain values. A chart, a manifest and
-a source are objects, and **an object is written under `value:`**, the one form
+The Talos and Kubernetes releases and an image are plain values. A chart
+and a manifest are objects, and **an object is written under `value:`**, the one form
 Pulumi's project schema accepts for one: written directly under the key,
 the CLI refuses the whole file as an invalid type declaration. A chart
 pin holds where the chart is served, its version and, for a chart from
@@ -440,47 +440,50 @@ it renders definitions, the values that make it render them, and the
 floor its operator version has to clear with the section that states
 it. A manifest pin, a YAML bundle published as a release asset, holds
 the GitHub repository, the release, the asset and the asset's sha256.
-A source pin, files of a GitHub repository's tree, holds the repository,
-the tag, the full commit the tag names, and each file's path from the
-tree's root with the file's sha256.
 `lib/versions.py` exposes one accessor per kind, each checking the
 pin's shape and returning it parsed — a chart as `ChartPin`, a manifest
-as `ManifestPin`, a source as `SourcePin`, an image as its repository,
-tag and digest, the Talos and Kubernetes releases each as a tag checked
-to be one — and each
+as `ManifestPin`, an image as its repository, tag and digest, the Talos
+and Kubernetes releases each as a tag checked to be one — and each
 refusing a missing or malformed pin by naming the key, so a pin nobody
 set fails where it is read instead of somewhere downstream.
 
 **Which kind pins a release depends on what its publisher ships.** A chart where
 the upstream serves one, since a chart is what installs its software. A
 manifest where what is installed is a file the upstream attaches to its
-release, as the Gateway API definitions are. A source pin where the
-upstream publishes the files in its source tree and nowhere else, with
-no chart and no release asset — `external-snapshotter`'s volume snapshot
-definitions (storage.md §3.1). Each kind that names a file holds the
-bytes to what was proposed, and every such file goes through one fetch,
-`fetch_pinned` in `lib/source_files.py`, which refuses it unless its
-sha256 is the pin's: a manifest through `lib/release_assets.py`, a
-source pin's files from `raw.githubusercontent.com` at the commit
-rather than the tag, since a tag can be moved and a commit cannot, each
-file against the sha256 the pin writes beside its path. `fetch_pinned`
-sends a request again after a transport error — a connection refused,
+release, as the Gateway API definitions are. The pin holds the asset to
+the bytes that were proposed: `fetch_manifest` in
+`lib/release_assets.py` refuses one whose sha256 is not the pin's.
+Renovate tracks every kind but the Kubernetes release, which moves by
+hand: within a minor in the Talos pull request it belongs to, and onto
+another minor in a pull request of its own (operations.md §1).
+
+**Resource definitions a program installs, and their project publishes
+only in its source tree, are kept in this repository and have no pin of
+their own.** `update_crds` writes them into `packages/crds/` as that
+project wrote them, at the release of a pin the block already holds, and
+the program reads them from there, so a run of the program does not
+fetch them, and what a new release changed in them is a diff in its pull
+request. `external-snapshotter`'s volume snapshot definitions
+(storage.md §3.1), which it ships with no chart and no release asset,
+are the case: `packages/crds/snapshot-definitions.yaml` is read at the
+tag of `versions:image-snapshot-controller`, the controller that acts on
+them (`lib/snapshot_definitions.py`). The script names each file it
+reads (`update_crds/pins.py`), so one that a release moved or dropped
+fails the run by its URL, where a copy written without it would have the
+next `up` delete the kind, and every object of it, from the cluster. A
+kind that a release adds is not installed until its file is named there.
+A person's run of the script and a review of the diff stand where a
+pinned file waits out the release age: the files are read at whatever
+release the pin names, as soon as it names it.
+
+**A manifest pin's asset and what `update_crds` reads of a source tree
+are fetched through one function**, `fetch` in `lib/release_assets.py`.
+It sends a request again after a transport error — a connection refused,
 reset or timed out before the response's headers, a 429 or a 5xx — a
 bounded number of times, so a connection dropped once before the
 response begins fails no run. The bound and its reason stand at
-`RETRIES`, beside `fetch_pinned`. A sha256 that does not match is
-refused on the first answer, and a body cut short fails the fetch.
-Renovate tracks
-every kind but the Kubernetes release, which moves by hand: within a
-minor in the Talos pull request it belongs to, and onto another minor in
-a pull request of its own (operations.md §1). A source pin it tracks
-through the `github-tags` data source, which resolves a tag to the
-commit it names, and it moves the two together. It cannot recompute the
-files' sha256s, so a bump arrives with the old ones. Where a pinned file
-changed between the two tags, every run of the program refuses the bump,
-naming the file and both digests, until a person records the new one on
-the branch. Where none did, the old sha256s are the new tag's as well, and
-the bump runs as it arrived.
+`RETRIES` in the same module. A body cut short fails the fetch, and an
+asset whose sha256 does not match is refused on the first answer.
 
 A pin no stack program reads lives with the tool that reads it: Python
 dependencies in `pyproject.toml` and `uv.lock`, the command-line tools
@@ -511,9 +514,9 @@ means reaching the state backend and holding the stack passphrase, and
 a pin needs neither. **A pin a script reads is never overridden in a
 stack's own file**, which the script does not read; a test holds that no
 stack file carries one. Today `update_crds` reads the chart and manifest
-pins the `k8s-base` program installs from and the Kubernetes release the
-`physical` program hands every node (§4), `kubernetes-upgrade` that
-release and the Talos release, and `drill` the Talos release. The
+pins the `k8s-base` program installs from, the snapshot controller's
+image pin, and the Kubernetes release the `physical` program hands every
+node (§4), `kubernetes-upgrade` that release and the Talos release, and `drill` the Talos release. The
 state-backend appliance's pins are read the other way, from
 `kluster.lib.state_backend.settings`, the module the appliance's render
 shares with the `state-backend` script
@@ -1339,10 +1342,11 @@ on the workstation.
 reads the pins of the kinds the bundle is rendered from or checked
 against out of the `versions:` block (§3.2) — the chart and manifest
 pins, `update_crds/record.py`'s `READ_KINDS` — and, of the other kinds,
-the Kubernetes release alone, which every render is for: a source pin
-installs files as its upstream wrote them, which no program declares an
-object of through the SDK, so nothing is generated from one and a bump
-of one leaves the record it writes as it is. It reads the
+the Kubernetes release, which every render is for, and the snapshot
+controller's image, at whose tag it reads the volume snapshot
+definitions (§3.2). Those it writes beside the bundle, not into it: no
+program declares an object of them through the SDK, so nothing is
+generated from them. It reads the
 `appVersion` each chart it reads declares and checks the chart's floor
 against it, so no operator version is kept by hand beside a pin, and
 renders the definitions. Beside the bundle it writes
@@ -1362,9 +1366,12 @@ rendered for, as `kubernetes-minor`. What a chart gates a definition on
 is the minor, where Kubernetes adds and removes what a definition can
 use. So the same test is red when
 `versions:kubernetes` moves onto another minor, until `update_crds` has
-run on the branch, and a patch within the minor owes no run. A run with
-`--from-bundle` writes no record, since the bundle it selects from was
-not rendered from the pins.
+run on the branch, and a patch within the minor owes no run. It holds
+the tag the volume snapshot definitions were read at too, as
+`snapshot-controller-tag`, so a new release of the controller owes a
+run, and a digest that moves under its tag owes none. A run with
+`--from-bundle` writes neither the record nor the definitions, since the
+bundle it selects from was not rendered from the pins.
 
 **Beside it, the operator version each of those charts declares.**
 `packages/crds/app-versions.json` holds, for every chart in the record,

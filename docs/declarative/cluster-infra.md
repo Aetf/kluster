@@ -152,22 +152,23 @@ classes its objects fall into (§1.2):
     (`snapshot.storage.k8s.io`, from `external-snapshotter`), which its
     controller watches whatever a mover's copy method (storage.md
     §3.1). `external-snapshotter` publishes them only in its source
-    tree, so they are a `versions:source-external-snapshotter` pin
-    (framework/pulumi.md §3.2) and a component of their own,
+    tree, so this repository keeps them as a file,
+    `packages/crds/snapshot-definitions.yaml`, which `update_crds` writes
+    (framework/pulumi.md §3.2), and they are a component of their own,
     `components/backup/snapshots.py`. Behind them, in the same module,
     is the **snapshot controller**, which exits at its start when the
     kinds are not served: the cluster-wide half of a CSI snapshot,
     which binds a `VolumeSnapshot` to the content a driver cuts and
-    marks it ready. It is the definitions' release, its image a
-    `versions:image-snapshot-controller` pin whose tag a test holds to
-    the source pin's. It is declared as resources after the release's
+    marks it ready. Its image is the `versions:image-snapshot-controller`
+    pin, at whose tag the definitions are read, so the two are one
+    release. It is declared as resources after the release's
     own files rather than applied from them, which install into
     `kube-system` and run an image by tag: one replica under leader
     election, placed by the scheduler, in a namespace of its own at
     `restricted`, its account granted the release's rules on the
     volume snapshot kinds and on the claims and volumes they are cut
     from. The volume group snapshot is off, by its feature gate,
-    since the pin serves none of its kinds, and the account holds no
+    since the file serves none of its kinds, and the account holds no
     permission on them. Its requests are an estimate beside the
     declaration until a reading on the cluster replaces it. The
     snapshots it acts on are those of `TopoLVM`'s volumes (item 13).

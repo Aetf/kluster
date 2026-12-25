@@ -5,16 +5,16 @@ VolSync's manager watches `VolumeSnapshot` objects whatever a source's
 `copyMethod`, and its caches never sync on a cluster that does not serve the
 kind, so it cannot start without them (docs/cluster/storage.md §3.1).
 They come from external-snapshotter, which publishes them only in its source
-tree, so the stack program fetches them through a `versions:source-<name>` pin
-(`kluster.lib.source_files`) and hands them here as text. Installed ahead of
-VolSync (declarative/cluster-infra.md §1, item 5).
+tree, so this repository keeps them as a file (`kluster.lib.snapshot_definitions`),
+which the stack program hands here as text. Installed ahead of VolSync
+(declarative/cluster-infra.md §1, item 5).
 
 **The controller** is the cluster-wide half of a CSI snapshot. A
 `VolumeSnapshot` stays unready until it binds the snapshot to a
 `VolumeSnapshotContent` that a driver's own `csi-snapshotter` has cut, and a
 claim made from a snapshot waits on it too. It is the same release as the
-definitions: its image is a `versions:image-<name>` pin whose tag is the
-source pin's. It takes no snapshot on its own; it acts on a `VolumeSnapshot`
+definitions, which are read at the tag of its image's `versions:image-<name>`
+pin. It takes no snapshot on its own; it acts on a `VolumeSnapshot`
 that names a class of a driver with snapshots.
 
 It is declared as resources rather than applied from the release's
@@ -59,7 +59,7 @@ _USER = 65534
 
 #: The volume group snapshot, which the controller runs by default and turns
 #: off for a run where its kinds are not served, after waiting for them. The
-#: definitions' pin serves none of them, so the gate is off from the start,
+#: definitions here serve none of them, so the gate is off from the start,
 #: and the account holds no permission on them. The controller exits at its
 #: start on a gate it does not know and on one set against a default it is
 #: locked to, so a release that renames the gate, locks it or removes it
@@ -89,24 +89,21 @@ _LABELS = {'app.kubernetes.io/name': _NAME}
 class SnapshotDefinitions(Component, pulumi_type='kluster:backup:SnapshotDefinitions'):
     """The definitions, applied as upstream wrote them.
 
-    `definitions` is the text of each file the pin names, one or more YAML
-    documents each, applied as one stream. `after` is what they are applied
-    behind, stated on the child as VolSync states its own.
+    `definitions` is their text, one stream of YAML documents. `after` is what
+    they are applied behind, stated on the child as VolSync states its own.
     """
 
     def __init__(
         self,
         name: str,
         *,
-        definitions: Sequence[str],
+        definitions: str,
         after: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
 
-        self.definitions = k8s.yaml.v2.ConfigGroup(
-            name, yaml='\n---\n'.join(definitions), opts=self.child_opts(depends_on=list(after))
-        )
+        self.definitions = k8s.yaml.v2.ConfigGroup(name, yaml=definitions, opts=self.child_opts(depends_on=list(after)))
 
         self.register_outputs({})
 

@@ -405,7 +405,7 @@ class FakeAsset:
 
 def serve(monkeypatch: pytest.MonkeyPatch, content: bytes) -> list[str]:
     """Replace the download seam, and hand back the list of URLs it was asked for."""
-    from kluster.lib import source_files
+    from kluster.lib import release_assets
 
     requested: list[str] = []
 
@@ -413,7 +413,7 @@ def serve(monkeypatch: pytest.MonkeyPatch, content: bytes) -> list[str]:
         requested.append(url)
         return FakeAsset(content)
 
-    monkeypatch.setattr(source_files.requests.Session, 'get', get)
+    monkeypatch.setattr(release_assets.requests.Session, 'get', get)
     return requested
 
 
@@ -432,18 +432,20 @@ def test_a_manifest_whose_digest_differs_is_refused(monkeypatch: pytest.MonkeyPa
     """One byte off is a different asset: uploaded again under the tag, or not the release at all.
 
     The refusal names the pin's key and both digests, since what the caller
-    has to decide is which of the two is wrong.
+    has to decide is which of the two is wrong, and it is made on the first
+    answer.
     """
     from kluster.lib import Refused
     from kluster.lib.release_assets import fetch_manifest
 
     altered = ASSET.replace(b'gateways', b'gatewayz')
-    _ = serve(monkeypatch, altered)
+    requested = serve(monkeypatch, altered)
 
     with pytest.raises(Refused, match='versions:manifest-gateway-api') as refused:
         _ = fetch_manifest(MANIFEST)
     assert hashlib.sha256(altered).hexdigest() in str(refused.value)
     assert MANIFEST.sha256 in str(refused.value)
+    assert len(requested) == 1
 
 
 @pytest.mark.asyncio

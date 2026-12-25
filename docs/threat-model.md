@@ -236,24 +236,23 @@ still names what it named. Today:
     `chart-node-feature-discovery`, `chart-reloader`,
     `chart-sealed-secrets`, `chart-intel-device-plugins-operator` and
     `chart-intel-device-plugins-gpu`;
--   the definitions `k8s-base` applies from files rather than from a
-    chart, by the sha256 their pins in the `versions:` block record for
-    each file, which the fetch checks before anything reads the file
-    (`kluster.lib.source_files`). A file is fetched as a release's asset
-    or, where its publisher ships it only in a source tree, at the commit
-    the pin records. Today these are `manifest-gateway-api`, the Gateway
-    API definitions, and `source-external-snapshotter`, the volume
-    snapshot definitions;
+-   the definitions `k8s-base` applies from a release's asset rather than
+    from a chart, by the sha256 their pin in the `versions:` block
+    records, which the fetch checks before anything reads the asset
+    (`kluster.lib.release_assets`): today `manifest-gateway-api`, the
+    Gateway API definitions;
 -   every image the state backend's box runs, by the digest its row of
     `settings.IMAGES` holds beside its tag, which the box pulls and nothing
     on the box moves;
 -   the state backend's Fedora CoreOS artifact and its `age` binary, by
     the sha256 beside each pin in `kluster.lib.state_backend.settings`;
--   a third party's file kept in this repository, which nothing fetches:
-    its bytes are the repository's, and a change to it is a diff in a pull
-    request. Today these are the ZeroTier rule compiler the suite runs
-    (`tests/vendor/zerotier-rule-compiler/`) and the gateway's
-    `udm-boot.service`.
+-   a third party's file kept in this repository, which nothing that uses
+    it fetches: its bytes are the repository's, and a change to it is a
+    diff in a pull request. Today these are the ZeroTier rule compiler the
+    suite runs (`tests/vendor/zerotier-rule-compiler/`), the gateway's
+    `udm-boot.service` and the volume snapshot definitions `k8s-base`
+    installs (`packages/crds/snapshot-definitions.yaml`), which
+    `update_crds` writes from the upstream's tree at a tag.
 
 **Every workflow of this repository denies its jobs the Actions cache.**
 Each declares `cache-mode: none` for all its jobs and no job overrides
@@ -302,7 +301,10 @@ Each of these carries its reason, and these are accepted residuals:
     `update_crds` reads from Cilium's source tree at the tag of the release
     `chart-cilium` pins: nothing checks what the tag serves. What was read
     is committed as the bundle the CRD SDK is generated from, so a moved
-    tag arrives as a diff of that file in a pull request;
+    tag arrives as a diff of that file in a pull request. The volume
+    snapshot definitions are read the same way, at the tag
+    `image-snapshot-controller` pins, and a moved tag is a diff of the
+    committed file `k8s-base` installs;
 -   syncthing's source, the release's tarball at the version
     `docker/syncthing.conf` pins and renovate moves by pull request, under
     the release age. The recipe checks the tarball's signature against the

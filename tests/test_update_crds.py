@@ -35,7 +35,6 @@ import helm_repository
 import pinned_tools
 import process_sessions
 import pytest
-import requests
 import ruamel.yaml.main as ruamel_yaml_main
 import scratch_projects
 from committed_stack_files import StackFiles
@@ -48,11 +47,10 @@ from renovate_config import (
     reaches,
     renovate_config,
 )
-from requests.adapters import HTTPAdapter
 from tqdm import tqdm
 
 from kluster.lib import Refused
-from kluster.lib.versions import CHART, KUBERNETES, MANIFEST, SOURCE, TALOS, ChartPin, Floor, ProjectFile, Versions
+from kluster.lib.versions import CHART, IMAGE, KUBERNETES, MANIFEST, TALOS, ChartPin, Floor, ProjectFile, Versions
 from kluster.scripts.update_crds import cli, pins, record, sources, values
 from kluster.scripts.update_crds.values import (
     CustomResourceSpec,
@@ -320,7 +318,7 @@ def test_no_stack_file_overrides_a_pin_a_script_reads(committed_stack_files: Sta
         f'{path.name}: {key}'
         for path in stack_files
         for key in sources.read_config(path, required=False)
-        if key in {f'versions:{TALOS}', f'versions:{KUBERNETES}'}
+        if key in {f'versions:{TALOS}', f'versions:{KUBERNETES}', f'versions:{IMAGE}-{pins.SNAPSHOT_CONTROLLER}'}
         or key.startswith(tuple(f'versions:{kind}-' for kind in record.READ_KINDS))
     ]
     assert overriding == []
@@ -332,13 +330,14 @@ def test_the_record_is_the_pins_the_bundle_was_rendered_from() -> None:
     Renovate moves a pin and cannot run `update_crds`, so a bump arrives with
     the bundle and the SDK describing the release before it. This is what
     makes such a bump red until someone regenerates on its branch. Of the
-    Kubernetes release the record holds the minor, so a patch is no such bump.
+    Kubernetes release the record holds the minor, so a patch is no such bump,
+    and of the snapshot controller's image the tag.
     """
     written = json.loads((sources.bundle_path(ROOT / 'Pulumi.yaml').parent / record.FILE_NAME).read_text())
 
     assert written == record.record(ProjectFile(project_config())), (
-        'packages/crds was rendered from other chart or manifest pins, or for another minor of '
-        'versions:kubernetes, than Pulumi.yaml holds; run `mise x -- uv run update_crds`'
+        'packages/crds was written from other chart or manifest pins, for another minor of versions:kubernetes, '
+        'or at another tag of the snapshot controller, than Pulumi.yaml holds; run `mise x -- uv run update_crds`'
     )
 
 
@@ -741,7 +740,9 @@ def test_the_record_holds_what_the_script_reads_and_nothing_else() -> None:
 
     A chart that renders no definitions, has no floor, names no source tree and
     has no subchart recorded is installed by the stack and nothing more, so its
-    bump needs no regeneration and must not be held red waiting for one.
+    bump needs no regeneration and must not be held red waiting for one. No
+    more does a digest that moves under the snapshot controller's tag, which is
+    what the volume snapshot definitions are read at.
     """
     config = project_config()
     project = ProjectFile(config)
@@ -759,62 +760,13 @@ def test_the_record_holds_what_the_script_reads_and_nothing_else() -> None:
         moved = with_version(config, f'versions:chart-{name}', '99.0.0')
         assert record.record(ProjectFile(moved)) == before, name
 
-
-def test_a_source_pin_is_read_by_the_programs_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nothing is generated from a source pin, so a run fetches none of its files and its record ignores it.
-
-    A bump of one, or its removal, leaves the record as it is, so it is not
-    held red waiting for a regeneration that would change nothing.
-    """
-    config = project_config()
-    project = ProjectFile(config)
-    names = project.names(SOURCE)
-    # Not vacuous: the block pins a source.
-    assert names
-    before = record.record(project)
-    for name in names:
-        key = f'versions:{SOURCE}-{name}'
-        pin = cast('dict[str, dict[str, object]]', config[key])['value']
-        moved = dict(config) | {
-            key: {'value': pin | {'tag': 'v99.0.0', 'commit': '0' * 40, 'files': {'crd/other.yaml': '0' * 64}}}
-        }
-        assert record.record(ProjectFile(moved)) == before, name
-        assert record.record(ProjectFile({k: v for k, v in config.items() if k != key})) == before, name
-
-    fetched: list[str] = []
-
-    def send(_adapter: HTTPAdapter, request: requests.PreparedRequest, **_: object) -> requests.Response:
-        fetched.append(str(request.url))
-        raise AssertionError(f'a run fetched {request.url}')
-
-    def nothing(*_: object, **__: object) -> list[str]:
-        return []
-
-    def app_version(*_: object, **__: object) -> str:
-        return '99.0.0'
-
-    def subchart_app_versions(*_: object, **__: object) -> dict[str, str]:
-        return {}
-
-    def value_paths(*_: object, **__: object) -> ValuePaths:
-        return ValuePaths(paths=frozenset(), free_form=frozenset())
-
-    def find_helm() -> Path:
-        return tmp_path / 'helm'
-
-    # Below both ways a run fetches, `fetch_pinned`'s session and a bare `requests.get`.
-    monkeypatch.setattr(HTTPAdapter, 'send', send)
-    monkeypatch.setattr(sources, 'find_helm', find_helm)
-    monkeypatch.setattr(sources, 'chart_value_paths', value_paths)
-    monkeypatch.setattr(sources, 'chart_app_version', app_version)
-    monkeypatch.setattr(sources, 'subchart_app_versions', subchart_app_versions)
-    monkeypatch.setattr(sources, 'fetch_source_tree', nothing)
-    monkeypatch.setattr(cli, 'fetch_manifest', app_version)
-    monkeypatch.setattr(sources, 'render_chart', app_version)
-
-    _ = cli.collect_documents(tmp_path, project)
-
-    assert fetched == []
+    controller = Versions(project).image[pins.SNAPSHOT_CONTROLLER]
+    key = f'versions:{IMAGE}-{pins.SNAPSHOT_CONTROLLER}'
+    digest = f'sha256:{"0" * 64}'
+    released = dict(config) | {key: f'{controller.repository}:v99.0.0@{controller.digest}'}
+    rebuilt = dict(config) | {key: f'{controller.repository}:{controller.tag}@{digest}'}
+    assert record.record(ProjectFile(released)) != before
+    assert record.record(ProjectFile(rebuilt)) == before
 
 
 def test_a_chart_the_script_reads_only_for_its_floor_is_recorded() -> None:
@@ -942,15 +894,19 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
 
     The operator version of every chart the script reads is read, and the
     floors checked against it, before anything is rendered, and is handed back
-    by chart, with that of each subchart the script records; the source tree
-    is fetched at the ref its chart's pin names, the manifest through the
+    by chart, with that of each subchart the script records; Cilium's source
+    tree is fetched at its chart's version and the volume snapshot definitions'
+    at the tag of the controller's image, the manifest through the
     digest-checked fetch, exactly the charts that render definitions are
     rendered, each from its pin and for the Kubernetes release the block pins,
     and the value paths of every chart pin are read, each from its pin, and
     handed back by chart.
     """
     config = with_version(project_config(), 'versions:chart-cilium', '9.9.9')
-    project = ProjectFile(config | {'versions:kubernetes': 'v1.35.9'})
+    controller = f'registry.example.invalid/snapshot-controller:v8.8.8@sha256:{"0" * 64}'
+    project = ProjectFile(
+        config | {'versions:kubernetes': 'v1.35.9', f'versions:{IMAGE}-{pins.SNAPSHOT_CONTROLLER}': controller}
+    )
     versions = Versions(project)
     calls: list[str] = []
     helm = tmp_path / 'helm'
@@ -965,6 +921,10 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     def tree(source: pins.SourceTree, ref: str) -> list[str]:
         calls.append(f'tree {source.repo}@{ref}')
         return []
+
+    def files(repo: str, ref: str, paths: Sequence[str]) -> list[str]:
+        calls.append(f'files {repo}@{ref}')
+        return [f'{path}\n' for path in paths]
 
     def manifest(pin: object) -> str:
         calls.append(f'manifest {pin}')
@@ -986,10 +946,12 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(sources, 'chart_app_version', app_version)
     monkeypatch.setattr(sources, 'subchart_app_versions', subchart_app_versions)
     monkeypatch.setattr(sources, 'fetch_source_tree', tree)
+    monkeypatch.setattr(sources, 'fetch_files', files)
     monkeypatch.setattr(cli, 'fetch_manifest', manifest)
     monkeypatch.setattr(sources, 'render_chart', render)
 
-    _, declared, read_values = cli.collect_documents(tmp_path, project)
+    documents, declared, read_values = cli.collect_documents(tmp_path, project)
+    snapshots = cli.collect_snapshot_definitions(project)
 
     charts = [versions.chart[name] for name in project.names(CHART)]
     read = record.read_charts(project)
@@ -1004,7 +966,12 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
         )
         for position, name in enumerate(read, start=1)
     }
-    assert 'tree cilium/cilium@v9.9.9' in calls
+    assert [call for call in calls if call.startswith('tree')] == ['tree cilium/cilium@v9.9.9']
+    assert [call for call in calls if call.startswith('files')] == ['files kubernetes-csi/external-snapshotter@v8.8.8']
+    # Kept out of the bundle, whose definitions the SDK is generated from.
+    texts = [f'{path}\n' for path in pins.SNAPSHOT_FILES]
+    assert not set(documents) & set(texts)
+    assert snapshots == '\n---\n'.join(texts)
     assert [call for call in calls if call.startswith('manifest')] == [
         f'manifest {versions.manifest[name]}' for name in project.names(MANIFEST)
     ]
@@ -1290,24 +1257,9 @@ def test_the_manifest_manager_moves_the_release_and_its_digest_in_one_match() ->
     ]
 
 
-def test_the_source_manager_moves_the_tag_and_its_commit_in_one_match() -> None:
-    """The tag is the version and the commit its digest, so a bump moves both, through the tags data source.
-
-    Apart, a bump would land with the files fetched at the commit before it.
-    """
-    project = ProjectFile(project_config())
-    pins = [Versions(project).source[name] for name in project.names(SOURCE)]
-    assert pins
-
-    assert [(pin.datasource, pin.package, pin.value, pin.digest) for pin in read_by_renovate(SOURCE)] == [
-        ('github-tags', pin.repository, pin.tag, pin.commit) for pin in pins
-    ]
-
-
 #: The data sources the block's in-cluster pins are read through: the two chart
-#: managers', the manifest manager's, the source manager's and the image
-#: manager's.
-IN_CLUSTER_DATASOURCES = {'helm', 'docker', 'github-release-attachments', 'github-tags'}
+#: managers', the manifest manager's and the image manager's.
+IN_CLUSTER_DATASOURCES = {'helm', 'docker', 'github-release-attachments'}
 
 
 def in_cluster_rule(rules: list[Json5Object]) -> int:
@@ -1337,7 +1289,7 @@ def sibling_slugs(rules: list[Json5Object], index: int) -> set[str]:
 
 
 def test_the_in_cluster_rule_groups_what_the_block_managers_read() -> None:
-    """The group the chart, manifest, source and in-cluster image bumps travel in.
+    """The group the chart, manifest and in-cluster image bumps travel in.
 
     Matched by the file the managers read and the data sources they read
     through. The gateway's root filesystems are images in the same file, so
@@ -1353,7 +1305,7 @@ def test_the_in_cluster_rule_groups_what_the_block_managers_read() -> None:
 
     assert rule['matchFileNames'] == ['Pulumi.yaml']
     assert set(rule['matchDatasources']) == IN_CLUSTER_DATASOURCES
-    read_through = {pin.datasource for kind in (CHART, MANIFEST, SOURCE) for pin in read_by_renovate(kind)}
+    read_through = {pin.datasource for kind in (CHART, MANIFEST) for pin in read_by_renovate(kind)}
     assert read_through <= IN_CLUSTER_DATASOURCES
     assert in_cluster < gateway
 

@@ -44,12 +44,11 @@
   // routes the cluster only pulls are the container images, by tag and by
   // digest, and the Helm charts: the first rule under `packageRules` takes
   // the age off them. The age is set here rather than per route, so a
-  // route added later waits unless it is one of those. The definitions the
-  // cluster pulls from GitHub wait too, though the cluster only pulls them as
-  // it does a chart: the Gateway API definitions and the volume snapshot
-  // definitions, whose data sources, `github-release-attachments` and
-  // `github-tags`, the exemption does not name. The exemption is one rule keyed by data source
-  // alone, and a test holds the age to that shape.
+  // route added later waits unless it is one of those. The Gateway API
+  // definitions wait too, though the cluster only pulls them, as it does a
+  // chart: the exemption does not name their data source,
+  // `github-release-attachments`. The exemption is one rule keyed by data
+  // source alone, and a test holds the age to that shape.
   //
   // A data source that reports no release time cannot be aged, and two
   // waiting routes read such a source: the `deb` index the ZeroTier release
@@ -425,12 +424,12 @@
     {
       // Inside the cluster: the charts, the definitions and the container
       // images the in-cluster stacks install, read off the `versions:` block
-      // of `Pulumi.yaml` by the chart, manifest, source and image managers
-      // below and applied by a rollout. Matched by the file those
-      // managers read and the data sources they read through, which no other
-      // pin in the file shares but the gateway's root filesystems: those are
-      // images too, and the gateway rule further down takes them back into a
-      // group of their own.
+      // of `Pulumi.yaml` by the chart, manifest and image managers below
+      // and applied by a rollout. Matched by the file those managers read and
+      // the data sources they read through, which no other pin in the file
+      // shares but the gateway's root filesystems: those are images too, and
+      // the gateway rule further down takes them back into a group of their
+      // own.
       //
       // Position is load-bearing, as for the `jdx/mise-action` rule: this sits
       // *before* the gateway rule, so the later rule's group wins for the
@@ -443,7 +442,6 @@
         'helm',
         'docker',
         'github-release-attachments',
-        'github-tags',
       ],
       groupName: 'in-cluster charts and images',
       groupSlug: 'in-cluster',
@@ -489,9 +487,8 @@
       // The volume snapshot controller, which `k8s-base` declares as
       // resources after the release's own files rather than applying them
       // (`components/backup/snapshots.py`), so a bump says to re-read them.
-      // Its image and the definitions' source pin travel in the in-cluster
-      // group, and the note joins that pull request, since this rule names
-      // no group.
+      // The image travels in the in-cluster group, and the note joins that
+      // pull request, since this rule names no group.
       matchFileNames: [
         'Pulumi.yaml',
       ],
@@ -499,7 +496,7 @@
         'registry.k8s.io/sig-storage/snapshot-controller',
       ],
       prBodyNotes: [
-        'This moves the volume snapshot controller. Re-read `deploy/kubernetes/snapshot-controller/`, `cmd/snapshot-controller/main.go` and `pkg/features/features.go` in external-snapshotter at the new tag: a rule its account gains, a flag the Deployment\'s arguments name that is gone, or a feature gate `_FEATURE_GATES` turns off that is renamed, locked to its default or removed, moves `SnapshotController` in `src/kluster/components/backup/snapshots.py` with it. The controller exits at its start on a gate it does not know and on one set against a default it is locked to (`SetFromMap` in `main.go`), so any of the three crash-loops it at the bump\'s `up`. `versions:source-external-snapshotter` moves to the same tag, and where one of its files changed between the two tags, the new sha256 is a person\'s to record.',
+        'This moves the volume snapshot controller. Re-read `client/config/crd/`, `deploy/kubernetes/snapshot-controller/`, `cmd/snapshot-controller/main.go` and `pkg/features/features.go` in external-snapshotter at the new tag: a rule its account gains, a flag the Deployment\'s arguments name that is gone, or a feature gate `_FEATURE_GATES` turns off that is renamed, locked to its default or removed, moves `SnapshotController` in `src/kluster/components/backup/snapshots.py` with it. The controller exits at its start on a gate it does not know and on one set against a default it is locked to (`SetFromMap` in `main.go`), so any of the three crash-loops it at the bump\'s `up`. `update_crds`, run on this branch, reads the volume snapshot definitions at the new tag into `packages/crds/snapshot-definitions.yaml`, which `k8s-base` installs: review its diff. It reads the files `SNAPSHOT_FILES` in `src/kluster/scripts/update_crds/pins.py` names, so a kind the release added is installed once its file is named there.',
       ],
     },
     {
@@ -1878,26 +1875,6 @@
         'versions:manifest-[\\w-]+:\\s+value:\\s+repository: (?<depName>[\\w.-]+/[\\w.-]+)\\s+release: (?<currentValue>\\S+)\\s+asset: \\S+\\s+sha256: (?<currentDigest>[0-9a-f]{64})',
       ],
       datasourceTemplate: 'github-release-attachments',
-    },
-    {
-      // The source pins: files of a GitHub repository's tree, fetched at a
-      // commit, with the tag that commit carries beside it. The tag is the
-      // version and the commit its digest, captured in one match, so the
-      // `github-tags` data source -- which resolves a tag to the commit it
-      // names, as it does for an action pinned by commit -- moves the two
-      // together. The files' sha256s are not renovate's to compute, so a bump
-      // arrives with the old ones. Where a pinned file changed, every run of
-      // the program refuses the bump until a person records the new sha256 on
-      // the branch; where none did, the bump runs as it arrived
-      // (framework/pulumi.md §3.2).
-      customType: 'regex',
-      managerFilePatterns: [
-        '/^Pulumi\\.yaml$/',
-      ],
-      matchStrings: [
-        'versions:source-[\\w-]+:\\s+value:\\s+repository: (?<depName>[\\w.-]+/[\\w.-]+)\\s+tag: (?<currentValue>\\S+)\\s+commit: (?<currentDigest>[0-9a-f]{40})',
-      ],
-      datasourceTemplate: 'github-tags',
     },
     {
       // The image pins in the same project-level block. Each value is a whole

@@ -4,25 +4,26 @@ Renovate moves a chart or manifest pin in `Pulumi.yaml`, and cannot run
 `update_crds`, so a bump arrives with the bundle and the SDK generated from it
 still describing the release before it. The record is what makes that visible:
 `update_crds` writes beside the bundle every chart and manifest pin it read, as
-the file held it, with the minor of the Kubernetes release it rendered for, and
-a test holds the record to the block. A bump of one of those pins, or a move of
-`versions:kubernetes` onto another minor, is therefore red in `checks` until
-someone runs `update_crds` on the branch, and a bump of a chart pin the script
-reads nothing else from leaves this record as it is.
+the file held it, with the minor of the Kubernetes release it rendered for and
+the tag it read the volume snapshot definitions at, and a test holds the record
+to the block. A bump of one of those pins, a move of `versions:kubernetes` onto
+another minor, or a new release of the snapshot controller is therefore red in
+`checks` until someone runs `update_crds` on the branch, and a bump of a chart
+pin the script reads nothing else from leaves this record as it is.
 
 The chart and manifest pins are the kinds that carry what the bundle is
 rendered from (`READ_KINDS`): the chart pins it renders definitions from, the
 chart pins whose version names a source tree's ref, the chart pins carrying a
 floor it checks, the chart pins it records a subchart of
-(`pins.RECORDED_SUBCHARTS`), and every manifest pin. A source pin
-(`versions:source-<name>`) is not among them: what one installs is applied as
-its upstream wrote it, and no program declares an object of it, so nothing is
-generated from it and its bump leaves the record as it is.
+(`pins.RECORDED_SUBCHARTS`), and every manifest pin.
 
 `versions:kubernetes` is recorded by its minor alone, under a key of its own
 (`KUBERNETES_MINOR`) outside the `versions:` namespace, where an entry is a
 pin as the block holds it. A move within the minor leaves the record as it is
-(docs/framework/pulumi.md §4 says why the minor).
+(docs/framework/pulumi.md §4 says why the minor). The snapshot controller's
+image is recorded by its tag alone, under `SNAPSHOT_CONTROLLER_TAG`: the tag is
+what the definitions are read at, so a digest that moves under it leaves the
+record as it is.
 
 Beside the pin record, in a file of its own, the script records the operator
 version each chart it reads declares, its `Chart.yaml`'s `appVersion`, at the
@@ -59,13 +60,18 @@ FILE_NAME = 'rendered-from.json'
 
 #: The kinds of pin whose artifact the bundle is rendered from, or a chart
 #: whose facts the run checks. Of the kinds outside it the script reads the
-#: Kubernetes release alone, which the record holds by its minor
-#: (`KUBERNETES_MINOR`); no other reaches the bundle, so no stack file
-#: overriding one of its pins can part the bundle from what is installed.
+#: Kubernetes release, which the record holds by its minor
+#: (`KUBERNETES_MINOR`), and the snapshot controller's image, which it holds by
+#: its tag (`SNAPSHOT_CONTROLLER_TAG`); no other pin reaches a file the script
+#: writes, so no stack file overriding one can part such a file from what is
+#: installed.
 READ_KINDS = (CHART, MANIFEST)
 
 #: The record's key for the minor of `versions:kubernetes`, written `v<major>.<minor>`.
 KUBERNETES_MINOR = 'kubernetes-minor'
+
+#: The record's key for the tag the volume snapshot definitions were read at.
+SNAPSHOT_CONTROLLER_TAG = 'snapshot-controller-tag'
 
 #: Beside the pin record: the operator version each chart it reads declares.
 APP_VERSIONS_FILE_NAME = 'app-versions.json'
@@ -87,14 +93,17 @@ def read_charts(project: ProjectFile) -> list[str]:
 
 
 def record(project: ProjectFile) -> dict[str, object]:
-    """Every chart and manifest pin the script reads, as the file holds it, and the Kubernetes minor.
+    """Every chart and manifest pin the script reads, as the file holds it, the Kubernetes minor and the controller's tag.
 
     A pin is keyed as the file keys it. Each value is parsed on the way in, so
     a record is only ever written of a pin the program would accept.
     """
     versions = Versions(project)
     major, minor, _ = sources.version_tuple(versions.kubernetes)
-    entries: dict[str, object] = {KUBERNETES_MINOR: f'v{major}.{minor}'}
+    entries: dict[str, object] = {
+        KUBERNETES_MINOR: f'v{major}.{minor}',
+        SNAPSHOT_CONTROLLER_TAG: versions.image[pins.SNAPSHOT_CONTROLLER].tag,
+    }
     for name in read_charts(project):
         entries[f'{NAMESPACE}:{CHART}-{name}'] = project.structured(f'{CHART}-{name}')
     for name in project.names(MANIFEST):

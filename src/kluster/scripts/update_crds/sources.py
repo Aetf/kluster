@@ -1,9 +1,9 @@
 """Getting CRD YAML out of the pinned sources, without a cluster.
 
 Three shapes, because upstream ships CRDs three ways: inside a chart, as a
-release asset, and — Cilium — as YAML that exists only in the source tree.
-None of them reads a live cluster: what the bundle describes is the chart set
-this repository pins, not whatever happens to be installed somewhere.
+release asset, and as YAML that exists only in a source tree.
+None of them reads a live cluster: what the script writes describes the
+releases this repository pins, not whatever happens to be installed somewhere.
 
 The pins are read out of `Pulumi.yaml` (`kluster.lib.versions.read_project`),
 through the parser the stack program reads them with, so the script and the program cannot
@@ -29,11 +29,10 @@ from io import StringIO
 from pathlib import Path
 from typing import Any, cast
 
-import requests
 from ruamel.yaml import YAML
 from tqdm import tqdm
 
-from kluster.lib import Refused, stack_environment, workstation
+from kluster.lib import Refused, release_assets, stack_environment, workstation
 from kluster.lib.versions import ChartPin
 from kluster.scripts import manual_run
 from kluster.scripts.update_crds import pins, spellings
@@ -50,6 +49,7 @@ CRD_KIND = 'CustomResourceDefinition'
 YAML_SUFFIXES = ('.yaml', '.yml')
 
 _GITHUB_API = 'https://api.github.com'
+_GITHUB_RAW = 'https://raw.githubusercontent.com'
 
 
 @dataclass(frozen=True)
@@ -358,20 +358,25 @@ def fetch_source_tree(tree: SourceTree, ref: str) -> list[str]:
     documents: list[str] = []
     for path in tree.paths:
         log.info(f'Listing {tree.repo}@{ref}:{path}')
-        listing = requests.get(
+        listing = release_assets.fetch(
             f'{_GITHUB_API}/repos/{tree.repo}/contents/{path}',
             params={'ref': ref},
             headers={'Accept': 'application/vnd.github+json'},
-            timeout=60,
         )
-        _ = listing.raise_for_status()
         urls = yaml_file_urls(listing.json(), what=f'{tree.repo}@{ref}:{path}')
 
         log.info(f'Downloading {len(urls)} CRD files from {tree.repo}@{ref}:{path}')
         for url in tqdm(urls, desc=f'{tree.repo}:{path}'):
-            file = requests.get(url, timeout=60)
-            _ = file.raise_for_status()
-            documents.append(file.text)
+            documents.append(release_assets.fetch(url).content.decode())
+    return documents
+
+
+def fetch_files(repo: str, ref: str, paths: Sequence[str]) -> list[str]:
+    """Each file at its path in a repository's tree, at `ref`, in the order given; one the tree does not hold raises."""
+    documents: list[str] = []
+    for path in paths:
+        log.info(f'Downloading {repo}@{ref}:{path}')
+        documents.append(release_assets.fetch(f'{_GITHUB_RAW}/{repo}/{ref}/{path}').content.decode())
     return documents
 
 

@@ -6,7 +6,9 @@ turns the pins into CRD YAML without touching a cluster and the selection into
 the bundle, `cli` writes the bundle where the `packages:` block names it and
 regenerates the SDK from that block with `pulumi install`, and `record` writes
 beside the bundle the pins it was rendered from and the Kubernetes minor it was
-rendered for.
+rendered for. `cli` writes one file more beside it, which nothing is generated
+from: the volume snapshot definitions `k8s-base` installs
+(`kluster.lib.snapshot_definitions`).
 """
 
 from kluster.scripts.update_crds.cli import main

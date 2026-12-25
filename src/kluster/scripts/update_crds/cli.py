@@ -8,9 +8,10 @@ block of `Pulumi.yaml`; the run reads the operator version each chart it reads
 declares and checks the floors, reads the value paths every pinned chart has,
 renders the definitions for the Kubernetes release the block pins
 (`versions:kubernetes`), writes the bundle to the path the same file's
-`packages:` entry names, writes beside it the record of the pins it read, of
-the operator versions the charts declare and of the charts' value paths
-(`record`), and regenerates the SDK from that entry.
+`packages:` entry names, writes beside it the volume snapshot definitions, as
+upstream publishes them at the release of the snapshot controller's image, and
+the record of the pins it read, of the operator versions the charts declare and
+of the charts' value paths (`record`), and regenerates the SDK from that entry.
 """
 
 # `tqdm` is only partially typed.
@@ -31,7 +32,7 @@ from typing import TYPE_CHECKING
 
 from tqdm.contrib.logging import logging_redirect_tqdm
 
-from kluster.lib import Refused
+from kluster.lib import Refused, snapshot_definitions
 from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.versions import CHART, MANIFEST, ProjectFile, Versions, read_project
 from kluster.scripts.update_crds import pins, record, sources
@@ -113,6 +114,12 @@ def collect_documents(
         sources.render_chart(helm, chart, workdir=workdir, kube_version=versions.kubernetes) for chart in rendered
     )
     return documents, declared, value_paths
+
+
+def collect_snapshot_definitions(project: ProjectFile) -> str:
+    """The volume snapshot definitions as upstream wrote them, one stream, at the tag of the controller's image."""
+    tag = Versions(project).image[pins.SNAPSHOT_CONTROLLER].tag
+    return '\n---\n'.join(sources.fetch_files(pins.SNAPSHOT_REPOSITORY, tag, pins.SNAPSHOT_FILES))
 
 
 def find_pulumi() -> Path:
@@ -252,7 +259,7 @@ def _run(argv: list[str] | None) -> int:
         type=Path,
         help=(
             'select from an already rendered bundle instead of fetching the pinned sources, and regenerate '
-            'from it; no record is written, since the pins did not produce the bundle'
+            'from it; neither the record nor the volume snapshot definitions are written, since no pin is read'
         ),
     )
     args = parser.parse_args(argv)
@@ -273,6 +280,7 @@ def _run(argv: list[str] | None) -> int:
         project: ProjectFile | None = None
         declared: dict[str, sources.AppVersions] = {}
         value_paths: dict[str, ValuePaths] = {}
+        snapshots = ''
         if from_bundle is not None:
             log.info(f'Reading the rendered bundle from {from_bundle}')
             documents = [from_bundle.read_text()]
@@ -280,6 +288,7 @@ def _run(argv: list[str] | None) -> int:
             log.info(f'Reading the pins in {project_file}')
             project = read_project(project_file)
             documents, declared, value_paths = collect_documents(workdir, project)
+            snapshots = collect_snapshot_definitions(project)
 
         crds = sources.select_crds(documents)
         groups = sorted({crd.group for crd in crds})
@@ -295,6 +304,9 @@ def _run(argv: list[str] | None) -> int:
         _ = target.write_text(sources.dump_bundle(crds))
         log.info(f'Wrote the bundle to {target}')
         if project is not None:
+            written = target.parent / snapshot_definitions.FILE_NAME
+            _ = written.write_text(snapshots, encoding='utf-8')
+            log.info(f'Wrote the volume snapshot definitions to {written}')
             written = record.write(project, target.parent)
             log.info(f'Recorded the pins the bundle was rendered from in {written}')
             written = record.write_app_versions(project, declared, target.parent)
