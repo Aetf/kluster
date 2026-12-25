@@ -3278,6 +3278,11 @@ table replaces what legacy releases.
 | shoko | 0.8 GiB | 0.62 GiB | 1.5 GiB |
 | **Total** | **every peak at once: about 16.2 GiB** | **about 4.9 GiB** | |
 
+> **Updated:** 2026-12-25. Monitoring requests 1.2 GiB, not 0.7, and the
+> total is about 5.4 GiB. The request follows what its containers run at,
+> and the recent metrics store alone runs at 0.5.
+> [cluster/nodes.md](../cluster/nodes.md) §4.4 has the figure.
+
 A row of two figures under "Today, peak" gives what the application runs
 at and then its peak, and a row with no peak counts in the total at its
 request. The requests take under a sixth of the worker's 32 GiB, and

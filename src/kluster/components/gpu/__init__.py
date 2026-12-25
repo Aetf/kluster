@@ -65,7 +65,20 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.lib.k8s import LooserLevel, NodeRequirement, PodSecurity, Resources, helm_chart, namespace
+from kluster.lib.k8s import (
+    Cpu,
+    Estimate,
+    LooserLevel,
+    Measured,
+    Memory,
+    NodeClass,
+    NodeRequirement,
+    PodSecurity,
+    Resources,
+    Start,
+    helm_chart,
+    namespace,
+)
 from kluster.lib.versions import ChartPin
 from putils import Component
 
@@ -152,8 +165,58 @@ def gpu_request(
     return GpuRequest()
 
 
+#: The day the two controllers below were read over (cluster/nodes.md §4.4).
+_READ_OVER = '2026-12-24 14:10Z to 2026-12-25 14:10Z'
+
+#: NFD's master, which labels each node with the features its worker found.
+_NFD_MASTER_RESOURCES = Resources(
+    Memory(request=16, limit=128),
+    Cpu(request=10, limit=100),
+    Estimate(
+        "a reading on this cluster holds the requests and not the limits, since it was taken under the chart's 4Gi and "
+        f'under no CPU limit. Over {_READ_OVER}, on a control plane, its own memory had a median of 12.5 MiB and a '
+        'peak of 18.1 MiB, its working set peaked at 38.5 MiB, and its CPU rate had a 99th percentile of 0.0005 cores '
+        'and a peak of 0.0007. The memory limit holds its 50.9 MiB binary beside that peak, with over a third to '
+        "spare; its start's heap is unread. Its CPU is bounded and not read: its start on cp3 at 2026-12-20 23:52Z was "
+        'ready in 9 s, which on two cores is 18 CPU-seconds at most, or 180 s at the 100m limit, and its startup '
+        'probe allows 300'
+    ),
+)
+
+#: The Intel operator's manager.
+_OPERATOR_RESOURCES = Resources(
+    Memory(request=24, limit=120),
+    Cpu(request=10, limit=100),
+    Measured(
+        working_set=80.6,
+        memory_limit=120,
+        cpu=0.0034,
+        cpu_limit=100,
+        throttled=2.13,
+        kills=0,
+        nodes=(NodeClass.WORKER,),
+        window=_READ_OVER,
+        source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+        start=Start.bounded(
+            binary=55.2,
+            heap=19.0,
+            cpu_limit=100,
+            seconds=10,
+            nodes=(NodeClass.WORKER,),
+            window=55,
+            source='the start on the worker at 2026-12-25 09:17Z',
+        ),
+        note=(
+            'its own memory had a median of 21.6 MiB, and its CPU rate a 99th percentile of 0.0032 cores, each the '
+            'highest of its pods, which the requests are, rounded up. Its chart selects amd64 nodes, so it runs on '
+            'the worker alone'
+        ),
+    ),
+)
+
+
 def nfd_values() -> dict[str, object]:
-    """NFD's values: its post-delete cleanup, a hook, off, and its worker at the class per-node agents run at.
+    """NFD's values: its post-delete cleanup, a hook, off, its worker's priority class and its master's resources.
 
     The cleanup is a Helm hook, which `helm.v4.Chart` drops, so it is switched
     off rather than left to vanish (cluster-infra.md §1.2). It would remove
@@ -164,16 +227,22 @@ def nfd_values() -> dict[str, object]:
     The worker is a per-node agent its DaemonSet keeps on its node, which the
     chart leaves at no class, and so at 0, where a pod held to that node
     could preempt it.
+
+    Its garbage collector keeps the chart's figures, which hold no CPU limit.
+    The chart renders one set at `gc.resources.limits.cpu`, a path
+    `packages/crds/chart-values.json` does not hold until `TEMPLATE_READ`
+    (`kluster.scripts.update_crds.values`) declares it.
     """
     return {
         'postDeleteCleanup': False,
+        'master': {'resources': _NFD_MASTER_RESOURCES.rendered()},
         'worker': {'priorityClassName': conventions.NODE_AGENT_PRIORITY_CLASS},
     }
 
 
 def operator_values() -> dict[str, object]:
-    """The operator's values: the GPU's controller alone, of the device kinds it can run."""
-    return {'manager': {'devices': {'gpu': True}}}
+    """The operator's values: of the device kinds it can run, the GPU's controller alone; and its manager's resources."""
+    return {'manager': {'devices': {'gpu': True}}, 'resources': _OPERATOR_RESOURCES.rendered()}
 
 
 def gpu_values() -> dict[str, object]:

@@ -946,31 +946,24 @@ def _server(
         # filled the entry, so verifications still come at the pace of a burst.
         # The CPU limit is 2 cores, under which a verification finishes before
         # the next piles on; a tighter one stretches each, and those in flight
-        # at once grow until their buffers pass the memory limit. The memory
-        # limit puts `GOMEMLIMIT` plus one more verification's 128 MiB, 768
-        # MiB, under its threshold, from which the kernel all but stops the
-        # server (`Memory.threshold`): a soft limit the runtime can overshoot
+        # at once grow until their buffers pass the memory limit. The reason
+        # the memory limit is no lower: `GOMEMLIMIT` plus one more
+        # verification's 128 MiB, 768 MiB, stay under its threshold, 772.8
+        # MiB, from which the kernel all but stops the server
+        # (`Memory.threshold`), since the runtime can overshoot its soft limit
         # while a burst's buffers are all live.
         resources=Resources(
-            Memory(
-                request=96,
-                limit=848,
-                reason=(
-                    'its reading was taken under a 768 MiB limit, whose threshold is 700.8 MiB, and holds no burst of '
-                    'verifications: `GOMEMLIMIT` and one more in flight come to 768 MiB, which fits under the 772.8 '
-                    'MiB threshold of this limit'
-                ),
-            ),
-            Cpu(request=50, limit=2000),
+            Memory(request=96, limit=848),
+            Cpu(request=10, limit=2000),
             Measured(
-                working_set=214.5,
-                memory_limit=768,
-                cpu=0.020,
+                working_set=221.7,
+                memory_limit=848,
+                cpu=0.0025,
                 cpu_limit=2000,
                 throttled=0.02,
                 kills=0,
                 nodes=(NodeClass.WORKER,),
-                window='2026-12-04 05:05Z to 2026-12-05 00:59Z',
+                window='2026-12-24 14:10Z to 2026-12-25 14:10Z',
                 source=_READ_IN,
                 start=Start.bounded(
                     binary=54.4,
@@ -982,8 +975,10 @@ def _server(
                     source='the start on the worker at 2026-12-07 11:18Z',
                 ),
                 note=(
-                    'the window opens at the rollout of the 768Mi limit; under the 512Mi limit before it, '
-                    'the server was killed for memory at a working set of 483.6 MiB, having run into that limit'
+                    'its own memory had a median of 95.9 MiB, and its CPU rate a 99th percentile of 0.0024 cores, each '
+                    'the highest of its pods. That memory peaked at 163.3 MiB, so the day holds no burst of '
+                    'verifications, which its limits leave room for: under a 512Mi limit, before 2026-12-04 05:05Z, '
+                    'the server was killed for memory at a working set of 483.6 MiB'
                 ),
             ),
         ).requirements(),

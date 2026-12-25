@@ -36,11 +36,44 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.lib.k8s import helm_chart, namespace
+from kluster.lib.k8s import Cpu, Measured, Memory, NodeClass, Resources, Start, helm_chart, namespace
 from kluster.lib.versions import ChartPin, ImagePin
 from putils import Component
 
 __all__ = ('VolSync',)
+
+#: The controller's resources. A mover's are its claim's to state
+#: (`kluster.components.apps.storage`).
+_RESOURCES = Resources(
+    Memory(request=32, limit=1024),
+    Cpu(request=10, limit=1000),
+    Measured(
+        working_set=97.3,
+        memory_limit=1024,
+        cpu=0.0050,
+        cpu_limit=1000,
+        throttled=0,
+        kills=0,
+        nodes=(NodeClass.WORKER,),
+        window='2026-12-24 14:10Z to 2026-12-25 14:10Z',
+        source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+        start=Start.bounded(
+            binary=80.3,
+            heap=19.4,
+            cpu_limit=1000,
+            seconds=11,
+            nodes=(NodeClass.WORKER,),
+            window=55,
+            source='the start on the worker at 2026-12-25 09:17Z',
+        ),
+        note=(
+            'its own memory had a median of 24.9 MiB and a peak of 32.2 MiB, and its CPU rate a 99th percentile of '
+            '0.0046 cores, each the highest of its pods, which the requests are, rounded up. Its pod is held to no '
+            'node class, and the reading covers the worker alone. On a control plane its CPU is unread, and its limit '
+            "stands at two hundred times the worker's peak"
+        ),
+    ),
+)
 
 
 # -- A mover's class: a layer over an upstream gap -----------------------------
@@ -185,7 +218,7 @@ class VolSync(Component, pulumi_type='kluster:backup:VolSync'):
             namespace=self.namespace.metadata.name,
             # The chart's value for the whole reference, which it hands the
             # controller as the restic mover's image.
-            values={'restic': {'image': str(mover)}},
+            values={'restic': {'image': str(mover)}, 'resources': _RESOURCES.rendered()},
             opts=behind,
         )
         _mover_priority(f'{name}-mover-priority', opts=behind)

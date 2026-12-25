@@ -189,14 +189,14 @@ classes its objects fall into (§1.2):
     deletes is listed where the layer is written.
 6.  **Monitoring**: VictoriaMetrics (vmsingle + vmagent + vmalert) +
     grafana, PromQL-compatible replacement for the legacy
-    prometheus-operator stack at ~1/5 the RAM (nodes.md §4.4), from the
-    VictoriaMetrics stack chart, with metrics-server beside it, both in
-    the one monitoring component (`components/monitoring`). **The
-    scheduler places it** within one stated constraint, the home site
-    for a fact about nodes (declarative/workloads.md §1), which two pods
-    state: alertmanager posts to Home Assistant at Home Assistant's own
-    address, and vmagent scrapes the homelab host at its leg on the
-    cluster VLAN (below), neither of which a cloud node reaches
+    prometheus-operator stack, from the VictoriaMetrics stack chart,
+    with metrics-server beside it, both in the one monitoring component
+    (`components/monitoring`). **The scheduler places it** within one
+    stated constraint, the home site for a fact about nodes
+    (declarative/workloads.md §1), which two pods state: alertmanager
+    posts to Home Assistant at Home Assistant's own address, and vmagent
+    scrapes the homelab host at its leg on the cluster VLAN (below),
+    neither of which a cloud node reaches
     ([rfc-008](../rfc/rfc-008-workload-migration.md) §4.1). Each store,
     the two of metrics and the one of logs, is kept
     by its claim to the node the claim binds on, and runs at the held
@@ -206,8 +206,8 @@ classes its objects fall into (§1.2):
     free pod placed first leaves them pending. Every other pod is free.
     Held at home, vmagent reads no cloud node while the home site is
     down or cut off, so their series for that time are lost rather than
-    queued. **The stack's memory is planned at 0.7 GiB** (nodes.md
-    §4.4), at the home site, which rfc-008 §6.1 reserves as a request.
+    queued. **The stack's memory is planned at 1.2 GiB** (nodes.md
+    §4.4), at the home site, as the sum of its requests.
     Every container the component runs, its jobs' and the ones that
     restore each metrics store before it starts among them, takes a
     request and a limit of CPU and of memory from
@@ -656,7 +656,7 @@ classes its objects fall into (§1.2):
     flag in every node's machine configuration, which is `physical`'s,
     and a certificate approver on the closed list. **Alert
     delivery**: vmalert needs an Alertmanager-compatible sink — one
-    small alertmanager instance stays in the stack (a 28 Mi request with
+    small alertmanager instance stays in the stack (a 36 Mi request with
     its config reloader, earns its rent as the alerting spine). This is
     the **in-cluster half of the unified alert channel** (architecture.md §4.3): the tiers and the
     playbook convention of the CI-origin alerts, every rule carrying a

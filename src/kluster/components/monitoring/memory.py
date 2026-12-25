@@ -77,6 +77,12 @@ GRAFANA_GOGC = 50
 _READ_IN = "this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`"
 _READ_OVER = '2026-11-28 01:15Z to 2026-12-05 01:15Z'
 
+#: The day the standing containers were read again over. A row on it requests
+#: what the container ran at then (cluster/nodes.md §4.4): the median of its
+#: own memory and its 99th percentile CPU rate, each the highest of its pods
+#: and rounded up. Its note states both, and any request that is not one.
+_DAY_OVER = '2026-12-24 14:10Z to 2026-12-25 14:10Z'
+
 _JOB_START = Unprobed("a job's container, which no probe watches")
 
 #: Both node classes, which a reading covers where the scheduler placed its pods on each.
@@ -111,7 +117,7 @@ _GRAFANA_START = (
 
 #: Grafana itself, its Go runtime collecting at `GRAFANA_GOGC`. The chart sets
 #: its `GOMEMLIMIT` to the container's limit (grafana chart 12.7.3,
-#: `templates/_pod.tpl` L1482-1488), which is above the 588 MiB from which the
+#: `templates/_pod.tpl` L1482-1488), which is above the 590 MiB from which the
 #: kernel all but stops it (declarative/physical.md §2). So a query that needs
 #: more meets that threshold first, and the runtime, which collects harder only
 #: as it nears the limit, does not help before it. The readings stay under the
@@ -124,28 +130,17 @@ GRAFANA = Container(
     STACK_CHART,
     ('grafana', 'resources'),
     Resources(
-        Memory(
-            request=128,
-            limit=640,
-            reason=(
-                'its running reading was taken under a 384Mi limit and peaked at 94.5 % of it. That limit was also '
-                "its runtime's soft one, which collects harder as the heap nears it, so a peak this close to it "
-                f'cannot tell what Grafana needs from what its runtime held it to. In {_GRAFANA_START}, it peaked at '
-                "492.0 to 497.2 MiB, 322 to 325 MiB of it file pages, its binary's and the plugins', within 5 % of a "
-                '512Mi limit, under which it answered in 8.4 to 8.6 seconds. 640Mi holds that start with over a '
-                'quarter of it to spare, and its running need is an estimate until it is read again'
-            ),
-        ),
-        Cpu(request=80, limit=750),
+        Memory(request=144, limit=640),
+        Cpu(request=15, limit=750),
         Measured(
-            working_set=363.0,
-            memory_limit=384,
-            cpu=0.0537,
+            working_set=484.7,
+            memory_limit=640,
+            cpu=0.0154,
             cpu_limit=750,
             throttled=0,
             kills=0,
-            nodes=_BOTH,
-            window=_READ_OVER,
+            nodes=(NodeClass.WORKER,),
+            window=_DAY_OVER,
             source=_READ_IN,
             start=Start(
                 memory=497.2,
@@ -158,6 +153,11 @@ GRAFANA = Container(
                     'under a 640Mi and a 750m limit; its liveness probe waits 60 seconds and then allows ten '
                     'failures ten seconds apart'
                 ),
+            ),
+            note=(
+                'its own memory had a median of 141.4 MiB, so most of the working set is page cache, and its CPU rate '
+                f'a 99th percentile of 0.0138 cores. Its pod is held to no node class: over {_READ_OVER} it ran on '
+                'both under the same CPU limit, and its rate peaked at 0.0537 cores'
             ),
         ),
     ),
@@ -323,10 +323,13 @@ LOG_AGENT = Container(
         Memory(request=48, limit=128),
         Cpu(request=10, limit=200),
         Estimate(
-            'no reading on this cluster covers it, since the agent is new to it. It reads and sends on what its '
-            "node's containers write, a few MiB a day on a control plane and under 20 MiB on the worker; its CPU "
-            'request is the 10m floor a request takes (cluster/nodes.md §4.4), and its limits leave room for the '
-            'backlog it reads at its first start on a node and sends after a time the store was away'
+            'a reading on this cluster holds its requests and not its limits, since its start is unread. Over '
+            f'{_DAY_OVER} its own memory had a median of 23.4 MiB, and its CPU rate a 99th percentile of 0.0141 cores '
+            'on the worker and 0.0028 on a control plane, each the highest of its pods. One figure serves every node, '
+            "so the CPU request is the 10m floor a request takes (cluster/nodes.md §4.4): the worker's would take 5m "
+            'more from each control plane. The memory request is about twice the median, since what it holds while it '
+            'sends a backlog is unread. Its limits leave room for the backlog it reads at its first start on a node '
+            'and sends after a time the store was away'
         ),
     ),
 )
@@ -431,52 +434,51 @@ RECENT_QUERY_LOGGED = RECENT_QUERY_BOUND // 4
 
 #: The recent store's vmsingle, in the stack chart. Its caches, about half of
 #: its memory, are each sized as a share of 60 % of its limit (the
-#: `-memory.allowedPercent` default) and follow the limit up, so its request is
-#: met through its limit.
+#: `-memory.allowedPercent` default) and follow the limit up, so its request
+#: holds at this limit alone.
+#:
+#: The reason its limit is no lower: memory of its own cannot be reclaimed, so
+#: past the kubelet's threshold under the limit, 974 MiB, the kernel would all
+#: but stop the store for as long as it held it (declarative/physical.md §2),
+#: and every alert is evaluated from this store. No bound holds the sum of its
+#: caches: the shares sum to over 840 MiB (`vm_cache_size_max_bytes`). So the
+#: fit rests on what they are read to hold, which wide queries asked by hand
+#: took from 385 to 520 MiB on 2026-12-20. That rise, beside the highest peak
+#: of its own memory read, 678 MiB over the 7 days to 2026-12-19 18:00Z
+#: under a 768Mi limit, and the 89 MiB that `RECENT_QUERIES_AT_ONCE` queries of
+#: one selector at `RECENT_QUERY_BOUND` took of the same release over 61,000
+#: synthetic series, come to about 900 MiB.
 _RECENT_STORE = Container(
     'vmsingle',
     STACK_CHART,
     ('vmsingle', 'spec', 'resources'),
     Resources(
-        Memory(
-            256,
-            1024,
-            reason=(
-                'its working set ran into the 512Mi limit its reading was taken under, and under a 768Mi limit its '
-                'resident memory peaked at 678 MiB over the 7 days to 2026-12-19 18:00Z. That is 39 MiB short of the '
-                '717 MiB from which the kubelet slows it at that limit (declarative/physical.md §2). Memory of its '
-                'own cannot be reclaimed, so past that threshold the kernel would all but stop the store for as '
-                'long as it held it, and every alert is evaluated from this store. At 1024Mi the threshold is '
-                '947 MiB. Its caches follow the limit up, and no bound holds their sum: each is a share of 60 % of '
-                'the limit, and the shares sum to over 840 MiB (`vm_cache_size_max_bytes`). So the fit rests on what '
-                'they are read to hold, which wide queries asked by hand took from 385 to 520 MiB on 2026-12-20. That '
-                'rise beside the 7-day peak, which was read under the smaller limit, and the 89 MiB that '
-                f'{RECENT_QUERIES_AT_ONCE} queries of one selector at the bound of {RECENT_QUERY_BOUND} MiB took of the '
-                'same release over 61,000 synthetic series, come to about 900 MiB, an estimate until the caches are '
-                'read again'
-            ),
-        ),
+        Memory(request=528, limit=1024),
         _STORE_CPU,
         Measured(
-            working_set=501.0,
-            memory_limit=512,
-            cpu=0.1172,
+            working_set=799.8,
+            memory_limit=1024,
+            cpu=0.0750,
             cpu_limit=500,
-            throttled=1.07,
+            throttled=1.54,
             kills=0,
             nodes=(NodeClass.WORKER,),
-            window=_READ_OVER,
+            window=_DAY_OVER,
             source=_READ_IN,
             start=Start.bounded(
                 binary=26.4,
-                heap=405.5,
+                heap=511.0,
                 cpu_limit=500,
                 seconds=1,
                 nodes=(NodeClass.WORKER,),
                 window=600,
-                source='the start on the worker at 2026-12-07 05:19Z',
+                source='the start on the worker at 2026-12-25 09:17Z',
             ),
-            note=_STORE_NODES,
+            note=(
+                'its own memory had a median of 520.8 MiB and a peak of 607.8 MiB. Its CPU request is not this '
+                "window's, whose 99th percentile was 0.0606 cores, but the one it shares with the history store. "
+                + _STORE_NODES
+            ),
         ),
     ),
 )
@@ -699,26 +701,28 @@ CONTAINERS: tuple[Container, ...] = (
         STACK_CHART,
         ('vmagent', 'spec', 'resources'),
         Resources(
-            Memory(64, 256),
+            Memory(96, 256),
             Cpu(
                 request=55,
                 limit=200,
                 reason=(
                     'its throttled periods are the bursts in which it parses a scrape. Its busiest five minutes '
-                    'averaged 0.0437 cores, 13 CPU-seconds, which at the 200m limit take at most 66 of those 300 '
-                    'seconds, so a burst is stretched by seconds within the 30-second interval its scrapes repeat '
-                    'at, and the throttling is no reason for a higher limit'
+                    'averaged 0.0548 cores, under 17 CPU-seconds, which at the 200m limit take at most 83 of those '
+                    '300 seconds, so a burst is stretched by seconds within the 30-second interval its scrapes '
+                    'repeat at. Nor does it cost a scrape: of the 28 that timed out in the window, 27 fell in one '
+                    "half hour, on the control planes' targets, which the worker reaches between the two sites. So "
+                    'the throttling is no reason for a higher limit'
                 ),
             ),
             Measured(
-                working_set=134.7,
+                working_set=140.4,
                 memory_limit=256,
-                cpu=0.0437,
+                cpu=0.0548,
                 cpu_limit=200,
-                throttled=10.88,
+                throttled=16.21,
                 kills=0,
-                nodes=_BOTH,
-                window=_READ_OVER,
+                nodes=(NodeClass.WORKER,),
+                window=_DAY_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
                     binary=21.2,
@@ -729,6 +733,10 @@ CONTAINERS: tuple[Container, ...] = (
                     window=45,
                     source='the start on the worker at 2026-11-29 11:11Z',
                 ),
+                note=(
+                    'its own memory had a median of 90.9 MiB, and its CPU rate a 99th percentile of 0.0534 cores. Its '
+                    'pod is held to the home site, where the worker is'
+                ),
             ),
         ),
     ),
@@ -738,26 +746,34 @@ CONTAINERS: tuple[Container, ...] = (
         STACK_CHART,
         ('vmalert', 'spec', 'resources'),
         Resources(
-            Memory(12, 64),
+            Memory(32, 64),
             Cpu(request=10, limit=200),
             Measured(
-                working_set=49.7,
+                working_set=52.5,
                 memory_limit=64,
                 cpu=0.0042,
                 cpu_limit=200,
-                throttled=0.01,
+                throttled=0,
                 kills=0,
-                nodes=_BOTH,
-                window=_READ_OVER,
+                nodes=(NodeClass.CONTROL_PLANE,),
+                window=_DAY_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
                     binary=25.7,
                     heap=14.9,
                     cpu_limit=200,
                     seconds=12,
-                    nodes=(NodeClass.WORKER,),
+                    nodes=_BOTH,
                     window=45,
-                    source='the start on the worker at 2026-12-13 01:33Z',
+                    source=(
+                        'the start on the worker at 2026-12-13 01:33Z, and the one on cp1 at 2026-12-21 01:34Z, in '
+                        "12 s each; its heap the worker's start's"
+                    ),
+                ),
+                note=(
+                    'its own memory had a median of 28.8 MiB, and its CPU rate a 99th percentile of 0.0039 cores. Its '
+                    f'pod is held to no node class: over {_READ_OVER} it ran on both under the same limits, its '
+                    'working set peaking at 49.7 MiB and its rate at 0.0042 cores'
                 ),
             ),
         ),
@@ -769,17 +785,17 @@ CONTAINERS: tuple[Container, ...] = (
         STACK_CHART,
         ('alertmanager', 'spec', 'resources'),
         Resources(
-            Memory(16, 128),
+            Memory(24, 128),
             Cpu(request=10, limit=100),
             Measured(
-                working_set=52.1,
+                working_set=53.7,
                 memory_limit=128,
-                cpu=0.0011,
+                cpu=0.0013,
                 cpu_limit=100,
-                throttled=1.57,
+                throttled=0.77,
                 kills=0,
                 nodes=(NodeClass.WORKER,),
-                window=_READ_OVER,
+                window=_DAY_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
                     binary=39.4,
@@ -790,7 +806,10 @@ CONTAINERS: tuple[Container, ...] = (
                     window=45,
                     source='the start on the worker at 2026-11-29 11:11Z',
                 ),
-                note='its pod is held to the home site, where the worker is',
+                note=(
+                    'its own memory had a median of 19.1 MiB, and its CPU rate a 99th percentile of 0.0012 cores. Its '
+                    'pod is held to the home site, where the worker is'
+                ),
             ),
         ),
     ),
@@ -802,28 +821,17 @@ CONTAINERS: tuple[Container, ...] = (
         STACK_CHART,
         ('victoria-metrics-operator', 'resources'),
         Resources(
-            Memory(
-                48,
-                192,
-                reason=(
-                    'its running reading was taken under a 128Mi limit, on the control planes. A start faults in '
-                    'the pages of its 84.8 MiB binary beside its heap, whose peak over its start on the worker at '
-                    '2026-12-13 05:42Z was 49.9 MiB: 134.7 MiB in all, over the 128Mi limit, under which a start '
-                    'with its binary out of the page cache would read it back from disk at its 100m CPU limit, '
-                    'with 35 seconds to answer before its liveness probe kills it. 192Mi holds them with over a '
-                    'third to spare'
-                ),
-            ),
+            Memory(56, 192),
             Cpu(request=20, limit=100),
             Measured(
-                working_set=65.1,
-                memory_limit=128,
-                cpu=0.0096,
+                working_set=73.1,
+                memory_limit=192,
+                cpu=0.0079,
                 cpu_limit=100,
-                throttled=2.77,
+                throttled=3.70,
                 kills=0,
                 nodes=(NodeClass.CONTROL_PLANE,),
-                window=_READ_OVER,
+                window=_DAY_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
                     binary=84.8,
@@ -839,48 +847,49 @@ CONTAINERS: tuple[Container, ...] = (
                     ),
                 ),
                 note=(
-                    'its pod is held to no node class, and the reading covers the control planes alone. On the '
-                    'worker its memory is unread too: what it holds is the objects it watches, which do not depend '
-                    "on its node, beside what its Go runtime adds for the worker's sixteen CPUs where a control "
-                    'plane has two (cluster/nodes.md §4.4), and its limit leaves that room at twice its peak. Its '
-                    'CPU there is unread, and its limit stands ten times over its peak on a control plane'
+                    'its own memory had a median of 55.5 MiB. Its CPU request stands above the 99th percentile of its '
+                    'rate, 0.0058 cores. Its pod is held to no node class, and the reading covers the control planes '
+                    'alone. On the worker its memory is unread too: what it holds is the objects it watches, which do '
+                    "not depend on its node, beside what its Go runtime adds for the worker's sixteen CPUs where a "
+                    'control plane has two (cluster/nodes.md §4.4), and its limit leaves that room at over twice its '
+                    'peak. Its CPU there is unread, and its limit stands over ten times its peak on a control plane'
                 ),
             ),
         ),
     ),
-    # Its CPU is a relist of every object it reports on.
     Container(
         'kube-state-metrics',
         STACK_CHART,
         ('kube-state-metrics', 'resources'),
         Resources(
-            Memory(48, 160),
-            Cpu(request=270, limit=400),
+            Memory(56, 160),
+            Cpu(request=10, limit=400),
             Measured(
-                working_set=59.9,
+                working_set=68.8,
                 memory_limit=160,
-                cpu=0.0042,
+                cpu=0.0075,
                 cpu_limit=400,
-                throttled=0.02,
+                throttled=0,
                 kills=0,
-                nodes=(NodeClass.WORKER,),
-                window='2026-12-04 04:47Z to 2026-12-05 01:26Z',
+                nodes=(NodeClass.CONTROL_PLANE,),
+                window=_DAY_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
                     binary=57.3,
-                    heap=61.4,
+                    heap=65.6,
                     cpu_limit=400,
                     seconds=11,
-                    nodes=(NodeClass.WORKER,),
+                    nodes=_BOTH,
                     window=25,
-                    source='the start on the worker at 2026-12-08 17:55Z',
+                    source=(
+                        "the slower of its two starts, the worker's at 2026-12-08 17:55Z, beside cp2's at 2026-12-24 "
+                        '09:13Z in 10 s, whose heap is the higher; its binary the amd64 one, the larger'
+                    ),
                 ),
                 note=(
-                    'the window opens at the rollout of the 160Mi limit; under the 64Mi limit before it, its working '
-                    'set reached 62.9 MiB and it was killed for memory there, having run into that limit. Its pod is '
-                    'held to no node class, so it may run on the control planes, and the reading covers the worker '
-                    'alone, which holds there too: its working set is the cluster objects it keeps, which do not '
-                    'depend on the node it runs on, and its CPU peak is about a hundredth of its limit'
+                    'its own memory had a median of 52.4 MiB, and its CPU rate a 99th percentile of 0.0028 cores. Its '
+                    'pod is held to no node class: from 2026-12-04 04:47Z to 2026-12-05 01:26Z it ran on the worker '
+                    'under the same limits, its working set peaking at 59.9 MiB and its rate at 0.0042 cores'
                 ),
             ),
         ),
@@ -897,21 +906,24 @@ CONTAINERS: tuple[Container, ...] = (
                 request=10,
                 limit=200,
                 reason=(
-                    "its reading was taken under a 50m limit, which throttled 57 % of its periods: a scrape's burst, "
-                    "about a tenth of a CPU-second at its five-minute rate's peak, was cut into some twenty periods "
-                    'at that limit, a need the limit cut. 200m takes a burst in five periods and is a tenth of a '
-                    "control plane's two cores, an estimate until it is read again"
+                    "its throttled periods are the bursts of its scrapes. Over its busiest five minutes, the worker's, "
+                    'a scrape cost under 0.18 CPU-seconds, which at the 200m limit take under a second of the ten a '
+                    "scrape is given, and the worker's longest took 0.93 s. The longest on cp1 and cp3 took 10.0 and "
+                    "9.8 s, and not by the limit: a control plane's busiest five minutes hold 0.51 CPU-seconds, which "
+                    'take 2.6 s at 200m were they all one scrape. A scrape has nobody waiting on it, and '
+                    "200m is a tenth of a control plane's two cores, which etcd shares, so the throttling is no "
+                    'reason for a higher limit'
                 ),
             ),
             Measured(
-                working_set=35.3,
+                working_set=35.5,
                 memory_limit=48,
-                cpu=0.0034,
-                cpu_limit=50,
-                throttled=57.01,
+                cpu=0.0057,
+                cpu_limit=200,
+                throttled=22.20,
                 kills=0,
                 nodes=_BOTH,
-                window=_READ_OVER,
+                window=_DAY_OVER,
                 source=_READ_IN,
                 start=Start.bounded(
                     binary=22.6,
@@ -924,6 +936,11 @@ CONTAINERS: tuple[Container, ...] = (
                         "the slowest of its four pods' starts, on cp1 at 2026-12-13 05:41Z, and the highest of "
                         "their heaps, the worker's start's at 2026-12-05 10:43Z"
                     ),
+                ),
+                note=(
+                    'its own memory had a median of 11.5 MiB, and its CPU rate a 99th percentile of 0.0042 cores. '
+                    "Every figure is the worker's; a control plane's highest were 14.4 MiB, 0.0017 cores and 18.24 % "
+                    'of the periods throttled'
                 ),
             ),
         ),

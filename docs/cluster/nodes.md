@@ -1014,7 +1014,8 @@ uses, and no memory the guest frees returns to the host.
     the size it has before the migration waves; disk on local NVMe.
     The 32 GiB is twice what the workload set the waves bring home comes
     to with every peak at once, about 16 GiB, against requests of about
-    4.9 GiB (rfc-008 §6.1): requests are sized from what each
+    5.4 GiB (rfc-008 §6.1's 4.9, with monitoring at the 1.2 GiB §4.4
+    plans rather than 0.7): requests are sized from what each
     application runs at, and the peaks are the maxima the legacy cluster
     read, a reference for each limit rather than the limit (migration.md
     §0 rule 7). Two of them understate their application: a backlog of
@@ -1152,14 +1153,14 @@ answered with `kubectl top` on the legacy cluster (2026-08-22), of
 | Infra component | Measured | Fate in the new cluster |
 | --- | --- | --- |
 | k3s server + containerd (host procs) | ~1.7 GiB | CP moved cloud-side; the homelab VM keeps only kubelet+containerd (~0.5 GiB). The CP cost re-appears as ~2–2.5 GiB × 3 on the cloud nodes — paid out of OCI RAM, not out of the homelab host |
-| Monitoring (prometheus 948 Mi, grafana 428 Mi, exporters/operator/alertmanager ~200 Mi) | ~1.6 GiB | **switch to VictoriaMetrics** (vmsingle + vmagent + vmalert): PromQL-compatible, typically ~1/5 the RAM at this scale; grafana stays. Target ≤0.7 GiB, planned as requests at the home site: 0.65 GiB of them, against 0.9 GiB of working set measured 2026-11-17 under the charts' defaults, Grafana's pod 0.3 GiB of it. metrics-server, which the monitoring component installs beside it, is counted in the kube-system row below |
-| Monitoring's history store (none on the legacy cluster) | — | **a line of its own**, the second vmsingle that keeps the comparison's series for two years (declarative/cluster-infra.md §1 item 6): a 150 Mi request beside monitoring's ≤0.7 GiB. Derived from the recent store's 225 Mi at 171,229 series, read 2026-11-17: the history holds 5,000–6,000 of them, so what it takes is the process's floor rather than its series' |
-| Monitoring's log store (none on the legacy cluster) | — | **a line of its own**, the `VLSingle` that keeps the lines it is sent for 31 days (declarative/cluster-infra.md §1 item 6): a 64 Mi request beside monitoring's ≤0.7 GiB and the history store's 150 Mi, what it ran at once the agents' backlog was in, read 2026-12-12. Its caches are bounded at 307 Mi by a flag of their own rather than at a share of its limit, so its 1 GiB limit leaves the rest to a burst of lines, such as that backlog, which killed it under a 512 Mi limit |
-| Monitoring's log agents (none on the legacy cluster) | — | **a line of its own**, the `vlagent` on every node that sends the log store each line its node's containers write: a 48 Mi request on each node, the worker's one of them at the home site. An estimate, for a process that reads and sends a few megabytes a day on a control plane and under 20 on the worker, until a soak reads it |
+| Monitoring (prometheus 948 Mi, grafana 428 Mi, exporters/operator/alertmanager ~200 Mi) | ~1.6 GiB | **switch to VictoriaMetrics** (vmsingle + vmagent + vmalert): PromQL-compatible; grafana stays. Planned at 1.2 GiB of requests at the home site, the sum of the component's rows (`components/monitoring/memory.py`) but for the lines of their own below, the recent store's 528 Mi the largest of them. metrics-server, which the monitoring component installs beside it, is counted in the kube-system row below |
+| Monitoring's history store (none on the legacy cluster) | — | **a line of its own**, the second vmsingle that keeps the comparison's series for two years (declarative/cluster-infra.md §1 item 6): a 150 Mi request beside monitoring's line. Derived from the recent store's 225 Mi at 171,229 series, read 2026-11-17: the history holds 5,000–6,000 of them, so what it takes is the process's floor rather than its series' |
+| Monitoring's log store (none on the legacy cluster) | — | **a line of its own**, the `VLSingle` that keeps the lines it is sent for 31 days (declarative/cluster-infra.md §1 item 6): a 64 Mi request beside monitoring's line and the history store's 150 Mi, what it ran at once the agents' backlog was in, read 2026-12-12. Its caches are bounded at 307 Mi by a flag of their own rather than at a share of its limit, so its 1 GiB limit leaves the rest to a burst of lines, such as that backlog, which killed it under a 512 Mi limit |
+| Monitoring's log agents (none on the legacy cluster) | — | **a line of its own**, the `vlagent` on every node that sends the log store each line its node's containers write: a 48 Mi request on each node, the worker's one of them at the home site. Its own memory had a median of 23.4 Mi over the 24 hours to 2026-12-25 14:10Z, the highest of its pods, and the request is about twice that, since what it holds while it sends a backlog is unread |
 | Shared-JuiceFS stack (CSI ×5, redis, 4 mount pods) | ~1.0 GiB | gone by design: no CSI driver, no shared metadata store, and no workload mounts JuiceFS (storage.md §6). A workload admitted later brings its own sidecar mount, **budgeted honestly at 0.5–1 GiB requests** — root cause (b) of the legacy instability was starving exactly this process |
 | Everything else in kube-system (coredns, metrics-server, cert-manager, sealed-secrets, nfd, local-path, reloader) | ~0.45 GiB | kept as-is — **sealed-secrets stays** (the secret-management model is unchanged from kluster-code); only the JuiceFS dashboard is dropped |
 | CNPG operator + traefik | ~0.3 GiB | CNPG stays; traefik → the two Envoy gateways (similar) |
-| **Total** | **~5 GiB (~30%)** | **projected ~3.65 GiB** |
+| **Total** | **~5 GiB (~30%)** | **projected ~4.15 GiB** |
 
 **How a container's figures are sized.** A memory request is what the
 container runs at: its anonymous memory as the kubelet reports it,
@@ -1180,10 +1181,10 @@ the threshold. The limits are not planned
 against the rows above: a limit bounds a peak, the peaks do not fall
 together, and the home site's ceiling is rfc-008 §6.1's. A CPU request
 is the container's p99 five-minute rate over 24 hours, the highest of
-its pods (monitoring's read on 2026-11-20), rounded up to a multiple of
-5m and at no less than 10m; its limit is above that reading's peak. A
-CPU limit is read against the share of the container's CFS periods the
-kernel throttled (`container_cpu_cfs_throttled_periods_total` over
+its pods, rounded up to a multiple of 5m and at no less than 10m; its
+limit is above that reading's peak. A CPU limit is read against the
+share of the container's CFS periods the kernel throttled
+(`container_cpu_cfs_throttled_periods_total` over
 `container_cpu_cfs_periods_total`), not against its five-minute rate,
 which averages away the bursts a limit cuts: at a 200m limit the
 portal's five-minute rate peaked at 0.046 cores while 9 % of its

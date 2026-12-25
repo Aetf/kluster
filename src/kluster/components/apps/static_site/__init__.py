@@ -363,7 +363,8 @@ _SYNC_RESOURCES = Resources(
             "its throttled periods are the sidecar's fetches, one each `_SYNC_PERIOD`; no reading covers the clone "
             'before the server starts. Its busiest five minutes averaged 0.0186 cores, under 5.6 '
             'CPU-seconds, which at the 250m limit take at most 23 of those 300 seconds, so a sync is stretched by '
-            'seconds, inside its period, and on a control plane the limit leaves the rest of its two cores to etcd: '
+            'seconds, inside its period. Nobody waits for it: a timer starts it, and a push waits out the period '
+            'whatever a sync takes. On a control plane the limit leaves the rest of its two cores to etcd, so '
             'the throttling is no reason for a higher limit'
         ),
     ),
