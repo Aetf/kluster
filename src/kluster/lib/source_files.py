@@ -22,16 +22,19 @@ from kluster.lib.versions import SourcePin
 
 __all__ = ('fetch_pinned', 'fetch_source_files')
 
-#: How many times one request is sent again after a transport error. The
-#: errors worth outwaiting, a connection dropped on the way or one server of
-#: many failing, are gone within seconds, and these spread over about six. An
-#: outage that lasts longer fails the run that met it, which is run again. Few,
+#: How many times one request is sent again after a transport error. Few,
 #: because a server that never answers costs each attempt its whole timeout.
 RETRIES = 3
 
-#: The longest a server's `Retry-After` is waited out, in seconds: the minute a
-#: rate limit is commonly metered over. Without it `urllib3` waits as long as
-#: the server names, up to six hours.
+#: What spaces the retries, in seconds: `urllib3` sends the first at once, the
+#: second after twice this and the third after four times this. So the last
+#: attempt comes a minute of waits after the first, and a server that answers
+#: again by then fails no run.
+BACKOFF = 10
+
+#: The longest a server's `Retry-After` is waited out, in seconds. GitHub asks a
+#: client it limits to send nothing sooner, and `urllib3` alone waits up to six
+#: hours.
 RETRY_AFTER_MAX = 60
 
 #: What is sent again: a connection that is not made, one that ends or falls
@@ -42,7 +45,7 @@ RETRY_AFTER_MAX = 60
 TRANSPORT_RETRY = Retry(
     total=RETRIES,
     status_forcelist=frozenset({429, *range(500, 600)}),
-    backoff_factor=1,
+    backoff_factor=BACKOFF,
     retry_after_max=RETRY_AFTER_MAX,
     raise_on_status=False,
 )

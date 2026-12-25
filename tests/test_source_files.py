@@ -216,3 +216,20 @@ def test_a_retry_after_is_waited_out_no_longer_than_the_bound(server: Server, sl
 
     assert fetch(server) == FILE.decode()
     assert slept == [7, source_files.RETRY_AFTER_MAX]
+
+
+def test_a_server_short_of_connections_for_half_a_minute_fails_no_fetch(
+    monkeypatch: pytest.MonkeyPatch, server: Server
+) -> None:
+    """The server answers once half a minute has been waited, and no sooner; its `Retry-After` of 0 names no wait."""
+    server.answers = [Answer(503, {'Retry-After': '0'})]
+    waited: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        waited.append(seconds)
+        if sum(waited) >= 30:
+            server.answers = [Answer()]
+
+    monkeypatch.setattr(retry, 'time', SimpleNamespace(sleep=sleep))
+
+    assert fetch(server) == FILE.decode()
