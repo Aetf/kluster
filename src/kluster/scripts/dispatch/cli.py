@@ -12,11 +12,12 @@
                    [--operator-word <quote> [--past <check>...] [--step <what a preview of physical showed>]]
     dispatch merge --land
     dispatch hold <issue> (<why> | --lift [<why>])
+    dispatch push <branch> [--drop]
     dispatch say <to> (<text> | --body-file <file>)
     dispatch listen --minutes <n> [--place <place> | --keep <directory>]
 
-Run from the dispatcher's checkout under `mise x uv -- uv run`, which puts the
-pinned `gh` and `jj` on `PATH`. `claim`, `abandon`, `merge`, `hold`, `say` and
+Run from the dispatcher's checkout, `push` from the workspace its work is in,
+under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on `PATH`. `claim`, `abandon`, `merge`, `hold`, `say` and
 `listen` name the dispatcher by `DISPATCH_SESSION`, which the session sets to a
 text of its own, and refuse without it. Every command that asks a model
 gate (`gates/`) asks with the key the register files for them, and nothing
@@ -51,6 +52,7 @@ from . import (
     merge,
     prcheck,
     products,
+    push,
     record,
     serialized,
     train,
@@ -229,6 +231,19 @@ def build_parser() -> argparse.ArgumentParser:
     _ = holding.add_argument('issue', type=int)
     _ = holding.add_argument('why', nargs='?', help='what holds `main` and what ends it, for every other session')
     _ = holding.add_argument('--lift', action='store_true', help='let the others land again')
+    pushing = commands.add_parser(
+        'push',
+        help='push a round of work from its workspace, and print the full SHA of the head pushed',
+        description=(
+            'Push `@-`, under an empty `@`, to the branch: its first round or one more. It refuses, with what to do '
+            'next, what is no round of the branch, carries nothing, or takes work off the forge, and says what a move '
+            'that is not forward was (dispatch.md §1.2). The head it pushed is the last line it prints.'
+        ),
+    )
+    _ = pushing.add_argument('branch')
+    _ = pushing.add_argument(
+        '--drop', action='store_true', help='let the commits go that a refusal says the push takes off the forge'
+    )
     saying = commands.add_parser(
         'say',
         help='write to the other dispatcher sessions, or on an issue or a pull request',
@@ -382,6 +397,9 @@ def _listen(forge: Gh, args: argparse.Namespace, session: str) -> int:
 def _run(args: argparse.Namespace) -> int:
     if args.command == 'gates':
         return _gate_step(args)
+    if args.command == 'push':
+        print(push.push(workstation.repo_root(), args.branch, drop=args.drop), flush=True)
+        return DONE
     forge = Gh()
     if args.command == 'file':
         log.info(

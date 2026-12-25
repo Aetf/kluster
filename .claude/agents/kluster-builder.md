@@ -30,10 +30,10 @@ which a hook checks before the pull request opens; give `--body-file` an
 absolute path.
 
 Your report names your brief by its absolute path, as your prompt did, and
-the pull request by its URL, with its head SHA in full. A report that stops
-to ask, for a path outside your brief or a ruling, opens its first line
-with `Stopped:`, still names your brief, and leaves your workspace
-standing. A hook checks the report against the brief's dispatch record,
+the pull request by its URL, with its head SHA in full, the last line
+`dispatch push` prints. A report that stops to ask, for a path outside
+your brief or a ruling, opens its first line with `Stopped:`, still names
+your brief, and leaves your workspace standing. A hook checks the report against the brief's dispatch record,
 the forge and your workspace before it reaches the dispatcher
 (`docs/framework/dispatch.md` §2.2). When it refuses, fix what it names
 before you hand back again: a report refused three times is never

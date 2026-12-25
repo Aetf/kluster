@@ -237,7 +237,12 @@ _JJ_VALUED = frozenset({'-R', '--repository', '--at-op', '--at-operation', '--co
 #: The `dispatch` subcommands that act as a dispatcher (dispatch.md §2.1).
 _DISPATCHER_STEPS = ('claim', 'abandon', 'merge', 'hold')
 #: What a builder's command is refused for, when it cannot be read as words.
-_UNREAD_BUILDER = re.compile(rf'\bgit\s+(?:fetch|pull)\b|\bdispatch\s+(?:{"|".join(_DISPATCHER_STEPS)})\b')
+_UNREAD_BUILDER = re.compile(
+    rf'\bgit\s+(?:fetch|pull)\b|\bdispatch\s+(?:{"|".join(_DISPATCHER_STEPS)})\b|\bbookmark\s+(?:set|move)\b'
+)
+#: The `jj` commands that put a bookmark on any commit named, each word with the alias `jj` gives it.
+_BOOKMARK = ('bookmark', 'b')
+_REPOINTS = ('set', 's', 'move', 'm')
 
 
 def _program(word: str) -> str:
@@ -245,7 +250,7 @@ def _program(word: str) -> str:
 
 
 def builder_refusals(command: str) -> list[str]:
-    """What a builder's `command` is refused for: a fetch, or a dispatcher's step.
+    """What a builder's `command` is refused for: a fetch, a bookmark put elsewhere by hand, or a dispatcher's step.
 
     A word is checked wherever it stands in a simple command, so a program
     behind a wrapper (`mise x -- jj git fetch`, `timeout 60 git fetch`) is
@@ -256,8 +261,8 @@ def builder_refusals(command: str) -> list[str]:
     if commands is None:
         return (
             [
-                "the command does not read as shell words, and its text names a fetch or a dispatcher's step; "
-                'run that as a plain command, or not at all'
+                'the command does not read as shell words, and its text names a fetch, a bookmark put elsewhere by '
+                "hand, or a dispatcher's step; run that as a plain command, or not at all"
             ]
             if _UNREAD_BUILDER.search(command)
             else []
@@ -274,6 +279,14 @@ def builder_refusals(command: str) -> list[str]:
                     'a builder never fetches: the dispatcher fetches, and brings the branch up to date at merge '
                     '(AGENTS.md, "Working beside other agents"; dispatch.md §1.2). A command that only names a '
                     'fetch in a quoted string, a commit message say, puts that text in a file instead'
+                )
+            if program == 'jj' and any(
+                _leads(words, index, _JJ_VALUED, noun, verb) for noun in _BOOKMARK for verb in _REPOINTS
+            ):
+                refusals.add(
+                    "a builder puts no bookmark elsewhere by hand: the push after it can take a branch's work off the "
+                    "forge, or another agent's. `mise x uv -- uv run dispatch push <branch>` moves the branch and "
+                    'pushes it, and where it refuses, its refusal says what to do (dispatch.md §1.2)'
                 )
             if program == 'dispatch' and any(_leads(words, index, (), step) for step in _DISPATCHER_STEPS):
                 refusals.add(
@@ -438,12 +451,12 @@ def handback(event: Event, forge: PullForge, repository: Repository) -> Deny | N
         given = f'it gives {", ".join(reported)}' if reported else 'it gives no full 40-character SHA'
         problems.append(
             f"it does not name #{pull.number}'s head on the forge, {pull.head}, in full: {given}. The head is "
-            f'read after the push with `jj log -r {pull.branch} --no-graph -T commit_id`'
+            f'the last line `dispatch push {pull.branch}` prints'
         )
     if pull.changed_files == 0:
         problems.append(
-            f'#{pull.number} changes no file against its base: the work was left in `@` when the bookmark was '
-            'set, so the branch holds none of it'
+            f'#{pull.number} changes no file against its base, so the branch holds none of the work: '
+            f'`dispatch push {pull.branch}` pushes it from the workspace it is in, or says why not'
         )
     if front.workspace is not None:
         parents = repository.parents(front.workspace) if front.workspace in repository.workspaces() else None
@@ -451,8 +464,8 @@ def handback(event: Event, forge: PullForge, repository: Repository) -> Deny | N
             problems.append(f'the workspace {front.workspace} does not stand, and it stays until the merge')
         elif pull.head not in parents:
             problems.append(
-                f"the workspace {front.workspace}'s `@-` is {', '.join(parents)}, not the pushed head: the "
-                'bookmark was not set on the work, or `@-` moved after the push'
+                f"the workspace {front.workspace}'s `@-` is {', '.join(parents)}, not the pushed head: "
+                f'`dispatch push {pull.branch}` pushes what is there, or says why not'
             )
     if problems:
         return Deny('The report does not hold: ' + '; '.join(problems) + ' (dispatch.md §4; AGENTS.md)')
@@ -588,7 +601,7 @@ def pr_create(event: Event, forge: Forge) -> Deny | None:
 
 
 def builder_bash(event: Event) -> Deny | None:
-    """A builder's command goes ahead unless it fetches or takes a dispatcher's step."""
+    """A builder's command goes ahead unless it fetches, puts a bookmark elsewhere by hand or takes a dispatcher's step."""
     refusals = builder_refusals(event.text('command'))
     return Deny('; '.join(refusals)) if refusals else None
 

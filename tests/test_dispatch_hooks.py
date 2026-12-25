@@ -496,9 +496,13 @@ def test_a_report_naming_no_brief_is_refused(
         'dispatch merge --land',
         "dispatch hold 922 'a reading'",
         "dispatch hold 922 'an open quote",
+        'jj bookmark set b-s12-blog -r @-',
+        'mise x -- jj --no-pager bookmark move --from @- --to @',
+        'jj b s b-s12-blog -r @-',
+        "jj bookmark set b-s12-blog -r 'an open quote",
     ],
 )
-def test_a_builder_neither_fetches_nor_takes_a_dispatchers_step(
+def test_a_builder_neither_fetches_nor_moves_a_bookmark_by_hand_nor_takes_a_dispatchers_step(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
@@ -513,7 +517,8 @@ def test_a_builder_neither_fetches_nor_takes_a_dispatchers_step(
 @pytest.mark.parametrize(
     'command',
     [
-        'jj git push --bookmark b-s12-blog',
+        'mise x uv -- uv run dispatch push b-s12-blog',
+        'jj bookmark list b-s12-blog',
         "rg -n 'jj git fetch' docs/",
         "cat > .claude/body.md <<'EOF'\nThe builder's hook refuses jj git fetch.\nEOF\njj st",
         'mise x uv -- uv run dispatch audit',

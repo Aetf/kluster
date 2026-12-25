@@ -334,30 +334,22 @@ These references are not provenance, and stay:
   `settings.json`: a workspace root is a checkout, so a file written
   anywhere else in it is a repository path that the next `jj` command
   snapshots into the change.
-* **At the moment of a push, `@` is empty and `@-` is the work.** So
-  describe the work, run `jj new` unless `@` is empty already, and push:
-  a branch's first round by the first of these, which creates and tracks
-  the bookmark, every later one by the second, its `&&` included.
+* **A branch is pushed with `dispatch push`, from the workspace the work
+  is in.** What it pushes is `@-`. So describe the work, run `jj new`
+  unless `@` is empty already, and
 
-      jj git push --named '<branch>=(@ & empty())- ~ empty() ~ ::main'
-      jj bookmark advance <branch> --to '<branch>:: & (@ & empty())- ~ empty()' && jj git push --bookmark <branch>
+      mise x uv -- uv run dispatch push <branch>
 
-  Work left in `@`, an empty `@-`, work that is not on the branch and a
-  name already taken each exit non-zero and push nothing. **Never answer
-  a refusal with the `jj bookmark set`, `move` or `track` its hint
-  offers**: the push after it can take a branch's work off the forge and
-  exit zero. A fold passes, and the push reports `move sideways`. One
-  failure is silent: a push that prints `Nothing changed.` sent nothing
-  and exits zero. Read the head SHA back with
-  `jj log -r <branch> --no-graph -T commit_id`, not with
-  `git rev-parse HEAD`, which answers for the workspace's `@-` rather
-  than for the branch. That trap is one instance of
-  a rule: inside a workspace, git is the workspace's own git worktree,
-  so it answers about the workspace and acts on its files behind `jj`'s
-  back — `git checkout HEAD -- <file>` discards an uncommitted change,
-  `git stash` takes it off disk. The failure modes, the rest of that
-  rule, the workspace that is no worktree, and the rest of the protocol
-  are
+  pushes a first round, a later one and a fold alike. It refuses a push
+  that carries nothing or takes work off the forge, and says what to do
+  instead. The last line it prints is the full SHA of the head, which a
+  report names. **No bookmark is moved by hand**: a push after that can
+  take a branch's work off the forge and exit zero.
+* **Inside a workspace, git is the workspace's own git worktree**, so it
+  answers about the workspace and acts on its files behind `jj`'s
+  back: `git checkout HEAD -- <file>` discards an uncommitted change,
+  `git stash` takes it off disk. The rest of that rule, the workspace that
+  is no worktree, and the rest of the protocol are
   [dispatch.md](docs/framework/dispatch.md) §1.2.
 * **A builder never fetches; the dispatcher fetches and rebases.** A branch that opens behind `main` is the expected case,
   because bringing it up to date is a step of the merge rather than of

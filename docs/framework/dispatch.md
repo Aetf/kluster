@@ -225,12 +225,11 @@ the tell that catches it — only when the failure would not send an agent
 to this section on its own: it is silent, or it reports as something
 else. A failure that announces itself and names its remedy is left to
 this section, and AGENTS.md carries at most the step's name and what it
-is for. That is the split as it stands. The push form's refusals hint at
-`jj bookmark set`, which can take work off a branch and exit zero, a
-push that carries nothing exits zero too, and the prose checker reads a
-materialized conflict as misspellings rather than as a conflict, so no
-error routes an agent here and AGENTS.md carries the push form and the
-conflict check whole. `jj workspace
+is for. That is the split as it stands. A push with `jj git push` by
+hand can take work off a branch and exit zero, and the prose checker
+reads a materialized conflict as misspellings rather than as a conflict,
+so no error routes an agent here, and AGENTS.md carries the push command
+and the conflict check whole. `jj workspace
 forget` is the same kind: it exits zero printing `Removed Git worktree
 for …` and leaves the directory standing, so AGENTS.md carries the
 removal's two commands as well. The trust failure
@@ -417,58 +416,18 @@ were abandoned, it updates to a fresh empty change and takes the files
 off disk with it, so read the paragraph on losing work below before
 running it.
 
-**At the moment of a push, `@` is empty and `@-` is the work.** `jj`
-snapshots edits into `@` as they are made, and `jj new` leaves them
-behind at `@-`. So: describe the work, run `jj new` unless `@` is empty
-already, and push. A branch's first push is
+**A branch is pushed with `dispatch push`, from the workspace the work
+is in.** `jj` snapshots edits into `@` as they are made, and `jj new`
+leaves them behind at `@-`, which is what a push sends. So describe the
+work, run `jj new` unless `@` is empty already, and
 
-    jj git push --named '<branch>=(@ & empty())- ~ empty() ~ ::main'
+    mise x uv -- uv run dispatch push <branch>
 
-and each one after it is
-
-    jj bookmark advance <branch> --to '<branch>:: & (@ & empty())- ~ empty()' && jj git push --bookmark <branch>
-
-Both name `@-` only where `@` is empty and `@-` is not, the first where
-`main` does not hold it and the second where it is on the branch. Each
-refusal below exits non-zero and moves no bookmark, and the `&&` keeps
-the push from running after one and exiting zero:
-
--   `didn't resolve to any revisions`: `jj log` shows which it is. Work
-    still in `@` takes a `jj new`. An empty `@-`, from a second
-    `jj new`, goes with `jj abandon '@- & empty()'`. Work beside the
-    branch goes onto it with
-    `jj rebase -s 'roots(::@ ~ ::bookmarks())' -d <branch>`.
--   `Bookmark already exists`: the branch has been pushed, and the second
-    form is owed; or another agent uses the name, and the branch takes
-    another.
--   `Non-tracking remote bookmark <branch>@origin exists`: another
-    agent's branch has the name on the forge, and the branch takes
-    another.
--   ``Revision `<branch>` doesn't exist``: the first form is owed. Where
-    that refuses too, with `Tracked remote bookmarks exist for deleted
-    bookmark`, `jj abandon` took the branch's commit and its bookmark,
-    and a push alone would delete the branch on the forge.
-    `jj bookmark set <branch> -r <branch>@origin` puts the bookmark back
-    where the forge has it, and the new work goes onto it as above.
-
-**That is the one `jj bookmark set` to run, whatever a refusal's hint
-offers.** Given another target, `set` puts a bookmark that `jj abandon`
-deleted there without a warning, and from `jj` 0.48 `set` and
-`jj bookmark move` both take a bookmark backwards or sideways with only
-a warning. Both exit zero, and the push then takes the branch's work off
-the forge, or another agent's.
-
-**A fold passes.** `jj squash --into @-`, `jj describe` and `jj rebase`
-carry the bookmark to the rewritten commit, so `advance` prints
-`No bookmarks to update.` and the push reports `move sideways`, with no
-force flag, because `jj git push` checks the remote against what it last
-fetched. What the rewrite changed against the forge's commit is
-`jj interdiff --from <branch>@origin --to <branch>`, before the push.
-
-**What no command refuses is a push that carries nothing.** It prints
-`Nothing changed.` and exits zero. After a round of work that means
-`@-` is the commit the forge already held, with the work elsewhere, or
-the push was run without the `advance`.
+pushes it. A first round, a later one and a fold are the same command,
+and what is none of these it refuses with the forge's branch where it
+was, naming what to do next (§2.1). `jj squash --into @-`, `jj describe`
+and `jj rebase` carry the branch's bookmark along, and the command moves
+it otherwise, so no bookmark is moved by hand.
 
 **A materialized conflict is checked for before the prose gate runs.**
 Rewriting a commit that another commit sits on — a fold, or the
@@ -480,21 +439,10 @@ survives resolving the conflict. An agent that runs the gate first
 spends the round fixing sentences that are fine. `jj st` names a
 conflicted file, and the prose step does not run while one exists.
 
-The head SHA a report names (§4) is **read with `jj` after the push**:
-
-    jj log -r <branch> --no-graph -T commit_id
-
-**Not `git rev-parse HEAD`: it answers for `@-`, not for the branch.**
-`jj` sets a worktree workspace's detached `HEAD` to its `@-` whenever it
-updates that working copy. The two agree wherever the bookmark sits on
-`@-`, which is the healthy state and is equally a branch whose next
-round is still in `@`. They part where the push was run without the
-`advance`: `HEAD` names the new work while the branch, and the forge,
-still hold the commit before it. A rewrite of `@-` from another
-workspace that leaves its tree alone, such as a `jj describe`, leaves
-`HEAD` on the old commit until the next `jj` command there that reads
-the working copy, such as a `jj st`. So `HEAD` matching the branch is no
-health check.
+The head SHA a report names (§4) is **the last line `dispatch push`
+prints**, read back from the forge after the push. In a workspace,
+`git rev-parse HEAD` answers for its `@-`, pushed or not, and a rewrite
+of `@-` from another workspace can leave it on the commit before.
 
 **Inside a worktree workspace, git answers about the workspace.** It
 has a `HEAD` and an index of its own, so `git rev-parse --show-toplevel`
@@ -803,11 +751,12 @@ them out of each other's way:
 Each of the ledger's steps is a command of the console script `dispatch`
 (`src/kluster/scripts/dispatch/`), run from the dispatcher's checkout
 under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on
-`PATH`. Each refuses before it changes anything on the forge, naming
-every precondition that failed, and every `gh` call it makes names its
-repository. Every one of those calls is a request of the REST API, since
-the GitHub proxy of a Claude Code cloud session refuses GraphQL, and
-`gh issue` and `gh pr` with it. A read names the last answer this
+`PATH`. `dispatch push` is an agent's step beside them, run from the
+workspace its work is in. Each refuses before it changes anything on the
+forge, naming every precondition that failed, and every `gh` call it
+makes names its repository. Every one of those calls is a request of
+the REST API, since the GitHub proxy of a Claude Code cloud session
+refuses GraphQL, and `gh issue` and `gh pr` with it. A read names the last answer this
 machine's user had to it, which `dispatch` keeps under the user's cache
 directory, and GitHub does not count an unchanged answer against the
 account's hourly budget. The directory may be deleted at any time. Two
@@ -1434,6 +1383,35 @@ starts afresh:
     (§1.2), and rule 5's rebase of the primary's `@` after it stays the
     dispatcher's.
 
+-   **`dispatch push <branch>`** pushes `@-` to the branch, from a
+    workspace that is a git worktree or one that is not (§1.2), and
+    prints the full SHA of its head last. It asks the forge through `git`
+    alone, for where the branch is before the push and after it, and that
+    decides whether this is the branch's first round.
+
+    It refuses the primary, `main`, work still in `@`, an empty `@-`, a
+    push that carries nothing, and work beside the branch rather than on
+    it. It refuses a name that is another's: one the forge has and this
+    repository does not track, one that stands here and was never pushed,
+    and one pushed from another workspace that still stands and never from
+    this one. And it refuses a branch the forge has moved or deleted
+    since this repository last saw it.
+
+    **A move that is not forward it names for what it was.** What the
+    forge's branch had, brought onto the `main` the new head stands on, is
+    compared with the new head file by file. Where no file differs, it was
+    a fold or a rebase that lost nothing. Where one does and a commit of
+    the forge's branch is in the new head neither as it was nor rewritten,
+    the push would take work off the forge and is refused; `--drop` pushes
+    where that commit was meant to go. Otherwise, the push goes ahead and
+    the command names the files that differ. Whether a line that left one
+    of them was meant to, it cannot tell and says so, with the `git diff`
+    that shows it.
+
+    Nor can it tell which dispatch a branch belongs to once the workspace
+    that pushed it is gone: any workspace whose work is on the branch may
+    then push it.
+
 `claim`, `abandon`, `merge`, `hold`, `say` and `listen` name the
 dispatcher by `DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other
 session has and that stays the same for as long as the session holds a
@@ -1543,8 +1521,9 @@ refuses goes on to the session's permissions: no hook allows anything.
     resending, and a dispatcher whose builder ended that way resumes it
     with `SendMessage`, quoting what the refusal said.
 -   **A builder's command** that fetches, with `jj git fetch`,
-    `git fetch` or `git pull`, or that runs `dispatch claim`, `abandon`,
-    `merge` or `hold`, is refused by the hook of the builder's agent
+    `git fetch` or `git pull`, that puts a bookmark elsewhere by hand, with
+    `jj bookmark set` or `jj bookmark move`, or that runs `dispatch claim`,
+    `abandon`, `merge` or `hold`, is refused by the hook of the builder's agent
     definition, which runs only in that agent (§1.2, §1.3). The
     definition also withholds the `Agent` tool, so a builder spawns
     nothing.

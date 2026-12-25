@@ -87,7 +87,7 @@ _CHANGE = re.compile(r'^change-id (\S+)', re.M)
 _REBASED = re.compile(r'(?m)^(?:tree|parent|gpgsig|gpgsig-sha256) .*\n(?: .*\n)*')
 #: What a user or a repository can set that changes what `git merge-tree` gives, each at git's own default, so that
 #: every machine builds the same trees.
-_AS_GIT_SHIPS = tuple(
+AS_GIT_SHIPS = tuple(
     word
     for setting in (
         'merge.renames=true',
@@ -341,7 +341,7 @@ class Jj:
         for commit in commits:
             # It exits 1 where the merge conflicts.
             merged = self._git(
-                *_AS_GIT_SHIPS,
+                *AS_GIT_SHIPS,
                 'merge-tree',
                 '--write-tree',
                 f'--merge-base={commit}^',
