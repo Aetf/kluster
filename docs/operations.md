@@ -8850,7 +8850,8 @@ its reader of the kubelet's files, `app/vlagent/tail/`.
     field (below), so where the oldest line stands apart from the
     rest, from a container that stamps its lines itself, it is that
     container's stamp rather than the store's reach, which is then the
-    oldest of the rest. Where the reach is later than the span's start, the
+    oldest of the rest. A line printed with its `_time` alone is of a
+    node's kernel log, below. Where the reach is later than the span's start, the
     stretch between the two is not in the store.
 -   **Each run of a container is a `kubernetes.container_id`**, the
     runtime's ID of that run, which the agent records on each line
@@ -8888,6 +8889,42 @@ its reader of the kubelet's files, `app/vlagent/tail/`.
     including it, and `[<a>, <b>]` includes `<b>`. Adding
     `kubernetes.pod_name:="<pod>"` to a query reads one pod.
 
+**A node's kernel log is in the store too**, beside the containers': what
+the kernel of each node reports, a disk's failed write or a process it
+killed for memory, and what Talos writes there of itself. It is no part of
+a wave's reading, and is asked for by node:
+
+    vl '_time:1d {file="/var/log/kernel.log",node="<node>"} | sort by (_time) | fields _time, _msg'
+
+-   A line carries `file`, always `/var/log/kernel.log`, `node`, the
+    node's name, and `_msg`, the line as Talos wrote it:
+    `kern:     err: [<time>]: <message>`. The first word is who wrote it,
+    `kern` for the kernel and another, `user` most often, for a program.
+    The second is the level, which is in no field of its own. A message of
+    several lines is as many lines in the store, the later ones without
+    the opening. It has none of the `kubernetes.` fields, so no query
+    above that names a namespace returns it.
+-   **`_time` is when the agent read the line, and `[<time>]`, in the
+    text, is when the kernel said it.** An agent reads a line within
+    seconds of Talos writing it, which is within 15 s of the kernel's. But
+    a node's first agent reads the whole file at once, up to 5 mebibytes
+    that can reach back days, and one that was away reads what it missed,
+    all at the moment of reading. An agent that was killed sends the last
+    minute's lines again, and one that starts while its node cannot reach
+    the API server sends all since its last save again at each try. So
+    lines with the same text, `[<time>]` included, are copies of one line,
+    whatever their `_time`, and a moment is asked for by its text, in UTC
+    as Talos writes it, with no bound on `_time`:
+
+        vl '{file="/var/log/kernel.log",node="<node>"} "<YYYY-MM-DDTHH:MM>" | sort by (_time) | fields _time, _msg'
+
+-   Talos starts a new file at 5 mebibytes and keeps the one before it,
+    which a node's first agent does not read. What the store lacks is read
+    on the node while either file holds it, with `<address>` as below:
+
+        tal -n <address> read /var/log/kernel.log
+        tal -n <address> read /var/log/kernel.log.1
+
 **What the store does not hold** is every line no agent read, that an
 agent or the store dropped or lost, or that the store's retention let
 go, and it is read from the kubelet, while the kubelet still holds it.
@@ -8917,11 +8954,12 @@ Its instances:
     after the last point, less than a step, are no such stretch. A firing of `LogsDropped` lost lines inside the stretch
     from 36 minutes before its first point, the alert's window of 30
     minutes, a scrape and the step, to its last point. Under
-    `log-agent`, they are lines of the containers on the series' node;
-    under `log-store`, the store's log names them (§15.1). Those
-    containers are read from the kubelet over that stretch. Where the
-    answer holds no series of `LogsDropped` and leaves no such stretch
-    uncovered, the store and its agents lost no line they count.
+    `log-agent`, they are lines of the containers on the series' node,
+    or of its kernel log, above; under `log-store`, the store's log names
+    them (§15.1). Those containers are read from the kubelet over that
+    stretch. Where the answer holds no series of `LogsDropped` and leaves
+    no such stretch uncovered, the store and its agents lost no line they
+    count.
     The firing's alert issue in the ops repository is where it is
     answered (§15.1).
 -   **A run no agent read**, whole or its last lines. An agent learns of
@@ -8971,7 +9009,8 @@ inside the span can start, and log what it skipped, after `<end>`:
 
 -   A `skipping log file` names the container's file, and the lines it
     lost are read from the rotated files on the node, below, while the
-    kubelet keeps them.
+    kubelet keeps them. One that names `/var/log/kernel.log` is of the
+    node's kernel log, above.
 -   `before being fully read` counts the files the agent held a position
     in whose run is no longer its container's latest, or whose pod is
     gone, and names one. A run that ended before the stop and was read
@@ -11319,14 +11358,23 @@ claim never raises it, since its figures are its node's disk's.
         newest days have outgrown the bound it keeps itself to. Growth alone
         does not raise the alert, since a store at that bound has about 83 %
         of the volume in use and drops its oldest day to stay there. So a
-        container is writing far more than it did, and the first answer is
-        that container. With §8.7's `vl`, the ten that sent most in the last
-        two days, by the bytes of their lines unpacked:
+        container, or a node's kernel, is writing far more than it did, and
+        the first answer is which. With §8.7's `vl`, the ten that sent most
+        in the last two days, by the bytes of their lines unpacked, with
+        `<node>` typed as it stands, since the store fills it in:
 
-            vl '_time:2d | stats by (kubernetes.pod_namespace, kubernetes.container_name) count() lines, sum_len(*) bytes | sort by (bytes desc) | limit 10'
+            vl '_time:2d | format if (kubernetes.container_name:="") "kernel log of <node>" as kubernetes.container_name | stats by (kubernetes.pod_namespace, kubernetes.container_name) count() lines, sum_len(*) bytes | sort by (bytes desc) | limit 10'
 
-        The repair is in the application that writes it. The store drops the
-        days of the burst by itself once two newer ones have begun. Its size
+        A container's repair is in the application that writes it. A row
+        `kernel log of` a node, with no namespace, is what that node's
+        kernel reports, and the repair is of what its newest lines name,
+        such as a disk that fails. Here `<node>` is the one the row names:
+
+            vl '_time:2d {file="/var/log/kernel.log",node="<node>"} | first 20 by (_time desc) | fields _time, _msg'
+
+        §8.7's query by node sorts a whole day, which the store refuses for
+        a log this long. The store drops the days of the burst by itself once
+        two newer ones have begun. Its size
         is raised, step 3, where it should keep more days than the bound
         leaves it. No alert says that it drops days short of its 31, and the
         reading that does is its oldest line (§8.7).

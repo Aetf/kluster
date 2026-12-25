@@ -372,7 +372,10 @@ classes its objects fall into (§1.2):
     cilium component leaves off (`components/monitoring/logs.py`). That
     policy is what guards the store's management endpoints, which detach
     a day's partition among other things and which this store sets no
-    key on. Its memory, a 64 Mi request, is a line of its own in the
+    key on. Whoever reads the store reads the kernel log of every node,
+    which names the node's devices and addresses of the home network and
+    which is otherwise read through Talos' API or from the node itself.
+    The store's memory, a 64 Mi request, is a line of its own in the
     same table, beside the history store's (nodes.md §4.4), read once the
     agents' first backlog was in. Its caches are bounded by a figure of
     their own rather than by a share of its limit, so the limit's room
@@ -392,7 +395,11 @@ classes its objects fall into (§1.2):
     together. It reads the kubelet's file of each run of each container
     on its node, the `initContainers` among them, and sends every line that
     holds text at the time the runtime stamped on it, or at a JSON line's
-    own time field where one parses. Its ingestion handlers are off
+    own time field where one parses. **It sends the node's kernel log
+    too**, from the file Talos keeps of it, `/var/log/kernel.log`, under the
+    same mount and with no privilege more. Each line carries the file and
+    the node, no pod's fields, and the time the agent read it, since the
+    kernel's own is in the text alone. Its ingestion handlers are off
     (`-insert.disable`), so its port takes no line any pod pushes. Its
     position and its buffer of what the store has not taken are in a
     directory on the node's disk, so both outlive its pod, and the buffer

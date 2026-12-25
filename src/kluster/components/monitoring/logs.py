@@ -3,8 +3,8 @@
 **What it holds to** is the requirement of declarative/cluster-infra.md §1
 item 6: a line a container writes to its output is readable for 31 days
 after it is written, whatever became of its pod or its run, from one place
-and by time span. Both pieces are resources of the operator the stack chart
-installs.
+and by time span. It holds each node's kernel log beside them, for as long.
+Both pieces are resources of the operator the stack chart installs.
 
 **The store** is a free pod on a claim of `local`, of `SIZE_GIB`: the claim
 binds on the node the store is first placed on and keeps it there, at the
@@ -87,15 +87,17 @@ the file the kubelet writes of each run of each container of each pod the
 node runs, init containers' among them, and sends every line that holds text
 to the store, at the time the runtime stamped on it, or at a JSON line's own
 time field where one parses. It learns of each run from the API server, and its
-release is a pin of its own beside the store's.
+release is a pin of its own beside the store's. Beside the containers it reads
+the node's kernel log (below).
 
 -   **Its position and its buffer are on the node's disk**, in the host
     directory the operator gives a collector, `/var/lib/vlagent-data`
     (`vlagent.go` L35-36 and L369-382 of
     `internal/controller/operator/factory/vlagent/` at operator v0.74.0),
     so both outlive the agent's pod. The position is a file of what each
-    container's file has been read to, saved once a minute and at a graceful
-    stop (`app/vlagent/tail/checkpoints_db.go` L142-161 at VictoriaLogs
+    container's file has been read to, and another of the kernel log's, each
+    saved once a minute and at a graceful stop
+    (`app/vlagent/tail/checkpoints_db.go` L142-161 at VictoriaLogs
     v1.55.0), so a restarted agent goes on from there, and one that was
     killed sends the lines since its last save again; the buffer holds what
     the store has not taken, bounded at `BUFFER_GIB`
@@ -113,14 +115,35 @@ release is a pin of its own beside the store's.
     threat-model.md §4 on its second clause: the actor is a poisoned
     release (§2.5), and the operator from the same publisher already holds
     every Secret of the cluster through its `ClusterRole`.
--   **It takes no lines but its collector's**: `-insert.disable` turns off
+-   **It reads the node's kernel log by its file collector**
+    (`-fileCollector.glob`), from `KERNEL_LOG`, in the host's `/var/log` it
+    has mounted for the containers' files. Talos writes the file within 15 s
+    of a line and at 5 MiB renames it to `kernel.log.1` and starts another
+    (`internal/app/machined/pkg/controllers/runtime/internal/logfile/logfile.go`
+    L36-75 at Talos v1.13.14), which the agent follows as it follows the
+    kubelet's rotation, by the same reader (`app/vlagent/tail/`). A line
+    carries `file` and `node`, the two fields of its stream, and none of a
+    pod's. **Its time is the moment the agent read it**, since the collector
+    takes a time from a JSON line's fields alone
+    (`app/vlagent/filecollector/processor.go` L111-115 at VictoriaLogs
+    v1.56.0); the kernel's own is in the text. So an agent that holds no
+    position in the file, as at its first start on a node, stamps the whole
+    of it with the present. **A start that cannot reach the API server sends
+    lines again**: the file is read from before the Kubernetes collector
+    asks that server for its node, and the agent exits where it gets no
+    answer, saving no position (`app/vlagent/main.go` L58-59 and
+    `app/vlagent/kubernetescollector/kubernetes.go` L51-54 at v1.56.0), so
+    each try sends every line since the last save. operations.md §8.7 is how
+    the log is read.
+-   **It takes no lines but its collectors'**: `-insert.disable` turns off
     the ingestion handlers the agent otherwise serves on its port, which
     would relay into the store whatever any pod that reaches the port
-    pushes, under any pod's name. The collector hands its rows to the
+    pushes, under any pod's name. The collectors hand their rows to the
     agent's remote write directly, not through those handlers
     (`app/vlagent/kubernetescollector/collector.go` L199 and
-    `app/vlinsert/main.go` L25 at VictoriaLogs v1.55.0), and the port still
-    serves the agent's health and metrics.
+    `app/vlinsert/main.go` L25 at VictoriaLogs v1.55.0,
+    `app/vlagent/filecollector/processor.go` L125 at v1.56.0), and the
+    port still serves the agent's health and metrics.
 -   **It writes to the node's system disk**, so its pod runs in the blockio
     class `conventions.ETCD_DISK_WRITER`, as a pod that writes to a claim
     on its node's shared disk does (cluster/nodes.md §1.2 rule 5), and at the
@@ -165,6 +188,7 @@ classes, with their source at VictoriaLogs v1.55.0:
 
 from __future__ import annotations
 
+import json
 from fractions import Fraction
 from types import MappingProxyType
 
@@ -182,6 +206,7 @@ __all__ = (
     'BUFFER_DROPPED',
     'BUFFER_GIB',
     'FREE_SHARE',
+    'KERNEL_LOG',
     'NAME',
     'PORT',
     'REFUSED',
@@ -257,6 +282,11 @@ _PORT_NAME = 'http'
 #: drops its oldest lines: some 57 days of the worker's output at the 18 MiB a
 #: day its containers write, and written only while the store is away.
 BUFFER_GIB = 1
+
+#: The file Talos writes a node's kernel log to (`KmsgLogStorageController`,
+#: under `constants.LogMountPoint`, at Talos v1.13.14), and the value of the
+#: `file` field each line of it carries in the store.
+KERNEL_LOG = '/var/log/kernel.log'
 
 #: The counters of lines an agent or the store held and dropped, each a series
 #: `LogsDropped` reads (`rules`). VictoriaLogs registers each at its start, so
@@ -355,9 +385,10 @@ def agent_spec(*, image: ImagePin) -> dict[str, object]:
     The release is pinned by the component, as the store's is; a tag carrying
     the digest is pulled as tag and digest. The agent's ingestion handlers
     are off (`-insert.disable`), so its port takes no pushed lines (the
-    module's docstring). The collector reads the kubelet's
+    module's docstring). The Kubernetes collector reads the kubelet's
     log directory where the kubelet writes it, so the operator mounts the
-    host's paths and its own host directory for the position and the buffer
+    host's paths and its own host directory for the positions and the buffer,
+    and the file collector reads the node's kernel log under the same mount
     (the module's docstring). The agent sends to the store's Service at
     `/insert/native`, VictoriaLogs' endpoint for an agent
     (`docs/victorialogs/vlagent.md` L49 at v1.55.0). The operator puts
@@ -373,9 +404,21 @@ def agent_spec(*, image: ImagePin) -> dict[str, object]:
     return {
         'image': {'repository': image.repository, 'tag': f'{image.tag}@{image.digest}'},
         'k8sCollector': {'enabled': True},
-        # No ingestion surface on the agent's port: the collector does not
-        # pass through these handlers, and any pod could push through them.
-        'extraArgs': {'insert.disable': 'true'},
+        'extraArgs': {
+            # No ingestion surface on the agent's port: the collectors do not
+            # pass through these handlers, and any pod could push through them.
+            'insert.disable': 'true',
+            'fileCollector.glob': KERNEL_LOG,
+            # The agent replaces a `%{…}` in its flags by the variable of its
+            # environment, at its start (`expandArgs`, VictoriaMetrics'
+            # `lib/envflag/envflag.go`).
+            'fileCollector.extraFields': json.dumps({'node': '%{NODE_NAME}'}),
+            'fileCollector.streamFields': 'file,node',
+            # Empty adds no field. The default adds the container's host name,
+            # which is the pod's name and no node's.
+            'fileCollector.hostnameField': '',
+        },
+        'extraEnvs': [{'name': 'NODE_NAME', 'valueFrom': {'fieldRef': {'fieldPath': 'spec.nodeName'}}}],
         'remoteWrite': [{'url': f'http://{WORKLOAD}.{conventions.MONITORING_NAMESPACE}.svc:{PORT}/insert/native'}],
         'remoteWriteSettings': {'maxDiskUsagePerURL': f'{BUFFER_GIB}GiB'},
         'priorityClassName': conventions.NODE_AGENT_PRIORITY_CLASS,
