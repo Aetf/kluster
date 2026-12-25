@@ -3,11 +3,11 @@
 A program that declares one Service, named as the layer looks it up, runs
 under the pinned `pulumi`, with the Kubernetes provider plugin the locked
 `pulumi-kubernetes` registers, against the control plane's API server in
-containers (`tests/control_plane.py`). The CLI is the host's, in the server's
-network namespace (`ApiServer.joining`). An `up` creates the Service with
-one port, and each case previews the same program with that port's number
-changed under the same name, as the chart changes it when Hubble's TLS is
-turned on or off.
+containers (`tests/control_plane.py`). The CLI runs on the host and reaches
+the server on its published port (`ApiServer.host_kubeconfig`). An `up`
+creates the Service with one port, and each case previews the same program
+with that port's number changed under the same name, as the chart changes it
+when Hubble's TLS is turned on or off.
 
 -   **The defect**: the preview is refused for the duplicate name. Red once
     the provider previews the change as its update applies it, which is the
@@ -110,13 +110,13 @@ class Created:
     scratch: ScratchProject
 
     def pulumi(self, *args: str, port: int, layered: bool) -> sp.CompletedProcess[str]:
-        """One `pulumi` command in the server's network namespace, with the Service's port at `port`."""
+        """One `pulumi` command against the server, with the Service's port at `port`."""
         return process_sessions.run(
-            [*self.apiserver.joining(), 'pulumi', '--non-interactive', *args, '--stack', STACK],
+            ['pulumi', '--non-interactive', *args, '--stack', STACK],
             cwd=self.scratch.directory,
             env=self.scratch.env
             | {
-                'KUBECONFIG': str(self.apiserver.kubeconfig),
+                'KUBECONFIG': str(self.apiserver.host_kubeconfig),
                 'PROBE_PORT': str(port),
                 'PROBE_LAYERED': 'true' if layered else 'false',
             },

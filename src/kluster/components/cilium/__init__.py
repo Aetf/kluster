@@ -260,11 +260,8 @@ def replace_hubble_peer(args: pulumi.ResourceTransformArgs) -> pulumi.ResourceTr
     A detour around `pulumi-kubernetes`. The whole of it is this function,
     `HUBBLE_PEER_SERVICE`, the one `transforms` entry that installs it on the
     chart, the sentence on it in cluster-infra.md §2's Hubble entry, its
-    tripwire, `tests/test_hubble_peer_layer.py`, `ApiServer.joining` in
-    `tests/control_plane.py` with the sentence of that module's docstring that
-    names it, which no other suite uses (a suite that comes to use them keeps
-    them), and the layer's entries in docs/style/README.md and
-    docs/framework/testing.md.
+    tripwire, `tests/test_hubble_peer_layer.py`, and the layer's entries in
+    docs/style/README.md and docs/framework/testing.md.
 
     The provider creates an object with a plain create, so the fields it sets
     belong to its manager under the `Update` operation, and an update first

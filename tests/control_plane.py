@@ -13,9 +13,9 @@ holds `etcd`'s tag to the Talos release's.
 
 The server and `etcd` share one network namespace of their own, and the
 server's port alone is published from it, on a loopback port of the host's.
-The client is the `kubectl` `mise.toml` pins, run on the host. A program of the
-host's that is a client of its own, a provider under the pinned `pulumi`,
-joins that namespace instead and keeps the host's files (`ApiServer.joining`).
+The client is the `kubectl` `mise.toml` pins, run on the host. Any other client
+on the host reaches the server on that port as well
+(`ApiServer.host_kubeconfig`).
 The server admits every request its authorizer is asked about, so what a case
 reads is admission alone; a request is sent as an account by impersonating it,
 and a write is sent with `--dry-run=server`, which admission judges and mutates
@@ -58,7 +58,6 @@ one a controller reports ready.
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import time
 import uuid
@@ -164,7 +163,7 @@ class ApiServer:
     _binary: str
     """The `kubectl` `mise.toml` pins, private as `_home` is, so that no case starts it with another environment."""
     _home: Path
-    """The client's `HOME`, which holds a kubeconfig that reaches the server as `ADMIN` from the host, `_CLIENT_KUBECONFIG`."""
+    """The client's `HOME`, which holds `host_kubeconfig`."""
     label: str
     """The label every container beside the server carries."""
     network: str
@@ -194,23 +193,10 @@ class ApiServer:
             _ = podman('start', name)
             yield name
 
-    def joining(self) -> tuple[str, ...]:
-        """The command, before the program's own, that runs a program of the host in the server's network namespace.
-
-        The program keeps the host's files and its environment, and the
-        network it has is the namespace's: `kubeconfig` reaches the server
-        from it, and it can dial out as the containers can (the module's
-        docstring), so what it is to reach is for its environment to name.
-        Rootless podman keeps the namespace under a user namespace of its own,
-        which the caller owns and the program joins as well, so the program
-        reads its user as that namespace's root while its files stay the
-        caller's. podman run as root, for which pasta works only inside a user
-        namespace, keeps it under the caller's, which cannot be joined again.
-        """
-        pid = podman('inspect', '--format', '{{.State.Pid}}', self.network.removeprefix('container:')).strip()
-        rootless = not os.path.samefile('/proc/self/ns/user', f'/proc/{pid}/ns/user')
-        user = ('--user', '--preserve-credentials') if rootless else ()
-        return ('nsenter', f'--target={pid}', *user, '--net', '--')
+    @property
+    def host_kubeconfig(self) -> Path:
+        """A kubeconfig that reaches the server as `ADMIN` from the host, on the published port."""
+        return self._home / _CLIENT_KUBECONFIG
 
     def kubectl(
         self,
@@ -230,7 +216,7 @@ class ApiServer:
         return process_sessions.run(
             [
                 self._binary,
-                f'--kubeconfig={self._home / _CLIENT_KUBECONFIG}',
+                f'--kubeconfig={self.host_kubeconfig}',
                 *([f'--as={user}'] if user is not None else []),
                 *args,
             ],
