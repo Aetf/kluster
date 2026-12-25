@@ -107,7 +107,7 @@ the first set it finds, and at a `CNAME` it reads the target's
 ([RFC 8659](https://www.rfc-editor.org/rfc/rfc8659) §3;
 [Let's Encrypt](https://letsencrypt.org/docs/caa/)). So the record covers
 the front's name, every name under it, and every name published at the
-front, whichever zone that is in. A set with no `issuewild` answers for
+front, whichever zone that is in: `library` in the primary is one. A set with no `issuewild` answers for
 wildcards by its `issue`.
 
 It is there because the home's addresses change hands. One the home has
@@ -588,7 +588,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     serves hath alone, which needs no DNS, so it has no name:
     the address is `physical`'s output `vip1`. The zone is part
     of a front's name (`conventions.dns.FrontName`), since not all are in
-    the primary: the home site's is `home.front.ucw.phd`.
+    the primary: the home site's is `home.front.ucw.phd`, where `library`
+    is published (§5).
 -   **`*.zt.<zone>`** — the overlay host block, unchanged as a
     convention (private IPs in public DNS, deliberate and existing
     practice). The label stays `zt` because it is a published DNS name
@@ -686,7 +687,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     `unproxied` field, and `proxied` is derived from that rather than
     written beside it. The reasons are the census's, not lore in
     comments: large uploads (photos), ports and protocols the proxy does
-    not carry (the syncthing ports at `syncapi`), an address the edge cannot reach (the
+    not carry (the syncthing ports at `syncapi`), the home site's front,
+    which is reached past the proxy (`library`), an address the edge cannot reach (the
     overlay block), and the anchors, each handing out an origin's address
     that the names aliased to it resolve through — a name is proxied when
     any record on its CNAME chain is, so a direct name is direct only
@@ -997,7 +999,9 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > `haos` and `spool` to the `media` VIP. Beside the waves' it wires the
 > memory service, whose one row, `memory`, no legacy record holds: it is
 > on `internet` alone, so `apps` publishes its record, and home takes
-> the public path. So is `mon`, the row
+> the public path. Of no wave either is the library, whose one row,
+> `library`, is the one at the home site's front: `apps` publishes its
+> record, direct, and `dns` rewrites nothing for it. Cut too is `mon`, the row
 > `k8s-base` declares Grafana's route from: `k8s-base` publishes its
 > record, and `dns` rewrites it to the `lan` VIP. The doors' apex in
 > `jiahui.love` publishes no record: it is that zone's apex record,

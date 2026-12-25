@@ -165,7 +165,9 @@ config:
   # builds them from (rfc-008 §4 and §5): one pin per container a component
   # declares, keyed by the component and the container's role in it rather
   # than by the software, so that a component changing what it runs keeps its
-  # key. Each digest is the image index's where the publisher has one. A pin
+  # key. A component that is to run the very image of another's container
+  # declares no pin and is handed that one's, so that a bump moves both, and
+  # the pin says so. Each digest is the image index's where the publisher has one. A pin
   # may name one architecture only where its component's pods are held to
   # nodes of that architecture: by `on_architecture`, by the home site, or by
   # a device only that architecture offers.
@@ -219,6 +221,7 @@ config:
   # that option in place of the named addresses (operations.md §2.6).
   versions:image-syncthing: ghcr.io/aetf/syncthing:2.2.0@sha256:29a262741972cd85d6fa64a006e84c4d6fd36f9030a804a88aa7de78ee63c60e
   versions:image-syncthing-config: docker.io/mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e
+  # The WebDAV server beside syncthing, and the library.
   versions:image-webdav: docker.io/sigoden/dufs:v0.47.0@sha256:e5152c04e41d5a9d785546278b632bf035c8a08c52d7e8d35f4b59681f5ff35a
   # The discovery server keeps an announced address's hostname as it is, which
   # the names syncthing announces above lean on as well (operations.md §2.6).

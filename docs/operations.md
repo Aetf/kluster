@@ -9621,7 +9621,8 @@ reached the archive's end: one the store cut short still holds rows
 
 What to do when an application's own alerts fire: those on its
 scheduled jobs, which report on themselves, and those on its metrics.
-Each is declared by its application's component, in a namespace the
+§10.6 is what an application asks of the operator with no alert.
+Each alert is declared by its application's component, in a namespace the
 component declares: a scheduled job's beside the scheduled-job family's
 rules over it (§4), and a metric's through `scraped`, beside the
 `ScrapeTargetDown` that watches the job it reads (§6.4). The commands
@@ -10350,6 +10351,107 @@ leave it there:
 `max(exim_queue{job="exim"})` reads 1 from the next scrape, and
 `MailQueueStuck` fires after half an hour. `exim -Mrm <id>`, as in step 2,
 ends it: the reading is 0 again, and the alert resolves.
+
+### 10.6 The library's people, and what it shares
+
+**Trigger**: someone is to be given the library, or to lose it, or
+another directory of the NAS is to be shared. No alert leads here: the
+library declares none, and one that answers errors is its route's
+(`RouteErrors`, §13.6), and one whose pod is not ready its Deployment's
+(`WorkloadShort`, §13.3). One that hangs or is slow raises neither: the
+pod's health reads no file, and the route is held to its errors alone. A
+NAS that stalls is the host's to report (physical/homelab-host.md §7).
+
+The library is `https://library.unlimited-code.works`, everything under
+the directories of `kluster.components.apps.library.ROOTS`, read-only,
+for the portal's accounts in the group `library-users`. It answers at the
+home site's front alone, and what the site gateway admits there from the
+internet is in cluster/architecture.md §3.3.
+
+**To add a person**:
+
+1.  Make the digest of a first password, which the command asks for:
+
+        mise x -- kubectl -n serving-system exec -it deploy/authelia -- authelia crypto hash generate argon2
+
+2.  Add the account to the portal's users file, under `users`, with the
+    group and no other:
+
+        mise x -- kubectl -n serving-system exec -it deploy/authelia -- vi /storage/users.yaml
+
+    The entry is the following, and its address is where the portal sends
+    the mail of a password reset:
+
+        <account>:
+          displayname: <name>
+          password: '<digest>'
+          email: <address>
+          groups:
+            - library-users
+
+    An account in no other group passes no other gate and signs in to no
+    application: every rule and every client's policy names its groups and
+    denies everyone else. Someone who has an account already gets the
+    group in it.
+3.  Read what the server made of the file:
+
+        mise x -- kubectl -n serving-system logs deploy/authelia | grep users.yaml | tail -n 1
+
+    It prints `Reloaded successfully`; `Error occurred during reload` is
+    §10.3's file that does not parse.
+4.  Confirm from outside the home, which prints `200` for the password
+    and `401` for a wrong one:
+
+        curl -s -o /dev/null -w '%{http_code}\n' -u <account> https://library.unlimited-code.works/
+
+5.  Send the person the address, the account and the first password by a
+    way that is not public, and the settings below. They change the
+    password at the portal, by its reset.
+
+**To remove a person**: delete the account from the file, or only the
+group where it is in others, and read the reload as in step 3. The next
+request is refused. The gate is asked as a request starts, so a download
+already running goes on to its end, and
+`mise x -- kubectl -n library rollout restart deploy/library` ends it,
+with everyone else's, which they resume.
+
+**What a person sets in a client.** All of them take the account and its
+password as HTTP Basic:
+
+| Client | Settings | After a break |
+| --- | --- | --- |
+| A browser | the address; it asks for the password once | the browser's own resume goes on from where the file stopped |
+| The app `Cyberduck` | WebDAV (HTTPS), the server's name, port 443 | its resume goes on from where the file stopped |
+| `curl` | `curl -u <account> -C - -O <address of the file>` | the same command again goes on from where the file stopped |
+| The command `rclone` | a remote named `library`, of the type `webdav`, with the address as `url` and `other` as `vendor`, made with `rclone config`, which asks for the password | a break within a run is retried from where it was; a new run skips the files that are whole and starts the unfinished one again |
+
+-   **A copy that runs unattended carries `--bwlimit`**:
+    `rclone copy --bwlimit 5M library:media/<directory> <destination>`,
+    about 5 MB a second. Nothing at home limits a transfer, and the
+    uplink, some 14 MB/s in all, also carries every other name served from
+    home.
+-   **A directory is copied by a file client**: a browser takes one file at
+    a time, since the server makes no archive.
+-   **A changed password is changed in every client that keeps it**, the
+    one that runs unattended above all. Three wrong passwords within two
+    minutes ban the account for five, so each run with the old one can lock
+    its owner out everywhere, and can raise `PortalSignInFailures` (§10.3).
+    One changed because it leaked is §10.3's.
+
+**To share another directory**:
+
+1.  **Look at everything under it first**, names that begin with a dot
+    included. A row shares all of it with everyone in the group, and
+    whatever is put there later. A name that begins with a dot is left out
+    of the listings and still answered to who asks for its path. Where
+    part of it is not to be shared, the row names a directory further
+    down.
+2.  Add its row to `ROOTS`, the name people see and the path under the
+    export, and land it. The preview shows one more PersistentVolume and
+    its claim, and the Deployment with one more mount, all read-only.
+3.  A path that is not on the NAS fails the deploy: the new pod waits at
+    its mount, and the one that runs goes on serving the directories it
+    has.
 
 ## 11. The GPU's playbooks
 

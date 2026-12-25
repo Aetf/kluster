@@ -36,10 +36,11 @@ which serves from the cluster (rfc-008 §5.4). Of Wave B, every
 application is wired but Grafana, which `k8s-base` declares (rfc-008 §5.5): a
 relay for each row of the census that names a device (`DEVICES`); the doors;
 and the three with a store of their own, golinks, emailproxy and spoolman. Of
-Wave C, immich, jellyfin and shoko are wired (rfc-008 §5.6). Of no wave is the
-memory service, which the legacy cluster does not run: it signs nobody in, and
+Wave C, immich, jellyfin and shoko are wired (rfc-008 §5.6). Of no wave are
+two the legacy cluster does not run. The memory service signs nobody in, and
 takes a call that carries a token of the portal's, whose issuer it is handed
-with the pods that serve it. An
+with the pods that serve it. The library shares the media on the NAS with
+people outside the home, and runs the WebDAV server's image, by its pin. An
 application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer, which the
@@ -91,6 +92,7 @@ from kluster.components.apps import (
     hath,
     immich,
     jellyfin,
+    library,
     matrix,
     memhub,
     shoko,
@@ -108,6 +110,7 @@ from kluster.components.apps.golinks import Golinks
 from kluster.components.apps.hath import Hath
 from kluster.components.apps.immich import Immich
 from kluster.components.apps.jellyfin import Jellyfin
+from kluster.components.apps.library import Library
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.memhub import Memhub
 from kluster.components.apps.shoko import Shoko
@@ -142,6 +145,7 @@ IMMICH = 'immich'
 JELLYFIN = 'jellyfin'
 SHOKO = 'shoko'
 MEMHUB = 'memhub'
+LIBRARY = 'library'
 
 #: The applications that are a device at home, each answered by a relay to it
 #: (`DeviceRelay`): every exposure of the census that names a device. Today
@@ -171,6 +175,7 @@ NAMESPACES: Mapping[str, str] = {
     JELLYFIN: jellyfin.NAME,
     SHOKO: shoko.NAME,
     MEMHUB: memhub.NAME,
+    LIBRARY: library.NAME,
 }
 
 #: The devices the NAS's syncthing instance drops from the configuration it
@@ -402,6 +407,7 @@ async def main() -> None:
             fronts=fronts,
             opts=opts,
         ),
+        Library(LIBRARY, exposure=exposures[LIBRARY], image=versions.image['webdav'], fronts=fronts, opts=opts),
     ]
     _ = GpuCanary(
         GPU_CANARY,

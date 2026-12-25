@@ -391,10 +391,14 @@ second VIP, where attaching a route means "reachable from the IoT VLAN"
 publishes an `HTTPRoute` with the matching `parentRefs`; split-horizon
 apps (immich) attach to `internet-gw` + `lan-gw` both.
 
-No row attaches to `wan-gw`, so over HTTPS it answers `404` to every
-name under a served zone, and plain HTTP with the redirect, as every
-Gateway does. The site gateway admits nothing from the internet to the
-ports `wan-gw` listens on.
+`wan-gw` answers the names published at the home site's front, each
+behind its row's gate where it has one. Today that is the library's alone
+(`library`, declarative/workloads.md §4), which is gated. To every other
+name under a served zone it answers `404` over HTTPS, and plain HTTP with
+the redirect, as every Gateway does. The site gateway admits nothing from
+the internet to the ports `wan-gw` listens on, so no client there reaches
+any of it. The trusted VLANs reach it at the worker's own address
+(physical/gateway.md §4.2 rule 4).
 
 **An audience is a set of clients a row can name, with a resolver view
 of its own. A Gateway is a front: addresses with an admission of their
@@ -498,9 +502,10 @@ both IP families (cluster-infra.md §2).
     convention derives rather than states (physical/gateway.md §4.2). It covers `lan`, `media` and any raw VIP, so
     a row on a home Gateway is reachable from Home Assistant on the day
     it lands, and no row names a client. A node's own address stays
-    behind the IoT drop of the inbound pair, since no home client is
-    sent to one: the Gateway at the worker's, `wan-gw`, serves the
-    internet (§3.3).
+    behind the IoT drop of the inbound pair. The one name that sends a
+    home client to one is a row at the home site's front with no home
+    side, which the trusted VLANs reach there (§3.3) and which is for no
+    device of the IoT VLAN.
     Declared via the unifi provider (§5.1). The complete
     firewall target state — full rules census and the deferred
     IoT→LAN tightening — is

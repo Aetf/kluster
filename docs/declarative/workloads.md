@@ -114,8 +114,8 @@ wave's gate judges them (cluster/migration.md §0 rule 6).
 -   **An error is a `5xx` other than `501`**, which an application
     answers to a call it does not implement, and which is no failure to
     serve.
--   **A route that holds a request open until there is news is held to
-    its errors alone**: a latency taken per route at Envoy reads the
+-   **A route that holds a request open until there is news, or for as
+    long as a transfer lasts, is held to its errors alone**: a latency taken per route at Envoy reads the
     held request. A row says so of its route
     (`conventions.routes.Answers`), and the census in
     `conventions.routes.EXPOSURES` is where such routes are found:
@@ -141,6 +141,7 @@ data has a durability objective beside it.
 | hath | the H@H network | Scored by a third party |
 | golinks, spoolman's interface, Home Assistant through `haos`, the UPS card, thread-dashboard, the doors, Grafana, immich's browsing, jellyfin, shoko | a person | Interactive; immich's database by WAL archive |
 | the memory service (`memory`) | an agent surface calling a tool for a person who waits on its answer | Interactive; its notes are on the NAS |
+| the library (`library`) | a person outside the home, in a browser or a file client, whose copy of one film can take hours | Interactive, held to its errors alone; it holds no data, what it shares being on the NAS |
 | emailproxy, immich's background upload, the printer, qbittorrent's peers | a client that retries: Home Assistant's mail integration and the host's jobs, the phone, the printer's host, the peers | Retrying |
 | the backups | a restore | Durability: each database's WAL archive at its interval, the claims nightly, etcd's snapshot hourly (cluster/nodes.md §5), the metrics stores hourly |
 | the alert chain | the operator | Alerting |
@@ -310,7 +311,9 @@ dav beside it = `nas_claim('Sync')` + a claim, `STANDARD`, for its index
 and device key; the memory service = `nas_claim('Sync/Notes/Claude')`,
 the one directory of notes it serves, inside what syncthing carries to
 the operator's devices, with no claim beside it, since it keeps nothing
-of its own; hath = `node_volume_claim('hath-cache')`, the client's state
+of its own; the library = `nas_claim('Media')`, read-only, one such claim
+for each directory it shares, and nothing else, since it writes nothing;
+hath = `node_volume_claim('hath-cache')`, the client's state
 beside the cache — **preserved but not backed**: the cache is a slice
 of the globally distributed H@H archive, not scratch, yet like NAS
 volumes its safety net is outside the cluster backup regime: the H@H
@@ -779,6 +782,36 @@ per-app number:
     row that names a device: Home Assistant's, `haos`; the UPS card's,
     `ups`; and thread-dashboard's, `thread`, at the homelab host's leg
     on the cluster VLAN (physical/homelab-host.md §2).
+-   **Read-only share with people outside the home (the library)**: whole
+    directories of the NAS over WebDAV, which a browser lists too, for the
+    portal accounts of one group (`kluster.components.apps.library`). It
+    runs the image of the WebDAV server beside syncthing, by the same pin,
+    and is a server of its own because that one writes, and serves the
+    household's files.
+    -   **What it shares is one map**, `ROOTS`: the name a person sees at
+        the top, and the path on the NAS. Each row is a read-only
+        `nas_claim` mounted whole under the directory the server serves,
+        so another row is another claim beside the first and moves
+        nothing. A row shares everything under its path, what is put there
+        later included, and nothing else of the NAS is in the container.
+        An empty path, which `nas_claim` takes for the whole export, is
+        refused.
+    -   **Nothing is written through it**: the server is given no flag that
+        lets a client write, and the volume and its mount are read-only.
+    -   **A name that begins with a dot is in no listing**, so a client
+        that copies a directory does not take the files still waiting to
+        be named. It is no lock: the server answers such a name to whoever
+        asks for its path.
+    -   **It is reached at the home site's front alone**, behind the
+        portal's HTTP Basic, since the file clients it is for cannot
+        follow a redirect to a sign-in page. A film is tens
+        of gigabytes, so its bytes go by neither the proxy nor a cloud
+        node. The row has no home side, which would be ungated (dns.md
+        §5), and the server checks no password itself.
+    -   **A transfer has no limit here.** The uplink carries every other
+        name served from home beside it, so a copy that runs unattended
+        carries a limit of its own, in the client (operations.md §10.6,
+        which also says how a person is added and removed).
 
 ## 5. Porting from kluster-code
 

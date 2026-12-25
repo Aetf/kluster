@@ -205,9 +205,9 @@ class Answers(Enum):
     """Single requests and answers: the route is held to its errors and to a
     latency, read at Envoy."""
     HELD_OPEN = 'held-open'
-    """It holds a request open until there is news, which a latency read at
-    Envoy counts as the request's whole wait: the route is held to its
-    errors alone."""
+    """It holds a request open until there is news, or for as long as a
+    transfer lasts, which a latency read at Envoy counts as the request's
+    whole wait: the route is held to its errors alone."""
 
 
 #: What the Gateway API takes as the path of an exact match (v1.6.1,
@@ -725,6 +725,15 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # connection to the server's `/signalr/aggregate`, a socket or a long
         # poll, open for as long as a page is.
         'shoko': Exposure(routes=(Route('shoko', lan=REWRITE, answers=Answers.HELD_OPEN),)),
+        # The media library shared with people outside the home
+        # (declarative/workloads.md §4), behind the portal's HTTP Basic, for
+        # clients that cannot follow a redirect: at the home site's front,
+        # since a film is tens of GB, past the proxy and past every cloud
+        # node. A download holds its request open for as long as it lasts.
+        # It has no home side, where nobody would be asked for a password.
+        'library': Exposure(
+            routes=(Route('library', internet=SiteForward(), gate=Gate.BASIC, answers=Answers.HELD_OPEN),)
+        ),
     }
 )
 
