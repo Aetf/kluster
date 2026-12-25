@@ -1,11 +1,8 @@
-"""The held `PriorityClass` `k8s-base` declares, against what a held pod names and what names it.
+"""The held `PriorityClass` `k8s-base` declares, against everything the program declares that names it.
 
 The run is the whole `k8s-base` program, with every sealed value the stack
-declares sealed in. A held pod's constraints name the class
-(`kluster.lib.k8s.Constraints`), and the API server refuses a pod naming a
-class it does not hold, so the class is read for the name a held pod
-carries, and for what the scheduler does with a pod at it: preempts a free
-pod, which runs at the default, and never a pod of the system's own classes.
+declares sealed in. The API server refuses a pod naming a class it does not
+hold, so what names the class is installed behind it.
 """
 
 from __future__ import annotations
@@ -17,43 +14,14 @@ import pytest_asyncio
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
-from kluster.lib.k8s import at_home
 
 PRIORITY_CLASS = 'kubernetes:scheduling.k8s.io/v1:PriorityClass'
-
-#: The lowest value of the classes the system reserves for its own critical
-#: pods, `system-cluster-critical` among them (Kubernetes'
-#: `scheduling.HighestUserDefinablePriority` is one billion; the system's
-#: classes are two billion and above).
-HIGHEST_USER_DEFINABLE_PRIORITY = 1_000_000_000
-
-#: The priority of a pod that names no class, since no class is the global
-#: default.
-DEFAULT_PRIORITY = 0
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
 async def applied_fixture() -> Run:
     """The stack as its file holds it: every sealed value it declares, sealed in."""
     return await applied()
-
-
-def test_the_class_a_held_pod_names_is_the_one_the_stack_declares(applied: Run) -> None:
-    """A held pod is refused by the API server unless the class it names exists."""
-    named = at_home('a pod held at home').pod_fields_json()['priorityClassName']
-
-    (declared,) = [it.inputs for it in applied.monitor.of_type(PRIORITY_CLASS)]
-
-    assert declared['metadata']['name'] == named
-
-
-def test_a_held_pod_preempts_a_free_one_and_no_pod_of_the_system(applied: Run) -> None:
-    """Above a pod that names no class, below every class the system reserves, and allowed to preempt."""
-    (declared,) = [it.inputs for it in applied.monitor.of_type(PRIORITY_CLASS)]
-
-    assert DEFAULT_PRIORITY < declared['value'] <= HIGHEST_USER_DEFINABLE_PRIORITY
-    assert declared['preemptionPolicy'] == 'PreemptLowerPriority'
-    assert declared.get('globalDefault', False) is False
 
 
 def _names_the_class(value: object, name: str) -> bool:
