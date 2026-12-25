@@ -1,8 +1,10 @@
 """`ci-stack`: what a run by hand of a stack CI deploys is given, refused and handed back.
 
-Every case runs a stand-in `pulumi` found on `PATH`, written by the case: one
+A case runs a stand-in `pulumi` found on `PATH`, written by the case: one
 that records its arguments and the environment it was started with, or one
-that prints a value. The main check is the real one
+that prints a value, each of a backend that holds every stack. The stack a
+backend does not hold is the pinned CLI's to answer for, over a `file://`
+backend and a pseudo-terminal. The main check is the real one
 (`manual_run.require_main`) over a scratch repository -- a bare repository
 standing for the forge, a clone of it standing for the checkout, and a second
 clone that pushes past it -- with `git` kept to the case's own repositories
@@ -13,8 +15,11 @@ checkout it reads pointed at the scratch clone.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import pty
+import shutil
 import signal
 import sys
 from dataclasses import dataclass
@@ -23,6 +28,7 @@ from typing import Any, cast
 
 import process_sessions
 import pytest
+from scratch_projects import cli_directories, scrubbed
 
 from kluster import conventions
 from kluster.lib import Refused
@@ -127,6 +133,18 @@ class StandIn:
         return os.environ | AMBIENT | {'PATH': f'{self.bin}:{os.environ["PATH"]}'}
 
 
+#: What `pulumi stack ls --json` prints of a backend that holds every stack CI deploys.
+HELD = json.dumps([{'name': name} for name in ci_stack.stacks()])
+
+#: What a stand-in answers `ci-stack`'s own question with, which stacks the
+#: backend holds, ahead of its body.
+HOLDING = f"""\
+import sys
+if sys.argv[1:3] == ['stack', 'ls']:
+    print({HELD!r})
+    sys.exit()
+"""
+
 #: The recording stand-in: its arguments, its environment, and what the
 #: directory its Helm homes are under held when it started.
 RECORDING = """\
@@ -143,7 +161,7 @@ sys.exit({exit})
 def _write_pulumi(bin_dir: Path, body: str) -> None:
     bin_dir.mkdir(exist_ok=True)
     pulumi = bin_dir / 'pulumi'
-    _ = pulumi.write_text(f'#!{sys.executable} -I\n{body}')
+    _ = pulumi.write_text(f'#!{sys.executable} -I\n{HOLDING}{body}')
     pulumi.chmod(0o755)
 
 
@@ -372,3 +390,59 @@ def test_standard_output_is_pulumis_alone_and_ci_stacks_lines_are_on_standard_er
     assert done.returncode == 0, done.stderr
     assert done.stdout == 'a-value-a-read-prints\n'
     assert "checking the working copy against the forge's main" in done.stderr
+
+
+# --------------------------------------------------------------------------
+# A stack the backend does not hold, on a terminal.
+# --------------------------------------------------------------------------
+
+
+def _on_a_terminal(argv: list[str], *, cwd: Path, env: dict[str, str]) -> int:
+    """The exit of `argv` on a pseudo-terminal at which ENTER answers an offer; what it showed goes to the case's output."""
+    keyboard, terminal = pty.openpty()
+    shown = b''
+    try:
+        with process_sessions.started(argv, cwd=cwd, env=env, stdin=terminal, stdout=terminal, stderr=terminal) as run:
+            os.close(terminal)
+            answered = False
+            # Linux ends a terminal nothing holds open any more with EIO.
+            with contextlib.suppress(OSError):
+                while read := os.read(keyboard, 4096):
+                    shown += read
+                    if not answered and b'press <ENTER>' in shown:
+                        _ = os.write(keyboard, b'\r')
+                        answered = True
+            return run.wait(timeout=COMMAND_TIMEOUT)
+    finally:
+        os.close(keyboard)
+        print(shown.decode(errors='replace'))
+
+
+def test_on_a_terminal_only_stack_init_makes_a_stack_the_backend_does_not_hold(
+    repository: Repository, tmp_path: Path
+) -> None:
+    """A read is refused with no stack made, and runs once `stack init` has made one."""
+    if shutil.which('pulumi') is None:
+        pytest.skip('the pinned pulumi CLI is not on PATH')
+    checkout = repository.checkout
+    _ = (checkout / 'Pulumi.yaml').write_text('name: kluster-py\nruntime: python\n')
+    state = tmp_path / 'state'
+    state.mkdir()
+    env = scrubbed(os.environ) | cli_directories(tmp_path)
+    env |= {
+        'PULUMI_BACKEND_URL': f'file://{state}',
+        'PULUMI_CONFIG_PASSPHRASE': 'a-passphrase',
+        'PULUMI_SKIP_UPDATE_CHECK': 'true',
+        # In a run it takes for a CI system's, the CLI offers nothing.
+        'PULUMI_DISABLE_CI_DETECTION': 'true',
+        'TERM': 'xterm',
+    }
+
+    def run(*args: str) -> int:
+        return _on_a_terminal([sys.executable, '-c', COMMAND_LINE, 'dns', *args], cwd=checkout, env=env)
+
+    read = ('stack', '--show-urns')
+    assert run(*read) == ci_stack.REFUSED
+    assert list(state.rglob('dns.json*')) == []
+    assert run('stack', 'init', '--no-select') == 0
+    assert run(*read) == 0

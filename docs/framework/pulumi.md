@@ -730,12 +730,15 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     `config copy` (alias `cp`) names the stack it writes with it, and so
     are `-C`, `--cwd`, `--config-file` and `--client`, which point
     `pulumi` at another program, another configuration file or a
-    language host already running (`manual_run.elsewhere_word`). An `import` or a `stack import` passed
-    through for a stack whose state is committed is refused, for the
-    reason below.
+    language host already running (`manual_run.elsewhere_word`). An
+    `import` or a `stack import` passed through for a stack whose state is
+    committed is refused, for the reason below.
     These refusals read every word ahead of a `--` that is not a flag,
     wherever it stands, since `pulumi` takes a flag between a command's
-    words: `stack --color=never import` is a `stack import`.
+    words: `stack --color=never import` is a `stack import`. Last, a
+    stack its backend does not hold is refused, by §3.4's rule. What
+    brings a committed one there is its file, from the forge's `main`, or
+    its first `stack init`.
 -   Exit 2 is a refusal, a failed preview, or a committed checkpoint that
     failed its checks. A preview that fails because a platform refuses the
     credential the state records is a rotation without its last step
@@ -1134,7 +1137,7 @@ has no backend for the stack (`require_backend`), and a passphrase
     `pulumi`'s read-only commands that rots with the CLI, and
     `config get` reads the working copy's stack file. The check is the
     ancestry, so a branch rebased onto `main` previews its own change.
--   **The refusals, in order**, each before `pulumi` starts: a run that
+-   **The refusals, in order**, each before the command starts: a run that
     names no `pulumi` command; a run under a `.claude/` directory, where
     the slots do not answer; a word that names a stack, by the rule §3.3
     gives the driver (a `--stack`, an `-s`, a single-dash cluster holding
@@ -1146,7 +1149,23 @@ has no backend for the stack (`require_backend`), and a passphrase
     (`manual_run.elsewhere_word`), since the main check speaks for this
     checkout's program and the stack's own file; the environment, which
     refuses a run with no backend, and a `physical` run where the slot
-    holds no passphrase; and then the main check.
+    holds no passphrase; the main check; and then a stack the backend
+    does not hold.
+-   **A stack the backend does not hold is refused**, naming what brings
+    it there: the restore, where a dump holds the stack, and the
+    `stack init` that makes it where none does
+    (`manual_run.require_held`). On a terminal
+    `pulumi` would offer to make it, for a read as for an `up`, and the
+    restore refuses a backend that serves any stack, an empty one included
+    ([physical/state-backend.md](../physical/state-backend.md) §7). The
+    CLI has no switch for that offer alone: it makes it wherever it would
+    ask before an `up` and draw its live display, so `--non-interactive`
+    takes all three. Two commands are let through unasked: `stack init`,
+    which makes the stack, and `stack ls`, which reads what the backend
+    serves. The check costs one `stack ls`, and a backend that does not
+    answer it is refused as that, not as one that lacks the stack. It
+    reads the checkpoint of every stack the backend serves, so one that
+    does not parse stops the runs of them all.
 -   **Everything after the stack goes to `pulumi` whole**, with
     `--stack <stack>` added ahead of any `--` and nothing else added, so
     `--run-program` stays the runbook's word. `pulumi` runs from the
@@ -1161,7 +1180,7 @@ has no backend for the stack (`require_backend`), and a passphrase
     SIGINT at its default, since an ignored disposition is inherited
     across `exec`.
 -   **The exit is `pulumi`'s**, and 128+N where `pulumi` was killed by
-    signal N, as a shell reports it. A refusal before `pulumi` starts exits
+    signal N, as a shell reports it. A refusal before the command starts exits
     125, the convention of wrappers such as `env` and `timeout`, so a
     caller can tell it from any exit of `pulumi`'s, and a `pulumi` not on
     `PATH` exits 127, as `env` does.

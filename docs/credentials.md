@@ -1948,9 +1948,9 @@ passphrase's two and the model gates' key's `recover`.
     none answers alike whether it is new or owed a restore, so the choice
     is the operator's and no `credentials` command makes a stack: one that
     fills a stack the backend does not hold refuses, naming both ways,
-    before it mints anything or prints a console's steps. On a terminal
-    `pulumi` itself offers to make a stack its backend does not hold, for
-    a read as for an `up`: on a backend owed a restore, the answer is ^C.
+    before it mints anything or prints a console's steps, and so does any
+    other `ci-stack` or `operator-stack <stack> pulumi` run, `stack ls`
+    apart ([framework/pulumi.md](framework/pulumi.md) §3.4).
     Then `credentials derived cloudflare-zones mint` and
     `credentials derived cloudflare-gateway-acme mint` — the Cloudflare
     seed's delivered tokens: the zones token into the `dns`, `k8s-base`

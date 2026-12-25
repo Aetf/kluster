@@ -28,6 +28,7 @@ import signal
 import subprocess as sp
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pinned_tools
@@ -273,6 +274,22 @@ def test_a_word_that_points_pulumi_at_another_program_or_configuration_is_refuse
 
     with pytest.raises(manual_run.CheckRefused, match=f'`{re.escape(naming)}` points pulumi at another program'):
         manual_run.preflight(tmp_path / 'kluster', passthrough=('k8s-base', args))
+
+
+# --------------------------------------------------------------------------
+# The backend holds the stack.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('args', [['config', 'set', 'stack', 'init'], ['stack', 'select', '--create', 'init']])
+def test_a_command_that_only_holds_the_words_of_one_needing_no_stack_is_refused_without_one(
+    tmp_path: Path, args: list[str]
+) -> None:
+    def none_held(_args: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> str:
+        return '[]'
+
+    with pytest.raises(manual_run.CheckRefused):
+        manual_run.require_held('dns', args, checkout=tmp_path, env={}, ask=none_held)
 
 
 # --------------------------------------------------------------------------

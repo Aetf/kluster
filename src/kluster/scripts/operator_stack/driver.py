@@ -24,7 +24,9 @@ What every run shares (framework/pulumi.md §3.3):
     ciphertext in it.
 -   **Anything else goes to `pulumi`** under the same environment, but an
     `import` or a `stack import` into a stack whose state is committed, which
-    would record what it brings in without the program's secret markings.
+    would record what it brings in without the program's secret markings, and
+    any command but `stack init` and `stack ls` on a stack its backend does
+    not hold (`manual_run.require_held`).
 -   **A ^C is `pulumi`'s to answer** (`Cli`).
 -   **A stack whose state is committed** is checked for a conflicted
     checkpoint before every command, and after every command that can write
@@ -451,6 +453,7 @@ class Run:
                 "program's `import_` option"
             )
         self._require_current(writes=True)
+        manual_run.require_held(self.stack, args, checkout=self.checkout, env=self.env, ask=self.pulumi.capture)
         # A `pulumi` killed by signal N answers 128+N, as `ci-stack`'s does.
         return self._finish(manual_run.exit_status(self._write(list(args), command=shlex.join(['pulumi', *args]))))
 

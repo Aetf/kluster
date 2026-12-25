@@ -29,6 +29,9 @@ them from here:
     deploys, chosen per stack by `stack_environment.variables`, the one
     place that maps a stack to its passphrase, under `ci_helm`. A run
     whose environment names no backend is refused (`NoBackend`).
+-   **`require_held`**: a passed-through command on a stack the backend does
+    not hold is refused with what brings the stack there, ahead of the empty
+    one `pulumi` offers to make on a terminal.
 -   **`attached`**: a command on the operator's terminal, its standard
     input, output and error the terminal's, with a ^C left to it.
 -   **`started_leaving_sigint`**: a child started with a ^C left to it:
@@ -53,9 +56,9 @@ import tempfile
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Protocol
 
-from kluster.lib import Refused, stack_environment
+from kluster.lib import Refused, pulumi_cli, stack_environment
 from kluster.lib.secret import Secret
 from kluster.scripts.credentials import oci_recovery, pulumi_config
 
@@ -335,6 +338,57 @@ class Environments:
     def tool(self) -> dict[str, str]:
         """The environment of every other command."""
         return ci_helm(self.base, self.helm)
+
+
+# --------------------------------------------------------------------------
+# The backend holds the stack.
+# --------------------------------------------------------------------------
+
+
+#: The commands that may run against a stack its backend does not hold, by the
+#: words they open with: the one that makes it, and the one that reads which
+#: stacks the backend serves, on which the way to bring it back turns
+#: (`pulumi_config.Stack.restore_or_create`).
+NEED_NO_STACK = (['stack', 'init'], ['stack', 'ls'])
+
+
+class Query(Protocol):
+    """How a bounded `pulumi` query is made: its standard output, or a refusal where it fails."""
+
+    def __call__(self, args: Sequence[str], /, *, cwd: Path, env: Mapping[str, str]) -> str: ...
+
+
+def query(args: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> str:
+    """`pulumi_cli.run_pulumi`, given nothing on its standard input."""
+    return pulumi_cli.run_pulumi(args, cwd=cwd, env=env, stdin=None)
+
+
+def require_held(
+    stack: str, args: Sequence[str], *, checkout: Path, env: Mapping[str, str], ask: Query = query
+) -> None:
+    """Refuse, as `CheckRefused`, a passed-through command on a stack that the backend in `env` does not hold.
+
+    On a terminal `pulumi` offers to make a stack it does not find, for a read
+    as for an `up`, and one ENTER takes the offer. The offer says nothing of a
+    restore, which an empty stack is in the way of. What makes `pulumi` offer
+    is what makes it ask before an `up` and draw its live display
+    (`cmdutil.Interactive`), so no switch turns off the offer alone, and the
+    question is asked here, before `pulumi` has the terminal.
+
+    A command that needs no stack is let through unasked (`NEED_NO_STACK`),
+    recognized only where its words open the command: a flag's value written
+    as a word of its own ahead of them is taken for a command, and refused.
+    A backend that cannot be read is `ask`'s refusal, which says so and
+    nothing of the stack.
+    """
+    if command_words(args)[:2] in NEED_NO_STACK:
+        return
+    held = pulumi_config.Stack.stack_names(ask(['stack', 'ls', '--json'], cwd=checkout, env=env))
+    if stack not in held:
+        backend = pulumi_cli.backend_named(env.get(stack_environment.BACKEND_URL_ENV))
+        raise CheckRefused(
+            f'{backend} holds no {stack} stack. {pulumi_config.Stack(name=stack, directory=checkout).restore_or_create}'
+        )
 
 
 # --------------------------------------------------------------------------

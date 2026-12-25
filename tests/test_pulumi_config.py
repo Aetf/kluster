@@ -109,18 +109,17 @@ def test_a_fill_of_a_stack_the_backend_does_not_hold_makes_none(
     assert runner.config == {}
 
 
-@pytest.mark.parametrize(
-    'name',
-    [name for name in conventions.STACK_NAMES if stack_environment.home(name) is not conventions.StateHome.COMMITTED],
-)
+@pytest.mark.parametrize('name', conventions.STACK_NAMES)
 def test_the_command_a_refusal_gives_to_make_a_stack_is_one_its_tool_runs(name: str, tmp_path: Path) -> None:
     """`ci-stack` refuses an operator stack and `operator-stack` every other, and each refuses a word that names a stack."""
     (words,) = re.findall(r'uv run ([^`]*)`', pulumi_config.Stack(name=name, directory=tmp_path).restore_or_create)
-    tool, *given = shlex.split(words)
+    tool, *given = shlex.split(words.replace('--issue N', '--issue 1'))
 
     if name in conventions.OPERATOR_STACKS:
         assert tool == 'operator-stack'
         args = operator_stack_cli.build_parser().parse_args(given)
+        # A command that writes a committed checkpoint is refused without the issue it is made under.
+        assert (args.issue is not None) == (stack_environment.home(name) is conventions.StateHome.COMMITTED)
     else:
         assert tool == 'ci-stack'
         assert name in ci_stack.stacks()

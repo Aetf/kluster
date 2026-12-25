@@ -67,7 +67,7 @@ import sys
 import termios
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, nullcontext
 from dataclasses import dataclass, field, replace
@@ -216,6 +216,8 @@ class FakePulumi:
     #: What `stack export --show-secrets` prints, one answer per call.
     exports: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     config: dict[str, Any] = field(default_factory=dict[str, Any])
+    #: The stacks the backend serves.
+    held: Collection[str] = (*conventions.STACK_NAMES, PROBE)
     #: Called for every streamed command other than a preview: a stand-in for
     #: what the command writes.
     effect: Callable[[list[str]], None] = lambda _args: None
@@ -285,6 +287,8 @@ class FakePulumi:
             return json.dumps(self.exports.pop(0) if len(self.exports) > 1 else self.exports[0])
         if args[0] == 'config':
             return json.dumps(self.config)
+        if args[:2] == ['stack', 'ls']:
+            return json.dumps([{'name': name} for name in self.held])
         raise AssertionError(f'unexpected query {args}')
 
     def ups(self) -> list[list[str]]:
@@ -901,6 +905,20 @@ class Marking(FakePulumi):
 MARKS = 'test_operator_stack.runs'
 
 
+@pytest.mark.usefixtures('committed')
+@pytest.mark.parametrize('stack', ['github', PROBE], ids=['estate', 'committed'])
+def test_a_passthrough_on_a_stack_its_backend_does_not_hold_starts_no_pulumi_on_the_terminal(
+    repository: Repository, stack: str
+) -> None:
+    fake = FakePulumi(held=())
+    run = _open(stack, repository.checkout, pulumi=fake, base=AMBIENT, issue=ISSUE)
+
+    with pytest.raises(manual_run.CheckRefused):
+        _ = run.passthrough(['stack', '--show-urns'])
+
+    assert fake.streamed == []
+
+
 def test_a_plan_and_an_up_ask_for_their_runs_progress_and_a_passthrough_for_none(
     repository: Repository, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1244,7 +1262,7 @@ def test_a_stack_behind_the_forge_is_refused_before_pulumi_starts(
 
 #: A `pulumi` that records the environment it was started with, and what the
 #: directory its Helm homes are under holds, in the file `STAND_IN_RECORD`
-#: names, and exits.
+#: names, and answers that its backend holds `github`.
 PULUMI_RECORDING_ITS_ENVIRONMENT = f"""\
 #!{sys.executable}
 import json, os
@@ -1255,6 +1273,7 @@ held = sorted(os.listdir(homes)) if homes is not None and homes.is_dir() else No
 Path(os.environ['STAND_IN_RECORD']).write_text(
     json.dumps({{'env': dict(os.environ), 'homes': None if homes is None else str(homes), 'held': held}})
 )
+print(json.dumps([{{'name': 'github'}}]))
 """
 
 #: A passed-through command of `github`'s, run by the production `Cli` in a

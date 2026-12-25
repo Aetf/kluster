@@ -9,7 +9,7 @@ The stack is the first argument, one of the stacks CI deploys: the census
 (`conventions.STACK_NAMES`) less the operator stacks, which
 `operator-stack` runs. Everything after it goes to `pulumi` whole, with
 `--stack <stack>` added ahead of any `--`, and nothing else added. Before
-`pulumi` starts, in this order:
+the command starts, in this order:
 
 1.  the manual-run preflight (`manual_run.preflight`): a run under a
     `.claude/` directory, where `jj` workspaces live, is refused, since the
@@ -23,7 +23,10 @@ The stack is the first argument, one of the stacks CI deploys: the census
     no backend is refused, and so is a `physical` run on a machine whose slot
     holds no passphrase for it;
 3.  a working copy that does not hold the forge's `main` is refused
-    (`manual_run.require_main`), for every command, reads included.
+    (`manual_run.require_main`), for every command, reads included;
+4.  a stack the backend does not hold is refused, saying what brings it
+    there (`manual_run.require_held`), for every command but `stack init`
+    and `stack ls`: `pulumi` itself would offer to make it, empty.
 
 `pulumi` then runs from the checkout, attached to the terminal
 (`manual_run.attached`): standard input, output and error are the terminal's
@@ -32,7 +35,7 @@ pipe or a file untouched, and the first ^C is `pulumi`'s graceful cancel.
 `ci-stack`'s own lines go to standard error alone, and it keeps no record.
 A run that names no `pulumi` command is refused as a usage error. Its exit
 is `pulumi`'s, 128+N where `pulumi` was killed by signal N; a refusal
-before `pulumi` starts exits `REFUSED`, 125,
+before the command starts exits `REFUSED`, 125,
 the convention of wrappers such as `env` and `timeout`, so that a caller can
 tell it from any exit of `pulumi`'s, and a `pulumi` not found exits 127, as
 `env` does.
@@ -55,7 +58,7 @@ from kluster.scripts.credentials import oci_recovery
 
 log = logging.getLogger(__name__)
 
-#: Refused before `pulumi` started.
+#: Refused before the command started.
 REFUSED = 125
 #: The `pulumi` on `PATH` was not found.
 NOT_FOUND = 127
@@ -84,7 +87,7 @@ class Start(Protocol):
 
 
 class _Parser(argparse.ArgumentParser):
-    """An `ArgumentParser` whose usage errors exit `REFUSED`, as every other refusal before `pulumi` does."""
+    """An `ArgumentParser` whose usage errors exit `REFUSED`, as every other refusal before the command starts does."""
 
     @override
     def error(self, message: str) -> NoReturn:
@@ -101,7 +104,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             f"exit status: pulumi's own, 128+N where pulumi was killed by signal N; {REFUSED} refused before "
-            f'pulumi started; {NOT_FOUND} no pulumi on PATH.'
+            f'the command started; {NOT_FOUND} no pulumi on PATH.'
         ),
     )
     _ = parser.add_argument('stack', metavar='stack', help=f'the stack to run: one of {", ".join(stacks())}')
@@ -135,8 +138,9 @@ def run(
         log.info("checking the working copy against the forge's main")
         require_main(checkout)
         argv = ['pulumi', *manual_run.with_stack(args, stack)]
-        log.info('running %s', ' '.join(argv))
         try:
+            manual_run.require_held(stack, args, checkout=checkout, env=env)
+            log.info('running %s', ' '.join(argv))
             return start(argv, env=env, cwd=checkout)
         except FileNotFoundError as exc:
             log.error('%s: run as `%s`, which puts the pinned pulumi on PATH', exc, INVOCATION)

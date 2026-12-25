@@ -418,17 +418,17 @@ class Stack:
         )
 
     def exists(self) -> bool:
-        return self.name in self._stack_names(self._pulumi('stack', 'ls', '--json'))
+        return self.name in self.stack_names(self._pulumi('stack', 'ls', '--json'))
 
     @staticmethod
-    def _stack_names(printed: str) -> set[str]:
+    def stack_names(printed: str) -> set[str]:
         """The names in `pulumi stack ls --json` output, or a refusal quoting it.
 
         The boundary for that command. A silent empty answer here reads as "no
         such stack", which sends an operator to restore or make one that exists.
         """
         try:
-            listing: object = json.loads(printed or '[]')
+            listing: object = json.loads(printed)
         except ValueError as exc:
             raise SlotRefused(f'`pulumi stack ls --json` did not print JSON: {printed[:120]!r}') from exc
         if not isinstance(listing, list):
@@ -443,11 +443,15 @@ class Stack:
 
     @property
     def restore_or_create(self) -> str:
-        """What brings this stack to an estate's backend that does not hold it, as sentences of a refusal.
+        """What brings this stack to a backend that does not hold it, as sentences of a refusal.
 
-        The restore is first because a stack made ahead of it is in its way:
-        `state-backend restore` refuses a backend that serves any stack. An
-        empty stack is the remedy only for one that no dump holds.
+        In the estate's backend the restore is first because a stack made ahead
+        of it is in its way: `state-backend restore` refuses a backend that
+        serves any stack. One that serves others and lacks a stack a dump holds
+        is brought back by a playbook of its own. An empty stack is the remedy
+        only for one that no dump holds. A stack whose state is committed is in
+        no dump: it is a file of the repository, which the checkout lacks or
+        which was never made.
 
         `ci-stack`, and `operator-stack` for an operator stack
         (framework/pulumi.md §3.4), starts `pulumi` under the stack's own
@@ -457,6 +461,13 @@ class Stack:
         checkout holds and checks the passphrase against it, so where that salt
         was made under another passphrase it refuses and creates nothing.
         """
+        if stack_environment.home(self.name) is conventions.StateHome.COMMITTED:
+            return (
+                f"The {self.name} stack's state is a file under {stack_environment.CHECKPOINTS} in this repository. If "
+                "the forge's main holds it, put it back in the checkout. If it does not, `mise x uv -- uv run "
+                f'operator-stack {self.name} pulumi --issue N stack init --no-select` makes the stack, empty, and '
+                'lands its checkpoint.'
+            )
         run = (
             f'operator-stack {self.name} pulumi'
             if self.name in conventions.OPERATOR_STACKS
@@ -464,8 +475,9 @@ class Stack:
         )
         return (
             'If the backend serves no stack at all, restore it first, with `state-backend restore <file>` '
-            '(docs/physical/state-backend.md §7), which refuses once any stack is made. If no dump holds '
-            f'{self.name}, `mise x uv -- uv run {run} stack init --no-select` from the checkout makes it, empty.'
+            '(docs/physical/state-backend.md §7), which refuses once any stack is made. If it serves others and a dump '
+            f'holds {self.name}, see "A backend that lacks a stack" there, in §7.5. If no dump holds {self.name}, '
+            f'`mise x uv -- uv run {run} stack init --no-select` from the checkout makes it, empty.'
         )
 
     def require_held(self) -> None:
@@ -479,10 +491,10 @@ class Stack:
         it writes, and `require_passphrase` ahead of an act that is no
         `pulumi` run.
         """
-        log.info('checking the state backend for the %s stack', self.name)
+        log.info('checking that the backend of the %s stack holds it', self.name)
         if not self.exists():
             raise SlotRefused(
-                f'the state backend holds no {self.name} stack, and no `credentials` command makes one. '
+                f'the {self.name} stack is not in its backend, and no `credentials` command makes it. '
                 f'{self.restore_or_create} Then run this again'
             )
 
