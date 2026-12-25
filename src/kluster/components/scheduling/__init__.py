@@ -42,6 +42,8 @@ class HeldPriority(Component, pulumi_type='kluster:scheduling:HeldPriority'):
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(name=conventions.HELD_PRIORITY_CLASS),
             value=HELD_PRIORITY,
+            # True would give this priority to every pod that names no class,
+            # and leave a held pod none to preempt.
             global_default=False,
             # The default, stated because preemption is what the class is for.
             preemption_policy='PreemptLowerPriority',
