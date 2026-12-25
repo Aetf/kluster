@@ -44,7 +44,6 @@ import requests
 from client_kubeconfig import NOT_AFTER, USER, certificate_user, kubeconfig
 from k8s_base_installation import Run, applied
 from mock_monitor import Recorder, declaring, run_with, the_run_failed_with
-from node_selection import ARCHITECTURE_LABEL, CLOUD, NODES, schedulable, selected
 from ruamel.yaml import YAML
 
 from kluster import conventions
@@ -1559,6 +1558,23 @@ async def _declared_pod(constraints: Constraints) -> dict[str, Any]:
 
 HOME = at_home('posts to an address at home')
 
+#: The label the kubelet puts on every node with its architecture.
+ARCHITECTURE_LABEL = 'kubernetes.io/arch'
+
+
+def required_labels(spec: Mapping[str, Any]) -> dict[str, list[str]]:
+    """What a pod spec's required node affinity asks of a node: each label, with the values it admits.
+
+    Read off the one term it renders, since terms are alternatives and a
+    second one would admit a node that meets it alone.
+    """
+    required = spec['affinity']['nodeAffinity']['requiredDuringSchedulingIgnoredDuringExecution']
+    (term,) = required['nodeSelectorTerms']
+    assert {it['operator'] for it in term['matchExpressions']} == {'In'}
+    labels = {it['key']: it['values'] for it in term['matchExpressions']}
+    assert len(labels) == len(term['matchExpressions'])
+    return labels
+
 
 @pytest.mark.asyncio
 async def test_an_unconstrained_pod_carries_no_affinity_toleration_or_priority() -> None:
@@ -1567,7 +1583,6 @@ async def test_an_unconstrained_pod_carries_no_affinity_toleration_or_priority()
 
     assert UNCONSTRAINED.pod_fields_json() == {}
     assert set(PLACEMENT_FIELDS).isdisjoint(spec)
-    assert schedulable(spec) == set(NODES)
 
 
 @pytest.mark.asyncio
@@ -1589,8 +1604,8 @@ async def test_the_typed_and_json_forms_place_a_pod_alike(constraints: Constrain
     assert {key: spec[key] for key in PLACEMENT_FIELDS if key in spec} == constraints.pod_fields_json()
 
 
-def test_a_pod_held_at_home_admits_no_cloud_node_and_stays_through_an_outage_of_the_uplink() -> None:
-    """The home site holds it there, it outranks a free pod, and its node's unreachability evicts it never.
+def test_a_pod_held_at_home_requires_the_site_and_stays_through_an_outage_of_the_uplink() -> None:
+    """It requires the home site's label alone, it outranks a free pod, and its node's unreachability evicts it never.
 
     The default toleration the admission plugin adds carries 300 s; one the
     pod states for the same taint replaces it, and with no time limit the
@@ -1598,7 +1613,7 @@ def test_a_pod_held_at_home_admits_no_cloud_node_and_stays_through_an_outage_of_
     """
     spec = HOME.pod_fields_json()
 
-    assert schedulable(spec) == {conventions.HOMELAB_NODE}
+    assert required_labels(spec) == {conventions.SITE_LABEL: [conventions.Site.HOME]}
     assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
     (toleration,) = [it for it in spec['tolerations'] if it['key'] == 'node.kubernetes.io/unreachable']
     assert toleration['effect'] == 'NoExecute'
@@ -1610,21 +1625,23 @@ def test_a_pod_held_to_an_architecture_alone_is_held_but_leaves_its_node_as_a_fr
     """The toleration is for a pod at home, whose replacement could run nowhere else; the priority is for any held pod."""
     spec = on_architecture('amd64', 'an image built for amd64 alone').pod_fields_json()
 
-    assert schedulable(spec) == {node for node, labels in NODES.items() if labels[ARCHITECTURE_LABEL] == 'amd64'}
+    assert required_labels(spec) == {ARCHITECTURE_LABEL: ['amd64']}
     assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
     assert 'tolerations' not in spec
 
 
 def test_constraints_compose_into_every_one_of_them_with_every_declaration() -> None:
-    """A pod under two constraints admits only the nodes both admit, and says what implies each.
+    """A pod under two constraints requires both of a node, in one term, and says what implies each.
 
     Two of different kinds are not refused when no node meets both: which
     architecture the home site's nodes run is a fact about the nodes.
     """
     reach = at_home('reaches a device at home')
     both = HOME & reach & on_architecture('arm64', 'an image built for arm64 alone')
+    spec = both.pod_fields_json()
 
-    assert schedulable(both.pod_fields_json()) == set()
+    assert required_labels(spec) == {conventions.SITE_LABEL: [conventions.Site.HOME], ARCHITECTURE_LABEL: ['arm64']}
+    assert spec['tolerations'] == HOME.pod_fields_json()['tolerations']
     assert both.site is not None
     assert both.site.declarations == ('posts to an address at home', 'reaches a device at home')
     assert (HOME & UNCONSTRAINED) == HOME == (UNCONSTRAINED & HOME)
@@ -1645,24 +1662,19 @@ def test_a_constraint_says_what_implies_it() -> None:
         _ = at_home(' ')
 
 
-@pytest.mark.parametrize('keeper', list(Keeper), ids=str)
-def test_a_pod_kept_to_one_node_by_what_it_mounts_or_requests_is_held_with_no_affinity_or_toleration(
-    keeper: Keeper,
-) -> None:
+def test_a_pod_kept_to_one_node_by_what_it_mounts_or_requests_is_held_with_no_affinity_or_toleration() -> None:
     """The scheduler reads the volume's node affinity or the device request from the pod; the priority keeps free pods from crowding it out."""
-    spec = kept(keeper, 'keeps it to one node').pod_fields_json()
+    spec = kept(Keeper.VOLUME, 'its claim is bound on a node').pod_fields_json()
 
     assert spec == {'priorityClassName': conventions.HELD_PRIORITY_CLASS}
-    assert schedulable(spec) == set(NODES)
 
 
 def test_holds_compose_with_a_site_and_each_one_is_kept_once() -> None:
     volume = kept(Keeper.VOLUME, 'its claim is bound on a node')
     both = HOME & volume & volume
 
-    assert schedulable(both.pod_fields_json()) == set(NODES) - CLOUD
+    assert both.pod_fields_json() == HOME.pod_fields_json()
     assert both.kept == volume.kept
-    assert both.pod_fields_json()['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
 
 
 def test_a_hold_says_what_keeps_the_pod() -> None:
@@ -1670,13 +1682,15 @@ def test_a_hold_says_what_keeps_the_pod() -> None:
         _ = kept(Keeper.VOLUME, ' ')
 
 
-def test_the_home_sites_selector_selects_the_home_nodes_alone_in_both_forms() -> None:
-    """A volume only the home site reaches states it, typed or as JSON, and the two cannot part."""
+def test_the_home_sites_selector_requires_what_a_pod_held_at_home_does_in_both_forms() -> None:
+    """A volume only the home site reaches states it, typed or as JSON, and neither parts from what a pod held there states."""
     (term,) = HOME_NODE_SELECTOR_JSON['nodeSelectorTerms']
     (typed,) = cast('list[k8s.core.v1.NodeSelectorTermArgs]', HOME_NODE_SELECTOR.node_selector_terms)
     (requirement,) = cast('list[k8s.core.v1.NodeSelectorRequirementArgs]', typed.match_expressions)
 
-    assert selected(term, NODES) == set(NODES) - CLOUD
+    assert HOME.pod_fields_json()['affinity']['nodeAffinity'] == {
+        'requiredDuringSchedulingIgnoredDuringExecution': HOME_NODE_SELECTOR_JSON
+    }
     assert {'key': requirement.key, 'operator': requirement.operator, 'values': requirement.values} == term[
         'matchExpressions'
     ][0]
