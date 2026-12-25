@@ -37,7 +37,7 @@ import pytest_asyncio
 import yaml
 from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, typed, until
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
-from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
+from node_selection import matches
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT
 from shared_container import cleared
 from talos_images import default_images
@@ -58,7 +58,19 @@ from kluster.components.apps.database import (
     recovery_window,
 )
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, Cpu, Estimate, Memory, Resources, application_namespace, at_home
+from kluster.lib.k8s import (
+    UNCONSTRAINED,
+    Architecture,
+    Ciphertext,
+    Constraints,
+    Cpu,
+    Estimate,
+    Memory,
+    Resources,
+    application_namespace,
+    at_home,
+    on_architecture,
+)
 from kluster.lib.versions import ImagePin
 
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
@@ -366,45 +378,44 @@ def instance_pod(spec: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def test_a_database_runs_one_instance_where_its_application_may_with_its_resources(declared: Recorder) -> None:
+def test_a_database_runs_one_instance_with_its_resources(declared: Recorder) -> None:
     spec = one(declared, CLUSTER, 'ledger')['spec']
 
     assert declared.options_of('ledger', CLUSTER).protect is True
     assert spec['instances'] == 1
-    assert schedulable(instance_pod(spec)) == schedulable(CONSTRAINTS.pod_fields_json())
     assert spec['resources'] == RESOURCES.rendered()
     assert spec['imageName'] == str(OPERAND)
     assert spec['storage']['size'] == '3Gi'
     assert spec['postgresql'] == {'shared_preload_libraries': ['pg_cron'], 'parameters': {'cron.database_name': 'app'}}
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'free'])
-def test_an_instance_is_held_where_its_claim_keeps_it(declared: Recorder, namespace: str) -> None:
-    """Its claim keeps it to its node, so it outranks free pods, whatever its application's constraints."""
-    assert (
-        instance_pod(one(declared, CLUSTER, namespace)['spec'])['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-    )
-
-
-def test_an_instance_held_at_home_stays_through_an_outage_of_the_uplink(declared: Recorder) -> None:
-    pod = instance_pod(one(declared, CLUSTER, 'ledger')['spec'])
-
-    assert pod['tolerations'] == CONSTRAINTS.pod_fields_json()['tolerations']
-
-
-@pytest.mark.parametrize(('namespace', 'architecture'), [('ledger', 'amd64'), ('free', 'arm64')])
-def test_the_instance_and_the_drills_recovered_one_run_on_the_databases_architecture_alone(
-    declared: Recorder, namespace: str, architecture: str
+@pytest.mark.parametrize(
+    ('namespace', 'application', 'architecture'),
+    [
+        pytest.param('ledger', CONSTRAINTS, 'amd64', id='application at home'),
+        pytest.param('free', UNCONSTRAINED, 'arm64', id='application free'),
+    ],
+)
+def test_the_instance_and_the_drills_recovered_one_state_the_applications_constraints_and_the_databases_architecture(
+    declared: Recorder, namespace: str, application: Constraints, architecture: Architecture
 ) -> None:
-    """PostgreSQL reads a data directory or an archive on the architecture it was written on alone, and a claim of `local` binds on any node."""
-    application = CONSTRAINTS if namespace == 'ledger' else UNCONSTRAINED
-    admitted = {
-        node for node in schedulable(application.pod_fields_json()) if NODES[node][ARCHITECTURE_LABEL] == architecture
-    }
+    """PostgreSQL reads a data directory or an archive on the architecture it was written on alone, and a claim of `local` binds on any node.
 
-    assert admitted
-    for spec in (one(declared, CLUSTER, namespace)['spec'], drill_manifest(declared, namespace)['spec']):
-        assert schedulable(instance_pod(spec)) == admitted
+    The instance's claim keeps it to its node, so it runs at the held
+    priority whatever its application's. The recovered instance's claim is
+    made fresh each run and keeps it nowhere, so it runs at the
+    application's: held for its architecture, a drill would preempt a
+    serving pod.
+    """
+    stated = (application & on_architecture(architecture, 'its data directory')).pod_fields_json()
+    instance = instance_pod(one(declared, CLUSTER, namespace)['spec'])
+    recovered = instance_pod(drill_manifest(declared, namespace)['spec'])
+
+    for pod in (instance, recovered):
+        assert pod['affinity'] == stated['affinity']
+        assert pod.get('tolerations') == stated.get('tolerations')
+    assert instance['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
+    assert recovered.get('priorityClassName') == application.pod_fields_json().get('priorityClassName')
 
 
 def test_an_instance_writes_in_the_class_that_caps_the_disk_etcd_shares(declared: Recorder) -> None:
@@ -418,11 +429,10 @@ def test_an_instance_writes_in_the_class_that_caps_the_disk_etcd_shares(declared
 
 
 def test_the_drills_pod_states_its_applications_constraints_and_no_hold(declared: Recorder) -> None:
-    """It mounts no claim, so it is held only where its application is."""
+    """It mounts no claim, so it is held only as its application is."""
     spec = drill_pod(one(declared, CRONJOB, 'ledger'))['spec']
 
-    assert schedulable(spec) == schedulable(CONSTRAINTS.pod_fields_json())
-    assert spec['tolerations'] == CONSTRAINTS.pod_fields_json()['tolerations']
+    assert CONSTRAINTS.pod_fields_json().items() <= spec.items()
 
 
 @pytest.mark.parametrize('namespace', ['ledger', 'photos'])
