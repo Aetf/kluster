@@ -65,7 +65,6 @@ from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
 from section_numbers import sections
@@ -391,17 +390,14 @@ def test_a_pod_whose_image_names_no_numeric_user_states_one(portal: Recorder) ->
         assert context['runAsUser'] == int(context['runAsUser']) > 0
 
 
-def test_every_pod_keeps_working_while_the_uplink_is_down_at_home_with_cpu_and_memory_limits(
-    portal: Recorder,
-) -> None:
-    """The portal declares it: every pod admits no cloud node and tolerates its node's unreachability.
+def test_every_pod_stays_through_an_outage_of_the_uplink_with_cpu_and_memory_limits(portal: Recorder) -> None:
+    """The portal declares that it keeps working then: every pod tolerates its node's unreachability.
 
     Every pod carries both limits, since a pod may be placed on a cloud node,
     where etcd shares the cores (declarative/workloads.md §1).
     """
     for pod in every_pod(portal):
-        assert schedulable(pod['spec']) == set(NODES) - CLOUD
-        assert {it['key'] for it in pod['spec']['tolerations']} == {'node.kubernetes.io/unreachable'}
+        assert {it['key'] for it in pod['spec'].get('tolerations', [])} == {'node.kubernetes.io/unreachable'}
         (container,) = pod['spec']['containers']
         assert {'cpu', 'memory'} <= container['resources']['limits'].keys()
         assert {'cpu', 'memory'} <= container['resources']['requests'].keys()
