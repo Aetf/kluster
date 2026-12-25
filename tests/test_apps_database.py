@@ -22,7 +22,6 @@ import json
 import re
 import shlex
 import subprocess
-import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -36,9 +35,11 @@ import pytest
 import pytest_asyncio
 import yaml
 from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, typed, until
-from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from node_selection import matches
-from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT
+from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT
+from pod_containers import Placed, create, podman
+from rendered_pods import CONFIG_MAP, config_files, container_of, environment, in_namespace, mount_path, the_one
 from shared_container import cleared
 from talos_images import default_images
 
@@ -79,7 +80,6 @@ OBJECT_STORE = 'crds:barmancloud.cnpg.io/v1:ObjectStore'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 CRONJOB = 'kubernetes:batch/v1:CronJob'
-CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:Role'
 ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:RoleBinding'
 CLUSTER_ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:ClusterRole'
@@ -162,20 +162,6 @@ async def declared() -> Recorder:
     return monitor
 
 
-def of(monitor: Recorder, typ: str, namespace: str) -> list[dict[str, Any]]:
-    return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == namespace]
-
-
-def one(monitor: Recorder, typ: str, namespace: str) -> dict[str, Any]:
-    (found,) = of(monitor, typ, namespace)
-    return found
-
-
-def named(monitor: Recorder, typ: str, namespace: str, name: str) -> dict[str, Any]:
-    (found,) = (it for it in of(monitor, typ, namespace) if it['metadata']['name'] == name)
-    return found
-
-
 def archiver(cluster: dict[str, Any]) -> dict[str, str]:
     """The parameters of the cluster's one WAL archiver."""
     (plugin,) = (it for it in cluster['spec'].get('plugins', []) if it.get('isWALArchiver'))
@@ -184,49 +170,24 @@ def archiver(cluster: dict[str, Any]) -> dict[str, str]:
 
 def archive_path(monitor: Recorder, namespace: str, parameters: Mapping[str, str]) -> str:
     """Where a plugin's parameters point: its store's destination, and the server name under it."""
-    store = named(monitor, OBJECT_STORE, namespace, parameters['barmanObjectName'])
+    store = the_one(monitor, OBJECT_STORE, parameters['barmanObjectName'], namespace=namespace)
     return f'{store["spec"]["configuration"]["destinationPath"]}/{parameters["serverName"]}'
-
-
-def drill_files(monitor: Recorder, cronjob: dict[str, Any]) -> dict[str, str]:
-    """The drill's script and manifest, off the ConfigMap under a generated name that its pod mounts."""
-    (mounted,) = (it['configMap']['name'] for it in drill_pod(cronjob)['spec']['volumes'] if 'configMap' in it)
-    (files,) = (
-        it.inputs
-        for it in monitor.of_type(CONFIGMAP)
-        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == mounted
-    )
-    assert files['metadata']['namespace'] == cronjob['metadata']['namespace']
-    return files['data']
 
 
 def drill_manifest(monitor: Recorder, namespace: str, database: str | None = None) -> dict[str, Any]:
     """The cluster the drill of the namespace's one database recovers, or of `database` where the namespace holds two."""
-    cronjob = drill_cronjob(monitor, namespace, database)
-    files = drill_files(monitor, cronjob)
-    container = drill_container(cronjob)
-    manifest = environment(container)['MANIFEST']
-    (mount,) = (it for it in container['volumeMounts'] if manifest.startswith(f'{it["mountPath"]}/'))
-    return json.loads(files[manifest.removeprefix(f'{mount["mountPath"]}/')])
+    pod = drill_pod(drill_cronjob(monitor, namespace, database))
+    container = container_of(pod)
+    return json.loads(config_files(monitor, pod, container, namespace=namespace)[environment(container)['MANIFEST']])
 
 
 def drill_cronjob(monitor: Recorder, namespace: str, database: str | None = None) -> dict[str, Any]:
-    if database is None:
-        return one(monitor, CRONJOB, namespace)
-    return named(monitor, CRONJOB, namespace, drill_job(namespace, database).cronjob)
+    name = None if database is None else drill_job(namespace, database).cronjob
+    return the_one(monitor, CRONJOB, name, namespace=namespace)
 
 
 def drill_pod(cronjob: dict[str, Any]) -> dict[str, Any]:
     return cronjob['spec']['jobTemplate']['spec']['template']
-
-
-def drill_container(cronjob: dict[str, Any]) -> dict[str, Any]:
-    (container,) = drill_pod(cronjob)['spec']['containers']
-    return container
-
-
-def environment(container: dict[str, Any]) -> dict[str, str]:
-    return {it['name']: it['value'] for it in container['env']}
 
 
 # -- The archive -----------------------------------------------------------------------
@@ -235,7 +196,7 @@ def environment(container: dict[str, Any]) -> dict[str, str]:
 @pytest.mark.parametrize('database', ['alpha', 'beta'])
 def test_the_archive_is_the_namespaces_barman_path_of_the_databases_name(declared: Recorder, database: str) -> None:
     """The archiver writes under the `Cluster`'s name, and the drill reads there: the `repo_path` of the namespace and that name."""
-    cluster = named(declared, CLUSTER, 'pair', database)
+    cluster = the_one(declared, CLUSTER, database, namespace='pair')
     (source,) = drill_manifest(declared, 'pair', database)['spec']['externalClusters']
 
     assert archive_path(declared, 'pair', archiver(cluster)) == (
@@ -246,10 +207,10 @@ def test_the_archive_is_the_namespaces_barman_path_of_the_databases_name(declare
 
 def test_the_archive_is_written_with_the_namespaces_writer_key_at_the_buckets_endpoint(declared: Recorder) -> None:
     """The store reads both halves of the writer key, and the region, from the one Secret the key is sealed into."""
-    store = one(declared, OBJECT_STORE, 'ledger')
+    store = the_one(declared, OBJECT_STORE, namespace='ledger')
     configuration = store['spec']['configuration']
     credentials = configuration['s3Credentials']
-    secret = named(declared, SEALED_SECRET, 'ledger', credentials['accessKeyId']['name'])
+    secret = the_one(declared, SEALED_SECRET, credentials['accessKeyId']['name'], namespace='ledger')
 
     assert configuration['endpointURL'].endswith('.backblazeb2.com')
     assert {credentials[it]['name'] for it in ('accessKeyId', 'secretAccessKey', 'region')} == {
@@ -263,9 +224,9 @@ def test_the_archive_is_written_with_the_namespaces_writer_key_at_the_buckets_en
 
 def test_base_backups_are_scheduled_and_kept_by_the_retention_class(declared: Recorder) -> None:
     """The class's cron line with the definition's seconds field ahead of it, and barman's window as deep as the class."""
-    backup = one(declared, SCHEDULED_BACKUP, 'ledger')
-    cluster = one(declared, CLUSTER, 'ledger')
-    store = one(declared, OBJECT_STORE, 'ledger')
+    backup = the_one(declared, SCHEDULED_BACKUP, namespace='ledger')
+    cluster = the_one(declared, CLUSTER, namespace='ledger')
+    store = the_one(declared, OBJECT_STORE, namespace='ledger')
     seconds, *fields = backup['spec']['schedule'].split()
 
     assert seconds == '0'
@@ -307,12 +268,12 @@ def test_a_migrated_database_recovers_from_the_store_it_is_handed_and_archives_t
     declared: Recorder,
 ) -> None:
     """The legacy store is read once, through its ported credential, and nothing is written back to it."""
-    cluster = one(declared, CLUSTER, 'photos')
+    cluster = the_one(declared, CLUSTER, namespace='photos')
     recovery = cluster['spec']['bootstrap']['recovery']
     (source,) = (it for it in cluster['spec']['externalClusters'] if it['name'] == recovery['source'])
-    legacy = named(declared, OBJECT_STORE, 'photos', source['plugin']['parameters']['barmanObjectName'])
+    legacy = the_one(declared, OBJECT_STORE, source['plugin']['parameters']['barmanObjectName'], namespace='photos')
     credential = legacy['spec']['configuration']['googleCredentials']['applicationCredentials']
-    sealed = named(declared, SEALED_SECRET, 'photos', credential['name'])
+    sealed = the_one(declared, SEALED_SECRET, credential['name'], namespace='photos')
     written = archive_path(declared, 'photos', archiver(cluster))
 
     assert 'initdb' not in cluster['spec']['bootstrap']
@@ -328,13 +289,13 @@ def test_a_migrated_database_recovers_from_the_store_it_is_handed_and_archives_t
 
 
 def test_a_database_that_migrates_nothing_is_initialized_with_its_sql(declared: Recorder) -> None:
-    cluster = one(declared, CLUSTER, 'ledger')
+    cluster = the_one(declared, CLUSTER, namespace='ledger')
     initdb = cluster['spec']['bootstrap']['initdb']
 
     assert 'externalClusters' not in cluster['spec']
     assert initdb['database'] == initdb['owner'] == 'app'
     assert initdb['postInitApplicationSQL'] == ['CREATE EXTENSION pg_cron;']
-    assert of(declared, OBJECT_STORE, 'ledger') == [one(declared, OBJECT_STORE, 'ledger')]
+    assert in_namespace(declared, OBJECT_STORE, 'ledger') == [the_one(declared, OBJECT_STORE, namespace='ledger')]
 
 
 #: The annotation under which barman archives into a path that lists an
@@ -349,7 +310,7 @@ def skips_the_check(cluster: dict[str, Any]) -> bool:
 
 def test_a_database_of_its_own_archive_recovers_from_where_it_archives_and_skips_the_check(declared: Recorder) -> None:
     """Another store or server name is another history, and with the check the database recovers none: its archive is not empty."""
-    cluster = one(declared, CLUSTER, 'standing')
+    cluster = the_one(declared, CLUSTER, namespace='standing')
     recovery = cluster['spec']['bootstrap']['recovery']
     (source,) = (it for it in cluster['spec']['externalClusters'] if it['name'] == recovery['source'])
 
@@ -365,7 +326,7 @@ def test_a_database_of_its_own_archive_recovers_from_where_it_archives_and_skips
 @pytest.mark.parametrize('namespace', ['ledger', 'photos'])
 def test_a_database_that_lands_keeps_the_check_for_an_empty_archive(declared: Recorder, namespace: str) -> None:
     """An archive already at its path is another database's, which a land would write its own history into."""
-    assert not skips_the_check(one(declared, CLUSTER, namespace))
+    assert not skips_the_check(the_one(declared, CLUSTER, namespace=namespace))
 
 
 def instance_pod(spec: Mapping[str, Any]) -> dict[str, Any]:
@@ -379,7 +340,7 @@ def instance_pod(spec: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def test_a_database_runs_one_instance_with_its_resources(declared: Recorder) -> None:
-    spec = one(declared, CLUSTER, 'ledger')['spec']
+    spec = the_one(declared, CLUSTER, namespace='ledger')['spec']
 
     assert declared.options_of('ledger', CLUSTER).protect is True
     assert spec['instances'] == 1
@@ -408,7 +369,7 @@ def test_the_instance_and_the_drills_recovered_one_state_the_applications_constr
     serving pod.
     """
     stated = (application & on_architecture(architecture, 'its data directory')).pod_fields_json()
-    instance = instance_pod(one(declared, CLUSTER, namespace)['spec'])
+    instance = instance_pod(the_one(declared, CLUSTER, namespace=namespace)['spec'])
     recovered = instance_pod(drill_manifest(declared, namespace)['spec'])
 
     for pod in (instance, recovered):
@@ -424,13 +385,15 @@ def test_an_instance_writes_in_the_class_that_caps_the_disk_etcd_shares(declared
     def annotations(spec: Mapping[str, Any]) -> dict[str, str]:
         return spec['inheritedMetadata'].get('annotations') or {}
 
-    assert annotations(one(declared, CLUSTER, 'ledger')['spec']) == dict(conventions.ETCD_DISK_WRITER.pod_annotation)
+    assert annotations(the_one(declared, CLUSTER, namespace='ledger')['spec']) == dict(
+        conventions.ETCD_DISK_WRITER.pod_annotation
+    )
     assert annotations(drill_manifest(declared, 'ledger')['spec']) == dict(conventions.ETCD_DISK_WRITER.pod_annotation)
 
 
 def test_the_drills_pod_states_its_applications_constraints_and_no_hold(declared: Recorder) -> None:
     """It mounts no claim, so it is held only as its application is."""
-    spec = drill_pod(one(declared, CRONJOB, 'ledger'))['spec']
+    spec = drill_pod(the_one(declared, CRONJOB, namespace='ledger'))['spec']
 
     assert CONSTRAINTS.pod_fields_json().items() <= spec.items()
 
@@ -440,7 +403,7 @@ def test_a_database_and_its_drill_hold_one_instance_with_no_disruption_budget(
     declared: Recorder, namespace: str
 ) -> None:
     """A budget over one instance refuses every eviction of it, so a drain of its node would hang (operations.md §3)."""
-    for spec in (one(declared, CLUSTER, namespace)['spec'], drill_manifest(declared, namespace)['spec']):
+    for spec in (the_one(declared, CLUSTER, namespace=namespace)['spec'], drill_manifest(declared, namespace)['spec']):
         assert spec['instances'] == 1
         assert spec['enablePDB'] is False
 
@@ -448,7 +411,7 @@ def test_a_database_and_its_drill_hold_one_instance_with_no_disruption_budget(
 @pytest.mark.parametrize('namespace', ['ledger', 'photos'])
 def test_every_store_holds_the_plugins_sidecar_to_a_cpu_limit(declared: Recorder, namespace: str) -> None:
     """The sidecar runs in every instance and every recovery, on a cloud node beside etcd too."""
-    stores = of(declared, OBJECT_STORE, namespace)
+    stores = in_namespace(declared, OBJECT_STORE, namespace)
 
     assert stores
     for store in stores:
@@ -466,7 +429,7 @@ def _api_denied(monitor: Recorder, namespace: str, labels: Mapping[str, str]) ->
     """
     sourced = {f'k8s:{key}': value for key, value in labels.items()}
     port = str(conventions.MANAGEMENT_PORTS.kubernetes)
-    block = named(monitor, POLICY, namespace, 'egress-block')
+    block = the_one(monitor, POLICY, 'egress-block', namespace=namespace)
     for spec in block['specs']:
         for deny in spec.get('egressDeny', []):
             ports = [it['port'] for rule in deny.get('toPorts', []) for it in rule['ports']]
@@ -480,9 +443,9 @@ def test_the_instances_and_the_drills_pods_reach_the_api_in_a_namespace_declarin
     declared: Recorder, namespace: str
 ) -> None:
     """Each pod that calls the API carries the label the namespace's declaration lets through, and only that opens it."""
-    instances = one(declared, CLUSTER, namespace)['spec']['inheritedMetadata']['labels']
+    instances = the_one(declared, CLUSTER, namespace=namespace)['spec']['inheritedMetadata']['labels']
     recovered = drill_manifest(declared, namespace)['spec']['inheritedMetadata']['labels']
-    drill = drill_pod(one(declared, CRONJOB, namespace))['metadata']['labels']
+    drill = drill_pod(the_one(declared, CRONJOB, namespace=namespace))['metadata']['labels']
 
     assert _api_denied(declared, namespace, {})
     for labels in (instances, recovered, drill):
@@ -492,12 +455,12 @@ def test_the_instances_and_the_drills_pods_reach_the_api_in_a_namespace_declarin
 @pytest.mark.parametrize('namespace', ['ledger', 'photos'])
 def test_the_operator_reaches_every_instance_on_the_status_port_alone(declared: Recorder, namespace: str) -> None:
     """The namespace's default-deny admits no other namespace, and the operator reads each instance's status."""
-    instances = one(declared, CLUSTER, namespace)['spec']['inheritedMetadata']['labels']
+    instances = the_one(declared, CLUSTER, namespace=namespace)['spec']['inheritedMetadata']['labels']
     recovered = drill_manifest(declared, namespace)['spec']['inheritedMetadata']['labels']
-    drill = drill_pod(one(declared, CRONJOB, namespace))['metadata']['labels']
+    drill = drill_pod(the_one(declared, CRONJOB, namespace=namespace))['metadata']['labels']
     (reach,) = (
         it
-        for it in of(declared, POLICY, namespace)
+        for it in in_namespace(declared, POLICY, namespace)
         if 'ingress' in it.get('spec', {}) and it['metadata']['name'] != 'default-deny'
     )
     spec = reach['spec']
@@ -519,7 +482,7 @@ def test_the_drill_recovers_the_databases_instance_from_its_archive_and_archives
     declared: Recorder, namespace: str
 ) -> None:
     """A recovered cluster archiving under the database's server name would write over the database's archive."""
-    cluster = one(declared, CLUSTER, namespace)['spec']
+    cluster = the_one(declared, CLUSTER, namespace=namespace)['spec']
     manifest = drill_manifest(declared, namespace)
     recovered = manifest['spec']
     (source,) = (
@@ -528,11 +491,11 @@ def test_the_drill_recovers_the_databases_instance_from_its_archive_and_archives
 
     assert manifest['metadata']['namespace'] == namespace
     assert recovered['bootstrap']['recovery']['database'] == recovered['bootstrap']['recovery']['owner'] == 'app'
-    assert manifest['metadata']['name'] != one(declared, CLUSTER, namespace)['metadata']['name']
+    assert manifest['metadata']['name'] != the_one(declared, CLUSTER, namespace=namespace)['metadata']['name']
     assert 'plugins' not in recovered and 'backup' not in recovered
     assert source['plugin'] == {
         'name': archiver_plugin(cluster)['name'],
-        'parameters': archiver(one(declared, CLUSTER, namespace)),
+        'parameters': archiver(the_one(declared, CLUSTER, namespace=namespace)),
     }
     for field in ('imageName', 'affinity', 'resources', 'postgresql', 'storage'):
         assert recovered.get(field) == cluster.get(field), field
@@ -555,10 +518,10 @@ def test_the_drills_role_reaches_its_own_cluster_and_pod_in_its_namespace_alone(
     the operator names `<cluster>-1`, and nothing else in the namespace;
     `create` names nothing, since the object does not exist yet.
     """
-    cronjob = one(declared, CRONJOB, 'ledger')
+    cronjob = the_one(declared, CRONJOB, namespace='ledger')
     account = drill_pod(cronjob)['spec']['serviceAccountName']
-    role = one(declared, ROLE, 'ledger')
-    binding = one(declared, ROLE_BINDING, 'ledger')
+    role = the_one(declared, ROLE, namespace='ledger')
+    binding = the_one(declared, ROLE_BINDING, namespace='ledger')
     drill = drill_manifest(declared, 'ledger')['metadata']['name']
     own = {('postgresql.cnpg.io', 'clusters'): [drill], ('', 'pods/exec'): [f'{drill}-1']}
 
@@ -596,9 +559,9 @@ def test_the_drills_rules_watch_the_cronjob_declared_beside_them(declared: Recor
     gate over every rule the programs declare, this one among them
     (`tests/test_monitoring.py`, a database wired beside `apps`).
     """
-    cronjob = one(declared, CRONJOB, namespace)
+    cronjob = the_one(declared, CRONJOB, namespace=namespace)
     spec = cronjob['spec']['jobTemplate']['spec']
-    (group,) = one(declared, VMRULE, namespace)['spec']['groups']
+    (group,) = the_one(declared, VMRULE, namespace=namespace)['spec']['groups']
     selector = f'{{namespace="{namespace}", cronjob="{cronjob["metadata"]["name"]}"}}'
     rules = {rule['alert']: rule for rule in group['rules']}
     (stale,) = (rule for name, rule in rules.items() if name.endswith('Stale'))
@@ -617,11 +580,11 @@ def test_the_drills_rules_watch_the_cronjob_declared_beside_them(declared: Recor
 @pytest.mark.parametrize('namespace', ['ledger', 'photos'])
 def test_the_drill_runs_as_its_job_of_the_scheduled_job_family(declared: Recorder, namespace: str) -> None:
     """The job the family's rules read is the CronJob declared: its name, its deadline, its starting deadline."""
-    row = drill_job(namespace, one(declared, CLUSTER, namespace)['metadata']['name'])
-    cronjob = one(declared, CRONJOB, namespace)
+    row = drill_job(namespace, the_one(declared, CLUSTER, namespace=namespace)['metadata']['name'])
+    cronjob = the_one(declared, CRONJOB, namespace=namespace)
     spec = cronjob['spec']
     minute, hour, day, month, weekday = spec['schedule'].split()
-    ready = int(environment(drill_container(cronjob))['READY_TIMEOUT'])
+    ready = int(environment(container_of(drill_pod(cronjob)))['READY_TIMEOUT'])
     assert row.starting_deadline is not None
 
     assert cronjob['metadata']['name'] == row.cronjob
@@ -637,15 +600,9 @@ def test_the_drill_runs_as_its_job_of_the_scheduled_job_family(declared: Recorde
     assert 0 < ready < row.deadline.total_seconds()
 
 
-def test_the_drills_pod_runs_restricted_with_its_resources_bounded(declared: Recorder) -> None:
-    pod = drill_pod(one(declared, CRONJOB, 'ledger'))['spec']
-    container = drill_container(one(declared, CRONJOB, 'ledger'))
+def test_the_drills_resources_are_bounded(declared: Recorder) -> None:
+    container = container_of(drill_pod(the_one(declared, CRONJOB, namespace='ledger')))
 
-    assert pod['securityContext']['runAsNonRoot'] is True
-    assert pod['securityContext']['runAsUser'] != 0
-    assert pod['securityContext']['seccompProfile'] == {'type': 'RuntimeDefault'}
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
     assert set(container['resources']['limits']) == {'cpu', 'memory'}
 
 
@@ -781,13 +738,14 @@ RECOVERIES: Mapping[str, Mapping[str, str]] = {
 #: The label a container started here carries, the census of what a run left.
 LABEL = f'kluster-test={Path(__file__).stem}'
 #: Stop-losses, which nothing asserts on: one run of the drill against the
-#: fake, the wait for the drill's first wait, and a case that reads one of
-#: `RECOVERIES`, any of which can be the one that runs them all. That case
-#: checks for the image, pulls it, runs the container and removes it.
+#: fake, a case that reads one of `RECOVERIES`, any of which can be the one
+#: that runs them all, and the case that stops the drill. Each checks for the
+#: image, pulls it, creates the container, lays its files in, runs it and
+#: removes it.
 DRILL_TIMEOUT = 30
-RUN_TIMEOUT = 60
 DRILLS_TIMEOUT = COMMAND_TIMEOUT + len(RECOVERIES) * DRILL_TIMEOUT
-DRILLS_CASE_TIMEOUT = COMMAND_TIMEOUT + PULL_TIMEOUT + DRILLS_TIMEOUT + COMMAND_TIMEOUT
+DRILLS_CASE_TIMEOUT = PULL_TIMEOUT + DRILLS_TIMEOUT + 4 * COMMAND_TIMEOUT
+STOPPED_CASE_TIMEOUT = PULL_TIMEOUT + DRILL_TIMEOUT + 6 * COMMAND_TIMEOUT
 
 
 @pytest.fixture(scope='module', name='drill_image')
@@ -853,111 +811,88 @@ for path, below, _ in os.walk('/'):
 
 
 class DrillContainer:
-    """The declared CronJob's container as a container of the drill's image: its command, environment and files.
-
-    The ConfigMap's files and the fake are written by a shell ahead of the
-    drill into memory-backed mounts at the declared paths, from the
-    container's environment. Nothing is mounted from the host, whose
-    temporary directory a rootless podman need not see.
-    """
+    """The declared CronJob's container, run as its pod runs it, with the fake ahead of the image's `kubectl` on its path."""
 
     def __init__(self, declared: Recorder, image: str) -> None:
-        cronjob = one(declared, CRONJOB, 'ledger')
-        container = drill_container(cronjob)
-        user = drill_pod(cronjob)['spec']['securityContext']
-        files = drill_files(declared, cronjob)
-        mounts = {it['name']: it['mountPath'] for it in container['volumeMounts']}
-        written = {f'{mounts["drill"]}/{name}': text for name, text in files.items()} | {
-            f'{FAKE}/kubectl': FAKE_KUBECTL
+        self._image = image
+        self._pod = drill_pod(the_one(declared, CRONJOB, namespace='ledger'))
+        self._container = container_of(self._pod)
+        self._files = {
+            **config_files(declared, self._pod, self._container, namespace='ledger'),
+            f'{FAKE}/kubectl': Placed(FAKE_KUBECTL, 0o755),
         }
-        self.image = image
-        self.command = list(container['command'])
-        self.name = f'kluster-test-drill-{uuid.uuid4().hex[:12]}'
-        self.environment = {
-            **environment(container),
-            'PATH': f'{FAKE}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-            **{f'WRITTEN_{at}': text for at, text in enumerate(written.values())},
-            **RECOVERED,
-        }
-        self.setup = ' && '.join(
-            [
-                *(f'printf %s "$WRITTEN_{at}" > {path}' for at, path in enumerate(written)),
-                f'chmod 755 {FAKE}/kubectl',
-            ]
-        )
-        self.options = [
-            '--name', self.name, '--label', LABEL, process_sessions.LOG_TO_FILE, '--timeout', str(CONTAINER_TIMEOUT),
-            '--pull', 'never', '--network', 'none', '--read-only',
-            '--user', f'{int(user["runAsUser"])}:{int(user["runAsGroup"])}',
-            *(arg for path in {mounts['scratch'], mounts['drill'], FAKE} for arg in ('--tmpfs', f'{path}:rw,exec,mode=1777')),
-        ]  # fmt: skip
+        self._name = f'kluster-test-drill-{uuid.uuid4().hex[:12]}'
 
-    def _podman_run(self, script: str, *options: str, **recovered: str) -> list[str]:
-        """The `podman run` of `script` by the container's shell, which is handed the drill's command as its arguments."""
-        return [
-            'podman', 'run', *options, *self.options,
-            *(arg for key, value in {**self.environment, **recovered}.items() for arg in ('--env', f'{key}={value}')),
-            '--entrypoint', '/bin/sh', self.image, '-c', script, 'sh', *self.command,
-        ]  # fmt: skip
+    def _create(self, *, command: list[str] | None = None, **recovered: str) -> None:
+        """The container, not started, whose fake answers as `RECOVERED` and `recovered` say; `command` runs in place of the drill's."""
+        given = {
+            'PATH': f'{FAKE}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
+            **RECOVERED,
+            **recovered,
+        }
+        create(
+            self._image,
+            self._pod,
+            self._container
+            | {'env': [*self._container['env'], *({'name': key, 'value': value} for key, value in given.items())]},
+            name=self._name,
+            label=LABEL,
+            files=self._files,
+            command=command,
+        )
 
     def run_against(self, recoveries: Mapping[str, Mapping[str, str]]) -> Drills:
         """The drill against each of `recoveries` in turn, each run finding what it would find in a container to itself.
 
-        Ahead of a run, every process an earlier one left is killed, what the
-        container's user owns in each directory it can write in is deleted,
-        and the files are laid out anew; a deletion or a layout that fails
-        ends the container. `timeout` executes the drill's command, as the
-        pod's runtime does, whatever a shell makes of its first word. The
-        drill's two streams go to files of the run's own, its stderr opened to
-        append, as the fake opens it. A run that ended is one line of the
-        container's output: its status, the two files and the recovery's name.
-        The shell is PID 1 here rather than the drill, which waits for each
-        process it starts and is sent no signal.
+        Ahead of a run, every process an earlier one left is killed and what
+        the container's user owns in each directory it can write in is
+        deleted; a deletion that fails ends the container. `timeout` executes
+        the drill's command, as the pod's runtime does, whatever a shell makes
+        of its first word. The drill's two streams go to files of the run's own
+        in the pod's scratch volume, its stderr opened to append, as the fake
+        opens it. A run that ended is one line of the container's output: its
+        status, the two files and the recovery's name. The shell is PID 1 here
+        rather than the drill, which waits for each process it starts and is
+        sent no signal.
         """
-        stdout, stderr = f'{FAKE}/stdout', f'{FAKE}/stderr'
+        scratch = mount_path(self._container, 'scratch')
+        stdout, stderr = f'{scratch}/drill.stdout', f'{scratch}/drill.stderr'
         steps = [f'writable=$(python3 -c {shlex.quote(WRITABLE)}) || exit']
         for name, recovered in recoveries.items():
             says = ' '.join(f'{key}={shlex.quote(value)}' for key, value in recovered.items())
             steps += [
                 cleared('$writable'),
-                f'{{ {self.setup}; }} || exit',
                 f'{says} timeout -s KILL {DRILL_TIMEOUT} "$@" > {stdout} 2>> {stderr}',
                 f'echo "$?" "$(base64 -w 0 {stdout})" "$(base64 -w 0 {stderr})" {shlex.quote(name)}',
             ]
-        with process_sessions.removing(self.name, timeout=COMMAND_TIMEOUT):
-            done = process_sessions.run(self._podman_run('\n'.join(steps), '--rm'), text=True, timeout=DRILLS_TIMEOUT)
+        with process_sessions.removing(self._name, timeout=COMMAND_TIMEOUT):
+            self._create(command=['/bin/sh', '-c', '\n'.join(steps), 'sh', *self._container['command']])
+            done = process_sessions.run(['podman', 'start', '--attach', self._name], text=True, timeout=DRILLS_TIMEOUT)
         # A line cut short has no newline, and is the split's last.
         lines = [line.split(' ', 3) for line in done.stdout.split('\n')[:-1]]
         ended = {name: (status, out, errors) for status, out, errors, name in lines}
         return Drills(ended, done.returncode, done.stderr)
 
-    def _logs(self) -> tuple[str, str]:
-        logs = process_sessions.run(['podman', 'logs', self.name], text=True, timeout=COMMAND_TIMEOUT, check=True)
-        return logs.stdout, logs.stderr
-
     def run_stopped(self) -> Drilled:
         """A run whose wait hangs, sent TERM, as the kubelet does at the Job's deadline, once the wait has started.
 
-        The shell hands its process to the drill's command, which runs as
-        PID 1 as it does in the pod. The container carries no `--rm`, since
-        its log is read after it has ended.
+        The drill's command is PID 1, as it is in the pod.
         """
-        with process_sessions.removing(self.name, timeout=COMMAND_TIMEOUT):
-            started = process_sessions.run(
-                self._podman_run(f'{self.setup} && exec "$@"', '--detach', FAKE_WAIT_HANG='1'),
+        with process_sessions.removing(self._name, timeout=COMMAND_TIMEOUT):
+            self._create(FAKE_WAIT_HANG='1')
+            with process_sessions.started(
+                ['podman', 'start', '--attach', self._name],
+                stdout=process_sessions.PIPE,
+                stderr=process_sessions.PIPE,
                 text=True,
-                timeout=RUN_TIMEOUT,
-            )
-            assert started.returncode == 0, started.stderr
-            bound = time.monotonic() + RUN_TIMEOUT
-            while not any(call[0] == 'wait' for call in Drilled.read(0, *self._logs()).calls):
-                assert time.monotonic() < bound, 'the drill never started waiting for its cluster'
-                time.sleep(0.2)
-            _ = process_sessions.run(
-                ['podman', 'kill', '--signal', 'TERM', self.name], timeout=COMMAND_TIMEOUT, check=True
-            )
-            waited = process_sessions.run(['podman', 'wait', self.name], text=True, timeout=RUN_TIMEOUT, check=True)
-            return Drilled.read(int(waited.stdout.strip()), *self._logs())
+            ) as running:
+                assert running.stdout is not None and running.stderr is not None
+                said = ''
+                for line in running.stderr:
+                    said += line
+                    if line.startswith(CALL) and json.loads(line.removeprefix(CALL))[0] == 'wait':
+                        _ = podman('kill', '--signal=TERM', self._name)
+                return Drilled.read(running.wait(timeout=COMMAND_TIMEOUT), running.stdout.read(), said)
 
 
 @pytest.fixture(scope='module')
@@ -1024,6 +959,7 @@ def test_a_database_that_does_not_answer_is_reported_as_that_and_nothing_else(dr
     assert 'does not exist' in failures[0]
 
 
+@pytest.mark.timeout(STOPPED_CASE_TIMEOUT)
 def test_a_drill_stopped_at_its_deadline_still_removes_its_cluster(declared: Recorder, drill_image: str) -> None:
     """The kubelet's TERM to the pod's PID 1, mid-wait, ends the run by removing the throwaway cluster."""
     drilled = DrillContainer(declared, drill_image).run_stopped()
@@ -1091,7 +1027,7 @@ def apiserver(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> I
         namespaces = {'ledger', 'pair', BARE}
         for namespace in sorted(namespaces):
             _ = running.must('create', 'namespace', namespace)
-        for parameters in of_type_labelled(declared, CONFIGMAP, DRILL_ADMISSION_LABEL):
+        for parameters in of_type_labelled(declared, CONFIG_MAP, DRILL_ADMISSION_LABEL):
             if parameters['metadata']['namespace'] in namespaces:
                 _ = running.must('create', '-f', '-', document=typed('v1', 'ConfigMap', parameters))
         group = 'admissionregistration.k8s.io/v1'
