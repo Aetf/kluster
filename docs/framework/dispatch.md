@@ -1392,15 +1392,14 @@ starts afresh:
     It refuses the primary, `main`, work still in `@`, an empty `@-`, a
     push that carries nothing, and work beside the branch rather than on
     it. It refuses a name that is another's: one the forge has and this
-    repository does not track, one that stands here and was never pushed,
-    and one pushed from another workspace that still stands and never from
-    this one. And it refuses a branch the forge has moved or deleted
-    since this repository last saw it.
+    repository does not track, and one that stands here and was never
+    pushed. And it refuses a branch the forge has moved or deleted since
+    this repository last saw it.
 
     **A move that is not forward it names for what it was.** What the
     forge's branch had, brought onto the `main` the new head stands on, is
     compared with the new head file by file. Where no file differs, it was
-    a fold or a rebase that lost nothing. Where one does and a commit of
+    a rewrite or a rebase that lost nothing. Where one does and a commit of
     the forge's branch is in the new head neither as it was nor rewritten,
     the push would take work off the forge and is refused; `--drop` pushes
     where that commit was meant to go. Otherwise, the push goes ahead and
@@ -1408,9 +1407,9 @@ starts afresh:
     of them was meant to, it cannot tell and says so, with the `git diff`
     that shows it.
 
-    Nor can it tell which dispatch a branch belongs to once the workspace
-    that pushed it is gone: any workspace whose work is on the branch may
-    then push it.
+    Nor does it ask whose dispatch a branch is: work that stands on
+    another's branch goes on it where that name is given. The command says
+    `forward` then, and not `first round`.
 
 `claim`, `abandon`, `merge`, `hold`, `say` and `listen` name the
 dispatcher by `DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other
@@ -1846,8 +1845,7 @@ merge can report once:
     saying what remains, which `dispatch merge` posts from its
     `--remains`.
 -   **A builder's report names the head SHA** of the branch it opened,
-    read after the push with
-    `jj log -r <branch> --no-graph -T commit_id`, and never abbreviated
+    which is the last line `dispatch push` prints, and never abbreviated
     or extended by hand. That is the head the review reads and
     `dispatch merge` queues, and compares the pull request's head against
     (§2 rule 8), and it is why `git rev-parse HEAD` is not used inside a

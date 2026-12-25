@@ -23,6 +23,7 @@ from memory_forge import Remote, cloned, repositories, run
 from kluster.lib import workstation
 from kluster.scripts.dispatch import cli
 from kluster.scripts.dispatch.merge import Jj
+from kluster.scripts.dispatch.push import Bookmark, Checkout
 
 BRANCH = 'b-1494/push.1'
 
@@ -90,9 +91,19 @@ class Desk:
         _ = self.jj('workspace', 'update-stale')
 
 
-@pytest.fixture(params=['worktree', 'no worktree'])
+@pytest.fixture
+def worktree() -> bool:
+    """Whether the workspace is a git worktree, as `jj` makes one unless it is told otherwise."""
+    return True
+
+
+#: For a case that has every command the push runs, in a workspace of each kind.
+BOTH = pytest.mark.parametrize('worktree', [True, False])
+
+
+@pytest.fixture
 def desk(
-    request: pytest.FixtureRequest,
+    worktree: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -103,9 +114,9 @@ def desk(
     remote, checkout = repositories(tmp_path, monkeypatch)
     # Outside the primary, a workspace that is no worktree has no git repository above it to answer in its place.
     root = tmp_path / 'desk'
-    kind = [] if request.param == 'worktree' else ['--no-colocate']
+    kind = [] if worktree else ['--no-colocate']
     _ = run(checkout, 'jj', 'workspace', 'add', *kind, '-r', 'main', str(root))
-    assert (root / '.git').exists() == (request.param == 'worktree')
+    assert (root / '.git').exists() == worktree
     return Desk(remote, checkout, root, monkeypatch, capsys, caplog)
 
 
@@ -119,6 +130,7 @@ def standing(desk: Desk) -> Desk:
     return desk
 
 
+@BOTH
 def test_a_branch_goes_up_round_by_round(standing: Desk) -> None:
     standing.commit('three')
     standing.commit('four')
@@ -249,19 +261,6 @@ def test_a_name_that_stands_here_unpushed_is_refused(desk: Desk) -> None:
     assert 'takes another' in desk.refused()
 
 
-def test_work_on_the_branch_of_a_dispatch_that_stands_takes_a_name_of_its_own(desk: Desk) -> None:
-    lower = desk.beside('lower')
-    lower.commit('lower')
-    lower.pushed(branch='b-lower')
-    _ = desk.jj('new', 'b-lower')
-    desk.commit('upper')
-    assert 'a name of its own' in desk.refused(branch='b-lower')
-    desk.pushed(branch='b-upper')
-    # Its dispatch over, the branch is taken up in another workspace.
-    _ = run(desk.checkout, 'jj', 'workspace', 'forget', 'lower')
-    desk.pushed(branch='b-lower')
-
-
 def test_a_branch_moved_from_elsewhere_is_left_to_the_dispatchers_fetch(standing: Desk) -> None:
     _ = standing.remote.commit(BRANCH, 'other.txt', 'other\n')
     standing.commit('three')
@@ -323,6 +322,51 @@ def test_a_rewrite_that_keeps_the_files_is_said_to_lose_nothing(
     assert 'lost nothing' in standing.caplog.text
 
 
+def _another_commit(desk: Desk) -> None:
+    desk.commit('three')
+
+
+def _once_read(desk: Desk, happens: Callable[[], object]) -> None:
+    """Have `happens`, and the dispatcher's fetch after it, right after a push has read where the branch is."""
+    read, done = Checkout.bookmarks, list[object]()
+
+    def bookmarks(checkout: Checkout, branch: str) -> dict[str, Bookmark]:
+        seen = read(checkout, branch)
+        if not done:
+            done.append(happens())
+            _ = run(desk.checkout, 'jj', 'git', 'fetch')
+        return seen
+
+    desk.monkeypatch.setattr(Checkout, 'bookmarks', bookmarks)
+
+
+@pytest.mark.parametrize('work', [_another_commit, _folded, _redone_to_the_same_files])
+def test_what_is_pushed_and_fetched_while_the_command_runs_stays_on_the_forge(
+    standing: Desk, work: Callable[[Desk], None]
+) -> None:
+    """The bookmark is set over the fetched one, stands on the work already, or was gone."""
+    work(standing)
+    _once_read(standing, lambda: standing.remote.commit(BRANCH, 'other.txt', 'other\n'))
+    assert standing.push() is None
+    other = run(standing.remote.other, 'git', 'rev-parse', 'HEAD').strip()
+    assert standing.remote.ref(BRANCH) == other
+    # Nor does the same command run again take it for work of this branch.
+    _ = standing.refused()
+
+
+def test_a_branch_deleted_while_the_command_runs_is_not_made_again(desk: Desk) -> None:
+    """The work was redone whole, so the fetch rewrites nothing it stands on and leaves `jj` nothing to refuse."""
+    desk.commit('one')
+    desk.pushed()
+    _ = desk.jj('abandon', '@-')
+    desk.commit('one')
+    _once_read(desk, lambda: run(desk.remote.bare, 'git', 'update-ref', '-d', f'refs/heads/{BRANCH}'))
+    assert desk.push() is None
+    assert BRANCH not in desk.branches()
+    assert 'no longer has it' in desk.caplog.text
+    _ = desk.refused()
+
+
 def _amended_by_a_fold(desk: Desk) -> None:
     desk.write('one', 'one, amended\n')
     _ = desk.jj('squash', '--into', '@--')
@@ -344,6 +388,7 @@ def _rebased_over_a_conflict(desk: Desk) -> None:
     _ = desk.jj('squash')
 
 
+@BOTH
 @pytest.mark.parametrize(
     ('rewrite', 'path'),
     [

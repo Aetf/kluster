@@ -92,28 +92,6 @@ class Checkout:
         listed = self.git('ls-remote', REMOTE, f'refs/heads/{branch}').split()
         return listed[0] if listed else None
 
-    def pushed_elsewhere(self, branch: str) -> list[str]:
-        """The other workspaces standing that pushed `branch`, where this one never did.
-
-        The primary is left out: a dispatcher pushes there for a branch that
-        is a builder's all the same.
-        """
-        listed = self.jj(
-            'workspace', 'list', '-T', 'if(target.current_working_copy(), "@", "-") ++ name ++ "\\t" ++ root ++ "\\n"'
-        )
-        roots = dict(line.split('\t') for line in listed.splitlines())
-        this = next(name[1:] for name in roots if name.startswith('@'))
-        others = {name[1:] for name, root in roots.items() if not Checkout(Path(root)).primary} - {this}
-        pushes = self.jj(
-            'op', 'log', '--no-graph', '-T', 'workspace_name ++ "\\t" ++ description.first_line() ++ "\\n"'
-        )
-        by = {
-            workspace.removesuffix('@')
-            for workspace, _, did in (line.partition('\t') for line in pushes.splitlines())
-            if did == f'push bookmark {branch} to git remote {REMOTE}'
-        }
-        return [] if this in by else sorted(by & others)
-
 
 def _exact(name: str) -> str:
     """The `jj` string pattern that matches `name` and nothing else."""
@@ -164,7 +142,7 @@ def moved(checkout: Checkout, there: str, work: str) -> Move:
     onto = f'from `{MAIN}` at {old[:12]} to {new[:12]}'
     if not differs:
         if old == new:
-            return Move(f'a fold that lost nothing: {cut}, and every file as it was', ())
+            return Move(f'a rewrite that lost nothing: {cut}, and every file as it was', ())
         return Move(f"a rebase that lost nothing, {onto}: {cut}, and no file differs but by `{MAIN}`'s own changes", ())
     changes = set(checkout.commits(f'::{work} ~ ::{there}', 'change_id'))
     own = f'::{work} ~ ::{there} ~ ::{MAIN}'
@@ -199,13 +177,6 @@ def _later(checkout: Checkout, branch: str, there: str, work: str, here: Bookmar
         raise Refused(
             f"`@-` is not on `{branch}`: `jj rebase -s 'roots(::@ ~ ::bookmarks())' -d {branch}` puts the work here "
             'onto it. Where the branch is not the one this work belongs to, the work takes a name of its own'
-        )
-    others = checkout.pushed_elsewhere(branch)
-    if others:
-        raise Refused(
-            f'`{branch}` was pushed from the workspace {" and ".join(others)}, which stands, and never from this one: '
-            'the branch is the work of that dispatch, and this work takes a name of its own. Where this dispatch took '
-            'the branch over, the dispatcher ends the other workspace first (dispatch.md §1.2)'
         )
     if checkout.commits(f'{there} & ::{work}'):
         added = len(checkout.commits(f'{there}..{work}'))
@@ -266,12 +237,21 @@ def push(root: Path, branch: str, *, drop: bool = False) -> str:
         if recorded.target != there:
             raise Refused(
                 f'the forge has `{branch}` at {there}, and this repository last saw it at {recorded.target}: it was '
-                "pushed from elsewhere, and the dispatcher's fetch brings that here"
+                "pushed from elsewhere, and goes under this work once the dispatcher's fetch has brought it here"
             )
         what = _later(checkout, branch, there, work, here, drop=drop)
         log.info('pushing `%s`: %s', branch, what)
         if here is None or here.target != work:
             _ = checkout.jj('bookmark', 'set', branch, '-r', work)
+            # A fetch from here on leaves the bookmark on two commits, which `jj` refuses to push. One before the
+            # bookmark was set brought a commit that nothing above has read, and the push would go over it.
+            fetched = checkout.bookmarks(branch).get(REMOTE)
+            if fetched is None or fetched.target != there:
+                now = 'the forge no longer has it' if fetched is None else f'the forge has it at {fetched.target}'
+                raise Refused(
+                    f'`{branch}` was at {there} when this began, and a fetch since then says {now}. Nothing was '
+                    'pushed, and the same command again judges the work against what is there'
+                )
         _ = checkout.jj('git', 'push', '--remote', REMOTE, '--bookmark', _exact(branch))
     now = checkout.on_forge(branch)
     if now != work:
