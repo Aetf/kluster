@@ -28,7 +28,7 @@ reading of an absent file as "nothing on file yet" is theirs to make
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
@@ -101,6 +101,64 @@ def backup_window() -> tuple[str, ...]:
     """
     current = settings.AGE_GENERATION
     return tuple(f'{BACKUP_LABEL_PREFIX}/{number}' for number in (current, current - 1) if number >= FIRST_GENERATION)
+
+
+def out_of_step(path: Path, on_file: Collection[str], *, escrowed: Collection[str] | None = None) -> list[str]:
+    """What a rotation of the backup generations left undone, each problem with the repair that finishes the rotation.
+
+    `on_file` is the labels the recipients file at `path` names, and `escrowed`
+    the labels the escrow holds, of which only the backup ones count. Empty
+    where the file names `backup_window()` and nothing else.
+
+    **A generation newer than the pin is the one problem said where there is
+    one.** A generation is drawn once the pin (`settings.AGE_GENERATION`) has
+    moved to it, so the bump is what is missing. The pin as it stands names
+    the window the rotation leaves, and the row of a generation dropped from
+    that window would make it a recipient again, which after a compromise is
+    the key somebody else holds.
+
+    Otherwise each generation of the window that is not in place is a problem,
+    repaired by its own row, which also drops the generations the window has
+    left; and where all are in place, a line the window has left is. A
+    missing line may be the compromised generation's, taken out ahead of the
+    pin, which no file says, so the problem names the bump for that case. With
+    no `escrowed`, the current generation alone has to be on file: the escrow
+    holds no predecessor until a rotation has happened, and a program does not
+    read the escrow.
+    """
+    window = backup_window()
+    current = window[0]
+    held = () if escrowed is None else [label for label in escrowed if _BACKUP_LABEL.match(label)]
+    newer = [
+        label for label in sorted({*on_file, *held}, key=_generation) if _generation(label) > settings.AGE_GENERATION
+    ]
+    if newer:
+        return [
+            f'{", ".join(newer)} is drawn, and {current} is the generation the backups encrypt to: a rotation is '
+            'missing its pin bump. Bump `settings.AGE_GENERATION` to the generation it moves to, which after a '
+            'compromise is two past the one it drops (physical/state-backend.md §7.4)'
+        ]
+    problems: list[str] = []
+    for label in window[:1] if escrowed is None else window:
+        row = f'`credentials derived {backup_row(label)} generate`'
+        if label not in on_file:
+            problems.append(
+                f'{path} names no recipient for {label}, a generation the backups encrypt to. Unless {label} is the '
+                f'compromised one, {row} writes it; where it is, bump `settings.AGE_GENERATION` two past it '
+                '(physical/state-backend.md §7.4)'
+            )
+        elif escrowed is not None and label not in held:
+            problems.append(
+                f'{path} names a recipient for {label}, and the escrow holds no identity for it: commit the '
+                f'ciphertext its row wrote; where that is lost, {row} draws another'
+            )
+    outside = sorted(set(on_file) - set(window), key=_generation)
+    if outside and not problems:
+        problems.append(
+            f'{path} names {", ".join(outside)}, and the backups encrypt to {", ".join(window)} alone: '
+            f'`credentials derived {backup_row(current)} generate` drops it'
+        )
+    return problems
 
 
 def native(value: str, name: str) -> None:
@@ -224,46 +282,19 @@ def window_recipients(path: Path | None = None, *, check: Check = form_only) -> 
     until a rotation has happened. A line for a generation outside the window
     is refused: the backups encrypt to the window alone, so a rotation whose
     pin bump is missing would pass for one that is done, with every new dump
-    and snapshot still on the old key. A rotation taken in order never meets
-    this refusal. The pin (`settings.AGE_GENERATION`) moves first, and until
-    the new generation's row has run, the current generation is what is
-    missing, which is refused ahead of this; that row then drops the
-    generation the window has left.
+    and snapshot still on the old key. What is refused, and the repair each
+    refusal names, is `out_of_step`'s.
 
-    A file without the current generation that names a newer one is refused
-    for the pin and not for the line. An ordinary rotation keeps the current
-    generation's line, so what leaves it out is a rotation after a
-    compromise, and the row that writes the line would make the compromised
-    key a recipient again.
-
-    Both are refused as a `ValueError`, since only a declaration calls this
+    Each is refused as a `ValueError`, since only a declaration calls this
     (style/python.md, "The receiver of a refusal decides its type"); what
     `backup_recipients` refuses, which a script calls too, stays `Refused`.
     """
     path = BACKUP_RECIPIENTS if path is None else path
     on_file = backup_recipients(path, check=check)
-    window = backup_window()
-    current = window[0]
-    if current not in on_file:
-        newer = [label for label in on_file if _generation(label) > settings.AGE_GENERATION]
-        if newer:
-            raise ValueError(
-                f'{path} names {", ".join(newer)} and not {current}, the generation the backups encrypt to: a rotation '
-                f'that leaves {current} out is missing its pin bump. Bump `settings.AGE_GENERATION` to the generation '
-                'it moves to, which after a compromise is two past the one it drops (physical/state-backend.md §7.4)'
-            )
-        raise ValueError(
-            f'{path} names no recipient for {current}, the generation the backups encrypt to: '
-            f'`credentials derived {backup_row(current)} generate` writes it'
-        )
-    outside = sorted(set(on_file) - set(window))
-    if outside:
-        raise ValueError(
-            f'{path} names {", ".join(outside)}, and the backups encrypt to {", ".join(window)} alone: '
-            'where it is the line of a rotation whose pin bump is missing, bump `settings.AGE_GENERATION`; '
-            f'otherwise `credentials derived {backup_row(current)} generate` drops it'
-        )
-    return tuple(on_file[label] for label in window if label in on_file)
+    problems = out_of_step(path, on_file)
+    if problems:
+        raise ValueError('; '.join(problems))
+    return tuple(on_file[label] for label in backup_window() if label in on_file)
 
 
 def age_recipients(

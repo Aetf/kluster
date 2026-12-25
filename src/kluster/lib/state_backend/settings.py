@@ -270,11 +270,13 @@ AGE_VERSION = 'v1.4.0'
 AGE_URL = f'https://github.com/FiloSottile/age/releases/download/{AGE_VERSION}/age-{AGE_VERSION}-linux-amd64.tar.gz'
 AGE_SHA256 = '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd'
 
-#: Dumps are encrypted to this generation and the one before it, so any object
-#: in retention opens with the current or the previous key. Bumping this is
-#: what rotates the backup identity: the escrow expects a ciphertext for each
-#: generation the window names (`credentials derived check`), and the window is
-#: clamped at the first, there being nothing before it.
+#: Dumps and etcd snapshots are encrypted to this generation and the one before
+#: it. Bumping this is what rotates the backup identity: by one for the yearly
+#: step, and by two after a compromise of the generation it names. A bump by one
+#: keeps that generation a recipient, and no command tells it from the yearly
+#: step (physical/state-backend.md §7.4). The escrow expects a ciphertext for
+#: each generation the window names (`credentials derived check`), and the
+#: window is clamped at the first, there being nothing before it.
 AGE_GENERATION = 1
 
 #: The nightly dump, as a systemd calendar expression and as the period it

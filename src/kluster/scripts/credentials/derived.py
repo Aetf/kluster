@@ -1664,37 +1664,24 @@ def host_key_problems(path: Path) -> list[str]:
 
 
 def backup_recipients_problems(registry: escrow.Registry, path: Path) -> list[str]:
-    """What is wrong with the recipients file, held to the escrow. No kit, no key.
+    """What is wrong with the recipients file, held to the pin and the escrow. No kit, no key.
 
-    The file names exactly the generations of the box's window the escrow
-    holds, each once, each a native recipient. Whether each recipient is the
+    The file names the generations of the box's window, each once, each a
+    native recipient and each escrowed, and nothing newer than the pin is on
+    file or escrowed. Where a rotation stands unfinished, the problems name
+    what finishes it (`committed.out_of_step`). Whether each recipient is the
     public half of the identity escrowed under its label is what only the kit
     can answer; `backup_age_recipient` computes it from that identity when it
-    writes. An absent file is a problem too: the `state-backend` stack renders
-    the box's recipients from it and refuses to plan without it
-    (`committed.age_recipients`).
+    writes. An absent file names nothing, so each generation's row is a
+    problem.
     """
-    if not path.is_file():
-        rows = ', '.join(f'`credentials derived {escrow.row_name(label)} generate`' for label in escrow.backup_labels())
-        return [f'no {path}: the state-backend stack renders the box from it; {rows} writes it, and it is committed']
     try:
         on_file = backup_recipients(path)
     except age.AgeMissing:
         raise
     except age.AgeError as exc:
         return [str(exc)]
-    escrowed = [label for label in escrow.backup_labels() if registry.generations(label)]
-    problems = [
-        f'{path}: names no recipient for {label}, which the escrow holds; '
-        f'`credentials derived {escrow.row_name(label)} generate` writes it'
-        for label in escrowed
-        if label not in on_file
-    ]
-    problems.extend(
-        f'{path}: names a recipient for {label}, which the escrow does not hold in the window the box encrypts to'
-        for label in sorted(set(on_file) - set(escrowed))
-    )
-    return problems
+    return committed.out_of_step(path, on_file, escrowed=registry.labels())
 
 
 def _push(forge: Forge, slot: Slot, value: str) -> None:

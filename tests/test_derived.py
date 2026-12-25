@@ -1788,12 +1788,10 @@ def test_generate_replaces_a_line_that_disagrees_with_the_escrow(vault_in_hand: 
     assert written == age.recipient(vault_in_hand.recover(label))
 
 
-#: Recipients files that differ from an escrow holding the window's first
-#: generation, as templates: `{label}` is that generation, `{other}` one the
-#: escrow does not hold, `{a}` and `{b}` two recipients.
-DIFFERING = {
-    'missing-generation': ('{other} {a}\n', 'names no recipient for'),
-    'generation-not-escrowed': ('{label} {a}\n{other} {b}\n', 'which the escrow does not hold'),
+#: Recipients files whose writer did not write them, as templates: `{label}`
+#: is the window's first generation, which the escrow holds, `{a}` and `{b}`
+#: two recipients.
+MISWRITTEN = {
     'duplicate': ('{label} {a}\n{label} {b}\n', 'a second time'),
     'no-recipient': ('{label}\n', 'line 1 of'),
     'not-a-recipient': ('{label} age1notarecipient\n', 'is not an age recipient'),
@@ -1801,17 +1799,14 @@ DIFFERING = {
 
 
 @needs_age
-@pytest.mark.parametrize(('template', 'named'), DIFFERING.values(), ids=DIFFERING.keys())
-def test_check_refuses_a_recipients_file_that_differs_from_the_escrow(
+@pytest.mark.parametrize(('template', 'named'), MISWRITTEN.values(), ids=MISWRITTEN.keys())
+def test_check_refuses_a_recipients_file_its_writer_does_not_write(
     vault_in_hand: escrow.Vault, tmp_path: Path, template: str, named: str
 ) -> None:
     (label, *_) = escrow.backup_labels()
     _ = escrow.generate(vault_in_hand, label)
-    other = f'{escrow.BACKUP}/{appliance_settings.AGE_GENERATION + 1}'
     recipients_file = tmp_path / 'backup-recipients.txt'
-    _ = recipients_file.write_text(
-        template.format(label=label, other=other, a=age.generate().public, b=age.generate().public)
-    )
+    _ = recipients_file.write_text(template.format(label=label, a=age.generate().public, b=age.generate().public))
 
     problems = derived.backup_recipients_problems(vault_in_hand.registry, recipients_file)
 
@@ -1834,14 +1829,77 @@ def test_check_never_prints_a_private_key_pasted_into_the_recipients_file(
     assert all(secret.removeprefix(age.SECRET_PREFIX) not in problem for problem in problems)
 
 
-def test_check_refuses_while_no_recipients_file_exists(vault_in_hand: escrow.Vault, tmp_path: Path) -> None:
-    # The stack renders the box's recipients from the file and refuses to plan
-    # without it, so its absence is a problem the check names, with the
-    # command that writes it.
-    (problem,) = derived.backup_recipients_problems(vault_in_hand.registry, tmp_path / 'backup-recipients.txt')
+#: Where a rotation can be left, from a window of generations 2 and 1: the pin
+#: it moves to, 3 for a yearly one and 4 after generation 2 is compromised, and
+#: then what is left behind, the pin, the generations on file and those
+#: escrowed.
+UNFINISHED: dict[str, tuple[int, int, tuple[int, ...], tuple[int, ...]]] = {
+    'yearly, the pin bumped': (3, 3, (1, 2), (1, 2)),
+    'yearly, the row cut before the file': (3, 3, (1, 2), (1, 2, 3)),
+    'yearly, without its ciphertext': (3, 3, (2, 3), (1, 2)),
+    'yearly, the older line kept': (3, 3, (1, 2, 3), (1, 2, 3)),
+    'yearly, without its pin': (3, 2, (2, 3), (1, 2, 3)),
+    'yearly, its ciphertext alone': (3, 2, (1, 2), (1, 2, 3)),
+    'compromise, its line deleted by hand': (4, 2, (1,), (1, 2)),
+    'compromise, the pin bumped': (4, 4, (1, 2), (1, 2)),
+    'compromise, the newest row run': (4, 4, (4,), (1, 2, 4)),
+    'compromise, the other row run': (4, 4, (3,), (1, 2, 3)),
+    'compromise, the older lines kept': (4, 4, (1, 2, 3, 4), (1, 2, 3, 4)),
+    'compromise, without its pin': (4, 2, (3, 4), (1, 2, 3, 4)),
+    'compromise, without its pin, the newest row run': (4, 2, (4,), (1, 2, 4)),
+    'compromise, without its pin, the other row run': (4, 2, (3,), (1, 2, 3)),
+    'compromise, its ciphertexts alone': (4, 2, (1, 2), (1, 2, 3, 4)),
+    'compromise, the pin one short': (4, 3, (3, 4), (1, 2, 3, 4)),
+    'compromise, the pin one short, the other row run': (4, 3, (3,), (1, 2, 3)),
+}
 
-    assert 'backup-recipients.txt' in problem
-    assert ('derived', escrow.row_name(escrow.backup_labels()[0]), 'generate') in named_leaves(problem)
+
+@needs_age
+@pytest.mark.parametrize(('target', 'pin', 'filed', 'escrowed'), UNFINISHED.values(), ids=UNFINISHED.keys())
+def test_what_check_names_finishes_a_rotation_and_brings_no_dropped_generation_back(
+    vault_in_hand: escrow.Vault,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: int,
+    pin: int,
+    filed: tuple[int, ...],
+    escrowed: tuple[int, ...],
+) -> None:
+    """The repairs named are followed until none is: the rows, or the pin where no row is named or a dropped one is."""
+
+    def label(generation: int) -> str:
+        return f'{escrow.BACKUP}/{generation}'
+
+    def bump(generation: int) -> None:
+        monkeypatch.setattr(appliance_settings, 'AGE_GENERATION', generation)
+
+    drawn = {generation: age.generate().public for generation in filed}
+    for generation in escrowed:
+        bump(generation)
+        drawn[generation] = age.recipient(escrow.generate(vault_in_hand, label(generation)))
+    recipients_file = tmp_path / 'backup-recipients.txt'
+    _ = recipients_file.write_text(''.join(f'{label(held)} {drawn[held]}\n' for held in filed))
+    bump(pin)
+    finished = {label(target), label(target - 1)}
+    dropped = {label(1), label(2)} - finished
+
+    recipients = set(derived.backup_recipients(recipients_file))
+    for _ in range(3):
+        for problem in derived.backup_recipients_problems(vault_in_hand.registry, recipients_file):
+            rows = {escrow.row_name(name): name for name in escrow.backup_labels()}
+            named = [rows[leaf[1]] for leaf in named_leaves(problem)]
+            if not named or dropped.intersection(named):
+                assert 'settings.AGE_GENERATION' in problem
+                bump(target)
+                break
+            for name in named:
+                _ = derived.backup_age_recipient(vault_in_hand, name, recipients_file=recipients_file)
+        before, recipients = recipients, set(derived.backup_recipients(recipients_file))
+        assert recipients & dropped <= before
+
+    assert derived.backup_recipients_problems(vault_in_hand.registry, recipients_file) == []
+    assert recipients == finished
+    assert finished <= set(vault_in_hand.registry.labels())
 
 
 def test_check_refuses_while_no_host_key_file_exists(tmp_path: Path) -> None:

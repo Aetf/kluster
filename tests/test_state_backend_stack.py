@@ -665,15 +665,19 @@ def test_a_recipients_file_that_stops_at_the_generation_before_is_refused_naming
     assert _commands_named(refused.value) == _generating([escrow.row_name(current)])
 
 
-@pytest.mark.parametrize('ahead', [(1,), (1, 2)], ids=['one row run', 'both rows run'])
-def test_a_recipients_file_with_newer_generations_alone_is_refused_naming_the_pin_and_no_command(
+@pytest.mark.parametrize(
+    'ahead', [(0, 1), (1,), (1, 2)], ids=['ordinary', 'compromise, one row run', 'compromise, both rows run']
+)
+def test_a_recipients_file_with_a_newer_generation_is_refused_naming_the_pin_and_no_command(
     tmp_path: Path, ahead: tuple[int, ...]
 ) -> None:
-    # A rotation after a compromise whose pin bump is missing. The current
-    # generation's row would make the compromised key a recipient again.
-    newer = [f'{escrow.BACKUP}/{settings.AGE_GENERATION + step}' for step in ahead]
+    # A rotation whose pin bump is missing: every line the box needs may be
+    # there, and the new generation's would go unused. After a compromise the
+    # current generation's row would make the compromised key a recipient
+    # again.
+    labels = [f'{escrow.BACKUP}/{settings.AGE_GENERATION + step}' for step in ahead]
     backup, drill = tmp_path / 'backup', tmp_path / 'drill'
-    _ = backup.write_text(''.join(f'{label} {AHEAD}\n' for label in newer))
+    _ = backup.write_text(''.join(f'{label} {AHEAD}\n' for label in labels))
     _ = drill.write_text(f'{DRILL}\n')
 
     with pytest.raises(ValueError) as refused:
@@ -683,19 +687,20 @@ def test_a_recipients_file_with_newer_generations_alone_is_refused_naming_the_pi
     assert 'settings.AGE_GENERATION' in str(refused.value)
 
 
-def test_a_generation_outside_the_window_in_the_recipients_file_is_refused(tmp_path: Path) -> None:
-    # The file of a rotation whose pin bump is missing: every line the box
-    # needs is there, and only the new generation's would go unused.
-    (current, *_) = committed.backup_window()
-    ahead = f'{escrow.BACKUP}/{settings.AGE_GENERATION + 1}'
+def test_a_line_the_window_has_left_is_refused_naming_the_row_that_drops_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, 'AGE_GENERATION', committed.FIRST_GENERATION + 2)
+    current, previous = committed.backup_window()
+    left = f'{escrow.BACKUP}/{committed.FIRST_GENERATION}'
     backup, drill = tmp_path / 'backup', tmp_path / 'drill'
-    _ = backup.write_text(f'{current} {CURRENT}\n{ahead} {AHEAD}\n')
+    _ = backup.write_text(f'{left} {AHEAD}\n{previous} {AHEAD}\n{current} {CURRENT}\n')
     _ = drill.write_text(f'{DRILL}\n')
 
     with pytest.raises(ValueError) as refused:
         _ = committed.age_recipients(backup=backup, drill=drill)
 
-    assert ahead in str(refused.value)
+    assert left in str(refused.value)
     assert _commands_named(refused.value) == _generating([escrow.row_name(current)])
 
 
