@@ -3045,14 +3045,11 @@ by its slot's command, and the old one overlaps it until it expires. A
 compromise of any leaf or of the CA is **a cut, by design**: the box
 admits one CA, so a new CA is the revocation, and nothing under the old
 CA opens the new box ([physical/state-backend.md](physical/state-backend.md)
-§3, §7.1). At a rebuild the key is read from the escrow, each command
-issues again, and nothing else is owed. **Gap: the cut cannot run as the
-one replacement its playbook outlines.** The replacement's dump dials
-the old box and its restore dials the new one, both through the one
-`operator` bundle of the workstation's slot, and under a new CA no one
-bundle opens both boxes. The order that works today ends the run
-without its restore, writes the new bundle and finishes with
-`state-backend restore`, which is the recovery from a failed run.
+§3). At a rebuild the key is read from the escrow, each command issues
+again, and nothing else is owed. **The cut runs as one replacement, on two
+client bundles**, one of each CA:
+[physical/state-backend.md](physical/state-backend.md) §7.5, "Under a new CA".
+It is proven by its first run, which has not been made.
 
 **The charts' anchors.** Each is issued and renewed with nobody acting.
 cert-manager's webhook CA overlaps in the webhooks' `caBundle`, to which

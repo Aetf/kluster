@@ -827,8 +827,9 @@ backend's recovery comes first.
     replacement (§1), so a revocation list could reach it only the way
     a new CA does — and a new CA revokes every leaf under the old one
     at once, with no list of leaves to keep. The compromise response is
-    therefore "regenerate the CA, reissue the server certificate,
-    replace the box, reissue the client bundles" — playbook §7.1. Until then a leaked client
+    therefore a new CA, and one replacement of the box under it, on the
+    old client bundle and the new one, after which every other client's
+    bundle is issued again: §7.5, "Under a new CA". Until then a leaked client
     leaf is its role (§2): the state, not the box.
 -   **An approaching expiry is named by every run of the stack;
     rotating is still an operator's decision.** Once the configured
@@ -1391,6 +1392,11 @@ trigger, and outline only, enough to show what must exist; the
 executable form of each is the `state-backend` commands of §1, and
 §7.5 is how those commands are operated.
 
+**Every `operator-stack`, `state-backend` and `credentials` command below
+runs from the root of the primary checkout, as `mise x uv -- uv run
+<command>`**: none of the three is on the `PATH`. The drill of §7.3 alone
+runs them in a checkout of its own.
+
 **The two moves the playbooks below are built from are commands, not
 prose.** `state-backend dump` writes a `pg_dump -Fc` of the live state,
 age-encrypted to the recipients of §5, into a named local file;
@@ -1504,12 +1510,11 @@ is the moment nobody can afford to find out later:
     certificate and restores into it. The replacement is not optional:
     the server certificate rides in Ignition, so delivering it replaces
     the instance and its data directory with it — the same shape as
-    §7.2, for the same reason. On compromise of the CA itself:
-    `credentials derived state-backend-ca generate --rotate` for a new
-    generation, the same reissue and replacement against it, redistribute
-    the `ci` and `operator` bundles, seal a fresh `upkeep` bundle with
-    `credentials derived state-backend-upkeep seal` and commit it →
-    `verify-full` check.
+    §7.2, for the same reason. On compromise of the CA itself the
+    reissue is made under a new generation of it, and the `up --force`
+    above is not enough: the outgoing box and the new one each admit
+    another client bundle. The steps are in §7.5, "Replacing the box",
+    under "Under a new CA".
 -   **§7.2 Postgres major upgrade.** Trigger: renovate major pin PR.
     Outline: merge → `operator-stack state-backend up --force --issue N` (the run
     dumps the old box before deleting it, the new major initdb's a fresh
@@ -1577,25 +1582,23 @@ replace-and-restore, on 2026-09-25 (`kluster-ops#385`), ran
 `state-backend restore` against production, on the dump the
 appliance's earlier script took of the box it replaced: the dump
 opened with the kit, went in as one transaction, and the restored
-backend served `dns`, `github` and `physical`. Step 1 ran as written on
-2026-11-21 (`kluster-ops#281`): a key confined to `pulumi-state/` with
-`listFiles` and `readFiles`, minted from the B2 seed and deleted after
-the download, listed the prefix and downloaded its newest object,
-`pulumi-state/20261121T023112Z.dump.age`, which the box serving the
-state had uploaded that night. The escrowed backup identity in the kit
-opened it whole, and `pg_restore --list` read its entries. None of the
-three took step 5's refusal readings (`kluster-ops#937`), nor the drill
-key's `--identity-file` restore, which is the form of the §7.3 workflow;
-together they cover the rest of the steps by hand.
+backend served `dns`, `github` and `physical`. Step 1 ran for the
+nightly object, over B2's native API, on 2026-11-21 (`kluster-ops#281`): a key
+confined to `pulumi-state/` with `listFiles` and `readFiles`, minted
+from the B2 seed and deleted after the download, listed the prefix and
+downloaded its newest object, `pulumi-state/20261121T023112Z.dump.age`,
+which the box serving the state had uploaded that night. The escrowed
+backup identity in the kit opened it whole, and `pg_restore --list` read
+its entries. None of the three ran the `oci` commands that steps 3 and 10
+give or either download that step 1 gives, took step 5's refusal readings
+(`kluster-ops#937`), or made the drill key's `--identity-file` restore,
+which is the form of the §7.3 workflow; together they cover the rest of the
+steps by hand.
 
-The rest of §7 is outline because a command carries the detail; this
-one is written out because it proves `state-backend restore` against a
-live box ahead of a replacement, and a replacement whose own restore
-fails, or that took no dump of its own, leaves a backend holding nothing
-until `state-backend restore` fills it (§1). So the rehearsal comes
-*before* a replacement rather than during it, and it is the operator
-form of the §7.3 drill: same object, same commands, a kit where the
-drill would have had its own key.
+**The rehearsal comes before a replacement rather than during it**: a
+replacement whose own restore fails, or that took no dump of its own, leaves a
+backend that holds nothing until `state-backend restore` fills it (§1). It is
+the §7.3 drill by hand, with the kit in the place of the drill's own key.
 
 **It runs against a scratch box, never against the appliance.** The
 appliance is a singleton — the `state-backend` stack declares it and
@@ -1606,24 +1609,26 @@ availability domain, the one that offers it (§1).
 **What it establishes**, and the order the steps are in so that each
 failure is cheap:
 
-1.  **Mint a key that can read the prefix, and take the newest
-    object.** Nothing already in service reads a dump: the appliance's
-    own key holds `writeFiles` alone and can neither list nor read (§5),
-    the B2 writer keys the cluster's backups run on are confined to
-    their own prefixes, and neither the seed (credentials.md §2, where
-    its grant is key and bucket administration) nor the management key
-    (§3) carries file capabilities at all. The account master key
-    could, and it is borrowed to re-seed and to nothing else (§2 as
-    well). What the seed carries is `writeKeys`, which is how every
-    prefix-scoped key on this bucket is minted — so the rehearsal mints
-    a temporary one with `listFiles` and `readFiles`, confined to the
-    dump bucket and the `pulumi-state/` prefix. That is the drill's own
-    reader in every respect but where it lands: `credentials derived
-    drill-credentials mint` mints that key from this same seed
-    (credentials.md §3) into the ops repository's `drill` Environment,
-    which no workstation can read back, so the rehearsal makes its own
-    copy of the same grant by hand. Nothing in this repository fetches a
-    dump, so the prefix is listed and the newest `.dump.age` downloaded
+1.  **Take the dump to restore.** Where the rehearsal is for a
+    replacement, that is `state-backend dump --output <file>` on the
+    workstation, with `<file>` outside the checkout, since it is every
+    stack's state. The rest of this step is skipped.
+
+    A rehearsal of a lost box opens the newest nightly object, as does a
+    recovery whose own dump is lost or damaged. **The B2 console downloads
+    it, and no key is made**: signed in as the account's owner, *Browse
+    Files*, the bucket `kluster-state-backend`, `pulumi-state/`, the object,
+    *Download*
+    (<https://www.backblaze.com/docs/cloud-storage-upload-and-manage-files>).
+    The browser saves it on its own machine, and the restore takes it from
+    the workstation. An object's name is the time of its dump, in UTC. A
+    download that was cut short is refused at `[2/5]` of the restore. This
+    way has not been run.
+
+    **Where the console does not deliver it**, make a key there, under
+    *Application Keys*, *Add a New Application Key*: that bucket alone, *Read
+    Only*, the file name prefix `pulumi-state/`, and a duration of 3600
+    seconds. Then list the prefix and download the newest `.dump.age`
     with the pinned `rclone`, over B2's S3-compatible API:
     `mise x -- rclone lsl --use-server-modtime
     bucket:kluster-state-backend/pulumi-state/`, then
@@ -1636,7 +1641,7 @@ failure is cheap:
     eval "$(mise x uv -- uv run python -c 'import shlex; from kluster import conventions; from kluster.lib import bucket; print("\n".join(f"export {k}={shlex.quote(v)}" for k, v in bucket.remote(conventions.B2_ACCOUNT).items()))')"
     ```
 
-    and the temporary key's two halves under
+    and the key's two halves under
     `RCLONE_CONFIG_BUCKET_ACCESS_KEY_ID` and
     `RCLONE_CONFIG_BUCKET_SECRET_ACCESS_KEY`, each read in with `read -rs`
     and `export`ed, so that no key is an argument or in the shell's
@@ -1661,22 +1666,66 @@ failure is cheap:
     the one every real client uses. A rendered Ignition carries
     placeholder B2 credentials, so the scratch box's own dump timer
     fails and uploads nothing: a drill cannot write to the bucket.
-3.  **Launch it** with `oci compute instance launch --user-data-file`
-    against the rendered file, in the appliance's compartment, subnet
+3.  **Launch it in Cloud Shell**, in the appliance's compartment, subnet
     and availability domain, with an ephemeral public IP, on the image
-    the replacement launches from, whose OCID the checkpoint on `main`
-    records under the pinned release:
+    the replacement launches from. The checkpoint on `main` records each
+    of those, and the image under the pinned release. On the workstation:
 
     ```sh
     release="$(mise x uv -- uv run python -c 'from kluster.lib.state_backend import settings; print(settings.FCOS_RELEASE)')"
-    mise x -- jq -r --arg name "::state-backend-image-$release" '.checkpoint.latest.resources[] | select(.urn | endswith($name)) | .id' checkpoints/.pulumi/stacks/kluster-py/state-backend.json
+    mise x -- jq -r --arg release "$release" '
+      .checkpoint.latest.resources as $all
+      | def one($name): [$all[] | select(.urn | endswith("::" + $name))]
+          | if length == 1 then .[0] else error("the checkpoint holds \(length) of \($name), not one") end;
+      one("state-backend-vm").inputs as $vm
+      | {
+          region: one("state-backend-fcos-" + $release).inputs.region,
+          compartment: $vm.compartmentId,
+          domain: $vm.availabilityDomain,
+          subnet: $vm.createVnicDetails.subnetId,
+          shape: $vm.shape,
+          image: one("state-backend-image-" + $release).id,
+          volume: $vm.sourceDetails.bootVolumeSizeInGbs
+        }
+      | to_entries[]
+      | if .value == null then error("the checkpoint holds no \(.key)") else "\(.key)=\(.value | @sh)" end
+    ' checkpoints/.pulumi/stacks/kluster-py/state-backend.json
     ```
 
-    Where it prints nothing, the image is not imported, and the import
-    of §7.5 comes first. **Give the box a display name that is not the
-    appliance's**: the box the stack declares carries that name, and a
-    second one under it is a box an operator reading the console cannot
-    tell from the appliance.
+    It prints one assignment a line, from `region` to `volume`. Where it
+    ends in an error, nothing is launched from the lines above it. `the checkpoint holds 0 of
+    state-backend-fcos-<release>, not one` says that the image is not
+    imported, and the import of §7.5 comes first.
+
+    The launch runs in the OCI console's Cloud Shell, whose `oci` works
+    under the operator's own identity. Upload `scratch.ign` there with
+    the shell's own menu, which puts it in the home directory, paste the
+    assignments, and then:
+
+    ```sh
+    cd
+    id="$(oci compute instance launch --region "$region" \
+        --display-name state-backend-rehearsal \
+        --compartment-id "$compartment" --availability-domain "$domain" \
+        --subnet-id "$subnet" --assign-public-ip true \
+        --shape "$shape" --image-id "$image" \
+        --boot-volume-size-in-gbs "$volume" \
+        --instance-options '{"areLegacyImdsEndpointsDisabled": true}' \
+        --user-data-file scratch.ign \
+        --wait-for-state RUNNING --query data.id --raw-output)"
+    echo "$id"
+    oci compute instance list-vnics --region "$region" --instance-id "$id" \
+        --query 'data[0]."public-ip"' --raw-output
+    ```
+
+    It prints the box's OCID and then its address, step 4's `<scratch
+    address>`. **Keep the OCID outside the shell**, whose variables end
+    with its session: step 10 terminates by it. Where the first command
+    fails, look in the console for a `state-backend-rehearsal` before
+    another try, since a box can stand all the same. **The display
+    name is not the appliance's**: the box the stack declares is
+    `state-backend-vm`, and a second one under that name is a box an
+    operator reading the console cannot tell from the appliance.
 4.  **Open the tunnel**: `ssh -L 5432:127.0.0.1:5432 core@<scratch
     address>` with the operator key. The workstation's public key has to
     be in `src/kluster/lib/state_backend/machine/operator-keys.txt`, which is the file
@@ -1823,13 +1872,22 @@ failure is cheap:
 9.  **Record the elapsed time** — the download, the restore, and the
     wall clock across the whole sequence. That is what lets the bring-up
     runbook price the recovery path instead of assuming it.
-10. **Destroy the scratch box, the key and the copies.** Terminate the
-    instance, close the tunnel, delete step 1's temporary key with the
-    seed's `deleteKeys` (`b2_delete_key`), and delete the downloaded
-    object and the scratch bundle. `state-backend restore` decrypts into
-    a temporary directory of its own, so the plaintext archive is
-    already gone. The key is the piece that outlives a forgotten step
-    worst: it reads every dump the bucket holds.
+10. **Destroy the scratch box, the key and the copies.** Close the
+    tunnel. In Cloud Shell, with `region` and `id` set again where the
+    session is another, `id` to the OCID that step 3 printed:
+
+    ```sh
+    oci compute instance terminate --region "$region" --instance-id "$id" \
+        --preserve-boot-volume false --force --wait-for-state SUCCEEDED
+    rm ~/scratch.ign
+    ```
+
+    Then see in the console that `state-backend-rehearsal` reads as
+    terminated and that `state-backend-vm` runs. On the workstation,
+    delete step 1's file, `scratch.ign` and the scratch bundle, and in the
+    B2 console the key, where step 1 made one: it reads every dump the
+    bucket holds. `state-backend restore` decrypts into a temporary
+    directory of its own, so the plaintext archive is already gone.
 
 **What it does not establish**: the `--identity-file` path with the
 drill key itself, which only the workflow that reads the Environment
@@ -1904,7 +1962,7 @@ The statuses are an interface, so a script can branch on them
 | `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. No `up` is run for a plan that deletes the image the box was launched from ("Replacing the box" below), nor for an `update` of `state-backend-fcos-<release>` alone ("Rotating a provider's credential" below). |
 | `2` | A refusal, a failed preview or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, under `--force` or `--replace` a `deploy` run that is not over or a forge that does not say ("Replacing the box"), no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. Where the preview failed, the cause is in the messages above the refusal: a provider that refuses its credential is "Rotating a provider's credential" below. |
 | `3` | The estate's backend answers and serves no stack: a box owed a restore, or a site before its first `pulumi stack init`. | `state-backend restore <file>` of the dump the replacement took or of the newest nightly one, whichever carries the later time in its name; a new site needs only its first `stack init`. |
-| `4` | The estate's backend does not answer at the address the run names. | `state-backend ssh` reaches the box for diagnosis (§6); after a replacement whose box has not served its stacks yet, "Replacing the box" below, and otherwise "Losing it". |
+| `4` | The estate's backend does not answer at the address the run names, or its certificate is of another CA than the slot's bundle. | After an `up --force` or an `up --replace` that did not exit `0`, "Replacing the box" below, by its three readings, whatever the message. Otherwise, where the message says `certificate signed by unknown authority`, a box answers, and the slot's bundle is of another CA: write it again, by item 3 of "Under a new CA" below. With any other message, `state-backend ssh` reaches the box for diagnosis (§6), and one that cannot be made to answer is "Losing it". |
 | `5` | The run wrote its checkpoint and the checks passed, and the checkpoint did not land: the commit, the push or the pull request failed. | Read the refusal: `operator-stack state-backend land --issue N` where it names it; a branch another run holds takes the reconcile it names. |
 
 `3` reads the backend itself rather than a record on one workstation,
@@ -2197,16 +2255,25 @@ From the primary checkout on `main`, with the kit at hand, since
         mise x -- pulumi stack ls --all
         mise x -- jq -r '.checkpoint.latest.resources[] | select(.urn | endswith("::state-backend-vm")) | .id' checkpoints/.pulumi/stacks/kluster-py/state-backend.json
 
-2.  **Hold every merge**, since each starts a `deploy` run, until the
-    backend serves its stacks again. The exceptions are the pull request
-    of a checkpoint this sequence writes, and the revert that the way
-    back takes.
+2.  **Hold every merge** until the backend serves its stacks again. The
+    exceptions are the pull request of a checkpoint this sequence writes,
+    the one that a new CA takes, below, and the revert that the way back
+    takes. Then hold what no person starts:
+
+        mise x -- gh workflow disable noop-automerge.yml --repo Aetf/kluster
+        mise x -- gh workflow disable deploy.yml --repo Aetf/kluster
+
+    The first merges without asking, which leaves the workstation behind
+    `main`, where every run that can write refuses. The second is the run
+    that each merge starts. **Every way out of this section enables both
+    again**, with `enable` in the place of `disable`: a chain left
+    disabled applies no merge, and nothing reports it.
 3.  **Let the `deploy` runs end**, and make no run of another stack by
     hand. Step 4 looks for the `deploy` runs itself, before it plans
     anything: it exits 2 while one is queued, waiting or in progress,
-    with the page of each, and where GitHub does not say. A run a merge
-    starts after it looked is not seen, which is why step 2 holds the
-    merges. One that waits at `up-physical`'s approval does not end by
+    with the page of each, and where GitHub does not say. A run that
+    starts after it looked is not seen, which is why step 2 disables the
+    workflow. One that waits at `up-physical`'s approval does not end by
     itself, and is cancelled as
     [framework/ci.md](../framework/ci.md) §3.3 has it, "What a run of
     the chain is doing".
@@ -2217,15 +2284,87 @@ From the primary checkout on `main`, with the kit at hand, since
     Then, in a terminal that outlives the session, `tmux` or the like:
     `operator-stack state-backend up --force --issue N`, which shows the
     plan and asks before it applies it. Where nothing moved, step 1 exits
-    0, and it is `up --replace` here. The box is never deleted before the
-    run prints **`this run's dump is <file>, read whole; the old box is
-    deleted next`**. The file is in the root of the checkout.
+    0, and it is `up --replace` here. Under a new CA, the passage of that
+    name below comes first and adds to the command. The box is never
+    deleted before the run prints **`this run's dump is <file>, read
+    whole; the old box is deleted next`**. The file is in the root of
+    the checkout.
 5.  **On exit 0**, compare what `mise x -- pulumi stack ls --all` prints
     with the list of step 1. With every one there, review and merge the
-    checkpoint's pull request, and the merges go on.
+    checkpoint's pull request, and go on at "Once the backend serves its
+    stacks" below.
 
 **The way back** before step 4 is a revert of what moved the box, and of
-the Fedora CoreOS pin with it where that moved too, as above.
+the Fedora CoreOS pin with it where that moved too, as above. Under a new
+CA, "Giving up a new CA" below comes with it. What step 2 disabled is enabled
+again after it.
+
+**Under a new CA**, the box that goes admits only leaves of the outgoing
+CA, and the one that comes only leaves of the new one, so no one client
+bundle carries the run. The outgoing bundle is named for the dump, and the
+slot holds the new one, for the restore and for every reading after it.
+**This order is proven by its first run, which has not been made.** Between
+steps 3 and 4 above:
+
+1.  Copy the slot to a private directory outside the checkout, called
+    `<dir>` below:
+
+        install -d -m 700 <dir>
+        cp -a .credentials/state-backend <dir>/bundle-old
+
+2.  `credentials derived state-backend-ca generate --rotate`, then
+    `credentials derived state-backend-server issue`. One pull request
+    carries `escrow/state-backend/ca/<generation>.age` and
+    `Pulumi.state-backend.yaml`. Once it has merged, bring the primary
+    checkout to the new `main`, which step 4 asks for. With the slot as it
+    was, `operator-stack state-backend up --issue N`, without `--force`,
+    applies nothing, exits 1 and names `ca_cert`, `server_cert` and
+    `server_key` beside what step 1 named.
+
+    **From the first of the two commands until step 4 has run, nothing
+    issues a client certificate but the next item**: `credentials derived
+    sync`, `credentials derived state-backend-upkeep seal` and
+    `state-backend bundle` all read the newest generation of the checkout
+    they run in, which the box does not admit yet.
+3.  Write the new bundle into the slot:
+
+        address="$(mise x uv -- uv run python -c 'from kluster.lib.state_backend import settings; print(settings.ADDRESS)')"
+        state-backend bundle operator --address "$address"
+
+    `plan` exits 4 from here, over a box that serves, since the slot's
+    bundle is not that box's.
+
+Step 4 is then `operator-stack state-backend up --force --issue N
+--dump-bundle <dir>/bundle-old`. Once `mise x -- pulumi stack ls --all`
+prints the list of step 1, the clients follow, in this order:
+
+1.  `credentials derived sync --only state-backend-certificates` gives CI
+    its bundle. It comes before the workflows of step 2 are enabled, since
+    every CI run that opens the backend fails until then.
+2.  "Once the backend serves its stacks", below.
+3.  `credentials derived state-backend-upkeep seal` seals the daily
+    upkeep's bundle into `Pulumi.k8s-base.yaml`, for a pull request of its
+    own. Until that has deployed, the daily upkeep fails, and §7.6's
+    alerts can fire.
+4.  Every other workstation that holds a bundle writes its own, by the two
+    commands of item 3 above, from a checkout at the new `main`.
+5.  **Read the cut**, by showing the new box the old leaf:
+
+        PGSSLROOTCERT=.credentials/state-backend/ca.crt \
+        PGSSLCERT=<dir>/bundle-old/client.crt \
+        PGSSLKEY=<dir>/bundle-old/client.key \
+            "$(mise which psql)" "$(cat .credentials/state-backend/backend-url)" -At -c 'select 1'
+
+    It has held where the error ends in `tlsv1 alert unknown ca`. One that
+    prints `1` reached a box that still admits the old CA. Then remove
+    `<dir>`.
+
+**Giving up a new CA** is possible while the old box stands, and undoes
+item 2 as well. Before its pull request has merged, close that, and `mise x
+-- jj restore --from main escrow/state-backend/ca
+Pulumi.state-backend.yaml` puts the two paths back; after it, merge its
+revert. Then the old bundle goes back into the slot, as below, and `<dir>` is
+removed. All of that comes before anything else issues a client certificate.
 
 **A run of step 4 that was killed**, by a closed terminal or a restart of
 the workstation, left its lock on the stack and opened no pull request,
@@ -2256,6 +2395,12 @@ terminated:
     has been written after that. No later dump takes its place.
 3.  **What answers**: `operator-stack state-backend plan`, which writes
     nothing. A `2`, of `up` too, is a refusal, answered by what it names.
+    Under a new CA, **where the old box still stands**, the old bundle goes
+    back into the slot first, whatever step 4 was given, since `plan` exits
+    4 with the new one over a box that serves:
+
+        rm -rf .credentials/state-backend
+        cp -a <dir>/bundle-old .credentials/state-backend
 
 **Any `0` in what follows, and a `1` of `plan`,** says that the backend
 serves a stack, and not each. What it serves is compared with the list of
@@ -2267,16 +2412,27 @@ answered says how to go on:
 
 -   **It exits 0 or 1**: the old box serves. Read the run's error, merge
     the checkpoint's pull request where it opened one, and begin again
-    at step 1 where the box is still to be replaced.
--   **It exits 4**: the old box does not answer, and `state-backend ssh`
+    at step 1 where the box is still to be replaced. Where it is not, the
+    way back above is taken, and "Giving up a new CA" with it.
+-   **It exits 4**: where the message says `certificate signed by unknown
+    authority`, the box answers, and the slot holds a bundle that is not
+    its own: the old one goes back, as in the third reading, and `plan` is
+    run again. With any other message the old box does not answer, and `state-backend ssh`
     reads why. Once it answers, begin again at step 1. No run deletes a
     box that it could not dump, with the change reverted or not. One that
     cannot be made to answer ends this procedure: "Losing it".
 
+**Beginning again under a new CA** goes on with the generation drawn. Of
+items 1 to 3 of that passage, only item 3 comes again, before step 4.
+
 **Where the old box is gone**, the file is its dump. This is the way on
 until the new box has served its stacks. One that has served them and no
 longer answers can hold more than the file, and the way on is "Losing
-it", as it is where there is no such file.
+it", as it is where there is no such file. **Under a new CA, neither the
+generation nor the server's certificate is reverted from here on**: the
+box launched next, from whichever image, is under the new CA. Where the slot
+does not hold the new bundle, item 3 of "Under a new CA" writes it before
+`plan` is read.
 
 -   **`plan` exits 0 or 1**: the new box serves. Once the checkpoint's
     pull request has merged, a plain `up --issue N` applies what the run
@@ -2286,10 +2442,13 @@ it", as it is where there is no such file.
 -   **It exits 3**: the new box answers and is empty.
     `state-backend restore <file>` ends by naming the stacks it brought
     back. Go on as after a `0`. One that fails is read below.
--   **It exits 4**: no new box answers. Merge the checkpoint's pull
-    request, which needs no backend, and run `operator-stack
-    state-backend up --issue N`, without `--force`. Neither it nor the
-    `up --force` below takes a dump:
+-   **It exits 4**: no new box answers. Where the message says
+    `certificate signed by unknown authority`, one does, and the slot's
+    bundle is not of its CA: write it again, by item 3 of "Under a new
+    CA", and run `plan` again. With any other message, merge the
+    checkpoint's pull request, which needs no backend, and run
+    `operator-stack state-backend up --issue N`, without `--force`.
+    Neither it nor the `up --force` below takes a dump:
     -   **It exits 1, holding the box for `--force`**: run the `jq`
         command of step 1 again, on the `main` that holds the checkpoint.
         Where it prints an OCID that still stands, looked up as in the
@@ -2297,11 +2456,12 @@ it", as it is where there is no such file.
         it is given up, as below. Where it prints none, or one that is
         gone, OCI refused the launch or the run was killed in it. Clear
         the cause OCI named, or revert the change where the box's own
-        form is the cause. Terminate any `state-backend-vm`
-        that the console shows provisioning or running **and whose OCID
-        is neither the one it prints nor the one step 1 kept**: a killed
-        run can leave one, which never held a state. Then `up --force
-        --issue N` launches a box and exits 3: restore the file.
+        form is the cause, a new CA excepted. Terminate any
+        `state-backend-vm` that the console shows provisioning or running
+        **and whose OCID is neither the one it prints nor the one step 1
+        kept**: a killed run can leave one, which never held a state.
+        Then `up --force --issue N` launches a box and exits 3:
+        restore the file.
     -   **It exits 3**: the box was slow, or the address had not been
         pointed at it, which this run has now done. Restore the file.
     -   **It exits 4**, after another 15 minutes or at once: the new box
@@ -2349,9 +2509,11 @@ time, starts by hand:
     again. To come back to what ran before, merge the revert of what step
     1 named, and of the Fedora CoreOS pin where it moved since the old
     box was launched: step 1 does not name that one, since a moved image
-    does not replace a box. The names go with the pin where the way back
-    above has them go, and step 4 of this list imports the old release again
-    where its image is deleted. The revert's previews fail, since there is no
+    does not replace a box. Under a new CA the revert leaves out item 2 of
+    that passage, which is `ca_cert`, `server_cert` and `server_key` among
+    the names. The image names go with the pin where the way back above has
+    them go, and step 4 of this list imports the old release again where
+    its image is deleted. The revert's previews fail, since there is no
     backend to read. `main` does not require them, and `dispatch merge`
     takes `--operator-word` with `--past` for each. An older Postgres
     major may refuse the file, which the newer `pg_dump` wrote
@@ -2363,14 +2525,14 @@ time, starts by hand:
     address as available.
 5.  **Restore the file**, and go on as after a `3` above.
 
-A `deploy` run that a merge started meanwhile, the merge of the
-checkpoint's pull request included, fails at the backend and changes
-nothing: a backend that is empty has `no stack named` for it. An `up
---force` is refused until it is over. **With the old box gone, each run
-the refusal lists is cancelled**, with an `up-…` job going or not, by
-the number its page ends in. First read whether one is going, by the
-command of [framework/ci.md](../framework/ci.md) §3.3, "What a run of
-the chain is doing". Then:
+No merge starts a `deploy` run while the workflow is disabled, that of the
+checkpoint's pull request included. One that started all the same fails at
+the backend and changes nothing: a backend that is empty has `no stack
+named` for it. An `up --force` is refused until it is over. **With the
+old box gone, each run the refusal lists is cancelled**, with an `up-…`
+job going or not, by the number its page ends in. First read whether one
+is going, by the command of [framework/ci.md](../framework/ci.md) §3.3,
+"What a run of the chain is doing". Then:
 
     mise x -- gh run cancel <number> --force --repo Aetf/kluster
 
@@ -2400,7 +2562,7 @@ restore still owed. For such a run:
     operations, which the file still lists. Where it refuses because the
     stack is locked, the dump was taken during the apply: step 2 of
     framework/ci.md §3.3 removes that lock.
-3.  Before another run is started, one that a merge starts included,
+3.  Before another run is started, and before the workflows are enabled,
     settle what no state records, as step 3 of framework/ci.md §3.3 has
     it, after its step 2 where the stack is locked: that stack's
     `pending_operations`, in the kept file or else in an export, and
@@ -2410,8 +2572,14 @@ restore still owed. For such a run:
 **Once the backend serves its stacks**, and the checkpoint's pull request
 has merged:
 
-1.  `mise x -- gh workflow run deploy.yml --repo Aetf/kluster` starts
-    another run, and the merges go on.
+1.  Under a new CA, CI has its bundle first, by that passage. Then
+    enable what step 2 disabled, and start a run, which applies what
+    merged meanwhile. The merges go on.
+
+        mise x -- gh workflow enable deploy.yml --repo Aetf/kluster
+        mise x -- gh workflow enable noop-automerge.yml --repo Aetf/kluster
+        mise x -- gh workflow run deploy.yml --repo Aetf/kluster
+
 2.  After a run killed in the launch, `operator-stack state-backend
     pulumi --issue N refresh --yes --clear-pending-creates
     --non-interactive` takes the unfinished launch out of the stack's
@@ -2429,8 +2597,11 @@ has merged:
 #### Losing it
 
 **A box that stands and does not answer** alone holds what was written
-since the last dump of it. Reboot it in the OCI console first, which
-deletes nothing. Giving it up loses those writes: terminate the instance
+since the last dump of it. A `4` of `plan` whose message names a certificate
+is from a box that answers, and is not this case: the slot's bundle is
+written again first, by item 3 of "Under a new CA". Reboot a silent box in the
+OCI console before anything else, which deletes nothing. Giving it up loses
+those writes: terminate the instance
 whose OCID the checkpoint on `main` records, by the `jq` command of
 "Replacing the box", and keep its boot volume, as the console does unless
 told to delete it, until those writes are settled. Then go on as for a lost
@@ -2454,11 +2625,15 @@ how each kind rotates and why the drill key needs no generational pair is
 §5; the register rows for both keys and the
 drill's own OCI and B2 credentials are credentials.md §3. The dump lands in
 B2 under a prefix whose lifecycle rule enforces retention. Recovery from a lost
-box, one whose instance is terminated, starts by cancelling each `deploy` run
-left ("Replacing the box"). An `up --force` then launches a new one and exits 3
-on an empty backend, and `state-backend restore` follows, of the newest nightly
-object or of the file a replacement took, whichever carries the later time in
-its name — the path the drill is designed to exercise (§7.3),
+box, one whose instance is terminated, starts with step 2 of "Replacing the
+box", which holds the merges, and with cancelling each `deploy` run left, as
+that section has it. It ends with "Once the backend serves its stacks" there,
+which lets them go. In between, an `up --force` launches a new box and exits 3
+on an empty backend. Where the box was lost in a replacement under a new CA
+whose pull request has merged, item 3 of "Under a new CA" comes before that
+`up`, since the new box is under the new CA. `state-backend restore` follows,
+of the newest nightly object or of the file a replacement took, whichever
+carries the later time in its name — the path the drill is designed to exercise (§7.3),
 and the operator form of it, run by hand against a scratch box with the kit, is
 §7.3.1, which holds the record of its runs. After that restore a plain
 `up` finishes what `plan` still lists, if anything. What the stacks wrote after
@@ -2529,9 +2704,11 @@ cause.
 4.  **No connection, or a TLS or authentication refusal** (`the census
     of pulumi_state failed`, with the client's reason). Either the box
     is down, which §7.3 answers and §6's other probes confirm, or the
-    `upkeep` leaf has expired: it lasts `pki.LEAF_VALIDITY`, and
-    `credentials derived state-backend-upkeep seal` seals a fresh one,
-    whose commit the next `up-k8s-base` declares (credentials.md §4).
+    `upkeep` bundle does not open it: its leaf has expired, after
+    `pki.LEAF_VALIDITY`, or it was sealed under a CA that is not the
+    box's (§7.5, "Under a new CA"). `credentials derived
+    state-backend-upkeep seal` seals a fresh one, whose commit the next
+    `up-k8s-base` declares (credentials.md §4).
 5.  **A pod that never started.** It waits on what it mounts: the
     program's `ConfigMap`, or the bundle's Secret, `state-backend-upkeep`,
     which a SealedSecret the controller cannot open never creates.
