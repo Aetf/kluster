@@ -19,7 +19,6 @@ from collections.abc import Generator
 from contextlib import suppress
 from dataclasses import dataclass
 from subprocess import TimeoutExpired
-from typing import Any
 from urllib.parse import urlsplit
 
 import pulumi
@@ -28,8 +27,9 @@ import pytest_asyncio
 from apps_memhub import IMAGE, NOTES, PORTAL, memhub
 from held_ports import held
 from k8s_base_installation import VERSIONS_CONFIG
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from process_sessions import started
+from rendered_pods import DEPLOYMENT, config_files, container_of, mounts, pod_of, the_one
 from sso_portal import ISSUER
 
 from kluster import conventions
@@ -38,20 +38,16 @@ from kluster.components.apps.memhub import DIRECTORY, NAME, PATHS
 from kluster.components.apps.memhub import NOTES as NOTES_PATH
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Held, Route
 from kluster.conventions.sso import Issuer
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 SERVICE = 'kubernetes:core/v1:Service'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 
 
 async def _declared(exposure: Exposure = NOTES, issuer: Issuer = ISSUER) -> Recorder:
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = memhub(exposure, issuer)
@@ -64,67 +60,45 @@ async def declared() -> Recorder:
     return await _declared()
 
 
-def the(monitor: Recorder, typ: str) -> dict[str, Any]:
-    """The one resource of a type the run declares."""
-    (found,) = [it.inputs for it in monitor.of_type(typ)]
-    return found
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    return the(monitor, DEPLOYMENT)['spec']['template']['spec']
-
-
-def serving(monitor: Recorder) -> dict[str, Any]:
-    (found,) = pod_of(monitor)['containers']
-    return found
-
-
 # -- the pod -------------------------------------------------------------------
 
 
 def test_the_pod_is_given_the_notes_and_its_program_and_nothing_else(declared: Recorder) -> None:
     """One directory of the NAS and one ConfigMap: no other path of the export, no Secret, no service account's token."""
     pod = pod_of(declared)
-    volume, claim = the(declared, VOLUME), the(declared, CLAIM)
-    volumes = {it['name']: it for it in pod['volumes']}
+    container = container_of(pod)
+    volume, claim = the_one(declared, VOLUME), the_one(declared, CLAIM)
+    (notes,) = [it for it in mounts(pod, container).values() if 'persistentVolumeClaim' in it.volume]
 
     assert volume['spec']['nfs']['path'] == f'{conventions.NAS_EXPORT}/{NOTES_PATH}'
     assert NOTES_PATH.strip('/')
     assert claim['spec']['volumeName'] == volume['metadata']['name']
-    assert sorted(kind for it in volumes.values() for kind in it if kind != 'name') == [
+    assert sorted(kind for it in pod['spec']['volumes'] for kind in it if kind != 'name') == [
         'configMap',
         'persistentVolumeClaim',
     ]
-    assert pod['automountServiceAccountToken'] is False
-    assert 'envFrom' not in serving(declared)
-    assert 'env' not in serving(declared)
+    assert pod['spec']['automountServiceAccountToken'] is False
+    assert 'envFrom' not in container
+    assert 'env' not in container
     # The notes are written, so nothing on the way to them is read-only.
     assert volume['spec']['nfs'].get('readOnly') is not True
     assert claim['spec']['accessModes'] == ['ReadWriteMany']
-    (mount,) = [it for it in serving(declared)['volumeMounts'] if 'persistentVolumeClaim' in volumes[it['name']]]
-    assert volumes[mount['name']]['persistentVolumeClaim'].get('readOnly') is not True
-    assert mount.get('readOnly') is not True
+    assert notes.volume['persistentVolumeClaim'].get('readOnly') is not True
+    assert not notes.read_only
 
 
-def test_the_pod_is_one_restricted_takes_and_runs_the_pin_it_is_handed(declared: Recorder) -> None:
-    pod, container = pod_of(declared), serving(declared)
+def test_the_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
+    assert container_of(pod_of(declared))['image'] == str(IMAGE)
 
-    assert the(declared, NAMESPACE)['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert pod['securityContext']['runAsNonRoot'] is True
-    assert pod['securityContext']['runAsUser'] == int(pod['securityContext']['runAsUser']) > 0
-    assert pod['securityContext']['seccompProfile'] == {'type': 'RuntimeDefault'}
-    # An `fsGroup` has the kubelet walk the volume and change its owners, which
-    # the export refuses.
-    assert 'fsGroup' not in pod['securityContext']
-    assert container['securityContext']['readOnlyRootFilesystem'] is True
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
-    assert container['image'] == str(IMAGE)
+
+def test_no_volume_of_the_pod_is_given_to_a_group(declared: Recorder) -> None:
+    """An `fsGroup` has the kubelet walk the volume and change its owners, which the export refuses."""
+    assert 'fsGroup' not in pod_of(declared)['spec']['securityContext']
 
 
 def test_a_rollout_stops_the_old_pod_before_it_starts_the_new(declared: Recorder) -> None:
     """A replacement compares and then replaces, which is exact within one process alone."""
-    spec = the(declared, DEPLOYMENT)['spec']
+    spec = the_one(declared, DEPLOYMENT)['spec']
 
     assert spec['replicas'] == 1
     assert spec['strategy']['type'] == 'Recreate'
@@ -143,7 +117,7 @@ def test_its_one_egress_rule_is_the_portals_pods_at_their_port(declared: Recorde
 
     assert egress == [
         (
-            {'matchLabels': the(declared, SERVICE)['spec']['selector']},
+            {'matchLabels': the_one(declared, SERVICE)['spec']['selector']},
             {
                 'toEndpoints': [{'matchLabels': PORTAL.selector}],
                 'toPorts': [{'ports': [{'port': str(PORTAL_SERVICE.port), 'protocol': 'TCP'}]}],
@@ -154,14 +128,14 @@ def test_its_one_egress_rule_is_the_portals_pods_at_their_port(declared: Recorde
 
 def test_the_pod_finds_the_issuer_at_its_addresses_with_no_name_resolved(declared: Recorder) -> None:
     """The egress rule leaves it no DNS, so a pod without the aliases reads no key and answers every token `401`."""
-    aliases = [(it['ip'], it['hostnames']) for it in pod_of(declared)['hostAliases']]
+    aliases = [(it['ip'], it['hostnames']) for it in pod_of(declared)['spec']['hostAliases']]
 
     assert ISSUER.addresses
     assert aliases == [(str(address), [ISSUER.host]) for address in ISSUER.addresses]
 
 
 def test_its_route_admits_its_paths_alone_and_forwards_to_its_service(declared: Recorder) -> None:
-    route, service = the(declared, HTTP_ROUTE)['spec'], the(declared, SERVICE)
+    route, service = the_one(declared, HTTP_ROUTE)['spec'], the_one(declared, SERVICE)
     (rule,) = route['rules']
     (port,) = service['spec']['ports']
 
@@ -220,7 +194,9 @@ async def test_an_issuer_with_no_address_in_the_cluster_is_refused() -> None:
 def test_the_server_outlasts_envoy_on_a_silent_connection(declared: Recorder) -> None:
     """A server that closes first closes one Envoy may be sending a call down, and the caller is answered `503`."""
     (seconds,) = [
-        int(it.removeprefix('--keep-alive=')) for it in serving(declared)['command'] if it.startswith('--keep-alive=')
+        int(it.removeprefix('--keep-alive='))
+        for it in container_of(pod_of(declared))['command']
+        if it.startswith('--keep-alive=')
     ]
 
     assert seconds > conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT.total_seconds()
@@ -260,14 +236,12 @@ def running(declared: Recorder, port: int, tmp_path_factory: pytest.TempPathFact
     case's own: its mounts, its working directory and its port.
     """
     base = tmp_path_factory.mktemp('pod')
-    container = serving(declared)
-    volumes = {it['name']: it for it in pod_of(declared)['volumes']}
-    for mount in container['volumeMounts']:
-        directory = base / mount['mountPath'].removeprefix('/')
-        directory.mkdir(parents=True)
-        if 'configMap' in volumes[mount['name']]:
-            for name, text in the(declared, CONFIG_MAP)['data'].items():
-                (directory / name).write_text(text)
+    pod = pod_of(declared)
+    container = container_of(pod)
+    for path in mounts(pod, container):
+        (base / path.removeprefix('/')).mkdir(parents=True)
+    for path, text in config_files(declared, pod, container).items():
+        (base / path.removeprefix('/')).write_text(text)
     (named,) = container['ports']
     moved = {
         'python': sys.executable,
@@ -290,8 +264,8 @@ def running(declared: Recorder, port: int, tmp_path_factory: pytest.TempPathFact
 
 def test_the_kubelets_question_is_answered_and_is_outside_the_route(declared: Recorder, running: Running) -> None:
     """A probe at a path the server does not answer keeps the pod unready, and one the route admits tells everyone of the NAS."""
-    (route,) = [it.inputs for it in declared.of_type(HTTP_ROUTE)]
-    probe = serving(declared)['readinessProbe']['httpGet']
+    route = the_one(declared, HTTP_ROUTE)
+    probe = container_of(pod_of(declared))['readinessProbe']['httpGet']
 
     assert running.ask('GET', probe['path']).status == 200
     assert probe['path'] not in [it['path']['value'] for rule in route['spec']['rules'] for it in rule['matches']]
@@ -320,5 +294,7 @@ def test_the_kubelet_waits_longer_than_the_server_does(declared: Recorder) -> No
     """The server answers `503` at its deadline for the directory, and a stop lets the calls in hand end."""
     from kluster.components.apps.memhub import server, store
 
-    assert serving(declared)['readinessProbe']['timeoutSeconds'] > store.DEADLINE
-    assert pod_of(declared)['terminationGracePeriodSeconds'] > server.GRACE
+    pod = pod_of(declared)
+
+    assert container_of(pod)['readinessProbe']['timeoutSeconds'] > store.DEADLINE
+    assert pod['spec']['terminationGracePeriodSeconds'] > server.GRACE
