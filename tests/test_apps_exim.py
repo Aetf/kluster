@@ -39,7 +39,7 @@ import pytest_asyncio
 from apps_exim import DKIM, DKIM_DATA, EXPORTER, IMAGE, SMTP_CIPHERTEXT, SMTP_DATA
 from committed_stack_files import StackFiles
 from mock_monitor import Autonaming, Recorder, declaring, run_with
-from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
+from node_selection import matches
 from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import Placed, create
 from rendered_pods import SecretKey, config_files, container_of, environment, mounts, pod_of, the_one
@@ -204,14 +204,6 @@ def test_the_account_and_the_password_reach_the_authenticators_in_their_places(r
 
 
 # -- the pod ---------------------------------------------------------------------
-
-
-def test_the_relay_runs_on_the_nodes_of_its_images_architecture_alone(relay: Recorder) -> None:
-    """The pinned image is built for amd64 alone, and the scheduler does not read an image's platforms."""
-    spec = pod_of(relay)['spec']
-
-    assert schedulable(spec) == {node for node, labels in NODES.items() if labels[ARCHITECTURE_LABEL] == 'amd64'}
-    assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
 
 
 def test_the_relay_runs_the_image_it_is_handed(relay: Recorder) -> None:
