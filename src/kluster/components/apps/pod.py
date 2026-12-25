@@ -40,14 +40,17 @@ __all__ = ('Mounted', 'pod')
 
 #: What a pod mounts under one of its volumes' names: a claim, as its call
 #: returned it, a ConfigMap the component declares, or a source of Kubernetes'
-#: own, for a Secret, an empty directory or a claim that lives as long as the
-#: pod. A claim's name is none of them, since a volume written from a name
-#: leaves out what the claim asks of the pod.
+#: own, for a Secret, an empty directory, a claim that lives as long as the
+#: pod, or a ConfigMap of which the pod mounts chosen keys. A claim's name is
+#: none of them, since a volume written from a name leaves out what the claim
+#: asks of the pod, and ruff refuses the source that takes one
+#: (`pyproject.toml`).
 type Mounted = (
     Claim
     | NasClaim
     | NodeVolumeClaim
     | k8s.core.v1.ConfigMap
+    | k8s.core.v1.ConfigMapVolumeSourceArgs
     | k8s.core.v1.SecretVolumeSourceArgs
     | k8s.core.v1.EmptyDirVolumeSourceArgs
     | k8s.core.v1.EphemeralVolumeSourceArgs
@@ -66,6 +69,7 @@ def pod(
     group: int | None = None,
     enable_service_links: bool | None = None,
     host_aliases: Sequence[k8s.core.v1.HostAliasArgs] | None = None,
+    termination_grace_period_seconds: int | None = None,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
     """The template of a pod that mounts a claim, with everything the claims and the GPU ask of it.
 
@@ -117,6 +121,7 @@ def pod(
         spec=k8s.core.v1.PodSpecArgs(
             automount_service_account_token=False,
             enable_service_links=enable_service_links,
+            termination_grace_period_seconds=termination_grace_period_seconds,
             **constraints.pod_fields(),
             host_aliases=host_aliases,
             **(gpu.pod_fields() if gpu else GpuPodFields(resource_claims=None)),
@@ -183,7 +188,7 @@ def _volume(name: str, mounted: Mounted) -> k8s.core.v1.VolumeArgs:
         case Claim() | NasClaim() | NodeVolumeClaim():
             return k8s.core.v1.VolumeArgs(
                 name=name,
-                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
+                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(  # noqa: TID251 -- `pod` writes what the claim asks of the pod beside it
                     claim_name=mounted.claim.metadata.name,
                     read_only=True if isinstance(mounted, NasClaim) and mounted.read_only else None,
                 ),
@@ -192,6 +197,8 @@ def _volume(name: str, mounted: Mounted) -> k8s.core.v1.VolumeArgs:
             return k8s.core.v1.VolumeArgs(
                 name=name, config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=mounted.metadata.name)
             )
+        case k8s.core.v1.ConfigMapVolumeSourceArgs():
+            return k8s.core.v1.VolumeArgs(name=name, config_map=mounted)
         case k8s.core.v1.SecretVolumeSourceArgs():
             return k8s.core.v1.VolumeArgs(name=name, secret=mounted)
         case k8s.core.v1.EmptyDirVolumeSourceArgs():

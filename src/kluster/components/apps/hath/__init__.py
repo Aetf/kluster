@@ -188,6 +188,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import NodeVolumeClaim, claim, node_volume_claim, off
 from kluster.components.monitoring.rules import COUNT, TARGET_DOWN_PENDING, AlertRule, chinese, counted
 from kluster.conventions.alert import Citation, Tier
@@ -196,7 +197,6 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
-    Constraints,
     Cpu,
     Estimate,
     Legacy,
@@ -207,7 +207,6 @@ from kluster.lib.k8s import (
     application_namespace,
     immutable_config_map,
     restricted_container,
-    restricted_pod,
     sealed_value,
 )
 from kluster.lib.monitoring import readings
@@ -505,7 +504,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
 
         self.login = sealed_value(f'{name}-login', PORTED, ciphertext=login, opts=in_namespace)
         self.cache = node_volume_claim(f'{name}-cache', 'cache', CACHE_VOLUME, namespace=NAMESPACE, opts=in_namespace)
-        held = self.constraints & self.cache.constraints
         # A claim of the node volume's `local-path` class, bound, or bound at its
         # first mount, to a volume over the same data. No pod mounts it: while
         # it is declared, the pods can be put on it instead of `self.cache`,
@@ -534,10 +532,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                 # Two clients online under one login are refused by the network.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(LABELS)),
-                    spec=self._pod(row, held, image=image),
-                ),
+                template=self._pod(row, image=image),
             ),
             opts=self.child_opts(),
         )
@@ -569,10 +564,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                 # One reader of the file at a time, so a line is counted once.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(EXPORTER_LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(EXPORTER_LABELS)),
-                    spec=self._exporter_pod(held, image=exporter),
-                ),
+                template=self._exporter_pod(image=exporter),
             ),
             opts=self.child_opts(),
         )
@@ -580,12 +572,12 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
 
         self.register_outputs({})
 
-    def _exporter_pod(self, held: Constraints, *, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
-        return k8s.core.v1.PodSpecArgs(
-            automount_service_account_token=False,
-            **held.pod_fields(),
+    def _exporter_pod(self, *, image: ImagePin) -> k8s.core.v1.PodTemplateSpecArgs:
+        return pod(
+            self.constraints,
+            labels=EXPORTER_LABELS,
             # The client's user and group, which own the log it reads.
-            security_context=restricted_pod(USER, fs_group=USER),
+            user=USER,
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name='exporter',
@@ -604,30 +596,15 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                     ],
                 )
             ],
-            volumes=[
-                k8s.core.v1.VolumeArgs(
-                    name='log',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.cache.claim.metadata.name, read_only=True
-                    ),
-                ),
-                k8s.core.v1.VolumeArgs(
-                    name='config',
-                    config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.exporter_config.metadata.name),
-                ),
-            ],
+            volumes={'log': self.cache, 'config': self.exporter_config},
         )
 
-    def _pod(self, row: Port, held: Constraints, *, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
-        return k8s.core.v1.PodSpecArgs(
-            # It speaks to the network and its clients alone, and never to
-            # Kubernetes.
-            automount_service_account_token=False,
-            **held.pod_fields(),
+    def _pod(self, row: Port, *, image: ImagePin) -> k8s.core.v1.PodTemplateSpecArgs:
+        return pod(
+            self.constraints,
+            labels=LABELS,
+            user=USER,
             termination_grace_period_seconds=_GRACE_SECONDS,
-            # The login's file is the group's to read alone, and the claim's
-            # root opens to the group alone.
-            security_context=restricted_pod(USER, fs_group=USER),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -697,16 +674,9 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                     ],
                 )
             ],
-            volumes=[
-                k8s.core.v1.VolumeArgs(
-                    name='cache',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.cache.claim.metadata.name
-                    ),
-                ),
-                k8s.core.v1.VolumeArgs(
-                    name='login',
-                    secret=k8s.core.v1.SecretVolumeSourceArgs(secret_name=PORTED.name, default_mode=0o440),
-                ),
-            ],
+            volumes={
+                'cache': self.cache,
+                # The file is its group's to read alone, which is the pod's.
+                'login': k8s.core.v1.SecretVolumeSourceArgs(secret_name=PORTED.name, default_mode=0o440),
+            },
         )

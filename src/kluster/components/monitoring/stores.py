@@ -664,7 +664,9 @@ def backup_pod(
     volumes = {
         DATA_VOLUME: k8s.core.v1.VolumeArgs(
             name=DATA_VOLUME,
-            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(claim_name=store.workload),
+            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(  # noqa: TID251 -- the operator makes the store's claim, so no object here stands for it
+                claim_name=store.workload
+            ),
         ),
         SHELL_VOLUME: k8s.core.v1.VolumeArgs(
             name=SHELL_VOLUME,
