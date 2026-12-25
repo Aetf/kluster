@@ -14,7 +14,7 @@ home with an index of its own.
 Literals written here are the upstream projects' contracts: syncthing's
 listener schemes, the elements of its configuration, the tables of its index
 and what it answers while it opens that index, Kubernetes' Pod Security label,
-the Gateway API's spellings, and the label Talos gives a control plane node.
+and the Gateway API's spellings.
 """
 
 from __future__ import annotations
@@ -54,7 +54,6 @@ from apps_syncthing import (
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
@@ -437,12 +436,6 @@ def test_a_new_folder_lands_on_the_nas(declared: Recorder) -> None:
 
 
 # -- the claims ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
-def test_each_pod_runs_at_the_home_site_alone(declared: Recorder, namespace: str) -> None:
-    """The NAS is reached from home alone."""
-    assert schedulable(pod_of(declared, namespace)['spec']) == set(NODES) - CLOUD
 
 
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])

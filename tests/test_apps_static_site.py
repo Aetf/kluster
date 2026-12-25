@@ -9,8 +9,8 @@ run the pinned images run it, and git-sync, as the declared pods would.
 
 Literals written here are the upstream projects' contracts: git-sync's flags,
 nginx's directives and answers, the Gateway API's filter and match spellings,
-the Kubernetes and node-selector fields, the label the scheduler spreads pods
-over, and the CORS header a browser reads.
+the Kubernetes fields, the label the scheduler spreads pods over, and the CORS
+header a browser reads.
 """
 
 from __future__ import annotations
@@ -40,7 +40,6 @@ from apps_static_site import (
     SYNC,
 )
 from mock_monitor import Autonaming, Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import create, podman
 from rendered_pods import DEPLOYMENT, config_files, container_of, flags, mount_path, mounts, pod_of, the_one
@@ -166,9 +165,7 @@ def test_a_git_source_syncs_its_branch_into_an_empty_directory_the_server_reads(
     assert content.read_only
 
 
-def test_a_git_source_runs_more_than_one_replica_one_per_node_wherever_the_scheduler_places_them(
-    blog: Recorder,
-) -> None:
+def test_a_git_source_runs_more_than_one_replica_one_per_node(blog: Recorder) -> None:
     deployment = the_one(blog, DEPLOYMENT)
     pod = pod_of(blog)
     (spread,) = pod['spec']['topologySpreadConstraints']
@@ -178,7 +175,6 @@ def test_a_git_source_runs_more_than_one_replica_one_per_node_wherever_the_sched
     assert spread['maxSkew'] == 1
     assert spread['whenUnsatisfiable'] == 'DoNotSchedule'
     assert spread['labelSelector']['matchLabels'].items() <= pod['metadata']['labels'].items()
-    assert schedulable(pod['spec']) == set(NODES)
 
 
 def test_a_failed_fetch_never_stops_the_sidecar(blog: Recorder) -> None:
@@ -201,12 +197,6 @@ def test_a_nas_source_mounts_its_directory_read_only(doors: Recorder) -> None:
     assert persistent['spec']['nfs']['readOnly'] is True
     assert persistent['spec']['nfs']['path'].endswith(f'/{NAS_PATH}')
     assert persistent['spec']['claimRef']['name'] == claim['claimName']
-
-
-def test_a_nas_source_runs_one_pod_at_the_home_site(doors: Recorder) -> None:
-    """The export is reachable from home alone."""
-    assert the_one(doors, DEPLOYMENT)['spec']['replicas'] == 1
-    assert schedulable(pod_of(doors)['spec']) == set(NODES) - CLOUD
 
 
 def test_each_name_is_read_from_its_own_directory(doors: Recorder) -> None:

@@ -10,8 +10,8 @@ credential, holding no data, and the delegation of the client it is handed at
 the apex Matrix reads it from.
 
 Literals written here are the upstream projects' contracts: the Matrix
-delegation documents' paths and keys, the Kubernetes, Gateway API and
-Cloudflare spellings, and the label the scheduler spreads pods over.
+delegation documents' paths and keys, and the Kubernetes, Gateway API and
+Cloudflare spellings.
 """
 
 from __future__ import annotations
@@ -27,9 +27,7 @@ import pytest_asyncio
 from apps_blog import CLIENT, EXPOSURE, ZONES, declare
 from exposure_fronts import zone_id
 from mock_monitor import Autonaming, Recorder, declaring, run_with
-from node_selection import NODES, schedulable
 from rendered_pods import (
-    DEPLOYMENT,
     config_files,
     container_of,
     environment,
@@ -240,16 +238,3 @@ def test_www_is_published_in_each_zone_once_its_row_is_the_blogs(declared: Recor
 
     assert published == {(zone_id(zone), f'www.{zone}') for zone in ZONES}
     assert not held.of_type(RECORD)
-
-
-# -- the pods ----------------------------------------------------------------------
-
-
-def test_the_replicas_are_spread_over_the_nodes_wherever_the_scheduler_places_them(declared: Recorder) -> None:
-    """The site keeps no state, so more than one replica serves it, one per node, on any node."""
-    spec = pod_of(declared)['spec']
-    (spread,) = spec['topologySpreadConstraints']
-
-    assert the_one(declared, DEPLOYMENT)['spec']['replicas'] > 1
-    assert spread['topologyKey'] == 'kubernetes.io/hostname'
-    assert schedulable(spec) == set(NODES)

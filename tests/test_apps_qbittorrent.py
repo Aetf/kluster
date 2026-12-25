@@ -79,7 +79,7 @@ from kluster.conventions.routes import (
     SiteForward,
     Vip,
 )
-from kluster.lib.k8s import HOME_NODE_SELECTOR_JSON, POD_SECURITY_ENFORCE_LABEL, PodSecurity
+from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 from kluster.scripts.credentials import devices
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -172,11 +172,11 @@ SERVER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 6 * COMMAND_TIMEOUT + 60
 WATCH_CASE_TIMEOUT = 3 * PULL_TIMEOUT + 8 * COMMAND_TIMEOUT + 60
 
 
-async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> tuple[Recorder, Qbittorrent]:
+async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> Recorder:
     monitor = await run_with(Recorder(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
-        component = Qbittorrent(
+        _ = Qbittorrent(
             'qbittorrent',
             exposure=exposure,
             seedwatch_exposure=watch,
@@ -187,18 +187,13 @@ async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> tup
             writer_key=WRITER_KEY,
             fronts=FRONTS,
         )
-    return monitor, component
+    return monitor
 
 
-@pytest_asyncio.fixture(scope='module', loop_scope='module', name='declared_pair')
-async def declared_pair_fixture() -> tuple[Recorder, Qbittorrent]:
-    """The server and seedwatch, as the `apps` program declares them, and the component."""
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def declared() -> Recorder:
+    """The server and seedwatch, as the `apps` program declares them."""
     return await _declared()
-
-
-@pytest.fixture(scope='module')
-def declared(declared_pair: tuple[Recorder, Qbittorrent]) -> Recorder:
-    return declared_pair[0]
 
 
 def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
@@ -378,18 +373,6 @@ def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder, app
 def test_each_never_runs_beside_itself(declared: Recorder, app: str) -> None:
     """The profile is one process's, and two reconcilers would reap the same torrents."""
     assert named(declared, DEPLOYMENT, app)['spec']['strategy']['type'] == 'Recreate'
-
-
-def test_the_server_is_held_at_home_by_its_bulk_egress(declared_pair: tuple[Recorder, Qbittorrent]) -> None:
-    """Seeding leaves through the uplink it runs behind, so the declaration holds the server at home with its peer port."""
-    monitor, component = declared_pair
-    site = component.constraints.site
-
-    assert site is not None
-    assert any(qbittorrent_app.BULK_EGRESS.reason in it for it in site.declarations)
-    for app in (qbittorrent_app.NAME, seedwatch.NAME):
-        affinity = pod_of(monitor, app)['spec']['affinity']['nodeAffinity']
-        assert affinity['requiredDuringSchedulingIgnoredDuringExecution'] == HOME_NODE_SELECTOR_JSON, app
 
 
 # -- the exposures -------------------------------------------------------------

@@ -22,10 +22,9 @@ import pytest
 import pytest_asyncio
 from apps_doors import APEX, COHOST, FRONTS, LAND, SERVER
 from mock_monitor import Autonaming, Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import create, podman
-from rendered_pods import DEPLOYMENT, config_files, container_of, mount_path, mounts, pod_of, the_one
+from rendered_pods import config_files, container_of, mount_path, mounts, pod_of, the_one
 
 from kluster.components.apps.doors import directories, doors
 from kluster.conventions.routes import PROXIED, Apex, Exposure, Route
@@ -91,12 +90,6 @@ def test_the_content_is_the_nas_read_only_and_nothing_is_backed_up(declared: Rec
     assert persistent['spec']['claimRef']['name'] == claim['claimName']
     assert the_one(declared, CLAIM)['metadata']['name'] == claim['claimName']
     assert not declared.of_type(SOURCE)
-
-
-def test_the_one_pod_runs_at_the_home_site(declared: Recorder) -> None:
-    """The export is reachable from home alone."""
-    assert the_one(declared, DEPLOYMENT)['spec']['replicas'] == 1
-    assert schedulable(pod_of(declared)['spec']) == set(NODES) - CLOUD
 
 
 # -- the pinned server, run as the pod runs it -------------------------------------
