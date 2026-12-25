@@ -33,7 +33,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, matches, schedulable
+from node_selection import matches
 from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pod_containers import create
 from rendered_pods import DEPLOYMENT, container_of, pod_of
@@ -101,9 +101,16 @@ def specs_selecting(declared: Declared) -> Iterator[dict[str, Any]]:
 # -- the pod -------------------------------------------------------------------
 
 
-def test_the_relay_is_held_at_the_home_site(plain: Declared) -> None:
-    """The device is on a home network, which no cloud node has a route to."""
-    assert schedulable(pod_of(plain.monitor)['spec']) == set(NODES) - CLOUD
+def test_the_relays_pod_states_the_home_site_its_device_derives(plain: Declared) -> None:
+    """The device is on a home network, which no cloud node has a route to.
+
+    The pod mounts no claim and has no probe, so one that stated nothing would
+    be ready on a cloud node, and reach nothing.
+    """
+    stated = plain.relay.constraints
+
+    assert stated.site is not None
+    assert stated.pod_fields_json().items() <= pod_of(plain.monitor)['spec'].items()
 
 
 # -- the policy ----------------------------------------------------------------
