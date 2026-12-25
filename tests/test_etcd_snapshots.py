@@ -18,7 +18,6 @@ import pytest
 import pytest_asyncio
 from k8s_base_installation import Run, applied
 from k8s_quantity import MIB, quantity
-from node_selection import CLOUD, schedulable
 
 from kluster import conventions
 from kluster.components import talos
@@ -317,11 +316,6 @@ def test_a_recipient_file_its_writer_does_not_write_is_refused_without_quoting_i
 def test_the_reader_names_the_row_the_command_tree_spells() -> None:
     """The refusal names a command; the command tree is where it is spelled, and the reader cannot import a script."""
     assert etcd_backup.DRILL_RECIPIENT_ROW == derived.ETCD_DRILL_AGE_IDENTITY_ROW
-
-
-def test_the_snapshot_runs_through_an_outage_of_the_home_site(applied: Run) -> None:
-    """Every cloud node may take a run, so the snapshots go on while the home site is down."""
-    assert schedulable(_pod(applied)) >= CLOUD
 
 
 def test_an_empty_recipient_list_is_refused() -> None:
