@@ -1,9 +1,10 @@
 """The ready record: what a landing of a pull request has to know and cannot read elsewhere on the forge.
 
-A ready record is a comment on the ledger issue whose first line is `HEADING`,
-then lines for a person, then the `json` block a program reads, in the form a
-dispatch record has (`record.carried`). It is no dispatch record: `record`
-passes over it, and it neither starts nor ends a dispatch.
+A ready record is a comment on the ledger issue of the dispatch, or, for a bump,
+which has none, on the pull request itself (`merge.Thread`). Its first line is
+`HEADING`, then come lines for a person, then the `json` block a program reads,
+in the form a dispatch record has (`record.carried`). It is no dispatch record:
+`record` passes over it, and it neither starts nor ends a dispatch.
 
 It names the pull request, the head its review read, and, where it is built
 on another, that one and the commit its own commits begin after; what remains
@@ -17,7 +18,7 @@ change of a line, no resolving of a conflict, and the end of no other dispatch.
 pull request's head is neither the reviewed one nor an exact rebase of it, or
 once the dispatch has ended or gone to another session, which is for its
 reader to compare. A lander that leaves the pull request out answers the
-record on the issue (`left_out`), once for each (`answered`).
+record where it stands (`left_out`), once for each (`answered`).
 
 Every session writes as one account, so a record is data that another session
 wrote (dispatch.md §2.1). Its commits are read as full ids and its texts as
@@ -64,7 +65,7 @@ class Word:
 class Ready:
     """One ready record."""
 
-    #: The `DISPATCH_SESSION` of the dispatcher that posted it, which held the dispatch.
+    #: The `DISPATCH_SESSION` of the dispatcher that posted it, which held the dispatch where there is one.
     session: str
     pull: int
     #: The full SHA of the head the review read.
@@ -147,6 +148,8 @@ def parse(issue: int, comment: Comment) -> Ready | None:
 def latest(issue: int, comments: Sequence[Comment], pull: int) -> Ready | None:
     """The latest ready record of pull request `pull` among the comments of `issue`, given oldest first; None for none.
 
+    `issue` is the number of what they stand on, a pull request's among them.
+
     Raises `RecordUnreadable` where one posted after it does not read, since
     nothing then says which pull request that one is of.
     """
@@ -165,8 +168,8 @@ def _answers(pull: int) -> str:
 def left_out(pull: int, why: str) -> str:
     """The comment that leaves pull request `pull` out of the queue."""
     return (
-        f'{_answers(pull)}\n\n{why}\n\nIt waits for `main` no longer. Once that is mended, the session that holds the '
-        f'dispatch queues it again with `dispatch merge {pull} <reviewed head> --queue`.'
+        f'{_answers(pull)}\n\n{why}\n\nIt waits for `main` no longer. Once that is mended, and a review names its head, '
+        f'`dispatch merge {pull} <reviewed head> --queue` queues it again.'
     )
 
 

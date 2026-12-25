@@ -809,10 +809,11 @@ proof with nobody reading it (framework/ci.md §3).
 
 **A ready record is another session's word.** `dispatch merge --land` lands
 what every session queued, and closes it out, by the ready record on the
-issue (framework/dispatch.md §2.1). Any session of the account can write
-that comment, in another's name too, and the review it stands on, and it can
-put the label on. The lander compares the change with the record and does
-not judge it. Accepted, by the operator:
+issue, or on a bump's pull request itself (framework/dispatch.md §2.1). Any
+session of the account can write that comment, in another's name too, and
+the review it stands on, and it can put the label on. The lander compares
+the change with the record and does not judge it. Accepted, by the
+operator:
 
 > A session that may not move `main` can have another session move it, by a
 > review and a ready record that it writes itself. From `main` the change

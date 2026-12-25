@@ -5,7 +5,8 @@ adds a file of its own, so what landed is read off `main`. Time is
 `memory_forge.Clock`'s, which only a pause advances, for the runs of the forge
 as for the waits of a lander. A second lander has a checkout of its own, and
 runs whole inside a pause or a push of the first, so which of the two comes
-first is the case's to say. What one pull request does alone is
+first is the case's to say. A bump has a branch and a review alone, and its
+commits are by the accounts a case names. What one pull request does alone is
 `test_dispatch_merge`'s.
 """
 
@@ -15,14 +16,15 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pinned_tools
 import pytest
-from memory_forge import SESSION, TAKES, World, run
+from memory_forge import BODY, SESSION, TAKES, Member, World, run
 
-from kluster.scripts.dispatch import cli, merge, ready, record
+from kluster.scripts.dispatch import cli, ledger, merge, prcheck, ready, record
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import Comment, ForgeError, Issue, PullRequest
+from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, Comment, ForgeError, Issue, PullRequest
 from kluster.scripts.dispatch.merge import Jj
 from kluster.scripts.dispatch.train import Stopped
 
@@ -31,6 +33,11 @@ ELSEWHERE = 'session-of-another-machine'
 RED_PREVIEW = 'preview (k8s-base)'
 #: The members, by the name each case gives them.
 A, B, C = 'a', 'b', 'c'
+#: The bot whose pull requests are bumps, and a session's own account.
+BOT = 'renovate[bot]'
+SOMEBODY = 'somebody'
+#: An issue no member has, and the number of none.
+BYSTANDER, NO_ISSUE = 990, 991
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -503,14 +510,14 @@ def _is_built_on_a_commit_nobody_has(world: World, monkeypatch: pytest.MonkeyPat
 
 def _conflicts_on_an_issue_that_takes_no_comment(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """It would be left out, and nothing can say so on its issue."""
-    comment = world.forge.comment
+    tell = world.forge.tell
 
-    def refused(number: int, body: str) -> None:
+    def refused(repository: str, number: int, body: str) -> str:
         if number == world.members[A].issue:
             raise ForgeError('Unable to create comment because issue is locked (HTTP 403)')
-        comment(number, body)
+        return tell(repository, number, body)
 
-    monkeypatch.setattr(world.forge, 'comment', refused)
+    monkeypatch.setattr(world.forge, 'tell', refused)
     _ = _moves(world, 'a.txt', 'as main has it\n')()
 
 
@@ -939,3 +946,198 @@ def test_the_command_line_has_to_say_whether_the_command_waits(argv: list[str]) 
 def test_what_names_no_pull_request_at_a_head_queues_nothing(argv: list[str]) -> None:
     with pytest.raises(merge.NothingToQueue):
         _ = cli.asked(cli.build_parser().parse_args(argv))
+
+
+def _commits(world: World, name: str, author: str, committer: str, path: str, text: str, *, anew: bool = False) -> None:
+    """A commit put on the bump's branch on the forge, which is begun again on `main` with `anew`."""
+    remote, branch = world.forge.remote, world.members[name].branch
+    assert remote is not None
+    _ = run(remote.other, 'git', 'fetch', '-q', 'origin')
+    _ = run(remote.other, 'git', 'checkout', '-q', '-B', branch, f'origin/{"main" if anew else branch}')
+    _ = (remote.other / path).write_text(text)
+    _ = run(remote.other, 'git', 'add', '--', path)
+    by = ('env', f'GIT_AUTHOR_NAME={author}', f'GIT_COMMITTER_NAME={committer}')
+    _ = run(remote.other, *by, 'git', 'commit', '-q', '-m', f'chore(deps): update {path}')
+    _ = run(remote.other, 'git', 'push', '-q', '-f', 'origin', f'HEAD:{branch}')
+
+
+def _bump(world: World, name: str, *more: tuple[str, str], body: str = 'release notes', first: str = GITHUB) -> None:
+    """A reviewed bump that adds `<name>.txt`, committed by `first`, with a commit after it by each pair of `more`."""
+    number, branch = 5900 + len(world.members), f'renovate/{name}'
+    world.members[name] = Member(NO_ISSUE, number, branch, '')
+    _commits(world, name, BOT, first, f'{name}.txt', 'v1\n', anew=True)
+    for place, (author, committer) in enumerate(more):
+        _commits(world, name, author, committer, f'more-{place}.md', 'more\n')
+    world.forge.requests[number] = PullRequest(
+        number, f'the {name}', body, 'OPEN', branch, '', '', (), mine=False, author=BOT
+    )
+    world.review(name)
+
+
+def _posted(world: World, name: str) -> list[str]:
+    """What this account said on the bump after its review."""
+    return [c.body for c in world.forge.requests[world.members[name].number].comments[1:] if c.mine]
+
+
+def test_a_bump_lands_in_a_train_with_its_own_message_and_nothing_of_it_on_the_ledger(world: World) -> None:
+    """Nothing reads its description, which names issues; and what a workflow committed onto it lands with it."""
+    world.add(A)
+    world.forge.add(BYSTANDER, 'area/ops', 'kind/task', ledger.CLAIMED)
+    _bump(world, B, (ACTIONS, ACTIONS), body=f'Closes Aetf/kluster-ops#{BYSTANDER}\nRefs Aetf/kluster-ops#{NO_ISSUE}')
+    _ran(world)
+    _moves(world)()
+    world.queue(A, B)
+
+    assert not world.land(Jj(world.elsewhere()), ELSEWHERE)
+
+    assert (world.main(), world.moves(), world.queued()) == ([A, B], 1, [])
+    assert world.git('log', '-2', '--reverse', '--format=%an|%cn|%s', 'main').splitlines() == [
+        f'{BOT}|{GITHUB}|chore(deps): update b.txt',
+        f'{ACTIONS}|{ACTIONS}|chore(deps): update more-0.md',
+    ]
+    assert (world.forge.issue(BYSTANDER).open, world.forge.comments(BYSTANDER)) == (True, [])
+    assert not world.forge.issue(world.members[A].issue).open
+
+
+def _reviewed(world: World) -> None:
+    _bump(world, A)
+
+
+def _with_a_commit(world: World) -> None:
+    """Made in the forge's own editor, which commits it for its author."""
+    _bump(world, A, (SOMEBODY, GITHUB))
+
+
+def _amended(world: World) -> None:
+    """Which keeps the author."""
+    _bump(world, A, first=SOMEBODY)
+
+
+def _by_another(world: World) -> None:
+    """The review of the bump is by an account that is not the one `gh` runs as."""
+    _bump(world, A)
+    number = world.members[A].number
+    [review] = world.forge.requests[number].comments
+    world.becomes(A, comments=(replace(review, mine=False),))
+
+
+def _newer(world: World) -> None:
+    """The bot puts a newer version on the branch after the review."""
+    _bump(world, A)
+    _commits(world, A, BOT, GITHUB, 'a.txt', 'v2\n', anew=True)
+
+
+def _newer_and_unread(world: World) -> None:
+    """The review names the newer version as the one it did not read."""
+    _newer(world)
+    read, newer = world.members[A].reviewed, world.head(A)
+    world.becomes(A, comments=(Comment(f'## Review\n\nReviewed head: `{read}`, and not {newer}.', mine=True),))
+    world.members[A].reviewed = newer
+
+
+@pytest.mark.parametrize(
+    ('made', 'asked', 'why'),
+    [
+        (_with_a_commit, {}, Precondition.BUMP),
+        (_amended, {}, Precondition.BUMP),
+        (_reviewed, {'word': 'Go past it.', 'past': [RED_PREVIEW]}, Precondition.BUMP),
+        (_by_another, {}, Precondition.REVIEW),
+        (_newer, {}, Precondition.HEAD),
+        (_newer_and_unread, {}, Precondition.REVIEW),
+    ],
+    ids=[
+        'a-commit-of-somebody',
+        'amended-by-somebody',
+        'with-a-word',
+        'reviewed-by-another',
+        'a-newer-version',
+        'a-version-the-review-says-is-unread',
+    ],
+)
+def test_what_is_no_reviewed_bump_is_not_queued_as_one(
+    world: World, made: Callable[[World], None], asked: dict[str, Any], why: Precondition
+) -> None:
+    made(world)
+
+    with pytest.raises(Refused) as refused:
+        world.queue(A, **asked)
+
+    assert [r.precondition for r in refused.value.refusals] == [why]
+    assert (_posted(world, A), world.queued()) == ([], [])
+
+
+def test_a_pull_request_of_another_app_is_no_bump(world: World) -> None:
+    _bump(world, A)
+    world.becomes(A, author='another[bot]')
+
+    with pytest.raises(prcheck.PullUnreadable):
+        world.queue(A)
+
+    assert (_posted(world, A), world.queued()) == ([], [])
+
+
+def test_a_bump_is_closed_out_as_one_though_an_ended_dispatch_names_its_branch(world: World) -> None:
+    """Renovate names the branch of each version alike, and an issue that such a dispatch left open is claimed anew."""
+    _bump(world, A)
+    world.forge.add(BYSTANDER, 'area/ops', 'kind/task')
+    front = f'issue: {BYSTANDER}\nrole: builder\ndone: It lands.\nowned: [other.md]\ncloses: false\n'
+    earlier = record.Name('b-earlier', world.members[A].branch)
+    world.claim(BYSTANDER, f'{front}workspace: {earlier.workspace}\nbranch: {earlier.branch}\n')
+    ended = record.Record(event=record.Event.END, session=SESSION, ends=(earlier,))
+    world.forge.comment(BYSTANDER, ended.render())
+    world.forge.relabel(BYSTANDER, remove=[ledger.CLAIMED])
+    world.claim(BYSTANDER, f'{front}workspace: b-now\nbranch: now\n')
+    _ran(world)
+    world.queue(A)
+
+    assert not world.land()
+
+    assert (world.main(), world.queued()) == ([A], [])
+
+
+def test_a_newer_version_does_not_land_by_the_record_of_an_older_one(world: World) -> None:
+    """Though a session has read it, and found it is not to land."""
+    _bump(world, A)
+    world.queue(A)
+    _commits(world, A, BOT, GITHUB, 'a.txt', 'v2\n', anew=True)
+    world.review(A)
+    _ran(world)
+
+    assert list(world.land()) == [A]
+
+    assert (world.main(), world.queued()) == ([], [])
+    assert _posted(world, A)[-1].startswith('**Left out of the queue**')
+
+    world.queue(A)
+    assert not world.land()
+    assert world.git('show', 'main:a.txt') == 'v2'
+
+
+def test_a_bump_whose_description_names_what_holds_main_waits_for_it(world: World) -> None:
+    alert = world.forge.raise_alert()
+    _bump(world, A, body=f'Refs Aetf/kluster-ops#{alert}')
+    _ran(world)
+    world.queue(A)
+
+    assert list(world.land()) == [A]
+
+    assert (world.main(), world.queued()) == ([], [A])
+
+
+def test_a_bots_branch_that_a_session_works_on_lands_under_the_dispatch_that_names_it(world: World) -> None:
+    _bump(world, A, (SOMEBODY, SOMEBODY))
+    member = world.members[A]
+    member.issue = BYSTANDER
+    world.forge.add(BYSTANDER, 'area/ops', 'kind/task')
+    front = f'issue: {BYSTANDER}\ndone: It lands.\nworkspace: b-a\n'
+    world.claim(BYSTANDER, f'{front}role: builder\nowned: [more-0.md]\ncloses: true\nbranch: {member.branch}\n')
+    world.claim(BYSTANDER, f'{front}role: review\nowned: []\npr: {member.number}\n')
+    world.becomes(A, body=BODY.format(line=f'Closes Aetf/kluster-ops#{BYSTANDER}'))
+    world.forge.keywords = True
+    _ran(world)
+    world.queue(A)
+
+    assert not world.land()
+
+    world.ended(A)
+    assert _posted(world, A) == []

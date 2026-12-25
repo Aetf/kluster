@@ -350,13 +350,15 @@ class _Concerns:
     def _opened(self, number: int, mark: Mark) -> str | None:
         """The same of a pull request, by the dispatch that opened it, live before `mark` or ended by then.
 
-        One that another account opened is nobody's, and what its description
-        names is not looked up.
+        One that another account opened is of the session that its latest
+        ready record names, which queued it, and what its description names is
+        not looked up.
         """
         try:
             pull = self.forge.pull_request(number)
             if not pull.mine:
-                return None
+                stands = ready.latest(number, pull.comments, number)
+                return 'which this session queued' if stands and stands.session == self._session else None
             holders = prcheck.dispatched(_Before(self.ledger, mark), pull, ended=True).holders
         except (prcheck.PullUnreadable, Gone):
             return None

@@ -168,6 +168,9 @@ class MemoryForge:
         id_, on_pull = len(self.posts) + 1, repository != LEDGER and number in self.requests
         if repository == LEDGER:
             self.issues_[number].comments.append(Comment(body, mine=author == ACCOUNT))
+        elif on_pull:
+            held = self.requests[number]
+            self.requests[number] = replace(held, comments=(*held.comments, Comment(body, mine=author == ACCOUNT)))
         kind = 'pull' if on_pull else 'issues'
         url = f'https://github.com/{repository}/{kind}/{number}#issuecomment-{id_}'
         # GitHub's times are to the second.
@@ -428,6 +431,11 @@ class RemoteForge(MemoryForge):
             if self.runs_at_all:
                 self.started.append(_Started(len(self.started) + 1, pull.head, self.clock.now))
         return pull
+
+    def accounts(self, commit: str) -> tuple[str, str]:
+        """The account of each name is the name itself."""
+        author, committer = self._git('show', '-s', '--format=%an%n%cn', commit).splitlines()
+        return author, committer
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
         return [(number, comment.body) for number, pull in self.requests.items() for comment in pull.comments]

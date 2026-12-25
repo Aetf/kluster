@@ -136,7 +136,8 @@ class _GitHub:
         if answer is None:
             return self._refused(command, 'Not Found', 404)
         link = ''
-        if 'per_page' in asked:
+        # A page of one commit is a page of its files, beside which the rest of it stands whole.
+        if 'per_page' in asked and 'sha' not in answer:
             size, page = int(asked['per_page']), int(asked.get('page', '1'))
             under, listed = (
                 next(iter(cast(dict[str, list[Any]], answer).items()))
@@ -402,6 +403,13 @@ def test_an_issue_is_blocked_by_the_one_linked_to_it(github: _GitHub, gh: Gh) ->
     listed.append(github.issues[ISSUE] | {'repository_url': f'https://api.github.com/repos/{CODE}'})
 
     assert [(issue.repository, issue.number) for issue in gh.blockers(ISSUE)] == [(LEDGER, ISSUE + 1), (CODE, ISSUE)]
+
+
+def test_the_accounts_of_a_commit_are_read_and_an_address_of_none_is_no_account(github: _GitHub, gh: Gh) -> None:
+    renovate = {'login': 'renovate[bot]', 'type': 'Bot'}
+    github.answers[f'repos/{CODE}/commits/{HEAD}'] = {'sha': HEAD, 'author': renovate, 'committer': None}
+
+    assert gh.accounts(HEAD) == ('renovate[bot]', '')
 
 
 def test_a_run_of_the_deploy_chain_that_waits_for_an_approval_reads_as_one(github: _GitHub, gh: Gh) -> None:

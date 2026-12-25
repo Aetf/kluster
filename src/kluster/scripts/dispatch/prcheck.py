@@ -57,6 +57,10 @@ class PullUnreadable(ValueError):
     """The pull request belongs to no live dispatch, or its commits are not in the local store."""
 
 
+class NotOpened(PullUnreadable):
+    """No dispatch opened the pull request, as the records that were read have it."""
+
+
 #: An alias of `Gh` that keeps an existing import resolving; new code names `Gh`, and the alias goes once nothing
 #: imports it.
 PullGh = Gh
@@ -141,22 +145,28 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
     before an ended one, then, among the ended, a builder before a design.
     That order can read another dispatch than the merge did, such as one
     abandoned on the branch, so its front matter does not say what the merge
-    did. Raises `PullUnreadable` where none opened it, or where nothing says which
-    of several did, and `record.RecordUnreadable` where none reads as having
-    opened it and some record does not read, which may be of the one that did.
+    did. Raises `NotOpened` where none opened it, `PullUnreadable` where
+    nothing says which of several did, and `record.RecordUnreadable` where none
+    reads as having opened it and some record does not read, which may be of
+    the one that did.
 
     The issues read are every open one carrying the claim label and every one
     the description names, which finds a claimed issue its own pull
     request's keyword has already closed, and one whose labels a close-out
-    already took off. With `on`, the issue an earlier reading found the
-    dispatch on, that issue alone is read. Each dispatch on an issue is read
-    on its own, so one that ended leaves the issue's others live.
+    already took off. Renovate's description is a stranger's text (dispatch.md
+    §1), so for one of Renovate's the issues that carry the label are read,
+    the closed ones too, and none for being named. With `on`, the issue an
+    earlier reading found the dispatch on, that issue alone is read. Each
+    dispatch on an issue is read on its own, so one that ended leaves the
+    issue's others live.
     """
     log.info("reading the ledger for the dispatch of #%d's branch %s", pull.number, pull.branch)
+    named = frozenset[int]() if pull.by_renovate else ledger.references(pull.body)
     if on is not None:
         numbers = [on]
     else:
-        numbers = sorted({issue.number for issue in forge.issues(label=ledger.CLAIMED)} | ledger.references(pull.body))
+        claims = forge.issues(label=ledger.CLAIMED, closed=pull.by_renovate)
+        numbers = sorted({issue.number for issue in claims} | named)
     found: list[Dispatched] = []
     unread: list[str] = []
     for number in numbers:
@@ -198,7 +208,6 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
                 )
                 for opener, front in _openers(history.ended, pull)
             ]
-    named = ledger.references(pull.body)
 
     def rank(one: Dispatched) -> tuple[bool, bool, bool, bool]:
         # The branch goes before `pr`, whatever is live: a design that names a
@@ -230,7 +239,7 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
         )
         if unread:
             raise record.RecordUnreadable(f'{none}, and these records do not read: {"; ".join(unread)}')
-        raise PullUnreadable(none)
+        raise NotOpened(none)
     return candidates[0]
 
 

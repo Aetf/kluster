@@ -1300,7 +1300,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     edits another file among them, and so is a candidate whose preview
     is not empty. A test in `checks` holds each update that moves the
     `packages:` block alone to it. Every other renovate pull request is
-    brought up to date by whoever merges it (operations.md §1).
+    brought up to date by what lands it (operations.md §1).
 -   **Plan-pinning (`preview --save-plan` / `up --plan`) is deliberately
     not adopted** initially: it would guarantee merge applies exactly the
     reviewed plan, but adds plan-artifact plumbing and hard-fails on any

@@ -38,7 +38,8 @@ class Member:
     """An open pull request of the queue that may land by its record."""
 
     pull: PullRequest
-    dispatch: Dispatched
+    #: The dispatch it lands under; None for a bump, which has none (`merge.opener`).
+    dispatch: Dispatched | None
     stands: Ready
     #: Its own commits as they were reviewed, the lowest first.
     own: tuple[str, ...]
@@ -62,8 +63,13 @@ class Member:
 
     @property
     def names(self) -> frozenset[int]:
-        """The ledger issues its description closes or refers to."""
-        return ledger.references(self.pull.body)
+        """The ledger issues its description closes or refers to: none for a bump, whose description is a stranger's text."""
+        return ledger.references(self.pull.body) if self.dispatch is not None else frozenset()
+
+    @property
+    def issue(self) -> int | None:
+        """The issue of its dispatch."""
+        return self.dispatch.issue.number if self.dispatch is not None else None
 
 
 @dataclass(frozen=True)
@@ -98,10 +104,7 @@ class Holds:
         left = [_named(i) for i in self.blockers.get(member.number, ()) if (i.repository, i.number) not in closed]
         if not left:
             return None
-        return (
-            f'waits for {" and ".join(left)}, which blocks its issue #{member.dispatch.issue.number}: it lands once '
-            'that is closed'
-        )
+        return f'waits for {" and ".join(left)}, which blocks its issue #{member.issue}: it lands once that is closed'
 
     def _built_on(self, member: Member, below: Collection[Member]) -> str | None:
         """The pull request it is built on, unless that one is below it, at the head it was built on."""

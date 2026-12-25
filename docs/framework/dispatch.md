@@ -696,7 +696,8 @@ them out of each other's way:
     and pull requests aside, and prints each overlap and writes it into
     the record. Two patterns it cannot tell apart count as
     intersecting; two sections of one file do not. A bot's pull
-    request, Renovate's, holds no paths. Only the serialized files
+    request, Renovate's, holds no paths, and lands with no dispatch where
+    it is a bump (§2.1). Only the serialized files
     refuse an overlap (rule 3). While a structural campaign runs, a
     dispatcher of other work prefers what cannot collide: other
     repositories, `scripts/`-only, tests-only, and docs the campaign's
@@ -715,14 +716,14 @@ them out of each other's way:
     refused.
 4.  **Each dispatcher queues its own pull requests, and whoever lands,
     lands them all.** What a landing needs and the forge does not say
-    elsewhere stands on the issue as the ready record (§2.1), so
+    elsewhere stands in the ready record (§2.1), so
     `dispatch merge --land` lands what every session queued, in the order
     of the queue, and finishes the close-out of what has merged. The
     session that queued a pull request is needed again only where that
-    was left out, which a comment on its issue says. No one ever
-    force-touches a branch that is not theirs; a lander pushes to a branch
-    of the queue because its ready record authorizes the push, and pushes
-    an exact rebase of the reviewed commits and nothing else. **What
+    was left out, which a comment beside its ready record says. No one
+    ever force-touches a branch that is not theirs; a lander pushes to a
+    branch of the queue because its ready record authorizes the push, and
+    pushes an exact rebase of the reviewed commits and nothing else. **What
     conflicts with `main` goes back to the builder** as a fix cycle (§3)
     naming the conflict: resolving it inside the builder's change
     is implementation, which is not the dispatcher's (§1.3). **So does a
@@ -905,20 +906,21 @@ starts afresh:
         addresses nobody, as a person's does;
     -   on an issue that it holds, any comment but its own, and any change
         of a `decision/*` label;
-    -   in the conversation of a pull request that its dispatch opened, any
-        comment that is neither its own nor one that §4 has passed over.
+    -   in the conversation of a pull request that its dispatch opened, or
+        of a bump that it queued last, any comment that is neither its own
+        nor one that §4 has passed over.
 
     **What a session holds is read as of the comment**, from the records
     that stand above it. So a session whose dispatch another one ended
     hears the `end` record and what was said to it before that, and the
     next holder does not. A pull request stays with the session that opened
     it once its dispatch has ended, until another dispatch takes it over;
-    one that another account opened is nobody's. Where the records do not
-    read, or an issue that the description names is not there, and nothing
-    else says who the holder is, every session is told, since any of them
-    may be. A comment is a session's own where it says so: in
-    its first line, or in what `claim`, `abandon`, `merge` and `hold` post
-    in the session's name.
+    one that another account opened is the session's that queued it last,
+    if any did. Where the records do not read, or an issue that the
+    description names is not there, and nothing else says who the holder
+    is, every session is told, since any of them may be. A comment is a
+    session's own where it says so: in its first line, or in what `claim`,
+    `abandon`, `merge` and `hold` post in the session's name.
 
     It hears comments alone: no edit of one, and no review submitted by the
     forge's review form, neither its text nor its comments on lines.
@@ -1038,7 +1040,8 @@ starts afresh:
     carries records that do not read, or a live dispatch the merge does
     not end, since the keyword would close the issue under it; and, where
     the record's `closes` is false, `--remains '<what remains>'` says
-    what is left. The issues the merge closes are each one the description
+    what is left. A bump has fewer of these to meet (below). The issues
+    the merge closes are each one the description
     closes and the dispatch's own where its record's `closes` is true.
     The merge ends dispatches on its own issue only, so on another
     issue every live dispatch is one it does not end. An issue that
@@ -1083,6 +1086,57 @@ starts afresh:
     read after the push as §4 gives it for a builder's, and no hook holds
     a design's report to that (§2.2).
 
+    **A bump lands with no dispatch.** It is a pull request that Renovate
+    opened, by the login of its author, and that no live dispatch names.
+    Another App's lands under a dispatch, as anybody's does. Each commit
+    of a bump is Renovate's, or one a workflow of this repository added,
+    as the one that regenerates a bridged SDK does ([ci.md](ci.md) §3). A
+    commit is told by its author and by its committer, since one that
+    somebody amends or rebases keeps its author. GitHub itself may be the
+    committer. A bump goes through the queue as every other pull request
+    does, by the same checks, holds, trains and deploys, less what a
+    dispatch alone has: an issue, the form of a description, a dispatched
+    review, an owned path and a workspace. In their place:
+
+    -   **A review of the form of §3 that names the head, and says that
+        the bump may land,** is its review, by the session that read it.
+        Any session queues the bump on it. The command reads the form and
+        not the verdict, and no dispatcher holds a bump, so the session
+        that queues it reads the review first.
+    -   **Its ready record is a comment on the pull request itself**, and
+        so is the one that says why it was left out, so whoever takes over
+        a landing that stopped finds both there. A pull request is public,
+        so the record holds no word of the operator's and nothing that
+        remains. A bump that takes either, to go past a red preview for
+        one, lands under a dispatch, from a branch of its own.
+    -   **A landing reads neither its title nor its description**, which
+        are a stranger's text (§1): it closes no issue named there, and
+        lifts no hold for one. The forge follows a closing keyword by
+        itself. What `main` carries is the message of each reviewed commit
+        as Renovate or the workflow wrote it.
+    -   **Its merge ends nothing**, so its close-out is `merge-ready` coming
+        off.
+
+    **One that holds anybody else's commit is no bump**, and is refused as
+    `bump`, naming the commit and whose it is. One that a person has to
+    finish by hand is of this kind ([operations.md](../operations.md) §1),
+    and so is one that a session rebased itself. It lands as the pull
+    request of a dispatch whose brief names Renovate's branch: the session
+    gives it a description in the form of §1.1, which Renovate leaves alone
+    while the branch holds that commit, and has a review of it dispatched.
+    The rebase box in Renovate's description makes it a bump again, and
+    drops the commit.
+
+    **Renovate may write its branch until the bump lands.** Its rebase
+    of the same change is an exact rebase of the reviewed one (below),
+    which lands by the same record. A newer version is none, so the bump
+    is left out, and takes a review of the new head and another ready
+    record. In a train the commits of other members stand under the bump,
+    which Renovate takes for somebody's edit: it says so on the pull
+    request, and leaves the branch alone while `main` does not hold them.
+    A bump that is left out has its reviewed head back, and one that stays
+    in the queue is placed anew by the next landing.
+
     **The queue is the label `merge-ready` on the pull request**, in the
     order in which the label went on, and the label says what is owed. On
     an open pull request that is a landing, and on a merged one a
@@ -1097,9 +1151,10 @@ starts afresh:
     | Left out | a comment that answers the ready record, and `merge-ready` off | the lander, the label last | The next lander finds the same reason and takes the label off, with no second comment on one record |
 
     **What a landing needs is the ready record**, a comment on the
-    dispatch's issue whose first line is `**Ready record**`, then lines for
-    a reader, then a fenced `json` block as a dispatch record has. It holds
-    what another session cannot read off the forge:
+    dispatch's issue, or on a bump itself, whose first line is
+    `**Ready record**`, then lines for a reader, then a fenced `json`
+    block as a dispatch record has. It holds what another session cannot
+    read off the forge:
 
     -   the pull request and its reviewed head; and, where it is built on
         another pull request, that one's number and the head of it after
@@ -1116,8 +1171,8 @@ starts afresh:
     once the head is neither the reviewed one nor an exact rebase of it,
     or once the dispatch has ended or gone to another session.
 
-    A ready record that does not read, posted on the issue after the one
-    that stands, may be of that same pull request, so no session lands it
+    A ready record that does not read, posted after the one that stands
+    and beside it, may be of that same pull request, so no session lands it
     until the holder queues it again or the comment is mended. So it is
     with a dispatch record that does not read, where no other names the
     pull request. It stays in the queue, each landing says so, and the
@@ -1596,9 +1651,10 @@ more** (`## Review (combined)`, `## Review: style`, `## Review — head
 full or by its first twelve characters or more, before any other commit.
 `dispatch merge` refuses to queue a head that no comment of
 that form names, or for which no review of the pull request is
-dispatched on its issue (§2.1). So the round that ends a fix cycle is itself a review
-of the head that fix cycle reported, the one-line clean review above
-included. **The dispatcher may write that round-closing comment**,
+dispatched on its issue, which a bump does not have (§2.1). So the
+round that ends a fix cycle is itself a review of the head that fix
+cycle reported, the one-line clean review above included. **The
+dispatcher may write that round-closing comment**,
 `## Review (round N)` naming the head, once it has checked that each
 finding is fixed, which is the decision to merge rather than a review
 of its own. A fix round whose change goes beyond what the findings

@@ -64,7 +64,7 @@ from .claim import Precondition
 from .deploy import Chain, ChainForge, Stopped
 from .forge import MAIN, MERGED, QUEUE, Bucket, Check, ForgeError, Issue, PullRequest, Run, Wait
 from .holds import Holds, Member
-from .merge import Repository, check, close_out, closing_as_described
+from .merge import Repository, Thread, check, close_out, closing_as_described, opener
 from .prcheck import Dispatched, PullUnreadable, dispatched
 from .record import RecordUnreadable, Waiver
 
@@ -342,7 +342,9 @@ class _Lander:
 
     @_for_one
     def _blockers(self, member: Member) -> tuple[Issue, ...]:
-        return tuple(issue for issue in self.forge.blockers(member.dispatch.issue.number) if issue.open)
+        if member.issue is None:
+            return ()
+        return tuple(issue for issue in self.forge.blockers(member.issue) if issue.open)
 
     def _ask(self) -> None:
         """Have the ledger ask for the approval that a deploy waits at, which the landings behind it do not wait for."""
@@ -399,24 +401,24 @@ class _Lander:
             self.out[number] = str(exc)
             self.forge.unlabel_pull(number, QUEUE)
             return None
-        issue = dispatch.issue.number
+        thread = Thread.of(pull, dispatch)
         landed = self.landed.pop(number, None)
         if landed is not None:
             newer = (
                 f'Its reviewed change landed on `main` as {landed}. It stays open at {pull.head}, pushed as '
                 '`main` moved, and the commits after the reviewed ones have not landed.'
             )
-            self._answer(pull, issue, newer)
+            self._answer(pull, thread, newer)
             return None
-        stands = ready.latest(issue, self.forge.comments(issue), number)
+        stands = ready.latest(thread.number, thread.comments(self.forge), number)
         if stands is None:
-            self._answer(pull, issue, f'No ready record of it stands on #{issue}.')
+            self._answer(pull, thread, f'No ready record of it stands on #{thread.number}.')
             return None
         self.repository.have(stands.head)
         refusals = check(self.forge, self.repository, pull, dispatch, stands)
         why = '\n'.join(f'- {refusal}' for refusal in refusals)
         if any(refusal.precondition in {Precondition.HEAD, Precondition.CLOSED} for refusal in refusals):
-            self._answer(pull, issue, why)
+            self._answer(pull, thread, why)
             return None
         on = self.repository.base(stands.head, stands.start, pull.head)
         assert on is not None, '`check` refuses a head that is no rebase of the reviewed one'
@@ -434,11 +436,13 @@ class _Lander:
             return None
         return member
 
-    def _dispatch(self, pull: PullRequest) -> Dispatched:
-        """The dispatch that opened the open `pull`: a live one, or else the ended one whose issue is to be answered on."""
+    def _dispatch(self, pull: PullRequest) -> Dispatched | None:
+        """The live dispatch of the open `pull`, or the ended one whose issue is to be answered on; None for a bump."""
         try:
-            return dispatched(self.forge, pull)
+            return opener(self.forge, pull)
         except (PullUnreadable, RecordUnreadable):
+            if pull.by_renovate:
+                raise
             return dispatched(self.forge, pull, ended=True)
 
     def _set_aside(self, number: int, why: str) -> None:
@@ -461,15 +465,15 @@ class _Lander:
         """Leave `member` out, its branch back at its reviewed head where other pull requests' commits are under it."""
         if not self._own_position(member):
             self.repository.push({member.pull.branch: (member.head, member.stands.head)})
-        self._answer(member.pull, member.dispatch.issue.number, why)
+        self._answer(member.pull, Thread.of(member.pull, member.dispatch), why)
 
     @_for_one
-    def _answer(self, pull: PullRequest, issue: int, why: str) -> None:
-        """Say on `issue` why `pull` leaves the queue, once for each ready record, and take the label off last."""
+    def _answer(self, pull: PullRequest, thread: Thread, why: str) -> None:
+        """Say on `thread` why `pull` leaves the queue, once for each ready record, and take the label off last."""
         log.warning('#%d is left out: %s', pull.number, why)
         self.out[pull.number] = why
-        if not ready.answered(issue, self.forge.comments(issue), pull.number):
-            self.forge.comment(issue, ready.left_out(pull.number, why))
+        if not ready.answered(thread.number, thread.comments(self.forge), pull.number):
+            thread.say(self.forge, ready.left_out(pull.number, why))
         self.forge.unlabel_pull(pull.number, QUEUE)
 
     # -- the train -------------------------------------------------------------
@@ -551,11 +555,12 @@ class _Lander:
                 continue
             commit = self._rebuild(member, self.main)
             if commit is None:
-                self._leave_out(
-                    member,
-                    f'It conflicts with `main` at {self.main}: it goes back to the agent that opened it as a fix cycle '
-                    '(dispatch.md §2 rule 4).',
+                repair = (
+                    'Renovate writes the branch anew, and that head takes a review (dispatch.md §2.1).'
+                    if member.dispatch is None
+                    else 'it goes back to the agent that opened it as a fix cycle (dispatch.md §2 rule 4).'
                 )
+                self._leave_out(member, f'It conflicts with `main` at {self.main}: {repair}')
             elif member.number in self.apart or verdict is Verdict.SILENT:
                 alone[member] = commit
             elif verdict is Verdict.LATE:
@@ -712,7 +717,12 @@ class _Lander:
         """Close out the merged `pull`, its label last; what stops it is said at the end, and stops no landing."""
         number = pull.number
         try:
-            dispatch = closing_as_described(pull, dispatched(self.forge, pull, ended=True))
+            dispatch = opener(self.forge, pull)
+            if dispatch is None:
+                log.info('#%d is merged, and a bump has no dispatch to end', number)
+                self.forge.unlabel_pull(number, QUEUE)
+                return
+            dispatch = closing_as_described(pull, dispatch)
             issue = dispatch.issue.number
             stands = ready.latest(issue, self.forge.comments(issue), number)
             if stands is None or stands.session not in dispatch.holders:

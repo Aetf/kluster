@@ -230,16 +230,16 @@ request's whole CI again (`rebaseWhen` in `renovate.json5`). It rebases
 any other one on a conflict, or when what the pull request proposes
 changes, a newer release among the reasons, as long as nobody has
 committed to its branch. Otherwise, that branch falls behind `main`,
-which takes no branch behind it, so whoever merges it brings it up to
-date right before the merge. Ticking the rebase box in its description
-does that: renovate recreates the branch on `main`, and CI runs on the
-new head. The box drops every commit renovate did not write.
-`sdk-regenerate.yml` redoes its own. A branch a person finished by hand,
-with `mise lock` or `update_crds`, would lose that work, and renovate
-leaves such a branch alone until the box is ticked: neither a conflict
-nor a newer release moves it. So whoever merges it rebases it with
-`jj rebase -d main` and pushes it; `dispatch merge` does that only where
-a live dispatch names the branch (framework/dispatch.md §2.1).
+which takes no branch behind it, and the landing brings it up to date:
+`dispatch merge` rebases each pull request as it lands it
+(framework/dispatch.md §2.1). One that holds renovate's commits and a
+workflow's alone lands once a session's review of it names its head. One
+that a person finished by hand, with `mise lock` or `update_crds`, lands
+under a dispatch whose brief names its branch. Renovate leaves such a
+branch alone until the rebase box in its description is ticked: neither a
+conflict nor a newer release moves it. Once it is, renovate recreates the
+branch on `main`, which drops every commit renovate did not write.
+`sdk-regenerate.yml` redoes its own, and what a person added is lost.
 
 | Surface | PR opened by | Applied by | Policy |
 | --- | --- | --- | --- |

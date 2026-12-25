@@ -127,6 +127,9 @@ class Precondition(enum.StrEnum):
     REVIEW = 'review'
     #: A record that leaves its issue open, and no word of what remains (§4).
     REMAINS = 'remains'
+    #: A pull request of Renovate's that no dispatch names, and that holds
+    #: another's commit or is given what only an issue may hold (§2.1).
+    BUMP = 'bump'
     #: A ready record that names a resource step of `physical`, of a merge
     #: that closes the issue its approval is asked for on (§2.1).
     APPROVAL = 'approval'

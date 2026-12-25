@@ -18,6 +18,13 @@ request, the commits after that one's reviewed head are its own, and the
 record names both (`built_on`); it waits for that one, and goes back to its
 agent where that one landed as another change (`parted`).
 
+**A bump is a pull request of Renovate's that no live dispatch names and that
+holds no commit of anybody else** (`strangers`). Its ready record stands on the
+pull request itself (`Thread`), any review there that names the head is its
+review, and nothing of its description is read, which is a stranger's text
+(dispatch.md §1). Its merge ends nothing, so its close-out is the label coming
+off.
+
 **The close-out** (`close_out`) makes each of its writes only where it is not
 made already, so any session finishes one that stopped. What it removes from a
 disk is what this machine has, and never what holds work that has not landed.
@@ -28,7 +35,7 @@ from __future__ import annotations
 import fcntl
 import logging
 import re
-from collections.abc import Collection, Generator, Mapping
+from collections.abc import Collection, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -38,9 +45,24 @@ from typing import Protocol, Self
 from . import hooks, ledger, prbody, products, ready, record
 from .brief import FrontMatter, Role
 from .claim import Precondition, Refusal, Refused, refuse_blank_word
-from .forge import MAIN, MERGED, QUEUE, ForgeError, PullForge, PullRequest, Update, run_local, said
+from .forge import (
+    ACTIONS,
+    CODE,
+    GITHUB,
+    LEDGER,
+    MAIN,
+    MERGED,
+    QUEUE,
+    Comment,
+    ForgeError,
+    PullForge,
+    PullRequest,
+    Update,
+    run_local,
+    said,
+)
 from .gates.tags import AT
-from .prcheck import Dispatched, dispatched
+from .prcheck import Dispatched, NotOpened, dispatched
 from .ready import FULL_SHA, Ready, Word
 from .record import Event, Record, RecordUnreadable, Waiver
 
@@ -133,6 +155,14 @@ class MergeForge(PullForge, Protocol):
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
         """Each comment on a pull request updated `since` then, whoever wrote it: the pull request, and the body."""
+        ...
+
+    def tell(self, repository: str, number: int, body: str) -> str:
+        """Comment on an issue or a pull request of `repository`; the comment's URL."""
+        ...
+
+    def accounts(self, commit: str) -> tuple[str, str]:
+        """The logins of the author and the committer of `commit`, each empty where the forge knows no account of theirs."""
         ...
 
     def updates(self, branch: str = MAIN) -> list[Update]:
@@ -488,35 +518,95 @@ def not_landing(pull: PullRequest) -> str | None:
     return None
 
 
-def _review(dispatch: Dispatched, pull: PullRequest, head: str) -> Refusal | None:
-    """The refusal when no review dispatched for the pull request names `head` on it."""
-    reviews = [
-        r
+def strangers(forge: MergeForge, repository: Repository, pull: PullRequest, head: str) -> list[str]:
+    """What the commits of `head` hold that neither the account that opened `pull` nor a workflow of the repository made.
+
+    The committer is read beside the author, since a commit somebody amends
+    keeps its author. A lander's rebase keeps both (`Repository.rebuild`).
+    """
+    own = {pull.author, ACTIONS}
+    try:
+        commits = repository.own(head, None)
+    except NotLinear as exc:
+        return [str(exc)]
+    found: list[str] = []
+    for commit in commits:
+        author, committer = forge.accounts(commit)
+        others = {author} - own | {committer} - own - {GITHUB}
+        if others:
+            by = ' and '.join(sorted(other or 'somebody without an account' for other in others))
+            found.append(f'{commit[:SHORT_SHA]} is by {by}')
+    return found
+
+
+def opener(forge: MergeForge, pull: PullRequest) -> Dispatched | None:
+    """The dispatch `pull` lands under, live, or, once it has merged, one that ended; None for Renovate's that has none.
+
+    Renovate names the branch of each version alike, so an ended dispatch that
+    names it is of this one only where its issue holds a ready record of it.
+    Raises `prcheck.PullUnreadable` where nothing says which dispatch opened
+    one, and `record.RecordUnreadable`.
+    """
+    try:
+        found = dispatched(forge, pull, ended=pull.state == MERGED)
+    except NotOpened:
+        if pull.by_renovate:
+            return None
+        raise
+    issue = found.issue.number
+    if pull.by_renovate and found.ended and ready.latest(issue, forge.comments(issue), pull.number) is None:
+        return None
+    return found
+
+
+@dataclass(frozen=True)
+class Thread:
+    """Where the ready records of a pull request stand, and what answers them."""
+
+    #: `LEDGER` and the number of its dispatch's issue, or `CODE` and its own where it is a bump.
+    repository: str
+    number: int
+
+    @classmethod
+    def of(cls, pull: PullRequest, dispatch: Dispatched | None) -> Self:
+        return cls(CODE, pull.number) if dispatch is None else cls(LEDGER, dispatch.issue.number)
+
+    def comments(self, forge: MergeForge) -> Sequence[Comment]:
+        return forge.pull_request(self.number).comments if self.repository == CODE else forge.comments(self.number)
+
+    def say(self, forge: MergeForge, body: str) -> None:
+        _ = forge.tell(self.repository, self.number, body)
+
+
+def _undispatched(dispatch: Dispatched, pull: PullRequest) -> Refusal | None:
+    """The refusal when no review of the pull request is dispatched."""
+    if any(
+        r.front is not None and r.front.role is Role.REVIEW and r.front.pr == pull.number
         for d in dispatch.ending
         for r in d.records
-        if r.front is not None and r.front.role is Role.REVIEW and r.front.pr == pull.number
-    ]
-    if not reviews:
-        return Refusal(
-            Precondition.REVIEW,
-            f'no review of #{pull.number} is dispatched on #{dispatch.issue.number} (§3)',
-        )
-    named = any(
-        REVIEW_HEADING.match(comment.body.lstrip()) and any(map(head.startswith, own_shas(comment.body)))
-        for comment in pull.comments
-        if comment.mine
-    )
-    if not named:
+    ):
+        return None
+    return Refusal(Precondition.REVIEW, f'no review of #{pull.number} is dispatched on #{dispatch.issue.number} (§3)')
+
+
+def _unread(pull: PullRequest, head: str) -> Refusal | None:
+    """The refusal when no review on the pull request names `head`."""
+    if not any(comment.mine and _read(comment.body, head) for comment in pull.comments):
         return Refusal(
             Precondition.REVIEW,
             f'no review comment on #{pull.number}, a heading `## Review …` first, names the reviewed head {head} '
-            f'by its first {SHORT_SHA} characters or more (§3)',
+            f'by its first {SHORT_SHA} characters or more, before any other commit (§3)',
         )
     return None
 
 
-def closing(pull: PullRequest, dispatch: Dispatched) -> set[int]:
-    """The issues the merge closes: each the description closes, and the dispatch's own where its front says so."""
+def closing(pull: PullRequest, dispatch: Dispatched | None) -> set[int]:
+    """The issues the merge closes: each the description closes, and the dispatch's own where its front says so.
+
+    A bump, which has no dispatch, closes none.
+    """
+    if dispatch is None:
+        return set()
     own = {dispatch.issue.number} if dispatch.front.closes else set[int]()
     return {int(n) for n in ledger.CLOSES.findall(pull.body)} | own
 
@@ -588,18 +678,43 @@ def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Ref
 
 
 def check(
-    forge: MergeForge, repository: Repository, pull: PullRequest, dispatch: Dispatched, stands: Ready
+    forge: MergeForge, repository: Repository, pull: PullRequest, dispatch: Dispatched | None, stands: Ready
 ) -> list[Refusal]:
     """Every precondition `pull`, which has not merged, fails to land by the ready record `stands`.
 
-    `dispatch` is the one that opened it. The commits both name are in the
+    `dispatch` is what `opener` gives of it. The commits both name are in the
     store (`Repository.have`).
     """
-    number, issue = pull.number, dispatch.issue.number
     refusals: list[Refusal] = []
     unfit = not_landing(pull)
     if unfit is not None:
         refusals.append(Refusal(Precondition.CLOSED, unfit))
+    if dispatch is not None:
+        refusals += _by_dispatch(forge, pull, dispatch, stands)
+    else:
+        others = strangers(forge, repository, pull, stands.head)
+        refusals += [_no_bump(pull, others)] if others else []
+    head = _moved(forge, repository, pull, stands)
+    if head is not None:
+        refusals.append(Refusal(Precondition.HEAD, head))
+    review = (_undispatched(dispatch, pull) if dispatch is not None else None) or _unread(pull, stands.head)
+    if review is not None:
+        refusals.append(review)
+    return refusals
+
+
+def _no_bump(pull: PullRequest, others: Collection[str]) -> Refusal:
+    return Refusal(
+        Precondition.BUMP,
+        f"#{pull.number} holds what is not Renovate's: {'; '.join(others)}. It lands under a dispatch whose brief names "
+        f'the branch {pull.branch}, or once Renovate has written that anew, which its rebase box asks for (§2.1)',
+    )
+
+
+def _by_dispatch(forge: MergeForge, pull: PullRequest, dispatch: Dispatched, stands: Ready) -> list[Refusal]:
+    """What `pull` fails of what its dispatch and its description have to say."""
+    number, issue = pull.number, dispatch.issue.number
+    refusals: list[Refusal] = []
     holder = dispatch.opener.live.session
     if dispatch.ended:
         refusals.append(Refusal(Precondition.NOT_HELD, f'the dispatch on #{issue} that opened #{number} has ended'))
@@ -623,12 +738,6 @@ def check(
         refusals += [
             Refusal(Precondition.DESCRIPTION, problem) for problem in prbody.lint(pull.body, issue=issue, closes=closes)
         ]
-    head = _moved(forge, repository, pull, stands)
-    if head is not None:
-        refusals.append(Refusal(Precondition.HEAD, head))
-    review = _review(dispatch, pull, stands.head)
-    if review is not None:
-        refusals.append(review)
     return refusals
 
 
@@ -692,19 +801,22 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
     lander has answered since is not posted again. Of a pull request merged
     already, what is queued is its close-out: by its ready record, whichever
     session asks, or, where no holder of its dispatch posted one, by the one
-    that a holder's words here make.
+    that a holder's words here make. A merged bump has none, and is not queued.
     """
     number = asked.number
     log.info('reading #%d', number)
     pull = forge.pull_request(number)
     merged = pull.state == MERGED
-    dispatch = dispatched(forge, pull, ended=merged)
+    dispatch = opener(forge, pull)
     if merged:
+        if dispatch is None:
+            log.info('#%d is merged, and a bump has no dispatch to end', number)
+            return
         dispatch = closing_as_described(pull, dispatch)
-    issue = dispatch.issue.number
-    comments = forge.comments(issue)
+    thread = Thread.of(pull, dispatch)
+    comments = thread.comments(forge)
     try:
-        latest = ready.latest(issue, comments, number)
+        latest = ready.latest(thread.number, comments, number)
     except RecordUnreadable as exc:
         log.warning('a ready record that does not read is replaced by the one posted now: %s', exc)
         latest = None
@@ -714,25 +826,28 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
         session=session,
         pull=number,
         head=asked.head,
-        remains=None if dispatch.front.closes else asked.remains,
+        remains=None if dispatch is None or dispatch.front.closes else asked.remains,
         word=asked.word,
     )
     refusals: list[Refusal] = []
-    if not merged:
+    if dispatch is None or not merged:
         repository.fetch()
         repository.have(pull.head)
         try:
             repository.have(asked.head)
         except ForgeError as exc:
             raise Refused([Refusal(Precondition.HEAD, f'the forge has no commit {asked.head}: {exc}')]) from exc
-        try:
-            lower = built_on(forge, repository, pull, asked.head)
-        except StackUntold as exc:
-            refusals.append(Refusal(Precondition.HEAD, str(exc)))
-        except NotLinear:
-            pass  # which `check` refuses
+        if dispatch is None:
+            refusals += _public(asked)
         else:
-            stands = replace(stands, start=lower.head, on=lower.number) if lower is not None else stands
+            try:
+                lower = built_on(forge, repository, pull, asked.head)
+            except StackUntold as exc:
+                refusals.append(Refusal(Precondition.HEAD, str(exc)))
+            except NotLinear:
+                pass  # which `check` refuses
+            else:
+                stands = replace(stands, start=lower.head, on=lower.number) if lower is not None else stands
         refusals += check(forge, repository, pull, dispatch, stands)
     elif latest is not None and latest.session in dispatch.holders and (asked.remains, asked.word) == (None, None):
         stands = latest
@@ -740,15 +855,32 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
         refusals += _lacking(dispatch, stands)
     else:
         held = ' and '.join(sorted(dispatch.holders))
-        why = f'#{issue} was claimed by dispatcher session {held}, and no ready record of it lets another close #{number} out'
+        why = (
+            f'#{thread.number} was claimed by dispatcher session {held}, and no ready record of it lets another close '
+            f'#{number} out'
+        )
         refusals.append(Refusal(Precondition.NOT_HELD, why))
     if refusals:
         raise Refused(refusals)
-    if stands != latest or ready.answered(issue, comments, number):
-        log.info('posting the ready record of #%d on #%d', number, issue)
-        forge.comment(issue, stands.render())
+    if stands != latest or ready.answered(thread.number, comments, number):
+        log.info('posting the ready record of #%d on #%d', number, thread.number)
+        thread.say(forge, stands.render())
     log.info('putting `%s` on #%d', QUEUE, number)
     forge.label_pull(number, QUEUE)
+
+
+def _public(asked: Asked) -> list[Refusal]:
+    """What a bump is given that only an issue of the ledger may hold, since its own ready record is public."""
+    given = [("the operator's word", asked.word), ('what remains', asked.remains)]
+    return [
+        Refusal(
+            Precondition.BUMP,
+            f'#{asked.number} has no dispatch, so no issue holds {what}, and a pull request is public: what needs it '
+            'lands under a dispatch, from a branch of its own (§2.1)',
+        )
+        for what, said_of in given
+        if said_of is not None
+    ]
 
 
 def last_landed(forge: MergeForge) -> datetime | None:

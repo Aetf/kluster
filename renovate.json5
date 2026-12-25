@@ -158,10 +158,10 @@
   // updates, so a group is set whole. A test holds the groups that move the
   // block to it.
   //
-  // Any other pull request is merged by a person, who brings it up to date
-  // first (docs/operations.md §1). Whatever this is set to, a release newer
-  // than the one proposed recreates a branch nobody else has committed to,
-  // and a branch a person has committed to is left alone until the rebase
+  // Any other pull request waits for a reader, and what lands it brings it
+  // up to date (docs/operations.md §1). Whatever this is set to, a release
+  // newer than the one proposed recreates a branch nobody else has committed
+  // to, and a branch a person has committed to is left alone until the rebase
   // box in its pull request is ticked.
   rebaseWhen: 'conflicted',
   // A security fix whose release the requirement already admits moves

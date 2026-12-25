@@ -14,7 +14,7 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster.lib import Refused
-from kluster.scripts.dispatch import brief, channel, claim, cli, holds, ledger
+from kluster.scripts.dispatch import brief, channel, claim, cli, holds, ledger, ready
 from kluster.scripts.dispatch.channel import CHANNEL, Heard, Place, listen, say
 from kluster.scripts.dispatch.forge import CODE, LEDGER, ForgeError, Posted, PullRequest
 from kluster.scripts.dispatch.gates import comment as gates
@@ -192,6 +192,16 @@ def test_a_comment_on_a_strangers_pull_request_stops_nobody_and_reads_nothing_it
     monkeypatch.setattr(forge, 'thread', thread)
 
     assert _texts(forge, A, place) == ['after it']
+
+
+def test_what_leaves_a_bump_out_is_told_to_the_session_that_queued_it(forge: MemoryForge, place: Place) -> None:
+    forge.requests[99] = PullRequest(99, 'bump', '', 'OPEN', 'renovate/x', 'c' * 40, 'b' * 40, (), mine=False)
+    _ = forge.write(CODE, 99, ready.Ready(session=A, pull=99, head='c' * 40).render())
+    _ = forge.write(CODE, 99, ready.left_out(99, 'It conflicts.'))
+
+    told = {name: _texts(forge, name, place) for name in (A, C)}
+
+    assert (len(told[A]), told[C]) == (1, [])
 
 
 def test_a_description_that_names_an_issue_that_is_not_there_stops_nobody(forge: MemoryForge, place: Place) -> None:

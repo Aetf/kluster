@@ -57,6 +57,10 @@ MAIN = 'main'
 MERGED = 'MERGED'
 #: The label that is the queue at `MAIN` (dispatch.md §2.1).
 QUEUE = conventions.forge.MERGE_READY.name
+#: The account a workflow of `CODE` commits as, whoever's token pushes (ci.md §3).
+ACTIONS = 'github-actions[bot]'
+#: The account GitHub commits as where it writes a commit itself, for an App or in its UI; its author is who asked.
+GITHUB = 'web-flow'
 #: The workflow that is the deploy chain (ci.md §3).
 CHAIN = 'deploy'
 #: The line the body of the alert issue holds that a failed run of the chain opens.
@@ -220,10 +224,16 @@ class PullRequest:
     landed: str = ''
     #: Whether the account `gh` runs as opened it, which every session of the ledger does.
     mine: bool = True
+    #: The login of the account that opened it.
+    author: str = ''
 
     @property
     def url(self) -> str:
         return f'https://github.com/{CODE}/pull/{self.number}'
+
+    @property
+    def by_renovate(self) -> bool:
+        return self.author == conventions.forge.RENOVATE
 
 
 @dataclass(frozen=True)
@@ -691,7 +701,14 @@ class Gh:
             into=str(raw['base']['ref']),
             landed=str(raw['merge_commit_sha'] or ''),
             mine=raw['user']['login'] == self._login,
+            author=str(raw['user']['login']),
         )
+
+    def accounts(self, commit: str) -> tuple[str, str]:
+        # The answer holds the commit's changes a page of files at a time, and nothing here reads one.
+        raw = self._get(f'repos/{CODE}/commits/{commit}?per_page=1')
+        author, committer = (str(raw[role]['login']) if raw[role] else '' for role in ('author', 'committer'))
+        return author, committer
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
         # The endpoint lists the comments of issues and pull requests alike, and only the page's URL tells them apart.

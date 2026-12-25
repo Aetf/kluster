@@ -212,6 +212,12 @@ the label's events. `dispatch merge` checks the pull request as today, posts
 the ready record on its issue, and puts the label on. Only the session that
 holds the dispatch can queue it; any other is refused as `not-held`.
 
+> **Updated:** 2026-12-25. A bump, Renovate's pull request that holds nobody
+> else's commit, has no dispatch, and any session queues it once a review
+> names its head. Its ready record stands on the pull request, since there
+> is no issue to hold it, and a label alone names no head. dispatch.md §2.1
+> has what it is excused from.
+
 **New rule** (dispatch.md §2.1): **the caller says whether the command
 waits.** `--queue` and `--land` are a choice with no default, and the
 command reads neither the machine nor the harness to make it. A session that
