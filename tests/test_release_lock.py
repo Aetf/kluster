@@ -30,7 +30,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import host_ports
+import held_ports
 import process_sessions
 import pytest
 from scratch_projects import scratch_project
@@ -115,7 +115,7 @@ def _answers(box: Box) -> bool:
 
 @pytest.fixture(scope='module')
 def box() -> Iterator[Box]:
-    """The pinned image, serving on a port this module reserved, with a role that writes the state and cannot delete it.
+    """The pinned image, serving on a port of its own, with a role that writes the state and cannot delete it.
 
     Once started, `--timeout` has conmon end the container at
     `CONTAINER_TIMEOUT` and `--rm` removes it then, however this process
@@ -125,8 +125,8 @@ def box() -> Iterator[Box]:
     never runs. The data directory, the
     image's one `VOLUME`, is a tmpfs, so the container has no anonymous
     volume to leave. `podman run` creates and starts it in one command, so
-    the port it publishes is bound before the reservation is let go: the
-    port is one `host_ports` reserved, never one podman picks
+    the port it publishes is bound before the hold on it is let go: the
+    port is one `held_ports` holds, never one podman picks
     (framework/testing.md §1.2).
     """
     if shutil.which('podman') is None:
@@ -135,7 +135,7 @@ def box() -> Iterator[Box]:
         pytest.skip(f'there is no local copy of {IMAGE}')
     name = f'kluster-test-release-lock-{uuid.uuid4().hex[:12]}'
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        with host_ports.reserved(ADDRESS) as port:
+        with held_ports.held() as port:
             _ = _podman(
                 'run',
                 '--detach',

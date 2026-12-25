@@ -5,21 +5,8 @@ it with the block. A member that ends before it answers fails the wait at
 once, and so does one still silent at `START_TIMEOUT`; either failure carries
 the end of what `etcd` printed.
 
-**The member's two ports are held from the moment they are picked**
-(`held_ports`). A port read off a bind of port 0 and then released belongs to
-nobody until `etcd` binds it, and in between the kernel can hand it to
-anything that binds port 0 or connects out, another worker's servers and
-clients among them; `etcd` then exits on `address already in use`. So the
-socket that picked the port stays bound, with `SO_REUSEADDR` and never
-listening, for as long as the block is open. Linux hands a port with a bound
-socket on it to no `connect()` and, with `net.ipv4.ip_autobind_reuse` off as
-it is by default, to no bind of port 0 on that address or on a wildcard. It
-lets a socket that names the port and carries `SO_REUSEADDR` too, as every
-listener of Go's `net` does, bind it and listen. What is left able to take
-the port is a process that names that very number.
-
-A dial of a held port nothing listens on is refused, as a dial of a free one
-is, so a case that needs an address nothing answers at holds a port too.
+**The member's two ports are held for it** (`held_ports`), for as long as the
+block is open.
 
 The ports are held rather than left to `etcd` on port 0 because the
 restore-verify's script takes a port number and starts its own `etcd`. The
@@ -32,14 +19,14 @@ from __future__ import annotations
 
 import http.client
 import shutil
-import socket
 import subprocess
 import time
 from collections.abc import Generator
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import held_ports
 import process_sessions
 
 #: The address the ports are held on, and the member listens on.
@@ -55,25 +42,6 @@ POLL_INTERVAL = 0.1
 
 #: How many of the last lines `etcd` printed a failed wait carries.
 OUTPUT_LINES = 20
-
-
-@contextmanager
-def held_ports(count: int) -> Generator[tuple[int, ...]]:
-    """`count` TCP ports of the loopback, held while the context is open.
-
-    The kernel hands a held port to no `connect()`, and to no bind of port 0
-    on the loopback's address or a wildcard.
-    A server given one of them by number listens on it if it sets
-    `SO_REUSEADDR`, and until one does, a dial of it is refused.
-    """
-    with ExitStack() as holders:
-        ports: list[int] = []
-        for _ in range(count):
-            holder = holders.enter_context(socket.socket())
-            holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            holder.bind((HOST, 0))
-            ports.append(holder.getsockname()[1])
-        yield tuple(ports)
 
 
 @dataclass(frozen=True)
@@ -132,7 +100,7 @@ def serving(into: Path, *, etcd: str = 'etcd', etcdctl: str = 'etcdctl') -> Gene
     `into/etcd.log`.
     """
     data, log = into / 'data', into / 'etcd.log'
-    with held_ports(2) as (client_port, peer_port):
+    with held_ports.held() as client_port, held_ports.held() as peer_port:
         client, peer = f'http://{HOST}:{client_port}', f'http://{HOST}:{peer_port}'
         with (
             log.open('wb') as output,

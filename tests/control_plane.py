@@ -68,7 +68,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import host_ports
+import held_ports
 import pinned_image
 import pinned_tools
 import process_sessions
@@ -318,7 +318,7 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
     controller manager runs those controllers beside the server, as `ADMIN`,
     with no leader election and nothing served.
 
-    The port the server is published on is one `host_ports` reserved, never
+    The port the server is published on is one `held_ports` holds, never
     one podman picks (framework/testing.md §1.2).
     """
     kubectl = pinned_tools.located('kubectl')
@@ -341,7 +341,7 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
         # `etcd`'s container is the one whose network the others join, so it
         # publishes the server's port. pasta is named rather than left to the
         # host's default, and binds the port before `podman run` returns.
-        with host_ports.reserved(ADDRESS) as port:
+        with held_ports.held() as port:
             _ = podman(
                 'run', '--detach', '--name', etcd, *common,
                 '--network', 'pasta', '--publish', f'{ADDRESS}:{port}:{SERVER_PORT}', '--tmpfs', '/data',

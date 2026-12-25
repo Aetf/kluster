@@ -26,6 +26,7 @@ import pulumi
 import pytest
 import pytest_asyncio
 from apps_memhub import IMAGE, NOTES, PORTAL, memhub
+from held_ports import held
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from process_sessions import started
@@ -245,7 +246,14 @@ class Running:
 
 
 @pytest.fixture(scope='module')
-def running(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> Generator[Running]:
+def port() -> Generator[int]:
+    """The host's port the program listens on."""
+    with held() as port:
+        yield port
+
+
+@pytest.fixture(scope='module')
+def running(declared: Recorder, port: int, tmp_path_factory: pytest.TempPathFactory) -> Generator[Running]:
     """The container's own command in its own working directory, over the ConfigMap's files where the pod mounts them.
 
     What the container has of the machine is moved under a directory of the
@@ -260,9 +268,6 @@ def running(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> Gen
         if 'configMap' in volumes[mount['name']]:
             for name, text in the(declared, CONFIG_MAP)['data'].items():
                 (directory / name).write_text(text)
-    with socket.socket() as free:
-        free.bind(('127.0.0.1', 0))
-        port: int = free.getsockname()[1]
     (named,) = container['ports']
     moved = {
         'python': sys.executable,

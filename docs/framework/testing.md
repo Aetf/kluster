@@ -549,19 +549,20 @@ later release than that. A workstation runs its own, and on an older one a
 case that copies a stream in fails now and then with `broken pipe`, which
 says nothing about the change.
 
-**A container a case publishes a port from is published on a port the case
-reserved through `tests/host_ports.py`, never on one podman picks**, for as
-long as podman picks a port before anything holds it: it listens on port 0,
-reads the port and closes the listener, and pasta binds the port later, so
-anything that binds port 0 in between can be handed it, `pulumi`'s servers
-among them (podman#19048). A reserved port lies outside the network
-namespace's ephemeral range, where no process lands by chance, and the
-reservation keeps two runs off the same port. It is held until the
-`podman run` that publishes the port has returned, by which point pasta
-holds the port. The reservation is a workaround layer
-([style/README.md](../style/README.md)), and this paragraph is one of its
-members: `tests/host_ports.py` names the rest and the condition that
-removes them, which its tripwire reports from CI's runner.
+**A case that gives a process a port of the host takes it from
+`tests/held_ports.py`**, whose `held` is a context around the start. The
+process may be a server that takes its port by number or a container
+published on it, which names the port,
+`--publish ADDRESS:<port>:<container port>`, rather than have podman
+pick one. A port read off a bind of port 0 and then released belongs to
+nobody until the process binds it: in between, the kernel can hand it to
+anything that binds port 0 or connects out, `pulumi`'s servers among
+them, and podman picks a port that way too (podman#19048). A held port
+stays bound by the case until the process listens on it: the context
+ends once a server answers, or once the `podman run` has returned. The
+process has to set `SO_REUSEADDR` on the socket it listens on, as pasta
+does, or its bind is refused beside the hold. A server that takes port 0
+itself and says which port it was given needs no held port.
 
 **A call that starts a process any other way says why at the call**, the
 way any lint exception does: `# noqa: TID251 -- <reason>` on the line ruff

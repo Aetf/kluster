@@ -12,7 +12,7 @@ the run's, read out of them. The bucket is a local S3 server
 account's endpoint and the reader key's two halves replaced by the server's
 own. The ports are the other thing remapped beyond the paths: a pod has a
 loopback of its own, and the cases share the host's, so each run takes ports
-held for it (`fixture_etcd.held_ports`).
+held for it (`held_ports`).
 
 Each snapshot is real: the image's `etcd`, started on the host's loopback
 by `fixture_etcd`, written `KEY` (or, for the keyless one, a key of its
@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import fixture_etcd
+import held_ports
 import image_busybox
 import process_sessions
 import pytest
@@ -386,7 +387,7 @@ class Verify:
         fetched = self._run(self.fetch, self.bucket_image, **fetching)
         if fetched.returncode != 0:
             return fetched
-        with fixture_etcd.held_ports(2) as (client, peer):
+        with held_ports.held() as client, held_ports.held() as peer:
             verified = self._run(self.container, self.image, CLIENT_PORT=str(client), PEER_PORT=str(peer))
         return subprocess.CompletedProcess(
             verified.args, verified.returncode, fetched.stdout + verified.stdout, fetched.stderr + verified.stderr
@@ -528,7 +529,7 @@ def test_a_bucket_that_does_not_answer_fails_at_the_listing(
     verify: Verify, snapshots: Mapping[str, Path], identities: tuple[age.Identity, age.Identity]
 ) -> None:
     _ = verify.upload(snapshots['whole'], _now() - dt.timedelta(minutes=5), [identities[0].public])
-    with fixture_etcd.held_ports(1) as (port,):
+    with held_ports.held() as port:
         verify.endpoint = f'http://{fixture_etcd.HOST}:{port}'
 
         run = verify.run(**s3_server.NO_BACKOFF)

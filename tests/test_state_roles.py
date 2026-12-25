@@ -93,7 +93,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any, NoReturn, cast
 from urllib import parse as urllib_parse
 
-import host_ports
+import held_ports
 import process_sessions
 import psutil
 import pytest
@@ -574,11 +574,9 @@ def _network_container(name: str, port: int) -> list[str]:
 def _network(name: str) -> tuple[str, int]:
     """Start a box's network as the container `name`: the namespace's path, and the host port it is published on.
 
-    **The port is one this case reserved** (`host_ports`), held until the
-    `podman run` that publishes it has returned, and never one podman picks:
-    podman picks a free port and pasta binds it later, and anything that
-    binds port 0 in between can be handed the same port (podman#19048,
-    framework/testing.md §1.2).
+    **The port is held until the `podman run` that publishes it has
+    returned** (`held_ports`), and never one podman picks
+    (framework/testing.md §1.2).
 
     **pasta binds a published port only when podman sets up the network,
     at `init` or `start`**, not at `create` (`libpod/networking_pasta_linux.go`).
@@ -597,7 +595,7 @@ def _network(name: str) -> tuple[str, int]:
     first, would outlive its own `--rm`, and a teardown that removes it
     first would be refused.
     """
-    with host_ports.reserved(ADDRESS) as port:
+    with held_ports.held() as port:
         _ = _podman(*_network_container(name, port))
     netns = _podman('container', 'inspect', '--format', '{{.NetworkSettings.SandboxKey}}', name).decode().strip()
     return netns, port
@@ -1100,75 +1098,6 @@ def test_the_port_a_box_is_reached_on_is_bound_before_the_box_is_created() -> No
         with socket.socket() as taker, pytest.raises(OSError) as refused:
             taker.bind((ADDRESS, port))
     assert refused.value.errno == errno.EADDRINUSE
-
-
-def test_the_port_a_box_is_reached_on_lies_outside_the_ephemeral_range() -> None:
-    """No process is handed the box's host port by binding port 0 or by connecting.
-
-    The range is this process's network namespace's, which is where a case
-    dials `ADDRESS`. A port podman picks lies inside it.
-    """
-    name = f'kluster-test-pgnetwork-{uuid.uuid4().hex[:12]}'
-    with _removing(name):
-        _, port = _network(name)
-    low, high = (int(field) for field in Path('/proc/sys/net/ipv4/ip_local_port_range').read_text().split())
-
-    assert not low <= port <= high, (port, low, high)
-
-
-def test_remove_the_reserved_ports_once_podman_holds_the_port_it_picks() -> None:
-    """The tripwire on `host_ports`: red on CI's runner once its podman holds the port it picks from the moment it picks it.
-
-    A container is created with the box port published on a port podman
-    picks, and never started. podman#19048's window is that podman records
-    the port it picked at `create` while nothing holds it until pasta binds
-    it at start. So the probe reads the port the container records and
-    binds it from this process with `SO_REUSEADDR`, as pasta binds it.
-
-    -   **A port is recorded, and the bind succeeds: the case passes.** The
-        window is open, and the reservation is needed.
-    -   **No port is recorded before the start, or the bind is refused**:
-        the case fails on CI's runner, naming the layer to remove
-        (`host_ports`' docstring lists it), and skips anywhere else, naming
-        what it found. A refused bind can also be another process taking
-        that one port between the two steps, the race itself, which the
-        message names too.
-    """
-    name = f'kluster-test-pickedport-{uuid.uuid4().hex[:12]}'
-    with _removing(name):
-        _ = _podman(
-            *_bounded('create', '--network', 'pasta', '--publish', f'{ADDRESS}::{settings.PORT}', '--name', name),
-            '--entrypoint',
-            'sleep',
-            IMAGE,
-            'infinity',
-        )
-        bindings: dict[str, list[dict[str, str]]] | None = json.loads(
-            _podman('container', 'inspect', '--format', '{{json .HostConfig.PortBindings}}', name)
-        )
-        recorded = [binding.get('HostPort', '') for binding in (bindings or {}).get(f'{settings.PORT}/tcp') or []]
-        picked = int(recorded[0]) if recorded and recorded[0] not in {'', '0'} else None
-        # The probe runs while the container exists: a podman that holds the
-        # port it picks holds it for as long as the container does.
-        if picked is not None:
-            with socket.socket() as probe:
-                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                try:
-                    probe.bind((ADDRESS, picked))
-                except OSError as refused:
-                    if refused.errno != errno.EADDRINUSE:
-                        raise
-                else:
-                    return
-
-    if picked is None:
-        found = f'a container only created records no host port for {settings.PORT}/tcp: {bindings!r}'
-    else:
-        found = (
-            f'a bind of port {picked}, which a container only created records, is refused: '
-            'podman holds the port it picks, or another process took that one port in between'
-        )
-    _runners_verdict(found, 'the reserved ports, the workaround layer `host_ports` lists, and this case')
 
 
 def test_a_container_whose_start_never_comes_goes_with_its_teardown() -> None:
@@ -3105,9 +3034,8 @@ def _stopped(pasta: psutil.Process) -> Generator[None]:
     EOF: a SIGKILL of the cgroup, or an OOM kill of the whole group. That
     leaves `pasta` stopped, and a stopped pasta does not end with its
     container, since only its own event loop notices the namespace going.
-    It keeps listening on the box's reserved port, accepting connections it
-    never serves, until something kills it; `host_ports` passes over that
-    port.
+    It keeps listening on the box's published port, accepting connections it
+    never serves, until something kills it.
     """
     with process_sessions.started(
         [sys.executable, '-c', WATCHDOG, str(pasta.pid), repr(pasta.create_time())], stdin=process_sessions.PIPE
