@@ -8,6 +8,7 @@ written and is not.
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import shutil
@@ -21,7 +22,7 @@ from keyring import errors as keyring_errors
 
 from kluster.lib import Refused
 from kluster.scripts.credentials import cli, kdbx
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore, require_writable
+from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore
 
 PASSWORD = 'correct horse battery staple'
 
@@ -270,17 +271,68 @@ def test_a_kit_named_by_a_link_is_judged_and_saved_where_the_link_leads(tmp_path
     assert link.is_symlink()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason='root enters a directory whatever its mode')
-@pytest.mark.parametrize('barred', [True, False], ids=['a-directory-not-to-be-entered', 'a-link-that-leads-nowhere'])
-def test_a_kit_that_cannot_be_made_where_it_is_named_is_refused(barred: bool, tmp_path: Path) -> None:
-    above = tmp_path / 'above'
-    if barred:
-        above.mkdir(mode=0o000)
-    else:
-        above.symlink_to(tmp_path / 'not mounted')
+def _a_link_that_leads_nowhere(at: Path) -> tuple[Path, str]:
+    at.symlink_to(at.with_name('stick') / 'kit.kdbx')
+    return at, str(at.with_name('stick'))
 
-    with pytest.raises(Refused):
-        require_writable(above / 'kits' / 'kit.kdbx')
+
+def _below_a_link_that_leads_nowhere(at: Path) -> tuple[Path, str]:
+    at.symlink_to(at.with_name('stick'))
+    return at / 'kit.kdbx', str(at.with_name('stick'))
+
+
+def _below_a_directory_not_to_be_entered(at: Path) -> tuple[Path, str]:
+    at.mkdir(mode=0o000)
+    return at / 'kit.kdbx', os.strerror(errno.EACCES)
+
+
+@pytest.mark.parametrize('command', [['bootstrap'], ['ls'], ['rotate', '--into']], ids=' '.join)
+@pytest.mark.parametrize(
+    'named',
+    [
+        _a_link_that_leads_nowhere,
+        _below_a_link_that_leads_nowhere,
+        pytest.param(
+            _below_a_directory_not_to_be_entered,
+            marks=pytest.mark.skipif(os.geteuid() == 0, reason='root enters a directory whatever its mode'),
+        ),
+    ],
+)
+def test_a_path_that_cannot_be_followed_is_refused_by_name_and_no_kit_is_made_there(
+    named: Callable[[Path], tuple[Path, str]],
+    command: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    path, why = named(tmp_path / 'there')
+    in_hand = KdbxStore.create(tmp_path / 'in hand' / 'kit.kdbx', PASSWORD).path
+    monkeypatch.setattr(KdbxStore, '_remembered', _stored(PASSWORD))
+    # A new kit is made under a password asked for, so a prompt is a kit about to be made.
+    monkeypatch.setattr('getpass.getpass', _refuse)
+    before = {entry: entry.is_symlink() for entry in tmp_path.rglob('*')}
+
+    arguments = [str(in_hand), 'kit', *command, str(path)] if '--into' in command else [str(path), 'kit', *command]
+    assert cli.main(['--kdbx', *arguments]) == 1
+
+    (refusal,) = [record.getMessage() for record in caplog.records if record.levelno == logging.ERROR]
+    assert str(path) in refusal
+    assert why in refusal
+    assert {entry: entry.is_symlink() for entry in tmp_path.rglob('*')} == before
+
+
+def test_links_that_lead_somewhere_are_followed_to_a_kit_and_to_a_place_for_one(tmp_path: Path) -> None:
+    (tmp_path / 'stick').mkdir()
+    folder = tmp_path / 'folder'
+    folder.symlink_to(tmp_path / 'stick')
+    link = tmp_path / 'link.kdbx'
+    link.symlink_to(folder / 'kits' / 'kit.kdbx')
+
+    made = KdbxStore.create(folder / 'kits' / 'kit.kdbx', PASSWORD)
+
+    found = KdbxStore.from_env(link)
+    found.unlock_with(PASSWORD)
+    assert found.uuid == made.uuid
 
 
 def _cut_short(path: Path) -> None:

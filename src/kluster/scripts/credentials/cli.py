@@ -57,7 +57,7 @@ from . import (
     workstation,
 )
 from .escrow import EscrowError
-from .kdbx import PATH_ENV, KdbxError, KdbxStore, ask_password, locate
+from .kdbx import PATH_ENV, KdbxError, KdbxStore, ask_password, kit_stands_at, locate
 
 log = logging.getLogger(__name__)
 
@@ -542,7 +542,7 @@ def build_parser() -> argparse.ArgumentParser:
     # it needs it to exist already (`_Context.kit`).
     def bootstrap(args: argparse.Namespace, context: _Context) -> None:
         path = context.kit_path
-        if path.exists():
+        if kit_stands_at(path):
             kit = context.kit
         else:
             log.info('no kit at %s; creating it', path)
@@ -563,9 +563,11 @@ def build_parser() -> argparse.ArgumentParser:
         bootstrap,
         help='fill a kit with every seed; creates the kit if absent',
         description=(
-            'Create every seed the kit does not hold yet, and the kit itself if there is none. A row a platform '
-            'can mint is minted; the rest stop and print the console steps that create them, so an interrupted '
-            'run is resumed by running this again. The probe is of the kit alone: a row the kit holds is skipped '
+            'Create every seed the kit does not hold yet, and the kit itself if there is none. No kit is made at a '
+            'path that is a link leading nowhere, such as one to a stick that is not mounted: that is refused. A '
+            'row a platform can mint is minted; the rest stop and print the console steps that create them, so an '
+            'interrupted run is resumed by running this again. The probe is of the kit alone: a row the kit holds '
+            'is skipped '
             'whatever has become of the credential behind it at its platform, and replacing that one is '
             '`seed <member> create` -- for every row but the recovery key, which `seed recovery create` '
             'refuses and `kit rotate` replaces. Creating the recovery row also writes the public half of the '
@@ -590,10 +592,13 @@ def build_parser() -> argparse.ArgumentParser:
         # here as well, so that the command's refusal of a typo does not
         # depend on the walk's.
         lifecycle.require_member(args.only)
+        # `~` expanded as in the kit's own path: `open` expands it (`locate`),
+        # and a successor made at the path as typed would not be found again.
+        into: Path = args.into.expanduser()
         rotated = lifecycle.rotate(
             context.kit,
             lifecycle.Successor(
-                path=args.into,
+                path=into,
                 open=KdbxStore.from_env,
                 create=lambda path: KdbxStore.create(path, ask_password(path.name)),
             ),
@@ -601,7 +606,7 @@ def build_parser() -> argparse.ArgumentParser:
             only=args.only,
             registry=context.registry,
         )
-        log.info('rotated %s into %s', ', '.join(rotated), args.into)
+        log.info('rotated %s into %s', ', '.join(rotated), into)
         if entries.RECOVERY in rotated:
             log.warning('commit %s: every ciphertext now opens with the successor key alone', context.registry.root)
 

@@ -37,6 +37,7 @@ from __future__ import annotations
 import getpass
 import logging
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, cast
@@ -127,14 +128,44 @@ def locate(given: Path | None = None) -> Path:
 
     The kit is one file in the operator's synced folder (credentials.md
     §2.1), and only these two say where, so the refusal comes before any
-    file is looked for.
+    file is looked for. A leading `~` is expanded in both, since a shell
+    leaves the one in `--kdbx=~/…` as it is.
     """
     if given is not None:
-        return given
+        return given.expanduser()
     raw = os.environ.get(PATH_ENV)
     if not raw:
         raise KdbxError(f'no kit named: set {PATH_ENV} to its path, or pass --kdbx')
     return Path(raw).expanduser()
+
+
+def kit_stands_at(path: Path) -> bool:
+    """Whether a kit is at `path`: True for a file there, False where the place is free for a new one, else refused.
+
+    Neither can be said of a link that leads nowhere, at `path` or on the way
+    to it: the kit it names is somewhere this machine does not reach now, such
+    as a stick that is not mounted, and a kit made in the link's place would
+    have its name and other keys in it. Nor of a path below a directory the
+    user may not enter, or one that leads to something other than a file.
+    """
+    try:
+        found = path.stat()
+    except FileNotFoundError:
+        kit = path.absolute()
+        nearest = next(level for level in (kit, *kit.parents) if os.path.lexists(level))
+        if nearest.exists():
+            return False
+        why = (
+            f'{nearest} is a link to {nearest.resolve()}, and nothing is there. Mount what holds the kit, or give '
+            'another path'
+        )
+    except OSError as exc:
+        why = f'the path cannot be followed ({exc.strerror}). Give another path, or clear what stops this one'
+    else:
+        if stat.S_ISREG(found.st_mode):
+            return True
+        why = 'what is there is not a file. Give the path of the kit itself'
+    raise Refused(f'no kit can be opened or made at {path}: {why}')
 
 
 def require_writable(path: Path) -> None:
@@ -144,15 +175,15 @@ def require_writable(path: Path) -> None:
     kit and moves it over the kit. For a kit named by a link that is the
     directory of the kit the link leads to, where `KdbxStore` saves. Where the
     directory is not there yet the nearest one above it is asked, which is
-    where the missing levels are made; a link that leads nowhere is one that
-    takes no file.
+    where the missing levels are made. A path `kit_stands_at` refuses is
+    refused here too.
 
     What it does not see is a write that fails for another reason: a full
     medium, or one that goes away after the question.
     """
-    kit = path.resolve() if os.path.exists(path) else path.absolute()
-    above = next(level for level in kit.parents if os.path.lexists(level))
-    if not (above.is_dir() and os.access(above, os.W_OK | os.X_OK)):
+    kit = path.resolve() if kit_stands_at(path) else path.absolute()
+    above = next(level for level in kit.parents if level.is_dir())
+    if not os.access(above, os.W_OK | os.X_OK):
         raise Refused(f'{path} cannot be written: nothing can be put in {above}')
 
 
@@ -191,7 +222,7 @@ class KdbxStore:
     @classmethod
     def from_env(cls, path: Path | None = None) -> KdbxStore:
         path = locate(path)
-        if not path.is_file():
+        if not kit_stands_at(path):
             raise KdbxError(f'no database at {path}')
         return cls(path=path)
 
@@ -213,7 +244,7 @@ class KdbxStore:
         """
         from . import workstation
 
-        if path.exists():
+        if kit_stands_at(path):
             raise KdbxError(f'{path} already exists; rotation writes a new file rather than replacing one')
         require_writable(path)
         # A directory this makes is `0700`, the operator's alone; what is done

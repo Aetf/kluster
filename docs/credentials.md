@@ -1440,7 +1440,7 @@ name.
 | `credentials root <name> remember` | Once per machine and root, before a bring-up or a re-seed that needs it. Keeps one account root (§2) where its readers reach it. Skipping it costs a prompt, not a failure. |
 | `credentials root ls` | Which roots this machine holds, and which layer of the chain each comes from. Prints no values. |
 | `credentials root <name> forget` | Removes one root from the secret store and from its token file. |
-| `credentials kit bootstrap` | Bring-up, from nothing or from a partial kit. Resumable: re-running skips what is already there. |
+| `credentials kit bootstrap` | Bring-up, from nothing or from a partial kit. Resumable: re-running skips what is already there. A new kit is made only where there is none and the path can be followed (below the tables). |
 | `credentials kit bootstrap --only <member>` | One seed's row is gone from the kit. Creates that row alone; the rest of the kit is untouched. It is the walk above confined to one row, and the walk probes the kit and nothing else: a row the kit still holds is skipped, whatever has become of the credential behind it at the platform. A row that is present in the kit but dead at its platform is the next command's. `--only recovery` is also the repair path for a kit that predates the escrow: creating that row writes the recovery key (§2.2) into the kit and `escrow/RECIPIENTS` into the checkout. |
 | `credentials seed <member> create` | The same single-row create, addressed by row rather than through `kit bootstrap`'s walk, and the form that takes `--entry` for a kit whose row sits somewhere else. It probes nothing: the row is written even when the kit already holds one — the entry's identifier and its secret are both replaced, and so is an attachment of the same name — which makes it the repair for a row that is present in the kit but dead at its platform: an OCI key or B2 key deleted at the platform, a Cloudflare token deleted in the dashboard. The recovery keypair is the exception: `seed recovery create` refuses a kit that already holds a recovery key, and a checkout that already holds `escrow/RECIPIENTS`, because every ciphertext opens with that one key and nothing else; replacing it deliberately is `credentials kit rotate` (§4.2), which re-wraps the escrow on its way. Every provider row holds its account against what `conventions` records before its first write: the OCI create, against the tenancy its account root names, ahead of the group, user, membership and policy it would otherwise leave standing there; the Cloudflare adopt, against the accounts the console-made token can see, while the operator is still on the dashboard page that fixes a token made in the wrong one; and the B2 create, against the account its master key authorizes as, before the seed every later B2 credential descends from exists. The recovery keypair is not a provider credential at all. |
 | `credentials seed oci rotate` / `credentials seed b2 rotate` | One self-reproducing seed replaced **inside the kit that is open**: the seed mints its successor, the successor is verified, and the predecessor is retired. Each holds its account against `conventions` before any of it, because a rotation's other act is to delete every key of that name that is in the successor's way — run against an account this installation does not own, that is a sweep through somebody else's keys. `credentials kit rotate` (§4.2) is the whole-kit form, which writes a new database instead. The rows the platform cannot rotate have no such subcommand — they are console visits. |
@@ -1628,6 +1628,13 @@ say where. `--kdbx` is for a kit other than that one: a stick out
 of its envelope, or a successor being checked. `--escrow` names the
 registry directory (otherwise this checkout's `escrow/`), for a registry
 in a second clone.
+
+A kit's path that cannot be followed to a file, or to a place that is
+free for one, is refused by every command that opens a kit or makes one,
+with the path and what stops it: a link that leads nowhere, such as one
+to a stick that is not mounted, a directory the user may not enter, or
+something there that is not a file. Such a path is not one with no kit,
+so no new kit is made there.
 
 A third option, `--bundle-dir`, sits on every command that reaches the
 state backend rather than in front of the subject: each that writes into
@@ -2240,7 +2247,9 @@ successor, generate a fresh recovery key, and write all of it into
 the new database. The Cloudflare seed token is an explicit pause — the
 script prints the console steps and waits. `--into` is created when it
 is absent and opened when it exists, and an interrupted run is resumed
-by running the same command again (the resume rule below).
+by running the same command again (the resume rule below). A path of
+which neither can be said, such as a link to a stick that is not
+mounted, is refused before any platform is asked (§4).
 
 **The recovery row's rotation is the re-encryption.** Rotating that row
 writes the successor identity into the new database and then, in the

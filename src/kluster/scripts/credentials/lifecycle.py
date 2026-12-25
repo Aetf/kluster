@@ -37,7 +37,7 @@ from pathlib import Path
 from kluster.lib import bundle, stack_environment
 
 from . import b2, cloudflare, entries, escrow, masters, oci_iam, pulumi_config, workstation
-from .kdbx import KdbxError, KdbxStore, require_writable
+from .kdbx import KdbxError, KdbxStore, kit_stands_at, require_writable
 from .masters import CredentialRejected, Prompt
 
 log = logging.getLogger(__name__)
@@ -666,7 +666,7 @@ def rotate(
     require_writable(successor.path)
     walk = [(member, seed) for member, seed in entries.SEEDS.items() if only is None or member == only]
     into: KdbxStore | None = None
-    if successor.path.exists():
+    if kit_stands_at(successor.path):
         into = successor.open(successor.path)
         require_successor_of(kit, into)
         log.info('resuming into %s: a row it already holds is finished, not rotated again', successor.path)
