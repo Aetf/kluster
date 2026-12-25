@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import pytest
 
 from kluster.scripts.dispatch import audit, brief, claim, forge, ledger, products, serialized
-from kluster.scripts.dispatch.forge import CODE, LEDGER, Bucket, ForgeError, Gh
+from kluster.scripts.dispatch.forge import CODE, LEDGER, QUEUE, Bucket, ForgeError, Gh
 
 ISSUE = 917
 MILESTONE = 'Parallel'
@@ -66,6 +66,7 @@ class _GitHub:
             f'repos/{CODE}/pulls': [
                 {'number': 5, 'body': None, 'user': ACCOUNT, 'head': {'sha': HEAD}, 'labels': [], 'updated_at': ''}
             ],
+            f'repos/{CODE}/issues': [],
             f'repos/{CODE}/pulls/5': {'number': 5, 'head': {'sha': HEAD}},
             f'repos/{CODE}/pulls/5/files': [{'filename': 'README.md'}],
         }
@@ -296,6 +297,30 @@ def test_a_check_is_its_latest_run_in_each_workflow_that_reports_it(github: _Git
         ('alert', 'preview', Bucket.CANCEL),
         ('changes', 'preview', Bucket.PENDING),
     }
+
+
+def test_the_queue_is_in_the_order_in_which_the_label_went_on_last(github: _GitHub, gh: Gh) -> None:
+    """Whatever the numbers say, whether the pull request is open, and with one whose event is not listed yet last."""
+
+    def event(id_: int, what: str, label: str, at: str) -> dict[str, Any]:
+        return {'id': id_, 'event': what, 'label': {'name': label}, 'created_at': f'2026-12-24T{at}Z'}
+
+    off_and_on = [
+        event(1, 'labeled', QUEUE, '08:00:00'),
+        event(4, 'unlabeled', QUEUE, '09:00:00'),
+        event(5, 'labeled', QUEUE, '11:00:00'),
+    ]
+    events = {
+        5: off_and_on,
+        6: [],
+        7: [event(2, 'labeled', QUEUE, '10:00:00'), event(9, 'labeled', 'expect-changes', '12:00:00')],
+        8: [event(3, 'labeled', QUEUE, '10:00:00')],
+    }
+    pulls: list[dict[str, Any]] = [{'number': number, 'pull_request': {}} for number in events]
+    github.answers[f'repos/{CODE}/issues'] = [*pulls, {'number': 9}]
+    github.answers |= {f'repos/{CODE}/issues/{number}/events': listed for number, listed in events.items()}
+
+    assert gh.queued() == [7, 8, 5, 6]
 
 
 def test_a_required_check_that_is_not_reported_yet_is_pending(github: _GitHub, gh: Gh) -> None:

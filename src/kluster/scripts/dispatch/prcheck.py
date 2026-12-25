@@ -142,7 +142,8 @@ def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False, on: int 
     That order can read another dispatch than the merge did, such as one
     abandoned on the branch, so its front matter does not say what the merge
     did. Raises `PullUnreadable` where none opened it, or where nothing says which
-    of several did.
+    of several did, and `record.RecordUnreadable` where none reads as having
+    opened it and some record does not read, which may be of the one that did.
 
     The issues read are every open one carrying the claim label and every one
     the description names, which finds a claimed issue its own pull
@@ -222,12 +223,14 @@ def dispatched(forge: Forge, pull: PullRequest, *, ended: bool = False, on: int 
             '`dispatch abandon <issue> --dispatch <workspace>`'
         )
     if not candidates:
-        unreadable = f' (and these records do not read: {"; ".join(unread)})' if unread else ''
         which = 'dispatch, live or ended,' if ended else 'live dispatch'
-        raise PullUnreadable(
+        none = (
             f'#{pull.number} is on branch {pull.branch}, and no {which} of a builder or a design names that branch, '
-            f'nor does a design name #{pull.number} as its `pr`{unreadable}'
+            f'nor does a design name #{pull.number} as its `pr`'
         )
+        if unread:
+            raise record.RecordUnreadable(f'{none}, and these records do not read: {"; ".join(unread)}')
+        raise PullUnreadable(none)
     return candidates[0]
 
 

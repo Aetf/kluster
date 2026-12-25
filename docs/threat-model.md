@@ -801,23 +801,31 @@ Renovate's App holds the same and is trusted (§2.4); the configuration on
 
 **Two routes merge with nobody present, and both stay**: the
 dispatcher's `dispatch merge`, which waits for the required checks itself
-and moves `main` only to the head it pushed, where a pull request below the
-top of a train lands on the top's checks and has none of its own
-(framework/dispatch.md §2.1), and the
-unattended route, which merges a Renovate bump behind its allow-list and
-its zero-diff proof with nobody reading it (framework/ci.md §3).
+and moves `main` only to a head it built from the reviewed commits, where
+a pull request below the top of a train lands on the top's checks and has
+none of its own (framework/dispatch.md §2.1), and the unattended route,
+which merges a Renovate bump behind its allow-list and its zero-diff
+proof with nobody reading it (framework/ci.md §3).
 
-**A ready record is another session's word.** Any session finishes the
-close-out of a merged pull request by the ready record on its issue
-(framework/dispatch.md §2.1), and any session of the account can write
-that comment, in another's name too. Only the session that holds the
-dispatch lands, so what a forged one moves is the text of what remains
-and the quote in the `end` record, which another session then posts. The
-pull request has merged by then, and the quote licenses nothing more. One
-posted while a landing waits stops the landing, since the latest record
-counts, and the same command asked for again lands it. Neither is more
-than such a session does by itself, so a forged record fails the second
-clause of §4.
+**A ready record is another session's word.** `dispatch merge --land` lands
+what every session queued, and closes it out, by the ready record on the
+issue (framework/dispatch.md §2.1). Any session of the account can write
+that comment, in another's name too, and the review it stands on, and it can
+put the label on. The lander compares the change with the record and does
+not judge it. Accepted, by the operator:
+
+> A session that may not move `main` can have another session move it, by a
+> review and a ready record that it writes itself. From `main` the change
+> runs with the credentials of `physical` in the plan, and `dns`, `k8s-base`
+> and `apps` apply it with nobody asked. What stands between is the required
+> checks, a red preview that the record does not name, and, for a resource
+> step of `physical`, its approval.
+
+It fails the second clause of §4. The session acts as the account, which
+moves `main` by itself once the checks are green, so what the queue changes
+is that a session need not break its instructions to have a change land. The
+operator's word in a record can be forged as it can be anywhere (§2.3), and
+it licenses the previews that the record names and nothing else.
 
 **What closes this half, once it is built, is the clearance check of
 rfc-005 §5.2**, whose design is Aetf/kluster-ops#488's: one more status

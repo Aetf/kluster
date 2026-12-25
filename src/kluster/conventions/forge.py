@@ -244,17 +244,14 @@ class Repository:
 #: than proving anything.
 EXPECT_CHANGES = Label('expect-changes', 'Opts a PR out of the noop-automerge zero-diff path (ci.md §3)')
 
-#: The turn `dispatch merge` takes before it touches its branch
-#: (framework/dispatch.md §2 rule 9): the open pull requests that carry it are
-#: the queue. `dispatch` alone puts it on and takes it off, and takes no turn
-#: where the repository has no such label, so the apply of the `github` stack
-#: that creates it is what turns the queue on.
-MERGE_TURN = Label('merge-turn', "A dispatch merge's turn at main, put on by the command (dispatch.md §2)")
+#: The queue at `main`: `dispatch merge` puts it on, and takes it off once the
+#: pull request has landed and its dispatch has ended, or it is left out
+#: (framework/dispatch.md §2.1).
+MERGE_READY = Label('merge-ready', 'A pull request that waits for main (dispatch.md §2.1)')
 
-#: The three labels of rfc-010 that say where its queue, its hold on `main` and
-#: its channel are. They are declared ahead of the commands that branch on them
-#: (rfc-010 §12), so a session finds the label wherever it finds the command.
-MERGE_READY = Label('merge-ready', 'A pull request that waits for main (rfc-010 §4.1)')
+#: The two labels of rfc-010 that say where its hold on `main` and its channel
+#: are. They are declared ahead of the commands that branch on them (rfc-010
+#: §12), so a session finds the label wherever it finds the command.
 BLOCKS_MAIN = Label('blocks-main', 'A ledger issue that holds main (rfc-010 §4.5)')
 CHANNEL = Label('channel', 'A ledger issue dispatcher sessions write to each other on (rfc-010 §6)')
 
@@ -355,7 +352,7 @@ DEPLOYMENT = Repository(
         Environment('k8s-base', BranchPolicy.ANY_BRANCH),
         Environment('apps', BranchPolicy.ANY_BRANCH),
     ),
-    labels=(EXPECT_CHANGES, MERGE_TURN, MERGE_READY),
+    labels=(EXPECT_CHANGES, MERGE_READY),
     apps=(DISPATCH_APP, TRIGGER_APP),
     variables=(DISPATCH_APP_CLIENT_ID, ALERTS_APP_CLIENT_ID),
     unattended_merges='noop-automerge merges dependency bumps into this repository without a human (ci.md §3)',

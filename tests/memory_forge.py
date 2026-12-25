@@ -10,7 +10,8 @@ each pull request as `Gh.pull_request` reads it whole.
 bare git repository beside it, `Remote`, for the cases that push: a pull
 request reads its head from there, so what `dispatch merge` pushes is what the
 forge then reports. `repositories` makes that repository and the dispatcher's
-checkout of it, and `Clock` is what every wait runs on.
+checkout of it, `cloned` a checkout on another machine, and `Clock` is what
+every wait and every run runs on.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import process_sessions
@@ -26,14 +27,13 @@ import pytest
 
 from kluster.scripts.dispatch import ledger, record
 from kluster.scripts.dispatch.forge import (
+    MAIN,
+    QUEUE,
     Bucket,
-    Carrier,
     Check,
     Comment,
     ForgeError,
     Issue,
-    LabelEvent,
-    Landing,
     Milestone,
     Pull,
     PullRequest,
@@ -48,13 +48,10 @@ TIMEOUT = 60
 
 #: The contexts `main`'s protection requires.
 CONTEXTS = frozenset({'checks', 'changes'})
-PASSED = [Check('checks', Bucket.PASS), Check('changes', Bucket.PASS)]
-#: A preview's run, which the forge names beside its check.
+#: The page of a run, which the forge names beside its checks.
 RUN = 'https://github.com/Aetf/kluster/actions/runs/7/job/9'
-PREVIEWED = [Check('preview (dns)', Bucket.PASS, RUN)]
-#: What a head whose runs were cancelled reports: `checks` is missing until every job it needs has ended.
-CUT_SHORT = [Check('changes', Bucket.PASS, workflow='preview')]
-CANCELLED = [Check('static', Bucket.CANCEL, workflow='checks'), Check('preview', Bucket.SKIPPING, workflow='preview')]
+#: How long a run takes on `RemoteForge`, in seconds.
+TAKES = 20 * 60
 
 
 @dataclass
@@ -76,11 +73,8 @@ class MemoryForge:
     pulls_: list[Pull] = field(default_factory=list[Pull])
     #: Each pull request, by number, as `Gh.pull_request` reads it whole.
     requests: dict[int, PullRequest] = field(default_factory=dict[int, PullRequest])
-    #: The labels the code repository has.
-    defined: set[str] = field(default_factory=set[str])
-    #: Each label on a pull request, by both, with the event that put it on.
-    carried: dict[tuple[int, str], LabelEvent] = field(default_factory=dict[tuple[int, str], LabelEvent])
-    _label_events: int = 0
+    #: The pull requests in the queue, in the order in which the label went on.
+    queue: list[int] = field(default_factory=list[int])
     #: Called after each write to an issue, with what it was: the command that made it dying there, say.
     after_write: Callable[[str], object] | None = None
 
@@ -146,30 +140,21 @@ class MemoryForge:
     def pull_request(self, number: int) -> PullRequest:
         return self.requests[number]
 
-    def defines_label(self, label: str) -> bool:
-        return label in self.defined
-
-    def carriers(self, label: str) -> list[Carrier]:
-        return [
-            Carrier(number, self.pull_request(number).head, updated=f'by event {event.id}')
-            for (number, carried), event in self.carried.items()
-            if carried == label and self.requests[number].state == 'OPEN'
-        ]
-
-    def labeled(self, number: int, label: str) -> LabelEvent | None:
-        return self.carried.get((number, label))
+    def queued(self) -> list[int]:
+        return list(self.queue)
 
     def label_pull(self, number: int, label: str) -> None:
-        # GitHub creates a label the repository does not have.
-        self.defined.add(label)
-        if (number, label) not in self.carried:
-            self._label_events += 1
-            # All in one second, which the event's id orders.
-            self.carried[number, label] = LabelEvent('2026-12-23T12:00:00Z', self._label_events)
+        assert label == QUEUE
+        if number not in self.queue:
+            self.queue.append(number)
+            self._wrote(f'label pull request #{number}')
 
     def unlabel_pull(self, number: int, label: str) -> None:
-        if self.carried.pop((number, label), None) is None:
+        assert label == QUEUE
+        if number not in self.queue:
             raise ForgeError('Label does not exist (HTTP 404)')
+        self.queue.remove(number)
+        self._wrote(f'unlabel pull request #{number}')
 
 
 #: A pull request's description, but for its ledger line.
@@ -222,61 +207,83 @@ class Remote:
 
 
 @dataclass
+class Clock:
+    """A clock only a pause advances."""
+
+    now: datetime = datetime(2026, 12, 24, 12, tzinfo=UTC)
+    #: Each called once, in a pause of its own, the first of them first.
+    in_pause: list[Callable[[], object]] = field(default_factory=list[Callable[[], object]])
+
+    def sleep(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+        if self.in_pause:
+            self.in_pause.pop(0)()
+
+    def wait(self) -> Wait:
+        return Wait(sleep=self.sleep, now=lambda: self.now)
+
+
+@dataclass
+class _Started:
+    """A run of every check at one head."""
+
+    id: int
+    head: str
+    started: datetime
+    cancelled: bool = False
+
+
+@dataclass
 class RemoteForge(MemoryForge):
     """The forge, with pull requests whose heads are the remote's branches, and `main` theirs to land on.
 
     It moves `main` as GitHub does under this repository's protection
     (github.md §3): only forward, and only to a commit every required context
-    last read there has passed at. Each open pull request whose head `main`
-    then holds reads as merged at it, and its branch is gone. It leaves the
-    ledger issues open, as a description whose closing keyword did not fire
-    does, except where a case has its keywords close them.
+    has passed at. Each open pull request whose head `main` then holds reads
+    as merged at it, and its branch is gone. It leaves the ledger issues open,
+    as a description whose closing keyword did not fire does, except where a
+    case has its keywords close them.
 
-    `reports` is what each read of the required checks returns in turn, the
-    last for every read after it, and `previews` likewise the checks beside
-    them, read with every check; `stale`, where set, is what every check read
-    finds instead while the forge's head is still the reported one, before
-    the rebase. `fail` names calls that fail, each once:
-    `relabel`, `end-record` (the comment that posts one), `checks-read`,
-    `pull-request`, and `contexts`, which fails every time. `blocked` stands for a requirement
-    other than the checks, which keeps every move refused. A head whose run was
-    cancelled reports `CUT_SHORT` and `CANCELLED` instead, whatever `reports`
-    and `previews` hold.
+    A head pushed to a pull request starts a run of every check, which ends
+    `TAKES` later on `clock` as `fails` says of the files at that head, or
+    says nothing once it was cancelled.
+
+    `fail` names calls that fail, each once: `relabel`, `end-record` (the
+    comment that posts one), `checks-read`, `pull-request`. `blocked` stands
+    for a requirement other than the checks, which keeps every move refused.
     """
 
     remote: Remote | None = None
-    reports: list[list[Check]] = field(default_factory=lambda: [PASSED])
-    previews: list[list[Check]] = field(default_factory=lambda: [PREVIEWED])
-    stale: list[Check] | None = None
-    #: The head the builder reported, which `stale` stands for.
-    reported_head: str = ''
+    clock: Clock = field(default_factory=Clock)
+    #: The checks that fail at a head whose tree holds these files.
+    fails: Callable[[frozenset[str]], Collection[str]] = lambda files: ()
+    #: Whether a head that is pushed starts a run.
+    runs_at_all: bool = True
+    #: How long after a push nothing is reported at its head yet, in seconds.
+    unreported: float = 0
+    #: How long after the required checks the previews are reported, in seconds.
+    previewing: float = 0
     fail: set[str] = field(default_factory=set[str])
     blocked: bool = False
     #: Whether the merge closes each issue the description closes, as GitHub does by the description's keywords.
     keywords: bool = False
-    #: Called once, as the required checks are first read: a claim landing in the wait.
-    in_wait: Callable[[], object] | None = None
     #: Called once, as the first move of `main` is asked for: another merge landing on it first, or a claim then.
     before_merge: Callable[[], object] | None = None
     #: Called once, as an `end` record has been posted: another claim landing while the merge closes out.
     after_end: Callable[[], object] | None = None
     closed: list[str] = field(default_factory=list[str])
-    #: How many times a move of `main` was asked for.
-    merges: int = 0
-    #: What the required checks last read at each head were.
-    reported: dict[str, list[Check]] = field(default_factory=dict[str, list[Check]])
-    #: Where each pull request merged by hand landed, its branch deleted.
-    landings: dict[int, Landing] = field(default_factory=dict[int, Landing])
-    #: Each move of `main` the forge was asked for and made, the latest first.
-    moves: list[Update] = field(default_factory=list[Update])
-    #: Each head the forge started a run at, by the run's id, and those cancelled.
-    started: dict[int, str] = field(default_factory=dict[int, str])
-    cancelled: list[str] = field(default_factory=list[str])
+    #: Each move of a branch, `main`'s among them, the latest first.
+    moves: dict[str, list[Update]] = field(default_factory=dict[str, list[Update]])
+    started: list[_Started] = field(default_factory=list[_Started])
 
     def _failing(self, call: str) -> None:
         if call in self.fail:
             self.fail.discard(call)
             raise ForgeError(f'{call} failed')
+
+    def _git(self, *args: str) -> str:
+        assert self.remote is not None
+        return run(self.remote.bare, 'git', *args)
 
     def _holds(self, commit: str, ancestor: str) -> bool:
         assert self.remote is not None
@@ -288,89 +295,111 @@ class RemoteForge(MemoryForge):
         return self._pull(number)
 
     def _pull(self, number: int) -> PullRequest:
+        """The pull request as the remote has it, once what was pushed to it since the last reading has started its run."""
         held = self.requests[number]
         if held.head:
             return held
         assert self.remote is not None
-        return replace(held, head=self.remote.ref(held.branch), base=self.remote.ref('main'))
+        pull = replace(held, head=self.remote.ref(held.branch), base=self.remote.ref('main'))
+        moves = self.moves.setdefault(held.branch, [])
+        if not moves or moves[0].after != pull.head:
+            before = moves[0].after if moves else '0' * 40
+            moves.insert(0, Update(before=before, after=pull.head, at=self.clock.now, mine=True))
+            if self.runs_at_all:
+                self.started.append(_Started(len(self.started) + 1, pull.head, self.clock.now))
+        return pull
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
         return [(number, comment.body) for number, pull in self.requests.items() for comment in pull.comments]
 
-    def landing(self, number: int) -> Landing | None:
-        return self.landings.get(number)
+    def _at(self, head: str) -> _Started | None:
+        """The latest run at `head` that is reported."""
+        return next(iter(reversed(self._reported(head))), None)
 
-    def required_checks(self, number: int) -> list[Check]:
-        self._failing('checks-read')
-        if self.in_wait is not None:
-            landing, self.in_wait = self.in_wait, None
-            landing()
-        head = self._pull(number).head
-        if head in self.cancelled:
-            reported = CUT_SHORT
-        else:
-            reported = self.reported[head] = self.reports.pop(0) if len(self.reports) > 1 else self.reports[0]
-        return [*reported, *(Check(name, Bucket.PENDING) for name in CONTEXTS - {c.name for c in reported})]
+    def _reported(self, head: str) -> list[_Started]:
+        reported = self.clock.now - timedelta(seconds=self.unreported)
+        return [one for one in self.started if one.head == head and one.started <= reported]
+
+    def _bucket(self, one: _Started) -> Bucket:
+        if one.cancelled:
+            return Bucket.CANCEL
+        if self.clock.now - one.started < timedelta(seconds=TAKES):
+            return Bucket.PENDING
+        return Bucket.FAIL if self._red(one.head) else Bucket.PASS
+
+    def _red(self, head: str) -> Collection[str]:
+        return self.fails(frozenset(self._git('ls-tree', '-r', '--name-only', head).split()))
 
     def checks(self, number: int) -> list[Check]:
+        self._failing('checks-read')
         head = self._pull(number).head
-        if head in self.cancelled:
-            return [*CUT_SHORT, *CANCELLED]
-        reported = self.reported.get(head, [])
-        if self.stale is not None and head == self.reported_head:
-            return [*reported, *self.stale]
-        previews = self.previews.pop(0) if len(self.previews) > 1 else self.previews[0]
-        return [*reported, *previews]
+        one = self._at(head)
+        if one is None:
+            return []
+        bucket = self._bucket(one)
+        # A cancelled run still owes its `checks`, and one under way reports them last.
+        static, preview = Check('static', bucket, workflow='checks'), Check('preview', bucket, workflow='preview')
+        if bucket in {Bucket.CANCEL, Bucket.PENDING}:
+            return [static, Check('changes', Bucket.PASS, workflow='preview'), preview]
+        red = self._red(head)
+        # A head that touches no stack reports its previews as one job, skipped.
+        reported = dict.fromkeys(CONTEXTS, Bucket.PASS) | {'preview': Bucket.SKIPPING} | dict.fromkeys(red, Bucket.FAIL)
+        if self.clock.now - one.started < timedelta(seconds=TAKES + self.previewing):
+            reported = {name: state for name, state in reported.items() if name in CONTEXTS}
+        return [Check(name, state, RUN) for name, state in reported.items()]
+
+    def required_checks(self, number: int) -> list[Check]:
+        reported = [c for c in self.checks(number) if c.name in CONTEXTS]
+        return [*reported, *(Check(name, Bucket.PENDING) for name in CONTEXTS - {c.name for c in reported})]
+
+    def runs(self, head: str) -> list[Run]:
+        return [Run(one.id, 'checks', self._bucket(one), one.started) for one in self._reported(head)]
+
+    def cancel(self, run: int) -> None:
+        one = self.started[run - 1]
+        assert self._bucket(one) is Bucket.PENDING, 'GitHub refuses to cancel a run that has ended'
+        one.cancelled = True
+        self._wrote(f'cancel {run}')
+
+    def rerun(self, run: int) -> None:
+        one = self.started[run - 1]
+        assert self._bucket(one) is not Bucket.PENDING, 'GitHub refuses to run again a run that is under way'
+        one.cancelled, one.started = False, self.clock.now
+        self._wrote(f'rerun {run}')
 
     def main(self) -> str:
         assert self.remote is not None
         return self.remote.ref('main')
 
     def fast_forward(self, commit: str) -> None:
-        assert self.remote is not None
-        self.merges += 1
         if self.before_merge is not None:
             before, self.before_merge = self.before_merge, None
             before()
         main = self.main()
         if not self._holds(commit, main):
             raise ForgeError('Update is not a fast forward')
-        passed = {c.name for c in self.reported.get(commit, []) if c.bucket is Bucket.PASS}
-        if self.blocked or not passed >= CONTEXTS:
+        one = self._at(commit)
+        if self.blocked or one is None or self._bucket(one) is Bucket.PENDING or one.cancelled:
             raise ForgeError('Branch is protected')
-        _ = run(self.remote.bare, 'git', 'update-ref', 'refs/heads/main', commit)
-        self.moves.insert(0, Update(before=main, after=commit))
+        if CONTEXTS & set(self._red(commit)):
+            raise ForgeError('Branch is protected')
+        _ = self._git('update-ref', 'refs/heads/main', commit)
+        self.moves.setdefault(MAIN, []).insert(0, Update(before=main, after=commit, at=self.clock.now, mine=True))
         for number, held in list(self.requests.items()):
-            pull = self._pull(number)
-            if held.state != 'OPEN' or not self._holds(commit, pull.head):
+            if held.state != 'OPEN':
                 continue
-            self.requests[number] = replace(pull, state='MERGED')
-            self.landings[number] = Landing(base=main, tip=pull.head)
-            _ = run(self.remote.bare, 'git', 'update-ref', '-d', f'refs/heads/{pull.branch}')
+            pull = self._pull(number)
+            if not self._holds(commit, pull.head):
+                continue
+            self.requests[number] = replace(pull, state='MERGED', landed=pull.head)
+            _ = self._git('update-ref', '-d', f'refs/heads/{pull.branch}')
             if self.keywords:
                 for issue in ledger.CLOSES.findall(pull.body):
                     self.issues_[int(issue)].open = False
+        self._wrote(f'move main to {commit}')
 
-    def updates(self) -> list[Update]:
-        return list(self.moves)
-
-    def holds(self, commit: str, ancestor: str) -> bool:
-        return self._holds(commit, ancestor)
-
-    def headed(self, commit: str) -> int | None:
-        return next((number for number in self.requests if self._pull(number).head == commit), None)
-
-    def running(self, heads: Collection[str]) -> list[Run]:
-        for head in sorted(set(heads) - set(self.started.values())):
-            self.started[len(self.started) + 1] = head
-        return [
-            Run(run, 'checks', head)
-            for run, head in self.started.items()
-            if head in heads and head not in self.cancelled
-        ]
-
-    def cancel(self, run: int) -> None:
-        self.cancelled.append(self.started[run])
+    def updates(self, branch: str = MAIN) -> list[Update]:
+        return list(self.moves.get(branch, []))
 
     def comment(self, number: int, body: str) -> None:
         ends = body.startswith(record.HEADING) and '"event": "end"' in body
@@ -388,24 +417,6 @@ class RemoteForge(MemoryForge):
     def close(self, number: int, comment: str) -> None:
         super().close(number, comment)
         self.closed.append(comment)
-
-
-@dataclass
-class Clock:
-    """A clock only a pause advances."""
-
-    now: float = 0
-    #: Called once, in the first pause.
-    in_pause: Callable[[], object] | None = None
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-        if self.in_pause is not None:
-            during, self.in_pause = self.in_pause, None
-            during()
-
-    def wait(self) -> Wait:
-        return Wait(head=60, checks=600, poll=10, sleep=self.sleep, clock=lambda: self.now)
 
 
 def repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Remote, Path]:
@@ -438,3 +449,11 @@ def repositories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Remot
     _ = run(tmp_path, 'jj', 'git', 'clone', '--colocate', str(bare), str(checkout))
     (checkout / '.claude' / 'workspaces').mkdir(parents=True)
     return Remote(bare, other), checkout
+
+
+def cloned(remote: Remote, name: str) -> Path:
+    """A checkout of the forge's repository on another machine, which shares nothing with the first."""
+    checkout = remote.bare.parent / name
+    _ = run(remote.bare.parent, 'jj', 'git', 'clone', '--colocate', str(remote.bare), str(checkout))
+    (checkout / '.claude' / 'workspaces').mkdir(parents=True)
+    return checkout

@@ -12,9 +12,9 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from . import ledger, products, ready, record
+from . import ledger, products, record
 from .brief import Role
-from .forge import LEDGER, MERGED, Comment, PullForge
+from .forge import LEDGER, MERGED, QUEUE, PullForge
 
 log = logging.getLogger(__name__)
 
@@ -39,9 +39,8 @@ class Anomaly(enum.StrEnum):
     #: A claimed build with no open pull request that closes or refers to its
     #: issue: a dispatch still building, or one that died (dispatch.md §4.2).
     CLAIM_WITHOUT_PULL = 'claim-without-pull'
-    #: A merged pull request whose close-out is not done: its issue holds a
-    #: ready record of it and still carries the claim label, which comes off
-    #: last (dispatch.md §2.1).
+    #: A merged pull request that carries `merge-ready` still, which comes off
+    #: once its close-out is done (dispatch.md §2.1).
     CLOSE_OUT_OWED = 'close-out-owed'
     #: A live dispatch made on the operator's word, past a gate.
     OPERATOR_WORD = 'operator-word'
@@ -59,45 +58,12 @@ class Anomaly(enum.StrEnum):
 class Finding:
     anomaly: Anomaly
     #: The issue, pull request, workspace or dispatch directory: `#N`, `pull request #N`, `workspace <name>`,
-    #: `directory <path>`; the pull request of a `CLOSE_OUT_OWED` with its issue.
+    #: `directory <path>`.
     about: str
     detail: str
 
     def __str__(self) -> str:
         return f'{self.anomaly.value}: {self.about} {self.detail}'
-
-
-def _owed(forge: PullForge, number: int, comments: Sequence[Comment], live: Sequence[record.Dispatch]) -> list[Finding]:
-    """The merged pull requests of the claimed issue `number` whose close-out is not done, by its ready records.
-
-    The claim label is the last thing a close-out takes off, and it stays on
-    under the issue's other dispatches. So one is owed where a dispatch of the
-    pull request is live; or none on the issue is, and then it is the latest
-    one's.
-    """
-    latest: dict[int, ready.Ready] = {}
-    for comment in reversed(comments):
-        found = ready.parse(number, comment)
-        if found is not None:
-            _ = latest.setdefault(found.pull, found)
-    merged = [(stands, pull) for stands in latest.values() if (pull := forge.pull_request(stands.pull)).state == MERGED]
-    if live:
-        merged = [
-            (stands, pull)
-            for stands, pull in merged
-            if any(d.name.branch == pull.branch or d.front.pr == pull.number for d in live)
-        ]
-    else:
-        merged = merged[:1]
-    return [
-        Finding(
-            Anomaly.CLOSE_OUT_OWED,
-            f'pull request #{stands.pull}, of #{number},',
-            f'has merged and its close-out is not done: `dispatch merge {stands.pull} {stands.head}` finishes it, from '
-            'any session, unless the merge that landed it still runs',
-        )
-        for stands, _ in merged
-    ]
 
 
 def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products) -> list[Finding]:
@@ -133,14 +99,25 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
         for pull in pulls
         if not pull.by_bot and not ledger.references(pull.body)
     ]
+    log.info('reading the queue at main')
+    owed = [pull for pull in map(forge.pull_request, forge.queued()) if pull.state == MERGED]
+    findings += [
+        Finding(
+            Anomaly.CLOSE_OUT_OWED,
+            f'pull request #{pull.number}',
+            f'has merged and carries `{QUEUE}`: `dispatch merge --land` finishes its close-out, from any session, unless '
+            'the one that landed it still runs',
+        )
+        for pull in owed
+    ]
+    closing = frozenset(number for pull in owed for number in ledger.references(pull.body))
     log.info('reading the records of every claimed issue')
     named: set[str] = set()
     unknown = False
     for issue in sorted(forge.issues(label=ledger.CLAIMED, closed=True), key=lambda issue: issue.number):
-        number, comments = issue.number, forge.comments(issue.number)
+        number = issue.number
         try:
-            live = record.dispatches(number, comments)
-            owed = _owed(forge, number, comments, live)
+            live = record.dispatches(number, forge.comments(number))
         except record.RecordUnreadable as exc:
             findings.append(Finding(Anomaly.RECORD_UNREADABLE, f'#{number}', str(exc)))
             unknown = True
@@ -149,8 +126,8 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
             unknown = True
         named |= {d.name.workspace for d in live if d.name.workspace is not None}
         building = any(r.front is not None and r.front.role is Role.BUILDER for d in live for r in d.records)
-        if owed:
-            findings += owed
+        if number in closing:
+            pass  # its close-out ends what stands on it
         elif not issue.open:
             findings.append(
                 Finding(

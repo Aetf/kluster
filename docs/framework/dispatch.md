@@ -346,17 +346,20 @@ No workspace outlives the dispatch that created it:
     already.
 
     **It removes a workspace only where that holds nothing that has not
-    landed**: its `@` is empty, and stands on the change that landed, on a
-    commit below it, or on `main`. The command brings the workspace up to
-    date first, since its own rebase left it stale, so an edit no `jj`
-    command had recorded is recorded and counts. A workspace that holds
-    more stays, with its directory, and the command warns of it. What is
-    in it is settled by hand, pushed or abandoned, before it is removed.
+    landed**: its `@` is empty, and stands on the reviewed commits, on
+    the change they landed as, or on `main`. The command brings the
+    workspace up to date first, which a landing that rebuilt its commit
+    has made stale, so an edit no `jj` command had recorded is
+    recorded and counts. A workspace that holds more stays, with its
+    directory, and the command warns of it. What is in it is settled by
+    hand, pushed or abandoned, before it is removed.
 
     **Only a session on the machine that has them removes them.** The
     close-out may be another machine's (§2 rule 4), and that one leaves
-    them where they are. The same command run where they are removes them.
-    `dispatch audit` names each one that is left on its machine.
+    them where they are. `dispatch merge <pr> <head> --land`, run where
+    they are, does the close-out over again and removes them, whichever
+    session runs it. `dispatch audit` names each one that is left on its
+    machine.
 
     To remove the directory, the command first gives every directory in
     it its owner's read, write and search permission back, which takes
@@ -392,11 +395,10 @@ clearing such a workspace is `jj workspace forget <name>` and then
 
 **A builder never fetches; the dispatcher fetches and rebases.** A
 branch that opens behind `main` is the expected case, because bringing
-it up to date is the merging dispatcher's step (§2 rule 4) and that is
-where `jj git fetch` and `jj rebase -d main` live. Two rebases are not
-the dispatcher's, and rule 4 sends both back: one that conflicts, and
+it up to date is a step of the landing (§2.1). Two rebases are not a
+lander's, and §2 rule 4 sends both back: one that conflicts, and
 that of a stacked branch whose lower pull request landed another change
-than the head its review read. Workspaces share a single store, so the
+than the head it was built on. Workspaces share a single store, so the
 builder rebases onto the `main` the fetch already brought in, still
 without fetching itself. The
 hazard that a fetch abandons commits whose bookmark the forge has
@@ -406,7 +408,9 @@ builder's fetch (§2.2).
 
 **A workspace goes stale when another workspace rewrites the commits it
 is sitting on**, which a dispatcher's `jj git fetch` does routinely
-while a builder is live. Every command in the stale workspace then
+while a builder is live: what a landing rebuilt (§2.1) keeps `jj`'s
+change id, so `jj` takes it for a rewrite of the reviewed commit, and
+moves the bookmark and what stands on it along. Every command in the stale workspace then
 fails with `The working copy is stale`, and `jj workspace update-stale`
 is the fix. It is a working-copy repair, not a recovery: if the commits
 were abandoned, it updates to a fresh empty change and takes the files
@@ -560,13 +564,10 @@ query finds them once `main` is fetched. A merge the forge makes, by
 anew: the branch's keep their pre-merge hashes, are ancestors of
 nothing, and no local query distinguishes them from unmerged ones. So
 only a hit is an answer, and the proof is that the pull
-request is `MERGED` and that the head it merged is the head the
-dispatcher last pushed — the head the builder's report named where
-nothing moved it, and otherwise what the dispatcher's own rebase made of
-it (§2 rule 8). The ledger carries only the first of those, so where a
-rebase moved the branch the proof is `MERGED` plus the timeline rule 8
-names. The comparison rule 8 makes before that rebase is why the
-report's SHA has to be right:
+request is `MERGED` and that the head it merged is the reviewed head
+or an exact rebase of it (§2 rule 8), which `dispatch merge` compared
+before it moved `main`. The ready record on the issue names the reviewed
+one (§2.1), and that comparison is why the report's SHA has to be right:
 
     gh pr view <n> --json state,headRefOid
 
@@ -608,12 +609,12 @@ on is deliberately absent: that lives in the agent definitions under
 `.claude/agents/`, and changes far more often than this document.
 
 -   **Dispatcher** — the session the operator starts. It commissions
-    the work, commissions the review (§3), merges, absorbs its own
-    rebases, files issues and keeps the ledger (§4). It does not design,
+    the work, commissions the review (§3), queues and lands (§2 rule 4),
+    files issues and keeps the ledger (§4). It does not design,
     and it implements nothing but the one issue it may build itself
     (below). It does write, though: issue bodies
-    edited in place, briefs, and the commit messages a fold produces
-    are all records of decisions already taken. The boundary is between
+    edited in place, briefs, ready records, and the commit messages a
+    fold produces are all records of decisions already taken. The boundary is between
     designing and recording, not between writing and not writing.
 -   **Tech lead** — architect and reviewer. Every design longer than a
     paragraph is a tech-lead dispatch: an RFC ([rfc.md](rfc.md)), a
@@ -639,10 +640,11 @@ gate's finding stands in a file of its own, which
 `dispatch gates appeal` reads in the report's place.
 
 **A session that builds holds no second issue.** While such a dispatch
-is live, `dispatch claim` refuses the session every other issue, in any
-role, and it refuses `session_builds` to a session that has a live
-dispatch on another issue. On its own issue the session claims as any
-other does. **The review is one of those claims, and it stays another
+is live, which it is until its pull request has landed, one that waits
+in the queue included, `dispatch claim` refuses the session every other
+issue, in any role, and it refuses `session_builds` to a session that has
+a live dispatch on another issue. On its own issue the session claims as
+any other does. **The review is one of those claims, and it stays another
 agent's**, and that agent closes the rounds of fixes too (§3).
 
 **A checkpoint's landing is dispatched as a builder dispatch whose
@@ -711,25 +713,36 @@ milestone). The rules that keep them out of each other's way:
     issue. Where
     AGENTS.md names no such file in a form it reads, every claim is
     refused.
-4.  **Each dispatcher merges only its own pull requests, and any may
-    finish the close-out of one that has merged.** What a landing needs
-    and the forge does not say elsewhere stands on the issue as the ready
-    record (§2.1), so the session that landed it is not needed again:
-    `dispatch audit` names each close-out that is owed, with the command
-    that finishes it. A dispatcher absorbs
-    its own rebases — `jj rebase -d main`, which rewrites commit hashes
-    but carries every change ID through, so the branch stays the same
-    piece of work under a new parent. One brings the branch up to date
-    at its merge's turn (rule 9), onto `main` or onto the branch below it
-    in its train (§2.1), and another follows each time a merge that took
-    no turn advances `main` under it. No one ever
-    force-touches a branch that is not theirs. **A rebase that conflicts goes back to the builder** as a fix cycle
-    (§3) naming the conflict: resolving it inside the builder's change
+4.  **Each dispatcher queues its own pull requests, and whoever lands,
+    lands them all.** What a landing needs and the forge does not say
+    elsewhere stands on the issue as the ready record (§2.1), so
+    `dispatch merge --land` lands what every session queued, in the order
+    of the queue, and finishes the close-out of what has merged. The
+    session that queued a pull request is needed again only where that
+    was left out, which a comment on its issue says. No one ever
+    force-touches a branch that is not theirs; a lander pushes to a branch
+    of the queue because its ready record authorizes the push, and pushes
+    an exact rebase of the reviewed commits and nothing else. **What
+    conflicts with `main` goes back to the builder** as a fix cycle (§3)
+    naming the conflict: resolving it inside the builder's change
     is implementation, which is not the dispatcher's (§1.3). **So does a
     stacked branch whose lower pull request landed another change than
-    the head its review read**, to be rebased onto `main`, although
+    the head it was built on**, to be rebased onto `main`, although
     nothing need conflict: which commits are the branch's own is then the
     builder's to say (§2.1).
+
+    **A fold is made before the queue, never in it.** What lands is the
+    reviewed commits one by one, so a folded head that no review names is
+    refused. The builder folds as the last thing before the push that the
+    round-closing review reads (§3). Where the dispatcher folds after that
+    review, `git diff <reviewed> <folded>` has to print nothing, so the
+    fold leaves the branch on the commit it stands on, wherever `main` is
+    by then. A review comment of its own says that it did and names the
+    folded head, and that head is the one that is queued. The dispatcher
+    writes it, of a change its session built too, since it judges nothing.
+    **A branch that another is built on is not folded after its review**:
+    it would land as other commits than those the upper one stands on,
+    which sends the upper one back to its builder.
 5.  **The primary workspace's `@` is the operator's, and a fetch
     carries it onto `main` rather than replacing it.** After every
     fetch it is rebased, `jj rebase -b @ -d main`, whatever it holds,
@@ -759,22 +772,16 @@ milestone). The rules that keep them out of each other's way:
 7.  **Sessions talk.** Local sessions can message each other; a
     planned touch on anything ambiguous is announced to the affected
     dispatcher before it happens, not discovered in a conflict.
-8.  **The head the builder's latest report names is what the forge's
-    head is compared against, and the comparison comes before the
-    dispatcher rebases.** Compare
-    `gh pr view <n> --json headRefOid` against the head SHA that report
-    names (§4) while the branch is still exactly what the builder
-    pushed; only then bring it up to date (rule 4) and push it —
-    `jj git push --bookmark <branch>`, because the checks judge what the
-    forge holds and not what is local. The head that actually merges is what
-    `jj log -r <branch> --no-graph -T commit_id` reads back after that
-    push. The legitimate movers are a fix cycle (§3), which ends in a
-    fresh report, and the dispatcher's own rebase, which is sequenced
-    after the comparison for exactly this reason — so a mismatch at the
-    comparison means someone else moved it. `dispatch merge` makes the
-    comparison and the steps after it (§2.1); a fold of the builder's
-    commits is the dispatcher's local rewrite, made before it, which the
-    comparison does not see because it reads the forge.
+8.  **What the review read is what the forge's head is compared
+    against**: the head the builder's latest report names (§4), or the
+    one it was folded into after the review (rule 4).
+    `dispatch merge` makes the comparison as it queues a pull request, at
+    every round of a landing, and right before `main` moves (§2.1): the
+    forge's head is that commit, or an exact rebase of it. The legitimate
+    movers of a branch are a fix cycle (§3), which ends in a fresh report
+    and a review of it, such a fold, and a landing, which pushes an exact
+    rebase alone.
+    So a mismatch means someone else moved it.
     Reconstructing who is timestamp work —
     `gh api repos/<o>/<r>/issues/<n>/timeline` carries the
     `head_ref_force_pushed` and `merged` events — because every agent
@@ -787,50 +794,6 @@ milestone). The rules that keep them out of each other's way:
     back on disk and no other effect. Reach for `jj op restore` only
     when no one else is running: it rolls the whole repository back,
     `main` and every other workspace's commits included.
-9.  **One merge at a time, by a turn the forge orders.** `dispatch merge`
-    puts the label `merge-turn` on each pull request it merges, one or a
-    train of several (§2.1), and the queue is the open pull requests that
-    carry the label, in the order of the forge's label events. The first
-    holds the turn, and a merge has it once the first is one of its own. A
-    merge behind it leaves its branches alone, with no fetch, no rebase
-    and no push, so a head that waits starts no run of CI. The turn ends
-    when each of its pull requests has merged, which takes it out of the
-    queue though it keeps the label, or was left out of the train, which
-    takes the label off that one, or when the command stops any other
-    way, which takes the label off all of them. A holder whose command
-    died is passed: a merge that waits takes the label off the pull
-    request at the front once that one has stood there with one head for
-    `turn.GRACE` with no check pending, or for as long as one round of a
-    merge may wait whatever its checks (`forge.Wait.round`). A train
-    labels its top first, so the one at the front is the one whose checks
-    it waits for. So any merge that waits may take off a label left
-    behind, whichever dispatcher's pull request it is on. Labels left on
-    several pull requests are passed one at a time, each once it reaches
-    the front. So a train that was killed holds the queue for one
-    `turn.GRACE` for each label it left, up to `train.TRAIN` of them:
-    the forge does not say which labels are one train's, and a train
-    that only waits for its turn is as quiet as one whose command died.
-    The same command run again ends that at once, since its labels are
-    still at the front and the turn is its own.
-
-    **The turn saves runs and guarantees nothing.** Two merges that both
-    read themselves first, a holder passed while its command still ran,
-    and a merge that took no turn, such as one made in the forge's UI or
-    by `noop-automerge`, each cost what a race costs, another round
-    (§2.1). Where the repository has no such label, a merge takes no turn
-    and says so. What `main`'s tip is held to is the protection's
-    ([github.md](github.md) §3): `main` moves only forward, and only to a
-    commit whose required checks passed.
-
-    **A commit below a train's top reaches `main` with no run of its
-    own**, and the protection does not see it: it reads the checks of the
-    commit `main` moves to, whose tree holds every member. What holds the
-    commits below is this: each pull request's review, and its builder's
-    gate, at the head the builder reported (§1.1, §3); and the comparison
-    that the head pushed is that change on the commit below it and
-    nothing else (§2.1). So `main`'s history may hold a tree that is red
-    by itself and that the member above it repairs, which a bisection
-    meets and a deploy does not.
 
 ### 2.1 The `dispatch` script
 
@@ -847,9 +810,7 @@ directory, and GitHub does not count an unchanged answer against the
 account's hourly budget. The directory may be deleted at any time. Each
 command posts its record before it changes a claim label, so a step that
 fails between the two leaves a record no reader reads, and the retry
-starts afresh. `dispatch merge` alone checks its preconditions
-again after a write, the label of its turn (rule 9), and a refusal there
-takes the label off:
+starts afresh:
 
 -   **`dispatch file`** files a task, and refuses one that lacks an
     `area/*` label, a `kind/*` label or an open milestone (§4).
@@ -913,12 +874,10 @@ takes the label off:
     issue, a `jj` workspace no live dispatch names, a dispatch's
     directory (§1.2) no live dispatch names, with the command that
     removes it, and a merged pull request whose close-out is owed, with
-    the command that finishes it. **A close-out is owed where the claim
-    label says so**: it comes off last, so while it stands over a ready
-    record (below) of a pull request that has merged, and a dispatch of
-    that pull request is live or none on the issue is, something is left
-    to do. On a closed issue that carries the label with none owed,
-    `dispatch merge` closes out a pull request that was merged by hand, and
+    the command that finishes it. **A close-out is owed where the pull
+    request carries `merge-ready` still** (below). On a closed issue that
+    carries the claim label with none owed, `dispatch merge` closes out a
+    pull request that was merged by hand, and
     `dispatch abandon` ends any other claim; an issue a dispatch is still
     at work on is reopened. While some claimed issue's records do not read,
     or its claim label stands with no live dispatch, what is live is
@@ -926,7 +885,8 @@ takes the label off:
 -   **`dispatch gates <pr>`** checks a pull request's content against
     its dispatch, then asks the model gates (§3). It exits non-zero on
     any finding of the checks, on what a blocking gate holds against the
-    change, and on a blocking gate that gave no verdict
+    change, on a blocking gate that gave no verdict, and where none of the
+    gates that the change's paths trigger could be asked
     ([model-gates.md](model-gates.md) §2.1, which also has the command's
     further steps). The checks change nothing:
     the dispatch owns every path the change touches, a file owned in a
@@ -945,39 +905,46 @@ takes the label off:
     dispatcher has fetched. A host name of one label reads like any
     other word, and one inside a sweep's pattern like any other
     expression, and reading for either stays the reviewer's.
--   **`dispatch merge <pr> <head>`** lands a pull request at the head
-    the latest report of the agent that opened it names, or several as
-    one train (below), and ends each pull request's
-    dispatches: every dispatch on its branch, which merges once, and
-    each dispatch on its issue whose `pr` it is. It
-    refuses, before it changes anything, unless the pull request is
-    open, no draft, and asks to merge into `main`, a live dispatch of a
-    builder or a design opened it (below), that dispatch is
-    this session's, the title leads with the record's RFC slice, the
-    description holds the form of §1.1, a review dispatched for the
-    pull request left a comment naming `<head>` (§3), the forge's head is
-    `<head>` or the dispatcher's own rebase of it (rule 8), no issue
-    the merge closes carries records that do not read, or a live
-    dispatch the merge does not end, since the keyword would close the
-    issue under it, and, where the
-    record's `closes` is false,
-    `--remains '<what remains>'` says what is left. A rebase of `<head>` is a commit that leaves the
-    forge's `main` at `<head>`'s fork point or later, and whose tree is
-    exactly what a three-way merge of `<head>`'s change gives onto the
-    commit the branch's own commits stand on (`git merge-tree`): its fork
-    point, or a commit above it. The commits between the two are other
-    branches', every one: each keeps the change id of a commit the
-    forge has on `main`, or on a branch and not under this one's own, or
-    of the pull request this one is stacked on, and none is one of this
-    branch's own amended. So a commit slipped unreported under `<head>`,
-    or a change to an earlier commit of it, is refused as any other
-    unreported work is. So is a change made in this branch to a commit of
-    the pull request it is stacked on, where these commits are compared
-    with that one's change, but for a path they conflict in. A fold of the branch's commits
-    is one, and so is a rebase whose hunks `main` already carries; a
-    change to a single byte of what was reported, whitespace included,
-    is not. For a stacked branch, `<head>`'s change is that of its own
-    commits (below). The issues the merge closes are each one the description
+-   **`dispatch merge <pr> <head> --queue`** puts a pull request in the
+    queue at `main`, at the full head SHA its latest review read, and
+    returns. **`dispatch merge --land`** lands the queue, whoever queued
+    what is in it, and goes on until nothing in it can move.
+    `dispatch merge <pr> <head> --land` does both.
+
+    **The caller says which, and the command has no default.** It reads
+    neither the machine nor the harness to choose. A session that may not
+    move `main`, or is about to end, says `--queue`, and is told when a
+    session last moved `main`, which is the last moment at which one read
+    the queue. A landing takes a run of CI for each train, so it runs
+    where nothing bounds its life, detached from the session, and not as a
+    harness's background task, whose time limit terminates it:
+
+        setsid nohup mise x uv -- uv run dispatch merge --land > <log> 2>&1 &
+
+    `<log>` is a file under the `.claude/` of the checkout the command
+    runs in, not one in the dispatch's workspace or its directory, which
+    the close-out removes. The command's outcome is the end of `<log>`,
+    which the dispatcher reads again until the command has ended: nothing
+    tells the session that it did. It exits non-zero, and says why, where
+    the pull request it was given did not land, where a run that does not
+    end, a record that does not read or a call that goes on failing keeps
+    one in the queue, and where a close-out is still owed.
+
+    `fuser "$(jj git root)/kluster-dispatch-merge.lock"` names the
+    processes of the landings on this machine, one that waits for another
+    included, and any of them may be terminated: it leaves nothing to undo.
+
+    **Queueing refuses, before it changes anything**, unless the pull
+    request is open, no draft, and asks to merge into `main`; a live
+    dispatch of a builder or a design opened it (below), and is this
+    session's; the title leads with the record's RFC slice; the
+    description holds the form of §1.1; a review dispatched for the pull
+    request left a comment naming `<head>` (§3); the forge's head is
+    `<head>` or an exact rebase of it (below); no issue the merge closes
+    carries records that do not read, or a live dispatch the merge does
+    not end, since the keyword would close the issue under it; and, where
+    the record's `closes` is false, `--remains '<what remains>'` says
+    what is left. The issues the merge closes are each one the description
     closes and the dispatch's own where its record's `closes` is true.
     The merge ends dispatches on its own issue only, so on another
     issue every live dispatch is one it does not end. An issue that
@@ -988,24 +955,7 @@ takes the label off:
     names each such issue and its dispatches; a live dispatch with
     nothing to merge is ended first with
     `dispatch abandon <issue> --dispatch <name>`, and an issue the pull
-    request only partly addresses is named with `Refs` instead. It then
-    takes its turn (rule 9) and waits until the turn is its own. What it
-    checked before that wait it checks again after it, whole, since a
-    review, a head or a claim can move meanwhile, and a refusal there
-    leaves each branch as it was. **Nothing bounds the wait for the turn
-    as a whole, and a merge stopped in it gives up its place**: its
-    label comes off, and the command run again waits at the queue's end.
-    So the command runs where nothing bounds its life, detached from the
-    session, and not as a harness's background task, whose time limit
-    terminates it:
-
-        setsid nohup mise x uv -- uv run dispatch merge <pr> <head> > <log> 2>&1 &
-
-    `<log>` is a file under the `.claude/` of the checkout the command
-    runs in, not one in the dispatch's workspace or its directory, which
-    the merge removes. The command's outcome is the end of `<log>`, which
-    the dispatcher reads again until the command has ended: nothing tells
-    the session that it did.
+    request only partly addresses is named with `Refs` instead.
 
     **It merges the pull request of a builder and of a design**, an RFC's
     ([rfc.md](rfc.md) §3.3), and of no other role. The dispatch that
@@ -1028,44 +978,38 @@ takes the label off:
     number, then a live dispatch before an ended one, then, among the
     ended, a builder's before a design's. That order can read another
     dispatch than the merge did, such as one abandoned on the branch, so
-    a second run takes two things from elsewhere. The description's
+    a close-out takes two things from elsewhere. The description's
     ledger line says whether the issue closes, since the merge held that
     line to the record of the dispatch that opened the pull request. And
     a holder of the dispatch is then the session of a live dispatch on the
     issue that opened the pull request, or, where none is live, of an
-    ended one whose record says it opened it: a holder runs the close-out,
-    and so does any session where the latest ready record is a holder's.
+    ended one whose record says it opened it.
 
     A design's pull request merges at the head its report names in full,
     read after the push as §4 gives it for a builder's, and no hook holds
     a design's report to that (§2.2).
 
-    With the turn, or with none where the repository has no label for
-    one, it fetches, compares the forge and the fetched branch again,
-    posts the ready record of each pull request (below), rebases the
-    branch onto the forge's `main` and pushes it, waits for the required
-    checks and then for the stack previews, and moves `main` to the
-    pushed head. Right before each time it asks for that, it reads again
-    that the pull request is open to a merge as above, at that head,
-    that its ready record is not void, and what is live on the issues
-    the merge closes: the forge moves `main` to a commit whatever the
-    state of the pull request it is the head of. One merged by another
-    hand meanwhile is named as that, and the same command closes it out.
-    A head pushed between that reading and the move does not land
-    either: `main` then holds the reviewed change, and the pull request
-    stays open at the newer head. The command says so on the issue, ends
-    by naming it, and leaves its dispatch live. In a train, the
-    close-outs of the others that landed with it are then owed, and
-    `dispatch merge` finishes each when it names that pull request.
+    **The queue is the label `merge-ready` on the pull request**, in the
+    order in which the label went on, and the label says what is owed. On
+    an open pull request that is a landing, and on a merged one a
+    close-out. Where it is off, nothing is owed.
 
-    **It lands from the ready record**, a comment on the dispatch's issue
-    whose first line is `**Ready record**`, then lines for a reader, then a
-    fenced `json` block as a dispatch record has. It holds what a landing
-    needs and another session cannot read off the forge:
+    | State | What says so | Who writes it | Who goes on after a death |
+    | --- | --- | --- | --- |
+    | Reviewed | a review that names the head, and perhaps a ready record | the reviewer, `--queue` | The holder queues it, which posts no second record that says the same |
+    | Queued | `merge-ready` on the open pull request | `--queue`, the label last | Nobody has to: its session is needed only where it is left out |
+    | Being landed | the branches of several stand on one another | the lander | The next lander finds the train, and lands it once its run is green |
+    | Landed | the pull request is merged and carries `merge-ready` | the forge | The next lander does the close-out, with nothing else queued as well. The label comes off last |
+    | Left out | a comment that answers the ready record, and `merge-ready` off | the lander, the label last | The next lander finds the same reason and takes the label off, with no second comment on one record |
 
-    -   the pull request, its reviewed head, and the head of the pull
-        request it is built on, after which its own commits begin, where
-        there is one;
+    **What a landing needs is the ready record**, a comment on the
+    dispatch's issue whose first line is `**Ready record**`, then lines for
+    a reader, then a fenced `json` block as a dispatch record has. It holds
+    what another session cannot read off the forge:
+
+    -   the pull request and its reviewed head; and, where it is built on
+        another pull request, that one's number and the head of it after
+        which its own commits begin;
     -   what remains of the issue, where the merge leaves that open;
     -   the operator's word, where one is given, quoted whole, with the
         stack previews it covers.
@@ -1073,191 +1017,192 @@ takes the label off:
     It authorizes an exact rebase of those commits and the push of it, the
     move of `main` to the result, and the close-out below. It authorizes
     no change of a line, no resolving of a conflict, and the end of no
-    other dispatch. The latest one of a pull request counts, so a landing
-    asked for again with another word or another remainder posts another,
-    and one that says the same posts none. It is void once the head is
-    neither the reviewed one nor an exact rebase of it, or once the
-    dispatch has ended or gone to another session, and a merge whose record
-    is void or no longer the latest stops with nothing merged.
+    other dispatch. The latest one of a pull request counts, so one queued
+    again with another word or another remainder has another. It is void
+    once the head is neither the reviewed one nor an exact rebase of it,
+    or once the dispatch has ended or gone to another session.
+
+    A ready record that does not read, posted on the issue after the one
+    that stands, may be of that same pull request, so no session lands it
+    until the holder queues it again or the comment is mended. So it is
+    with a dispatch record that does not read, where no other names the
+    pull request. It stays in the queue, each landing says so, and the
+    others land.
 
     It is data another session may have written, as every session writes as
-    one account. A close-out takes what remains and the operator's word from
-    it, which it posts and never runs, and reads the rest for itself. A
-    command that does not know its first line passes over it as over any
-    other comment.
+    one account. A lander takes the commits, what remains and the
+    operator's word from it, which it compares or posts and never runs, and
+    reads the rest for itself. A command that does not know its first line
+    passes over it as over any other comment.
 
-    **What is pushed is the commit that was compared.** A bookmark here is
-    rewritten only while it names the commit this command last compared or
-    left there, it has to name it still as it is pushed, and the forge has
-    to hold it after, until `main` moves. `jj git push` refuses a branch the
-    forge moved since the fetch. So an agent that commits or amends
-    before the push, or pushes at any time before the move, stops the
-    command and keeps its branch as it has it, here and on the forge. What
-    it commits or amends here after the push, and does not push, stops
-    nothing: the reviewed commit lands.
+    **What lands is rebuilt from the reviewed commits, one by one**, by
+    `git` alone: each becomes a commit whose tree is what
+    `git merge-tree` gives of it on the commit below, and which keeps its
+    author, its committer, the dates of both, its message and `jj`'s
+    change id. A signature is dropped, since it signs the tree and the
+    parent. So the same commits on the same `main` have the same ids,
+    whoever builds them. An exact rebase of `<head>` is a commit with as
+    many commits below it as the reviewed ones, and the tree they give on
+    what those stand on. A change to a single byte of what was reviewed,
+    whitespace included, is none, and neither is a fold; a rebase whose
+    hunks `main` already carries is one. A commit that somebody put under
+    the reviewed ones is no part of them, and does not land.
+
+    **A landing goes round until nothing in the queue can move.** Each
+    round reads the queue and every record anew, and does these in order:
+
+    1.  It closes out what has merged, and leaves out what its record no
+        longer covers, by the checks that queueing makes.
+    2.  It builds a train of the members whose own run was green, from the
+        front of the queue, at most `train.TRAIN` of them, each on the one
+        below it and the first on `main`. A run is a member's own where
+        nothing stands under its commits but `main`, or the pull request
+        it is built on. One whose own run is under way keeps its place,
+        and the train goes without it. One whose runs were cancelled has
+        them run again. One that conflicts with a member below it keeps its
+        place too, since that one may not land.
+    3.  It pushes every branch of the train in one push, which names the
+        commit each had and moves all of them or none, and waits for the
+        checks of the top. **The top alone is judged**: its tree holds
+        every member, so its required checks and its previews stand for
+        them all, and the runs below it are cancelled.
+    4.  It reads each member again, whole, and moves `main` to the top
+        where each is still in the queue, by the record and at the head
+        that it was built from.
+
+    **After a red top** the front member lands by itself before another
+    train is built, and each of the others gets a run of its own on `main`.
+    So of two changes that are green apart and red together, the second
+    ends up red by itself, and is left out.
 
     **It lands by a fast-forward of `main`, asked for with no force**, so
     `main` holds the very commits that were pushed, and the forge marks a
     pull request merged once `main` holds its head. The protection takes
     `main` only to a commit whose required checks passed
-    ([github.md](github.md) §3), and this command asks for the move only
+    ([github.md](github.md) §3), and a landing asks for the move only
     once each of them has, one that is not reported yet counting as one
-    that runs. A move the forge refuses is read by where `main` is: moved,
-    another merge landed under this one, which goes round again within its
-    turn, for a bounded number of rounds (`train.ATTEMPTS`); unmoved, it
-    stops, with the forge's words. A rebase that conflicts, a required
-    check that fails, and a wait that runs out stop it too, with nothing
-    merged. So does a dispatch claimed since the first reading that the
-    merge would have been refused for, or a record posted since that does
-    not read: the stop names the issue and its dispatches as the refusal
-    does, and the same command goes on once they have ended or the merge
-    no longer closes their issue. What is claimed after that last reading, as the
-    pull request merges, is the close-out's, below. Each wait on the
-    checks and on the forge's answers is bounded, so running out is a
-    stop-loss and never a verdict on the checks, and a read the forge
-    fails, inside a wait or right before the move, is read again. The wait for the turn ends when
-    each pull request ahead has merged, stopped or been passed (rule 9);
-    when the pull request is merged or closed by hand, which the check
-    that follows reads; or when no reading of the queue has succeeded for
-    `forge.Wait.round`, which refuses the merge with the label off. A
-    label taken off a merge that waits goes on again, at the queue's end,
-    once none of its own is left in the queue. A stop after the push
-    leaves the dispatcher's rebase as the forge's head, which the same
-    command takes up again, the review of `<head>` still standing: the
-    routine retry after a check that failed and passed on a re-run of its
-    job.
+    that runs. Where `main` moved first, as by a merge made in the forge's
+    UI or by `noop-automerge`, the next round builds on it. A call the
+    forge fails starts the round again, and one that goes on failing ends
+    the command, with the queue as it was. Where it goes on failing for
+    one pull request alone, that one stays in the queue, and the landing
+    goes on without it and names it at its end. The next landing tries it
+    again.
 
-    **Several pull requests land as one train**, named bottom first, each
-    with what it takes alone, and `--then` between them:
+    **A commit below a train's top reaches `main` with no run of its
+    own**, and the protection does not see it: it reads the checks of the
+    commit `main` moves to. What holds the commits below is each pull
+    request's review, its builder's gate at the head the review read
+    (§1.1, §3), and that what was built is that change and nothing else.
+    So `main`'s history may hold a tree that is red by itself and that the
+    member above it repairs, which a bisection meets and a deploy does not.
 
-        dispatch merge <pr> <head> --then <pr> <head> --remains '<what remains>'
+    **What is left out** is a pull request that:
 
-    A train holds at most `train.TRAIN`, and one built on another is named
-    after it. Every one of them passes the check above or nothing is
-    changed, and they take one turn. The first is rebased onto the forge's
-    `main` and each next one onto the branch below it, every branch is
-    pushed, and one fast-forward lands them all. **The top alone is
-    judged**: its tree holds every member, so its required checks and its
-    previews stand for them all, and the runs of the members below it are
-    cancelled, at the heads this command pushed and at no other. A member
-    that conflicts where it stands is left out, with each one built on it.
-    It has no label from then on, the rest land, and the command ends by
-    naming it and why.
+    -   fails a check that queueing makes, its ready record void among
+        them;
+    -   conflicts with `main`;
+    -   is built on one that was closed, or that landed as another change;
+    -   is red by itself: a required check failed, or a preview that its
+        record does not name.
 
-    **Whichever way a train ends, each member that did not land has a
-    branch of its own commits alone.** One left on the forge on
-    another's commits, or whose runs were cancelled, is rebased onto
-    `main` by itself, or onto the member it was built on, and
-    pushed, so that it has runs of its own. Where someone else moved that
-    member meanwhile, it goes onto the commit of it that it was
-    built on. After a red top that is
-    every one of them: nothing landed, the members' own runs name the
-    one at fault, and the rest are asked for again. The command's last
-    words say what `main` holds and where each other member is. One that
-    was rewritten here and never pushed goes back to where it stood, or
-    with the member it is built on. One a killed train left astray is put
-    back even where this one stopped before it came to it. A
-    branch someone else moved meanwhile stays where they put it, and the
-    train stops. A command that is terminated puts the members back as well;
-    one that is killed cannot, and leaves them stacked on the forge with
-    their labels on. The next `dispatch merge` that names one takes it
-    up: it finds each one's own commits in the stack (below), rebases
-    those alone, and gives a top whose runs were cancelled a new head,
-    for which they start again. A run was cancelled where any job of a
-    `checks` or `preview` run at that head was: `checks` itself reports
-    only once the jobs it needs have ended.
+    The lander says on the issue which it was, and takes `merge-ready` off.
+    Where others' commits stand under its branch, it puts the branch back
+    at the reviewed head first. The holder has it repaired, and queues it
+    again.
 
-    **A stacked branch is judged and rebased by its own commits.** Once
-    the pull request under it has merged, `main` holds that one's
-    commits under other ids, perhaps folded, and its branch may be
-    gone. What still names the head it had is its review (§3). The
-    branch's own commits begin after the nearest commit below `<head>`
-    that a review of a merged pull request read. Such a review is a
-    comment written by the account `gh` runs as, and the head it read is
-    the first commit it names; one it names after that is only cited.
-    What that pull request landed must be the same change. The three-way
-    merge of the change of the head it read onto the commit it landed on
-    is compared with what `main` holds there, in every path the merge
-    does not conflict in. A path it conflicts in was resolved by hand,
-    and it is compared with nothing: that the lower one's review read
-    the resolution is not checked. Of a pull request that landed in a
-    train, the forge names the `main` below the whole train, and the
-    commit it landed on is the head of the member below it, which the
-    forge names too.
+    **Any number of sessions may land at once.** On one machine a lock on
+    a file beside the repository's store lets one landing run at a time,
+    and another waits for it. Between machines nothing locks. A lander
+    that finds a train on the tip of `main` builds the same members, and
+    where the commits come out the same, it pushes nothing and waits for
+    the run that is under way. Where they come out otherwise, it waits for
+    that run to end and then builds its own. **What may land does not rest
+    on the ids**: a lander moves `main` only to a commit it built itself
+    from the records, and only after the last reading above, and the forge
+    refuses a move that is no fast-forward. So two landers cost each other
+    a round or a run, and never `main`.
 
-    The change `<head>` makes since that commit is then what is compared,
-    by the same exact merge that judges any branch, and only the commits
-    after it are rebased onto `main`. A branch here or on the forge that
-    the lower one's own rebase carried along stands on the head that one
-    merged at, and is compared there. So a stack whose lower half merged
-    lands under the review of `<head>`, and a branch whose own change
-    moved is refused. The exact merge lets through one thing a patch-id
-    would not: a change whose neighboring lines moved, where it still
-    applies cleanly, as it does for any branch `main` moved under. A
-    patch-id lets through a change of indentation and a hunk moved to
-    another place that reads the same, and it refuses a fold.
+    **Every machine gives `git merge-tree` the same settings**, git's own
+    defaults, whatever its user has set, and has `git` 2.40 or later, which
+    is the first that takes the merge base it is given. Two versions of
+    `git` that merge one commit into two different trees each read the
+    other's build as a branch that somebody moved: the member is left out,
+    `main` is right, and its holder queues it again.
 
-    Where a review read the head and `main` holds another change, as when
-    the lower pull request had a fix cycle after the branch was built on
-    it, nothing says where the branch's own commits begin, and the merge
-    stops before it pushes: the branch goes back to the agent that opened
-    it (rule 4).
-    Where no review of a merged pull request read a commit below
-    `<head>`, the whole branch is taken as its own. In a train, a branch
-    may also be built on a member below it, whose own `<head>` is then
-    where its commits begin. One built on any other commit of that member,
-    which a review of it read or whose change id it still has, stops the
-    train the same way, and the agent that opened it rebases it onto that
-    `<head>`: landed as it is, it would bring back what the lower one has dropped
-    since.
+    **A landing that stops leaves nothing to undo.** The branches stay as
+    they were pushed, and the next landing, on any machine, goes on from
+    them. A run is waited for no longer than `forge.Wait.round` after its
+    push, by the forge's own times, so a landing that is started again does
+    not wait anew; a member with nothing to say for that long stays in the
+    queue, and the command ends by naming it. The reviewed commits may be on
+    no branch by then, and a lander that does not have them fetches them
+    from the forge by their ids.
+
+    **A push after the last reading does not land.** `main` then holds the
+    reviewed change, and the pull request stays open at the newer head. The
+    lander says so on the issue, takes `merge-ready` off, and leaves the
+    dispatch live.
+
+    **A stacked branch lands by its own commits.** They begin after the
+    nearest commit below `<head>` that a review of another pull request
+    read. Such a review is a comment written by the account `gh` runs as,
+    and the head it read is the first commit it names; one it names after
+    that is only cited. Where the commits above that one, or all of them
+    where there is none, include a commit that is on another branch of the
+    forge or on `main` under another id, told by its change id, nothing
+    says where the branch's own begin. The pull request is then refused,
+    and the agent that opened it rebases it onto `main`, or onto the
+    reviewed head of the one below (rule 4).
+
+    The upper pull request may be queued before the lower one has landed,
+    and waits for it in the queue: they land in one train where the lower
+    one is queued too. Once the lower one has merged, `main` holds its
+    commits under other ids, and it has to have landed as an exact rebase
+    of the head the upper one was built on. Where it landed as another
+    change, or was closed, the upper one goes back to its agent
+    (rule 4): landed as it is, it would bring back what the lower one has
+    dropped since.
 
     Where a stack's two halves are dispatches of one issue, the lower one
     is briefed `closes: false`: a merge that would close an issue with
     another dispatch live on it is refused, and the upper half's
-    dispatch is live until it merges. The reading right before the merge
-    refuses it as well, so claiming the upper half while the lower one
-    waits on its checks stops the lower one. One train does not land the
-    two where the lower one closes the issue: the dispatches of its
-    members end after it has landed.
+    dispatch is live until it merges.
 
     **A stack preview that did not pass stops the merge.** `main`'s
     protection requires no preview ([github.md](github.md) §3), so the
     forge lands a pull request whose preview is red, and a merge made
     in the forge's UI is not held to the previews; this command holds
-    the merge to them instead. It reads them at the
-    head it pushed, its own rebase rather than `<head>`, once the
-    required checks have finished: each `preview (<stack>)` check, or
-    the one `preview` check of a change that touches no stack, whose job
-    is skipped whole. `preview.yml` reports one on every pull request,
-    so while any is pending, or none is reported yet, it waits under the
-    same bound as the required checks. A skipped preview passes. One
-    that failed or was cancelled stops the merge with nothing merged,
-    naming each such check and its run. A preview red for an outside
+    the merge to them instead. It reads them where it reads the required
+    checks: each `preview (<stack>)` check, or the one `preview` check of
+    a change that touches no stack, whose job is skipped whole.
+    `preview.yml` reports one on every pull request, so while any is
+    pending, or none is reported yet, it waits. A skipped preview passes.
+    A preview red for an outside
     reason, such as a provider outage or a missing credential, is merged
     past on the operator's word alone, and the word names what it
     licenses: `--operator-word '<quote>'` with `--past '<check>'` for each
     preview, by its check name, as `--past 'preview (k8s-base)'`. A red
     preview the word does not name stops the merge as it would with no
-    word, naming itself, so a preview that goes red at a later head,
+    word, so a preview that goes red at a later head,
     after a rebase onto a `main` that moved, is a stop and not a pass.
-    In a train the previews are the top's, and a red one goes past only
-    where the word given with every member names it, since it stands for
-    each of them.
+    A pull request with such a word lands by itself, since a red preview
+    at a train's top would stop each member whose record does not name it.
     `--past` with no word is refused, and so is a blank word. The `end`
-    record the merge posts quotes the word beside each preview it named
-    that did not pass at the head that merged, with its run, as the
-    `end` record of `dispatch abandon` quotes it beside the dispatches it
-    ends. The word licenses those previews and nothing else the merge
-    checks.
+    record quotes the word beside each preview it named that did not pass
+    at the head that merged, with its run, as the `end` record of
+    `dispatch abandon` quotes it beside the dispatches it ends. The word
+    licenses those previews and nothing else the merge checks.
 
-    Once merged, it closes every issue the merge closes that the merge
+    **The close-out** closes every issue the merge closes that the merge
     left open, except one that carries a live dispatch the merge does
     not end or records that do not read, which it leaves open with a
     warning naming its dispatches; or it comments on the dispatch's own
-    what remains;
-    posts an `end` record naming the dispatches it ends; and takes
-    `in-flight` off once no dispatch on the issue is live. That is its last
-    write to the forge. Then, of what is on its own machine, it forgets and
+    what remains. It then posts an `end` record naming the dispatches it
+    ends: every dispatch on the pull request's branch, which merges once,
+    and each dispatch on its issue whose `pr` it is. It takes `in-flight`
+    off once no dispatch on the issue is live, and `merge-ready` off last.
+    Of what is on its own machine, it forgets and
     removes each workspace a dispatch it ends names and no live dispatch
     does, that stands under `.claude/workspaces/` and is not the
     checkout it runs in; and removes the directory off its checkout
@@ -1277,33 +1222,22 @@ takes the label off:
     readings it reopens each issue such a dispatch is live on, or whose
     records do not read, that the description's keyword or the close-out
     itself has closed, with a comment saying why, before the label comes
-    off. Where a record posted
-    since then does not read, the close-out stops with the label on, and the
-    same command finishes it once the record reads.
-    Each write of the close-out is skipped where it is made already, and
-    run on a pull request that is already merged it finds a dispatch an
-    `end` ended (above) and closes that dispatch's issue only where the
-    description closes it.
+    off. Where a record posted since then does not read, the close-out
+    stops with both labels on, and the next landing finishes it once the
+    record reads.
 
     **So a close-out that stopped after any of its writes is finished by
-    running the command again, from any session**, with the pull request
-    and its head alone: what remains, and the operator's word, are the
-    ready record's. It reads the forge and none of the commits, which the
-    checkout may never have held. A pull request merged with no ready
-    record, by hand or by an older command, is closed out by the holder of
-    its dispatch alone, who gives `--remains` where the merge leaves the
-    issue open, and the word where a preview is red. In a train, a
-    close-out that stops leaves those of the other members to go on. A
-    run that posts the `end` record of a pull request merged already
-    reads first the stack previews its landing was judged on. The
-    forge's record of the moves of `main` says which they are: a member
-    of a train is on `main` by the move that ended at the top's head, so
-    the top's previews are read, and that its own were cancelled asks
-    for no word and no new run. While one is red that neither the ready
-    record's word nor one it is given names, it stops without posting
-    the record, naming each such preview. The commits `main` does not
-    contain are listed before each fetch (§1.2), and rule 5's rebase of
-    the primary's `@` after it stays the dispatcher's.
+    the next landing, from any session**: each write is skipped where it
+    is made already, what remains and the operator's word are the ready
+    record's, and none of the commits is read, which the checkout may
+    never have held. A pull request merged by hand, with no ready record,
+    is queued by the holder of its dispatch alone, with `--remains` where
+    the merge leaves the issue open, and the next landing closes it out. A close-out that stops leaves the landings and
+    the other close-outs to go on, and the command ends by naming it.
+
+    The commits `main` does not contain are listed before each fetch
+    (§1.2), and rule 5's rebase of the primary's `@` after it stays the
+    dispatcher's.
 
 `claim`, `abandon` and `merge` name the dispatcher by
 `DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other
@@ -1520,7 +1454,7 @@ heading whose text is `Review` and then `(`, `:` or a dash, or nothing
 more** (`## Review (combined)`, `## Review: style`, `## Review — head
 …`; `## Review answers` is none), and it names the head it read, in
 full or by its first twelve characters or more, before any other commit.
-`dispatch merge` refuses a head that no comment of
+`dispatch merge` refuses to queue a head that no comment of
 that form names, or for which no review of the pull request is
 dispatched on its issue (§2.1). So the round that ends a fix cycle is itself a review
 of the head that fix cycle reported, the one-line clean review above
@@ -1617,9 +1551,9 @@ carry the read-only rule into practice:
     a builder writing in that same tree. Reading — `jj log`, `jj diff`,
     `jj show` — is the whole of a reviewer's vocabulary.
 2.  **A fold is described, not rehearsed.** Ask which commits combine
-    and why. A trial rebase is the dispatcher's, and it is not private
-    even so: it moves the branch itself, which is why it belongs to the
-    dispatcher that owns the claim.
+    and why. A trial fold is not private: it moves the branch itself,
+    which is why it belongs to the builder, or once the review has closed
+    to the dispatcher that owns the claim (§2 rule 4).
 
 ## 4. How progress is reported
 
@@ -1677,9 +1611,9 @@ merge can report once:
 -   **A builder's report names the head SHA** of the branch it opened,
     read after the push with
     `jj log -r <branch> --no-graph -T commit_id`, and never abbreviated
-    or extended by hand. That is what the dispatcher compares the pull
-    request's head against before merging and before its own rebase (§2
-    rule 8), and it is why `git rev-parse HEAD` is not used inside a
+    or extended by hand. That is the head the review reads and
+    `dispatch merge` queues, and compares the pull request's head against
+    (§2 rule 8), and it is why `git rev-parse HEAD` is not used inside a
     workspace, where it answers for the workspace's `@-` rather than
     for the branch (§1.2). The report also names the pull request by
     URL and the brief by absolute path, as the builder's prompt did,

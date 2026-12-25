@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from kluster.scripts.dispatch import ready, record
@@ -22,7 +24,7 @@ def _comment(found: Ready, *, mine: bool = True) -> Comment:
     'written',
     [
         Ready('session-a', 7, HEAD),
-        Ready('session-a', 7, HEAD, start=START, remains='the drill,\nand its record', word=QUOTED),
+        Ready('session-a', 7, HEAD, start=START, on=6, remains='the drill,\nand its record', word=QUOTED),
     ],
     ids=['least', 'most'],
 )
@@ -54,6 +56,17 @@ def test_a_head_that_is_no_full_commit_id_does_not_read(head: str) -> None:
     """A finding of the audit names it inside a command."""
     with pytest.raises(RecordUnreadable):
         _ = ready.parse(ISSUE, _comment(Ready('session-a', 7, head)))
+
+
+def test_a_record_is_answered_by_what_left_its_own_pull_request_out_after_it() -> None:
+    stands, again = _comment(Ready('session-a', 7, HEAD)), _comment(Ready('session-a', 7, START))
+    out = Comment(ready.left_out(7, 'It conflicts.'), mine=True)
+    others = Comment(ready.left_out(70, 'It conflicts.'), mine=True)
+    forged = replace(out, mine=False)
+
+    assert ready.answered(ISSUE, [stands, out, others], 7)
+    assert not ready.answered(ISSUE, [stands, others, forged], 7)
+    assert not ready.answered(ISSUE, [stands, out, again], 7)
 
 
 def test_a_ready_record_is_no_dispatch_record() -> None:

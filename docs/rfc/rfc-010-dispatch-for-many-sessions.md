@@ -218,6 +218,10 @@ reads what it writes.
 -   the pull request, its reviewed head, and the commit that its own commits
     begin after, which is the head of the pull request it is built on, where
     there is one;
+
+    > **Updated:** 2026-12-24. It names that pull request by its number too.
+    > The number says what the upper one waits for, and whether that landed
+    > as it was read.
 -   what remains of the issue where the merge leaves it open;
 -   the operator's word, quoted whole, where one was needed, with what it
     covers: red previews by name, or a resource step of `physical` (§4.6).
@@ -236,8 +240,15 @@ ended or gone to another session.
 
 -   its record is void;
 -   it conflicts with `main` or with a member below it in the train;
+
+    > **Updated:** 2026-12-24. One that conflicts with another member alone
+    > keeps its place, since that one may not land. It is left out once it
+    > conflicts with `main`.
 -   the pull request it is built on landed as another change than the one it
     was built on;
+
+    > **Updated:** 2026-12-24. So it is where that one was closed without a
+    > merge: the commits it was built on then land by nothing else.
 -   its own run ended with a failed required check, or with a red preview
     that its record does not name;
 -   it fails any other check of §4.7.
@@ -257,6 +268,9 @@ members, and each is read against its own record and review.
     While one of its own is under way it keeps its place, and the train goes
     without it. Where none of its runs says anything and none is under way,
     the lander gives it one, on `main` by itself.
+
+    > **Updated:** 2026-12-24. A run that was cancelled at the commit the
+    > pull request would be given is run again there, with no push.
 -   One whose record goes past a red preview lands by itself, since a red
     preview at the top stops every member whose record does not name it.
 -   **After a red top**, the lander lands the front pull request by itself
@@ -264,6 +278,10 @@ members, and each is read against its own record and review.
     own on `main`, as today. The next such run stands on a `main` that holds
     the front. So of two changes that are green apart and red together, the
     second ends up red by itself, and is left out.
+
+    > **Updated:** 2026-12-24. A top whose checks were not reported within
+    > `forge.Wait.round` is taken as a red one: nothing tells which member
+    > the forge says nothing of.
 
 **A lander may never have held a member's commits**, and the reviewed head
 may be on no branch by then, where a lander that died pushed a rebase over
@@ -284,6 +302,10 @@ shares, as a checkpoint's landing takes one
 its first reading of the queue until its train is closed out, and gives it
 back where it finds nothing to land. The kernel releases it with its holder.
 
+> **Updated:** 2026-12-24. It holds the lock until nothing in the queue can
+> move, over every train it lands. One that waits for the lock finds its own
+> pull request landed by the other.
+
 **Between machines there is no lock: a lander waits for the train it finds,
 and builds none beside it.** It finds one where pull requests of the queue
 stand on one another on the tip of `main`, and not all at the heads their
@@ -299,6 +321,12 @@ Both are counted from the forge's own times, and not from when the wait
 began. So a train that was left overnight costs no wait, and a command that
 is stopped and started again does not count anew. Then the lander reads the
 queue again and builds its own.
+
+> **Updated:** 2026-12-24. A lander builds the train it finds again from the
+> records. Where the same commits come out, as they do on every machine whose
+> `git` merges alike, the train is as good as its own: it waits for that run
+> and moves `main` itself, and after a green run it waits for nobody. Only
+> where other commits come out does it wait the run out and build its own.
 
 **A lander moves `main` only to a top that it built itself**, from the queue
 as it is then. So a change that left the queue after another lander pushed
@@ -320,6 +348,11 @@ stops puts back only what stands as it pushed it. Another's close-out is
 finished by whoever starts to land next, and each step that is done is
 skipped.
 
+> **Updated:** 2026-12-24. A lander that stops puts nothing back, so to be
+> stopped and to die leave the same. The branches stand as they were pushed,
+> and the next lander takes them up. A branch goes back to its reviewed head
+> where its pull request is left out while others' commits stand under it.
+
 ### 4.4 What a death leaves
 
 **`merge-ready` says what is owed.** On an open pull request it means that
@@ -333,6 +366,9 @@ close-out is not done. Where it is off, nothing is owed.
 | Being landed | the branches may stand on one another | the lander | The next lander waits once (§4.3), finds each member's commits by its record, and builds its own train |
 | Landed | the pull request is merged and carries `merge-ready` | the forge | The next lander does the close-out before anything else, with an empty queue as well. The label comes off last |
 | Left out | a comment that answers the ready record, and `merge-ready` off | the lander, the label last | The next lander finds the same reason and takes the label off, with no second comment on one record |
+
+> **Updated:** 2026-12-24. Of what is being landed, the next lander finds the
+> train itself, and lands it once its run is green (§4.3).
 
 **If the owner pushes between the lander's last look and the move**, `main`
 holds the reviewed change while the pull request stays open at a newer head.
@@ -429,6 +465,10 @@ session it was given to queues on it, and it is that session's error if the
 word does not cover the change. The lander is not a second judge of it. It
 goes past the previews that the record names and past no other, and repeats
 the quote in the `end` record. Text from a record is posted and never run.
+
+> **Updated:** 2026-12-24. The `end` record quotes the word beside each preview
+> it names that was red at the head that merged, and is silent where none was:
+> nothing was then landed on the word.
 
 ### 4.8 Rejected
 

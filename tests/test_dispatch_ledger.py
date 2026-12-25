@@ -20,9 +20,9 @@ from pathlib import Path
 import pytest
 from memory_forge import MemoryForge
 
-from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, ready, record, serialized
+from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, record, serialized
 from kluster.scripts.dispatch.claim import Precondition
-from kluster.scripts.dispatch.forge import LEDGER, Comment, ForgeError, Milestone, Pull, PullRequest
+from kluster.scripts.dispatch.forge import LEDGER, QUEUE, Comment, ForgeError, Milestone, Pull, PullRequest
 from kluster.scripts.dispatch.paths import OwnedPath
 from kluster.scripts.dispatch.products import Products
 
@@ -187,24 +187,28 @@ def test_the_audit_lists_the_closed_issues_that_carry_the_claim_label(forge: Mem
     assert _found(forge) == {(audit.Anomaly.CLOSED_CLAIM, '#1'), (audit.Anomaly.CLOSED_CLAIM, '#2')}
 
 
-def test_the_audit_lists_no_close_out_that_is_done_under_another_live_dispatch(forge: MemoryForge) -> None:
-    """The label stays on under the issue's other slice, so what says that one is owed is its own dispatch.
+def test_the_audit_lists_each_close_out_that_is_owed_and_none_that_is_not(forge: MemoryForge) -> None:
+    """The label says it, on a merged pull request and not on an open one.
 
-    The one that is done has the latest ready record.
+    The issue the forge closed under its claim is what that close-out ends,
+    so it is no finding of its own.
     """
-    forge.add(1, PARALLEL, *LABELS)
-    for slice_ in ('one', 'two'):
-        built = _dispatch(1, f'tests/test_{slice_}.py', workspace=f'b-{slice_}', branch=slice_)
-        _ = claim.claim(forge, built, 1, serialized.read())
-        number, body = len(forge.requests) + 1, f'Refs {LEDGER}#1'
-        forge.requests[number] = PullRequest(number, slice_, body, 'MERGED', slice_, 'a' * 40, '', ())
-        forge.comment(1, ready.Ready('session-a', number, 'a' * 40, remains='the rest').render())
-    ended = record.Record(record.Event.END, 'session-a', ends=(record.Name('b-two', 'two'),))
-    forge.comment(1, ended.render())
+    for number, state in ((1, 'MERGED'), (2, 'OPEN'), (3, 'MERGED')):
+        forge.add(number, PARALLEL, *LABELS)
+        built = _dispatch(number, f'tests/test_{number}.py', workspace=f'b-{number}', branch=f'the-{number}')
+        _ = claim.claim(forge, built, number, serialized.read())
+        body = f'Closes {LEDGER}#{number}'
+        forge.requests[number + 10] = PullRequest(
+            number + 10, 'the work', body, state, f'the-{number}', 'a' * 40, '', ()
+        )
+        forge.issues_[number].open = state == 'OPEN'
+    for number in (11, 12):
+        forge.label_pull(number, QUEUE)
 
-    owed = [about for anomaly, about in _found(forge) if anomaly is audit.Anomaly.CLOSE_OUT_OWED]
+    found = _found(forge)
 
-    assert owed == ['pull request #1, of #1,']
+    assert [about for anomaly, about in found if anomaly is audit.Anomaly.CLOSE_OUT_OWED] == ['pull request #11']
+    assert [about for anomaly, about in found if anomaly is audit.Anomaly.CLOSED_CLAIM] == ['#3']
 
 
 def test_the_audit_passes_an_alert_with_no_kind_label(forge: MemoryForge) -> None:

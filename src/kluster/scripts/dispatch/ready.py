@@ -5,18 +5,19 @@ then lines for a person, then the `json` block a program reads, in the form a
 dispatch record has (`record.carried`). It is no dispatch record: `record`
 passes over it, and it neither starts nor ends a dispatch.
 
-It names the pull request, the head its review read, and the commit the pull
-request's own commits begin after where it is built on another; what remains
+It names the pull request, the head its review read, and, where it is built
+on another, that one and the commit its own commits begin after; what remains
 of the issue, where the merge leaves that open; and the operator's word, with
 the stack previews it covers. **It authorizes** an exact rebase of those
-commits and the push of it, the move of `main` to the result, and the
-close-out, and nothing else: no change of a line, no resolving of a
-conflict, and the end of no other dispatch.
+commits (`merge.Repository.rebuild`) and the push of it, the move of `main`
+to the result, and the close-out, and nothing else: no change of a line, no
+resolving of a conflict, and the end of no other dispatch.
 
 **The latest record of a pull request counts** (`latest`). It is void once the
 pull request's head is neither the reviewed one nor an exact rebase of it, or
 once the dispatch has ended or gone to another session, which is for its
-reader to compare.
+reader to compare. A lander that leaves the pull request out answers the
+record on the issue (`left_out`), once for each (`answered`).
 
 Every session writes as one account, so a record is data that another session
 wrote (dispatch.md §2.1). Its commits are read as full ids and its texts as
@@ -65,6 +66,8 @@ class Ready:
     head: str
     #: The head of the pull request it is built on, after which its own commits begin; None where it is built on none.
     start: str | None = None
+    #: The number of that pull request.
+    on: int | None = None
     #: What is left of the issue; None where the merge closes it.
     remains: str | None = None
     word: Word | None = None
@@ -76,9 +79,10 @@ class Ready:
             'pull': self.pull,
             'head': self.head,
             'start': self.start,
+            'on': self.on,
             'remains': self.remains,
         }
-        built = f', built on `{self.start}`' if self.start is not None else ''
+        built = f', built on {CODE}#{self.on} at `{self.start}`' if self.start is not None else ''
         lines = [
             HEADING,
             '',
@@ -113,12 +117,13 @@ def parse(issue: int, comment: Comment) -> Ready | None:
         return None
     try:
         word = cast(dict[str, Any] | None, data.get('word'))
-        start, remains = data.get('start'), data.get('remains')
+        start, on, remains = data.get('start'), data.get('on'), data.get('remains')
         return Ready(
             session=str(data['session']),
             pull=int(data['pull']),
             head=_commit(data['head']),
             start=_commit(start) if start is not None else None,
+            on=int(on) if on is not None else None,
             remains=str(remains) if remains is not None else None,
             word=Word(str(word['quote']), frozenset(map(str, word['past']))) if word is not None else None,
         )
@@ -137,3 +142,27 @@ def latest(issue: int, comments: Sequence[Comment], pull: int) -> Ready | None:
         if found is not None and found.pull == pull:
             return found
     return None
+
+
+def _answers(pull: int) -> str:
+    """The first line of each comment that leaves pull request `pull` out of the queue."""
+    return f'**Left out of the queue**: {CODE}#{pull}'
+
+
+def left_out(pull: int, why: str) -> str:
+    """The comment that leaves pull request `pull` out of the queue."""
+    return (
+        f'{_answers(pull)}\n\n{why}\n\nIt waits for `main` no longer. Once that is mended, the session that holds the '
+        f'dispatch queues it again with `dispatch merge {pull} <reviewed head> --queue`.'
+    )
+
+
+def answered(issue: int, comments: Sequence[Comment], pull: int) -> bool:
+    """Whether pull request `pull` was left out of the queue since its latest ready record was posted."""
+    for comment in reversed(comments):
+        if comment.mine and comment.body.startswith(f'{_answers(pull)}\n'):
+            return True
+        found = parse(issue, comment)
+        if found is not None and found.pull == pull:
+            return False
+    return False

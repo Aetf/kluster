@@ -39,6 +39,8 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 from urllib.parse import quote
 
+from kluster import conventions
+
 log = logging.getLogger(__name__)
 
 #: The ledger: the private repository whose issues are the work (dispatch.md §4).
@@ -49,6 +51,8 @@ CODE = 'Aetf/kluster'
 MAIN = 'main'
 #: The state of a pull request that merged.
 MERGED = 'MERGED'
+#: The label that is the queue at `MAIN` (dispatch.md §2.1).
+QUEUE = conventions.forge.MERGE_READY.name
 
 #: How long any one `gh` invocation may take. Each is one request, so a slow
 #: one is a broken one rather than a big one.
@@ -148,6 +152,9 @@ class PullRequest:
     draft: bool = False
     #: The branch it asks to merge into.
     into: str = MAIN
+    #: The full SHA of the last commit it put there once merged: its head where the branch was fast-forwarded over it,
+    #: and one the forge wrote anew where the forge rebased it.
+    landed: str = ''
 
     @property
     def url(self) -> str:
@@ -155,33 +162,14 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
-class Landing:
-    """Where a merged pull request landed on the branch it merged into."""
-
-    #: The full SHA of the commit it landed on. As the forge gives it, it is the commit below everything that landed
-    #: in the same update of the branch, other pull requests' among it (`merge.starts_after`).
-    base: str
-    #: The full SHA of the last commit it put there: its own head where the branch was fast-forwarded over it, and one
-    #: the forge wrote anew where the forge rebased it.
-    tip: str
-
-
-@dataclass(frozen=True)
 class Update:
-    """The branch `MAIN` moving from one commit to another, by their full SHAs."""
+    """A branch moving from one commit to another, by their full SHAs."""
 
     before: str
     after: str
-
-
-@dataclass(frozen=True)
-class Run:
-    """A run of a workflow on a pull request that has not ended."""
-
-    id: int
-    name: str
-    #: The full SHA of the head it runs at.
-    head: str
+    at: datetime
+    #: Whether the account `gh` runs as moved it.
+    mine: bool
 
 
 class Bucket(enum.StrEnum):
@@ -197,13 +185,25 @@ class Bucket(enum.StrEnum):
 #: The query of the page a `Link` header names as the next.
 _NEXT = re.compile(r'\?([^>]*)>; rel="next"')
 
-#: What a check run that is over came to, by its conclusion; any other is a failure.
+#: What a run that is over came to, by its conclusion; any other is a failure.
 _CONCLUDED = {
     'success': Bucket.PASS,
     'neutral': Bucket.SKIPPING,
     'skipped': Bucket.SKIPPING,
     'cancelled': Bucket.CANCEL,
 }
+
+
+@dataclass(frozen=True)
+class Run:
+    """A run of a workflow on a pull request."""
+
+    id: int
+    name: str
+    #: `PENDING` until it has ended.
+    bucket: Bucket
+    #: When it started; for one run again, the last time.
+    started: datetime
 
 
 @dataclass(frozen=True)
@@ -218,50 +218,26 @@ class Check:
     workflow: str = ''
 
 
-@dataclass(frozen=True)
-class Carrier:
-    """An open pull request of the code repository that carries a label, as one listing reads it."""
-
-    number: int
-    #: The full SHA of its head on the forge.
-    head: str
-    #: When the forge last changed it, as it writes the time. A label put on or taken off moves it.
-    updated: str
-
-
-@dataclass(frozen=True, order=True)
-class LabelEvent:
-    """A label going onto a pull request, ordered as the forge ordered it."""
-
-    #: When, by the forge's clock, in the one format it writes, which sorts as text.
-    at: str
-    #: The event's id, which orders two of the same second.
-    id: int
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 @dataclass(frozen=True)
 class Wait:
-    """How `dispatch merge` waits: a bound on each wait on the forge's answers and on the checks, and the pauses.
+    """How a landing waits on the forge: the bounds, in seconds, and the pause between two readings."""
 
-    The wait for the turn (`turn`) has no bound here. `round` is how long it
-    gives the merge ahead at one head, and how long it goes on unread.
-    """
-
-    #: For the forge to report the pushed heads, `main`'s tip or a merge, which takes seconds.
+    #: For the forge to report what it was sent, and for it to answer again once its answers fail.
     head: float = 5 * 60
     #: For the required checks, which take ten to twenty minutes.
     checks: float = 60 * 60
-    #: The pause between two reads in either of those.
     poll: float = 20
-    #: The pause between two readings of the queue for the turn, where a turn
-    #: lasts the twenty minutes or more of a run of the checks.
-    queue: float = 60
     sleep: Callable[[float], None] = field(default=time.sleep)
-    clock: Callable[[], float] = field(default=time.monotonic)
+    #: The time, which is held against the times the forge gives.
+    now: Callable[[], datetime] = field(default=_now)
 
     @property
     def round(self) -> float:
-        """How long one round of a merge may wait, from its push to its merge."""
+        """How long the checks of a head may take, from its push to the last of them."""
         return self.head + self.checks
 
 
@@ -304,10 +280,19 @@ class PullForge(Forge, Protocol):
 
     def pull_request(self, number: int) -> PullRequest: ...
 
+    def queued(self) -> list[int]:
+        """The pull requests that carry `QUEUE`, open or not, in the order in which the label went on."""
+        ...
+
 
 def said(forge: Forge, number: int, opening: str) -> bool:
     """Whether a comment of the account's own on issue `number` opens with `opening`."""
     return any(c.mine and c.body.startswith(opening) for c in forge.comments(number))
+
+
+def _bucket(raw: dict[str, Any]) -> Bucket:
+    """What a check run or a workflow run has come to."""
+    return _CONCLUDED.get(str(raw['conclusion']), Bucket.FAIL) if raw['status'] == 'completed' else Bucket.PENDING
 
 
 def _issue(raw: dict[str, Any]) -> Issue:
@@ -526,6 +511,7 @@ class Gh:
             changed_files=int(raw['changed_files']),
             draft=raw['draft'] is True,
             into=str(raw['base']['ref']),
+            landed=str(raw['merge_commit_sha'] or ''),
         )
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
@@ -536,12 +522,6 @@ class Gh:
             for raw in self._pages(f'repos/{CODE}/issues/comments?since={moment}')
             if '/pull/' in str(raw['html_url'])
         ]
-
-    def landing(self, number: int) -> Landing | None:
-        raw = self._get(f'repos/{CODE}/pulls/{number}')
-        if raw['merged_at'] is None:
-            return None
-        return Landing(base=str(raw['base']['sha']), tip=str(raw['merge_commit_sha']))
 
     def required_checks(self, number: int) -> list[Check]:
         # Read off the branch, since its protection's own page takes a token that reads the repository's administration.
@@ -567,28 +547,23 @@ class Gh:
         for raw in sorted(reported, key=lambda raw: int(raw['id'])):
             name = str(raw['name'])
             workflow, event = made.get(raw['check_suite']['id'], ('', ''))
-            over = raw['status'] == 'completed'
-            bucket = _CONCLUDED.get(str(raw['conclusion']), Bucket.FAIL) if over else Bucket.PENDING
-            latest[name, workflow, event] = Check(name, bucket, link=str(raw['details_url'] or ''), workflow=workflow)
+            latest[name, workflow, event] = Check(
+                name, _bucket(raw), link=str(raw['details_url'] or ''), workflow=workflow
+            )
         return list(latest.values())
 
-    def defines_label(self, label: str) -> bool:
-        return label in self._labels(CODE)
+    def queued(self) -> list[int]:
+        def went_on(number: int) -> tuple[bool, str, int]:
+            events = [
+                (str(raw['created_at']), int(raw['id']))
+                for raw in self._pages(f'repos/{CODE}/issues/{number}/events')
+                if raw['event'] == 'labeled' and raw['label']['name'] == QUEUE
+            ]
+            # One whose event is not listed yet went on last. The forge's times sort as text.
+            return (False, *max(events)) if events else (True, '', number)
 
-    def carriers(self, label: str) -> list[Carrier]:
-        return [
-            Carrier(number=int(raw['number']), head=str(raw['head']['sha']), updated=str(raw['updated_at']))
-            for raw in self._pages(f'repos/{CODE}/pulls?state=open')
-            if any(carried['name'] == label for carried in raw['labels'])
-        ]
-
-    def labeled(self, number: int, label: str) -> LabelEvent | None:
-        events = [
-            LabelEvent(at=str(raw['created_at']), id=int(raw['id']))
-            for raw in self._pages(f'repos/{CODE}/issues/{number}/events')
-            if raw['event'] == 'labeled' and raw['label']['name'] == label
-        ]
-        return max(events, default=None)
+        listed = self._pages(f'repos/{CODE}/issues?state=all&labels={quote(QUEUE, safe="")}')
+        return sorted((int(raw['number']) for raw in listed if 'pull_request' in raw), key=went_on)
 
     def label_pull(self, number: int, label: str) -> None:
         _ = self._send('POST', f'repos/{CODE}/issues/{number}/labels', {'labels': [label]})
@@ -602,28 +577,36 @@ class Gh:
     def fast_forward(self, commit: str) -> None:
         _ = self._send('PATCH', f'repos/{CODE}/git/refs/heads/{MAIN}', {'sha': commit, 'force': False})
 
-    def updates(self) -> list[Update]:
-        raw = cast(list[dict[str, Any]], self._get(f'repos/{CODE}/activity?ref=refs/heads/{MAIN}&per_page={PAGE}'))
-        return [Update(before=str(update['before']), after=str(update['after'])) for update in raw]
-
-    def holds(self, commit: str, ancestor: str) -> bool:
-        compared = self._get(f'repos/{CODE}/compare/{ancestor}...{commit}?per_page=1')
-        return compared['status'] in {'ahead', 'identical'}
-
-    def headed(self, commit: str) -> int | None:
-        raw = self._pages(f'repos/{CODE}/commits/{commit}/pulls')
-        return next((int(pull['number']) for pull in raw if pull['head']['sha'] == commit), None)
-
-    def running(self, heads: Collection[str]) -> list[Run]:
-        raw = self._get(f'repos/{CODE}/actions/runs?event=pull_request&per_page={PAGE}')
+    def updates(self, branch: str = MAIN) -> list[Update]:
+        ref = quote(f'refs/heads/{branch}', safe='/')
+        raw = cast(list[dict[str, Any]], self._get(f'repos/{CODE}/activity?ref={ref}&per_page={PAGE}'))
         return [
-            Run(id=int(run['id']), name=str(run['name']), head=str(run['head_sha']))
-            for run in cast(list[dict[str, Any]], raw['workflow_runs'])
-            if run['status'] != 'completed' and run['head_sha'] in heads
+            Update(
+                before=str(update['before']),
+                after=str(update['after']),
+                at=datetime.fromisoformat(update['timestamp']),
+                mine=update['actor']['login'] == self._login,
+            )
+            for update in raw
+        ]
+
+    def runs(self, head: str) -> list[Run]:
+        return [
+            Run(
+                id=int(raw['id']),
+                name=str(raw['name']),
+                bucket=_bucket(raw),
+                started=datetime.fromisoformat(raw['run_started_at']),
+            )
+            for raw in self._pages(f'repos/{CODE}/actions/runs?head_sha={head}', under='workflow_runs')
+            if raw['event'] == 'pull_request'
         ]
 
     def cancel(self, run: int) -> None:
         _ = self._send('POST', f'repos/{CODE}/actions/runs/{run}/cancel')
+
+    def rerun(self, run: int) -> None:
+        _ = self._send('POST', f'repos/{CODE}/actions/runs/{run}/rerun')
 
     def close(self, number: int, comment: str) -> None:
         if not said(self, number, comment):

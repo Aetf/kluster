@@ -1163,10 +1163,9 @@ a live dispatch names the branch (framework/dispatch.md §2.1).
     copy that does not hold the forge's `main`
     ([framework/pulumi.md](framework/pulumi.md) §3.4), and a workspace
     under `.claude/` as well, so the branch is first rebased onto the
-    forge's `main` and pushed, as the merging dispatcher's rebase does
-    ([framework/dispatch.md](framework/dispatch.md) §2 rule 4), and the
-    checkout's working copy, whatever it holds, is then carried onto it
-    rather than replaced, with `<branch>` the pull request's:
+    forge's `main` and pushed, and the checkout's working copy, whatever
+    it holds, is then carried onto it rather than replaced, with
+    `<branch>` the pull request's:
 
         jj rebase -b @ -d <branch>
 
