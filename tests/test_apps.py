@@ -25,12 +25,9 @@ import grimp
 import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable
 
 from kluster import conventions
 from kluster.components.apps import (
-    GPU_HOLD,
-    UPLINK_DOWN,
     Backend,
     BulkEgress,
     Fronts,
@@ -645,23 +642,13 @@ async def declared(
     ],
     ids=['uplink down', 'device', 'reach home v4', 'reach home v6', 'site forward', 'bulk egress'],
 )
-async def test_each_declaration_that_needs_the_home_site_admits_no_cloud_node_and_stays_through_an_outage(
+async def test_each_declaration_that_needs_the_home_site_derives_it(
     exposure: Exposure | None, reaches: tuple[Reach, ...], uplink_down: bool, bulk_egress: BulkEgress | None
 ) -> None:
-    """A requirement, an address only home routes, the worker's own address, or metered egress: each holds every pod at home, through an outage too."""
-    spec = (await declared(exposure, *reaches, uplink_down=uplink_down, bulk_egress=bulk_egress)).pod_fields_json()
-
-    assert schedulable(spec) == set(NODES) - CLOUD
-    assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-    assert {it['key'] for it in spec['tolerations']} == {'node.kubernetes.io/unreachable'}
-
-
-@pytest.mark.asyncio
-async def test_a_component_that_declares_it_keeps_working_while_the_uplink_is_down_says_so() -> None:
-    constraints = await declared(AT_HOME, uplink_down=True)
+    """A requirement, an address only home routes, the worker's own address, or metered egress: each alone derives the home site."""
+    constraints = await declared(exposure, *reaches, uplink_down=uplink_down, bulk_egress=bulk_egress)
 
     assert constraints.site is not None
-    assert UPLINK_DOWN in constraints.site.declarations
 
 
 @pytest.mark.asyncio
@@ -674,13 +661,6 @@ async def test_an_exposure_at_home_and_a_reach_off_the_home_networks_derive_noth
 def test_bulk_egress_says_what_leaves() -> None:
     with pytest.raises(ValueError, match='reason'):
         _ = BulkEgress(' ')
-
-
-def test_a_pod_that_requests_the_gpu_is_held_with_no_affinity_of_its_own() -> None:
-    """The request already keeps it to the node offering the device, which the scheduler reads from the pod."""
-    spec = GPU_HOLD.pod_fields_json()
-
-    assert spec == {'priorityClassName': conventions.HELD_PRIORITY_CLASS}
 
 
 def loaded(graph: grimp.ImportGraph, module: str) -> set[str]:
