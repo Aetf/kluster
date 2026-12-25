@@ -417,10 +417,10 @@ def test_a_direct_name_resolves_through_no_proxied_record() -> None:
     assert _through_a_proxied_record(census, ('one.test',)) == ['direct.one.test']
 
 
-def _row_records(exposures: Iterable[routes.Exposure], anchor: str) -> tuple[Block, ...]:
-    """The records the census's rows publish, as blocks: each public name a CNAME to the anchor, direct where it says why."""
+def _row_records(exposures: Iterable[routes.Exposure]) -> tuple[Block, ...]:
+    """The records the census's rows publish, as blocks: each public name a CNAME to its front, direct where it says why."""
     return tuple(
-        Block((name.zone,), (cname(name.host, anchor, unproxied=name.unproxied),))
+        Block((name.zone,), (cname(name.host, name.front.name, unproxied=name.unproxied),))
         for name in routes.public_names(exposures)
     )
 
@@ -428,22 +428,29 @@ def _row_records(exposures: Iterable[routes.Exposure], anchor: str) -> tuple[Blo
 def test_a_direct_row_resolves_through_no_proxied_record() -> None:
     """A row published direct holds the chain relation the blocks do, through the front it aliases.
 
-    Its name is a CNAME to the cluster's front, so its reason holds only while
-    the front is direct as well. Checked against the program's own front,
-    and against a front declared proxied, which makes the direct row's
-    reason false.
+    Its name is a CNAME to a front, the cluster's or the home site's, so its
+    reason holds only while that front is direct as well. Checked against the
+    program's own records, and against fronts declared proxied, which makes
+    each direct row's reason false.
     """
     primary = conventions.ZONE_PRIMARY
-    front = conventions.FRONT_CLUSTER.name
+    zones = (primary, conventions.ZONE_SHORT)
     census = (
         routes.Exposure(routes=(routes.Route('photos', internet=routes.Direct('uploads'), lan=routes.REWRITE),)),
+        routes.Exposure(routes=(routes.Route('files', internet=routes.SiteForward()),)),
         routes.Exposure(routes=(routes.Route('auth', internet=routes.PROXIED),)),
     )
-    proxied_front = Block(conventions.PRIMARY_ONLY, (a(conventions.FRONT_CLUSTER.label, '203.0.113.10'),))
+    proxied_fronts = tuple(
+        Block((front.zone,), (a(front.label, '203.0.113.10'),))
+        for front in (conventions.FRONT_CLUSTER, conventions.FRONT_HOME)
+    )
 
-    assert _through_a_proxied_record((*_blocks(), *_row_records(routes.EXPOSURES.values(), front)), [primary]) == []
-    assert _through_a_proxied_record((*_blocks(), *_row_records(census, front)), [primary]) == []
-    assert _through_a_proxied_record((proxied_front, *_row_records(census, front)), [primary]) == [f'photos.{primary}']
+    assert _through_a_proxied_record((*_blocks(), *_row_records(routes.EXPOSURES.values())), zones) == []
+    assert _through_a_proxied_record((*_blocks(), *_row_records(census)), zones) == []
+    assert _through_a_proxied_record((*proxied_fronts, *_row_records(census)), zones) == [
+        f'files.{primary}',
+        f'photos.{primary}',
+    ]
 
 
 def _proxied_where_the_edge_cannot_reach(blocks: Iterable[Block]) -> list[str]:

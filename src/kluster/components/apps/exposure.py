@@ -6,26 +6,26 @@ that says how it is reached, and its component makes one call for it,
 (declarative/dns.md §5, rfc-008 §4.1):
 
 -   for each `Route`, its `HTTPRoute`s (`route`): one per Gateway the row
-    sets, the gate on `internet`'s alone, and the redirect of a bare name;
--   for each `PortRedirect`, one `HTTPRoute` per Gateway the row sets, which
+    is on, the gate on `internet`'s alone, and the redirect of a bare name;
+-   for each `PortRedirect`, one `HTTPRoute` per Gateway the row is on, which
     answers every request on its name with a redirect to its raw port and
     forwards to nothing (`redirect_routes`);
 -   for each `Apex`, one `HTTPRoute` at `internet-gw`'s apex listeners, and
     one `Apex` row to an exposure;
--   for each `Port`, one LoadBalancer Service per Gateway it sets, at that
+-   for each `Port`, one LoadBalancer Service per Gateway it is on, at that
     front's addresses (`port`), and one allow admitting the world on the
     port and its transports alone; the names a client dials it at are
     `dialed_names`, which a component that names the port to a client, or
     certifies it, reads;
 -   for each name the exposure publishes (`conventions.routes.public_names`),
-    one CNAME to the cluster's front in its zone, proxied exactly where its
-    row is (`public_records`).
+    one CNAME in its zone to the front its row is at, proxied exactly where
+    its row is (`public_records`).
 
-Each of a row's three fields, `internet`, `lan` and `media`, is one Gateway
-(`row_gateways`). A route attaches to its Gateway by hostname, on the
-zone's wildcard listener, or by name to a listener a row asks for; the
-listeners and their names are the Gateways'
-(`kluster.components.cilium.gateways`).
+Each of a row's three fields, `internet`, `lan` and `media`, is an audience,
+and the row is on one Gateway of each it sets (`row_gateways`). A route
+attaches to its Gateway by hostname, on the zone's wildcard listener, or by
+name to a listener a row asks for; the listeners and their names are the
+Gateways' (`kluster.components.cilium.gateways`).
 
 A `Passthrough` row is refused, naming its host: Cilium drops a TLS
 passthrough listener together with the zone's wildcard listener on the same
@@ -89,12 +89,14 @@ from kluster.conventions.routes import (
     Balancer,
     Bare,
     Dedicated,
+    Direct,
     Exposure,
     Gate,
     Held,
     Passthrough,
     Port,
     PortRedirect,
+    Proxied,
     Route,
     SiteForward,
     Vip,
@@ -225,18 +227,25 @@ _GATE_REQUEST_HEADERS: Mapping[Gate, tuple[str, ...]] = {
 }
 
 
-#: Each Gateway and the field of a row that is it, `internet` first; a raw
-#: port's Service at a Gateway is named after the field.
-_SIDE: Mapping[str, Literal['internet', 'lan', 'media']] = {
-    conventions.GATEWAY_INTERNET: 'internet',
-    conventions.GATEWAY_LAN: 'lan',
-    conventions.GATEWAY_MEDIA: 'media',
-}
-
-
 def row_gateways(row: Route | Passthrough | PortRedirect | Port) -> tuple[str, ...]:
-    """The Gateways a row sets, `internet` first: each of the three fields is one Gateway (`_SIDE`)."""
-    return tuple(gateway for gateway, side in _SIDE.items() if getattr(row, side) is not None)
+    """The Gateways a row is on: one for each audience it sets, `internet`'s first.
+
+    `internet` has two, and the field's value names one of them, so no row is
+    on both.
+    """
+    gateways: list[str] = []
+    match row.internet:
+        case Proxied() | Direct() | Balancer() | Dedicated():
+            gateways.append(conventions.GATEWAY_INTERNET)
+        case SiteForward():
+            gateways.append(conventions.GATEWAY_WAN)
+        case None:
+            pass
+    if row.lan is not None:
+        gateways.append(conventions.GATEWAY_LAN)
+    if row.media is not None:
+        gateways.append(conventions.GATEWAY_MEDIA)
+    return tuple(gateways)
 
 
 def gate_filter(gate: Gate) -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
@@ -358,7 +367,7 @@ def redirect_routes(
     namespace: pulumi.Input[str],
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
-    """The `HTTPRoute`s of one `PortRedirect` row: one per Gateway it sets, each a `308` to the row's port.
+    """The `HTTPRoute`s of one `PortRedirect` row: one per Gateway it is on, each a `308` to the row's port.
 
     Each attaches to its Gateway by hostname, on the primary zone's wildcard
     listener, as a `Route` in the primary does, and answers every request on
@@ -425,16 +434,16 @@ def route(
     backend: Backend,
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
-    """The `HTTPRoute`s of one route row: one per Gateway the row sets, and the redirect of a bare name.
+    """The `HTTPRoute`s of one route row: one per Gateway the row is on, and the redirect of a bare name.
 
     Each route names the row's host in each of its zones and attaches to its
     Gateway by hostname, which picks out that zone's wildcard listener
     (rfc-007 §5.2). **The gate is `internet`'s alone**: a gated row puts the
-    authentication filter ahead of the backend on that route, whichever way
-    its name is published, and on no other, since the home has no gate
-    (dns.md §5), so a gated name's home side is answered ungated. Every route
-    that forwards a request without a gate removes the portal's identity
-    headers from it (`identity_stripped`). A `Bare` home side adds one more
+    authentication filter ahead of the backend on the route at the Gateway
+    of that audience, whichever of them the row is on, and on no other, since
+    the home has no gate (dns.md §5), so a gated name's home side is answered
+    ungated. Every route that forwards a request without a gate removes the
+    portal's identity headers from it (`identity_stripped`). A `Bare` home side adds one more
     route on `lan-gw`: the row's bare names (`bare_names`), each at that
     Gateway's plain HTTP listener for it (`bare_listener`), answered with a
     redirect to the name in the row's first zone over HTTPS, since a bare
@@ -465,7 +474,7 @@ def route(
         for path in row.paths
     ] or None
     for gateway in row_gateways(row):
-        gate = row.gate if gateway == conventions.GATEWAY_INTERNET else None
+        gate = row.gate if conventions.GATEWAYS[gateway].audience == 'internet' else None
         _ = crds.gateway.v1.HTTPRoute(
             f'{resource_name}-{gateway}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),
@@ -544,59 +553,38 @@ class Fronts:
 
 @dataclass(frozen=True, kw_only=True)
 class _Front:
-    """Where one Gateway's Service of a raw port sits: its pool, its addresses and families, and what it shares."""
+    """The addresses a raw port's Service asks for at one Gateway, all of which that Gateway holds, and their families."""
 
-    pool: str
     addresses: pulumi.Input[Sequence[str]]
     families: _Families
-    sharing: Mapping[str, str]
 
 
 def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
-    """The front a row sets on `gateway`, from its field's value."""
-    lan = conventions.LAN_POOL
-    if gateway == conventions.GATEWAY_INTERNET:
-        match row.internet:
-            case Balancer():
-                return _Front(
-                    pool=conventions.POOL_INTERNET,
-                    addresses=async_output(lambda: gateway_addresses(fronts.internet)),
-                    families=_DUAL,
-                    sharing=sharing_annotations(gateway),
-                )
-            case Dedicated():
-                # The node's own address, which `internet-gw` already holds,
-                # so the Service shares it under the Gateway's key.
-                return _Front(
-                    pool=conventions.POOL_INTERNET,
-                    addresses=pulumi.Output.from_input(fronts.internet.node_private_ips).apply(
-                        lambda addresses: [addresses[conventions.DEDICATED_VIP_NODE]]
-                    ),
-                    families=_IPV4,
-                    sharing=sharing_annotations(gateway),
-                )
-            case SiteForward():
-                # The worker's own addresses, which `wan-gw` already holds, so
-                # the Service shares them under that Gateway's key.
-                return _Front(
-                    pool=conventions.POOL_WORKER,
-                    addresses=pulumi.Output.from_input(fronts.worker_gua).apply(
-                        lambda gua: [str(conventions.HOMELAB_NODE_IPV4), gua]
-                    ),
-                    families=_DUAL,
-                    sharing=sharing_annotations(conventions.GATEWAY_WAN),
-                )
-            case None:
-                raise ValueError(f'the port {row.name!r} sets no `internet` side')
-    # A heard side is served at its Gateway's VIP as a `Vip` is: the relay on
-    # the host sends what it hears there.
-    vip = lan.default_vip if gateway == conventions.GATEWAY_LAN else lan.media_vip
-    return _Front(
-        pool=lan.name,
-        addresses=[str(vip.v4), str(vip.v6)],
-        families=_DUAL,
-        sharing=sharing_annotations(gateway),
-    )
+    """Where a row is served at `gateway`: at its one VIP, or at the addresses the row's `internet` value names."""
+    vip = conventions.GATEWAYS[gateway].vip
+    if vip is not None:
+        # A heard side is served at its Gateway's VIP as a `Vip` is: the relay
+        # on the host sends what it hears there.
+        return _Front(addresses=[str(vip.v4), str(vip.v6)], families=_DUAL)
+    match row.internet:
+        case Balancer():
+            return _Front(addresses=async_output(lambda: gateway_addresses(fronts.internet)), families=_DUAL)
+        case Dedicated():
+            return _Front(
+                addresses=pulumi.Output.from_input(fronts.internet.node_private_ips).apply(
+                    lambda addresses: [addresses[conventions.DEDICATED_VIP_NODE]]
+                ),
+                families=_IPV4,
+            )
+        case SiteForward():
+            return _Front(
+                addresses=pulumi.Output.from_input(fronts.worker_gua).apply(
+                    lambda gua: [str(conventions.HOMELAB_NODE_IPV4), gua]
+                ),
+                families=_DUAL,
+            )
+        case None:
+            raise ValueError(f'the port {row.name!r} sets no `internet` side')
 
 
 def dialed_names(row: Port) -> tuple[str, ...]:
@@ -622,23 +610,21 @@ def port(
     fronts: Fronts,
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
-    """A raw port: one LoadBalancer Service for each Gateway the row sets, and one allow for the world.
+    """A raw port: one LoadBalancer Service for each Gateway the row is on, and one allow for the world.
 
-    Each Service sits at its front's addresses, asked for by name, in its
-    front's pool:
+    Each Service is named after the Gateway's audience, and asks by name for
+    addresses the Gateway holds, in the Gateway's pool and under its sharing
+    key, so no address is added: ports tell the Services apart (rfc-008
+    §4.1). The addresses are:
 
-    -   a `Balancer` front at the `internet` pool's node addresses and the
-        balancer's two, both families required, under `internet-gw`'s
-        sharing key; the balancer's listener for it is `physical`'s;
-    -   a `Dedicated` front at the dedicated VIP's node's private address
-        alone, which is IPv4 and which OCI maps the reserved address onto,
-        under `internet-gw`'s sharing key, since the Gateway sits there too;
-    -   a `SiteForward` front at the worker's own two addresses, in the
-        worker's pool, where the site's forward and pinhole end, under
-        `wan-gw`'s sharing key, since that Gateway sits there too;
-    -   a home side, `Vip` or `Heard`, at its Gateway's VIP, under that
-        Gateway's sharing key, so no address is added: ports tell the
-        Services apart (rfc-008 §4.1).
+    -   for a `Balancer` front the `internet` pool's node addresses and the
+        balancer's two, both families required; the balancer's listener for
+        it is `physical`'s;
+    -   for a `Dedicated` front the dedicated VIP's node's private address
+        alone, which is IPv4 and which OCI maps the reserved address onto;
+    -   for a `SiteForward` front the worker's own two, where the site's
+        forward and pinhole end;
+    -   for a home side, `Vip` or `Heard`, its Gateway's VIP.
 
     Every one takes `Cluster` and allocates no node port: LB IPAM shares an
     address only between Services of one policy, which the Gateways' is, and
@@ -669,17 +655,18 @@ def port(
         )
     for gateway in row_gateways(row):
         front = _front(row, gateway, fronts)
-        side = _SIDE[gateway]
+        entry = conventions.GATEWAYS[gateway]
+        side = entry.audience
         annotations: pulumi.Input[Mapping[str, pulumi.Input[str]]] = {
             LB_IPAM_IPS: pulumi.Output.from_input(front.addresses).apply(','.join),
-            **front.sharing,
+            **sharing_annotations(gateway),
         }
         _ = k8s.core.v1.Service(
             f'{resource_name}-{side}',
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=f'{row.name}-{side}',
                 namespace=namespace,
-                labels=lb_pool_labels(front.pool),
+                labels=lb_pool_labels(entry.pool),
                 annotations=annotations,
             ),
             spec=k8s.core.v1.ServiceSpecArgs(
@@ -771,19 +758,18 @@ def public_records(
     zone_ids: pulumi.Input[Mapping[str, str]],
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
-    """One CNAME to the cluster's front for each name the exposure publishes, in that name's zone.
+    """One CNAME for each name the exposure publishes, in that name's zone, to the name of the front its row is at.
 
-    The front's name, `conventions.FRONT_CLUSTER`, is the target whatever zone
-    the record is in: the `dns` stack declares it in the primary zone alone
-    (declarative/dns.md §2).
+    A front has one name, in one zone, which is the target whatever zone the
+    record is in (`conventions.dns.FrontName`, declarative/dns.md §2).
 
     The names are `conventions.routes.public_names` over this exposure alone:
     a row by name on `internet` publishes its host in each of its zones, a
     raw port's `Host` its label in the primary, a held row and an
-    `Apex` nothing. Each record is proxied exactly where its row is, `Direct`
-    and a raw port's host going past the proxy (declarative/dns.md §2), and
-    its TTL is Cloudflare's automatic one: the front's records carry the short
-    TTL an address that moves needs.
+    `Apex` nothing. Each record is proxied exactly where its row is, `Direct`,
+    `SiteForward` and a raw port's host going past the proxy
+    (declarative/dns.md §2), and its TTL is Cloudflare's automatic one: the
+    front's records carry the short TTL an address that moves needs.
 
     :param resource_name: The logical name, which carries the declaring
         component's name; each record's is this with its name.
@@ -795,7 +781,7 @@ def public_records(
     """
     ids = pulumi.Output.from_input(zone_ids)
     for name in public_names((exposure,)):
-        record = cname(name.host, conventions.FRONT_CLUSTER.name, unproxied=name.unproxied, comment=_record_comment())
+        record = cname(name.host, name.front.name, unproxied=name.unproxied, comment=_record_comment())
         _ = dns_record(
             f'{resource_name}-record-{record.fqdn(name.zone)}',
             record,

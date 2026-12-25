@@ -5,11 +5,13 @@ An application's exposure answers the two questions cluster/architecture.md
 three peers, `internet`, `lan` and `media`, the same fields on every row where
 they mean something. How is the row's type: a `Route`, a `Passthrough` or a
 `PortRedirect` goes through a Gateway's proxy, by name, and a `Port` is raw, at
-a Gateway's address. Setting a field chooses that Gateway, and the field's type
-carries what only that Gateway and that way of reaching it mean, so a
-combination that means nothing cannot be written (declarative/dns.md §5). What
-a type cannot say is refused where the row is constructed, so a census that
-holds one does not load.
+a Gateway's address. A field that is set puts the row on one Gateway of that
+audience. `internet` has two, the cluster's and the home site's, and the
+field's value says which: `SiteForward` is the home site's, and every other
+value the cluster's. The field's type carries what only that audience and that
+way of reaching it mean, so a combination that means nothing cannot be written
+(declarative/dns.md §5). What a type cannot say is refused where the row is
+constructed, so a census that holds one does not load.
 
 `EXPOSURES` maps each application to its exposure, and it is the census: the
 rows `dns`, `physical` and `k8s-base` read derive from it, and an application's
@@ -27,9 +29,9 @@ program reads each:
     answers: `dns` addresses each at the balancer, where `k8s-base` gives each
     a listener.
 -   **The public names** (`public_names`), each name the census publishes a
-    record for and whether that record is proxied, which the stack that
-    declares each application publishes and the `dns` stack's records are
-    held against.
+    record for, the front that record leads to and whether it is proxied,
+    which the stack that declares each application publishes and the `dns`
+    stack's records are held against.
 -   **The raw ports** (`ports`), which `physical` reads for the balancer's
     listeners and the site's forward and pinhole, and `apps` for the
     Services.
@@ -56,7 +58,7 @@ from ipaddress import IPv4Address
 from types import MappingProxyType
 
 from kluster.conventions.cluster import MONITORING_NAMESPACE, Transports
-from kluster.conventions.dns import PRIMARY_ONLY, WEB_ZONES, ZONE_PRIMARY
+from kluster.conventions.dns import FRONT_CLUSTER, FRONT_HOME, PRIMARY_ONLY, WEB_ZONES, ZONE_PRIMARY, FrontName
 from kluster.conventions.homelab import HOMELAB_HOST_LEG_IPV4
 from kluster.conventions.identity import LABEL_DOMAIN
 from kluster.conventions.site import HOME_ASSISTANT, HOME_ASSISTANT_PORT, UPS_CARD
@@ -69,6 +71,7 @@ __all__ = (
     'RAW_PORT',
     'REWRITE',
     'ROUTE_LABEL',
+    'SITE_FORWARD',
     'Answers',
     'Apex',
     'Balancer',
@@ -135,12 +138,12 @@ class Gate(Enum):
 
 @dataclass(frozen=True)
 class Proxied:
-    """On `internet`: published behind the proxy."""
+    """On `internet`: at the cluster's front, published behind the proxy."""
 
 
 @dataclass(frozen=True)
 class Direct:
-    """On `internet`: published past the proxy, and why (declarative/dns.md §2)."""
+    """On `internet`: at the cluster's front, published past the proxy, and why (declarative/dns.md §2)."""
 
     reason: str
 
@@ -184,7 +187,7 @@ BARE = Bare()
 
 
 def _refuse_sides(lan: object, media: object, *, what: str) -> None:
-    """Refuse a row on no Gateway, or on both home Gateways.
+    """Refuse a row on both home Gateways.
 
     A host has one rewrite, and the media VIP already answers every home
     network the LAN VIP does, so a row on `media` serves the whole home.
@@ -220,18 +223,18 @@ _LONGEST_PATH = 1024
 
 @dataclass(frozen=True)
 class Route:
-    """An application reached over HTTPS by name, on the Gateways it sets."""
+    """An application reached over HTTPS by name, by the audiences it sets."""
 
     host: str
     """The label, relative to each zone it is published in."""
-    internet: Proxied | Direct | None = None
+    internet: Proxied | Direct | SiteForward | None = None
     lan: Rewrite | Bare | None = None
     media: Rewrite | None = None
     gate: Gate | None = None
     """What the gate asks the portal for, on `internet`; `None` for no gate.
-    It is independent of how `internet` publishes the name, behind the proxy
-    or past it, since the Gateway asks the portal whichever way a request came
-    (declarative/dns.md §5)."""
+    It is independent of the value of `internet`: either front of that
+    audience asks the portal, whichever way a request came (declarative/dns.md
+    §5)."""
     zones: tuple[str, ...] = PRIMARY_ONLY
     """Which zones serve the application. The default is the primary alone: a
     name costs a certificate in every zone it is published in, so a row names
@@ -245,7 +248,7 @@ class Route:
     (`kluster.lib.monitoring.readings.HELD_OPEN`)."""
     paths: tuple[str, ...] = ()
     """The paths the name is answered at, each matched whole, on every Gateway
-    the row sets, gated or not; any other path is answered `404` there. Empty,
+    the row is on, gated or not; any other path is answered `404` there. Empty,
     as for most applications, admits every path. An application whose server
     answers something the row is not to publish, a health answer among it,
     names what it does publish."""
@@ -254,7 +257,7 @@ class Route:
         what = f'the route {self.host!r}'
         _refuse_name(self.host, what='a route')
         if self.internet is None and self.lan is None and self.media is None:
-            raise ValueError(f'{what} sets no Gateway')
+            raise ValueError(f'{what} sets none of `internet`, `lan` and `media`, so nobody reaches it')
         _refuse_sides(self.lan, self.media, what=what)
         if self.gate is not None and self.internet is None:
             raise ValueError(f'{what} has a gate and is not on `internet`; the home has no gate')
@@ -286,7 +289,7 @@ class Passthrough:
         what = f'the passthrough {self.host!r}'
         _refuse_name(self.host, what='a passthrough')
         if self.internet is None and self.lan is None and self.media is None:
-            raise ValueError(f'{what} sets no Gateway')
+            raise ValueError(f'{what} sets none of `internet`, `lan` and `media`, so nobody reaches it')
         _refuse_sides(self.lan, self.media, what=what)
 
     @property
@@ -306,7 +309,7 @@ class PortRedirect:
     asks the portal nothing. What the client presents only to the pod, a
     client certificate, it presents on the second leg, where the pod asks for
     it. The port is a `Port` of the same exposure that serves every Gateway
-    the redirect sets at the redirect's host, which `Exposure` holds.
+    the redirect is on at the redirect's host, which `Exposure` holds.
 
     **It is a removable layer.** A pod that terminates its own TLS on 443 is a
     `Passthrough`, which no Gateway carries at the pinned Cilium, since
@@ -364,7 +367,7 @@ class PortRedirect:
         _refuse_name(self.host, what='a redirect')
         _refuse_port(self.port, what=what)
         if self.internet is None and self.lan is None and self.media is None:
-            raise ValueError(f'{what} sets no Gateway')
+            raise ValueError(f'{what} sets none of `internet`, `lan` and `media`, so nobody reaches it')
         _refuse_sides(self.lan, self.media, what=what)
 
     @property
@@ -437,7 +440,13 @@ class Dedicated:
 
 @dataclass(frozen=True)
 class SiteForward:
-    """`internet` through the home site's forward and pinhole, to the worker's own address."""
+    """On `internet`: at the home site's front, the worker's own addresses, past every cloud node and the proxy.
+
+    A `Route` is answered there by `wan-gw`, behind its gate, and its name is
+    published at the front's (`conventions.FRONT_HOME`). A `Port` is answered
+    there by its Service, beside that Gateway, through the forward and the
+    pinhole `physical` declares for it.
+    """
 
 
 @dataclass(frozen=True)
@@ -466,7 +475,7 @@ class Heard:
 
 @dataclass(frozen=True)
 class Port:
-    """A raw port, at the addresses of the Gateways it sets."""
+    """A raw port, at the addresses of the Gateways it is on."""
 
     name: str
     """What the port serves, never its number: what is declared for it is
@@ -483,7 +492,7 @@ class Port:
             raise ValueError('a raw port has no name, and what is declared for it is named after it')
         _refuse_port(self.port, what=what)
         if self.internet is None and self.lan is None and self.media is None:
-            raise ValueError(f'{what} sets no Gateway')
+            raise ValueError(f'{what} sets none of `internet`, `lan` and `media`, so nobody reaches it')
         _refuse_sides(self.lan, self.media, what=what)
         heard = isinstance(self.lan, Heard) or isinstance(self.media, Heard)
         if heard and self.transports is not Transports.UDP:
@@ -522,7 +531,7 @@ class Exposure:
         ):
             raise ValueError("a device's relay forwards to one port, so it backs `Route`s alone")
         named = [row for row in map(unwrapped, self.routes) if isinstance(row, Route)]
-        # A route sets some Gateway, so one with no home side is on `internet` alone.
+        # A route sets some audience, so one with no home side is on `internet` alone.
         internet_alone = [row.host for row in named if row.lan is None and row.media is None]
         home_alone = [row.host for row in named if row.internet is None]
         if internet_alone and home_alone:
@@ -534,7 +543,7 @@ class Exposure:
             if isinstance(row, PortRedirect) and not any(_lands(port, row) for port in self.ports):
                 raise ValueError(
                     f'the redirect {row.host!r} sends a client to port {row.port}, which no TCP port of its exposure '
-                    f'serves at {row.host!r} on every Gateway the redirect sets'
+                    f'serves at {row.host!r} on every Gateway the redirect is on'
                 )
 
 
@@ -773,42 +782,52 @@ def apex_zones(exposures: Iterable[Exposure] | None = None) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class PublicName:
-    """One name the census publishes a record for: a CNAME to the cluster's front, in one zone."""
+    """One name the census publishes a record for: a CNAME to a front's name, in one zone."""
 
     host: str
     zone: str
+    front: FrontName
     unproxied: str
     """Why the record is published past the proxy; empty where it is proxied."""
 
 
 #: Why a raw port's name is published direct.
 RAW_PORT = 'a raw port, which the proxy does not carry'
+#: Why a name at the home site's front is published direct.
+SITE_FORWARD = "served at the home site's own address, which a client reaches past the proxy"
 
 
 def _published(exposure: Exposure) -> Iterator[PublicName]:
     for row in exposure.routes:
         if isinstance(row, Held | Apex):
             continue
-        if isinstance(row.internet, Proxied):
-            yield from (PublicName(row.host, zone, '') for zone in row.zones)
-        elif isinstance(row.internet, Direct):
-            yield from (PublicName(row.host, zone, row.internet.reason) for zone in row.zones)
+        match row.internet:
+            case Proxied():
+                front, unproxied = FRONT_CLUSTER, ''
+            case Direct(reason):
+                front, unproxied = FRONT_CLUSTER, reason
+            case SiteForward():
+                front, unproxied = FRONT_HOME, SITE_FORWARD
+            case None:
+                continue
+        yield from (PublicName(row.host, zone, front, unproxied) for zone in row.zones)
     for port in exposure.ports:
         if isinstance(port.internet, Balancer):
             for host in port.internet.hosts:
                 if isinstance(host, Host):
-                    yield PublicName(host.label, ZONE_PRIMARY, RAW_PORT)
+                    yield PublicName(host.label, ZONE_PRIMARY, FRONT_CLUSTER, RAW_PORT)
 
 
 def public_names(exposures: Iterable[Exposure] | None = None) -> tuple[PublicName, ...]:
     """Every name the census publishes, once each, in census order.
 
-    A row by name on `internet` publishes its host in each of its zones, and
-    a raw port's `Host` in the primary; a held row publishes nothing, and an `Apex`
-    nothing either, since its address is the `dns` stack's web origin. Rows
-    that share a host publish one record: the first row's, which the census
-    invariants hold to be direct wherever a `Host` shares it (rfc-008 §4.1,
-    "one host, one answer").
+    A row by name on `internet` publishes its host in each of its zones, at
+    the front its value names, and a raw port's `Host` in the primary, at the
+    cluster's; a held row publishes nothing, and an `Apex` nothing either,
+    since its address is the `dns` stack's web origin. Rows that share a host
+    publish one record: the first row's, which the census invariants hold to
+    be direct and at the cluster's front wherever a `Host` shares it (rfc-008
+    §4.1, "one host, one answer").
     """
     names: dict[tuple[str, str], PublicName] = {}
     for exposure in _census(exposures):

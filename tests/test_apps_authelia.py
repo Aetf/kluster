@@ -808,7 +808,7 @@ def test_the_canary_requests_its_route_and_is_held_to_the_portal_it_is_sent_to(p
 
 
 def test_the_canary_is_handed_no_address_the_cluster_answers_itself(portal: Recorder) -> None:
-    """A request at a Gateway's address is answered on the canary's own node, by an Envoy no visitor from the internet reaches."""
+    """A request at a Gateway's address is answered on the canary's own node, by an Envoy no visitor to the cluster's front reaches."""
     internet = FRONTS.internet
     answered = {
         *cast('Mapping[str, str]', internet.node_private_ips).values(),

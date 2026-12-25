@@ -991,14 +991,16 @@ def test_a_device_backs_a_held_route() -> None:
 def test_each_shape_publishes_the_records_its_internet_side_states() -> None:
     """A row of each shape, and the public names it implies, against literals.
 
-    A row on `internet` publishes a CNAME in each zone it names, proxied or
-    direct with its reason; a raw port's host is published direct, in the
+    A row on `internet` publishes a CNAME in each zone it names, to the
+    cluster's front, proxied or direct with its reason, or to the home
+    site's, direct; a raw port's host is published direct, in the
     primary. A held row, an apex, a row on a home Gateway alone, and a heard
     side publish none, and rows that share a host publish one record.
     """
     census = _of(
         routes.Route('www', internet=routes.PROXIED, zones=conventions.WEB_ZONES),
         routes.Route('photos', internet=routes.Direct('uploads'), lan=routes.REWRITE),
+        routes.Route('files', internet=routes.SiteForward(), lan=routes.REWRITE),
         routes.Route('go', lan=routes.BARE),
         routes.Apex(conventions.WEB_ZONES),
         routes.Held(routes.Route('auth', internet=routes.PROXIED)),
@@ -1015,10 +1017,11 @@ def test_each_shape_publishes_the_records_its_internet_side_states() -> None:
     )
 
     assert routes.public_names(_census(census)) == (
-        routes.PublicName('www', 'unlimited-code.works', ''),
-        routes.PublicName('www', 'unlimitedcodeworks.xyz', ''),
-        routes.PublicName('photos', 'unlimited-code.works', 'uploads'),
-        routes.PublicName('syncapi', 'unlimited-code.works', 'client certificates'),
+        routes.PublicName('www', 'unlimited-code.works', conventions.FRONT_CLUSTER, ''),
+        routes.PublicName('www', 'unlimitedcodeworks.xyz', conventions.FRONT_CLUSTER, ''),
+        routes.PublicName('photos', 'unlimited-code.works', conventions.FRONT_CLUSTER, 'uploads'),
+        routes.PublicName('files', 'unlimited-code.works', conventions.FRONT_HOME, routes.SITE_FORWARD),
+        routes.PublicName('syncapi', 'unlimited-code.works', conventions.FRONT_CLUSTER, 'client certificates'),
     )
 
 
@@ -1027,7 +1030,9 @@ def test_a_redirect_publishes_its_host_direct_in_the_primary_and_a_held_one_noth
     published = routes.Exposure(routes=(_REDIRECT,), ports=(_TARGET,))
     held = routes.Exposure(routes=(routes.Held(_REDIRECT),), ports=(_TARGET,))
 
-    assert routes.public_names((published,)) == (routes.PublicName('find', conventions.ZONE_PRIMARY, 'a reason'),)
+    assert routes.public_names((published,)) == (
+        routes.PublicName('find', conventions.ZONE_PRIMARY, conventions.FRONT_CLUSTER, 'a reason'),
+    )
     assert routes.public_names((held,)) == ()
 
 
@@ -1191,16 +1196,17 @@ def test_the_balancers_names_are_distinct_and_fit_its_limit() -> None:
 
 # One host, one answer. Rows that share a host publish one record and one
 # rewrite, so they have to agree on both: a `Host` shares only with a row
-# published direct, since a proxied record would hide the raw port; every row
+# published direct at the cluster's front, since a proxied record would hide
+# the raw port and the home site's front has no such port; every row
 # with a home side, and every VIP host, answers at one VIP; and two rows by
 # name are two services on one name, whatever they set.
 
-#: What a claimant says of a shared name: whether it publishes a record and how
-#: (`None` for no record, else whether it is proxied), and the VIP a home
-#: client is answered with (`None` for none). `NEUTRAL` is a claimant that
+#: What a claimant says of a shared name: the record it publishes (`None` for
+#: none, else the front it leads to and whether it is proxied), and the VIP a
+#: home client is answered with (`None` for none). `NEUTRAL` is a claimant that
 #: says nothing of that half.
 NEUTRAL = 'neutral'
-type Side = str | bool | ipaddress.IPv4Address | None
+type Side = str | tuple[str, bool] | ipaddress.IPv4Address | None
 
 
 def _sharing(exposures: Iterable[routes.Exposure]) -> dict[tuple[str, str], list[tuple[str, Side, Side]]]:
@@ -1211,12 +1217,15 @@ def _sharing(exposures: Iterable[routes.Exposure]) -> dict[tuple[str, str], list
     for row, _ in _route_rows(census):
         if isinstance(row, routes.Apex):
             continue
-        record: Side = None if row.internet is None else isinstance(row.internet, routes.Proxied)
+        front = conventions.FRONT_HOME if isinstance(row.internet, routes.SiteForward) else conventions.FRONT_CLUSTER
+        record: Side = None if row.internet is None else (front.name, isinstance(row.internet, routes.Proxied))
         vip: Side = pool.default_vip.v4 if row.lan is not None else pool.media_vip.v4 if row.media is not None else None
         for zone in row.zones:
             claims.setdefault((row.host, zone), []).append(('by name', record, vip))
     for host, _ in _hosts(census):
-        claims.setdefault((host.label, conventions.ZONE_PRIMARY), []).append(('raw', False, NEUTRAL))
+        claims.setdefault((host.label, conventions.ZONE_PRIMARY), []).append(
+            ('raw', (conventions.FRONT_CLUSTER.name, False), NEUTRAL)
+        )
     for port in routes.ports(census):
         for side, vip in ((port.lan, pool.default_vip.v4), (port.media, pool.media_vip.v4)):
             if isinstance(side, routes.Vip):
@@ -1239,10 +1248,11 @@ def test_rows_that_share_a_host_give_it_one_record_and_one_rewrite() -> None:
     """The discovery server's redirect and its port, and the peer port, share `syncapi`, and agree on it.
 
     A raw port's host on a proxied name would publish the proxy's address for
-    a port the proxy does not carry, and a raw port at the LAN VIP for a name
-    the media VIP answers would rewrite one name to two addresses. Anything
-    else sharing a name, two routes on it included, is a second service on
-    it.
+    a port the proxy does not carry, one on a name at the home site's front
+    would publish that site's address for a port the balancer carries, and a
+    raw port at the LAN VIP for a name the media VIP answers would rewrite one
+    name to two addresses. Anything else sharing a name, two routes on it
+    included, is a second service on it.
     """
     discovery = routes.Exposure(
         routes=(routes.PortRedirect('syncapi', 8443, internet=REASON, lan=routes.REWRITE),),
@@ -1274,16 +1284,17 @@ def test_rows_that_share_a_host_give_it_one_record_and_one_rewrite() -> None:
             )
         )
     ) == [('tube', primary)]
-    assert _two_answers(
-        _census(
-            _of(
-                routes.Route('sync', internet=routes.PROXIED),
-                routes.Port(
-                    'sync', 22000, conventions.Transports.TCP, internet=routes.Balancer((routes.Host('sync'),))
-                ),
+    for internet in (routes.PROXIED, routes.SiteForward()):
+        assert _two_answers(
+            _census(
+                _of(
+                    routes.Route('sync', internet=internet),
+                    routes.Port(
+                        'sync', 22000, conventions.Transports.TCP, internet=routes.Balancer((routes.Host('sync'),))
+                    ),
+                )
             )
-        )
-    ) == [('sync', primary)]
+        ) == [('sync', primary)], internet
     assert _two_answers(
         _census(_of(routes.Route('auth', internet=routes.PROXIED), routes.Route('auth', internet=routes.PROXIED)))
     ) == [('auth', primary)]

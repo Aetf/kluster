@@ -504,8 +504,9 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     (physical/state-backend.md §3).
 -   **Anchors are declared in the primary zone only.** An app
     publishing in several zones gets a CNAME in each, and every one of
-    them targets `kluster.front.unlimited-code.works`, so an address
-    that moves changes none of them. The legacy VPS anchor
+    them that leads to the cluster targets
+    `kluster.front.unlimited-code.works`, so an address that moves
+    changes none of them. The legacy VPS anchor
     `archvps.hosts` is in the primary zone alone for the same reason:
     every CNAME that names the VPS, in every zone, targets that one
     record, and it goes before the machine is cancelled.
@@ -557,9 +558,10 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     client, whose resolver is alice or bob for every name, gets the
     rule's answer too, and every other device resolves the block
     through the public records.
--   **Apps are CNAMEs to the front**: `<app>.<zone>` → `kluster.front.…`
-    declared inside the app component. An address that moves touches
-    the records of the front and of the served apexes, previewed in
+-   **Apps are CNAMEs to a front**: `<app>.<zone>` → `kluster.front.…`,
+    or the home's front for a row at it (§5), declared inside the app
+    component. An address of the cluster's that moves touches the
+    records of `kluster.front` and of the served apexes, previewed in
     `dns`, and no application's record.
 -   **A public record needs a listener and a certificate.** A public
     record is published in a zone only where a listener and a
@@ -949,22 +951,36 @@ mean something. *How* is the row's type:
 
 | Row | What it is | `internet` | `lan` | `media` |
 | --- | --- | --- | --- | --- |
-| a `Route` | HTTPS by name, in each zone it names, with an optional gate on `internet` | `Proxied`, or `Direct`, with its reason | `Rewrite`, or `Bare` | `Rewrite` |
+| a `Route` | HTTPS by name, in each zone it names, with an optional gate on `internet` | `Proxied`, `Direct` with its reason, or `SiteForward` | `Rewrite`, or `Bare` | `Rewrite` |
 | a `Passthrough` | TLS the pod terminates, on 443, by name, in the primary | `Direct` | `Rewrite` | `Rewrite` |
 | a `PortRedirect` | HTTPS on 443, by name, in the primary, answered with a redirect to the same name at a raw port of its exposure | `Direct` | `Rewrite` | `Rewrite` |
 | an `Apex` | a website's apex, in each zone it names | set by the type, its address the web origin's (§2) | none | none |
 | a `Port` | a raw port, at a Gateway's address | `Balancer`, with the names it is dialed at, `Dedicated` or `SiteForward` | `Vip`, with its name, or `Heard` | `Vip`, or `Heard` |
 
-Setting a field chooses that Gateway, and the field's type carries what
-only that Gateway and that way of reaching it mean, so a combination
+A field that is set puts the row on one Gateway of that audience
+(`conventions.GATEWAYS`): `lan` on `lan-gw`, `media` on `media-gw`, and
+`internet` on the one its value names. The field's type carries what
+only that audience and that way of reaching it mean, so a combination
 that means nothing cannot be written: a reason to publish direct is a
 value of `internet` alone, a gate a field of a `Route` alone, a bare
 name a value of `lan` on a `Route`, a heard
-side a value of a home field on a `Port`, and one Gateway on a row is
-one field. The rule behind the shape is style/pulumi.md's ("Data").
+side a value of a home field on a `Port`, and a row at the cluster's
+front and the home's at once is two values of one field. The rule
+behind the shape is style/pulumi.md's ("Data").
+
+**The value of `internet` says which front the internet reaches the row
+at.** `SiteForward` is the home site's, the worker's own addresses,
+which a client reaches past every cloud node and past Cloudflare: a
+`Route` is answered there by `wan-gw`, behind the row's gate, and a
+`Port` by its Service, beside that Gateway. Every other value is the
+cluster's front, where `internet-gw` answers a `Route`, and `Proxied` and
+`Direct` say whether its record is behind the proxy. So no row is behind
+Cloudflare and at the home at once, and a `Route` at the home's front has
+no route on `internet-gw`: a request for its name that reaches a cloud
+node is answered `404`.
 
 **A `Route` that names its `paths` is answered at those alone**, each
-matched whole, on every Gateway it sets, gated or not, and any other
+matched whole, on every Gateway it is on, gated or not, and any other
 path is answered `404`. It is for an application whose server answers
 something the row is not to publish: the memory service's names the
 endpoint it is called at and the document that says who issues its
@@ -972,8 +988,8 @@ tokens, and leaves out its health answer. A row that names none is
 answered at every path.
 
 **What a type cannot say is refused where the row is constructed**, so
-the module holding a census that breaks it does not load: a row with no
-Gateway set, and an `Exposure` with nothing in it; a gate on a `Route`
+the module holding a census that breaks it does not load: a row that sets
+no audience, and an `Exposure` with nothing in it; a gate on a `Route`
 that is not on `internet`, since the home has none; `lan` and `media` on
 one row, since a name has one rewrite and the media VIP already answers
 every home network the LAN VIP does; two `Route`s in one `Exposure`, one
@@ -982,7 +998,7 @@ is one service under two names; a `device` beside anything but
 `Route`s, held or not, since its relay forwards to one port; a heard
 side on a port not served on UDP alone, since a packet is what is
 heard; a `PortRedirect` whose port is no TCP `Port` of its `Exposure` that
-serves every Gateway the redirect sets at the redirect's host — at the
+serves every Gateway the redirect is on at the redirect's host — at the
 balancer for `internet`, at a `Vip` of that host for a home side —
 since its client would be sent to an address that does not serve the
 port; a path of a `Route` that no route of the Gateway API matches
@@ -997,9 +1013,9 @@ a port is claimed once on each front, the Gateways' ports
 a row is held exactly while a legacy record holds its name (below); and
 **one host, one answer** — rows that share a host publish one record and one rewrite,
 so they agree on both. A raw port's `Host` shares a name only with a
-row published `Direct`, since a proxied record would hide the raw port,
-every home side on the name answers at one VIP, and any other shared
-name is refused. The discovery server's `syncapi` is the case it
+row published `Direct`, since a proxied record would hide the raw port
+and the home's front does not serve it, every home side on the name
+answers at one VIP, and any other shared name is refused. The discovery server's `syncapi` is the case it
 exists for: the peer port, the discovery server's `Port` and its
 `PortRedirect`, one direct record, the redirect's, and one rewrite to the
 LAN VIP. **The census with every `Held` taken off holds too**: a held
@@ -1009,16 +1025,17 @@ off and hold that census to one exposure per name and one answer.
 
 **A service reachable from home and from outside has one name.** Outside
 it resolves to the public address; at home the rewrite resolves the same
-name to the VIP of the home Gateway its row sets, and the client never
+name to the VIP of the home Gateway its row is on, and the client never
 sees the difference, which is what a rewrite is for. A row on `internet`
-alone takes the public path at home under the same name. A `Route` has
-one `host`, and its Gateways are fields of that row, so one name is what
+alone takes the public path at home under the same name, to the
+cluster's front or the home's as its value says. A `Route` has
+one `host`, and its audiences are fields of that row, so one name is what
 a row says by default; a second name takes a second row, and the
 constructor refuses the pair. No row keeps a `lan.ucw.phd` name (§4).
 
 **A client that names a raw HTTPS port's server with no port is
 answered on 443, by name, with a redirect to that port.** That is a
-`PortRedirect` row beside the `Port`: on each Gateway it sets, the
+`PortRedirect` row beside the `Port`: on each Gateway it is on, the
 Gateway ends TLS on the zone's wildcard certificate and answers every
 request with a `308` to the same name at the port, path and query kept,
 forwarding to nothing and asking no gate. A client certificate is
@@ -1038,8 +1055,10 @@ which names are gated, and a gated name's home side is answered ungated
 (cluster-infra.md §2). **Whether a name is gated and how its record is
 published are independent**: the gate is a filter on the row's route,
 which asks the portal whichever way a request reached the Gateway, so a
-row published `Direct` takes a gate as a `Proxied` one does, and what
-reads the one never asks the other.
+row published `Direct` or at the home's front takes a gate as a `Proxied`
+one does, and what reads the one never asks the other. The gate goes with
+the audience and not with a Gateway: `internet-gw` and `wan-gw` both
+serve `internet`, and a gated row's route on either asks the portal.
 
 **A held row is the legacy VPS's until its cut.** `Held` wraps a
 `Route`, a `Passthrough`, a `PortRedirect`, or a raw port's `Host` while a
@@ -1084,10 +1103,12 @@ are written.
 
 **Every record derives from the rows** too. The names come through
 `conventions.routes.public_names`: a row on `internet` publishes a
-CNAME to the cluster's front in each zone it names, proxied, or direct
-with the reason `Direct` carries, and a raw port's `Host` publishes one
-direct, in the primary, needing no reason of its own since a raw port
-cannot cross the proxy. An apex's record is the web origin (§2), in the
+CNAME in each zone it names, to the cluster's front, proxied, or direct
+with the reason `Direct` carries, or to the home's front
+(`home.front.ucw.phd`, §2), direct. A raw port's `Host` publishes one to
+the cluster's front, direct, in the primary. The home's front is not
+behind the proxy and a raw port cannot cross it, so neither row states a
+reason. An apex's record is the web origin (§2), in the
 zones `conventions.routes.apex_zones` reads off the `Apex` rows. A row
 published direct, and every record it
 aliases, holds the chain relation of §2, and the website co-host
@@ -1103,13 +1124,13 @@ re-exports), and it takes the application's `Exposure`
 from the census, not a host string a reader would have to match against
 the census by eye — so an application publishing a name `dns` never
 rewrites cannot be written. From that it emits the coherent set: an
-`HTTPRoute` per Gateway each `Route` sets (`route`),
-`internet`'s gate on that one alone, and a redirect for a bare name at
+`HTTPRoute` per Gateway each `Route` is on (`route`),
+the gate on `internet`'s alone, and a redirect for a bare name at
 `lan-gw`'s listeners for the label and its `home.arpa` form; an
-`HTTPRoute` per Gateway each `PortRedirect` sets (`redirect_routes`),
+`HTTPRoute` per Gateway each `PortRedirect` is on (`redirect_routes`),
 whose one rule redirects to its port, with no backend;
 an `HTTPRoute` at `internet-gw`'s apex listeners for an `Apex`;
-and for each `Port`, a Service for each Gateway it sets, at that
+and for each `Port`, a Service for each Gateway it is on, at that
 front's addresses, with one allow for the world on its port and
 transports. A held row's routes attach all the same. It refuses a
 `Passthrough` by name, as the Gateways do: Cilium drops a passthrough
@@ -1117,8 +1138,8 @@ listener together with the zone's wildcard listener on the same port
 (cluster-infra.md §2), so such a pod is reached at a raw port, and by
 name through a `PortRedirect` to it (above).
 For each name the exposure publishes (`public_names` over that
-exposure alone) it declares one CNAME to the cluster's front in the
-name's zone, proxied exactly where its row is, through the Cloudflare
+exposure alone) it declares one CNAME in the name's zone, to the front
+its row is at, proxied exactly where the row is, through the Cloudflare
 provider of the program that declares the exposure and in the zone
 whose identifier the `dns` stack exports as `zone_ids`
 (`public_records`). Each application's

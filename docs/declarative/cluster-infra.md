@@ -1575,12 +1575,16 @@ All decided behavior from architecture.md §3, expressed as config:
     no credential, at the portal's public name. The portal is published
     behind the proxy, so the request goes out of the cluster to
     Cloudflare's edge, and back through the balancer to a cloud node's
-    Envoy, where a gated route's visitor arrives whichever way the
-    route's name is published, and whose check crosses to the portal at
-    home. At an address the cluster holds, it would be
-    answered on the caller's own node (cluster/architecture.md §3.2),
-    whose Envoy answers no visitor from the internet, so Authelia's
-    component refuses a portal published past the proxy. The CronJob's
+    Envoy, where the visitor of a gated route at the cluster's front
+    arrives whichever way the route's name is published, and whose check
+    crosses to the portal at home. At an address the cluster holds, it
+    would be answered on the caller's own node (cluster/architecture.md
+    §3.2), whose Envoy answers no visitor to that front, so Authelia's
+    component refuses a portal published past the proxy. A gated route at
+    the home site's front, on `wan-gw`, is answered by the worker's
+    Envoy, and no run asks there: its filter comes from the function the
+    canary's does, so a release that stops gating shows at the canary,
+    and a gate missing from that route alone does not. The CronJob's
     pod is held at the home site, where a lost uplink is silence; from a
     cloud node it would be the `403` of a gate whose portal does not
     answer. A run asks again for half a minute while nothing answers, so

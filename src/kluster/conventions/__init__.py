@@ -143,11 +143,12 @@ anchor
 front
     The addresses traffic enters the cluster at: from the internet the
     balancer's, the dedicated node's or, at the home site, the worker's
-    (`routes.Port.internet`), and at home a home Gateway's VIP
-    (`cluster.GATEWAY_LAN`, `cluster.GATEWAY_MEDIA`). Each Gateway is a front
-    (`cluster.GATEWAYS`; cluster/architecture.md §3.3). A public front that
-    several names share has a name, which is the anchor their records point to
-    (`dns.FrontName`, `dns.FRONT_CLUSTER`; declarative/dns.md §2).
+    (`routes.Route.internet`, `routes.Port.internet`), and at home a home
+    Gateway's VIP (`cluster.GATEWAY_LAN`, `cluster.GATEWAY_MEDIA`). Each
+    Gateway is a front (`cluster.GATEWAYS`; cluster/architecture.md §3.3). A
+    public front that several names share has a name, which is the anchor their
+    records point to (`dns.FrontName`, `dns.FRONT_CLUSTER`; declarative/dns.md
+    §2).
 
 installation
     This deployment as a whole, what every census here is written in the

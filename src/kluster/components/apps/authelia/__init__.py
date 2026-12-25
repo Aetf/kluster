@@ -131,15 +131,16 @@ name, whose path `CANARY_PATH` the session form of the gate guards
 administrators alone to it. The CronJob `auth-canary` requests that path with
 no credential at the portal's public name. The name's answer is the proxy's
 edge, so the request leaves the cluster and comes back through the balancer
-to a cloud node's Envoy, as a visitor's of a gated route does whichever way
-the route's name is published, and that Envoy's check crosses to the portal
-at home. So a portal published past the proxy is refused: its name's answer
-is the balancer's own addresses, which Cilium answers on the caller's own node
-(cluster/architecture.md §3.2), and at home that node's Envoy answers no
-visitor from the internet. A run passes on a refusal alone, a 401 or a
-redirect to the portal, and a request that nothing answers is made again
-within the run (`templates/auth-canary.sh`). Its alerts are declared beside
-it, each read in operations.md §10.2:
+to a cloud node's Envoy, as a visitor's of a gated route at the cluster's
+front does whichever way the route's name is published, and that Envoy's check
+crosses to the portal at home. So a portal published past the proxy is refused.
+Its name leads to the balancer's own addresses, which Cilium answers on the
+caller's own node (cluster/architecture.md §3.2), or to the home site's front.
+Either way a request from home is answered at home, by the worker's Envoy,
+which answers no visitor to the cluster's front. A run passes on a refusal
+alone, a 401 or a redirect to the portal, and a request that nothing answers is
+made again within the run (`templates/auth-canary.sh`). Its alerts are declared
+beside it, each read in operations.md §10.2:
 
 -   The scheduled-job family's rules over `AUTH_CANARY`: a run that was not
     refused fails, and a canary that stops running goes stale. Neither says
@@ -832,8 +833,8 @@ def _canary_host(exposure: Exposure) -> str:
     host = _portal_host(exposure)
     if not isinstance(conventions.sso.portal_row(exposure).internet, Proxied):
         raise ValueError(
-            f"the portal at {host!r} is published past the proxy, so its name is the balancer's own addresses, which "
-            "the canary's own node answers: the canary would read the gate at an Envoy no visitor from the internet reaches"
+            f'the portal at {host!r} is published past the proxy, so a request for its name from home is answered at '
+            "home: the canary would read the gate at the worker's Envoy, which no visitor to the cluster's front reaches"
         )
     return host
 

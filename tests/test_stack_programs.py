@@ -671,7 +671,7 @@ def _takes(hostnames: Sequence[str], name: str) -> bool:
 
 
 #: The kinds of route an HTTP or HTTPS listener takes where it names no kinds,
-#: as no listener of `internet-gw` does.
+#: as no listener of a Gateway here does.
 ROUTE_KINDS = frozenset({'HTTPRoute', 'GRPCRoute'})
 
 
@@ -702,20 +702,19 @@ def _is_node_check(rule: dict[str, Any], listener: dict[str, Any], namespace: st
 
 
 def _forwarding(applied: dict[str, Run], name: str) -> list[tuple[str, dict[str, Any]]]:
-    """Each rule of either program that forwards a request for `name` at `internet-gw` to a backend, after the route it is in.
+    """Each rule of either program that forwards a request for `name` to a backend at a Gateway that serves `internet`, after the route it is in.
 
     A route is read at each listener its parent reference picks: every one of
     the Gateway's where it names no section and no port. Whether the listener
     admits the route's namespace is not read, since a label on the namespace
     changes that with no edit to the route.
     """
-    gateway = (conventions.GATEWAY_NAMESPACE, conventions.GATEWAY_INTERNET)
-    (listeners,) = [
-        it.inputs['spec']['listeners']
+    listeners = {
+        (it.inputs['metadata']['namespace'], it.inputs['metadata']['name']): it.inputs['spec']['listeners']
         for run in applied.values()
         for it in run.of_type(GATEWAY)
-        if (it.inputs['metadata']['namespace'], it.inputs['metadata']['name']) == gateway
-    ]
+        if conventions.GATEWAYS[it.inputs['metadata']['name']].audience == 'internet'
+    }
     found: list[tuple[str, dict[str, Any]]] = []
     for program, run in applied.items():
         for route in _routes(run):
@@ -725,8 +724,7 @@ def _forwarding(applied: dict[str, Run], name: str) -> list[tuple[str, dict[str,
             attached = [
                 listener
                 for ref in spec['parentRefs']
-                if (ref.get('namespace', namespace), ref['name']) == gateway
-                for listener in listeners
+                for listener in listeners.get((ref.get('namespace', namespace), ref['name']), ())
                 if ref.get('sectionName', listener['name']) == listener['name']
                 and ref.get('port', listener['port']) == listener['port']
                 and _takes([listener['hostname']] if 'hostname' in listener else (), name)
@@ -757,7 +755,7 @@ def _carries(rule: dict[str, Any], gate: Gate) -> bool:
 def test_every_route_that_forwards_a_gated_name_where_its_gate_stands_carries_the_gate(
     applied: dict[str, Run], name: str, gate: Gate
 ) -> None:
-    """A gated name is served at `internet-gw`, and by no rule that leaves out the gate its row states.
+    """A gated name is served to the internet, and at no Gateway of that audience by a rule that leaves out the gate its row states.
 
     A gate is a filter on a rule, not on a name, so any other route that
     takes the name is a way around it. One that names the hostname takes
@@ -771,7 +769,7 @@ def test_every_route_that_forwards_a_gated_name_where_its_gate_stands_carries_th
     """
     forwarding = _forwarding(applied, name)
 
-    assert forwarding, f'no route of either program serves {name} at internet-gw'
+    assert forwarding, f'no route of either program serves {name} to the internet'
     assert [f'{route} serves {name} without its gate' for route, rule in forwarding if not _carries(rule, gate)] == []
 
 

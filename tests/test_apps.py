@@ -125,6 +125,7 @@ EXPOSURES: dict[str, Exposure] = {
     ),
     'cache': Exposure(ports=(Port('cache', 60011, conventions.Transports.TCP, internet=Dedicated()),)),
     'torrent': Exposure(ports=(Port('torrent', 53363, conventions.Transports.TCP_AND_UDP, internet=SiteForward()),)),
+    'files': Exposure(routes=(Route('files', internet=SiteForward(), lan=REWRITE, gate=Gate.BASIC),)),
     'site': Exposure(routes=(Apex(('a.example', 'b.example')), Route('www', internet=PROXIED, zones=('a.example',)))),
     'held': Exposure(routes=(Held(Route('held', internet=PROXIED)),)),
     'upload': Exposure(routes=(Route('upload', internet=Direct('bodies larger than the proxy accepts')),)),
@@ -182,21 +183,30 @@ def service(monitor: Recorder, namespace: str, side: str) -> dict[str, Any]:
 # -- route ---------------------------------------------------------------------
 
 
-def test_route_attaches_each_gateway_the_row_sets_and_the_gate_to_internets_alone(exposed: Recorder) -> None:
-    """One route per Gateway, every zone's name on each, and the filter only where the row is on `internet` gated.
+@pytest.mark.parametrize(
+    ('application', 'front'),
+    [('shop', conventions.GATEWAY_INTERNET), ('files', conventions.GATEWAY_WAN)],
+    ids=['the-clusters-front', 'the-homes-front'],
+)
+def test_route_attaches_each_gateway_the_row_is_on_and_the_gate_to_internets_alone(
+    exposed: Recorder, application: str, front: str
+) -> None:
+    """One route per Gateway, every zone's name on each, and the filter only on the route the internet reaches.
 
-    The home has no gate, so the gated row's `lan` route forwards to the
-    backend with no question asked of the portal.
+    That route is at the one Gateway the row's `internet` value names, the
+    cluster's front or the home site's, and is gated at either. The home has
+    no gate, so the gated row's `lan` route forwards to the backend with no
+    question asked of the portal.
     """
-    routes = {parents(it)[0]: it for it in in_namespace(exposed, HTTP_ROUTE, 'shop')}
+    routes = {parents(it)[0]: it for it in in_namespace(exposed, HTTP_ROUTE, application)}
 
-    assert sorted(routes) == sorted([conventions.GATEWAY_INTERNET, conventions.GATEWAY_LAN])
+    assert sorted(routes) == sorted([front, conventions.GATEWAY_LAN])
     for route in routes.values():
-        assert route['spec']['hostnames'] == [f'shop.{conventions.ZONE_PRIMARY}']
+        assert route['spec']['hostnames'] == [f'{application}.{conventions.ZONE_PRIMARY}']
         assert [ref['namespace'] for ref in route['spec']['parentRefs']] == [conventions.GATEWAY_NAMESPACE]
         (rule,) = route['spec']['rules']
-        assert rule['backendRefs'] == [{'name': 'shop', 'port': 8080}]
-    assert [item['type'] for item in filters(routes[conventions.GATEWAY_INTERNET])] == ['ExternalAuth']
+        assert rule['backendRefs'] == [{'name': application, 'port': 8080}]
+    assert [item['type'] for item in filters(routes[front])] == ['ExternalAuth']
     assert 'ExternalAuth' not in [item['type'] for item in filters(routes[conventions.GATEWAY_LAN])]
 
 
@@ -533,7 +543,7 @@ def test_an_internet_front_shares_the_address_of_the_gateway_there_under_its_sha
 def test_each_port_emits_one_allow_for_the_world_on_its_port_and_transports_alone(exposed: Recorder) -> None:
     """The namespace's default-deny admits only what a Gateway forwards; a raw port's client is the world.
 
-    One allow per port, however many Gateways it sets, to the pods serving
+    One allow per port, however many Gateways it is on, to the pods serving
     it and to nothing else in the namespace.
     """
     for application, exposure in EXPOSURES.items():
@@ -551,7 +561,7 @@ def test_each_port_emits_one_allow_for_the_world_on_its_port_and_transports_alon
 
 
 def test_a_port_on_no_gateway_of_a_kind_emits_no_service_for_it(exposed: Recorder) -> None:
-    """A Service per Gateway the row sets, and none for the others."""
+    """A Service per Gateway the row is on, and none for the others."""
     assert sorted(it['metadata']['name'] for it in in_namespace(exposed, SERVICE, 'peer')) == [
         'peer-internet',
         'peer-lan',
@@ -732,6 +742,7 @@ def test_a_record_is_declared_for_each_name_on_internet_and_for_no_other(exposed
             f'shop.{primary}',
             f'dav.{primary}',
             f'tv.{primary}',
+            f'files.{primary}',
             f'peer.{primary}',
             'www.a.example',
             f'upload.{primary}',
@@ -740,8 +751,12 @@ def test_a_record_is_declared_for_each_name_on_internet_and_for_no_other(exposed
     )
 
 
-def test_each_record_is_a_cname_to_the_anchor_the_dns_stack_declares(exposed: Recorder) -> None:
-    """Every name, in every zone, aliases the cluster's front, in the primary, so a rebuild moves no application's record."""
+def test_each_record_is_a_cname_to_the_front_its_row_is_at(exposed: Recorder) -> None:
+    """Every name, in every zone, aliases a front, so an address that changes moves no application's record.
+
+    A row at the home site's front aliases that front's name, and every other
+    the cluster's, which the `dns` stack declares in the primary.
+    """
     anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10')
     declared = {
         record.fqdn(zone)
@@ -753,7 +768,8 @@ def test_each_record_is_a_cname_to_the_anchor_the_dns_stack_declares(exposed: Re
 
     assert len(declared) == 1
     for name, record in records(exposed).items():
-        assert (record['type'], record['content']) == ('CNAME', *declared), name
+        front = {conventions.FRONT_HOME.name} if name == f'files.{conventions.ZONE_PRIMARY}' else declared
+        assert (record['type'], record['content']) == ('CNAME', *front), name
 
 
 @pytest.mark.parametrize(
@@ -762,11 +778,12 @@ def test_each_record_is_a_cname_to_the_anchor_the_dns_stack_declares(exposed: Re
         ('www.a.example', True),
         (f'upload.{conventions.ZONE_PRIMARY}', False),
         (f'peer.{conventions.ZONE_PRIMARY}', False),
+        (f'files.{conventions.ZONE_PRIMARY}', False),
     ],
-    ids=['proxied', 'direct', 'raw-port-host'],
+    ids=['proxied', 'direct', 'raw-port-host', 'the-homes-front'],
 )
 def test_a_record_is_proxied_exactly_where_its_row_is(exposed: Recorder, name: str, proxied: bool) -> None:
-    """`Proxied` behind the proxy; `Direct` and a raw port's host past it, which a raw port needs."""
+    """`Proxied` behind the proxy; `Direct`, a raw port's host and a name at the home site's front past it."""
     assert records(exposed)[name]['proxied'] is proxied
 
 

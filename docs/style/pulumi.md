@@ -284,7 +284,7 @@ carries what only that answer means, so a combination that means nothing
 cannot be written. One enumeration over the cross-product of the answers
 is the shape this rule replaces: every combination becomes a value to
 name, and a value that means nothing is one more to refuse by hand.
-`Exposure` is the instance (declarative/dns.md §5): which Gateway is
+`Exposure` is the instance (declarative/dns.md §5): which audience is
 three peer fields, `internet`, `lan` and `media`, and how is the row's
 type, so a reason for publishing past the proxy is a value of `internet`
 alone, and a route's gate, which does not turn on how its name is
