@@ -812,7 +812,10 @@ class Landing:
         elif on_forge in (None, local.commit) and self._differs(main, local):
             raise self._raced(None, local.commit, issue)
         elif on_forge is None:
-            assert path is not None, 'a landing bookmark stands for a stack with no checkpoint'
+            if path is None:
+                # The stack's first landing, and `@` has moved off what it was committed from.
+                fileset = f'root-glob:{stack_environment.CHECKPOINTS}/.pulumi/stacks/*/{self.stack}.json'
+                raise self._not_here(local, fileset)
             relative = path.relative_to(self.checkout).as_posix()
             if self.vcs.read(main, relative) != self.vcs.read(f'{local.commit}^', relative):
                 raise Refused(
@@ -822,15 +825,18 @@ class Landing:
                     "is that commit's, `land` commits it on main"
                 )
             if self.vcs.read(local.commit, relative) != path.read_bytes():
-                bring = ('jj', 'restore', '--from', local.commit, relative)
-                raise Refused(
-                    f'the bookmark {self.branch} holds a {self.stack} checkpoint the working copy does not, so the '
-                    f'checks cannot be run over it: bring it into the working copy ({manual_run.spelled(bring)}), and '
-                    'land again'
-                )
+                raise self._not_here(local, relative)
             self.require_ready(main, issue)
             check()
         return self._send(local, issue)
+
+    def _not_here(self, landing: Commit, checkpoint: str) -> Refused:
+        """The refusal of a `landing` whose checkpoint, the fileset `checkpoint`, the working copy does not hold."""
+        bring = ('jj', 'restore', '--from', landing.commit, checkpoint)
+        return Refused(
+            f'the bookmark {self.branch} holds a {self.stack} checkpoint the working copy does not, so the checks '
+            f'cannot be run over it: bring it into the working copy ({manual_run.spelled(bring)}), and land again'
+        )
 
     def _differs(self, main: str, landing: Commit) -> bool:
         """Whether the working copy holds a checkpoint that is neither `main`'s nor the one `landing` carries: another run's."""

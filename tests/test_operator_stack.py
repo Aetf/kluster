@@ -4334,21 +4334,23 @@ def test_a_real_landing_of_another_checkpoint_than_the_one_landing_is_refused_na
 
 
 @needs_jj
-@pytest.mark.parametrize('merged', ['another run', 'another change'])
+@pytest.mark.parametrize('merged', ['another run', 'another change', 'another change before the first landing'])
 def test_a_real_bookmark_that_land_refuses_over_is_cleared_by_what_the_refusal_names(
     repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch, merged: str
 ) -> None:
     # A run's commit never reached the forge, `main` moved past the base it
-    # stands on, and the working copy holds `main`'s checkpoint.
+    # stands on, and the working copy holds `main`'s checkpoint, or none where
+    # the run's is the stack's first.
     def merge(resources: list[dict[str, Any]], time: str) -> None:
         theirs = _checkpoint(repository.other, resources, time=time)
         _ = _git('add', '-f', str(theirs), cwd=repository.other)
         _ = _git('commit', '-q', '-m', 'a landed checkpoint', cwd=repository.other)
         _ = _git('push', '-q', 'origin', 'main', cwd=repository.other)
 
-    merge([BOX], 't0')
-    repository.fetch()
-    _ = _git('reset', '-q', '--hard', 'origin/main', cwd=repository.checkout)
+    if merged != 'another change before the first landing':
+        merge([BOX], 't0')
+        repository.fetch()
+        _ = _git('reset', '-q', '--hard', 'origin/main', cwd=repository.checkout)
     checkout, main = _jj_landing(repository, monkeypatch)
     lands = landing.Landing(committed, checkout, landing.Jj(checkout), FakeForge())
     url = _git('remote', 'get-url', 'origin', cwd=checkout).strip()

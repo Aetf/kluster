@@ -906,7 +906,10 @@ while a failed check is recorded, so the publication is the push for
 `land` exactly as for a run. It refuses a commit on the bookmark that
 `main`'s checkpoint has moved past, since that commit cannot merge: the
 bookmark comes off it, and the side that the reconcile keeps is
-committed on `main`.
+committed on `main`. It refuses one that the forge lacks and whose
+checkpoint the working copy does not hold, as after a `jj new
+main@origin`, since the checks run over the working copy's file, and
+names the `jj restore` that brings the checkpoint in.
 
 **A second run while a landing stands is refused** before `pulumi`
 starts, after the ancestry and conflict checks, naming:
