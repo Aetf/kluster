@@ -16,14 +16,12 @@ plan, when it exited `REFUSED`, or one its exit does not count. Any other
 exit is `Failed`, carrying the diagnostics its document records, and a
 document or an event log that does not say is `Unreadable`.
 
-**The delete of a replaced resource's old copy is such an uncounted step.**
-The engine's summary counts a replacement once, by its `replace` step, and an
-exit counts what the summary does. A run cut between a replacement's create
-and its delete leaves the old copy in the state, marked for deletion, and the
-next preview plans that delete, `delete-replaced`, with no `replace` beside
-it. The document lists it only under `--show-replacement-steps`. So a step of
-the document is judged by its operation, and is one that would change a
-resource unless it is in `CHANGES_NO_RESOURCE`.
+**The delete of a replaced resource's old copy is such an uncounted step**:
+an exit counts what the engine's summary does, and no summary counts that
+delete (`pulumi_engine.OLD_COPY_DELETE`, which says when a preview plans it
+alone). The document lists it only under `--show-replacement-steps`. So a
+step of the document is judged by its operation, and is one that would change
+a resource unless it is in `CHANGES_NO_RESOURCE`.
 
 Two surfaces of that one preview carry the fields, and neither carries all
 of them:
@@ -325,8 +323,8 @@ def read_outputs(log: str) -> list[Outputs]:
         if not isinstance(event, dict):
             raise Unreadable(f'line {number} of the event log is not an engine event')
         entry = cast('dict[str, Any]', event)
-        summarized = summarized or 'summaryEvent' in entry
-        if (done := entry.get('resOutputsEvent')) is None:
+        summarized = summarized or pulumi_engine.SUMMARY in entry
+        if (done := entry.get(pulumi_engine.STEP_OUTPUTS)) is None:
             continue
         metadata = cast('object', cast('dict[str, Any]', done).get('metadata') if isinstance(done, dict) else None)
         if not isinstance(metadata, dict):

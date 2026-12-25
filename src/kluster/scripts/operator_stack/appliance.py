@@ -46,13 +46,13 @@ import pulumi
 import pulumi_oci as oci
 
 from kluster import conventions
-from kluster.lib import Refused, stack_environment
+from kluster.lib import Refused, pulumi_engine, stack_environment
 from kluster.lib import workstation as lib_workstation
 from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived
 from kluster.scripts.operator_stack.checkpoint import WHICH_BOX
-from kluster.scripts.operator_stack.preview import OLD_COPY_DELETE, Preview, Step
+from kluster.scripts.operator_stack.preview import Preview, Step
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +76,9 @@ INSTANCE = _type_token(oci.core.Instance)
 RESERVED_ADDRESS = _type_token(oci.core.PublicIp)
 
 #: The step operations that create, replace or delete a resource.
-BOX_STEPS = frozenset({'create', 'replace', 'create-replacement', 'delete-replaced', 'delete', 'import-replacement'})
+BOX_STEPS = frozenset(
+    {'create', 'replace', 'create-replacement', pulumi_engine.OLD_COPY_DELETE, 'delete', 'import-replacement'}
+)
 
 #: Where the box carries its bill of materials, a digest per component, in the
 #: clear (`kluster.lib.state_backend.render.bill_of_materials`).
@@ -101,9 +103,9 @@ ADDRESS_AVAILABLE = 'AVAILABLE'
 ADDRESS_ASSIGNED = ('ASSIGNED', 'ASSIGNING')
 
 #: The step operations that replace a resource: under `delete_before_replace`
-#: the engine emits `delete-replaced` first, carrying only the old state, then
-#: `replace` and `create-replacement`.
-REPLACING = frozenset({'replace', 'create-replacement', 'delete-replaced', 'import-replacement'})
+#: the engine emits the delete of the old copy first, carrying only the old
+#: state, then `replace` and `create-replacement`.
+REPLACING = frozenset({'replace', 'create-replacement', pulumi_engine.OLD_COPY_DELETE, 'import-replacement'})
 IMPORTING = frozenset({'import', 'import-replacement'})
 
 #: What the engine says, at the pinned CLI, of a replacement of a resource
@@ -194,7 +196,7 @@ def moved(steps: Sequence[Step]) -> list[Movement]:
     input the provider names as different. A create has no old box to compare
     with, and a delete no new one, and each says so. A `delete-replaced` with
     no other step beside it is the old copy a cut replacement left in the
-    state (`preview.OLD_COPY_DELETE`), whatever the program declares.
+    state (`pulumi_engine.OLD_COPY_DELETE`), whatever the program declares.
     """
     ops = {step.op for step in steps}
     reasons: list[Movement] = []
@@ -203,7 +205,7 @@ def moved(steps: Sequence[Step]) -> list[Movement]:
             reasons.append(Movement(Moved.CREATE))
         elif step.op == 'delete':
             reasons.append(Movement(Moved.DELETE))
-        elif ops == {OLD_COPY_DELETE}:
+        elif ops == {pulumi_engine.OLD_COPY_DELETE}:
             reasons.append(Movement(Moved.OLD_COPY))
         elif step.old and step.new:
             before, after = _inputs(step.old, BILL_OF_MATERIALS), _inputs(step.new, BILL_OF_MATERIALS)

@@ -76,10 +76,6 @@ EVENT_LOG_FLAG = '--event-log'
 #: What takes the non-interactive display's dots away and leaves its lines.
 SUPPRESS_PROGRESS_FLAG = '--suppress-progress'
 
-#: The step events: the step's start, its end, and its failure.
-STARTED = 'resourcePreEvent'
-ENDED = ('resOutputsEvent', 'resOpFailedEvent')
-
 
 def duration(seconds: float) -> str:
     """Whole seconds in Go's form, the form of `pulumi`'s own `(12s)` and `Duration:`: `45s`, `4m30s`, `1h0m5s`."""
@@ -135,22 +131,22 @@ class Narrator:
         at = event.get('timestamp')
         if isinstance(at, int | float):
             self.last_event = float(at)
-        if (body := event.get(STARTED)) is not None:
+        if (body := event.get(pulumi_engine.STEP_STARTED)) is not None:
             metadata = _metadata(cast('Mapping[str, Any]', body))
             op, urn = str(metadata.get('op')), str(metadata.get('urn'))
-            self._printed |= op != 'same'
+            self._printed |= op != pulumi_engine.SAME
             if _custom(metadata):
                 self.in_flight[(urn, op)] = self.last_event if self.last_event is not None else self.started
-        for kind in ENDED:
+        for kind in pulumi_engine.STEP_ENDED:
             if (body := event.get(kind)) is not None:
                 metadata = _metadata(cast('Mapping[str, Any]', body))
                 op, urn = str(metadata.get('op')), str(metadata.get('urn'))
-                self._printed |= op != 'same'
+                self._printed |= op != pulumi_engine.SAME
                 if self.in_flight.pop((urn, op), None) is not None:
                     self.done += 1
-        if (diagnostic := event.get('diagnosticEvent')) is not None:
+        if (diagnostic := event.get(pulumi_engine.DIAGNOSTIC)) is not None:
             self._printed |= cast('Mapping[str, Any]', diagnostic).get('severity') != 'debug'
-        if event.get('summaryEvent') is not None:
+        if event.get(pulumi_engine.SUMMARY) is not None:
             self.summarized = self.last_event if self.last_event is not None else self.started
 
     def skip(self, count: int) -> None:

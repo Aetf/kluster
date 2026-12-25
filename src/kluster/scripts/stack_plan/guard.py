@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 from typing import cast
 
-from kluster.lib import Refused
+from kluster.lib import Refused, pulumi_engine
 from kluster.lib.state_only import CHANGES_NO_RESOURCE
 
 
@@ -49,7 +49,7 @@ def refused(plan: str) -> list[str]:
         if _default_provider(urn):
             continue
         found += [
-            f'{operation} {urn}' + (' (a left-over old copy)' if operation == 'delete-replaced' else '')
+            f'{operation} {urn}' + (' (a left-over old copy)' if operation == pulumi_engine.OLD_COPY_DELETE else '')
             for operation in cast('list[object]', operations)
             if operation not in CHANGES_NO_RESOURCE
         ]
