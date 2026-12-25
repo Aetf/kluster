@@ -280,7 +280,6 @@ from kluster.lib.k8s import (
     immutable_config_map,
     namespace,
     sealed_value,
-    writer_annotations,
 )
 from kluster.lib.monitoring.jobs import (
     CILIUM_AGENT_JOB,
@@ -560,34 +559,6 @@ VMAGENT_CONSTRAINTS = at_home(
 )
 
 
-def _store_pod() -> dict[str, object]:
-    """What a store's pod carries: its claim's hold, the blockio class of a claim of `local`, and its claim's group.
-
-    The claim binds on the node the first pod that mounts it is placed on
-    (`stores.CONSTRAINTS`), which may be a control plane, where the blockio
-    class caps what the store writes to the disk etcd shares
-    (cluster/nodes.md §1.2). The claim keeps the store to
-    that node, which the scheduler reads from the volume, so the store states
-    no affinity and runs at the held priority. The operator puts
-    `podMetadata`'s annotations on the store's pod template.
-
-    The claim's root opens to the pod's `fsGroup` alone (cluster/storage.md
-    §2), and the restore's check reads the data directory as
-    `stores.BUCKET_USER`, so the pod's `fsGroup` is that user's number, the
-    one the store's backup pod states too (`stores.backup_pod`). The
-    operator renders `securityContext` as the pod's, and sets its own
-    container settings before it merges the restore's init containers, so
-    the check keeps its user (`build/security.go` L198-201 and
-    `internal/controller/operator/factory/vmsingle/vmsingle.go` L483-489 at
-    operator v0.74.0).
-    """
-    return {
-        **stores.CONSTRAINTS.pod_fields_json(),
-        'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL))},
-        'securityContext': {'fsGroup': stores.BUCKET_USER, 'fsGroupChangePolicy': 'OnRootMismatch'},
-    }
-
-
 def _store_keys() -> dict[str, object]:
     """What a vmsingle reads its mutating endpoints' keys from, a file per flag of the mounted Secret, and its snapshots' age.
 
@@ -701,7 +672,7 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
         },
         'vmsingle': {
             'spec': {
-                **_store_pod(),
+                **stores.store_pod(),
                 # Stated rather than left to the cluster's default class: a
                 # claim made before any class is the default would be made with
                 # none, and never bind.
@@ -1543,7 +1514,7 @@ def history_store_spec(*, image: ImagePin, restore: Sequence[Mapping[str, Any]])
     return {
         'image': {'repository': image.repository, 'tag': f'{image.tag}@{image.digest}'},
         'retentionPeriod': conventions.duration(conventions.HISTORY_RETENTION),
-        **_store_pod(),
+        **stores.store_pod(),
         'resources': memory.HISTORY_STORE.resources.rendered(),
         'storage': {
             'storageClassName': conventions.SC_LOCAL,

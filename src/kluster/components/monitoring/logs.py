@@ -10,9 +10,10 @@ installs.
 binds on the node the store is first placed on and keeps it there, at the
 held priority, and the pod writes in the blockio class
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
-shares where that node is a control plane (cluster/nodes.md §1.2). It keeps
-each line for `RETENTION`, the recent metrics store's retention, so a line is
-readable for as long as the full-resolution series beside it are.
+shares where that node is a control plane (cluster/nodes.md §1.2;
+`stores.store_pod`). It keeps each line for `RETENTION`, the recent metrics
+store's retention, so a line is readable for as long as the full-resolution
+series beside it are.
 
 **Retention is two bounds**, the period and the disk the store may take,
 `max_disk_bytes`. The claim is a volume of exactly its size
@@ -171,7 +172,7 @@ import pulumi_crds as crds
 
 from kluster import conventions
 from kluster.components.monitoring import memory, stores
-from kluster.lib.k8s import REMOTE_NODE_ENTITY, Keeper, kept, writer_annotations
+from kluster.lib.k8s import REMOTE_NODE_ENTITY
 from kluster.lib.monitoring.jobs import LOG_AGENT_JOB, LOG_STORE_JOB
 from kluster.lib.versions import ImagePin
 
@@ -188,7 +189,6 @@ __all__ = (
     'ROWS_DROPPED',
     'SIZE_GIB',
     'STORE_DROPPED',
-    'STORE_GROUP',
     'STORE_LABELS',
     'TOO_LONG_LINES',
     'WORKLOAD',
@@ -237,13 +237,6 @@ SIZE_GIB = 2
 #: VictoriaLogs v1.55.0, "Capacity planning").
 FREE_SHARE = Fraction(1, 5)
 
-#: The group the claim's root is given to (cluster/storage.md §2): `nobody`'s,
-#: the operator's own for a pod it secures (`containerUserGroup`,
-#: `internal/controller/operator/factory/build/security.go` L53 at
-#: operator v0.74.0). The store's image runs as root, which reads and writes
-#: the root whatever its group.
-STORE_GROUP = 65534
-
 #: The labels the operator puts on the store's pods (`SelectorLabels`,
 #: `api/operator/v1/vlsingle_types.go` L249-256 at operator v0.74.0), by which
 #: the policy selects them: the kind's and the object's.
@@ -253,10 +246,6 @@ STORE_LABELS = MappingProxyType({'app.kubernetes.io/name': 'vlsingle', 'app.kube
 #: (`SelectorLabels`, `api/operator/v1/vlagent_types.go` L404-411 at operator
 #: v0.74.0), by which the policy admits the agents of the store's namespace.
 AGENT_LABELS = MappingProxyType({'app.kubernetes.io/name': 'vlagent'})
-
-#: The store's constraints: no site, and its claim's hold, since a claim of
-#: `local` keeps its store to the node it is bound on.
-_CONSTRAINTS = kept(Keeper.VOLUME, 'its claim is bound on the node it is first placed on')
 
 #: The name of the port the operator gives the store's container and Service,
 #: and the agent's container, which each scrape reads (`vlsingle.go` L227 of
@@ -314,9 +303,7 @@ def store_spec(*, image: ImagePin) -> dict[str, object]:
 
     The release is pinned by the component, since the operator otherwise runs
     a `VLSingle` at its own default; a tag carrying the digest is pulled as
-    tag and digest, as a `VMSingle`'s is. The operator puts `podMetadata`'s
-    annotations on the store's pod template, and renders `securityContext` as
-    the pod's.
+    tag and digest, as a `VMSingle`'s is.
 
     Its caches are bounded below its memory limit, and a bound that leaves
     the limit nothing beside it is refused: VictoriaLogs exits at its start
@@ -340,9 +327,7 @@ def store_spec(*, image: ImagePin) -> dict[str, object]:
         'extraArgs': {'memory.allowedBytes': f'{caches}MiB'},
         'retentionPeriod': conventions.duration(RETENTION),
         'retentionMaxDiskSpaceUsageBytes': str(max_disk_bytes()),
-        **_CONSTRAINTS.pod_fields_json(),
-        'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL))},
-        'securityContext': {'fsGroup': STORE_GROUP, 'fsGroupChangePolicy': 'OnRootMismatch'},
+        **stores.store_pod(),
         'resources': memory.LOG_STORE.resources.rendered(),
         # Stated rather than left to the cluster's default class: a claim made
         # before any class is the default would be made with none, and never

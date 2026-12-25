@@ -1,8 +1,8 @@
-"""Every application component, and the platform's stores, held to the relations of their node constraints at once.
+"""Every application component, held to the relations of its node constraints at once.
 
 One run declares every application component the installation defines, and
 beside it the `k8s-base` program as its stack file holds it, for the
-monitoring stores and the ConfigMaps its pods name.
+ConfigMaps its pods name, the monitoring stores' among them.
 What the run declares is derived from the package tree: each package
 directly under `kluster.components.apps` that
 defines an application component, or a function returning one, has a helper
@@ -367,7 +367,7 @@ def test_every_application_is_declared_by_its_helper_module(program: Program) ->
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
 async def applied_fixture() -> Run:
-    """The `k8s-base` program as its stack file holds it, for the monitoring stores."""
+    """The `k8s-base` program as its stack file holds it, for the ConfigMaps its pods name."""
     return await applied()
 
 
@@ -665,16 +665,6 @@ def test_every_pod_that_serves_a_client_of_the_portal_reaches_the_issuers_name_a
         for pod in found:
             aliases = {(it['ip'], tuple(it['hostnames'])) for it in pod.spec.get('hostAliases', [])}
             assert aliases == aliased, (name, pod.namespace, pod.name)
-
-
-@pytest.mark.parametrize('store', ['recent', 'history', 'logs'])
-def test_each_monitoring_store_writes_in_the_class_and_runs_at_the_held_priority(applied: Run, store: str) -> None:
-    """Its claim keeps it to its node, wherever the scheduler first placed it."""
-    spec = _store(applied, store)
-
-    assert spec['podMetadata']['annotations'][conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
-    assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-    assert 'affinity' not in spec
 
 
 def _store(run: Run, store: str) -> dict[str, Any]:

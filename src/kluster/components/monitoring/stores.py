@@ -8,12 +8,16 @@ The *history* store is a second vmsingle the component declares, kept
 VictoriaMetrics' open-source release keeps one retention per instance, so a
 subset kept longer needs an instance of its own.
 
+**What a store's pod carries is written in one place** (`store_pod`), for the
+log store too (`logs`): each store's claim is of `local`, and what such a
+claim asks of its store's pod does not depend on what the store keeps.
+
 **Each store is copied hourly to the backup bucket by `vmbackup`**, from an
 instant snapshot of hard links to the store's immutable parts, to where the
 namespace's writer key writes (`WRITER_KEY`): one CronJob per store, the two
 at different minutes, mounting the store's claim, so the job's pod lands on the
 store's node with it and, since it can run nowhere else, runs at the held
-priority as the store does (`CONSTRAINTS`). Each of its containers that reads
+priority as the store does (`_CONSTRAINTS`). Each of its containers that reads
 the claim mounts it read-only, and the pod states the store's pod's `fsGroup`, `STORE_GROUP`:
 the kubelet gives a claim's root to the group of whichever pod mounts it
 first, read-write, while no other pod has it mounted, so the claim's source
@@ -85,14 +89,13 @@ from kluster.components.backup import KEY_VARIABLES
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
-from kluster.lib.k8s import Keeper, Resources, kept, restricted_container, restricted_pod
+from kluster.lib.k8s import Keeper, Resources, kept, restricted_container, restricted_pod, writer_annotations
 from kluster.lib.monitoring.jobs import APISERVER_JOB, AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB, HATH_JOB
 from kluster.lib.monitoring.vmsingle import METRICS_STORES, VMSINGLE_PORT, stack_fullname, vmsingle_workload
 
 __all__ = (
     'BACKUP_USER',
     'BUCKET_USER',
-    'CONSTRAINTS',
     'DATA_DIR',
     'DATA_VOLUME',
     'HISTORY_CLASS',
@@ -116,6 +119,7 @@ __all__ = (
     'history_remote_write',
     'restore_containers',
     'restore_volumes',
+    'store_pod',
     'stores',
     'vmagent_service',
     'vmagent_url',
@@ -123,10 +127,10 @@ __all__ = (
 )
 
 #: The constraints of every pod that mounts a store's claim, the store's own
-#: and its backup job's: no site, and the claim's hold, since a claim of
+#: and a backup job's: no site, and the claim's hold, since a claim of
 #: `local` keeps each of them to the node it is bound on, so each runs at the
 #: held priority.
-CONSTRAINTS = kept(Keeper.VOLUME, "the store's claim is bound on the node the first pod that mounts it is placed on")
+_CONSTRAINTS = kept(Keeper.VOLUME, "the store's claim is bound on the node the first pod that mounts it is placed on")
 
 #: How long the recent store keeps a sample: a month of full detail, for
 #: investigating what a reading of the history flagged (Aetf/kluster-ops#790,
@@ -499,6 +503,34 @@ def _bucket_step(
     }
 
 
+def store_pod() -> dict[str, object]:
+    """What a store's custom resource carries for its pod, a metrics store's and the log store's alike: the hold, the blockio class and the group of its claim.
+
+    The claim is of `local`: it binds on the node the first pod that mounts it
+    is placed on and keeps the store there. The scheduler reads that from the
+    volume, so the pod states no affinity and runs at the held priority
+    (`_CONSTRAINTS`). The node may be a control plane, where the class caps
+    what the store writes to the disk etcd shares (cluster/nodes.md §1.2).
+
+    The claim's root opens to the pod's `fsGroup` alone (cluster/storage.md
+    §2), `STORE_GROUP`, which a metrics store's restore check and backup read
+    the claim by. The log store has neither, and its image runs as root,
+    which reads and writes the claim whatever its group.
+
+    The operator puts `podMetadata`'s annotations on the store's pod template
+    and renders `securityContext` as the pod's. It sets its own container
+    settings before it merges the restore's init containers, so the check
+    keeps its user (`build/security.go` L198-201 and
+    `internal/controller/operator/factory/vmsingle/vmsingle.go` L483-489 at
+    operator v0.74.0).
+    """
+    return {
+        **_CONSTRAINTS.pod_fields_json(),
+        'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL))},
+        'securityContext': {'fsGroup': STORE_GROUP, 'fsGroupChangePolicy': 'OnRootMismatch'},
+    }
+
+
 def restore_containers(store: Store, *, images: Images) -> list[dict[str, Any]]:
     """The two init containers that decide whether `store` is restored before it starts, and restore it.
 
@@ -651,7 +683,7 @@ def backup_pod(
     mounted = {mount['name'] for step in steps for mount in step['volumeMounts']}
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
-        **CONSTRAINTS.pod_fields(),
+        **_CONSTRAINTS.pod_fields(),
         security_context=restricted_pod(BACKUP_USER, group=STORE_GROUP, fs_group=STORE_GROUP),
         init_containers=[_typed_container(it) for it in steps[:-1]],
         containers=[_typed_container(it) for it in steps[-1:]],
