@@ -553,8 +553,9 @@ both IP families (cluster-infra.md §2).
     pinhole to the VM's GUA plus the service port — a zone policy
     declared in `physical` via the unifi provider (§5.1), *not*
     the device-files provider's territory. Constraint on record: the
-    zone-policy API matches literal IPs only — there is no
-    prefix-relative v6 rule — so the pinhole embeds the current GUA,
+    zone-policy API names a single host by a literal address only —
+    there is no prefix-relative v6 rule — so the pinhole embeds the
+    current GUA,
     which `physical` derives from the delegated prefix it reads off the
     gateway on every run, and the run that reads a rotated prefix
     re-declares it (physical/gateway.md §4.2).

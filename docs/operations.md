@@ -1133,7 +1133,12 @@ branch on `main`, which drops every commit renovate did not write.
     (PostgreSQL, on the device's port 5434). Its signal is
     `plan-physical` failing at the lookup of a recorded id, `get_network`
     answering `network not found` for
-    `conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID`, or a refreshed
+    `conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID` or
+    `UNIFI_NETWORK_IOT_ID` (one of the two alone is a network deleted in
+    the console and made again, whose new id is recorded in a pull
+    request and nothing here runs; the policies sourced from it are off
+    until that pull request's run, physical/gateway.md §4.2), or a
+    refreshed
     preview of `physical`, the drift run's, planning the create of a
     UniFi resource the state already holds, which the refresh read as
     gone by its old id. The renumbering this runbook is written for is
@@ -1266,13 +1271,15 @@ branch on `main`, which drops every commit renovate did not write.
             mise x uv -- uv run ci-stack physical preview --refresh --run-program --diff
 
         It plans no create, delete or replace of a UniFi resource, and
-        its only updates of one are of each reservation's `network_id`,
-        from the old id the controller still holds there to
-        `UNIFI_NETWORK_SERVER_LAN_ID`, or none where the controller
-        answers the new id. A zone policy it reads back with
-        `match_ip_sec_type` set stops the run as well: an update of such
-        a policy turns on `match_ip_sec`, narrowing it to IPsec traffic
-        ([filipowm/terraform-provider-unifi#217](https://github.com/filipowm/terraform-provider-unifi/issues/217)).
+        its only updates of one are of each reservation's `network_id`
+        and of the source `network_ids` of each policy sourced from the
+        IoT VLAN, from the old id the controller still holds there to
+        `UNIFI_NETWORK_SERVER_LAN_ID` and to `UNIFI_NETWORK_IOT_ID`, or
+        none where the controller answers the new id. A zone policy it
+        reads back with `match_ip_sec_type` set is planned as an update
+        with no changed property, and needs no stop: the census states
+        no such type, and an update that states none writes the match
+        off.
         A step on a resource of any other type does not stop this run:
         it is a merge the chain has not applied, or drift, read as
         [framework/ci.md](framework/ci.md) §3.2 reads a drift.
@@ -1292,12 +1299,13 @@ branch on `main`, which drops every commit renovate did not write.
             while read -r id; do grep -F -- "$id" "$R/access.log" | grep -w GET | grep -qw 200 || echo "no read of $id"; done < "$R/read-by-id"
             grep -wE 'POST|PUT|DELETE' "$R/access.log" | grep -F -e set/setting/ -f "$R/read-by-id"
 
-    8.  **Where step 7 planned a reservation's update, record what the
-        controller holds**:
+    8.  **Where step 7 planned an update, record what the controller
+        holds**:
         `mise x uv -- uv run ci-stack physical refresh --run-program
-        --yes --target '<urn>'`, once for each reservation it planned.
-        The chain's preview does not refresh, so without it the value
-        the controller holds would show only in the weekly drift run.
+        --yes --target '<urn>'`, once for each resource it planned one
+        of. The chain's preview does not refresh, so without it the
+        value the controller holds would show only in the weekly drift
+        run.
 
     A result of steps 6 to 8 other than the one each step names stops
     the run, with step 5's rollback, and the preview's lines go on the
@@ -1309,10 +1317,12 @@ branch on `main`, which drops every commit renovate did not write.
         on any resource of a `unifi:` or `pulumi-python:dynamic/unifi_`
         type. Its one expected step there is the update of `network_id`
         on `kluster-homelab-host` and `kluster-ups-card`, to
-        `UNIFI_NETWORK_SERVER_LAN_ID`, or nothing, where step 7 found
-        the controller answering the new id. `up-physical` applies the
-        update at the operator's approval, and it is the first write the
-        provider makes on the release, `PUT rest/user/<id>`.
+        `UNIFI_NETWORK_SERVER_LAN_ID`, and of `source` on each policy
+        sourced from the IoT VLAN, to `UNIFI_NETWORK_IOT_ID`, or
+        nothing, where step 7 found the controller answering the new id.
+        `up-physical` applies the updates at the operator's approval,
+        and they are the first writes the provider makes on the release,
+        `PUT rest/user/<id>` for a reservation.
     -   Nothing was duplicated: the census read on the controller,
         before step 2 and again after the apply, gives the same answer
         both times. The reservations are named by the MAC addresses of
@@ -11566,8 +11576,8 @@ nothing.
         of any node. A store that is down is read by §6.4 for its scrape,
         `log-store`, and by §13.3 for its Deployment. One that runs and
         refuses the query says why in the line. **Once it answers again, ask
-        it for the time it was away**, with step 3's query, its `_time:3h`
-        made `_time:[<from>, <to>]`, in UTC and ending `Z`: a run finds only
+        it for the time it was away**, with step 3's query and `_time:3h` in
+        it made `_time:[<from>, <to>]`, in UTC and ending `Z`: a run finds only
         what the agents read in the last three hours, and the alert resolves
         whatever they read before. `<from>` is an hour before the store went
         away, since a line can have reached it after the last run that read

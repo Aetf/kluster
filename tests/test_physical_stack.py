@@ -247,16 +247,13 @@ def test_the_cluster_zone_is_opened_to_the_home_with_the_iot_vlan_carved_out(ran
     assert inward['source']['zoneId'] == internal
     assert inward['destination']['zoneId'] == zone
 
-    # Two drops, one per family, because the source is the IoT VLAN's address
-    # group and a group holds one family.
-    for suffix, subnet in (('v4', str(conventions.IOT_VLAN.v4)), ('v6', str(conventions.IOT_VLAN.v6))):
+    # Two drops, one per family, each sourced from the IoT VLAN's network
+    # object rather than from addresses of it.
+    for suffix in ('v4', 'v6'):
         drop = ran.recorded.inputs_of(f'{name}-iot-cluster-{suffix}')
         assert drop['action'] == 'BLOCK'
-        assert drop['source']['ipGroupId'] == f'{name}-iot-{suffix}_id'
+        assert drop['source']['networkIds'] == [conventions.gateway.UNIFI_NETWORK_IOT_ID]
         assert 'ips' not in drop['source']
-        assert ran.recorded.inputs_of(f'{name}-iot-{suffix}', 'unifi:index/firewallGroup:FirewallGroup')['members'] == [
-            subnet
-        ]
         assert drop['destination']['zoneId'] == zone
 
     # The drops ahead of the allow: it is the broad one here, so an allow
@@ -266,6 +263,7 @@ def test_the_cluster_zone_is_opened_to_the_home_with_the_iot_vlan_carved_out(ran
         f'{name}-cluster-replies_id',
         f'{name}-iot-cluster-v4_id',
         f'{name}-iot-cluster-v6_id',
+        f'{name}-iot-routed-cluster-v6_id',
         f'{name}-internal-cluster_id',
     ]
     assert ran.recorded.inputs_of(f'{name}-cluster-internal-order')['policy_ids'] == [f'{name}-cluster-internal_id']

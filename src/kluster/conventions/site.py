@@ -1,9 +1,10 @@
 """The home site's address plan: the subnets the gateway serves, and the pool it routes to.
 
-Every IPv6 prefix here is *derived* from its IPv4 sibling rather than written
-beside it. The site numbers each /64 out of `SITE_ULA` after the third octet of
+Every IPv6 prefix the site numbers is *derived* from its IPv4 sibling rather
+than written beside it: each /64 is out of `SITE_ULA`, after the third octet of
 the IPv4 subnet, spelled as those same digits, so a pair that disagrees cannot
-be declared. An address an interface forms from its MAC is derived too — a
+be declared. A prefix something else at the site numbers is stated, on the
+network it is routed onto (`SiteNetwork.routed_v6`). An address an interface forms from its MAC is derived too — a
 link-local, or a host's ULA on its network's /64 — from the MAC it is formed
 from (`eui64_address`).
 
@@ -126,6 +127,10 @@ class SiteNetwork:
     #: The gateway's address on the subnet, where this program decides it —
     #: the nodes' default route, and the address a routing session is held at.
     gateway_v4: IPv4Address | None = None
+    #: The IPv6 prefixes the gateway routes onto the subnet, to a router that
+    #: stands on it. Their devices are the network's as much as its own are, and
+    #: nothing the controller holds of the network says so.
+    routed_v6: tuple[IPv6Network, ...] = ()
 
     @property
     def v6(self) -> IPv6Network:
@@ -143,8 +148,18 @@ class SiteNetwork:
 #: population.
 SERVER_LAN = SiteNetwork(name='server', v4=IPv4Network('192.168.80.0/24'), vlan_id=0)
 
-#: Home Assistant and its devices — the LAN's least-trusted population.
-IOT_VLAN = SiteNetwork(name='iot', v4=IPv4Network('192.168.90.0/24'), vlan_id=2)
+#: Home Assistant and its devices — the LAN's least-trusted population. The
+#: sensors and plugs of the Thread mesh are among them, on a prefix of the
+#: mesh's own: a random unique-local /64 pinned in the configuration of the
+#: border router that carries it, which the gateway routes to that router. It
+#: follows neither the site's plan nor the uplink. Setting another on the border
+#: router moves this and the gateway's route with it.
+IOT_VLAN = SiteNetwork(
+    name='iot',
+    v4=IPv4Network('192.168.90.0/24'),
+    vlan_id=2,
+    routed_v6=(IPv6Network('fdc6:e68e:5f2a:1::/64'),),
+)
 
 #: The gateway's own containers, on the bridge the device calls `br5`.
 CONTAINER_VLAN = SiteNetwork(

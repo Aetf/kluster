@@ -16,13 +16,15 @@ visible in a rendered resource. So the suite asserts them directly:
 -   the replies to what the cluster opens pass the drops of the way back, and
     what the IoT VLAN opens does not: both are read off the declared policies
     in rank, as the pair evaluates them;
--   the pool is named through address groups and never as a literal, and the
-    only literal in the whole census is the media VIP the design says is one;
+-   the pool is named through address groups and never as a literal;
 -   no policy hands a subnet to a field that takes single addresses: the
     provider refuses it at preview, which no mock does;
--   the IoT rules are sourced from the IoT VLAN alone, through its address
-    groups, not from the internal zone at large, which is what keeps the rest
+-   the IoT rules are sourced from the IoT VLAN alone, by the controller's
+    network object and so whichever of the VLAN's prefixes a device sends
+    from, not from the internal zone at large, which is what keeps the rest
     of the internal side's own access to the cluster intact;
+-   what the gateway routes onto the IoT VLAN, which that object does not
+    hold, meets a drop of its own on both pairs;
 -   the cluster VLAN is a network object with no DHCP server, alone in a zone
     of its own, and everything that names the worker names that zone;
 -   the peer's IPv4 forward exists only once the application runs on the
@@ -86,6 +88,9 @@ ORDER = 'pulumi-python:dynamic/unifi_zone_policy_order:ZonePolicyOrder'
 FORWARD = 'unifi:index/portForward:PortForward'
 RESERVATION = 'unifi:index/user:User'
 SETTINGS = 'unifi:index/settingUsg:SettingUsg'
+
+#: What every IoT rule is sourced from: the VLAN's network object.
+IOT = conventions.gateway.UNIFI_NETWORK_IOT_ID
 
 
 def _policy_pairs(mocks: Controller) -> dict[str, tuple[str, str]]:
@@ -403,10 +408,10 @@ async def test_the_iot_vlan_is_carved_out_of_the_way_into_the_cluster() -> None:
     firewall = build()
 
     families = (
-        (firewall.policies['iot-cluster-v4'], 'IPV4', f'{NAME}-iot-v4_id'),
-        (firewall.policies['iot-cluster-v6'], 'IPV6', f'{NAME}-iot-v6_id'),
+        (firewall.policies['iot-cluster-v4'], 'IPV4'),
+        (firewall.policies['iot-cluster-v6'], 'IPV6'),
     )
-    for policy, version, group in families:
+    for policy, version in families:
         assert await policy.action.future() == 'BLOCK'
         assert await policy.ip_version.future() == version
         assert await policy.protocol.future() == 'all'
@@ -414,7 +419,7 @@ async def test_the_iot_vlan_is_carved_out_of_the_way_into_the_cluster() -> None:
         destination = await policy.destination.future()
         assert source is not None and destination is not None
         assert source.zone_id == zone_id(unifi.ZONE_INTERNAL)
-        assert source.ip_group_id == group
+        assert source.network_ids == [IOT]
         assert source.ips is None
         # The whole zone on the far side: the node subnet *is* a network
         # object, so unlike the pool it needs no group to be named.
@@ -490,36 +495,17 @@ async def test_every_pool_rule_is_sourced_from_the_iot_vlan_alone() -> None:
 
     The home VLANs share the internal zone, so a rule that named the zone
     instead of the VLAN would cut the homelab host off from the cluster's own
-    service addresses.
+    service addresses. The media allow names the VLAN as the drop does: a
+    device sending from an address the drop holds and the allow does not
+    would lose the media VIP.
     """
     firewall = build()
 
-    families = (
-        (firewall.policies['iot-media-v4'], f'{NAME}-iot-v4_id'),
-        (firewall.policies['iot-pool-v4'], f'{NAME}-iot-v4_id'),
-        (firewall.policies['iot-media-v6'], f'{NAME}-iot-v6_id'),
-        (firewall.policies['iot-pool-v6'], f'{NAME}-iot-v6_id'),
-    )
-    for policy, group in families:
-        source = await policy.source.future()
+    for key in ('iot-media-v4', 'iot-pool-v4', 'iot-media-v6', 'iot-pool-v6'):
+        source = await firewall.policies[key].source.future()
         assert source is not None
-        assert source.ip_group_id == group
-        assert source.ips is None
-
-
-@pytest.mark.asyncio
-async def test_the_iot_vlan_is_named_by_group_and_the_groups_hold_its_subnets() -> None:
-    """The groups every IoT rule is sourced from hold the VLAN and nothing else.
-
-    A rule sourced from a group is only as narrow as the group: a member
-    beyond the VLAN would carve the trusted side out with it, and a v4 subnet
-    in the v6 group would leave a family the drop reads as covering
-    unmatched.
-    """
-    firewall = build()
-
-    for group in (firewall.groups['iot-v4'], firewall.groups['iot-v6']):
-        await _holds_its_own_family(group)
+        assert source.network_ids == [IOT], key
+        assert source.ips is None, key
 
 
 @pytest.mark.asyncio
@@ -528,9 +514,9 @@ async def test_no_policy_hands_a_subnet_to_a_field_of_single_addresses(mocks: Co
 
     The pinned provider validates each entry as a single IPv4 or IPv6 address
     and refuses the whole resource at preview when one is a CIDR; the mock
-    monitor accepts anything. A subnet goes through an address group instead,
-    and this holds that every policy the census declares, today's and the
-    next one alike, keeps to that.
+    monitor accepts anything. A subnet goes through its network object or an
+    address group instead, and this holds that every policy the census
+    declares, today's and the next one alike, keeps to that.
     """
     async with declaring():
         build()
@@ -608,6 +594,7 @@ async def test_the_iot_drop_precedes_the_allow_that_would_otherwise_answer_for_i
         f'{NAME}-cluster-replies_id',
         f'{NAME}-iot-cluster-v4_id',
         f'{NAME}-iot-cluster-v6_id',
+        f'{NAME}-iot-routed-cluster-v6_id',
         f'{NAME}-internal-cluster_id',
     ]
     assert await order.source_zone_id.future() == zone_id(unifi.ZONE_INTERNAL)
@@ -619,11 +606,18 @@ class Packet:
     """A packet entering a pair, as far as the census's policies tell one from another."""
 
     family: str
-    #: The address group holding its source; `None` for one in none of them.
-    group: str | None
+    #: The network object or the address group that holds its source; `None`
+    #: for a source no policy names.
+    source: str | None
     #: Whether connection tracking holds it as part of a connection the other
     #: side opened. Anything else is a new connection or an invalid packet.
     answers: bool
+
+
+def _sources(inputs: Mapping[str, Any]) -> set[str]:
+    """The network objects and the address group a policy's source names."""
+    source = inputs['source']
+    return {*source.get('networkIds', ()), *filter(None, [source.get('ipGroupId')])}
 
 
 def _matches(inputs: Mapping[str, Any], packet: Packet) -> bool:
@@ -637,7 +631,7 @@ def _matches(inputs: Mapping[str, Any], packet: Packet) -> bool:
         return False
     if inputs['connectionStateType'] == 'RESPOND_ONLY' and not packet.answers:
         return False
-    if inputs['source'].get('ipGroupId') not in (None, packet.group):
+    if (named := _sources(inputs)) and packet.source not in named:
         return False
     far_side = inputs['destination']
     return inputs['action'] == 'BLOCK' or not any(far_side.get(key) for key in ('ipGroupId', 'ips', 'port'))
@@ -688,9 +682,9 @@ async def test_a_reply_to_what_the_cluster_opens_survives_the_drops_of_the_way_b
     ), 'no way back out of the cluster holds a drop'
     for source, destination in allows:
         way_back = ranked.get((destination, source), [])
-        for group in {None, *(inputs['source'].get('ipGroupId') for inputs in way_back)}:
+        for named in {None, *(it for inputs in way_back for it in _sources(inputs))}:
             for family in ('IPV4', 'IPV6'):
-                reply = Packet(family=family, group=group, answers=True)
+                reply = Packet(family=family, source=named, answers=True)
                 assert _verdict(way_back, reply) != 'BLOCK', (source, destination, reply)
 
 
@@ -706,9 +700,28 @@ async def test_the_iot_vlan_opens_nothing_into_the_cluster_past_the_replies(mock
 
     ranked = _ranked(mocks)[zone_id(unifi.ZONE_INTERNAL), f'{NAME}-zone_id']
 
-    for family, group in (('IPV4', f'{NAME}-iot-v4_id'), ('IPV6', f'{NAME}-iot-v6_id')):
-        assert _verdict(ranked, Packet(family=family, group=group, answers=False)) == 'BLOCK', family
-        assert _verdict(ranked, Packet(family=family, group=None, answers=False)) == 'ALLOW', family
+    for family in ('IPV4', 'IPV6'):
+        assert _verdict(ranked, Packet(family=family, source=IOT, answers=False)) == 'BLOCK', family
+        assert _verdict(ranked, Packet(family=family, source=None, answers=False)) == 'ALLOW', family
+
+
+@pytest.mark.asyncio
+async def test_what_is_routed_onto_the_iot_vlan_reaches_neither_the_cluster_nor_the_pool(mocks: Controller) -> None:
+    """A device behind a router on the VLAN sends from a prefix the VLAN's network object does not hold.
+
+    The gateway routes the replies back to it, so without a drop of its own
+    it opens connections the VLAN's devices may not.
+    """
+    async with declaring():
+        firewall = build()
+
+    group = firewall.groups['iot-routed-v6']
+    await _holds_its_own_family(group)
+    assert await group.members.future() == [str(prefix) for prefix in conventions.IOT_VLAN.routed_v6]
+    packet = Packet(family='IPV6', source=f'{NAME}-iot-routed-v6_id', answers=False)
+    ranked = _ranked(mocks)
+    for destination in (f'{NAME}-zone_id', zone_id(unifi.ZONE_EXTERNAL)):
+        assert _verdict(ranked[zone_id(unifi.ZONE_INTERNAL), destination], packet) == 'BLOCK', destination
 
 
 @pytest.mark.asyncio
@@ -717,7 +730,7 @@ async def test_home_assistant_reaches_the_whole_pool_ahead_of_the_iot_drops(mock
 
     The allow is sourced from Home Assistant's own address and nothing else,
     so the VLAN it shares with untrusted devices is not widened with it; and
-    it ranks ahead of both drops, since a drop ranked first answers its
+    it ranks ahead of every drop, since a drop ranked first answers its
     packets before the allow is reached. The address is a bare literal: the
     source's `ips` holds single addresses, as the destination's does.
     """
@@ -743,7 +756,7 @@ async def test_home_assistant_reaches_the_whole_pool_ahead_of_the_iot_drops(mock
         assert allows[0] < min(drops), family
         assert inputs['ipVersion'] == family
         assert inputs['protocol'] == 'all'
-        assert not inputs['source'].get('ipGroupId')
+        assert not _sources(inputs)
         assert inputs['destination'].get('ipGroupId') == f'{NAME}-{pool}_id'
         assert not inputs['destination'].get('port')
 
@@ -757,16 +770,25 @@ def test_a_policy_naming_one_family_is_of_that_family_alone() -> None:
     """
     home_assistant = conventions.HOME_ASSISTANT
     _ = unifi.Policy('fits', 'fits', 'fits', 'ALLOW', 'IPV4', 'all', source=home_assistant.v4)
-    mismatched: list[tuple[Literal['IPV4', 'IPV6', 'BOTH'], unifi.AddressGroup | IPv4Address]] = [
-        ('IPV6', home_assistant.v4),
-        ('BOTH', home_assistant.v4),
-        ('IPV4', unifi.POOL_V6),
-    ]
-    for version, side in mismatched:
+    mismatched: tuple[Literal['IPV6', 'BOTH'], ...] = ('IPV6', 'BOTH')
+    for version in mismatched:
         with pytest.raises(ValueError, match='names an IPv'):
-            _ = unifi.Policy('x', 'x', 'x', 'ALLOW', version, 'all', source=side)
+            _ = unifi.Policy('x', 'x', 'x', 'ALLOW', version, 'all', source=home_assistant.v4)
         with pytest.raises(ValueError, match='names an IPv'):
-            _ = unifi.Policy('x', 'x', 'x', 'ALLOW', version, 'all', destination=side)
+            _ = unifi.Policy('x', 'x', 'x', 'ALLOW', version, 'all', destination=home_assistant.v4)
+    with pytest.raises(ValueError, match='names an IPv'):
+        _ = unifi.Policy('x', 'x', 'x', 'ALLOW', 'IPV4', 'all', destination=unifi.POOL_V6)
+    with pytest.raises(ValueError, match='names an IPv'):
+        _ = unifi.Policy('x', 'x', 'x', 'BLOCK', 'BOTH', 'all', source=unifi.IOT_ROUTED_V6)
+
+
+def test_a_policy_sourced_from_a_network_is_of_one_family_and_names_one_whose_id_is_recorded() -> None:
+    """A policy of both families would be rendered with the network's IPv6 set in the IPv4 rules, which no mock shows."""
+    _ = unifi.Policy('fits', 'fits', 'fits', 'BLOCK', 'IPV6', 'all', source=conventions.IOT_VLAN)
+    with pytest.raises(ValueError, match='both families'):
+        _ = unifi.Policy('x', 'x', 'x', 'BLOCK', 'BOTH', 'all', source=conventions.IOT_VLAN)
+    with pytest.raises(ValueError, match="'x' is sourced from the container network"):
+        _ = unifi.Policy('x', 'x', 'x', 'BLOCK', 'IPV6', 'all', source=conventions.CONTAINER_VLAN)
 
 
 @pytest.mark.asyncio
@@ -775,7 +797,7 @@ async def test_the_pool_rules_are_declared_on_the_uplink_pair() -> None:
 
     This is the one piece of measured device behavior the whole IoT half
     depends on. Declaring these rules on the internal-to-internal pair would
-    produce four resources that apply to nothing.
+    produce resources that apply to nothing.
     """
     firewall = build()
 
@@ -784,6 +806,7 @@ async def test_the_pool_rules_are_declared_on_the_uplink_pair() -> None:
         firewall.policies['iot-media-v6'],
         firewall.policies['iot-pool-v4'],
         firewall.policies['iot-pool-v6'],
+        firewall.policies['iot-routed-pool-v6'],
     ):
         source = await policy.source.future()
         destination = await policy.destination.future()

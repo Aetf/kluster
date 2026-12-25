@@ -12,10 +12,11 @@
     `kluster.providers.unifi_zone_policy_order` (`policy_order`).
 -   **A row that adopts a controller object owns the fields it states**, and
     every other input of the resource stays the console's (`adopt`).
--   **A subnet a policy names is an address group of one family, and a
-    single host a literal**; the `lan` pool, being no network object, is
-    named on the internal → external pair, where its traffic is classified
-    (physical/gateway.md §4.1).
+-   **A site network a policy is about is named as the controller's network
+    object, what no network object holds through an address group, and a
+    single host as a literal**, each policy of one family. The `lan` pool is
+    the second kind, and is named on the internal → external pair, where its
+    traffic is classified (physical/gateway.md §4.1).
 
 The controller's API key belongs to a dedicated local administrator, is never
 the SSH credential, and never reaches the environment that deploys
@@ -244,7 +245,7 @@ def return_flag(
 
 @dataclass(frozen=True)
 class AddressGroup:
-    """A subnet as the controller lets a policy name one: a group, in the one family a group holds.
+    """Subnets no network object of the controller holds, as a policy names them: a group, of one family.
 
     `key` is the resource's name after the component's, and so part of its
     URN: changing it replaces the group on the controller.
@@ -253,24 +254,29 @@ class AddressGroup:
     key: str
     #: What the console shows.
     name: str
-    subnet: IPv4Network | IPv6Network
+    subnets: tuple[IPv4Network, ...] | tuple[IPv6Network, ...]
+
+    @property
+    def version(self) -> int:
+        return self.subnets[0].version
 
     @property
     def kind(self) -> str:
-        return 'address-group' if self.subnet.version == 4 else 'ipv6-address-group'
+        return 'address-group' if self.version == 4 else 'ipv6-address-group'
 
 
 #: The `lan` pool, which has no controller object of its own: a group is the
 #: only thing a policy can name it by. Its names are the site's
 #: (`conventions.LAN_POOL`), because the pool is.
-POOL_V4 = AddressGroup('pool-v4', conventions.LAN_POOL.group_v4, conventions.LAN_POOL.v4)
-POOL_V6 = AddressGroup('pool-v6', conventions.LAN_POOL.group_v6, conventions.LAN_POOL.v6)
+POOL_V4 = AddressGroup('pool-v4', conventions.LAN_POOL.group_v4, (conventions.LAN_POOL.v4,))
+POOL_V6 = AddressGroup('pool-v6', conventions.LAN_POOL.group_v6, (conventions.LAN_POOL.v6,))
 
-#: The IoT VLAN, as the source of every rule that carves it out, named by the
-#: addresses the site's plan gives it (physical/gateway.md §4.2). The names are
-#: in the same form as the pool's beside them on the console.
-IOT_V4 = AddressGroup('iot-v4', f'{conventions.CLUSTER_NAME}-iot-v4', conventions.IOT_VLAN.v4)
-IOT_V6 = AddressGroup('iot-v6', f'{conventions.CLUSTER_NAME}-iot-v6', conventions.IOT_VLAN.v6)
+#: What the gateway routes onto the IoT VLAN beyond the VLAN's own prefixes,
+#: which a policy sourced from the VLAN's network object does not match
+#: (physical/gateway.md §4.2).
+IOT_ROUTED_V6 = AddressGroup(
+    'iot-routed-v6', f'{conventions.CLUSTER_NAME}-iot-routed-v6', conventions.IOT_VLAN.routed_v6
+)
 
 
 def _site_forwarded() -> conventions.routes.Port:
@@ -301,6 +307,16 @@ PROTOCOL: Mapping[conventions.Transports, Literal['tcp', 'udp', 'tcp_udp']] = {
 }
 
 
+#: The site networks a row can name, by the id of the controller's network
+#: object for each (`conventions.gateway`), which the component looks up by that
+#: id, so a site that holds no such network fails the preview by name. A row
+#: naming another network is refused until its network's id is recorded.
+CONTROLLER_NETWORKS: Mapping[conventions.SiteNetwork, str] = {
+    conventions.SERVER_LAN: conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID,
+    conventions.IOT_VLAN: conventions.gateway.UNIFI_NETWORK_IOT_ID,
+}
+
+
 @dataclass(frozen=True)
 class Policy:
     """One zone policy, on the pair whose row holds it.
@@ -321,9 +337,12 @@ class Policy:
     action: Literal['ALLOW', 'BLOCK']
     ip_version: Literal['IPV4', 'IPV6', 'BOTH']
     protocol: Literal['all', 'tcp', 'udp', 'tcp_udp']
-    #: Narrows the pair's source zone: a group, or one literal address.
-    #: `None` is the whole zone.
-    source: AddressGroup | IPv4Address | IPv6Address | None = None
+    #: Narrows the pair's source zone: one of its networks, matched by the
+    #: addresses the controller holds for it; a group, for what the controller
+    #: holds of no network; or one literal address. `None` is the whole zone. A
+    #: network's own subnets are no group: it has addresses they do not say
+    #: (physical/gateway.md §4.2).
+    source: conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | None = None
     #: Narrows the pair's destination zone: a group, one literal address, or
     #: `'worker-gua'`, the worker's global IPv6 address, which the program
     #: does not hold: it derives from the site's delegated prefix as this run
@@ -337,14 +356,23 @@ class Policy:
     connection_state: Literal['ALL', 'RESPOND_ONLY'] = 'ALL'
 
     def __post_init__(self) -> None:
+        # A network holds both families, and a policy of both that names one is
+        # rendered by the controller with the network's IPv6 set in the IPv4
+        # table too (physical/gateway.md §4.2).
+        if isinstance(self.source, conventions.SiteNetwork):
+            if self.source not in CONTROLLER_NETWORKS:
+                raise ValueError(
+                    f'the policy {self.key!r} is sourced from the {self.source.name} network, '
+                    "whose controller object's id this program does not record"
+                )
+            if self.ip_version == 'BOTH':
+                raise ValueError(f'the policy {self.key!r} names a network as its source, and is of both families')
         # A group or a literal holds one family, so a policy naming one is of
         # that family alone: of another, it would match nothing on that side
         # while reading as if it narrowed it.
         for side in (self.source, self.destination):
-            if isinstance(side, AddressGroup | IPv4Address | IPv6Address):
-                version = side.subnet.version if isinstance(side, AddressGroup) else side.version
-                if self.ip_version != f'IPV{version}':
-                    raise ValueError(f'the policy {self.key!r} is {self.ip_version} and names an IPv{version} side')
+            if isinstance(side, AddressGroup | IPv4Address | IPv6Address) and self.ip_version != f'IPV{side.version}':
+                raise ValueError(f'the policy {self.key!r} is {self.ip_version} and names an IPv{side.version} side')
 
 
 @dataclass(frozen=True)
@@ -387,16 +415,6 @@ class Forward:
 #: networks the census adopts once the pinned provider's network update keeps
 #: the fields it does not model.
 CONSOLE_HELD: frozenset[conventions.SiteNetwork] = frozenset({conventions.SERVER_LAN})
-
-
-#: The site networks a reservation can be keyed on, by the id of the
-#: controller's network object for each (`conventions.gateway`), which the
-#: component looks up by that id, so a site that holds no such network fails
-#: the preview by name. A reservation on another network is refused until its
-#: network's id is recorded.
-CONTROLLER_NETWORKS: Mapping[conventions.SiteNetwork, str] = {
-    conventions.SERVER_LAN: conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID,
-}
 
 
 @dataclass(frozen=True)
@@ -485,8 +503,8 @@ class Reservation:
 CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
     # Rule 1: IoT → the `lan` pool, on the uplink pair, where pool-bound
     # traffic is classified. The IoT VLAN may reach the media VIP on HTTPS,
-    # Home Assistant the whole pool, and the rest of the VLAN nothing; every
-    # allow ahead of both drops, family by family.
+    # Home Assistant the whole pool, and the rest of the VLAN nothing, what is
+    # routed onto it included; every allow ahead of every drop.
     Pair(
         order='iot-pool-order',
         source=Zone.INTERNAL,
@@ -499,7 +517,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 action='ALLOW',
                 ip_version='IPV4',
                 protocol='tcp',
-                source=IOT_V4,
+                source=conventions.IOT_VLAN,
                 destination=conventions.LAN_POOL.media_vip.v4,
                 port=MEDIA_PORT,
             ),
@@ -510,7 +528,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 action='ALLOW',
                 ip_version='IPV6',
                 protocol='tcp',
-                source=IOT_V6,
+                source=conventions.IOT_VLAN,
                 destination=conventions.LAN_POOL.media_vip.v6,
                 port=MEDIA_PORT,
             ),
@@ -541,7 +559,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 action='BLOCK',
                 ip_version='IPV4',
                 protocol='all',
-                source=IOT_V4,
+                source=conventions.IOT_VLAN,
                 destination=POOL_V4,
             ),
             Policy(
@@ -551,7 +569,17 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 action='BLOCK',
                 ip_version='IPV6',
                 protocol='all',
-                source=IOT_V6,
+                source=conventions.IOT_VLAN,
+                destination=POOL_V6,
+            ),
+            Policy(
+                key='iot-routed-pool-v6',
+                title='IoT routed prefixes to lan pool (v6)',
+                description='Devices behind a router on the IoT VLAN may not reach the cluster pool.',
+                action='BLOCK',
+                ip_version='IPV6',
+                protocol='all',
+                source=IOT_ROUTED_V6,
                 destination=POOL_V6,
             ),
         ),
@@ -615,7 +643,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 action='BLOCK',
                 ip_version='IPV4',
                 protocol='all',
-                source=IOT_V4,
+                source=conventions.IOT_VLAN,
             ),
             Policy(
                 key='iot-cluster-v6',
@@ -624,7 +652,16 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 action='BLOCK',
                 ip_version='IPV6',
                 protocol='all',
-                source=IOT_V6,
+                source=conventions.IOT_VLAN,
+            ),
+            Policy(
+                key='iot-routed-cluster-v6',
+                title='IoT routed prefixes to cluster nodes (v6)',
+                description='Devices behind a router on the IoT VLAN may not reach the cluster node subnet.',
+                action='BLOCK',
+                ip_version='IPV6',
+                protocol='all',
+                source=IOT_ROUTED_V6,
             ),
             Policy(
                 key='internal-cluster',
@@ -840,7 +877,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                         f'{name}-{group.key}',
                         name=group.name,
                         type=group.kind,
-                        members=[str(group.subnet)],
+                        members=[str(subnet) for subnet in group.subnets],
                         site=site,
                         # The name is stated, and the controller refuses a
                         # second firewall group under it, so a replacement
@@ -848,8 +885,17 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                         opts=self.child_opts(delete_before_replace=True),
                     )
 
+        # Each site network a row can name, looked up once by the id of its
+        # controller object.
+        networks = {
+            network: unifi.get_network_output(id=recorded, site=site, opts=invoke).id
+            for network, recorded in CONTROLLER_NETWORKS.items()
+        }
+
         def source(policy: Policy, zone: pulumi.Input[str]) -> unifi.FirewallZonePolicySourceArgs:
             match policy.source:
+                case conventions.SiteNetwork() as network:
+                    return unifi.FirewallZonePolicySourceArgs(zone_id=zone, network_ids=[networks[network]])
                 case AddressGroup() as group:
                     return unifi.FirewallZonePolicySourceArgs(zone_id=zone, ip_group_id=self.groups[group.key].id)
                 case IPv4Address() | IPv6Address() as address:
@@ -920,16 +966,10 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             if isinstance(row, Forward)
         }
 
-        # Each network a reservation is keyed on, looked up once by the id of
-        # its controller object. `allow_existing` takes over the client the
-        # controller already knows by the MAC; `skip_forget_on_destroy` makes a
-        # destroy call nothing, rather than have the controller forget the
-        # client and its history (physical/gateway.md §4.2 rule 8).
-        reservations = [row for row in rows if isinstance(row, Reservation)]
-        networks = {
-            network: unifi.get_network_output(id=CONTROLLER_NETWORKS[network], site=site, opts=invoke).id
-            for network in dict.fromkeys(row.host.network for row in reservations)
-        }
+        # `allow_existing` takes over the client the controller already knows by
+        # the MAC; `skip_forget_on_destroy` makes a destroy call nothing, rather
+        # than have the controller forget the client and its history
+        # (physical/gateway.md §4.2 rule 8).
         self.reservations: dict[str, unifi.User] = {
             row.key: unifi.User(
                 f'{name}-{row.key}',
@@ -943,7 +983,8 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                 site=site,
                 opts=child,
             )
-            for row in reservations
+            for row in rows
+            if isinstance(row, Reservation)
         }
 
         self.static_hosts = {

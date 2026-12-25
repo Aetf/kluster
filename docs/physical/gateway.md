@@ -4702,24 +4702,84 @@ every other key, and the diff names them. The adoption is repaired
 before anything else lands. Nothing in the census is
 removed to undo it, since a dropped row of rule 8 writes nothing.
 
-**A policy names a subnet through an address group, and a single
-host as a literal.** A zone
-policy's `ips` field holds single addresses: the pinned provider
-validates each entry as one IPv4 or IPv6 address and refuses a CIDR at
-preview, and the controller's own field specification, which the
-provider's client library is generated from, defines each entry as one
-address. So the IoT VLAN, wherever it is a source, is named by a group
-pair holding its v4 subnet and its ULA /64, as the pool is named as a
-destination. A single host is a literal on either side: the media VIP
-as a destination, Home Assistant's address, from
-`conventions.site.HOME_ASSISTANT`, as a source. `Policy` in
-`components/gateway/unifi.py` takes a group or a literal on each side,
-and refuses one whose family is not the policy's own. The IoT VLAN is a
-network object and could be matched as one, but the `physical` stack
-neither declares that network nor records the identity it would be
-looked up by, while the site's address plan does state its subnets.
-The cluster VLAN needs neither: it is alone in its zone, and a policy
-names it by naming the zone.
+**A policy names the IoT VLAN by its network object, what no network
+object holds through an address group, and a single host as a
+literal.** The cluster VLAN needs none of these: it is alone in its
+zone, and a policy names it by naming the zone.
+
+The IoT VLAN is a source, and a device of it sends from any address it
+holds. One of them is in the VLAN's /64 of the delegated prefix, which
+the firmware assigns and a rotation moves (§1), and which a device
+picks by itself toward a global address such as the worker's. The
+site's address plan states the IPv4 subnet and the ULA /64 alone, so a
+policy names the network, and the controller names the addresses. A
+device can also stand behind another router on the VLAN, on a prefix that
+is none of the network's. So the drops come from two kinds of source.
+
+-   **The network object covers the VLAN's own prefixes**: its IPv4
+    subnet, its ULA /64, its /64 of the delegated prefix, and
+    link-local. What the controller matches is still an address. An IPv6
+    policy sourced from a network is two rules (read in the Network
+    application's own code, 11.1.61). One matches the subnets and
+    aliases the network object states, the ULA /64 among them. The
+    other, for a network on the delegated prefix, matches the set of the
+    network's bridge, `UBIOS6ALL_NETv6_br2` for the IoT VLAN. The device
+    fills that set itself: it held `fe80::/64`, the ULA /64 and the /64
+    of the delegated prefix with no policy of the census naming it (read
+    2026-12-25). So the drops hold for the global /64 with no run of
+    `physical` naming it.
+-   **An address group covers what the gateway routes onto the VLAN
+    beyond them**, the prefixes of `conventions.IOT_VLAN.routed_v6`.
+    There is one, the Thread mesh's, whose sensors and plugs are IoT
+    devices like the rest: a unique-local /64 pinned on the border
+    router that carries it, to which the gateway holds a static route.
+    The route is the console's and no row of the census. While that
+    border router is away the mesh numbers itself by another's prefix,
+    to which the gateway holds no route.
+-   **A packet from any other address passes the drops**, as it would
+    pass any match by address. It opens no connection while the gateway
+    holds no route onto the VLAN but the ones to the prefixes above,
+    since the reply then goes elsewhere. This counts the routes through
+    another router on the VLAN, IPv4 and then IPv6, whether static or
+    taken from a router advertisement:
+
+    ```sh
+    ssh gw 'for f in -4 -6; do ip $f route show table all dev br2 | grep -c " via "; done'
+    ```
+
+    It prints `0` and `1`, the one being the mesh's (read 2026-12-25). A
+    higher count is a prefix whose devices reach the nodes and the pool.
+    Its route is removed, or the census drops the prefix too, which
+    `routed_v6` has it do in IPv6. The count does not say which prefix
+    the route is to, so whoever moves the mesh's route moves `routed_v6`
+    with it. Only a zone is matched by the interface a packet enters on,
+    whatever its source, and the IoT VLAN shares the Internal zone
+    (§4.3).
+-   **A policy sourced from a network is of one family**, and `Policy`
+    refuses one of both: the controller renders that one with the
+    bridge's IPv6 set in the IPv4 rules too.
+-   **The network is looked up by its recorded id**,
+    `conventions.gateway.UNIFI_NETWORK_IOT_ID`, which is what a policy
+    holds as well. A release that gives the controller's objects new ids
+    fails the preview by name (operations.md §2.8).
+-   **A network deleted in the console takes its policies with it.** The
+    controller removes its id from their source and disables each one
+    left with none (11.1.61), so the drops and the media allow it was
+    the source of are off from then on, in both families, and making the
+    network again does not turn them on. The preview fails by name only
+    at the next merge or drift run. The run that records the new id
+    writes each policy whole, `enabled` included, which turns them on.
+
+The pool is no network object and never will be (§4.1), so a group pair
+holds its IPv4 subnet and its ULA /64. A zone policy's `ips` field holds
+no subnet: it holds single addresses, and the pinned provider validates
+each entry as one IPv4 or IPv6 address and refuses a CIDR at preview, as
+the controller's own field specification, which the provider's client
+library is generated from, defines each entry as one address. A single
+host is a literal on either side: the media VIP as a destination, Home
+Assistant's address, from `conventions.site.HOME_ASSISTANT`, as a
+source. `Policy` refuses a group or a literal whose family is not the
+policy's own.
 
 **An allow admits its return leg, and toward External and toward
 Gateway the controller's own policy is that leg.** An allow sets
@@ -4811,14 +4871,26 @@ leg itself, and the controller stores the shape with the flag off (read
     the drop: IoT → the rest of the pool (admin UIs — immich,
     qbittorrent, grafana — stay unreachable from the rest of the
     LAN's least-trusted population). The media allow and the drop take the
-    IoT VLAN's address groups as their source and Home Assistant's
-    allow its own address as a literal, and a group or a literal holds
-    one family, so every rule comes in a v4 and a ULA policy. A node's own address
-    stays behind rule 4's drop for Home Assistant too. The one name that
-    sends a home client to one is a row at the home site's front with no
-    home side, which the trusted VLANs reach there
-    (cluster/architecture.md §3.3) and which is for no device of the IoT
-    VLAN.
+    IoT VLAN's network object as their source, so a device that drop
+    holds is let through to the media VIP whichever of its addresses it
+    sends from. Home Assistant's allow takes its own address as a
+    literal. Each of these comes in an IPv4 and an IPv6 policy. What the
+    gateway routes onto the VLAN has a drop of its own, in IPv6 alone,
+    and no allow: no recorded dependency has a device of the mesh open a
+    connection to the cluster.
+
+    **Home Assistant's allow names the two addresses it sends to the
+    pool from**, its IPv4 address and its ULA. A pool address is an IPv4
+    or a ULA one, and toward a ULA destination source selection prefers
+    the ULA to a global address (RFC 6724, rule 6 of source address
+    selection). A connection Home Assistant bound to its global address
+    on purpose would meet the drop.
+
+    A node's own address stays behind rule 4's drop for Home Assistant
+    too. The one name that sends a home client to one is a row at the
+    home site's front with no home side, which the trusted VLANs reach
+    there (cluster/architecture.md §3.3) and which is for no device of
+    the IoT VLAN.
     **The firewall names only the stable media VIP** (a
     `conventions` literal): which apps are IoT-reachable is decided
     at the Gateway layer — the names the media VIP answers are the
@@ -4863,10 +4935,12 @@ leg itself, and the controller stores the shape with the flag off (read
 4.  **Internal → cluster zone: return traffic, then the IoT VLAN
     dropped, then allow.** The allow gives the trusted VLANs the reach
     they have to every host of the Internal zone — debugging straight
-    at a node, a ping, a host path that hairpins. The drop is a v4-CIDR/ULA pair
-    sourced from the IoT VLAN's address groups, ordered **before** the allow
-    because here the allow is the broad rule: declared after it, the
-    drop would match nothing while reading as if it were in force.
+    at a node, a ping, a host path that hairpins. The drop is an IPv4
+    and an IPv6 policy sourced from the IoT VLAN's network object, and
+    an IPv6 one from what the gateway routes onto the VLAN, all ordered
+    **before** the allow because here the allow is the broad rule:
+    declared after it, a drop would match nothing while reading as if it
+    were in force.
     Talos apid, the kubelet and BGP are off the table for the LAN's
     least-trusted population, and nothing recorded is severed — every
     recorded IoT-originated dependency targets the pool, not the node
@@ -4894,9 +4968,8 @@ leg itself, and the controller stores the shape with the flag off (read
     cluster VLAN, on the port and transports of the exposure census's
     one row through the site's forward (`qbittorrent-peer`,
     `conventions.routes.SiteForward`). Constraint on record: the
-    zone-policy API matches
-    literal IPs only (no prefix-relative objects), so the rule
-    names the GUA the run derives from the /64 it read (above):
+    zone-policy API names a single host by a literal address only (no
+    prefix-relative objects), so the rule names the GUA the run derives from the /64 it read (above):
     the address the worker forms by SLAAC on the cluster network's
     /64, the EUI-64 of its MAC. It is declared from the first apply,
     and **re-declared by the run that reads a new prefix**; until that

@@ -180,8 +180,8 @@ UNIFI_ZONE_CLUSTER = CLUSTER_NAME
 #: preview by name where the site holds no such object, so the id is recorded
 #: here, as `conventions.overlay.NETWORK_ID` records the overlay's: it is what
 #: the object is, and another id is another object. A lookup by name would hold
-#: only where the name is stock, and neither object has such a name: the
-#: server LAN's is the console's to edit, and the gateway settings have none.
+#: only where the name is stock, and no object here has such a name: a network's
+#: is the console's to edit, and the gateway settings have none.
 #:
 #: Each id is the `id` column of the object's row in the controller's own
 #: database, `unifi-network`, which PostgreSQL serves on the device's port
@@ -190,11 +190,15 @@ UNIFI_ZONE_CLUSTER = CLUSTER_NAME
 #: adopts, are the row of `config.setting` whose key is `usg`. The server LAN's
 #: network object, the untagged network every site starts with, which a
 #: reservation on the server LAN is keyed on, is the row of
-#: `config.network_conf` named `Default`. Both read 2026-12-17. A Network
-#: release that gives the controller's objects new ids moves both, with the
-#: stack's state (operations.md §2.8).
+#: `config.network_conf` named `Default`, and the IoT VLAN's, which its
+#: policies are sourced from, the row whose VLAN is `IOT_VLAN`'s. The first
+#: two read 2026-12-17, the third 2026-12-25. A Network release that gives the
+#: controller's objects new ids moves every one, with the stack's state
+#: (operations.md §2.8), and a network deleted in the console and made again
+#: has a new id too.
 UNIFI_SETTING_USG_ID = '015193af-4e6e-4604-82bc-1711f1b30c72'
 UNIFI_NETWORK_SERVER_LAN_ID = '4cc635fa-d02c-4e36-8bf5-bb1e53396d6c'
+UNIFI_NETWORK_IOT_ID = '9b822cac-ae2f-44f6-8a43-b5ba545a6895'
 
 
 @dataclass(frozen=True)
