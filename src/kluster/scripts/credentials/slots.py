@@ -1078,6 +1078,11 @@ ROWS: dict[str, Row] = {
             Recorded('device secret', "caddy's token file"),
         ),
     ),
+    derived.GATEWAY_DYNDNS_ROW: Row(
+        register='Cloudflare token (gateway dynamic DNS)',
+        source=Minted(f'credentials derived {derived.GATEWAY_DYNDNS_ROW} mint'),
+        targets=(PulumiConfig(PHYSICAL_STACK, derived.GATEWAY_DYNDNS_KEY),),
+    ),
     derived.B2_MANAGEMENT_ROW: Row(
         register='B2 management key',
         source=Minted(f'credentials derived {derived.B2_MANAGEMENT_ROW} mint'),

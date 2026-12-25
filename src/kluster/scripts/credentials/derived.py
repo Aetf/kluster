@@ -176,9 +176,25 @@ GATEWAY_ACME_ZONES = (conventions.ZONE_PRIMARY, conventions.ZONE_SHORT)
 #: applies is the one `pulumi.Config()` resolves against.
 GATEWAY_ACME_KEY = 'gatewayAcmeToken'
 
+#: The zone the gateway's dynamic DNS client may edit, and the whole of its
+#: token's scope: the one that holds the name the client keeps at the home's
+#: address, `conventions.FRONT_HOME`. Cloudflare scopes a token to a whole
+#: zone, so what else that zone holds is what the token can reach beyond its
+#: record, and that is why the name is in a parked zone rather than in the
+#: primary.
+#:
+#: Stated here rather than read off the name, so that a name moved to another
+#: zone does not take the token's reach along: a test holds the two equal, and
+#: such a move fails there.
+GATEWAY_DYNDNS_ZONES = (conventions.ZONE_SHORT,)
+
+#: The `physical` stack's key for the gateway's dynamic DNS token. Bare, for
+#: the reason `GATEWAY_ACME_KEY` is.
+GATEWAY_DYNDNS_KEY = 'gatewayDyndnsToken'
+
 #: The stack that runs on the cloud account and the backup account and that
 #: declares the gateway's services, and therefore the slot the OCI, B2 and
-#: gateway-ACME credentials are delivered into.
+#: gateway credentials are delivered into.
 #:
 #: Not an argument, unlike the zones token's stack. What each of those rows
 #: mints is named after the row -- one IAM user, one B2 key name, one
@@ -247,6 +263,7 @@ ETCD_DRILL_RECIPIENT_FILE = conventions.ETCD_DRILL_RECIPIENT
 #: of the convention.
 ZONES_ROW = 'cloudflare-zones'
 GATEWAY_ACME_ROW = 'cloudflare-gateway-acme'
+GATEWAY_DYNDNS_ROW = 'cloudflare-gateway-dyndns'
 DNS01_ROW = 'cloudflare-dns01'
 B2_WRITER_ROW = 'b2-writer'
 B2_READER_ROW = 'b2-reader'
@@ -420,6 +437,44 @@ def cloudflare_zones(
     )
 
 
+def _gateway_token(
+    kit: KdbxStore,
+    *,
+    stack: pulumi_config.Stack,
+    role: cloudflare.Role,
+    zones: Sequence[str],
+    key: str,
+    seed_entry: str,
+) -> str:
+    """Mint one token of the gateway's own from the seed into `stack`'s config, under `key`. Returns its id.
+
+    Only the token is delivered: its consumer signs with it and never names an
+    account. The account is still proven, because every mint holds the account
+    it is about to issue into against `conventions.CLOUDFLARE_ACCOUNT` before
+    it creates anything (`cloudflare.verify_account`) — a check that ran per
+    row would be one a further row could forget, and forgetting it here would
+    put a live token in a foreign account that nothing records and nobody
+    revokes.
+
+    Which stack takes it is not a choice, for the reason `PHYSICAL_STACK`
+    states: the token is named after its row and the mint retires every other
+    token of that name, so a delivery aimed elsewhere would revoke the
+    gateway's live credential on its way to filling a different stack's slot.
+    The stack's passphrase and backend are found before the seed is read
+    (`_stack_in_reach`).
+    """
+    delivered, _ = Delivery.deliver(
+        open_slot=lambda: _stack_in_reach(stack),
+        mint=lambda: cloudflare.mint_zone_token(cloudflare.Session.from_entry(kit, seed_entry), role=role, zones=zones),
+        push=lambda token: stack.fill(
+            secret={key: token.value},
+            plain={},
+            holds=f'{role.name} ({token.token_id}), scoped to {", ".join(zones)}',
+        ),
+    )
+    return delivered.token_id
+
+
 def cloudflare_gateway_acme(
     kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = CLOUDFLARE_SEED_ENTRY
 ) -> str:
@@ -431,35 +486,35 @@ def cloudflare_gateway_acme(
     device holding this half is the one machine the cluster cannot re-seal. So
     this is a second token from the same seed, scoped to `GATEWAY_ACME_ZONES`
     and to nothing else.
-
-    Only the token is delivered: the consumer is caddy, which signs with the
-    token and never names an account. The account is still proven, because
-    every mint holds the account it is about to issue into against
-    `conventions.CLOUDFLARE_ACCOUNT` before it creates anything
-    (`cloudflare.verify_account`) — a check that ran per row would be one a
-    second row could forget, and forgetting it here would put a live token in
-    a foreign account that nothing records and nobody revokes.
-
-    Which stack takes it is not a choice, for the reason `PHYSICAL_STACK`
-    states: the token is named after this row and the mint retires every other
-    token of that name, so a delivery aimed elsewhere would revoke the
-    gateway's live credential on its way to filling a different stack's slot.
-    The stack's passphrase and backend are found before the seed is read
-    (`_stack_in_reach`).
     """
-    zones = GATEWAY_ACME_ZONES
-    delivered, _ = Delivery.deliver(
-        open_slot=lambda: _stack_in_reach(stack),
-        mint=lambda: cloudflare.mint_zone_token(
-            cloudflare.Session.from_entry(kit, seed_entry), role=cloudflare.GATEWAY_ACME, zones=zones
-        ),
-        push=lambda token: stack.fill(
-            secret={GATEWAY_ACME_KEY: token.value},
-            plain={},
-            holds=f'{cloudflare.GATEWAY_ACME.name} ({token.token_id}), scoped to {", ".join(zones)}',
-        ),
+    return _gateway_token(
+        kit,
+        stack=stack,
+        role=cloudflare.GATEWAY_ACME,
+        zones=GATEWAY_ACME_ZONES,
+        key=GATEWAY_ACME_KEY,
+        seed_entry=seed_entry,
     )
-    return delivered.token_id
+
+
+def cloudflare_gateway_dyndns(
+    kit: KdbxStore, *, stack: pulumi_config.Stack, seed_entry: str = CLOUDFLARE_SEED_ENTRY
+) -> str:
+    """Mint the gateway's dynamic DNS token from the seed into a stack's config. Returns its id.
+
+    The credential the gateway keeps the home's public name at its leased
+    address with, scoped to the zone that name is in (`GATEWAY_DYNDNS_ZONES`).
+    A token apart from the ACME one: that one edits the primary zone, and this
+    one is held by the network controller, in its database and in its backups.
+    """
+    return _gateway_token(
+        kit,
+        stack=stack,
+        role=cloudflare.GATEWAY_DYNDNS,
+        zones=GATEWAY_DYNDNS_ZONES,
+        key=GATEWAY_DYNDNS_KEY,
+        seed_entry=seed_entry,
+    )
 
 
 def cloudflare_dns01(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str = CLOUDFLARE_SEED_ENTRY) -> str:

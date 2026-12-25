@@ -1,8 +1,7 @@
 """The Cloudflare credential family (docs/credentials.md §2–§3).
 
 One stored credential, the **seed token**: offline, in the kit, carrying
-*User → API Tokens → Edit*. It mints the zone-scoped provider token, the
-DNS-01 token and the gateway's ACME token.
+*User → API Tokens → Edit*. It mints every zone-scoped token of §3.
 
 **The seed is console-made, and there is no Cloudflare account root.** A
 token minted through the API may not carry token-management permissions —
@@ -139,21 +138,24 @@ class Role:
     permissions: tuple[str, ...]
 
 
-#: The three §3 roles minted from the seed. All carry `ZONE_PERMISSIONS` and
+#: The §3 roles minted from the seed. All carry `ZONE_PERMISSIONS` and
 #: differ in name and in the zones they are minted for -- the provider token
-#: manages records in every zone of the installation, the gateway's answers
-#: DNS-01 challenges in the zones its own vhosts live under, and
-#: cert-manager's answers them in the zones the cluster serves.
+#: manages records in every zone of the installation, the gateway's ACME token
+#: answers DNS-01 challenges in the zones its own vhosts live under, its
+#: dynamic DNS token keeps one address record in the zone that name is in, and
+#: cert-manager's answers challenges in the zones the cluster serves.
 #:
-#: cert-manager needs no more than edits to `_acme-challenge` records, and
-#: Cloudflare scopes a token to zones rather than to records within one, so
-#: its token carries what the gateway's does, on its own zones: the excess is
-#: every other record in them, which its register row records (rule 4).
+#: cert-manager needs no more than edits to `_acme-challenge` records, and the
+#: dynamic DNS client no more than edits to the one record it keeps, while
+#: Cloudflare scopes a token to zones rather than to records within one: the
+#: excess of each is every other record in its zones, which its register row
+#: records (rule 4).
 #:
 #: The names are stable, because they are what retirement matches on: one live
 #: token per role is the invariant a re-run restores.
 ZONES = Role(name='kluster-zones', permissions=ZONE_PERMISSIONS)
 GATEWAY_ACME = Role(name='kluster-gateway-acme', permissions=ZONE_PERMISSIONS)
+GATEWAY_DYNDNS = Role(name='kluster-gateway-dyndns', permissions=ZONE_PERMISSIONS)
 DNS01 = Role(name='kluster-cert-manager-dns01', permissions=ZONE_PERMISSIONS)
 
 

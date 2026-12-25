@@ -491,7 +491,7 @@ that rotation incomplete.
 | Kit row | What it mints | Self-reproducing |
 | --- | --- | --- |
 | OCI seed API key (its own user, group and policy: manage users, groups, policies and compartments in the tenancy) | The per-stack OCI users and their API keys, and the compartment each is confined to; each reader's user and API key (§3) | **Yes** — IAM creates users and keys, its own included |
-| Cloudflare seed token (**API Tokens Write**, and **Zone Read** on all zones) | The zone-scoped provider token, the DNS-01 token, the gateway's ACME token | No — a minted token may not carry token permissions, so no token can mint this one |
+| Cloudflare seed token (**API Tokens Write**, and **Zone Read** on all zones) | Every zone-scoped Cloudflare token (§3) | No — a minted token may not carry token permissions, so no token can mint this one |
 | B2 seed key (`writeKeys`/`deleteKeys` + bucket admin) | The management keys and every prefix-scoped writer key | **Yes** — `b2_create_key`. The account's *master* key is an account root and lives in the personal estate, borrowed only to re-seed |
 | **Recovery key** (an age X25519 identity; its public recipient is committed here, its private half is kit-only) | Nothing — it *opens* the escrowed copy of every locally-generated secret (§2.2) | Generated, not minted (§2.2) |
 
@@ -928,6 +928,7 @@ held there until it is drawn again.
 | Cloudflare token (zones) | CF seed token | DNS edit, this installation's zones only | Pulumi config secret | `dns`, `k8s-base`, `apps`, each opening its own Cloudflare provider with it for the records it declares: `dns` for the records that belong to no application, `apps` for the public records declared beside each application, and `k8s-base` for those of the platform's own interfaces, Grafana's |
 | Cloudflare token (DNS-01) | CF seed token (`credentials derived cloudflare-dns01 mint`) | DNS edit and zone read on the zones the cluster serves — the primary zone, and every zone a route publishes in (`conventions.routes.served_zones`). The excess, which the platform cannot scope away: cert-manager edits only `_acme-challenge` records, and Cloudflare scopes a token to zones rather than to records within one, so the token can edit every record in those zones | SealedSecret (`k8s-base`, `sealedSecrets.cloudflare-dns01`, in cert-manager's namespace) | cert-manager's cluster issuer |
 | Cloudflare token (gateway ACME) | CF seed token | DNS edit on the zones the gateway's own vhosts are served under | Pulumi config secret (`physical`) · device secret (caddy's token file) | the gateway's caddy, written onto the device by `physical` |
+| Cloudflare token (gateway dynamic DNS) | CF seed token (`credentials derived cloudflare-gateway-dyndns mint`) | DNS edit and zone read on `ucw.phd` alone, the zone of the name it is for, `home.front.ucw.phd` (`conventions.FRONT_HOME`). The excess, which the platform cannot scope away: it is for that name's `A` record, and Cloudflare scopes a token to zones rather than to records within one, so a holder can edit every record in the zone. A holder can point `home.front.ucw.phd` at a machine of its own, and with it every public name that is a `CNAME` to it, be issued certificates for those names, and read what is sent to them. It reaches no record of the primary zone, which is why it is a token apart from the ACME one | Pulumi config secret (`physical`, `gatewayDyndnsToken`) | the gateway's own dynamic DNS client, through its network controller, which keeps the value in its database and carries it in its autobackups. No program reads the key yet: it waits in its slot for `physical` to declare the controller's entry from it, as a sealed value waits for its reader (§1 rule 6) |
 | B2 management key | B2 seed key | Bucket/key/lifecycle admin, **no file capabilities** | Pulumi config secret | `physical` |
 | B2 management key (state backend) | B2 seed key (`credentials derived b2-state-backend-management mint`) | The same capabilities as the one above, under a key name of its own, so that neither row's mint retires the other's key | Pulumi config secret (`state-backend`) | the `state-backend` stack, which declares the appliance's dump bucket and dump key with it (rfc-006 §4) |
 | B2 writer keys | B2 seed key (via `physical`) | Prefix-scoped, **no `deleteFiles`** — deletes degrade to lifecycle-purged hides (audit H4). The keys whose consumer keeps a store, VolSync, CNPG barman and the VictoriaMetrics stores' `vmbackup`, are `list+read+write`; the etcd snapshots' is `writeFiles` alone, all its uploader asks for, so nothing that holds it can list or read a snapshot. The keys whose consumer keeps a store — VolSync, barman and `vmbackup` — also hold `listBuckets`, without which B2's S3 API answers a read of a missing name with 403 rather than 404 and the store's first backup fails (storage.md §4). The excess that grant carries: a read of the bucket's own settings — its type, its bucket info, its CORS and lifecycle rules — and nothing on files, nothing beyond the bucket, and no write. The barman keys are on the databases' bucket, and the others on the shared bucket (storage.md §4). | Pulumi state (`physical`, `backup_keys`, by scope) · SealedSecret (`sealedSecrets.writer-<scope>` in the stack that declares its consumers, by `credentials derived b2-writer seal`: one per family of each namespace `conventions.backup.BACKED_NAMESPACES` names, in `apps`, or `k8s-base` for `monitoring`, sealed namespace-wide; and the etcd snapshots', `writer-etcd` in `k8s-base`, in the etcd backup's namespace, sealed strict) | restic/barman, `vmbackup` and `vmrestore`, and the hourly etcd snapshot (`components.backup.etcd`, storage.md §5); and `backup-bucket hide` on a workstation, which reads a backed namespace's keys out of `physical`'s state to hide a claim's repository or a database's archive (storage.md §5) |
@@ -1452,6 +1453,7 @@ name.
 | `credentials derived pulumi-passphrase re-encrypt [--bundle-dir <path>]` | Each rotation of the stack passphrase, after `derived pulumi-passphrase generate --rotate` has filed its next generation. Re-encrypts every stack under the stack passphrase — each stack a run hands it to, which is every one that is neither an operator stack nor `physical` (`pulumi_config.ON_STACK_PASSPHRASE`): today `dns`, `k8s-base` and `apps` — configuration and state in the backend, onto the newest generation, from whichever earlier generation opens each, every one recovered with the kit, and proves each move took: the configuration and the state both decrypt under the new one. A workstation slot holding a generation other than the newest is refused before anything runs, naming `credentials derived pulumi-passphrase recover`, which writes the newest into it. A stack already there is left alone, so a re-run moves nothing it has moved. A refusal stops the run at that stack: those before it stay moved, those after it are not reached, and a re-run finishes them. A stack the backend does not hold is refused, naming `state-backend restore <file>` for a backend that serves no stack and, for a stack no dump holds, the `ci-stack` command that makes it, empty; where the checkout holds the stack's file, also how to make it when that file is under an earlier generation. One that a run interrupted between its stack file and its state is refused, naming the recovery. The `Pulumi.<stack>.yaml` files and the generation's `escrow/pulumi/passphrase/<n>.age` go into one pull request, `credentials derived sync --only pulumi-passphrase` runs, and the pull request merges. From this run until the merge, nothing else merges into `main`, and neither `deploy` nor `drift` is dispatched. During that time the states have moved, while `main` and the Environments hold the earlier generation, so a run in that window either meets `incorrect passphrase` or, on a stack whose state holds no secret yet, succeeds and writes that state back under the earlier generation. Such a stack is recovered by restoring the `Pulumi.<stack>.yaml` that `main` held before the rotation and running this again, which its refusal names. Re-running the pull request's previews after the sync checks that the Environments hold the generation the files are under: they refuse before it and pass after (§4.2). |
 | `credentials derived cloudflare-zones mint` | After the kit exists, and the `dns`, `k8s-base` and `apps` stacks (§4.1 stage 6). Mints the zone-scoped Cloudflare token (§3) from the seed and writes the one token into the config of every stack the slot map names for the row, `dns`, `k8s-base` and `apps`, under the one key each reads; the stack files are then committed. Each of those stacks must already exist, and the mint refuses before it creates anything when one does not. The account the zones live in is not written beside it — that is `conventions.CLOUDFLARE_ACCOUNT`, and the mint holds the account it is about to mint in against it, before it creates anything. Re-running it rotates that token. No row takes a `--stack`: what each row mints is named after the row and its mint retires everything else of that name, so a delivery aimed at one stack would revoke the live credential of every other stack the row fills. That is why this row fills its stacks in one delivery and retires the token it supersedes only once every one of them holds the new one: a write that fails part-way retires nothing. |
 | `credentials derived cloudflare-gateway-acme mint` | After the kit and the `physical` stack exist (§4.1 stage 6). Mints the gateway's own ACME token (§3) from the same seed, scoped to the zones its vhosts are served under, and writes it into the `physical` stack's config secret; the stack file is then committed, and the stack writes the token onto the device. Which stack takes it is not a choice — the token is named after the row and minting retires every other token of that name. The account is held against `conventions.CLOUDFLARE_ACCOUNT` before the token is created, as it is for the zones row: the check belongs to the mint, so no row can be the one that forgets it. Re-running it rotates that token. |
+| `credentials derived cloudflare-gateway-dyndns mint` | After the kit and the `physical` stack exist (§4.1 stage 6). Mints the gateway's dynamic DNS token (§3) from the same seed, scoped to the zone of the home's public name, and writes it into the `physical` stack's config secret; the stack file is then committed. Which stack takes it is not a choice, and the account is held before the token is created, both as for the ACME token. Re-running it rotates that token. |
 | `credentials derived cloudflare-dns01 mint` | At the sitting of §4.1 stage 11. Mints cert-manager's DNS-01 token (§3) from the Cloudflare seed, scoped to the zones the cluster serves, seals it with `kubeseal` strict for the Secret the cluster issuer reads, and writes the ciphertext in the clear at `sealedSecrets.cloudflare-dns01.api-token` in `k8s-base`'s config, reading it back; the stack file is then committed, from `main`, or on the tree of a pull request whose rows widen the zones, as its last commit (§1 rule 6), and the next `k8s-base` apply hands the issuer the token. A `k8s-base` stack that does not exist and a seed in another account each refuse before the token is created; a live token of the same name is retired only once the ciphertext is written. Re-running it rotates the token, and widens it to a zone a new route publishes in. |
 | `credentials derived oci-metrics mint` | At the sitting of §4.1 stage 11, once the `OCID` of `physical`'s compartment is recorded in `conventions`. Signs as the OCI seed to converge the metrics reader's user, group and policy (§3) and mint its key, which is used before anything else happens to it; seals the user's `OCID`, the key's fingerprint and the key with `kubeseal` strict for the Secret the pull reads in the monitoring namespace, and writes the ciphertext in the clear at `sealedSecrets.oci-metrics` in `k8s-base`'s config, reading it back; the stack file is then committed. The tenancy, the region and the compartment are not sealed with it: each is a constant `conventions` names. A `k8s-base` stack that does not exist, a `physical` compartment `conventions` records no `OCID` for, or one the tenancy no longer holds under it, and a seed in another account each refuse before anything is created; a live key on the reader's user is retired only once the ciphertext is written. Re-running it rotates the key. |
 | `credentials derived oci-address-reader mint` | At the sitting of §4.1 stage 11; the state backend's compartment is recorded in `conventions` by then: `credentials derived oci-state-backend mint` creates it where the tenancy has none and prints the `OCID` to record. Signs as the OCI seed to converge the address reader's user, group and policy (§3) and mint its key, which is used before anything else happens to it; seals the user's `OCID`, the key's fingerprint and the key with `kubeseal` strict for the Secret the reading takes it from in the monitoring namespace, and writes the ciphertext in the clear at `sealedSecrets.oci-address-reader` in `k8s-base`'s config, reading it back; the stack file is then committed. The tenancy, the region and the compartment are not sealed with it: each is a constant `conventions` names. A `k8s-base` stack that does not exist, a state backend's compartment `conventions` records no `OCID` for, or one the tenancy no longer holds under it, and a seed in another account each refuse before anything is created; a live key on the reader's user is retired only once the ciphertext is written. Re-running it rotates the key. |
@@ -1656,24 +1658,24 @@ and the `record` of the dispatch App's key and of the model gates' key
 has none either: it files into the escrow and reaches no stack.
 
 §3's minted rows are `credentials derived <row> mint`, and its escrowed
-rows are `credentials derived <row> generate`. A row is implemented when
-it has a slot to be delivered into: minting a credential
-that has no slot to be delivered into would park a secret, which rule 2
-forbids. Delivered today are the zones token, the gateway's ACME token,
-the OCI keys of the `physical` stack and of the appliance, both B2
-management keys, the state dumps' freshness key and the drill's OCI and
-B2 keys — and the drill age identity and the appliance's SSH host key,
-which their `generate` draws rather than mints, and its server key,
-which its `issue` issues from the escrowed CA, each delivered the same
-way. The `state-backend` stack's three are delivered into that stack's
-configuration, which its program reads: the slot exists, so nothing is
-parked. The DNS-01 token is delivered too, sealed to the cluster into
-`k8s-base`'s configuration (below), and so are the backup buckets'
-writer keys, which `physical` mints and `credentials derived b2-writer
-seal` seals into `apps`'s, and `monitoring`'s and the etcd snapshots'
-into `k8s-base`'s, beside the etcd snapshots' reader key, which
-`b2-reader seal` seals into `k8s-base`'s. The
-GitHub-secret half of a row is
+rows are `credentials derived <row> generate`. A row is implemented
+when it has a slot to be delivered into: minting a credential that has
+no slot to be delivered into would park a secret, which rule 2 forbids.
+Delivered today are the zones token, the gateway's ACME token and its
+dynamic DNS token, the OCI keys of the `physical` stack and of the
+appliance, both B2 management keys, the state dumps' freshness key and
+the drill's OCI and B2 keys — and the drill age identity and the
+appliance's SSH host key, which their `generate` draws rather than
+mints, and its server key, which its `issue` issues from the escrowed
+CA, each delivered the same way. Those of the `state-backend` stack are
+delivered into that stack's configuration, which its program reads: the
+slot exists, so nothing is parked. The
+DNS-01 token is delivered too, sealed to the cluster into `k8s-base`'s
+configuration (below), and so are the backup buckets' writer keys,
+which `physical` mints and `credentials derived b2-writer seal` seals
+into `apps`'s, and `monitoring`'s and the etcd snapshots' into
+`k8s-base`'s, beside the etcd snapshots' reader key, which `b2-reader
+seal` seals into `k8s-base`'s. The GitHub-secret half of a row is
 delivered separately, by `credentials derived sync` rather than by the
 row's own command, for the rows whose value can be obtained without
 minting one (below).
@@ -1958,13 +1960,14 @@ passphrase's two and the model gates' key's `recover`.
     before it mints anything or prints a console's steps, and so does any
     other `ci-stack` or `operator-stack <stack> pulumi` run, `stack ls`
     apart ([framework/pulumi.md](framework/pulumi.md) §3.4).
-    Then `credentials derived cloudflare-zones mint` and
-    `credentials derived cloudflare-gateway-acme mint` — the Cloudflare
+    Then `credentials derived cloudflare-zones mint`,
+    `credentials derived cloudflare-gateway-acme mint` and
+    `credentials derived cloudflare-gateway-dyndns mint` — the Cloudflare
     seed's delivered tokens: the zones token into the `dns`, `k8s-base`
-    and `apps` stacks' committed configuration, and the gateway's ACME
-    token into the `physical` stack's, which that stack requires before
-    it runs because it writes the token onto the device. Each file is
-    then committed.
+    and `apps` stacks' committed configuration, and the gateway's two
+    into the `physical` stack's: its dynamic DNS token, and its ACME
+    token, which that stack requires before it runs because it writes the
+    token onto the device. Each file is then committed.
 7.  `credentials derived oci-physical mint` and
     `credentials derived b2-management mint` — `physical`'s minted
     provider credentials, its OCI key and its B2 management key, into its
@@ -2191,8 +2194,8 @@ only then the claim that reads the key.
 
 A bring-up delivers the seed kit; the operator passphrase;
 the `state-backend` stack's configuration and the state backend it
-declares; the stack passphrase and `physical`'s; the zones token, the gateway's ACME token, the
-`physical` OCI key and the B2 management key; the credentials made by
+declares; the stack passphrase and `physical`'s; the zones token, the gateway's ACME
+token and its dynamic DNS token, the `physical` OCI key and the B2 management key; the credentials made by
 hand that a stack reads — the
 UniFi key, the AdGuard login, the ZeroTier Central token, the BGP
 session password and the GitHub admin token; the App keys into the

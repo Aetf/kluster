@@ -150,6 +150,7 @@ class Dispatch:
             (cli.b2, 'rotate_seed', 'key-id'),
             (cli.derived, 'cloudflare_zones', None),
             (cli.derived, 'cloudflare_gateway_acme', 'token-id'),
+            (cli.derived, 'cloudflare_gateway_dyndns', 'token-id'),
             (cli.derived, 'cloudflare_dns01', 'token-id'),
             (cli.derived, 'oci_metrics', 'ocid1.user.test'),
             (cli.derived, 'oci_address_reader', 'ocid1.user.test'),
@@ -442,10 +443,16 @@ def test_a_row_has_no_flag_that_would_aim_it_elsewhere(
 
 
 def test_the_fixed_rows_are_pushed_into_the_stack_their_slot_map_row_names(dispatch: Dispatch) -> None:
-    rows = (cli.derived.OCI_PHYSICAL_ROW, cli.derived.B2_MANAGEMENT_ROW, cli.derived.GATEWAY_ACME_ROW)
+    rows = (
+        cli.derived.OCI_PHYSICAL_ROW,
+        cli.derived.B2_MANAGEMENT_ROW,
+        cli.derived.GATEWAY_ACME_ROW,
+        cli.derived.GATEWAY_DYNDNS_ROW,
+    )
     assert cli.main(['derived', rows[0], 'mint', '--compartment', 'ocid1.compartment.test']) == 0
     assert cli.main(['derived', rows[1], 'mint']) == 0
     assert cli.main(['derived', rows[2], 'mint']) == 0
+    assert cli.main(['derived', rows[3], 'mint']) == 0
 
     # Each row's config targets sit in one stack, and that stack is the one the
     # dispatch hands its mint: the zones row's relation above, for a row that

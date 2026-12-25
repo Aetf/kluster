@@ -200,7 +200,7 @@ SEEDS: dict[str, Seed] = {
             title='Cloudflare seed token',
             identifier='the token id',
             kind='console',
-            mints='the zone-scoped provider token, the DNS-01 token, the gateway ACME token',
+            mints='every zone-scoped Cloudflare token',
             mints_own_successor=False,
             console=(
                 'dash.cloudflare.com → My Profile → API Tokens → Create Token\n'

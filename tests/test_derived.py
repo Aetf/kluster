@@ -580,6 +580,44 @@ def test_a_gateway_push_that_fails_is_healed_by_running_it_again(
     assert _gateway_live(api) == [api.values[runner.config[derived.GATEWAY_ACME_KEY]]]
 
 
+# -- the gateway's dynamic DNS token --
+
+
+def test_the_dyndns_token_edits_the_zone_of_the_home_name_and_no_other(
+    api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+) -> None:
+    slot, runner = physical_stack
+
+    token_id = derived.cloudflare_gateway_dyndns(kit, stack=slot)
+
+    # Read off the request: what the platform was asked for is the whole of
+    # what a holder of this token can do.
+    (policy,) = api.posted[-1]['policies']
+    zone = api.zones[_vhost_zone(conventions.FRONT_HOME.name)]
+    assert policy['resources'] == {f'com.cloudflare.api.account.zone.{zone["id"]}': '*'}
+    assert {api.groups[group['id']]['name'] for group in policy['permission_groups']} == {'DNS Write', 'Zone Read'}
+    # It lands under the key the slot map promises, and nothing lands beside it.
+    (promised,) = slot_map.ROWS[derived.GATEWAY_DYNDNS_ROW].targets
+    assert isinstance(promised, slot_map.PulumiConfig)
+    assert {key: api.values[value] for key, value in runner.config.items()} == {promised.key: token_id}
+
+
+def test_the_gateway_acme_token_outlives_the_dyndns_mint(
+    api: FakeApi, kit: KdbxStore, physical_stack: tuple[pulumi_config.Stack, RecordedPulumi]
+) -> None:
+    slot, runner = physical_stack
+    acme = derived.cloudflare_gateway_acme(kit, stack=slot)
+
+    dyndns = derived.cloudflare_gateway_dyndns(kit, stack=slot)
+
+    # Two tokens in one stack: retirement matches on the token's name and the
+    # push writes one key, so a name or a key the two rows shared would cost
+    # the gateway its certificates the day the other token is minted.
+    assert api.values[runner.config[derived.GATEWAY_ACME_KEY]] == acme
+    assert api.values[runner.config[derived.GATEWAY_DYNDNS_KEY]] == dyndns
+    assert {acme, dyndns} <= api.tokens.keys()
+
+
 # -- the OCI rows: a user, a group, a policy and the key that signs as them --
 
 
@@ -2079,6 +2117,13 @@ def _gateway_acme(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
+def _gateway_dyndns(request: pytest.FixtureRequest) -> KdbxStore:
+    kit = _cloudflare_kit(request.getfixturevalue('api'), ELSEWHERE_ENTRY)
+    slot, _ = request.getfixturevalue('physical_stack')
+    _ = derived.cloudflare_gateway_dyndns(kit, stack=slot, seed_entry=ELSEWHERE_ENTRY)
+    return kit
+
+
 def _dns01(request: pytest.FixtureRequest) -> KdbxStore:
     kit = _cloudflare_kit(request.getfixturevalue('api'), ELSEWHERE_ENTRY)
     _ = derived.cloudflare_dns01(kit, sealer=_sealer_writing_nothing(), seed_entry=ELSEWHERE_ENTRY)
@@ -2160,6 +2205,7 @@ def _b2_freshness_dumps(request: pytest.FixtureRequest) -> KdbxStore:
 SEEDED_MINTS: dict[object, Callable[[pytest.FixtureRequest], KdbxStore]] = {
     derived.cloudflare_zones: _zones,
     derived.cloudflare_gateway_acme: _gateway_acme,
+    derived.cloudflare_gateway_dyndns: _gateway_dyndns,
     derived.cloudflare_dns01: _dns01,
     derived.oci_physical: _oci_physical,
     derived.oci_state_backend: _oci_state_backend,

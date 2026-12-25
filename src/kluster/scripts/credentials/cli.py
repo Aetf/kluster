@@ -979,6 +979,46 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_bundle_dir(gateway_acme_mint)
 
+    gateway_dyndns = rows.add_parser(
+        derived.GATEWAY_DYNDNS_ROW,
+        help="the gateway's dynamic DNS token",
+        description=(
+            "The token for the gateway's dynamic DNS client, which keeps the home's public name at the address "
+            'the internet provider leases it. Its scope is the zone that name is in, and no other. Cloudflare '
+            'scopes a token to zones and not to records, so it can edit every record in that zone although it '
+            'needs only the one. It is kept apart from the ACME token because the network controller holds '
+            'this one, in its database and its backups. Which stack takes it is not a choice -- the token is '
+            'named after this row, and minting retires every other token of that name.'
+        ),
+    )
+    gateway_dyndns_verbs = gateway_dyndns.add_subparsers(required=True, metavar='<verb>')
+
+    def mint_gateway_dyndns(args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.cloudflare_gateway_dyndns(
+            context.kit, stack=context.stack(derived.PHYSICAL_STACK), seed_entry=args.entry
+        )
+
+    gateway_dyndns_mint = _leaf(
+        gateway_dyndns_verbs,
+        'mint',
+        mint_gateway_dyndns,
+        help="mint it from the seed into the physical stack's config secret",
+        description=(
+            "Open the Cloudflare seed in the kit, look up the id of the zone the home's public name is in, mint "
+            'a token scoped to exactly that, and write it into the stack config as an encrypted value. The run '
+            'ends at the committed file, and the change has to be committed afterwards. The new token proves it '
+            'can see that zone, as itself, and the config takes it, before a live token of the same name is '
+            'retired -- so a push that fails costs a re-run rather than the working token. Re-running this is '
+            'the rotation.'
+        ),
+    )
+    _ = gateway_dyndns_mint.add_argument(
+        '--entry',
+        default=derived.CLOUDFLARE_SEED_ENTRY,
+        help=f'the kit entry the seed is read from (default: {derived.CLOUDFLARE_SEED_ENTRY})',
+    )
+    _add_bundle_dir(gateway_dyndns_mint)
+
     dns01 = rows.add_parser(
         derived.DNS01_ROW,
         help="cert-manager's DNS-01 token, sealed to the cluster",
