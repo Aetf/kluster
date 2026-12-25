@@ -29,6 +29,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
@@ -164,7 +165,6 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
             backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
-            constraints=self.constraints,
             generation=1,
             opts=self.child_opts(depends_on=[self.namespace.namespace]),
         )
@@ -179,11 +179,9 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
                 # would write under it.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=self.data.pod(
-                    volume='data',
+                template=pod(
+                    self.constraints,
                     labels=LABELS,
-                    # It speaks HTTP to its clients alone, and never Kubernetes.
-                    automount_service_account_token=False,
                     containers=[
                         k8s.core.v1.ContainerArgs(
                             name=NAME,
@@ -205,7 +203,7 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
                             volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
                         )
                     ],
-                    volumes=[self.data],
+                    volumes={'data': self.data},
                 ),
             ),
             opts=self.child_opts(),

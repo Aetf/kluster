@@ -2004,6 +2004,14 @@ canary cluster-infra.md §2 requires lands with Authelia's component
     of `conventions.backup`, so a new retention is one row, and a claim
     picks it rather than stating counts. `storage_class` and the
     arguments of a move or a seed are taken beside `off` alone.
+
+    > **Updated:** 2026-12-25. `claim` takes no constraints. The pod takes
+    > them where it is written, and the claim records its own hold alone,
+    > since constraints handed to the claim only went through it and back to
+    > the workload that stated them.
+    > [declarative/workloads.md](../declarative/workloads.md) §2 has the
+    > calls, `pod` among them.
+
 *   **A class** emits, beside the claim, which is of `local`, a VolSync
     `ReplicationSource` with the restic mover and `copyMethod: Clone`,
     scheduled by the class, and what fills the claim each time it is

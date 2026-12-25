@@ -170,6 +170,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import (
     Claim,
     NasClaim,
@@ -499,7 +500,6 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
-            constraints=self.constraints & self.sync.constraints,
             generation=1,
             opts=in_namespace,
         )
@@ -555,12 +555,9 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         state = k8s.core.v1.VolumeMountArgs(name='state', mount_path=STATE_MOUNT)
         mounted = k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=RENDERED_MOUNT, read_only=True)
         health = k8s.core.v1.HTTPGetActionArgs(path=_HEALTH, port='gui')
-        return self.state.pod(
-            volume='state',
+        return pod(
+            self.constraints,
             labels=LABELS,
-            # It speaks to its peers and its interface's clients alone, and
-            # never to Kubernetes.
-            automount_service_account_token=False,
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='config',
@@ -620,17 +617,5 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                     volume_mounts=[state, mounted, k8s.core.v1.VolumeMountArgs(name='sync', mount_path=FOLDER_ROOT)],
                 )
             ],
-            volumes=[
-                self.state,
-                k8s.core.v1.VolumeArgs(
-                    name='sync',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.sync.claim.metadata.name
-                    ),
-                ),
-                k8s.core.v1.VolumeArgs(
-                    name='rendered',
-                    config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.config.metadata.name),
-                ),
-            ],
+            volumes={'state': self.state, 'sync': self.sync, 'rendered': self.config},
         )

@@ -95,6 +95,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, BulkEgress, Fronts, declared_constraints, expose
+from kluster.components.apps.pod import pod
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
@@ -383,7 +384,6 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
-            constraints=self.constraints & self.export.constraints,
             opts=in_namespace,
         )
         # The merge writes it into the server's profile at the pod's start.
@@ -448,12 +448,9 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
     def _pod(self, *, image: ImagePin, peer: Port) -> k8s.core.v1.PodTemplateSpecArgs:
         profile = k8s.core.v1.VolumeMountArgs(name='profile', mount_path=PROFILE)
         interface = k8s.core.v1.HTTPGetActionArgs(path='/', port='http')
-        return self.profile.pod(
-            volume='profile',
+        return pod(
+            self.constraints,
             labels=LABELS,
-            # It speaks to its peers, its trackers and its clients, and never
-            # to Kubernetes.
-            automount_service_account_token=False,
             # It finds no Service by the variables Kubernetes would hand it.
             enable_service_links=False,
             init_containers=[
@@ -514,17 +511,5 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                     ],
                 )
             ],
-            volumes=[
-                self.profile,
-                k8s.core.v1.VolumeArgs(
-                    name='export',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.export.claim.metadata.name
-                    ),
-                ),
-                k8s.core.v1.VolumeArgs(
-                    name='rendered',
-                    config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.settings.metadata.name),
-                ),
-            ],
+            volumes={'profile': self.profile, 'export': self.export, 'rendered': self.settings},
         )

@@ -252,7 +252,7 @@ it is made.**
 `ReplicationDestination` of the claim's own name, which the same call
 declares. The pod is placed first, by its constraints and by capacity
 (§3.4). The destination's mover follows it: it requires the node of a
-pod that carries the claim's label, which `Claim.pod` writes
+pod that carries the claim's label, which `pod` writes
 (declarative/workloads.md §2). It restores the copy into a volume of its
 own, and a snapshot of that volume is the restore's image. VolSync then
 fills the claim from the image, and the claim binds. Until then the
@@ -411,17 +411,17 @@ Every mover states its pod security context, without which `restricted`
 refuses it, as the user the workload runs as, so that it can read the
 data, and its resources (declarative/workloads.md §1).
 
-**A claim of `local` binds where its workload's pod is placed.** `claim`
-takes the workload's `constraints` (`kluster.lib.k8s.Constraints`,
-declarative/workloads.md §1), and the `Claim` it returns records them with
-the claim's own hold composed in. `Claim.pod` writes a backed claim's pod
-from them whole. A pod written by hand states them beside whatever else
-holds it, such as a GPU.
+**A claim of `local` binds where its workload's pod is placed.** The pod
+states the constraints its component declares
+(`kluster.lib.k8s.Constraints`, declarative/workloads.md §1), and the hold
+of each claim it mounts and of a GPU it requests, which `pod` adds
+(declarative/workloads.md §2). `claim` is told nothing of where the pod may
+run.
 
-**New rule:** a workload mounts at most one backed claim. `Claim.pod`
-writes the volume and the label of one claim, and refuses a second by
-name. The same pod may mount a node volume's claim or one nothing backs
-up as well, since a backed claim binds where its pod is placed.
+**New rule:** a pod mounts at most one claim that `claim` made. It carries
+one claim's label and runs as the user of one claim's movers, so `pod`
+refuses a second by name. The same pod may mount a claim on the NAS or a
+node volume's as well, since the claim binds where its pod is placed.
 
 Every backed claim carries the allow for its movers' traffic, a source's
 and a restore's, which reaches the claim's namespace, the cluster's DNS and

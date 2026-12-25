@@ -53,6 +53,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import SignInPortal, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
@@ -61,6 +62,7 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Constraints,
     Cpu,
     Measured,
     Memory,
@@ -238,16 +240,14 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
 
 
 def _server(
+    constraints: Constraints,
     image: ImagePin,
-    config: pulumi.Input[str],
+    config: k8s.core.v1.ConfigMap,
     oidc_secret: pulumi.Input[str],
     data: Claim,
     portal: SignInPortal,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
-    """The server's pod, started after the portal: continuwuity, reading its configuration, the client's secret and its claim, placed as the claim records, reaching the issuer at its alias.
-
-    `config` is the name of the ConfigMap holding the configuration.
-    """
+    """The server's pod, started after the portal: continuwuity, reading its configuration, the client's secret and its claim, reaching the issuer at its alias."""
     probe = k8s.core.v1.HTTPGetActionArgs(path='/_matrix/federation/v1/version', port='http')
     container = k8s.core.v1.ContainerArgs(
         name=NAME,
@@ -317,28 +317,23 @@ def _server(
             k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA),
         ],
     )
-    return data.pod(
-        volume='data',
+    return pod(
+        constraints,
         labels=LABELS,
-        # It speaks Matrix and OpenID Connect, and never Kubernetes.
-        automount_service_account_token=False,
         enable_service_links=False,
         host_aliases=issuer_aliases(portal.issuer),
         init_containers=starts_after(portal),
         containers=[container],
-        volumes=[
-            k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
-            k8s.core.v1.VolumeArgs(
-                name='oidc',
-                secret=k8s.core.v1.SecretVolumeSourceArgs(
-                    secret_name=oidc_secret,
-                    items=[k8s.core.v1.KeyToPathArgs(key=_OIDC_SECRET_KEY, path=_OIDC_SECRET_KEY)],
-                    # The file is the pod's group's to read alone.
-                    default_mode=0o440,
-                ),
+        volumes={
+            'config': config,
+            'oidc': k8s.core.v1.SecretVolumeSourceArgs(
+                secret_name=oidc_secret,
+                items=[k8s.core.v1.KeyToPathArgs(key=_OIDC_SECRET_KEY, path=_OIDC_SECRET_KEY)],
+                # The file is the pod's group's to read alone.
+                default_mode=0o440,
             ),
-            data,
-        ],
+            'data': data,
+        },
     )
 
 
@@ -404,7 +399,6 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             backed(conventions.PRECIOUS, writer_key),
             namespace=NAMESPACE,
             uid=MATRIX_USER,
-            constraints=self.constraints,
             generation=1,
             protect=True,
             opts=behind,
@@ -424,7 +418,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
                 # one would open it too.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=_server(image, self.config.metadata.name, self.oidc.metadata.name, self.data, portal),
+                template=_server(self.constraints, image, self.config, self.oidc.metadata.name, self.data, portal),
             ),
             opts=self.child_opts(),
         )

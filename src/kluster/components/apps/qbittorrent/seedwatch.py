@@ -53,6 +53,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.conventions.routes import Exposure, Route
 from kluster.lib.k8s import (
@@ -281,7 +282,6 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
             backed(conventions.STANDARD, writer_key),
             namespace=namespace_name,
             uid=USER,
-            constraints=self.constraints & self.downloads.constraints,
             opts=in_namespace,
         )
         # The reconciler reads its policy at its start.
@@ -332,11 +332,9 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
         self, image: ImagePin, server: str, api_key: k8s.core.v1.SecretKeySelectorArgs
     ) -> k8s.core.v1.PodTemplateSpecArgs:
         report = k8s.core.v1.HTTPGetActionArgs(path=_REPORT, port='http')
-        return self.data.pod(
-            volume='data',
+        return pod(
+            self.constraints,
             labels=LABELS,
-            # It speaks to the server's API alone, and never to Kubernetes.
-            automount_service_account_token=False,
             enable_service_links=False,
             containers=[
                 k8s.core.v1.ContainerArgs(
@@ -365,16 +363,5 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
                     ],
                 )
             ],
-            volumes=[
-                self.data,
-                k8s.core.v1.VolumeArgs(
-                    name='policy', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.policy.metadata.name)
-                ),
-                k8s.core.v1.VolumeArgs(
-                    name='downloads',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.downloads.claim.metadata.name, read_only=True
-                    ),
-                ),
-            ],
+            volumes={'data': self.data, 'policy': self.policy, 'downloads': self.downloads},
         )

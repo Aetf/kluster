@@ -10,8 +10,8 @@ refused: from outside, only a signed-in user reaches it.
 **The library is read-only.** `Media` is mounted through `nas_claim`, read-only,
 at the path the legacy pod mounted it at, `/media`, because the import folders
 in the server's database name their files by that path. The pod runs at the
-home site, which alone reaches the export (`NasClaim.constraints`). The
-configuration's claim is handed the same, and binds where the pod is placed.
+home site, which alone reaches the export (`NasClaim.constraints`), and the
+configuration's claim binds where the pod is placed.
 
 **The configuration is a claim, backed up under `STANDARD`**: the server's
 settings, its SQLite database and its logs, which the land copies by streaming
@@ -46,6 +46,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import (
     Claim,
     NasClaim,
@@ -225,7 +226,6 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
             backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
-            constraints=self.constraints & self.library.constraints,
             opts=in_namespace,
         )
 
@@ -264,12 +264,9 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
 
     def _pod(self, image: ImagePin) -> k8s.core.v1.PodTemplateSpecArgs:
         status = k8s.core.v1.HTTPGetActionArgs(path=_STATUS, port='http')
-        return self.configuration.pod(
-            volume='configuration',
+        return pod(
+            self.constraints,
             labels=LABELS,
-            # It speaks HTTP to its clients and to AniDB alone, and never to
-            # Kubernetes.
-            automount_service_account_token=False,
             # The pod runs in its own group, and in the user's number beside
             # it, which the claim's root opens to and its movers run in.
             group=GROUP,
@@ -294,14 +291,9 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
                     ],
                 )
             ],
-            volumes=[
-                self.configuration,
-                k8s.core.v1.VolumeArgs(
-                    name='library',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.library.claim.metadata.name, read_only=True
-                    ),
-                ),
-                k8s.core.v1.VolumeArgs(name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit='64Mi')),
-            ],
+            volumes={
+                'configuration': self.configuration,
+                'library': self.library,
+                'tmp': k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit='64Mi'),
+            },
         )

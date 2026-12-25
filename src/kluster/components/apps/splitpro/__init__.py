@@ -56,6 +56,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.database import API_CLIENTS, Database, Drill, OwnArchive, database
+from kluster.components.apps.pod import pod
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import starts_after
 from kluster.components.apps.storage import Claim, backed, claim
@@ -63,6 +64,7 @@ from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Constraints,
     Cpu,
     Measured,
     Memory,
@@ -265,6 +267,7 @@ def _probe(*, period_seconds: int, failure_threshold: int | None = None) -> k8s.
 
 
 def _server(
+    constraints: Constraints,
     image: ImagePin,
     client: conventions.sso.Client,
     *,
@@ -360,24 +363,22 @@ def _server(
             *(k8s.core.v1.VolumeMountArgs(name=volume, mount_path=path) for volume, path, _ in _EMPTY_DIRECTORIES),
         ],
     )
-    return receipts.pod(
-        volume='receipts',
+    return pod(
+        constraints,
         labels=LABELS,
-        # It speaks HTTP, PostgreSQL and OpenID Connect, and never Kubernetes.
-        automount_service_account_token=False,
         # SplitPro validates its environment at its start; a variable per
         # Service in the namespace is nothing it reads.
         enable_service_links=False,
         host_aliases=issuer_aliases(issuer),
         init_containers=starts_after(database),
         containers=[container],
-        volumes=[
-            receipts,
-            *(
-                k8s.core.v1.VolumeArgs(name=volume, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=limit))
+        volumes={
+            'receipts': receipts,
+            **{
+                volume: k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=limit)
                 for volume, _, limit in _EMPTY_DIRECTORIES
-            ),
-        ],
+            },
+        },
     )
 
 
@@ -473,7 +474,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             ),
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
-            constraints=self.constraints,
             generation=1,
             protect=True,
             opts=behind,
@@ -494,6 +494,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
                 template=_server(
+                    self.constraints,
                     image,
                     client,
                     issuer=issuer,

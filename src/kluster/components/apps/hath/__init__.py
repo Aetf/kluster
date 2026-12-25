@@ -517,7 +517,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             off("a slice of the H@H network's archive, whose redundancy is the network it came from"),
             namespace=NAMESPACE,
             uid=USER,
-            constraints=self.constraints,
             storage_class=conventions.node_volume_class(CACHE_VOLUME),
             opts=in_namespace,
         )

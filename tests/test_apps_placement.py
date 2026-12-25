@@ -28,8 +28,8 @@ pod fails here whichever component it is:
 -   a pod that mounts a claim on a node's shared disk writes in the blockio
     class `conventions.ETCD_DISK_WRITER`, and a mover in none;
 -   a pod a volume or a device keeps to one node runs at the held priority;
--   a workload's pod that mounts a backed claim mounts it through
-    `Claim.pod`, which the run marks each template it returns with: a component that writes a
+-   a workload's pod that mounts a backed claim is one `pod` wrote for it,
+    read off the claim's label, which `pod` writes: a component that writes a
     backed claim's volume into a pod by hand is the one way around the call;
 -   a pod that serves a client of the portal reaches the issuer's name at the
     issuer's addresses.
@@ -56,7 +56,6 @@ from typing import Any, Literal, cast, get_args
 
 import component_census
 import pulumi
-import pulumi_kubernetes as k8s
 import pytest
 import pytest_asyncio
 from k8s_base_installation import VERSIONS_CONFIG, Run, applied
@@ -254,34 +253,15 @@ class Program:
     monitor: Recorder
 
 
-#: What each template `Claim.pod` returns carries in its metadata in the run:
-#: the claim it was returned for, under a key of the test's own.
-THROUGH_THE_CALL = 'example.com/through-claim-pod'
-
-
-def _marked(call: Callable[..., k8s.core.v1.PodTemplateSpecArgs]) -> Callable[..., k8s.core.v1.PodTemplateSpecArgs]:
-    """`Claim.pod`, its template marked with the claim it was returned for (`THROUGH_THE_CALL`)."""
-
-    def marked(self: storage.Claim, **given: Any) -> k8s.core.v1.PodTemplateSpecArgs:
-        template = call(self, **given)
-        metadata = cast('k8s.meta.v1.ObjectMetaArgs', template.metadata)
-        metadata.annotations = {**cast('Mapping[str, str]', metadata.annotations), THROUGH_THE_CALL: self.name}
-        return template
-
-    return marked
-
-
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def program() -> Program:
-    """Every application component, each declared by its application's helper module, in one run, `Claim.pod` marking what it writes."""
+    """Every application component, each declared by its application's helper module, in one run."""
     monitor = await run_with(Autonaming(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     declared: dict[Application, Sequence[Component]] = {}
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(storage.Claim, 'pod', _marked(storage.Claim.pod))
-        async with declaring():
-            for application in applications():
-                declared[application] = () if application.factory is None else application.factory()
+    async with declaring():
+        for application in applications():
+            declared[application] = () if application.factory is None else application.factory()
     return Program(
         {application: tuple(type(it) for it in found) for application, found in declared.items()},
         [await _declared(monitor, it) for found in declared.values() for it in found],
@@ -528,7 +508,7 @@ def test_every_nas_claim_is_mounted_by_a_pod_of_its_namespace(program: Program) 
 def test_each_restores_mover_runs_on_the_node_of_a_pod_that_mounts_the_claim_it_restores(program: Program) -> None:
     """The claim is bound where its pod is placed, and the restore's image is made where its mover is.
 
-    The mover finds the pod by the label `Claim.pod` gives the template. A
+    The mover finds the pod by the label `pod` gives the template. A
     destination whose affinity selects no pod that mounts its claim never
     runs its mover, and the claim waits for good.
     """
@@ -592,12 +572,12 @@ def templates(inputs: object) -> Iterator[Mapping[str, Any]]:
             yield from templates(value)
 
 
-def test_every_pod_that_mounts_a_backed_claim_mounts_it_through_the_claims_call(program: Program) -> None:
-    """A component that writes a backed claim's name into a volume by hand is the one way around `Claim.pod`.
+def test_every_pod_that_mounts_a_backed_claim_is_one_that_pod_wrote_for_it(program: Program) -> None:
+    """A component that writes a backed claim's name into a volume by hand is the one way around `pod`.
 
     Every pod the run declares that mounts a backed claim, of a workload or
-    any other kind, carries the mark of the call returned for that claim: a
-    pod that wrote the claim's volume itself carries none.
+    any other kind, carries the claim's label, which `pod` writes: a pod that
+    wrote the claim's volume itself carries none.
     """
     backed = backed_claims(program.monitor)
     mounting = [
@@ -611,9 +591,9 @@ def test_every_pod_that_mounts_a_backed_claim_mounts_it_through_the_claims_call(
 
     assert mounting
     for name, claim, template in mounting:
-        annotations = cast('Mapping[str, str]', template.get('metadata', {}).get('annotations') or {})
-        assert annotations.get(THROUGH_THE_CALL) == claim, (
-            f'{name} writes the volume of the backed claim {claim!r} by hand rather than through `Claim.pod`'
+        labels = cast('Mapping[str, str]', template.get('metadata', {}).get('labels') or {})
+        assert labels.get(storage.CLAIM_LABEL) == claim, (
+            f'{name} writes the volume of the backed claim {claim!r} by hand rather than through `pod`'
         )
 
 

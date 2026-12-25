@@ -27,7 +27,7 @@ Every app is a `Component` subclass (putils, RFC-001) that owns:
 | DNS | `expose` declares, for each name the exposure publishes, one CNAME to the cluster's front, proxied exactly where its row is, in the zone whose identifier the `dns` stack exports (dns.md §5); the split-horizon rewrite a row implies is applied by the `dns` stack from the same declaration, not by this one (dns.md §3) | dns.md |
 | Secrets | SealedSecret first choice, `template.data` pattern | cluster-infra.md §1.1 |
 | Placement | the constraints a node fact forces or the component declares, through `Constraints` (`kluster.lib.k8s`), each built from the declaration that implies it: the home site, for a component that declares it keeps working while the uplink is down, and for a pod that mounts the NAS, reaches a home address, answers on the worker's own address or leaves by bulk egress, which the application base derives from what the component declares: the requirement, the device its exposure relays to, the reaches its namespace declares, a raw port the site forwards to the worker (`SiteForward`) and bulk egress through `declared_constraints` (`kluster.components.apps`), which takes the exposure and the namespace themselves, and the NAS through the claim (`NasClaim.constraints`); an architecture, where an image lacks one or a database's data directory was written on the other (§4); and a pod kept to one node by the device it requests, or by the volume it mounts once bound, stated with no affinity, since the scheduler reads the request and the volume from the pod itself (`kept`). An audience on `lan` holds nothing. A pod its `Constraints` hold or keep runs at the held priority, and one they hold at home stays on its node while the control plane cannot reach the node. Where a pod runs is the scheduler's, and an assumed placement lives in a plan alone (nodes.md §1.1) | architecture.md §1.1, §3.6 |
-| GPU | a pod that uses the GPU states it through `components.gpu`'s request alone, `gpu_request`, one per namespace: the pod spec takes its `pod_fields`, the claims the pod names, and each container that uses the GPU takes its `resources`, which carry the claim that container consumes. Under the device plugin the request declares nothing, the pod names no claim, and each such container requests one `gpu.intel.com/i915`, as its request and as its limit. No component names the resource or the GPU's node, so what the GPU is requested as changes in `components.gpu` alone; what keeps the pod on the GPU's node is its hold (`GPU_HOLD`, under Placement). The plugin hands one GPU to several containers at once, up to its share cap, so a second pod that uses it starts beside the first rather than waiting for it. **A consumer that goes on serving when the GPU cannot do its work has that work run by the GPU canary** (`kluster.components.gpu.canary`), in the consumer's own image, since nothing else reports it; one whose failure reaches its user needs none | cluster-infra.md §1 item 7, operations.md §11 |
+| GPU | a pod that uses the GPU states it through `components.gpu`'s request alone, `gpu_request`, one per namespace: a component hands the request to `pod` where that call writes the pod (§2), any other pod takes its `pod_fields`, the claims the pod names, and each container that uses the GPU takes its `resources`, which carry the claim that container consumes. Under the device plugin the request declares nothing, the pod names no claim, and each such container requests one `gpu.intel.com/i915`, as its request and as its limit. No component names the resource or the GPU's node, so what the GPU is requested as changes in `components.gpu` alone; what keeps the pod on the GPU's node is its hold (`GPU_HOLD`, under Placement). The plugin hands one GPU to several containers at once, up to its share cap, so a second pod that uses it starts beside the first rather than waiting for it. **A consumer that goes on serving when the GPU cannot do its work has that work run by the GPU canary** (`kluster.components.gpu.canary`), in the consumer's own image, since nothing else reports it; one whose failure reaches its user needs none | cluster-infra.md §1 item 7, operations.md §11 |
 | Network policy | per-namespace default-deny + explicit allows, part of the component. `application_namespace` declares two policies. The default-deny: every pod in the namespace admits the namespace's own pods and the `ingress` entity, the identity of what a Gateway's Envoy forwards, and no other peer but the pod's own node, which Cilium admits whatever the policies say; another peer is admitted by a policy the component declares beside it, as `expose` does for a raw port's clients, and as the portal does for the gate's checks (`check_allow`): a Gateway's Envoy asks an external-auth server as its node, not as `ingress`, so from every node but the server's own the check arrives as `remote-node`, which the policy admits to the server's port alone. A raw port's allow admits the world, and a pod of the cluster is not the world: a pod that dials a raw port at an address one of its Services holds is answered on its own node and arrives as itself, and is admitted by an allow the serving component declares for that pod, as the discovery server's does for the syncthing instance that announces to it (`kluster.components.apps.stdiscosrv`). The scraper (`conventions.SCRAPER`) is admitted by the policy `scraped` declares beside the scrape, to the metrics port alone. That port is a listener apart from the application's own wherever the application offers one; where it offers none, admitting the scraper to the application's port is a reason on record in the component. The default-deny is on ingress alone. The egress block: deny rules alone, with default-deny off, which deny every pod private space outside the pod, Service and `lan` pool ranges and a node's listeners, the API's port among them, and leave the rest of its egress open, the balancer's public 6443 included; a reach (`Reach`) and the namespace's API clients (`ApiClients`) are its exceptions, declared on the namespace as below. Restricting egress to an allow-list is the component's: its first egress rule switches its pods to default-deny on egress, so that policy carries the allow to the cluster's DNS too wherever its pods resolve a name, and the block still applies beneath it, since a deny outranks every allow. An allow for what a pod reaches through a Gateway names the backend's pods and the port they listen on, and not the Gateway's address: Envoy takes the connection ahead of the pod's own policy, and holds that policy against the backend it picks (`kluster.components.apps.memhub`, which cites both) | architecture.md §4.1, cluster-infra.md §2 |
 | Monitoring | an application's own metrics are scraped through one call, `scraped` (`kluster.components.apps.metrics`), which takes a `Metrics`: the job its series carry, the pods that serve them, the metrics port, and the alerts that read them. A scrape is declared with what reads it, alerts or readings (`kluster.lib.monitoring.readings`), and keeps only the metrics they read; a scrape read by no alert and no reading is refused, and so is an alert that reads another job. The call declares the scrape, the policy admitting the scraper (Network policy, above) and a `VMRule` holding the alerts and the scrape-target alert of their job, so the job they read is watched beside them, all in the application's namespace. An application whose readings are in its log rather than served by it is read by an exporter of its own that counts the log's lines, and **a series taken from a log matches a line from its first character through text the application itself wrote, and takes a label's value from that text or from a literal alone, from a log where no text a requester chose can open a line**: a line can carry text a requester chose, which a pattern matching anywhere in it would count as the application's own word, and a label taken from it would mint series without bound. The anchor holds only by that clause: an application that writes a requester's line break as it came lets the requester open a line of the requester's own, which an anchored pattern reads as the application's. The component says what makes the clause true of its application (hath's, `kluster.components.apps.hath`). A scrape target is a VictoriaMetrics scrape object, which vmagent reads wherever it is declared, with no label to select it by; a dashboard is a `ConfigMap` under the `grafana_dashboard` label (`kluster.components.monitoring.dashboard.SIDECAR_LABEL`), which the monitoring stack's dashboard sidecar hands to Grafana | cluster-infra.md §1 |
 | Objective | the class of each of its users, from the classes below, and any value its users need beyond the class's; each workload's class is its row of the table of objectives below. A route that holds a request open until there is news says so on its row of `conventions.routes.EXPOSURES` (`Answers`), and the front door's readings hold that route to its errors alone (`kluster.lib.monitoring.readings`) | cluster/migration.md §0 rule 6, cluster/nodes.md §1 |
@@ -190,7 +190,7 @@ be preserved (see the worked example).
 node's shared disk is held to no site, and on a control plane the class
 caps what the pod writes to the disk etcd shares (nodes.md §1.2). Every pod of the workload that mounts the
 claim carries the annotation the `Claim` holds for it
-(`pod_annotations`), which `Claim.pod` writes; a mover carries none.
+(`pod_annotations`), which `pod` writes; a mover carries none.
 
 **A claim's root is its pod's group's, never its pod's own.** The pod
 states its `fsGroup`, which the root opens to (storage.md §2), and a
@@ -199,11 +199,12 @@ root nor change its mode. An application that must own a directory, or hold one 
 mode of its choosing, keeps it in a directory it creates inside its
 claim, never at the claim's root.
 
-**The calls.** The calls are on the application base
-(`kluster.components.apps.storage`), and the class is a name:
+**The calls.** The calls are on the application base, those that declare a
+claim in `kluster.components.apps.storage` and the one that writes its pod
+in `kluster.components.apps.pod`, and the class is a name:
 
 -   **`claim(resource_name, name, size, retention, *, namespace, uid,
-    constraints, generation=0, storage_class=local, protect=False)`** is the
+    generation=0, storage_class=local, protect=False)`** is the
     one call for a claim on a node that outlives its pod, of `size` GiB. A
     cache that lives as long as its pod and is too large for an `emptyDir` is a
     generic ephemeral volume of `local` in the pod instead (storage.md §2).
@@ -221,16 +222,12 @@ claim, never at the claim's root.
     of the claim runs as too, so that it reads and writes the data as the
     workload does, and the `fsGroup` the workload's pod and the movers state,
     so that the claim's root is their one group's (storage.md §2).
-    `constraints` are the workload's (`kluster.lib.k8s.Constraints`), the home
-    site a NAS claim beside it forces included (`NasClaim.constraints`). The
-    returned `Claim` records them with the claim's own hold composed in, which
-    keeps the pod to the claim's node at the held priority, and the pod that
-    mounts the claim states them from there. For a backed claim `Claim.pod`
-    writes that placement whole, so its `constraints` carry the hold of a GPU
-    the pod requests as well (`GPU_HOLD`). A claim of `local` binds where its
-    pod is placed, so it may stand beside a node volume's claim or one under
-    `off`; `Claim.pod` writes one claim's volume and label, so a pod mounts one
-    backed claim. The generation is part of the claim's name, and raising it
+    The returned `Claim` records what it asks of the pod that mounts it, its
+    hold among them (`constraints`), which keeps the pod to the claim's node
+    at the held priority. The call takes nothing of the workload's placement:
+    a claim of `local` binds where its pod is placed, so it may stand beside a
+    claim on the NAS or a node volume's. The generation is part of the claim's
+    name, and raising it
     makes a new claim in place of the one before (storage.md §3.1). `protect`
     protects the claim, for precious data (storage.md §3.3). The caller's
     `opts` carries the dependency on the namespace, which `namespace` names as
@@ -250,26 +247,6 @@ claim, never at the claim's root.
     restores that old copy at every later making, a lost node's included.
 -   **`may_be_empty='<reason>'`**, the other option of `backed`, declares a
     claim whose empty copy is no finding (§3). An empty reason is refused.
--   **`Claim.pod(*, volume, labels, containers, volumes,
-    init_containers=None, group=None, …)`** is the template of the pod
-    that mounts the claim, and **a backed claim's volume reaches a pod
-    through it alone**, so the claim, and not each component, decides
-    what a pod that mounts it carries. The component hands it what it
-    writes of its own pod: its containers, its labels, its volumes in
-    their order with the `Claim` itself standing where the claim's goes,
-    and the other fields of its pod spec that the call takes, under the
-    names `PodSpecArgs` gives them, which it passes on as they are. The
-    template carries the five things the claim makes its pod carry: the
-    claim's volume, named `volume`; the placement the `Claim` records;
-    the `blockio` annotation; a security context that runs as `uid`,
-    in `group` where one is named, with `uid` as its `fsGroup`; and, for
-    a claim that restores itself, the label its restore's mover finds
-    the pod's node by, on the template and never in the workload's
-    selector. The one
-    way around it is a component that writes a backed claim's name into
-    a volume by hand, and a test over every application component
-    holds that: every pod they declare that mounts a backed claim mounts
-    it through the call.
 -   **`nas_claim(resource_name, name, path, *, namespace, read_only)`**
     is a static PersistentVolume
     over `path` under the host's one export (`conventions.NAS_EXPORT`)
@@ -291,6 +268,31 @@ claim, never at the claim's root.
     on the node carrying the row and selects no node, and states the
     node volume's hold (`NodeVolumeClaim.constraints`). The call makes
     no directory: the pod waits where the row's is not there.
+-   **`pod(constraints, *, labels, volumes, containers, …)`** is the
+    template of a pod that mounts a claim, so the claim, and not each
+    component, decides what a pod that mounts it carries. `constraints`
+    are what the component declares (§1, "Placement") and nothing of what
+    the pod mounts, and `volumes` are what it mounts by name: a claim as
+    its call returned it, a `ConfigMap`, or Kubernetes' own source for a
+    Secret, an empty directory or an ephemeral volume. A claim's name does
+    not type-check. The call adds:
+    -   each claim's volume, read-only where a NAS claim is, and its hold;
+    -   the hold of the GPU, where the pod is handed the request of one;
+    -   for a `Claim`, the user the pod runs as (`uid`), the `blockio`
+        annotation, and, where the claim restores itself, the label its
+        restore's mover finds the pod's node by, on the template and never
+        in the workload's selector;
+    -   the `fsGroup` of the user the pod runs as, and no service account
+        token.
+
+    A `Claim` decides the user its pod runs as, so a pod mounts one at
+    most, and one that mounts none may name its `user`; the call refuses a
+    second `Claim`, and a `user` beside one. The other fields of the pod's
+    spec that it takes are passed on under the names `PodSpecArgs` gives
+    them. A pod that mounts a backed claim is written by this call and no
+    other way, which a test over every application component holds by the
+    claim's label. One that mounts any other claim and is written by hand
+    states the same from what the claim records.
 
 **A pod writes to the NAS as the export's anonymous user.** The export
 squashes every client, so every NFS write arrives as one user, whatever

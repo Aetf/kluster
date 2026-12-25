@@ -1,4 +1,4 @@
-"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes, and the static pairs of `nas_claim` and `node_volume_claim`.
+"""The application base's storage, declared against mocks: `claim`, `off`, the static pairs of `nas_claim` and `node_volume_claim`, and the pod that mounts any of them (`pod`).
 
 Every claim here is the test's own, each in a namespace of its own, so what is
 held is how a claim's arguments decide what is emitted. The retention class is
@@ -6,11 +6,6 @@ the test's own too, with a schedule and counts no class of `conventions`
 carries, so a source scheduled from anything but the class it is handed reads
 differently. The writer keys are the test's own ciphertext, one per namespace,
 handed to the claims under a class and to none under `off`.
-
-Each namespace's workload is a pod of the test's own, under constraints of the
-test's own that hold it to some of the cluster's nodes, or to none, and that
-state what its claim records for it. It is read as the scheduler reads it
-against the nodes as they are labelled (`node_selection`).
 
 A run that reads what is keyed by a claim's uid is `restoring`'s, whose monitor
 answers it as the API server would.
@@ -36,14 +31,15 @@ import pytest
 import pytest_asyncio
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable, selected
 from pulumi import runtime
 from rendered_pods import container_of, environment, in_namespace, the_one
 
 from kluster import conventions
 from kluster.components.apps import storage
+from kluster.components.apps.pod import Mounted, pod
 from kluster.components.apps.storage import (
     AsOf,
+    Claim,
     NasClaim,
     NodeVolumeClaim,
     backed,
@@ -55,10 +51,7 @@ from kluster.components.apps.storage import (
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     Ciphertext,
-    Constraints,
-    at_home,
     node_selector,
-    on_architecture,
 )
 
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
@@ -81,25 +74,14 @@ WEEKDAY = conventions.RetentionClass(
 #: The labels of every workload's pod, of the test's own.
 LABELS = {'example.com/workload': 'app'}
 
+#: The container of every workload's pod, which no case reads.
+CONTAINER = k8s.core.v1.ContainerArgs(name='app', image='example.com/app')
+
 UID = 1234
 
 #: A node volume, the first the table holds, and its class.
 NODE_VOLUME = next(iter(conventions.NODE_VOLUMES))
 NODE_VOLUME_CLASS = conventions.node_volume_class(NODE_VOLUME)
-
-#: The constraints of a workload the home site holds.
-HOME = at_home('mounts something only the home site reaches')
-
-#: The constraints of a workload held to the cloud's nodes by their architecture.
-ARM64 = on_architecture('arm64', 'runs an image built for arm64 alone')
-
-#: The constraints each namespace's workload states, before its claims' holds.
-CONSTRAINTS: dict[str, Constraints] = {
-    'notes': ARM64,
-    'models': HOME,
-    'scratch': HOME,
-    'anywhere': UNCONSTRAINED,
-}
 
 
 def writer_key_data(namespace: str) -> dict[str, str]:
@@ -127,16 +109,14 @@ async def declared() -> Recorder:
     monitor = await run_with(Generating(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
-        # Two backed claims in one namespace, of two workloads, each handed
-        # its own workload's constraints.
-        notes = claim(
+        # Two backed claims in one namespace, of two workloads.
+        _ = claim(
             'notes',
             'data',
             2,
             backed(WEEKDAY, writer_key('notes')),
             namespace='notes',
             uid=UID,
-            constraints=CONSTRAINTS['notes'],
         )
         _ = claim(
             'notes-index',
@@ -145,74 +125,36 @@ async def declared() -> Recorder:
             backed(WEEKDAY, writer_key('notes'), may_be_empty='nothing is indexed until a note is written'),
             namespace='notes',
             uid=UID,
-            constraints=CONSTRAINTS['notes'],
         )
-        models = claim(
+        _ = claim(
             'models',
             'models',
             11,
             off('re-derived on start'),
             namespace='models',
             uid=UID,
-            constraints=CONSTRAINTS['models'],
             storage_class=NODE_VOLUME_CLASS,
         )
         # A protected claim on a node's shared disk that nothing backs up.
-        scratch = claim(
+        _ = claim(
             'scratch',
             'data',
             3,
             off('re-derived on start'),
             namespace='scratch',
             uid=UID,
-            constraints=CONSTRAINTS['scratch'],
             protect=True,
         )
-        # A backed claim whose workload states no constraint.
-        anywhere = claim(
+        # A backed claim alone in its namespace.
+        _ = claim(
             'anywhere',
             'data',
             1,
             backed(WEEKDAY, writer_key('anywhere')),
             namespace='anywhere',
             uid=UID,
-            constraints=CONSTRAINTS['anywhere'],
         )
-        # Each workload states what its claims record.
-        mounted = {
-            'notes': (notes,),
-            'models': (models,),
-            'scratch': (scratch,),
-            'anywhere': (anywhere,),
-        }
-        for namespace, claims in mounted.items():
-            constraints = UNCONSTRAINED
-            annotations: dict[str, str] = {}
-            for it in claims:
-                constraints &= it.constraints
-                annotations |= it.pod_annotations
-            _ = k8s.core.v1.Pod(
-                f'{namespace}-workload',
-                metadata=k8s.meta.v1.ObjectMetaArgs(
-                    name='workload',
-                    namespace=namespace,
-                    labels=LABELS,
-                    annotations=annotations,
-                ),
-                spec=k8s.core.v1.PodSpecArgs(
-                    **constraints.pod_fields(),
-                    containers=[k8s.core.v1.ContainerArgs(name='app', image='example.com/app')],
-                ),
-            )
-        library = nas_claim('library', 'library', 'Photos/Library', namespace='photos', read_only=False)
-        _ = k8s.core.v1.Pod(
-            'photos-workload',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name='workload', namespace='photos'),
-            spec=k8s.core.v1.PodSpecArgs(
-                **library.constraints.pod_fields(),
-                containers=[k8s.core.v1.ContainerArgs(name='app', image='example.com/app')],
-            ),
-        )
+        _ = nas_claim('library', 'library', 'Photos/Library', namespace='photos', read_only=False)
     return monitor
 
 
@@ -310,7 +252,6 @@ def test_a_claim_of_less_than_a_gib_is_refused() -> None:
             backed(WEEKDAY, writer_key('empty')),
             namespace='empty',
             uid=UID,
-            constraints=HOME,
         )
 
 
@@ -343,7 +284,6 @@ async def test_a_claim_handed_the_ciphertext_of_another_row_than_its_namespaces_
                 backed(WEEKDAY, handed),
                 namespace='notes',
                 uid=UID,
-                constraints=CONSTRAINTS['notes'],
             )
 
 
@@ -371,45 +311,7 @@ def test_a_claim_takes_no_writer_key_beside_its_retention() -> None:
             namespace='keyed',
             uid=UID,
             writer_key=writer_key('keyed'),  # pyright: ignore[reportCallIssue]
-            constraints=HOME,
         )
-
-
-def pods(monitor: Recorder) -> dict[str, dict[str, Any]]:
-    """Each namespace's workload, by its namespace."""
-    return {it.inputs['metadata']['namespace']: it.inputs for it in monitor.of_type('kubernetes:core/v1:Pod')}
-
-
-@pytest.mark.parametrize('namespace', ['notes', 'models', 'scratch', 'anywhere'])
-def test_a_claims_pod_is_held_where_its_claim_keeps_it_with_no_affinity_of_its_own(
-    declared: Recorder, namespace: str
-) -> None:
-    """A bound claim keeps its pod to its node, which the scheduler reads from the volume: the pod outranks free ones.
-
-    The claim states no affinity for it, so the pod admits what its
-    workload's constraints admit and no fewer nodes.
-    """
-    spec = pods(declared)[namespace]['spec']
-
-    assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-    assert schedulable(spec) == schedulable(CONSTRAINTS[namespace].pod_fields_json())
-
-
-@pytest.mark.parametrize('namespace', ['notes', 'scratch', 'anywhere'])
-def test_the_pod_of_a_claim_on_a_shared_disk_writes_in_the_class_that_caps_it_and_its_movers_in_none(
-    declared: Recorder, namespace: str
-) -> None:
-    """The class caps what the pod writes where its node is a control plane; VolSync gives a mover labels alone."""
-    annotations = pods(declared)[namespace]['metadata']['annotations']
-
-    assert annotations[conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
-    for name, mover in movers(declared, namespace):
-        assert conventions.ETCD_DISK_WRITER.name not in str(mover), name
-
-
-def test_a_node_volumes_pod_writes_in_no_class(declared: Recorder) -> None:
-    """A node volume is a disk of its own, apart from the one etcd shares."""
-    assert conventions.BLOCKIO_POD_ANNOTATION not in pods(declared)['models']['metadata'].get('annotations', {})
 
 
 # -- a claim that restores itself ---------------------------------------------
@@ -445,7 +347,6 @@ async def restoring(uid: str = 'a-uid', restore_as_of: AsOf | None = None) -> Re
             backed(WEEKDAY, writer_key('restored'), restore_as_of),
             namespace='restored',
             uid=UID,
-            constraints=HOME,
             generation=2,
         )
     return monitor
@@ -600,33 +501,6 @@ def test_a_backed_claim_of_a_name_past_what_its_restores_pods_may_carry_is_refus
             backed(WEEKDAY, writer_key('refused')),
             namespace='refused',
             uid=UID,
-            constraints=HOME,
-        )
-
-
-# -- the pod ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize('listed', ['nowhere', 'twice', 'beside another claim'])
-@pytest.mark.asyncio
-async def test_a_pod_whose_volumes_hold_its_claim_other_than_once_or_beside_another_claim_is_refused(
-    listed: str,
-) -> None:
-    """The call writes one claim's volume, where the `Claim` stands among the pod's volumes."""
-    _ = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        made, other = (
-            claim(name, 'data', 1, off('scratch'), namespace=name, uid=UID, constraints=UNCONSTRAINED)
-            for name in ('one', 'other')
-        )
-    volumes = {'nowhere': [], 'twice': [made, made], 'beside another claim': [made, other]}[listed]
-
-    with pytest.raises(ValueError, match="'data-g0'"):
-        _ = made.pod(
-            volume='data',
-            labels=LABELS,
-            containers=[k8s.core.v1.ContainerArgs(name='app', image='example.com/app')],
-            volumes=volumes,
         )
 
 
@@ -712,17 +586,6 @@ def test_a_mover_reaches_the_host_its_repository_names(declared: Recorder) -> No
 
 
 # -- the NAS ------------------------------------------------------------------
-
-
-def test_a_nas_claims_pod_admits_exactly_the_nodes_its_volume_does_and_those_are_at_home(declared: Recorder) -> None:
-    """The export is reachable from home alone; the pod states what the volume's node affinity forces, and is held there."""
-    volume = the_one(declared, VOLUME)
-    at_volume = selected(volume['spec']['nodeAffinity']['required']['nodeSelectorTerms'][0], NODES)
-    spec = pods(declared)['photos']['spec']
-
-    assert at_volume == set(NODES) - CLOUD
-    assert schedulable(spec) == at_volume
-    assert spec['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
 
 
 def test_a_nas_claim_is_its_volume_under_the_export_bound_to_it_alone(declared: Recorder) -> None:
@@ -846,3 +709,81 @@ async def test_a_static_claim_binds_the_volume_named_for_it_and_carries_its_base
 def test_a_nas_path_stays_under_the_export(path: str) -> None:
     with pytest.raises(ValueError, match='export'):
         _ = nas_claim('escape', 'escape', path, namespace='escape', read_only=True)
+
+
+# -- the pod ------------------------------------------------------------------
+
+
+async def template(declare: Callable[[], Mounted]) -> tuple[Recorder, dict[str, Any]]:
+    """The template of a pod whose component declares no constraint and which mounts what `declare` declares, with the run it is of."""
+    monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    async with declaring():
+        _ = k8s.core.v1.PodTemplate(
+            'mounting',
+            template=pod(UNCONSTRAINED, labels=LABELS, volumes={'mounted': declare()}, containers=[CONTAINER]),
+        )
+    return monitor, monitor.inputs_of('mounting')['template']
+
+
+def on_a_shared_disk() -> Claim:
+    return claim('library', 'library', 1, backed(WEEKDAY, writer_key('photos')), namespace='photos', uid=UID)
+
+
+@pytest.mark.parametrize(
+    ('declare', 'by_label'),
+    [(on_a_shared_disk, False), (on_the_nas, True), (on_a_node_volume, False)],
+)
+@pytest.mark.asyncio
+async def test_a_pod_is_held_by_what_it_mounts(declare: Callable[[], Mounted], by_label: bool) -> None:
+    """It outranks the free pods that could fill the nodes it is left with, whichever kind of claim leaves them.
+
+    A pod that mounts the NAS states its volume's nodes as well, and stays at
+    home through an outage. One whose claim is on a node states nothing the
+    scheduler reads from the volume itself.
+    """
+    monitor, made = await template(declare)
+    affinity = made['spec'].get('affinity', {}).get('nodeAffinity', {})
+
+    assert made['spec']['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
+    if by_label:
+        required = the_one(monitor, VOLUME)['spec']['nodeAffinity']['required']
+        assert affinity['requiredDuringSchedulingIgnoredDuringExecution'] == required
+    else:
+        assert affinity == {}
+
+
+@pytest.mark.asyncio
+async def test_the_pod_of_a_backed_claim_writes_in_the_capped_class_and_carries_the_label_its_restore_follows() -> None:
+    """Its disk is the one etcd shares where its node is a control plane, and a restore's mover that finds no such pod never runs."""
+    monitor, made = await template(on_a_shared_disk)
+    affinity = the_one(monitor, DESTINATION)['spec']['restic']['moverAffinity']['podAffinity']
+    (term,) = affinity['requiredDuringSchedulingIgnoredDuringExecution']
+
+    assert made['metadata']['annotations'] == {conventions.BLOCKIO_POD_ANNOTATION: conventions.ETCD_DISK_WRITER.name}
+    assert LABELS.items() | term['labelSelector']['matchLabels'].items() == made['metadata']['labels'].items()
+
+
+@pytest.mark.asyncio
+async def test_the_pod_of_a_claim_on_a_node_volume_writes_in_no_class() -> None:
+    """A node volume is a disk of its own, apart from the one etcd shares."""
+    _, made = await template(
+        lambda: claim(
+            'models', 'models', 1, off('scratch'), namespace='models', uid=UID, storage_class=NODE_VOLUME_CLASS
+        )
+    )
+
+    assert conventions.BLOCKIO_POD_ANNOTATION not in made['metadata'].get('annotations', {})
+
+
+@pytest.mark.asyncio
+async def test_a_pod_of_two_claims_and_one_that_names_a_user_beside_its_claims_are_refused() -> None:
+    """A pod carries one claim's label and runs as one user, which its claim's movers share."""
+    _ = await run_with(Recorder(), stack='apps')
+    async with declaring():
+        one, other = (claim(name, 'data', 1, off('scratch'), namespace=name, uid=UID) for name in ('one', 'other'))
+
+    with pytest.raises(ValueError, match='one `Claim` at most'):
+        _ = pod(UNCONSTRAINED, labels=LABELS, volumes={'one': one, 'other': other}, containers=[CONTAINER])
+    with pytest.raises(ValueError, match='names none'):
+        _ = pod(UNCONSTRAINED, labels=LABELS, volumes={'one': one}, containers=[CONTAINER], user=UID + 1)

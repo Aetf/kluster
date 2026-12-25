@@ -165,9 +165,9 @@ portal's route has a home side on `lan`, which the component refuses an
 exposure without (`conventions.sso.portal_row`): the `dns` stack rewrites the
 portal's name to the `lan` VIP for a browser at home, and an OpenID Connect
 client's pod dials the name at the same address (`conventions.sso.issuer`).
-Each pod carries CPU and memory limits. The server's states the claim's
-constraints, which compose its hold in, so the claim binds at home and its
-movers run beside it (`claim`); it runs in the claim's blockio class.
+Each pod carries CPU and memory limits. The server's claim binds where its pod
+is placed, so at home, and the claim's movers run beside it (`claim`); the
+server runs in the claim's blockio class.
 The server's, Redis's and the curl image's users are stated as numbers
 (rfc-008 §10.2). None of the portal's own pods calls the Kubernetes API; the
 claim's release Job does (`claim`).
@@ -191,6 +191,7 @@ from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
 from kluster.components.apps.metrics import Metrics, scraped
+from kluster.components.apps.pod import pod
 from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
@@ -892,26 +893,22 @@ async def _configuration(exposure: Exposure, redis: Store) -> str:
     return portal_configuration(exposure, redis_host=host, redis_port=port)
 
 
-def _secret_volume(name: str, secret: pulumi.Input[str]) -> k8s.core.v1.VolumeArgs:
+def _secret_files(secret: pulumi.Input[str]) -> k8s.core.v1.SecretVolumeSourceArgs:
     # Each file is the pod's group's to read alone.
-    return k8s.core.v1.VolumeArgs(
-        name=name, secret=k8s.core.v1.SecretVolumeSourceArgs(secret_name=secret, default_mode=0o440)
-    )
+    return k8s.core.v1.SecretVolumeSourceArgs(secret_name=secret, default_mode=0o440)
 
 
 def _server(
+    constraints: Constraints,
     image: ImagePin,
-    config: pulumi.Input[str],
+    config: k8s.core.v1.ConfigMap,
     secrets: pulumi.Input[str],
     config_secrets: pulumi.Input[str],
     connector_secrets: pulumi.Input[str],
     storage: Claim,
     redis: Store,
 ) -> k8s.core.v1.PodTemplateSpecArgs:
-    """The server's pod, started after its sessions' Redis: Authelia, reading its configuration, its Secrets and its claim, placed where the claim is.
-
-    `config` is the name of the ConfigMap holding the configuration.
-    """
+    """The server's pod, started after its sessions' Redis: Authelia, reading its configuration, its Secrets and its claim."""
     files = {key: f'{_SECRETS_DIRECTORY}/{key}' for key in SECRETS.keys}
     (storage_key,) = conventions.sealed.AUTHELIA_STORAGE_KEY.keys
     files[storage_key] = f'{_STORAGE_KEY_DIRECTORY}/{storage_key}'
@@ -1001,24 +998,23 @@ def _server(
             k8s.core.v1.VolumeMountArgs(name='storage', mount_path=DATA),
         ],
     )
-    return storage.pod(
-        volume='storage',
+    return pod(
+        constraints,
         # The relay admits a sender by this label.
         labels={**LABELS, **conventions.MAIL_SENDER_LABEL},
-        automount_service_account_token=False,
         # A Service's link variables would land beside the server's own, and
         # Authelia reads every `AUTHELIA_` variable as configuration.
         enable_service_links=False,
         init_containers=starts_after(redis),
         containers=[container],
-        volumes=[
-            k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
-            _secret_volume('secrets', secrets),
-            _secret_volume('config-secrets', config_secrets),
-            _secret_volume('connector-secrets', connector_secrets),
-            _secret_volume('storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY.name),
-            storage,
-        ],
+        volumes={
+            'config': config,
+            'secrets': _secret_files(secrets),
+            'config-secrets': _secret_files(config_secrets),
+            'connector-secrets': _secret_files(connector_secrets),
+            'storage-key': _secret_files(conventions.sealed.AUTHELIA_STORAGE_KEY.name),
+            'storage': storage,
+        },
     )
 
 
@@ -1322,7 +1318,6 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             backed(conventions.PRECIOUS, writer_key),
             namespace=NAMESPACE,
             uid=AUTHELIA_USER,
-            constraints=self.constraints,
             generation=1,
             protect=True,
             opts=behind,
@@ -1343,8 +1338,9 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
                 template=_server(
+                    self.constraints,
                     image,
-                    self.config.metadata.name,
+                    self.config,
                     self.secrets.metadata.name,
                     self.config_secrets.metadata.name,
                     self.connector_secrets.metadata.name,

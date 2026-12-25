@@ -55,8 +55,8 @@ VolSync make it again once the claim names its node (`_MOVER_AGAIN`). The
 source copies a clone, and none can be made of a claim that is not bound, so
 no copy is taken of a claim that is still being restored. The claim keeps its
 pod as any volume does (`kluster.lib.k8s.Keeper.VOLUME`), so a pod may mount it
-beside a node volume's claim or one under `off`. It mounts no second claim that
-restores itself: `Claim.pod` writes one claim's label.
+beside a node volume's claim. It mounts no second `Claim`: it carries one
+claim's label, and runs as the user of one claim's movers.
 
 **A claim's name carries a generation, and so do the objects that back it up
 and restore it**, while its repository, its password and its Secret are keyed
@@ -65,21 +65,17 @@ before, for a change a bound claim does not take, such as a smaller size: the
 new claim starts from the newest copy the repository holds, or empty under
 `off`, and the one before is deleted with its data.
 
-**`Claim.pod` writes the workload's pod that mounts a claim.** It takes what the
-workload writes of its own pod, its containers, its other volumes and its
-labels, and returns the template with the five things the claim makes the
-pod carry: the claim's volume, its placement, its blockio annotation, the
-`fsGroup` its root opens to, and the label its restore finds the pod's node
-by. A backed claim's volume reaches a pod through that call alone
-(declarative/workloads.md §2). A workload's pod that mounts a claim under
-`off`, which nothing restores, carries the first four, through the call or
-written by hand. The placement is the
-`Claim`'s `constraints`, the workload's with the claim's own hold composed
-in (`kluster.lib.k8s.kept`): a bound claim keeps its pod to its node, which
-the scheduler reads from the volume, so the pod states no affinity for it
-and runs at the held priority, ahead of free pods that could otherwise fill
-the node it can run nowhere else than. The annotation is its
-`pod_annotations`: the pod of a claim on a node's shared disk
+**What a claim asks of the pod that mounts it is recorded on it**, and
+`kluster.components.apps.pod` writes it into the pod. Each kind of claim
+records its hold (`constraints`). A claim on the NAS holds its pod to the home
+site, which the pod states. A claim bound on a node keeps its pod to that node,
+which the scheduler reads from the volume, so the pod states no affinity for
+it and runs at the held priority, ahead of free pods that could otherwise fill
+the node it can run nowhere else than (`kluster.lib.k8s.kept`). A `Claim`
+records three things more: the user the pod runs as (`uid`), whose number is
+the `fsGroup` the claim's root opens to; the label its restore finds the pod's
+node by, where it is backed; and the blockio annotation (`pod_annotations`).
+The pod of a claim on a node's shared disk
 (`kluster.lib.k8s.SHARED_DISK_CLASSES`) writes in the blockio class
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
 shares where its node is a control plane (cluster/nodes.md §1.2), and a node
@@ -97,7 +93,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, overload
@@ -346,76 +342,11 @@ class Claim:
     uid: int
     """The user the workload runs as, and the group its pod gives the claim's root to, which its movers share."""
     constraints: Constraints
-    """What the workload's pod states: the constraints `claim` was handed, with the claim's hold composed in."""
+    """The claim's own hold, which a pod that mounts it states: the node the claim is bound on."""
     pod_annotations: Mapping[str, str]
     """The annotations the workload's pod carries for the claim: the blockio class of a claim on a node's shared disk, or nothing."""
     pod_labels: Mapping[str, str]
     """The labels the workload's pod carries for the claim: the one its restore's mover finds its node by, or nothing."""
-
-    def pod(
-        self,
-        *,
-        volume: str,
-        labels: Mapping[str, str],
-        containers: Sequence[k8s.core.v1.ContainerArgs],
-        volumes: Sequence[k8s.core.v1.VolumeArgs | Claim],
-        init_containers: Sequence[k8s.core.v1.ContainerArgs] | None = None,
-        group: int | None = None,
-        automount_service_account_token: bool | None = None,
-        enable_service_links: bool | None = None,
-        host_aliases: Sequence[k8s.core.v1.HostAliasArgs] | None = None,
-        resource_claims: Sequence[k8s.core.v1.PodResourceClaimArgs] | None = None,
-    ) -> k8s.core.v1.PodTemplateSpecArgs:
-        """The template of the workload's pod that mounts the claim: what the workload writes of its own, and what the claim makes it carry.
-
-        The claim makes the pod carry five things. Its volume is named
-        `volume` and stands in `volumes`, the pod's volumes in their order,
-        where the `Claim` itself does. Its placement is `constraints`, the
-        hold that keeps the pod to the claim's node composed in. Its
-        metadata carries `pod_annotations`, and `pod_labels` beside `labels`,
-        on the template alone: a workload's selector cannot change, so it
-        never names them. Its security context is `restricted_pod`'s, running as `uid`, in `group` where
-        one is named, and with `uid` as the `fsGroup` the claim's root
-        opens to, which the claim's movers state too (cluster/storage.md
-        §2). The rest of the pod is passed on as it is given: `containers`
-        and `init_containers`, the other volumes, and the fields
-        `k8s.core.v1.PodSpecArgs` takes under the same names.
-
-        The fields it passes on are named one by one rather than taken as
-        free keyword arguments: the call stays strictly typed, and a pod
-        field reaches the template only once the call names it.
-
-        Refused unless `volumes` holds this `Claim` exactly once and no
-        other `Claim`: the call writes one claim's volume, and the pod's
-        other volumes are the workload's to write.
-        """
-        if sum(it is self for it in volumes) != 1 or any(isinstance(it, Claim) and it is not self for it in volumes):
-            raise ValueError(
-                f'the pod that mounts {self.name!r} lists its volumes with that claim standing once where its own '
-                'goes, and no other claim'
-            )
-        mounted = k8s.core.v1.VolumeArgs(
-            name=volume,
-            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                claim_name=self.claim.metadata.name
-            ),
-        )
-        return k8s.core.v1.PodTemplateSpecArgs(
-            metadata=k8s.meta.v1.ObjectMetaArgs(
-                labels={**labels, **self.pod_labels}, annotations=dict(self.pod_annotations)
-            ),
-            spec=k8s.core.v1.PodSpecArgs(
-                automount_service_account_token=automount_service_account_token,
-                enable_service_links=enable_service_links,
-                **self.constraints.pod_fields(),
-                host_aliases=host_aliases,
-                resource_claims=resource_claims,
-                security_context=restricted_pod(self.uid, group=group, fs_group=self.uid),
-                init_containers=init_containers,
-                containers=containers,
-                volumes=[mounted if isinstance(it, Claim) else it for it in volumes],
-            ),
-        )
 
 
 @overload
@@ -427,7 +358,6 @@ def claim(
     *,
     namespace: str,
     uid: int,
-    constraints: Constraints,
     generation: int = 0,
     protect: bool = False,
     opts: pulumi.ResourceOptions | None = None,
@@ -441,7 +371,6 @@ def claim(
     *,
     namespace: str,
     uid: int,
-    constraints: Constraints,
     generation: int = 0,
     storage_class: str = conventions.SC_LOCAL,
     protect: bool = False,
@@ -455,7 +384,6 @@ def claim(
     *,
     namespace: str,
     uid: int,
-    constraints: Constraints,
     generation: int = 0,
     storage_class: str = conventions.SC_LOCAL,
     protect: bool = False,
@@ -496,17 +424,9 @@ def claim(
         to read and write the data as the workload does; the mover's group
         and its volumes' group take the same number. The claim's root opens
         to the `fsGroup` of the pod that mounts it alone (cluster/storage.md
-        §2), so the pod that mounts the claim states this number as its
-        `fs_group`, which `Claim.pod` writes
-        (`kluster.lib.k8s.restricted_pod`), and the workload and its movers
-        give the volume to one group.
-    :param constraints: The node constraints of the pod that mounts the
-        claim, which the `Claim` records with its own hold composed in, so
-        that the pod states them from there: beside this claim, a
-        `nas_claim`'s home site (`NasClaim.constraints`), a second claim's
-        (`<second>.constraints`), and, where `Claim.pod` writes the pod's
-        placement, the hold of a device the pod requests
-        (`kluster.components.apps.GPU_HOLD`).
+        §2), so the pod that mounts the claim runs as this number and states
+        it as its `fs_group` (`kluster.lib.k8s.restricted_pod`), and the
+        workload and its movers give the volume to one group.
     :param generation: The claim's generation, which its name carries. A
         raised one is a claim of a new name in place of the one before, which
         is deleted, for a change a bound claim does not take, such as a
@@ -524,7 +444,9 @@ def claim(
     if backing is not None:
         _refuse_long_job(resource_name, name, generation)
 
-    held = constraints & claim_hold(f'its claim {claim_name(name, generation)!r}', storage_class)
+    # One value for the workload's pod and for the restore's mover, which runs
+    # on the node of a pod that carries it.
+    label = {CLAIM_LABEL: claim_name(name, generation)}
 
     child = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(protect=protect))
     target = _claim(
@@ -570,6 +492,7 @@ def claim(
             size,
             target,
             backing.restore_as_of,
+            label,
             namespace=namespace,
             uid=uid,
             opts=opts,
@@ -585,9 +508,9 @@ def claim(
         repository=repository,
         movers=movers,
         uid=uid,
-        constraints=held,
+        constraints=claim_hold(f'its claim {claim_name(name, generation)!r}', storage_class),
         pod_annotations=writer_annotations(storage_class),
-        pod_labels={CLAIM_LABEL: claim_name(name, generation)} if backing is not None else {},
+        pod_labels=label if backing is not None else {},
     )
 
 
@@ -803,6 +726,7 @@ def _restore(
     size: int,
     target: k8s.core.v1.PersistentVolumeClaim,
     copy: AsOf | None,
+    label: Mapping[str, str],
     *,
     namespace: str,
     uid: int,
@@ -816,11 +740,12 @@ def _restore(
     again even where the destination outlived the one before it; with no
     trigger VolSync would restore in a loop. The claim owns it.
 
-    The mover requires the node of a pod that mounts the claim
-    (`CLAIM_LABEL`), so the image is made where the claim will be bound, and
-    nothing is restored for a workload that has no pod. The scheduler does
-    not look again by itself at a mover it refused for want of that pod, so
-    the release Job has such a mover made again (`_MOVER_AGAIN`).
+    The mover requires the node of a pod that carries `label`, which a pod
+    that mounts the claim does (`Claim.pod_labels`), so the image is made
+    where the claim will be bound, and nothing is restored for a workload
+    that has no pod. The scheduler does not look again by itself at a mover
+    it refused for want of that pod, so the release Job has such a mover made
+    again (`_MOVER_AGAIN`).
     """
     v = crds.volsync.v1alpha1
     own_name = claim_name(name, generation)
@@ -862,7 +787,7 @@ def _restore(
                         required_during_scheduling_ignored_during_execution=[
                             v.ReplicationDestinationSpecResticMoverAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionArgs(
                                 label_selector=v.ReplicationDestinationSpecResticMoverAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelectorArgs(
-                                    match_labels={CLAIM_LABEL: own_name}
+                                    match_labels=label
                                 ),
                                 topology_key=_HOSTNAME_LABEL,
                             )
@@ -1207,10 +1132,12 @@ class NasClaim:
 
     volume: k8s.core.v1.PersistentVolume
     claim: k8s.core.v1.PersistentVolumeClaim
+    read_only: bool
+    """Whether the volume is mounted read-only, which a pod that mounts the claim says of its own volume too."""
 
     @property
     def constraints(self) -> Constraints:
-        """What a pod that mounts it states, and a claim mounted beside it is handed: the home site."""
+        """What a pod that mounts it states: the home site."""
         return _ON_THE_NAS
 
 
@@ -1263,7 +1190,7 @@ def nas_claim(
         storage_class=conventions.SC_NAS,
         opts=opts,
     )
-    return NasClaim(volume=volume, claim=bound)
+    return NasClaim(volume=volume, claim=bound, read_only=read_only)
 
 
 @dataclass(frozen=True)
@@ -1273,7 +1200,7 @@ class NodeVolumeClaim:
     volume: k8s.core.v1.PersistentVolume
     claim: k8s.core.v1.PersistentVolumeClaim
     constraints: Constraints
-    """What a pod that mounts it states, and a claim mounted beside it is handed: the hold of the node volume."""
+    """What a pod that mounts it states: the hold of the node volume."""
 
 
 def node_volume_claim(

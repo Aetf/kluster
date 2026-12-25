@@ -670,7 +670,9 @@ def _server(
     )
 
 
-def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.core.v1.PodSpecArgs:
+def _machine_learning(
+    constraints: Constraints, image: ImagePin, cache: Claim, gpu: GpuRequest
+) -> k8s.core.v1.PodSpecArgs:
     """The machine-learning service's pod: its models on their claim, whose node keeps it as the GPU does."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/ping', port='http')
     container = k8s.core.v1.ContainerArgs(
@@ -696,7 +698,7 @@ def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.cor
     return k8s.core.v1.PodSpecArgs(
         automount_service_account_token=False,
         enable_service_links=False,
-        **(cache.constraints & GPU_HOLD).pod_fields(),
+        **(constraints & cache.constraints & GPU_HOLD).pod_fields(),
         **gpu.pod_fields(),
         security_context=restricted_pod(USER, fs_group=USER),
         containers=[container],
@@ -888,7 +890,6 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             off('the models, which the service downloads again'),
             namespace=NAMESPACE,
             uid=USER,
-            constraints=self.constraints,
             opts=behind,
         )
         self.database = database(
@@ -927,7 +928,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             f'{name}-machine-learning',
             ML_SERVICE,
             ML_LABELS,
-            _machine_learning(ml_image, self.cache, self.gpu),
+            _machine_learning(self.constraints, ml_image, self.cache, self.gpu),
             namespace=namespace,
             strategy=None,
             annotations=self.cache.pod_annotations,

@@ -31,6 +31,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.components.apps.syncthing import SYNC
 from kluster.conventions.routes import Exposure
@@ -155,7 +156,6 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
             backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
-            constraints=self.constraints & self.stuff.constraints,
             generation=1,
             opts=in_namespace,
         )
@@ -168,11 +168,9 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=1,
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=self.files.pod(
-                    volume='files',
+                template=pod(
+                    self.constraints,
                     labels=LABELS,
-                    # It speaks HTTP to its clients alone, and never Kubernetes.
-                    automount_service_account_token=False,
                     containers=[
                         k8s.core.v1.ContainerArgs(
                             name=NAME,
@@ -189,15 +187,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
                             ],
                         )
                     ],
-                    volumes=[
-                        self.files,
-                        k8s.core.v1.VolumeArgs(
-                            name='stuff',
-                            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                                claim_name=self.stuff.claim.metadata.name
-                            ),
-                        ),
-                    ],
+                    volumes={'files': self.files, 'stuff': self.stuff},
                 ),
             ),
             opts=self.child_opts(),

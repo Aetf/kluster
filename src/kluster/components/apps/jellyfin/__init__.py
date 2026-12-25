@@ -16,9 +16,8 @@ so its pod carries the issuer's alias
 **It runs at the home site**: the library and the server's previews are on the
 NAS, which the home site alone reaches (`NasClaim.constraints`). The GPU it
 transcodes on keeps it to the node offering it
-(`kluster.components.apps.GPU_HOLD`). The pod states both from its data claim,
-which is handed them and binds where the pod is placed. Its rollout is
-`Recreate`: the server's database is SQLite, one process's.
+(`kluster.components.apps.GPU_HOLD`), and its data claim binds there. Its
+rollout is `Recreate`: the server's database is SQLite, one process's.
 
 **What it keeps, and where** (rfc-008 §4.2):
 
@@ -140,7 +139,8 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import GPU_HOLD, Backend, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import (
     Claim,
     NasClaim,
@@ -407,7 +407,6 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
-            constraints=self.constraints & self.derived.constraints & self.media.constraints & GPU_HOLD,
             opts=in_namespace,
         )
         # The merge writes it into the server's configuration at the pod's start.
@@ -455,17 +454,14 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
     ) -> k8s.core.v1.PodTemplateSpecArgs:
         data = k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA_DIR)
         health = k8s.core.v1.HTTPGetActionArgs(path='/health', port='http')
-        return self.data.pod(
-            volume='data',
+        return pod(
+            self.constraints,
             labels=LABELS,
-            # It speaks to its clients, the portal and metadata providers, and
-            # never to Kubernetes.
-            automount_service_account_token=False,
             # The Service of the server's own name would hand the pod
             # `JELLYFIN_*` variables, the prefix the server reads its
             # configuration from.
             enable_service_links=False,
-            **self.gpu.pod_fields(),
+            gpu=self.gpu,
             host_aliases=issuer_aliases(issuer),
             init_containers=[
                 # The runtime would create the parent of a mount inside the
@@ -523,37 +519,21 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     ],
                 )
             ],
-            volumes=[
-                self.data,
-                k8s.core.v1.VolumeArgs(
-                    name='derived',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.derived.claim.metadata.name
-                    ),
-                ),
-                k8s.core.v1.VolumeArgs(
-                    name='media',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.media.claim.metadata.name, read_only=True
-                    ),
-                ),
-                k8s.core.v1.VolumeArgs(
-                    name='cache',
-                    ephemeral=k8s.core.v1.EphemeralVolumeSourceArgs(
-                        volume_claim_template=k8s.core.v1.PersistentVolumeClaimTemplateArgs(
-                            spec=k8s.core.v1.PersistentVolumeClaimSpecArgs(
-                                access_modes=['ReadWriteOnce'],
-                                storage_class_name=conventions.SC_LOCAL,
-                                resources=k8s.core.v1.VolumeResourceRequirementsArgs(
-                                    requests={'storage': f'{_CACHE_SIZE}Gi'}
-                                ),
-                            )
+            volumes={
+                'data': self.data,
+                'derived': self.derived,
+                'media': self.media,
+                'cache': k8s.core.v1.EphemeralVolumeSourceArgs(
+                    volume_claim_template=k8s.core.v1.PersistentVolumeClaimTemplateArgs(
+                        spec=k8s.core.v1.PersistentVolumeClaimSpecArgs(
+                            access_modes=['ReadWriteOnce'],
+                            storage_class_name=conventions.SC_LOCAL,
+                            resources=k8s.core.v1.VolumeResourceRequirementsArgs(
+                                requests={'storage': f'{_CACHE_SIZE}Gi'}
+                            ),
                         )
-                    ),
+                    )
                 ),
-                k8s.core.v1.VolumeArgs(
-                    name='rendered',
-                    config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.network.metadata.name),
-                ),
-            ],
+                'rendered': self.network,
+            },
         )
