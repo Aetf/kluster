@@ -248,7 +248,10 @@ def _resources(*, private_ip_id: str = '') -> list[dict[str, Any]]:
         for urn in (SYSTEM_DISK_URN, POOL_DISK_URN)
     ]
     image = _resource(IMAGE_URN) | {'created': '2026-09-01T08:00:00.123456789Z'}
-    network = _resource('urn:pulumi:physical::kluster::oci:Core/vcn:Vcn::kluster', secret=CIPHERTEXT)
+    network = _resource('urn:pulumi:physical::kluster::oci:Core/vcn:Vcn::kluster', secret=CIPHERTEXT) | {
+        'modified': '2026-09-01T08:00:00.123456789Z',
+        'dependencies': [IMAGE_URN, DYNAMIC_PROVIDER_URN],
+    }
     provider = _resource(DYNAMIC_PROVIDER_URN, secret=CIPHERTEXT)
     return [volume, *instances, vip, *day1, image, *disks, network, provider]
 
@@ -2130,7 +2133,7 @@ def test_what_somebody_else_changed_behind_a_kill_is_never_taken_back(
 
 @pytest.mark.parametrize('step', ['1', '2'])
 def test_a_change_that_lands_beside_the_command_stops_the_step_that_ran_it(drill: Drill, step: str) -> None:
-    """Past step 2 the next that holds the state to anything is step 6, behind the loss."""
+    """It is found right behind the command, and not first at the stop of step 3."""
     itself = drill.state.deleted if step == '1' else drill.state.unprotected
 
     def beside(argv: tuple[str, ...]) -> Completed:
@@ -2252,6 +2255,25 @@ def test_step_2_is_refused_over_a_state_somebody_else_has_changed(drill: Drill) 
     assert drill.stand.ran('pulumi', 'state', 'unprotect') == []
 
 
+@pytest.mark.parametrize('stopped', [False, True], ids=['ahead of the stop', 'behind the last copies'])
+def test_no_instance_is_terminated_over_a_state_somebody_has_changed_since_step_2(drill: Drill, stopped: bool) -> None:
+    _before_the_loss(drill)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+    # Step 3 checks `main` as it starts, and again ahead of the termination.
+    changes = iter([False, True] if stopped else [True])
+
+    def beside(_: Path) -> None:
+        if next(changes):
+            _changed_by_somebody(drill)
+
+    assert drill.run('3', require_main=beside) == cli.STOPPED
+
+    assert not _terminated(drill)
+    # Down and back at the stand-down, or never touched.
+    assert bool(drill.stand.ran('kubectl', 'scale')) is stopped
+    assert drill.stores.objects[WEB]['spec']['replicas'] == COUNTS[WEB]
+
+
 def _ask_to_terminate(drill: Drill, *, ended: int, state: str = 'TERMINATED') -> None:
     """Steps 0 to 3 up to a `terminate` that fails with `ended` of the instances in `state`."""
     _before_the_loss(drill)
@@ -2304,6 +2326,15 @@ def test_once_an_instance_has_ended_the_copies_stand_and_the_rest_are_terminated
     assert set(drill.cloud.states.values()) == {'TERMINATED'}
     assert _last_copies(drill) == copies
     assert len(drill.stores.writing['web/files']) == taken
+
+
+def test_a_state_changed_once_an_instance_has_ended_holds_the_rest_up_no_longer(drill: Drill) -> None:
+    _ask_to_terminate(drill, ended=1)
+    _changed_by_somebody(drill)
+
+    _ = drill.run('3')
+
+    assert set(drill.cloud.states.values()) == {'TERMINATED'}
 
 
 def test_a_step_that_has_passed_is_not_run_over_once_an_instance_has_ended(drill: Drill) -> None:
@@ -3116,7 +3147,8 @@ def _reading(at: dt.datetime, *, failing: str | None = None, leaving_out: str | 
 
 def _instances(drill: Drill) -> None:
     """Steps 0 to 2 passed, the word and a capacity reading given at the opening, and OCI refusing a report of the drill's own."""
-    drill.passed('0', '1', '2')
+    _before_the_loss(drill)
+    drill.person.asked.clear()
     drill.cloud.refuses_the_report()
     drill.record().keep_fact(steps.CLAIMS, ['web/files', 'ledger/uploads'])
     drill.record().keep_fact(steps.DATABASES, ['ledger/db'])

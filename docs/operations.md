@@ -4286,6 +4286,19 @@ With the setup above:
     licensed the stop licenses the termination after it, however long
     the copies take.
 
+    **The state they are terminated over is the one step 2 left.** The
+    drill holds `physical`'s state to it ahead of the stop, and again
+    ahead of the termination for as long as every instance runs. A state
+    that somebody has changed since stops the step, with nothing stopped
+    at the first reading and nothing terminated at the second: steps 4
+    and 5 would rebuild from it, and past the loss nothing takes the
+    baselines again. The way on is the stand-down that the stop offers:
+    the applications have their counts again, the change stays in the
+    state, and the drill names the file that holds the state as step 1
+    found it, `deploy.yml` staying disabled until the two are settled by
+    hand. Once an instance has ended, step 3 reads the state no more, and
+    step 6 holds it to the baselines.
+
     The drill holds at zero every Deployment and StatefulSet of each
     namespace with a backed claim or a database, keeps the count each
     one had, and waits until none of their pods is left and none mounts

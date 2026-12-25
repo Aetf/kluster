@@ -785,10 +785,13 @@ def _ours(ctx: Context) -> list[str]:
 
 
 def _state_left(ctx: Context) -> Verdict:
-    """The state held to the one the step's command leaves, which is the run's from here on."""
+    """The state held to the one the run's last change of it leaves, which is the run's from here on."""
     left = _ours(ctx)[-1:]
     if [_digest(_deployment(ctx))] != left:
-        ctx.note(f"`physical`'s state is not the one this step's command leaves: {SOMEBODY_ELSES}")
+        ctx.note(
+            f"`physical`'s state is not the one the drill's last change of it leaves: {SOMEBODY_ELSES}. The stand-down "
+            'is the way on, and leaves that change in the state'
+        )
         return FAIL
     ctx.record.keep_fact(STATE_OURS, left)
     return PASS
@@ -1614,7 +1617,8 @@ def _copies_stand(ctx: Context) -> bool:
 def _stop_applications(ctx: Context) -> Verdict:
     """The applications stopped, under a word and a capacity reading that license the termination after it.
 
-    Both are judged here, where a refusal costs no outage.
+    Both are judged here, where a refusal costs no outage, and so is the state
+    they are terminated over.
     """
     if _copies_stand(ctx):
         return PASS
@@ -1622,6 +1626,9 @@ def _stop_applications(ctx: Context) -> Verdict:
     if (refusal := _word_refusal(ctx) or _capacity_refusal(ctx)) is not None:
         ctx.note(f'nothing is stopped: {refusal}. `drill rebuild` asks for what it lacks as it starts')
         return FAIL
+    if (state := _state_left(ctx)) is not PASS:
+        ctx.note('nothing is stopped')
+        return state
     _hold_stopped(ctx)
     return PASS
 
@@ -1727,7 +1734,8 @@ def _one_each(ctx: Context, export: Completed, kind: str, names: Sequence[str]) 
 
 
 def _terminate(ctx: Context) -> Verdict:
-    standing = [each for each in _instances(ctx) if not each.terminated]
+    instances = _instances(ctx)
+    standing = [each for each in instances if not each.terminated]
     if not standing:
         ctx.note('every instance is terminated already')
         return PASS
@@ -1741,6 +1749,10 @@ def _terminate(ctx: Context) -> Verdict:
     if not _at_main(ctx):
         ctx.note('nothing is terminated')
         return FAIL
+    # Once one has ended the way is forward only, and step 6 holds the state to the baselines.
+    if not any(each.ended for each in instances) and (state := _state_left(ctx)) is not PASS:
+        ctx.note('nothing is terminated')
+        return state
     if not _still_last(ctx):
         return FAIL
     ocids = [each.ocid for each in standing]
