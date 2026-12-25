@@ -41,14 +41,12 @@ from memory_forge import MemoryForge
 from kluster.lib import workstation
 from kluster.scripts.dispatch import brief, claim, cli, ledger, products, serialized
 from kluster.scripts.dispatch.claim import Asking, BriefFile
-from kluster.scripts.dispatch.forge import Milestone
 from kluster.scripts.dispatch.gates import conclusion
 from kluster.scripts.dispatch.gates.calibration import FINDINGS, PULL_REQUESTS, Calibration, Status
 from kluster.scripts.dispatch.gates.gate import RECORD, Gate, named
 from kluster.scripts.dispatch.gates.model import KeyMissing, Model
 from kluster.scripts.dispatch.products import UV_SETTINGS, Products
 
-PARALLEL = 'Parallel — non-blocking'
 ISSUE = 917
 SESSION = 'session-a'
 #: Where the claim shows the brief of an issue in `area/cluster`, and the line of it the recorded reply finds.
@@ -84,8 +82,7 @@ def _asking(*gates: Gate, model: Callable[[], Model] | None = None) -> Asking:
 
 def _forge(*labels: str, kind: type[MemoryForge] = MemoryForge) -> MemoryForge:
     forge = kind()
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
-    forge.add(ISSUE, PARALLEL, *(labels or ('area/cluster', 'kind/task')))
+    forge.add(ISSUE, *(labels or ('area/cluster', 'kind/task')))
     return forge
 
 
@@ -252,10 +249,12 @@ def test_a_claim_whose_label_came_off_as_it_went_on_labels_its_issue_again() -> 
     assert [d.name.workspace for d in ledger.claims(forge).live[ISSUE]] == ['b-917-demo']
 
 
-def test_the_command_line_hands_the_claim_the_brief_and_the_gates_ask_about_it(
+def test_the_command_line_hands_the_claim_the_brief_and_prints_what_the_gates_and_the_links_say(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     forge = _forge()
+    forge.add(ISSUE + 1, 'area/cluster', 'kind/task', title='the reading')
+    forge.link(ISSUE + 1, ISSUE)
     written = tmp_path / 'b-917-demo.md'
     _ = written.write_text(TEXT)
     monkeypatch.setattr(cli, 'Gh', lambda: forge)
@@ -268,6 +267,7 @@ def test_the_command_line_hands_the_claim_the_brief_and_the_gates_ask_about_it(
         assert cli.main(['claim', str(ISSUE), str(written)]) == cli.DONE
 
     assert f'conclusion, shadow: {SHOWN}:{FOUND}' in caplog.text
+    assert f'#{ISSUE + 1} (the reading)' in caplog.text
     assert ledger.CLAIMED in forge.issues_[ISSUE].labels
     assert (built.root / UV_SETTINGS).is_file()
 

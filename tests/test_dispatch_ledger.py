@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,41 +27,24 @@ from kluster.scripts.dispatch.forge import LEDGER, QUEUE, Comment, ForgeError, M
 from kluster.scripts.dispatch.paths import OwnedPath
 from kluster.scripts.dispatch.products import Products
 
-M1 = 'M1 — bring-up'
-M2 = 'M2 — platform'
-M3 = 'M3 — workload migration'
-M4 = 'M4 — legacy retirement'
-PARALLEL = 'Parallel — non-blocking'
+GOAL = 'M4 — legacy retirement'
+#: The design issue `GOAL` names, and the open review checkpoint of an earlier milestone, which blocks it.
+DESIGN, CHECKPOINT = 400, 301
 LABELS = ('area/cluster', 'kind/task')
 SESSION = 'session-a'
 OTHER_SESSION = 'session-b'
 
 
-def _phase(forge: MemoryForge, title: str, design: int, *, closed: bool) -> None:
-    """A phase whose design issue `design` is closed; formally closed, with its checkpoint, when `closed`."""
-    forge.milestones_[title] = Milestone(
-        title, open=not closed, description=f'Its scope.\n\nDesign: Aetf/kluster-ops#{design}\n'
-    )
-    forge.add(design, title, *LABELS, title=f'{title} design', open_=False)
-    if closed:
-        forge.add(
-            design + 1,
-            title,
-            *LABELS,
-            milestones.CHECKPOINT,
-            milestones.APPROVED,
-            title=f'{title[:2]} review checkpoint: audit',
-            open_=False,
-        )
-
-
 @pytest.fixture
 def forge() -> MemoryForge:
-    """The phases M1–M4 open with their designs approved, and `Parallel`."""
+    """The milestone `GOAL`, whose design is approved and blocked by nothing open, beside one that is still open."""
     forge = MemoryForge()
-    for title, design in ((M1, 100), (M2, 200), (M3, 300), (M4, 400)):
-        _phase(forge, title, design, closed=False)
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
+    for title, names in (('M3 — workload migration', 300), (GOAL, DESIGN)):
+        forge.milestones_[title] = Milestone(
+            title, open=True, description=f'Its scope.\r\n\r\nDesign: {LEDGER}#{names}\r\n'
+        )
+        forge.add(names, *LABELS, milestones.APPROVED, title=f'{title} opens with a design', milestone=title)
+    forge.add(CHECKPOINT, *LABELS, title='the review checkpoint', milestone='M3 — workload migration')
     return forge
 
 
@@ -136,21 +120,26 @@ def test_filing_refuses_an_issue_with_no_kind_label(forge: MemoryForge) -> None:
     """ops#891–#900 and #902–#909, as first filed (D§5)."""
     before = set(forge.issues_)
     with pytest.raises(filing.FilingRefused):
-        _ = filing.file(forge, title='a task', body='', labels=['area/cluster'], milestone=PARALLEL)
+        _ = filing.file(forge, title='a task', body='', labels=['area/cluster'])
     assert set(forge.issues_) == before
 
 
 def test_filing_refuses_a_milestone_that_is_not_open(forge: MemoryForge) -> None:
-    forge.milestones_[M1] = Milestone(M1, open=False, description='')
+    forge.milestones_[GOAL] = Milestone(GOAL, open=False, description='')
     with pytest.raises(filing.FilingRefused):
-        _ = filing.file(forge, title='a task', body='', labels=list(LABELS), milestone=M1)
+        _ = filing.file(forge, title='a task', body='', labels=list(LABELS), milestone=GOAL)
 
 
-def test_filing_files_an_issue_carrying_area_kind_and_a_milestone(forge: MemoryForge) -> None:
-    url = filing.file(forge, title='a task', body='what to do', labels=list(LABELS), milestone=PARALLEL)
+def test_filing_puts_an_issue_on_the_open_milestone_it_is_given(forge: MemoryForge) -> None:
+    url = filing.file(forge, title='a task', body='what to do', labels=LABELS, milestone=GOAL)
     filed = forge.issue(int(url.rsplit('/', 1)[1]))
-    assert (filed.labels, filed.milestone) == (frozenset(LABELS), PARALLEL)
-    assert not ledger.missing(filed.labels, filed.milestone)
+    assert (filed.labels, filed.milestone) == (frozenset(LABELS), GOAL)
+
+
+def test_an_issue_on_no_milestone_is_filed_and_claimed_and_is_no_finding(forge: MemoryForge) -> None:
+    number = int(filing.file(forge, title='a task', body='what to do', labels=LABELS).rsplit('/', 1)[1])
+    assert _claimed(forge, _dispatch(number, 'tests/test_one.py'), number).live.session == SESSION
+    assert audit.Anomaly.UNLABELED not in {anomaly for anomaly, _ in _found(forge)}
 
 
 # -- dispatch audit ------------------------------------------------------------
@@ -167,19 +156,19 @@ def _found(
 
 
 def test_the_audit_lists_an_open_unlabeled_issue(forge: MemoryForge) -> None:
-    forge.add(1, PARALLEL, 'area/cluster')
+    forge.add(1, 'area/cluster')
     assert (audit.Anomaly.UNLABELED, '#1') in _found(forge)
 
 
 def test_the_audit_lists_a_claim_with_no_record(forge: MemoryForge) -> None:
-    forge.add(1, PARALLEL, *LABELS, ledger.CLAIMED)
+    forge.add(1, *LABELS, ledger.CLAIMED)
     assert (audit.Anomaly.CLAIM_WITHOUT_RECORD, '#1') in _found(forge)
 
 
 def test_the_audit_lists_the_closed_issues_that_carry_the_claim_label(forge: MemoryForge) -> None:
     """Closed by hand, or by a merge made outside `dispatch merge`, under a live dispatch or none."""
     for number in (1, 2, 3):
-        forge.add(number, PARALLEL, *LABELS)
+        forge.add(number, *LABELS)
     _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py'), 1, serialized.read())
     forge.relabel(2, add=[ledger.CLAIMED])
     for number in (1, 2, 3):
@@ -194,7 +183,7 @@ def test_the_audit_lists_each_close_out_that_is_owed_and_none_that_is_not(forge:
     so it is no finding of its own.
     """
     for number, state in ((1, 'MERGED'), (2, 'OPEN'), (3, 'MERGED')):
-        forge.add(number, PARALLEL, *LABELS)
+        forge.add(number, *LABELS)
         built = _dispatch(number, f'tests/test_{number}.py', workspace=f'b-{number}', branch=f'the-{number}')
         _ = claim.claim(forge, built, number, serialized.read())
         body = f'Closes {LEDGER}#{number}'
@@ -212,12 +201,12 @@ def test_the_audit_lists_each_close_out_that_is_owed_and_none_that_is_not(forge:
 
 
 def test_the_audit_passes_an_alert_with_no_kind_label(forge: MemoryForge) -> None:
-    forge.add(1, None, ledger.ALERT)
+    forge.add(1, ledger.ALERT)
     assert not {about for _, about in _found(forge)} & {'#1'}
 
 
 def test_the_audit_lists_a_workspace_no_live_record_names(forge: MemoryForge) -> None:
-    forge.add(1, PARALLEL, *LABELS)
+    forge.add(1, *LABELS)
     _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-one'), 1, serialized.read())
     found = _found(forge, ['default', 'b-one', 'b-gone'])
     assert {about for anomaly, about in found if anomaly is audit.Anomaly.WORKSPACE_WITHOUT_RECORD} == {
@@ -231,7 +220,7 @@ def test_the_audit_lists_a_directory_no_live_dispatch_names(forge: MemoryForge, 
     The live dispatches are a build and the review of its pull request, which
     stays live until the merge ends it, its workspace long removed.
     """
-    forge.add(1, PARALLEL, *LABELS)
+    forge.add(1, *LABELS)
     _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-live'), 1, serialized.read())
     _ = claim.claim(forge, _dispatch(1, role='review', workspace='r-live', pr=7), 1, serialized.read())
     built = Products(tmp_path)
@@ -262,7 +251,7 @@ def test_the_audit_names_no_directory_while_what_is_live_is_unknown(
     if anomaly is audit.Anomaly.RECORD_UNREADABLE:
         _plant(forge, 30, UNREADABLE['no block'])
     else:
-        forge.add(30, PARALLEL, *LABELS, ledger.CLAIMED, open_=anomaly is not audit.Anomaly.CLOSED_CLAIM)
+        forge.add(30, *LABELS, ledger.CLAIMED, open_=anomaly is not audit.Anomaly.CLOSED_CLAIM)
     (tmp_path / 'b-30').mkdir()
 
     found = _found(forge, built=Products(tmp_path))
@@ -271,93 +260,104 @@ def test_the_audit_names_no_directory_while_what_is_live_is_unknown(
     assert not [about for listed, about in found if listed is audit.Anomaly.DIRECTORY_WITHOUT_RECORD]
 
 
-# -- the milestone gate --------------------------------------------------------
+# -- the design a milestone names, and what blocks an issue ----------------------
 
 
-def _not_formally_closed(forge: MemoryForge, how: str) -> None:
-    """M1 in one of the states short of formally closed, M2 formally closed."""
-    _phase(forge, M2, 200, closed=True)
-    _phase(forge, M1, 100, closed=True)
-    checkpoint = forge.issues_[101]
-    if how == 'open':
-        forge.milestones_[M1] = dataclasses.replace(forge.milestones_[M1], open=True)
-    elif how == 'no checkpoint':
-        checkpoint.labels.discard(milestones.CHECKPOINT)
-    elif how == 'checkpoint open':
-        checkpoint.open = True
-    elif how == 'no acceptance':
-        checkpoint.labels.discard(milestones.APPROVED)
+def _unapproved(forge: MemoryForge) -> None:
+    forge.issues_[DESIGN].labels.discard(milestones.APPROVED)
 
 
-SHORT_OF_CLOSED = ['open', 'no checkpoint', 'checkpoint open', 'no acceptance']
+def _blocked(forge: MemoryForge) -> None:
+    forge.link(CHECKPOINT, DESIGN)
 
 
-@pytest.mark.parametrize('how', SHORT_OF_CLOSED)
-def test_a_claim_refuses_while_an_earlier_milestone_is_not_formally_closed(forge: MemoryForge, how: str) -> None:
-    """An M3 issue (#903) claimed while M1 is open (#912's ruling, D§5)."""
-    _not_formally_closed(forge, how)
-    forge.add(903, M3, *LABELS)
-    assert Precondition.MILESTONE in _refused(forge, _dispatch(903, 'tests/test_three.py'), 903)
+def _closed_unapproved(forge: MemoryForge) -> None:
+    forge.issues_[DESIGN].open = False
+    _unapproved(forge)
 
 
-@pytest.mark.parametrize('how', SHORT_OF_CLOSED)
-def test_a_parallel_claim_passes_while_an_earlier_milestone_is_not_formally_closed(
-    forge: MemoryForge, how: str
+def _closed_and_blocked(forge: MemoryForge) -> None:
+    forge.issues_[DESIGN].open = False
+    _blocked(forge)
+
+
+def _misnamed(forge: MemoryForge) -> None:
+    forge.milestones_[GOAL] = Milestone(GOAL, open=True, description=f'Its scope.\nDesign: #{DESIGN}\n')
+
+
+def _in_bold_and_unapproved(forge: MemoryForge) -> None:
+    forge.milestones_[GOAL] = Milestone(GOAL, open=True, description=f'**Design:** {LEDGER}#{DESIGN}\n')
+    _unapproved(forge)
+
+
+def _second_unapproved(forge: MemoryForge) -> None:
+    second = DESIGN + 1
+    forge.milestones_[GOAL] = Milestone(
+        GOAL, open=True, description=f'Design: {LEDGER}#{DESIGN}\nDesign: {LEDGER}#{second}\n'
+    )
+    forge.add(second, *LABELS)
+
+
+@pytest.mark.parametrize(
+    'waits',
+    [
+        _unapproved,
+        _closed_unapproved,
+        _blocked,
+        _closed_and_blocked,
+        _misnamed,
+        _in_bold_and_unapproved,
+        _second_unapproved,
+    ],
+)
+def test_a_build_waits_for_its_milestones_design_or_goes_ahead_on_the_operators_word(
+    forge: MemoryForge, waits: Callable[[MemoryForge], None]
 ) -> None:
-    """A `Parallel` issue (#911) in the same state (D§5)."""
-    _not_formally_closed(forge, how)
-    forge.add(911, PARALLEL, *LABELS)
-    assert _claimed(forge, _dispatch(911, 'tests/test_eleven.py'), 911).live.session == SESSION
-
-
-def test_a_claim_passes_once_every_earlier_milestone_is_formally_closed(forge: MemoryForge) -> None:
-    _phase(forge, M1, 100, closed=True)
-    _phase(forge, M2, 200, closed=True)
-    forge.add(903, M3, *LABELS)
-    assert _claimed(forge, _dispatch(903, 'tests/test_three.py'), 903).live.session == SESSION
-
-
-def test_the_operators_word_passes_the_milestone_gate_and_is_recorded(forge: MemoryForge) -> None:
-    forge.add(903, M3, *LABELS)
-    word = 'Go ahead with #903 while M1 closes.'
-    live = _claimed(forge, _dispatch(903, 'tests/test_three.py', word=word), 903).live
-    assert live.waiver is not None
-    assert live.waiver.quote == word
-    assert {passed.split(':')[0] for passed in live.waiver.passed} == {M1, M2}
-    assert (audit.Anomaly.OPERATOR_WORD, '#903') in _found(forge)
-
-
-# -- the design-issue gate -----------------------------------------------------
-
-
-def test_a_builder_claim_refuses_while_its_milestones_design_issue_is_open(forge: MemoryForge) -> None:
-    """An M4 builder claim while the M4 design issue (#121) is open (D§5)."""
-    for title, design in ((M1, 100), (M2, 200), (M3, 300)):
-        _phase(forge, title, design, closed=True)
-    forge.issues_[400].open = True
-    forge.add(4001, M4, *LABELS)
+    waits(forge)
+    forge.add(4001, *LABELS, milestone=GOAL)
     assert _refused(forge, _dispatch(4001, 'tests/test_four.py'), 4001) == {Precondition.DESIGN}
 
-
-def test_a_builder_claim_refuses_where_the_milestone_names_no_design_issue(forge: MemoryForge) -> None:
-    forge.milestones_[M1] = Milestone(M1, open=True, description='Its scope, and no design line.')
-    forge.add(1001, M1, *LABELS)
-    assert _refused(forge, _dispatch(1001, 'tests/test_one.py'), 1001) == {Precondition.DESIGN}
-
-
-def test_a_design_claim_passes_on_the_open_design_issue_itself(forge: MemoryForge) -> None:
-    for title, design in ((M1, 100), (M2, 200), (M3, 300)):
-        _phase(forge, title, design, closed=True)
-    forge.issues_[400].open = True
-    live = _claimed(forge, _dispatch(400, 'docs/rfc/rfc-099-retirement.md', role='design'), 400).live
-    assert live.front is not None and live.front.role is brief.Role.DESIGN
+    word = 'Go ahead with #4001 while the design is read.'
+    waiver = _claimed(forge, _dispatch(4001, 'tests/test_four.py', word=word), 4001).live.waiver
+    assert waiver is not None and (waiver.quote, len(waiver.passed)) == (word, 1)
+    assert (audit.Anomaly.OPERATOR_WORD, '#4001') in _found(forge)
 
 
-def test_an_approved_open_design_issue_passes_the_design_gate(forge: MemoryForge) -> None:
-    forge.issues_[100].open = True
-    forge.issues_[100].labels.add(milestones.APPROVED)
-    forge.add(1001, M1, *LABELS)
-    assert _claimed(forge, _dispatch(1001, 'tests/test_one.py'), 1001).live.session == SESSION
+@pytest.mark.parametrize('open_', [True, False], ids=['open', 'closed'])
+def test_a_build_goes_ahead_once_its_design_is_approved_and_nothing_blocks_it(forge: MemoryForge, open_: bool) -> None:
+    """Once the checkpoint that blocked the design is closed, though its milestone is open still."""
+    _blocked(forge)
+    forge.issues_[CHECKPOINT].open = False
+    forge.issues_[DESIGN].open = open_
+    forge.add(4001, *LABELS, milestone=GOAL)
+    assert _claimed(forge, _dispatch(4001, 'tests/test_four.py', word='Go ahead.'), 4001).live.waiver is None
+
+
+def test_a_design_is_written_while_the_work_before_it_goes_on(forge: MemoryForge) -> None:
+    _unapproved(forge)
+    _blocked(forge)
+    assert _claimed(forge, _dispatch(DESIGN, 'docs/rfc/rfc-099-retirement.md', role='design'), DESIGN)
+
+
+def test_a_milestone_that_names_no_design_holds_no_build_and_the_claim_says_so(
+    forge: MemoryForge, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Whatever its title says beside that of an open one."""
+    forge.milestones_[GOAL] = Milestone(GOAL, open=True, description='Its scope.')
+    forge.add(4001, *LABELS, milestone=GOAL)
+    with caplog.at_level(logging.INFO):
+        assert _claimed(forge, _dispatch(4001, 'tests/test_four.py'), 4001)
+    assert f'{GOAL} names no design issue' in caplog.text
+
+
+def test_a_claim_records_the_open_issues_that_block_its_own_and_goes_ahead(forge: MemoryForge) -> None:
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS, title='the reading')
+    forge.add(24, *LABELS, open_=False)
+    for blocker in (23, 24):
+        forge.link(blocker, 17)
+    (blocked,) = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17).live.blockers
+    assert '#23' in blocked and 'the reading' in blocked
 
 
 # -- path overlap --------------------------------------------------------------
@@ -365,23 +365,23 @@ def test_an_approved_open_design_issue_passes_the_design_gate(forge: MemoryForge
 
 def test_a_claim_overlapping_a_live_record_passes_and_records_the_overlap(forge: MemoryForge) -> None:
     """Slices 17 and 23b both owning the placement census (#911): settled at merge (§2 rule 2)."""
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'src/kluster/components/apps/hath/', 'tests/test_apps_placement.py'), 17)
     second = _claimed(forge, _dispatch(23, 'tests/test_apps_placement.py', session=OTHER_SESSION), 23).live
     assert len(second.overlaps) == 1 and '#17' in second.overlaps[0]
 
 
 def test_two_claims_with_disjoint_paths_both_pass(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'src/kluster/components/apps/hath/', 'docs/operations.md#§3.5'), 17)
     second = _dispatch(23, 'src/kluster/components/apps/qbittorrent/', 'docs/operations.md#§3.6', session=OTHER_SESSION)
     assert _claimed(forge, second, 23).live.overlaps == ()
 
 
 def test_a_claim_records_a_path_an_open_pull_request_changes(forge: MemoryForge) -> None:
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(23, *LABELS)
     forge.pulls_.append(
         Pull(number=924, body='Closes Aetf/kluster-ops#24', files=frozenset({'tests/test_apps_hath.py'}), by_bot=False)
     )
@@ -401,8 +401,8 @@ def test_a_claim_records_a_path_an_open_pull_request_changes(forge: MemoryForge)
 def test_an_open_pull_request_is_compared_by_the_sections_its_dispatch_owns(
     forge: MemoryForge, owned: str, noted: bool
 ) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5'), 17)
     forge.pulls_.append(
         Pull(
@@ -420,8 +420,8 @@ def test_an_open_pull_request_is_compared_by_the_sections_its_dispatch_owns(
 
 def test_an_open_pull_request_is_bounded_by_the_dispatches_of_its_own_issue_alone(forge: MemoryForge) -> None:
     """The pull request's issue has no dispatch, and the section another issue's dispatch owns says nothing of it."""
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5'), 17)
     forge.pulls_.append(
         Pull(number=924, body='Closes Aetf/kluster-ops#24', files=frozenset({'docs/operations.md'}), by_bot=False)
@@ -431,14 +431,14 @@ def test_an_open_pull_request_is_bounded_by_the_dispatches_of_its_own_issue_alon
 
 
 def test_a_bots_pull_request_holds_no_paths(forge: MemoryForge) -> None:
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(23, *LABELS)
     forge.pulls_.append(Pull(number=778, body='Update a pin.', files=frozenset({'pyproject.toml'}), by_bot=True))
     assert _claimed(forge, _dispatch(23, 'pyproject.toml'), 23).live.overlaps == ()
 
 
 def test_a_claim_ends_with_abandon_and_frees_its_paths(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_apps_placement.py'), 17)
     claim.abandon(forge, 17, SESSION, None)
     assert ledger.CLAIMED not in forge.issues_[17].labels
@@ -509,7 +509,7 @@ def test_sections_named_by_a_heading_overlap_where_they_share_a_line(one: str, o
 def test_a_claim_refuses_a_section_its_file_does_not_hold_once_and_says_what_to_own(
     forge: MemoryForge, owned: str, says: str
 ) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     dispatch = _dispatch(17, 'docs/operations.md#§3.5', owned)
     verdict = claim.check(forge, dispatch, 17, serialized.read(), CHECKOUT.get)
     assert [r.precondition for r in verdict.refusals] == [Precondition.SECTION]
@@ -520,7 +520,7 @@ def test_a_record_naming_a_section_no_claim_would_take_still_reads(forge: Memory
     """Its section meets every other of the file whose place its words do not settle."""
     owned = ['docs/operations.md#§12.4: the answer to a claim that fills']
     _plant(forge, 30, _block({'event': 'claim', 'session': SESSION, 'front': {**RECORDED, 'owned': owned}}))
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(23, *LABELS)
     overlaps = _claimed(forge, _dispatch(23, 'docs/operations.md#§12.4'), 23).live.overlaps
     assert len(overlaps) == 1 and '#30' in overlaps[0]
 
@@ -530,7 +530,7 @@ def test_a_record_naming_a_section_no_claim_would_take_still_reads(forge: Memory
 
 def test_a_claim_refuses_a_serialized_file_an_open_pull_request_touches(forge: MemoryForge) -> None:
     """A claim owning AGENTS.md while an open pull request touches it (D§5)."""
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(23, *LABELS)
     forge.pulls_.append(
         Pull(number=931, body='Closes Aetf/kluster-ops#930', files=frozenset({'AGENTS.md'}), by_bot=False)
     )
@@ -538,13 +538,13 @@ def test_a_claim_refuses_a_serialized_file_an_open_pull_request_touches(forge: M
 
 
 def test_a_claim_owning_a_serialized_file_passes_once_the_pull_request_touching_it_merged(forge: MemoryForge) -> None:
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(23, *LABELS)
     assert _claimed(forge, _dispatch(23, 'AGENTS.md'), 23).live.session == SESSION
 
 
 def test_a_serialized_file_serializes_claims_on_different_sections_of_it(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'AGENTS.md#The gate'), 17)
     refused = _refused(forge, _dispatch(23, 'AGENTS.md#Writing the code', session=OTHER_SESSION), 23)
     assert refused == {Precondition.SERIALIZED}
@@ -559,44 +559,38 @@ def test_the_serialized_set_refuses_a_text_that_names_none() -> None:
 
 
 def test_a_claim_refuses_an_issue_another_dispatcher_holds(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     assert _refused(forge, _dispatch(17, 'tests/test_two.py', session=OTHER_SESSION), 17) == {Precondition.CLAIMED}
 
 
 def test_a_claim_refuses_a_claim_label_with_no_record(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS, ledger.CLAIMED)
+    forge.add(17, *LABELS, ledger.CLAIMED)
     assert _refused(forge, _dispatch(17, 'tests/test_one.py'), 17) == {Precondition.CLAIMED}
 
 
-@pytest.mark.parametrize(
-    ('labels', 'milestone', 'refusal'),
-    [((), PARALLEL, Precondition.UNLABELED), (LABELS, None, Precondition.UNLABELED)],
-)
-def test_a_claim_refuses_an_issue_lacking_its_labels_or_milestone(
-    forge: MemoryForge, labels: tuple[str, ...], milestone: str | None, refusal: Precondition
-) -> None:
-    forge.add(17, milestone, *labels)
-    assert _refused(forge, _dispatch(17, 'tests/test_one.py'), 17) == {refusal}
+def test_a_claim_refuses_an_issue_lacking_its_labels(forge: MemoryForge) -> None:
+    forge.add(17)
+    assert _refused(forge, _dispatch(17, 'tests/test_one.py'), 17) == {Precondition.UNLABELED}
 
 
 def test_a_claim_refuses_a_brief_that_names_another_issue(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     assert _refused(forge, _dispatch(18, 'tests/test_one.py'), 17) == {Precondition.BRIEF_ISSUE}
 
 
 def test_a_claim_refuses_an_rfc_slice_whose_issue_title_does_not_lead_with_it(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS, title='hath: the component')
+    forge.add(17, *LABELS, title='hath: the component')
     assert _refused(forge, _dispatch(17, 'tests/test_one.py', rfc='rfc-008 slice 17'), 17) == {Precondition.RFC_TITLE}
 
 
 def test_an_rfc_slice_whose_issue_title_leads_with_it_passes(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS, title='rfc-008 slice 17: hath')
+    forge.add(17, *LABELS, title='rfc-008 slice 17: hath')
     assert _claimed(forge, _dispatch(17, 'tests/test_one.py', rfc='rfc-008 slice 17'), 17)
 
 
 def test_a_review_is_recorded_under_the_build_claim_this_session_holds(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     review = _claimed(forge, _dispatch(17, role='review', pr=924), 17)
     assert review.front.role is brief.Role.REVIEW
@@ -604,12 +598,12 @@ def test_a_review_is_recorded_under_the_build_claim_this_session_holds(forge: Me
 
 
 def test_a_review_refuses_an_issue_no_claim_of_this_session_holds(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     assert _refused(forge, _dispatch(17, role='review', pr=924), 17) == {Precondition.NOT_HELD}
 
 
 def test_abandoning_another_sessions_claim_takes_the_operators_word(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     with pytest.raises(claim.Refused):
         claim.abandon(forge, 17, OTHER_SESSION, None)
@@ -618,7 +612,7 @@ def test_abandoning_another_sessions_claim_takes_the_operators_word(forge: Memor
 
 
 def test_a_claim_label_with_no_record_is_ended_on_the_operators_word_and_claimed_afresh(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS, ledger.CLAIMED)
+    forge.add(17, *LABELS, ledger.CLAIMED)
     with pytest.raises(claim.Refused):
         claim.abandon(forge, 17, SESSION, None)
     claim.abandon(forge, 17, SESSION, 'Its dispatcher wrote no record; end it.')
@@ -639,8 +633,8 @@ def _says(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> str:
 
 @pytest.mark.parametrize('role', ['builder', 'design'])
 def test_a_session_that_builds_is_refused_a_second_issue(forge: MemoryForge, role: str) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', session_builds='true'), 17)
     second = _dispatch(23, 'tests/test_two.py', role=role)
     assert _refused(forge, second, 23) == {Precondition.SESSION_BUILDS}
@@ -652,8 +646,8 @@ def test_a_session_that_builds_is_refused_a_second_issue(forge: MemoryForge, rol
 
 
 def test_a_session_that_holds_an_issue_builds_no_other_itself(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     itself = _dispatch(23, 'tests/test_two.py', session_builds='true')
     assert _refused(forge, itself, 23) == {Precondition.SESSION_BUILDS}
@@ -662,7 +656,7 @@ def test_a_session_that_holds_an_issue_builds_no_other_itself(forge: MemoryForge
 
 
 def test_a_session_that_builds_claims_its_own_issue_again_and_the_review_of_it(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', session_builds='true'), 17)
     assert len(_claimed(forge, _dispatch(17, 'tests/', session_builds='true'), 17).records) == 2
     assert _claimed(forge, _dispatch(17, role='review', pr=924), 17).front.role is brief.Role.REVIEW
@@ -736,8 +730,7 @@ class FlakyForge(MemoryForge):
 
 def test_a_claim_whose_record_failed_to_post_is_retried_by_its_own_session() -> None:
     forge = FlakyForge()
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     with pytest.raises(ForgeError):
         _ = claim.claim(forge, _dispatch(17, 'tests/test_one.py'), 17, serialized.read())
     assert _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17).live.session == SESSION
@@ -745,8 +738,8 @@ def test_a_claim_whose_record_failed_to_post_is_retried_by_its_own_session() -> 
 
 def test_a_claim_after_its_label_came_off_by_hand_starts_a_new_run(forge: MemoryForge) -> None:
     """A merge takes `in-flight` off by hand, with no `end` record (dispatch.md §4)."""
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_old.py'), 17)
     forge.issues_[17].labels.discard(ledger.CLAIMED)
     again = _claimed(forge, _dispatch(17, 'tests/test_new.py', session=OTHER_SESSION), 17)
@@ -756,7 +749,7 @@ def test_a_claim_after_its_label_came_off_by_hand_starts_a_new_run(forge: Memory
 
 def test_a_brief_claimed_again_after_an_edit_amends_its_dispatch(forge: MemoryForge) -> None:
     """The same workspace and branch are the same dispatch, whatever else the brief now says."""
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', workspace='b-one', branch='b-one-work'), 17)
     edited = _dispatch(17, 'tests/test_one.py', 'tests/test_two.py', workspace='b-one', branch='b-one-work')
     _ = claim.claim(forge, edited, 17, serialized.read())
@@ -766,13 +759,13 @@ def test_a_brief_claimed_again_after_an_edit_amends_its_dispatch(forge: MemoryFo
 
 def test_a_brief_naming_neither_a_workspace_nor_a_branch_is_refused(forge: MemoryForge) -> None:
     """Its dispatch would have no name to be amended or ended by alone."""
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     assert _refused(forge, _dispatch(17, 'tests/test_one.py', workspace='null'), 17) == {Precondition.UNNAMED}
 
 
 def test_abandoning_a_named_dispatch_ends_it_alone(forge: MemoryForge) -> None:
     """A dispatch with no pull request of its own, a design or a builder that died, ends beside the issue's others."""
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'docs/rfc/rfc-099-x.md', role='design', workspace='dispatcher'), 17)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', workspace='b-one', branch='b-one-work'), 17)
     with pytest.raises(claim.Refused):
@@ -788,7 +781,7 @@ def test_abandoning_a_named_dispatch_ends_it_alone(forge: MemoryForge) -> None:
 
 def test_an_end_naming_no_dispatch_ends_every_dispatch_live_at_it(forge: MemoryForge) -> None:
     """An `end` written before an `end` named what it ends, as `dispatch abandon` and `merge` wrote it."""
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', workspace='b-one', branch='b-one-work'), 17)
     _ = _claimed(forge, _dispatch(17, 'tests/test_two.py', workspace='b-two', branch='b-two-work'), 17)
     forge.issues_[17].comments.append(Comment(_block({'version': 1, 'event': 'end', 'session': SESSION}), mine=True))
@@ -796,7 +789,7 @@ def test_an_end_naming_no_dispatch_ends_every_dispatch_live_at_it(forge: MemoryF
 
 
 def test_a_record_another_account_wrote_is_not_read(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     foreign = record.Record(event=record.Event.END, session=OTHER_SESSION).render()
     forge.issues_[17].comments.append(Comment(foreign, mine=False))
@@ -805,7 +798,7 @@ def test_a_record_another_account_wrote_is_not_read(forge: MemoryForge) -> None:
 
 
 def _plant(forge: MemoryForge, number: int, body: str) -> None:
-    forge.add(number, PARALLEL, *LABELS, ledger.CLAIMED)
+    forge.add(number, *LABELS, ledger.CLAIMED)
     forge.issues_[number].comments.append(Comment(body, mine=True))
 
 
@@ -838,7 +831,7 @@ def test_an_unreadable_record_refuses_its_own_issue_and_passes_an_unrelated_clai
     forge: MemoryForge, body: str
 ) -> None:
     _plant(forge, 30, body)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(23, *LABELS)
     assert _claimed(forge, _dispatch(23, 'tests/test_x.py'), 23).live.session == SESSION
     assert _refused(forge, _dispatch(30, 'tests/test_y.py'), 30) == {Precondition.RECORD_UNREADABLE}
     assert ledger.claims(forge).unreadable.keys() == {30}
@@ -874,33 +867,17 @@ def test_a_record_an_earlier_reader_wrote_reads(forge: MemoryForge, front: dict[
     assert (live.front.done, live.owned) == ('It merges.', (OwnedPath.parse('tests/test_y.py'),))
 
 
-# -- milestone titles ----------------------------------------------------------
-
-
-@pytest.mark.parametrize('title', ['M5a — later', 'm3 — lowercase', 'Phase 5'])
-def test_a_claim_on_a_milestone_neither_a_phase_nor_parallel_refuses(forge: MemoryForge, title: str) -> None:
-    forge.milestones_[title] = Milestone(title, open=True, description='')
-    forge.add(50, title, *LABELS)
-    assert _refused(forge, _dispatch(50, 'tests/test_y.py'), 50) == {Precondition.MILESTONE}
-
-
-def test_a_phase_claim_refuses_while_another_milestone_cannot_be_ordered(forge: MemoryForge) -> None:
-    forge.milestones_['M5a — later'] = Milestone('M5a — later', open=True, description='')
-    forge.add(1001, M1, *LABELS)
-    assert _refused(forge, _dispatch(1001, 'tests/test_one.py'), 1001) == {Precondition.MILESTONE}
-
-
 # -- the rest of the audit -----------------------------------------------------
 
 
 def test_the_audit_lists_an_issue_in_two_decision_states(forge: MemoryForge) -> None:
-    forge.add(1, PARALLEL, *LABELS, 'decision/pending', 'decision/lgtm')
+    forge.add(1, *LABELS, 'decision/pending', 'decision/lgtm')
     assert (audit.Anomaly.TWO_DECISIONS, '#1') in _found(forge)
 
 
 def test_the_audit_lists_a_claimed_build_with_no_open_pull_request(forge: MemoryForge) -> None:
-    forge.add(1, PARALLEL, *LABELS)
-    forge.add(2, PARALLEL, *LABELS)
+    forge.add(1, *LABELS)
+    forge.add(2, *LABELS)
     _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py'), 1, serialized.read())
     _ = claim.claim(forge, _dispatch(2, 'tests/test_two.py'), 2, serialized.read())
     forge.pulls_.append(Pull(number=9, body='Closes Aetf/kluster-ops#2', files=frozenset(), by_bot=False))
@@ -945,21 +922,15 @@ def test_a_serialized_claim_refuses_while_a_claimed_issues_paths_cannot_be_read(
 ) -> None:
     """P3b and P3c of the second review: the unread claim may hold the serialized file."""
     if body is None:
-        forge.add(30, PARALLEL, *LABELS, ledger.CLAIMED)
+        forge.add(30, *LABELS, ledger.CLAIMED)
     else:
         _plant(forge, 30, body)
-    forge.add(23, PARALLEL, *LABELS)
+    forge.add(23, *LABELS)
     with pytest.raises(claim.Refused) as refused:
         _ = claim.claim(forge, _dispatch(23, 'AGENTS.md'), 23, serialized.read())
     assert [r.precondition for r in refused.value.refusals] == [Precondition.SERIALIZED]
     assert '#30' in refused.value.refusals[0].detail
     assert _claimed(forge, _dispatch(23, 'tests/test_x.py'), 23).live.overlaps
-
-
-def test_parallel_work_passes_while_a_milestone_cannot_be_ordered(forge: MemoryForge) -> None:
-    forge.milestones_['M5a — later'] = Milestone('M5a — later', open=True, description='')
-    forge.add(911, PARALLEL, *LABELS)
-    assert _claimed(forge, _dispatch(911, 'tests/test_eleven.py'), 911).live.session == SESSION
 
 
 @pytest.mark.parametrize('body', UNREADABLE.values(), ids=UNREADABLE.keys())
@@ -981,7 +952,7 @@ def test_a_record_reads_its_own_block_and_quotes_every_line_of_the_word() -> Non
         event=record.Event.CLAIM,
         session=SESSION,
         front=front,
-        waiver=record.Waiver(quote=QUOTE, passed=('M1 — bring-up: the milestone is open',)),
+        waiver=record.Waiver(quote=QUOTE, passed=('the design issue #100 is not approved',)),
     ).render()
     assert '\n```json\n{"event": "end"' in written, 'the forged block stands where a block is read'
     read = record.parse(17, Comment(written, mine=True))
@@ -996,7 +967,7 @@ def test_a_record_reads_its_own_block_and_quotes_every_line_of_the_word() -> Non
 @pytest.mark.parametrize('word', ['', '   ', '\n\t'], ids=['empty', 'spaces', 'whitespace'])
 def test_a_blank_operators_word_is_refused_wherever_it_is_taken(forge: MemoryForge, word: str) -> None:
     """An unset shell variable, `--operator-word "$WORD"`, would pass a gate and leave no quote."""
-    forge.add(17, PARALLEL, *LABELS, ledger.CLAIMED)
+    forge.add(17, *LABELS, ledger.CLAIMED)
     with pytest.raises(claim.WordRefused):
         _ = _dispatch(903, 'tests/test_three.py', word=word)
     with pytest.raises(claim.WordRefused):
@@ -1005,7 +976,7 @@ def test_a_blank_operators_word_is_refused_wherever_it_is_taken(forge: MemoryFor
 
 
 def test_a_record_a_cloud_sessions_proxy_ended_with_its_attribution_reads(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     (written,) = forge.issues_[17].comments
     forge.issues_[17].comments[0] = Comment(f'{written.body}\n\n{record.ATTRIBUTION}', mine=True)
@@ -1014,7 +985,7 @@ def test_a_record_a_cloud_sessions_proxy_ended_with_its_attribution_reads(forge:
 
 
 def test_a_record_saved_with_crlf_line_endings_reads(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
+    forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     (written,) = forge.issues_[17].comments
     forge.issues_[17].comments[0] = Comment(written.body.replace('\n', '\r\n'), mine=True)

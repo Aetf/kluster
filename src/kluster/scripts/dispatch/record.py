@@ -167,6 +167,8 @@ class Record:
     #: Where the dispatch's owned paths can touch another claim's or an open
     #: pull request's, as the claim found them.
     overlaps: tuple[str, ...] = ()
+    #: The open issues that blocked the issue as the claim found it.
+    blockers: tuple[str, ...] = ()
     #: On an `end`, the dispatches it ends; None on one that names none, which
     #: ends every dispatch live at it.
     ends: tuple[Name, ...] | None = None
@@ -181,6 +183,8 @@ class Record:
             summary += ', ending ' + ('; '.join(map(str, self.ends)) or 'no dispatch')
         if self.overlaps:
             data['overlaps'] = list(self.overlaps)
+        if self.blockers:
+            data['blockers'] = list(self.blockers)
         if self.front is not None:
             data |= {'front': self.front.as_json(), 'brief': self.brief}
             builds = ', built by that session itself' if self.front.session_builds else ''
@@ -188,6 +192,8 @@ class Record:
         lines = [HEADING, '', summary + '.']
         if self.overlaps:
             lines += ['', 'Overlaps, settled at merge:', *(f'- {overlap}' for overlap in self.overlaps)]
+        if self.blockers:
+            lines += ['', 'Blocked by, and lands once each is closed:', *(f'- {blocker}' for blocker in self.blockers)]
         if self.waiver is not None:
             data['waiver'] = {'quote': self.waiver.quote, 'passed': list(self.waiver.passed)}
             lines += [
@@ -225,6 +231,7 @@ def parse(issue: int, comment: Comment) -> Record | None:
             else None,
             start=data.get('start') is True,
             overlaps=tuple(str(o) for o in cast(list[object], data.get('overlaps', []))),
+            blockers=tuple(str(b) for b in cast(list[object], data.get('blockers', []))),
             ends=tuple(Name.read(name) for name in ends) if ends is not None else None,
         )
     except RecordUnreadable:

@@ -12,23 +12,30 @@ log = logging.getLogger(__name__)
 
 
 class FilingRefused(ValueError):
-    """The issue lacks a label family or a milestone, or names a milestone that is not open."""
+    """The issue lacks a label family, or names a milestone that is not open."""
 
 
 def file(
-    forge: Forge, *, title: str, body: str, labels: Sequence[str], milestone: str | None, blocks: int | None = None
+    forge: Forge,
+    *,
+    title: str,
+    body: str,
+    labels: Sequence[str],
+    milestone: str | None = None,
+    blocks: int | None = None,
 ) -> str:
     """File the task; its URL. Nothing is filed when anything is lacking.
 
     With `blocks`, the new issue blocks that one, by the forge's own link. A
     `ForgeError` that says the issue is filed leaves the link to be set.
     """
-    lacks = ledger.missing(labels, milestone)
-    if lacks or milestone is None:
+    lacks = ledger.missing(labels)
+    if lacks:
         raise FilingRefused(f'the issue lacks {", ".join(lacks)} (dispatch.md §4)')
-    log.info('reading the open milestones')
-    if not any(m.open and m.title == milestone for m in forge.milestones()):
-        raise FilingRefused(f'{milestone!r} is not an open milestone of the ledger')
+    if milestone is not None:
+        log.info('reading the open milestones')
+        if not any(m.open and m.title == milestone for m in forge.milestones()):
+            raise FilingRefused(f'{milestone!r} is not an open milestone of the ledger')
     if blocks is not None and not forge.issue(blocks).open:
         raise FilingRefused(f'#{blocks} is closed, so nothing waits for what blocks it')
     log.info('filing %r', title)

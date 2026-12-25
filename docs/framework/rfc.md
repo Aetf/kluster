@@ -28,9 +28,9 @@ that decides on its own — a change meeting one of them is still a design
 on its issue when it will converge in one pass of §3.3's loop and nobody
 will come looking for the argument later.
 
-1.  **It opens a milestone** ([dispatch.md](dispatch.md) §3.1). This one
-    is a requirement rather than a symptom: a milestone's design is read
-    by every dispatch cut from it.
+1.  **It is the design a milestone is built from**
+    ([dispatch.md](dispatch.md) §3.1). This one is a requirement rather
+    than a symptom: such a design is read by every dispatch cut from it.
 2.  **It states or changes a rule** in `docs/style/` — anything a
     reviewer would hold a later change to.
 3.  **It moves a boundary more than one program, package or document has
@@ -218,8 +218,8 @@ The status word in the header is one of:
 *   **Implemented** — every slice has merged. The header names where the
     content now lives, and the body is history (§7). The word is written
     by the slice that lands the last piece (§3.4); the operator's
-    acceptance of the built result is the standing receipt on the gate
-    issue (§4.2), not a second header state.
+    acceptance of the built result is recorded on the review checkpoint
+    (§4.2), not as a second header state.
 *   **Superseded by** `rfc-NNN`, with the date — an implemented RFC
     whose design a later one replaces. The body is not edited; the
     header is (§5.4).
@@ -366,9 +366,10 @@ operator, so that design is all the reading costs.
 
 ### 4.2 The operator's review
 
-The gate is per milestone, not per RFC ([dispatch.md](dispatch.md)
-§3.1): one issue covering a milestone's worth of change, read as a
-doc-versus-implementation audit plus the operator's own design review.
+The gate is per milestone, not per RFC, and is the milestone's review
+checkpoint ([dispatch.md](dispatch.md) §3.1): one issue covering a
+milestone's worth of change, read as a doc-versus-implementation audit
+plus the operator's own design review.
 Its shape:
 
 *   **The issue body is the review**, numbered per area, with `lgtm`
@@ -392,19 +393,20 @@ Its shape:
 *   **Approval attaches forward.** The operator may approve against a
     fix list, and the approval takes effect when the list is exhausted,
     with no second review.
-*   **The gate issue stays open**, carrying `decision/lgtm` as a
-    standing receipt for the milestone — unlike an RFC's own decision
-    issue, which the merge closes (§3.3). Nothing closes the gate; it is
-    the record that the milestone was accepted and on what terms.
+*   **The gate issue closes on the acceptance**, by hand, once its fix
+    list is exhausted and no open issue blocks it, and carries
+    `decision/lgtm` as the record that the milestone was accepted and on
+    what terms. Closing it lets go whatever it blocks, such as the design of a milestone that comes after
+    ([dispatch.md](dispatch.md) §4).
 
 Findings the operator raises that turn out to be someone else's decision
 become their own `decision/pending` issues rather than growing this one
 ([dispatch.md](dispatch.md) §3).
 
-**An RFC that opens no milestone has no gate of its own**, and does not
-need one. It is **Implemented** when its last slice merges (§3.1), and
-the areas it touched are audited at the next milestone's checkpoint
-along with everything else that landed in the meantime.
+**An RFC that is no milestone's design has no gate of its own**, and does
+not need one. It is **Implemented** when its last slice merges (§3.1), and
+the areas it touched are audited at the next review checkpoint that covers
+them, along with everything else that landed in the meantime.
 
 ## 5. Amendment
 

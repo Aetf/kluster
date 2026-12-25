@@ -29,10 +29,9 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import brief, claim, hooks, serialized
-from kluster.scripts.dispatch.forge import ForgeError, Milestone, PullRequest
+from kluster.scripts.dispatch.forge import ForgeError, PullRequest
 from kluster.scripts.dispatch.products import Products
 
-PARALLEL = 'Parallel — non-blocking'
 LABELS = ('area/apps', 'kind/task')
 #: The rfc-008 slice that shipped as Aetf/kluster#922 under the rfc's own issue.
 SLICE = 922
@@ -67,9 +66,8 @@ def dispatch_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
 @pytest.fixture
 def forge() -> MemoryForge:
     forge = MemoryForge()
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
-    forge.add(SLICE, PARALLEL, *LABELS, title='rfc-008 slice 12: the blog')
-    forge.add(RFC_ISSUE, PARALLEL, *LABELS, title='rfc-008: workload migration')
+    forge.add(SLICE, *LABELS, title='rfc-008 slice 12: the blog')
+    forge.add(RFC_ISSUE, *LABELS, title='rfc-008: workload migration')
     return forge
 
 
@@ -519,6 +517,7 @@ def test_a_builder_neither_fetches_nor_takes_a_dispatchers_step(
         "rg -n 'jj git fetch' docs/",
         "cat > .claude/body.md <<'EOF'\nThe builder's hook refuses jj git fetch.\nEOF\njj st",
         'mise x uv -- uv run dispatch audit',
+        'echo "$()" "``" && jj st',
     ],
 )
 def test_a_builders_other_commands_go_ahead(
@@ -548,7 +547,7 @@ def test_a_session_starts_with_the_audits_findings(
     repository: Repository,
     dispatch_root: Path,
 ) -> None:
-    forge.add(1, PARALLEL, 'area/apps')
+    forge.add(1, 'area/apps')
     (dispatch_root / 'b-done').mkdir(parents=True)
     assert _session_start(monkeypatch, forge, repository) == hooks.RAN
     lines = capsys.readouterr().out.splitlines()

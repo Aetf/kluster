@@ -108,6 +108,9 @@ class Issue:
     #: The repository it is of: a "blocked by" link may name an issue of another.
     repository: str = LEDGER
 
+    def __str__(self) -> str:
+        return f'{self.repository}#{self.number} ({self.title})'
+
     @property
     def deploy_alert(self) -> bool:
         """Whether it is the alert issue of the deploy chain, which a failed run of that opens (ci.md §3.4)."""
@@ -278,8 +281,8 @@ class Forge(Protocol):
 
     def issue(self, number: int) -> Issue: ...
 
-    def issues(self, *, label: str | None = None, milestone: str | None = None, closed: bool = False) -> list[Issue]:
-        """The open issues, narrowed to a label or a milestone; with `closed`, the closed ones too."""
+    def issues(self, *, label: str | None = None, closed: bool = False) -> list[Issue]:
+        """The open issues, narrowed to a label; with `closed`, the closed ones too."""
         ...
 
     def milestones(self) -> list[Milestone]:
@@ -298,8 +301,8 @@ class Forge(Protocol):
         """Reopen a closed issue, once `comment` stands on it, which a call that stopped before may have posted."""
         ...
 
-    def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
-        """File an issue; its URL."""
+    def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str | None = None) -> str:
+        """File an issue, on an open milestone or on none; its URL."""
         ...
 
     def blockers(self, number: int) -> list[Issue]:
@@ -478,12 +481,11 @@ class Gh:
     def issue(self, number: int) -> Issue:
         return _issue(self._get(f'repos/{LEDGER}/issues/{number}'))
 
-    def issues(self, *, label: str | None = None, milestone: str | None = None, closed: bool = False) -> list[Issue]:
-        # GitHub narrows a listing to a milestone by its number alone, and lists pull requests among the issues.
+    def issues(self, *, label: str | None = None, closed: bool = False) -> list[Issue]:
+        # GitHub lists pull requests among the issues.
         narrowed = f'&labels={quote(label, safe="")}' if label is not None else ''
         listed = self._pages(f'repos/{LEDGER}/issues?state={"all" if closed else "open"}{narrowed}')
-        issues = [_issue(raw) for raw in listed if 'pull_request' not in raw]
-        return [issue for issue in issues if milestone in (None, issue.milestone)]
+        return [_issue(raw) for raw in listed if 'pull_request' not in raw]
 
     def milestones(self) -> list[Milestone]:
         return [
@@ -511,16 +513,17 @@ class Gh:
         for label in remove:
             _ = self._send('DELETE', f'{labels}/{quote(label, safe="")}')
 
-    def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
+    def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str | None = None) -> str:
         # GitHub makes a label an issue names that the repository lacks, so a misspelled one is refused here.
         unknown = sorted(set(labels) - self._labels(LEDGER))
         if unknown:
             raise ForgeError(f'{LEDGER} has no label {", ".join(unknown)}')
-        listed = self._pages(f'repos/{LEDGER}/milestones?state=open')
-        number = next((raw['number'] for raw in listed if raw['title'] == milestone), None)
-        if number is None:
-            raise ForgeError(f'{LEDGER} has no open milestone {milestone!r}')
-        issue = {'title': title, 'body': body, 'labels': list(labels), 'milestone': number}
+        issue: dict[str, object] = {'title': title, 'body': body, 'labels': list(labels)}
+        if milestone is not None:
+            listed = self._pages(f'repos/{LEDGER}/milestones?state=open')
+            issue['milestone'] = next((raw['number'] for raw in listed if raw['title'] == milestone), None)
+            if issue['milestone'] is None:
+                raise ForgeError(f'{LEDGER} has no open milestone {milestone!r}')
         return str(json.loads(self._send('POST', f'repos/{LEDGER}/issues', issue))['html_url'])
 
     def blockers(self, number: int) -> list[Issue]:

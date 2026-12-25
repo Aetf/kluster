@@ -1810,7 +1810,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     ends the issue, and until then nothing else lands. Where the failure
     concerns nothing else that lands, whoever finds that out closes the
     issue with the reason. `dispatch claim` takes the issue as it is,
-    without the labels and the milestone other issues need. Read the
+    without the labels other issues need. Read the
     run: the failed job names the stack, and its failed step what
     stopped it.
     -   **A step that timed out**, an `Up` among them, is §3.3, which

@@ -48,7 +48,6 @@ from kluster.scripts.dispatch.forge import (
 from kluster.scripts.dispatch.merge import Asked, Jj
 from kluster.scripts.dispatch.products import Products
 
-PARALLEL = 'Parallel — non-blocking'
 #: The session that holds every member's dispatch in a `World`.
 SESSION = 'session-of-the-dispatcher'
 
@@ -98,18 +97,20 @@ class MemoryForge:
         if self.after_write is not None:
             _ = self.after_write(what)
 
-    def add(self, number: int, milestone: str | None, *labels: str, title: str = 'a task', open_: bool = True) -> None:
+    def add(
+        self, number: int, *labels: str, title: str = 'a task', milestone: str | None = None, open_: bool = True
+    ) -> None:
         self.issues_[number] = _Issue(number, title, milestone, set(labels), open_)
 
     def issue(self, number: int) -> Issue:
         i = self.issues_[number]
         return Issue(i.number, i.title, i.open, frozenset(i.labels), i.milestone, i.body)
 
-    def issues(self, *, label: str | None = None, milestone: str | None = None, closed: bool = False) -> list[Issue]:
+    def issues(self, *, label: str | None = None, closed: bool = False) -> list[Issue]:
         return [
             self.issue(i.number)
             for i in self.issues_.values()
-            if (closed or i.open) and (label is None or label in i.labels) and (milestone in (None, i.milestone))
+            if (closed or i.open) and (label is None or label in i.labels)
         ]
 
     def milestones(self) -> list[Milestone]:
@@ -145,9 +146,9 @@ class MemoryForge:
     def close(self, number: int, comment: str) -> None:
         self._turn(number, comment, open_=False)
 
-    def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
+    def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str | None = None) -> str:
         number = max(self.issues_, default=0) + 1
-        self.add(number, milestone, *labels, title=title)
+        self.add(number, *labels, title=title, milestone=milestone)
         self.issues_[number].body = body
         self._wrote(f'file #{number}')
         return f'https://github.com/Aetf/kluster-ops/issues/{number}'
@@ -579,7 +580,6 @@ class World:
     def made(cls, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
         remote, checkout = repositories(tmp_path, monkeypatch)
         forge = RemoteForge(remote=remote)
-        forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
         return cls(checkout, forge, Products(tmp_path / 'dispatch'))
 
     def add(
@@ -602,7 +602,7 @@ class World:
         self.build(name, {f'{name}.txt': f'the work of {name}\n'} | (files or {}), on)
         self.push(name)
 
-        self.forge.add(issue, PARALLEL, 'area/ops', 'kind/task')
+        self.forge.add(issue, 'area/ops', 'kind/task')
         front = f'issue: {issue}\ndone: It lands.\nworkspace: {workspace}\n'
         self.claim(
             issue, f'{front}role: builder\nowned: [{name}.txt]\ncloses: {str(closes).lower()}\nbranch: {branch}\n'

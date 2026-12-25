@@ -27,7 +27,7 @@ from kluster.scripts.dispatch import audit, brief, claim, forge, ledger, product
 from kluster.scripts.dispatch.forge import CODE, LEDGER, QUEUE, Bucket, ForgeError, Gh
 
 ISSUE = 917
-MILESTONE = 'Parallel'
+MILESTONE = 'M4 — legacy retirement'
 ACCOUNT = {'login': 'operator', 'type': 'User'}
 HEAD = 'a' * 40
 BRIEF = """---
@@ -149,6 +149,8 @@ class _GitHub:
             ]
         if found := re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)(/comments)?', path):
             return (self.comments if found[2] else self.issues).get(int(found[1]))
+        if path.endswith('/dependencies/blocked_by'):
+            return self.answers.get(path, [])
         return self.answers.get(path)
 
     def _write(self, method: str, path: str, sent: dict[str, Any]) -> Any:
@@ -157,6 +159,11 @@ class _GitHub:
             assert blocker is not None, 'GitHub finds no issue by that id'
             self.answers.setdefault(path, []).append(blocker)
             return self.issues[int(found[1])]
+        if path == f'repos/{LEDGER}/issues':
+            number = max(self.issues) + 1
+            self.issue(number, *sent['labels'])
+            self.issues[number]['milestone'] = {4: {'title': MILESTONE}, None: None}[sent.get('milestone')]
+            return {'html_url': f'https://github.com/{LEDGER}/issues/{number}'}
         found = re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)(?:/(comments|labels)(?:/(.+))?)?', path)
         assert found is not None, path
         number = int(found[1])
@@ -268,6 +275,14 @@ def test_a_label_the_ledger_lacks_is_refused_and_files_nothing(github: _GitHub, 
         _ = gh.create(title='a task', body='', labels=['area/cluster', 'kind/tsak'], milestone=MILESTONE)
 
     assert not [spent for spent in github.spent if spent.startswith('POST')]
+
+
+@pytest.mark.parametrize('milestone', [MILESTONE, None])
+@pytest.mark.usefixtures('github')
+def test_an_issue_is_filed_on_a_milestone_or_on_none(gh: Gh, milestone: str | None) -> None:
+    url = gh.create(title='a task', body='', labels=['area/cluster', 'kind/task'], milestone=milestone)
+
+    assert gh.issue(int(url.rsplit('/', 1)[1])).milestone == milestone
 
 
 def test_a_check_is_its_latest_run_in_each_workflow_that_reports_it(github: _GitHub, gh: Gh) -> None:

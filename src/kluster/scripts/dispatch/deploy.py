@@ -26,7 +26,7 @@ from datetime import timedelta
 from itertools import takewhile
 from typing import Protocol
 
-from . import ledger, milestones, ready
+from . import ledger, ready
 from .forge import CODE, MAIN, Bucket, Deploy, ForgeError, Issue, Wait, said
 from .merge import MergeForge, Repository
 from .prcheck import PullUnreadable, dispatched
@@ -234,19 +234,10 @@ class Chain:
         return issue.number, stands.word
 
     def _file(self, run: Deploy, opening: str, carried: Collection[int]) -> int:
-        """The open issue that asks for the approval of `run`, filed where there is none.
-
-        Raises `ForgeError` where no milestone of work beside the phases is
-        open, which it is filed on (`milestones.beside`).
-        """
+        """The open issue that asks for the approval of `run`, filed where there is none."""
         filed = next((i for i in self.forge.issues(label=OPERATOR) if opening in i.body), None)
         if filed is not None:
             return filed.number
-        beside = next((m.title for m in self.forge.milestones() if m.open and milestones.beside(m.title)), None)
-        if beside is None:
-            raise ForgeError(
-                f'{run.url} waits for the approval of `physical`, and no milestone is open to ask for it on'
-            )
         log.info('filing what asks the operator for the approval')
         pulls = ', '.join(f'{CODE}#{number}' for number in carried) or 'no pull request that merged lately'
         url = self.forge.create(
@@ -256,7 +247,6 @@ class Chain:
                 f'The plan is the log of its job `plan-physical`.\n\n{_ENDS}'
             ),
             labels=['area/physical', 'kind/ops', OPERATOR],
-            milestone=beside,
         )
         return int(url.rsplit('/', 1)[1])
 

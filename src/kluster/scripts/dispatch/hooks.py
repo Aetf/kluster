@@ -199,7 +199,7 @@ def simple_commands(command: str) -> list[list[str]] | None:
             commands[-1].append(token)
     found = [words for words in commands if words]
     for words in list(found):
-        inner = [m[1] or m[2] for word in words for m in _SUBSTITUTION.finditer(word)]
+        inner = [m[1] or m[2] or '' for word in words for m in _SUBSTITUTION.finditer(word)]
         inner += [
             script
             for program, flag, script in zip(words, words[1:], words[2:], strict=False)

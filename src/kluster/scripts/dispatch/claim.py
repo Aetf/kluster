@@ -79,7 +79,7 @@ class Precondition(enum.StrEnum):
 
     #: The issue is closed (dispatch.md §4: a dispatch is of an open task).
     ISSUE_CLOSED = 'issue-closed'
-    #: The issue lacks an `area/*` or `kind/*` label or a milestone (§4), and is not the deploy chain's alert issue.
+    #: The issue lacks an `area/*` or `kind/*` label (§4), and is not the deploy chain's alert issue.
     UNLABELED = 'unlabeled'
     #: The front matter names another issue than the one being claimed (§1.1).
     BRIEF_ISSUE = 'brief-issue'
@@ -106,10 +106,8 @@ class Precondition(enum.StrEnum):
     #: An owned path narrowed to a section the dispatcher's checkout does not
     #: hold, or holds more than once (§1.1).
     SECTION = 'section'
-    #: An earlier phase is not formally closed, or a milestone's title can be
-    #: placed neither among the phases nor beside them (§3.1, §4; `milestones`).
-    MILESTONE = 'milestone'
-    #: The phase's design issue is not approved, or not named (§3.1).
+    #: The design that the issue's milestone names is not approved, or is
+    #: blocked by an open issue (§3.1; `milestones`).
     DESIGN = 'design'
     #: A serialized file is already held by another claim or an open pull
     #: request (§2 rule 3).
@@ -157,16 +155,20 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class Verdict:
-    """What a dispatch found: the refusals and the phases an operator's word let it past, which `check` reads, and the model gates' run over the brief, which `claim` adds once `check` passes."""
+    """What a dispatch found: what `check` reads, and the model gates' run over the brief, which `claim` adds once `check` passes."""
 
     issue: Issue
     refusals: tuple[Refusal, ...]
-    passed: tuple[milestones.NotClosed, ...]
+    #: What the milestone's design still waits for, where an operator's word let the dispatch past it.
+    passed: tuple[str, ...]
     #: The issue's own live dispatches.
     own: tuple[record.Dispatch, ...]
     #: Where an owned path can touch another claim's paths or an open pull
     #: request's files: recorded and printed, never refused (§2 rule 2).
     overlaps: tuple[str, ...] = ()
+    #: The open issues that block the issue's own, for which its pull request
+    #: waits in the queue: recorded and printed, never refused (§4).
+    blockers: tuple[str, ...] = ()
     #: The model gates' run over the brief (`ask_about_brief`); None from `check`, or with no brief file.
     brief_evidence: Evidence | None = None
 
@@ -195,7 +197,7 @@ class Dispatch:
 
     brief: Brief
     session: str
-    #: The operator's words, quoted, that license going past a phase not formally closed.
+    #: The operator's words, quoted, that license a build ahead of its milestone's design.
     operator_word: str | None = None
     #: The brief's file, which the model gates read; a dispatch made without
     #: it, as the ledger's own cases make one, is asked about by no gate.
@@ -254,45 +256,15 @@ def _one_issue(dispatch: Dispatch, number: int, claims: Collection[record.Dispat
     return []
 
 
-def _gates(
-    forge: Forge, issue: Issue, role: Role, operator_word: str | None
-) -> tuple[list[Refusal], list[milestones.NotClosed]]:
-    """The milestone gate and the design gate, for a dispatch of `issue` in `role`."""
-    if issue.milestone is None or milestones.beside(issue.milestone):
-        return [], []
-    log.info('reading the state of the phases before %s', issue.milestone)
-    every = forge.milestones()
-    number = milestones.phase(issue.milestone)
-    unplaced = milestones.unreadable(every)
-    if number is None or unplaced:
-        return [
-            Refusal(Precondition.MILESTONE, f'{title!r} is neither a phase `M<n> …` nor `Parallel`')
-            for title in unplaced
-        ], []
-    open_ = [found for m in milestones.earlier(every, number) if (found := milestones.formally_closed(forge, m))]
-    refusals: list[Refusal] = []
-    passed: list[milestones.NotClosed] = []
-    if open_ and operator_word is None:
-        refusals += [Refusal(Precondition.MILESTONE, f'an earlier phase is not formally closed: {n}') for n in open_]
-    else:
-        passed = open_
-    if role is Role.BUILDER:
-        refusals += _design(forge, issue.milestone, every)
-    return refusals, passed
-
-
-def _design(forge: Forge, title: str, every: Sequence[milestones.Milestone]) -> list[Refusal]:
-    number = next((milestones.design_issue(m) for m in every if m.title == title), None)
-    if number is None:
-        return [
-            Refusal(Precondition.DESIGN, f'{title} names no single design issue on a line `Design: Aetf/kluster-ops#N`')
-        ]
-    design = forge.issue(number)
-    if design.open and milestones.APPROVED not in design.labels:
-        return [
-            Refusal(Precondition.DESIGN, f"{title}'s design issue #{number} is open and not `{milestones.APPROVED}`")
-        ]
-    return []
+def _design(forge: Forge, issue: Issue) -> list[str]:
+    """What the designs of `issue`'s milestone still wait for; empty where it is on none, or on one that names none."""
+    if issue.milestone is None:
+        return []
+    log.info('reading what the design of %s waits for', issue.milestone)
+    designs = [d for m in forge.milestones() if m.title == issue.milestone for d in milestones.designs(m)]
+    if not designs:
+        log.info('%s names no design issue, so its work waits for none', issue.milestone)
+    return [why for design in designs for why in milestones.waits(forge, design)]
 
 
 def _overlaps(
@@ -424,7 +396,7 @@ def check(
         refusals.append(Refusal(Precondition.ISSUE_CLOSED, f'#{number} is closed'))
     refusals += [
         Refusal(Precondition.UNLABELED, f'#{number} lacks {lack}')
-        for lack in (ledger.missing(issue.labels, issue.milestone) if not issue.deploy_alert else ())
+        for lack in (ledger.missing(issue.labels) if not issue.deploy_alert else ())
     ]
     held = _held(issue, own, dispatch)
     if held is not None:
@@ -438,8 +410,11 @@ def check(
     if front.rfc is not None and not issue.title.startswith(f'{front.rfc}:'):
         refusals.append(Refusal(Precondition.RFC_TITLE, f'the title of #{number} does not lead with `{front.rfc}:`'))
     refusals += _sections(front.owned, text_of)
-    gated, passed = _gates(forge, issue, front.role, dispatch.operator_word)
-    refusals += gated
+    waits = _design(forge, issue) if front.role is Role.BUILDER else []
+    passed = tuple(waits) if dispatch.operator_word is not None else ()
+    if not passed:
+        refusals += [Refusal(Precondition.DESIGN, f'{issue.milestone}: {why}') for why in waits]
+    blockers = tuple(str(blocker) for blocker in forge.blockers(number) if blocker.open)
     log.info('reading every live dispatch and open pull request')
     read = ledger.claims(forge)
     claims = [live for found in read.live.values() for live in found]
@@ -447,22 +422,22 @@ def check(
     unknown = [n for n, found in read.live.items() if not found] + list(read.unreadable)
     serial, overlaps = _overlaps(front.owned, number, claims, unknown, forge.pulls(), serialized, text_of)
     refusals += serial
-    return Verdict(issue=issue, refusals=tuple(refusals), passed=tuple(passed), own=own, overlaps=tuple(overlaps))
+    return Verdict(
+        issue=issue, refusals=tuple(refusals), passed=passed, own=own, overlaps=tuple(overlaps), blockers=blockers
+    )
 
 
 def _record(dispatch: Dispatch, event: Event, verdict: Verdict) -> str:
-    passed = tuple(map(str, verdict.passed))
-    waiver = (
-        Waiver(quote=dispatch.operator_word, passed=passed) if dispatch.operator_word is not None and passed else None
-    )
+    word, passed = dispatch.operator_word, verdict.passed
     return Record(
         event=event,
         session=dispatch.session,
         front=dispatch.brief.front,
         brief=dispatch.brief.sha256,
-        waiver=waiver,
+        waiver=Waiver(quote=word, passed=passed) if word is not None and passed else None,
         start=not ledger.claimed(verdict.issue),
         overlaps=verdict.overlaps,
+        blockers=verdict.blockers,
     ).render()
 
 

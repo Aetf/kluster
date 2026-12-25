@@ -181,6 +181,12 @@ first, which carries `blocker` today, blocks that checkpoint.
     earlier milestone is accepted. A milestone that names no design has no
     gate, and `dispatch claim` says so when it claims on one.
 
+    > **Updated:** 2026-12-25. A description may name several designs, on a
+    > line each, and a build waits for every one. A `Design:` line that names
+    > no issue in the form of dispatch.md §3.1 refuses the claim, since a
+    > misspelled one would otherwise read as no gate. The operator's word
+    > passes a missing approval too, as well as what blocks the design.
+
 **What a session cannot do is another issue, or stays open on its own.** What
 the work takes beyond a checkout and the forge, such as the cluster, stands
 in the issue's text, which whoever claims it reads.

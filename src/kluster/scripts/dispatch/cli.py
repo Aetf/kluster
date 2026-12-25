@@ -1,6 +1,6 @@
 """`dispatch`: the command line.
 
-    dispatch file --title <title> --body-file <file> --label <label>... --milestone <milestone> [--blocks <issue>]
+    dispatch file --title <title> --body-file <file> --label <label>... [--milestone <milestone>] [--blocks <issue>]
     dispatch claim <issue> <brief> [--operator-word <quote>]
     dispatch abandon <issue> [--dispatch <workspace or branch>] [--operator-word <quote>]
     dispatch audit
@@ -68,12 +68,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest='command', required=True)
     filing_ = commands.add_parser(
-        'file', help='file a ledger issue', description='File a task carrying area/*, kind/* and an open milestone.'
+        'file',
+        help='file a ledger issue',
+        description='File a task carrying area/* and kind/*, on a milestone or on none.',
     )
     _ = filing_.add_argument('--title', required=True)
     _ = filing_.add_argument('--body-file', type=Path, required=True)
     _ = filing_.add_argument('--label', action='append', default=[], help='repeated, one label each')
-    _ = filing_.add_argument('--milestone')
+    _ = filing_.add_argument('--milestone', help='the title of an open one, where the task is part of its goal')
     _ = filing_.add_argument(
         '--blocks',
         type=int,
@@ -359,6 +361,8 @@ def _run(args: argparse.Namespace) -> int:
         log.warning("past on the operator's word: %s", passed)
     for overlap in verdict.overlaps:
         log.warning('overlap, recorded and settled at merge: %s', overlap)
+    for blocker in verdict.blockers:
+        log.warning('blocked by %s: the pull request of #%d lands once that is closed', blocker, args.issue)
     log.info('#%d is claimed', args.issue)
     return DONE
 

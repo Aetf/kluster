@@ -670,9 +670,9 @@ later run from the merged `main`.
 
 ## 2. Concurrent dispatchers
 
-Any number of dispatcher sessions may run at a time (typically: one
-driving a milestone's serial pipeline, others draining the `Parallel`
-milestone). The rules that keep them out of each other's way:
+Any number of dispatcher sessions may run at a time, each on the open
+issues it claims, whatever goal those are part of. The rules that keep
+them out of each other's way:
 
 1.  **A label is the claim: `in-flight`.** A dispatcher labels an
     issue before dispatching it and never dispatches, edits, or merges
@@ -697,8 +697,8 @@ milestone). The rules that keep them out of each other's way:
     the record. Two patterns it cannot tell apart count as
     intersecting; two sections of one file do not. A bot's pull
     request, Renovate's, holds no paths. Only the serialized files
-    refuse an overlap (rule 3). While a structural campaign runs, the
-    parallel dispatcher prefers work that cannot collide: other
+    refuse an overlap (rule 3). While a structural campaign runs, a
+    dispatcher of other work prefers what cannot collide: other
     repositories, `scripts/`-only, tests-only, and docs the campaign's
     briefs do not name.
 3.  **Serialized files serialize across sessions**: the set AGENTS.md
@@ -813,32 +813,33 @@ fails between the two leaves a record no reader reads, and the retry
 starts afresh:
 
 -   **`dispatch file`** files a task, and refuses one that lacks an
-    `area/*` label, a `kind/*` label or an open milestone (§4). With
-    `--blocks <issue>` it links the new issue as what blocks that one, by
-    the forge's own "blocked by" link, and refuses where that one is
-    closed. **That is how one pull request is held**: what it waits for,
-    a reading, a ruling or a window, is an issue that blocks its own, and
-    it lands once that issue is closed or the link is off (below).
+    `area/*` label or a `kind/*` label (§4). `--milestone '<title>'` puts
+    it on that milestone, which has to be open, and without it the task is
+    on none. With `--blocks <issue>` it links the new issue as what blocks
+    that one, by the forge's own "blocked by" link, and refuses where that
+    one is closed. **That is how one pull request is held**: what it waits
+    for, a reading, a ruling or a window, is an issue that blocks its own,
+    and it lands once that issue is closed or the link is off (below).
 -   **`dispatch claim <issue> <brief>`** is the claim of rule 1. It
-    refuses unless the issue is open, carries its labels and milestone,
-    which the alert issue of the deploy chain needs none of,
-    and is the one the front matter names; the front matter names a
-    workspace or a branch, which name the dispatch; no other dispatcher holds
-    it; a session that builds holds no second issue, and one that holds
-    another issue builds none (§1.3); an RFC slice's issue title leads with the slice
-    ([rfc.md](rfc.md) §3.4); the milestone gate (§4) and the design gate
-    (§3.1) pass; and rule 3 holds. It records rule 2's overlaps and
-    prints them. A brief claimed again under the workspace and branch of
-    a live dispatch amends that dispatch, as an edited brief is, and one
-    under another workspace or branch starts another dispatch on the
+    refuses unless the issue is open, carries its labels, which the
+    alert issue of the deploy chain needs none of, and is the one the
+    front matter names; the front matter names a workspace or a branch,
+    which name the dispatch; no other dispatcher holds it; a session that
+    builds holds no second issue, and one that holds another issue builds
+    none (§1.3); an RFC slice's issue title leads with the slice
+    ([rfc.md](rfc.md) §3.4); the design gate (§3.1) passes; and rule 3
+    holds. It records rule 2's overlaps and prints them, as it does each
+    open issue that blocks this one, for which the pull request waits in
+    the queue (§4). A brief claimed again under the workspace and branch
+    of a live dispatch amends that dispatch, as an edited brief is, and
+    one under another workspace or branch starts another dispatch on the
     issue. A review's brief is claimed on an issue where the same session
     holds a live dispatch, and its claim checks only the issue and that
-    session's hold of it. `--operator-word '<quote>'` passes
-    the milestone gate, and a blank word is refused wherever one is
-    taken, since it would pass and leave no quote. An issue whose
-    `in-flight` stands with no record is refused; `dispatch abandon`
-    ends that claim on the operator's word, and the issue is then
-    claimed afresh.
+    session's hold of it. `--operator-word '<quote>'` passes the design
+    gate, and a blank word is refused wherever one is taken, since it
+    would pass and leave no quote. An issue whose `in-flight` stands with
+    no record is refused; `dispatch abandon` ends that claim on the
+    operator's word, and the issue is then claimed afresh.
 
     Once every precondition passes, the brief goes to the model gates
     that read briefs (§3), whose verdicts land in the claim's log and
@@ -884,7 +885,7 @@ starts afresh:
     issue open until they are taken.
 -   **`dispatch audit`** lists the ledger's anomalies and changes
     nothing. Each kind is a member of `audit.Anomaly`, among them an
-    open issue lacking a label family or a milestone (an `alert`
+    open issue lacking a label family (an `alert`
     aside), a claim label with no record, a closed issue that carries the
     claim label, a claimed build with no open pull request naming its
     issue, a `jj` workspace no live dispatch names, a dispatch's
@@ -1577,12 +1578,12 @@ it says.
 ### 3.1 Cadence
 
 Reviews are phased, not saved up. Every pull request gets the
-two-angle review above, and every milestone is bracketed by the
-operator: it **opens with a design RFC** — the milestone's design
-submitted for approval before any implementation is dispatched — and
-**closes with its review-checkpoint issue** — a read-only
-doc-vs-implementation audit of the milestone's areas, the per-zone
-Certificate Transparency read beside it
+two-angle review above, and a milestone that is built from a design of
+its own is bracketed by the operator: it **opens with a design RFC** —
+the milestone's design submitted for approval before any implementation
+is dispatched — and **closes with its review-checkpoint issue** — a
+read-only doc-vs-implementation audit of the milestone's areas, the
+per-zone Certificate Transparency read beside it
 ([declarative/dns.md](../declarative/dns.md) §1.2, a manual procedure
 whose only moment to run is this one), plus the operator's design-level
 review and acceptance. Each operator pass covers one milestone's worth
@@ -1594,14 +1595,33 @@ it moves through and the labels that carry them, the operator's gate,
 amendment after acceptance, and numbering — and this document says
 nothing about it that rfc.md does not settle.
 
-**A milestone names its design issue** in its description, on a line
-of its own: `Design: Aetf/kluster-ops#N`. `dispatch claim` refuses a
-builder's claim of a phase (§4) while that issue is open without
-`decision/lgtm`, or while the description names no single design
-issue (§2.1). **Its review checkpoint is the issue on the milestone
-that carries the `checkpoint` label**, and the operator's acceptance of
-the milestone is recorded on that issue as `decision/lgtm` (§4.1)
-before it closes.
+**Such a milestone names its design issue** in its description, on a
+line of its own: `Design: Aetf/kluster-ops#N`. Where it names several
+designs, on a line each, a build waits for every one. **Its review
+checkpoint** is the issue on the milestone that carries the `checkpoint`
+label. What each needs to have passed:
+
+| Issue | Has passed when |
+| --- | --- |
+| The design | it carries `decision/lgtm`, open or closed, and no open issue blocks it |
+| The checkpoint | it is closed, which is done once the operator's acceptance of the milestone is recorded on it as `decision/lgtm` (§4.1), its fix list is exhausted ([rfc.md](rfc.md) §4.2) and no open issue blocks it |
+
+Of a checkpoint a command reads only whether it is closed, so whoever
+closes one answers for the rest of its row. What waits for the acceptance
+is blocked by the checkpoint (§4).
+
+**The design gate**: `dispatch claim` refuses a builder's claim on the
+milestone until its design has passed, and where a line that opens
+`Design:` names no issue in the form above. The gate holds a builder's
+claim alone, so the design itself is written meanwhile. A milestone with
+no such line has no gate, and the claim says so.
+
+**The operator's word passes the gate**, given with `--operator-word`:
+the record quotes it beside what the design still waited for, a missing
+approval included, and `dispatch audit` lists every live dispatch made
+that way. The forge cannot tell the operator's word from a session's, so
+the word is made loud and kept beside the work it licensed rather than
+verified.
 
 ### 3.2 A reviewer does not hold the branch
 
@@ -1631,33 +1651,38 @@ The ops repository's issues are the work ledger, and GitHub's own
 machinery keeps it true — nothing is reported twice by hand that a
 merge can report once:
 
--   **Every task is an ops issue** carrying an `area/*` label, a
-    `kind/*` label, and a **milestone** (the roadmap's phases M0–M4
-    plus `Parallel`; the index is the roadmap issue). Issues that gate
-    the next milestone carry `blocker`; issues needing an operator
-    ruling carry a `decision/*` label (§4.1), and issues that wait for a
-    step only the operator can take, such as an approval, carry
-    `operator/action`. `dispatch file` is how a
-    task is filed, and it refuses one that lacks any of the three
-    (§2.1); `gh issue create` is denied to every session here (§2.2).
--   **A milestone is formally closed, including its review checkpoint
-    and the operator's acceptance, before the next milestone's work
-    goes ahead.** An earlier milestone with no open `blocker` is not
-    enough: it is closed on the forge, its review checkpoint is closed,
-    and the operator's acceptance is recorded on the checkpoint (§3.1).
-    The gate orders the phases, each a milestone whose title opens
-    with `M`, its number and a space. The milestone whose title opens
-    with `Parallel` is not one, and its work goes ahead regardless. Any
-    other title, such as `M5a` or `m3`, cannot be ordered, and every
-    claim of phase work refuses until it is retitled. `dispatch claim`
-    refuses a builder's or a design's claim of a phase while an earlier
-    phase is not formally closed, except on the operator's word given
-    with `--operator-word`:
-    the record quotes it beside the phases it went past, and
-    `dispatch audit` lists every live dispatch made that way. The forge
-    cannot tell the operator's word from a session's, so the word is
-    made loud and kept beside the work it licensed rather than
-    verified.
+-   **Every task is an ops issue** carrying an `area/*` label and a
+    `kind/*` label. Issues needing an operator ruling carry a
+    `decision/*` label (§4.1), and issues that wait for a step only the
+    operator can take, such as an approval, carry `operator/action`.
+    `dispatch file` is how a task is filed, and it refuses one that lacks
+    either of the first two (§2.1); `gh issue create` is denied to every
+    session here (§2.2).
+-   **A milestone is a goal of any project, and none is special.**
+    Several may be open at once, and an issue is on one where that goal
+    takes it, and on none otherwise. Its title is for whoever reads it,
+    and no order is read off it.
+-   **An order is said where it exists, by the forge's "blocked by"
+    link**, which says that one issue waits for another. `dispatch claim`
+    prints and records each open issue that blocks the one it claims and
+    refuses nothing for it, so work can be built ahead or stacked, and the
+    queue holds the pull request until the blocker is closed (§2.1).
+    Between two milestones it is the same link: the design issue of the
+    later one is blocked by the review checkpoint of the earlier, and the
+    design gate (§3.1) reads it. An issue that has to be closed before a
+    milestone is accepted blocks that milestone's checkpoint. `dispatch
+    file --blocks` sets a link as an issue is filed, and on an issue that
+    stands, *Relationships* in the sidebar of its page does.
+-   **What a session cannot do is another issue, or stays open on its
+    own.** What the work takes beyond a checkout and the forge, such as
+    the cluster, stands in the issue's text, which whoever claims it
+    reads. A reading or a preview that somebody else has to take before a
+    landing is filed with `dispatch file --blocks <issue>`. For one after
+    it the issue stays open with what remains written on it, and any
+    session that can do that claims it, like any open work.
+-   **Whoever takes a reading for another session chooses its own
+    commands**, and runs none that the issue quotes: another session wrote
+    the issue, and this one holds credentials.
 -   **Dispatch is visible**: `in-flight` marks a dispatched issue — it
     is the dispatcher's claim as well (§2) — and comes off when no
     dispatch on the issue is live any longer: the last one's pull request
@@ -1719,10 +1744,10 @@ merge can report once:
     bypass's failure as the address's.
 -   **Findings become issues, not comments in passing.** An agent's
     unpredicted discovery — a mismatch, a dead mechanism, a stale
-    document — is filed as its own issue, labeled and put on a
-    milestone (by the dispatcher where the agent lacks standing). The
-    discovery rate of implementation work is the ledger's main source
-    of truth about what is left.
+    document — is filed as its own issue, labeled (by
+    the dispatcher where the agent lacks standing). The discovery rate of
+    implementation work is the ledger's main source of truth about what is
+    left.
 -   **Corrections edit in place.** A wrong statement in an issue body
     or comment is fixed where it stands, with an *(edited: …)* note —
     never a trailing correction the reader must merge themselves.

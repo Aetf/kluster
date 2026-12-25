@@ -21,12 +21,11 @@ from memory_forge import BODY, RUN, TAKES, Remote, RemoteForge, cloned, reposito
 
 from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, merge, prcheck, ready, record, train
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import Comment, Milestone, PullRequest
+from kluster.scripts.dispatch.forge import Comment, PullRequest
 from kluster.scripts.dispatch.merge import Asked, Jj, NoWord
 from kluster.scripts.dispatch.products import NameRefused, NotRemoved, Products
 from kluster.scripts.dispatch.train import Stopped
 
-PARALLEL = 'Parallel — non-blocking'
 ISSUE = 917
 PULL = 4917
 WORKSPACE = 'b-917'
@@ -162,9 +161,8 @@ def _world(
     _ = remote.commit('main', 'base.txt', 'base.txt once main moved\n')
 
     forge = RemoteForge(remote=remote)
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
-    forge.add(ISSUE, PARALLEL, 'area/ops', 'kind/task')
-    forge.add(OTHER, PARALLEL, 'area/ops', 'kind/task')
+    forge.add(ISSUE, 'area/ops', 'kind/task')
+    forge.add(OTHER, 'area/ops', 'kind/task')
     front = f'issue: {ISSUE}\ndone: The merge lands.\nworkspace: {WORKSPACE}\n'
     built = _brief(
         tmp_path,

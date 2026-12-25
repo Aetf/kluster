@@ -19,14 +19,13 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import brief, claim, ledger, prcheck, record
-from kluster.scripts.dispatch.forge import Milestone, PullRequest
+from kluster.scripts.dispatch.forge import PullRequest
 from kluster.scripts.dispatch.paths import OwnedPath, section_lines
 from kluster.scripts.dispatch.prcheck import Check, Git
 
 #: Each git call's bound: a stop-loss, which nothing asserts on.
 GIT_TIMEOUT = 10
 
-PARALLEL = 'Parallel — non-blocking'
 ISSUE = 909
 #: Another claimed issue.
 OTHER = 910
@@ -116,8 +115,7 @@ def _commit(repo: Path, files: Mapping[str, str | None]) -> str:
 def _claimed(tmp_path: Path, owned: str) -> MemoryForge:
     """A forge whose issue carries the live record of a builder owning `owned` on `BRANCH`."""
     forge = MemoryForge()
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
-    forge.add(ISSUE, PARALLEL, 'area/docs', 'kind/task')
+    forge.add(ISSUE, 'area/docs', 'kind/task')
     path = tmp_path / 'brief.md'
     _ = path.write_text(
         f'---\nissue: {ISSUE}\nrole: builder\ndone: The runbook merges.\nowned: {owned}\ncloses: true\n'
@@ -149,9 +147,8 @@ def _gates(
 def _ledger(tmp_path: Path, *fronts: str) -> MemoryForge:
     """A forge where a brief of each of `fronts` is claimed; one opens with its issue's number."""
     forge = MemoryForge()
-    forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
     for number in (ISSUE, OTHER):
-        forge.add(number, PARALLEL, 'area/docs', 'kind/task')
+        forge.add(number, 'area/docs', 'kind/task')
     _claim(forge, tmp_path, *fronts)
     return forge
 

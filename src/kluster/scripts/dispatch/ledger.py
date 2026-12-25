@@ -27,12 +27,11 @@ CLOSES = re.compile(rf'\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+{re.escap
 REFERS = re.compile(rf'\bRefs\s+{re.escape(LEDGER)}#(?P<number>\d+)\b', re.I)
 
 
-def missing(labels: Collection[str], milestone: str | None) -> list[str]:
-    """What a task lacks of an `area/*` label, a `kind/*` label and a milestone."""
-    lacks = [
+def missing(labels: Collection[str]) -> list[str]:
+    """What a task lacks of an `area/*` label and a `kind/*` label."""
+    return [
         f'a label from `{family}*`' for family in (AREA, KIND) if not any(label.startswith(family) for label in labels)
     ]
-    return lacks if milestone is not None else [*lacks, 'a milestone']
 
 
 def references(body: str) -> frozenset[int]:

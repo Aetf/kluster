@@ -25,8 +25,7 @@ PRIMARY_WORKSPACE = 'default'
 class Anomaly(enum.StrEnum):
     """A kind of finding."""
 
-    #: An open issue, not an alert, lacking an `area/*` or `kind/*` label or a
-    #: milestone (dispatch.md §4).
+    #: An open issue, not an alert, lacking an `area/*` or `kind/*` label (dispatch.md §4).
     UNLABELED = 'unlabeled'
     #: An issue carrying a claim label and no live dispatch, whose holder nothing names.
     CLAIM_WITHOUT_RECORD = 'claim-without-record'
@@ -81,8 +80,7 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
     for issue in forge.issues():
         if ledger.ALERT not in issue.labels:
             findings += [
-                Finding(Anomaly.UNLABELED, f'#{issue.number}', f'lacks {lack}')
-                for lack in ledger.missing(issue.labels, issue.milestone)
+                Finding(Anomaly.UNLABELED, f'#{issue.number}', f'lacks {lack}') for lack in ledger.missing(issue.labels)
             ]
         decisions = sorted(label for label in issue.labels if label.startswith(ledger.DECISION))
         if len(decisions) > 1:

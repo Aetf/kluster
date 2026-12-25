@@ -5944,7 +5944,7 @@ With the setup above:
     a claim of `local` whose restore it does not read, or something made
     with a claim is of a kind it does not read. What it misses it would
     count as standing. That is a defect of the command, and goes on the
-    issue as a `blocker`.
+    issue, which is then marked as blocking the acceptance (§4).
 
     It ends 0 when every claim of `local` and every database `apps`
     declares stands, and each database is read as whole or kept. It ends 1
@@ -6060,9 +6060,9 @@ With the setup above:
         archive lists nothing of the timeline, the hide is complete. What
         it takes stays stored for `BACKUP_VERSION_RETENTION_DAYS`. Where it
         refuses, the `Cluster` stays deleted, and what it printed goes on
-        the issue, which is a `blocker`. A `make-again` run ahead of the
-        hide costs one recovery, which follows the short timeline and is
-        read as short.
+        the issue, which is then marked as blocking the acceptance (§4). A
+        `make-again` run ahead of the hide costs one recovery, which follows
+        the short timeline and is read as short.
 
         The store can fail a second recovery as it did the first, so the
         last line can read `SHORT` again.
@@ -6077,7 +6077,7 @@ With the setup above:
         names, and is brought over by hand or given up, as the
         application's owner judges. That can be done until the archive's
         retention removes the base backups from before the fork, so the
-        issue is a `blocker`.
+        issue is marked as blocking the acceptance (§4).
 
     **A recovery that gave up** is not lost: the Job
     `<name>-1-full-recovery` has spent its tries, over about ten minutes
@@ -6187,10 +6187,10 @@ With the setup above:
     segments over that timeline's. The database cannot stay, and every
     minute it stands it writes over more. The line `BEHIND` and when the
     `Cluster` was made, `kub -n <namespace> get cluster <name> -o
-    jsonpath='{.metadata.creationTimestamp}'`, go on the issue, which is a
-    `blocker`. Where the application has written something worth keeping,
-    `pg_dump`, as above and into the ignored `.claude/`, takes it out.
-    Then the `Cluster` is deleted at once, with `--cascade=foreground`.
+    jsonpath='{.metadata.creationTimestamp}'`, go on the issue, which
+    is then marked as blocking the acceptance (§4). Where the application
+    has written something worth keeping, `pg_dump`, as above and into the
+    ignored `.claude/`, takes it out. Then the `Cluster` is deleted at once, with `--cascade=foreground`.
     What was written over is still stored as older versions, for
     `BACKUP_VERSION_RETENTION_DAYS`. So `backup-bucket hide --timeline`
     hides the timeline, with the base backups taken on the false one, and
@@ -6881,6 +6881,14 @@ it. A silence in alertmanager mutes an alert while it is being answered,
 and records no decision. `DEFERRED` in `kluster.components.gateway` is
 the instance: the releases of UniFi OS offered to the gateway and passed
 over (§2.10).
+
+**Marking an issue as blocking the acceptance** is a step a runbook or a
+playbook asks for: no milestone of the cluster is accepted while the
+issue is open ([framework/dispatch.md](framework/dispatch.md) §3.1). Open
+[the cluster's open review checkpoints](https://github.com/Aetf/kluster-ops/issues?q=is%3Aissue+is%3Aopen+label%3Acheckpoint+label%3Aarea%2Fcluster),
+and on the issue's own page choose *Relationships* in the sidebar, then
+*Mark as blocking*, and pick each of them. Where the list is empty,
+nothing waits for the issue, and it is open work like any other.
 
 **The alert contract.** Every workflow here that fails on `main`
 (framework/ci.md §3), and every ops-repo drill and probe above, writes
@@ -8259,7 +8267,7 @@ restore.
    check of the stream, in the upload, the bucket or the download. Take
    a manual snapshot and verify again (step 13). A second failure means
    the newest snapshots do not restore, and a recovery takes the newest,
-   so the issue is a `blocker`.
+   so the issue is marked as blocking the acceptance (§4).
 10. **`FAILED start`.** The scratch etcd exited or did not answer
    healthy within its bound; the lines above the failure are the end of
    its log. Most likely the verify's etcd is a minor behind the
@@ -9532,10 +9540,11 @@ reached the archive's end: one the store cut short still holds rows
    database itself,
    `mise x -- kubectl -n <namespace> exec <name>-1 -c postgres -- psql -U postgres -d <database> -tAc '<query>'`:
    where the database answers as the drill expects, its backups do not
-   hold what it holds, and the issue is a `blocker`, since its archive
-   is what a recovery reads. Where the database answers as the
-   recovered one did, the application renamed the table or dropped the
-   extension in a release, and the component's `Drill` follows it.
+   hold what it holds, and the issue is marked as blocking the
+   acceptance (§4), since its archive is what a recovery reads. Where the
+   database answers as the recovered one did, the application renamed the
+   table or dropped the extension in a release, and the component's
+   `Drill` follows it.
 9. **A run cut off at its deadline**, `DeadlineExceeded` in
    `mise x -- kubectl -n <namespace> describe job <run>`. A recovery
    slower than the run's wait ends in step 5's line instead, since the

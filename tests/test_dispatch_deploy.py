@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pinned_tools
 import pytest
-from memory_forge import PARALLEL, SESSION, TAKES, World
+from memory_forge import SESSION, TAKES, World
 
 from kluster.scripts.dispatch import brief, claim, filing, holds, ledger
 from kluster.scripts.dispatch.claim import Precondition, Refused
@@ -43,7 +43,7 @@ def pinned_jj() -> None:
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     """A repository with an empty queue, and the issue `READING` on its ledger."""
     world = World.made(tmp_path, monkeypatch)
-    world.forge.add(READING, PARALLEL, *LABELS, title='the reading')
+    world.forge.add(READING, *LABELS, title='the reading')
     return world
 
 
@@ -279,7 +279,7 @@ def test_a_hold_that_is_lifted_holds_nothing(world: World) -> None:
 
 
 def test_a_hold_is_refused_while_another_issue_holds_main(world: World) -> None:
-    world.forge.add(READING + 1, PARALLEL, *LABELS)
+    world.forge.add(READING + 1, *LABELS)
     _ = _main_held(world)
 
     with pytest.raises(Refused, match=f'#{READING}') as refused:
@@ -303,9 +303,7 @@ def test_a_filed_issue_blocks_the_one_it_is_filed_for(world: World) -> None:
     _green(world, A)
     world.queue(A)
 
-    url = filing.file(
-        world.forge, title='a ruling', body='', labels=LABELS, milestone=PARALLEL, blocks=world.members[A].issue
-    )
+    url = filing.file(world.forge, title='a ruling', body='', labels=LABELS, blocks=world.members[A].issue)
 
     assert f'#{url.rsplit("/", 1)[1]} ' in world.land()[A]
 
@@ -315,7 +313,7 @@ def test_nothing_is_filed_to_block_an_issue_that_is_closed(world: World) -> None
     before = len(world.forge.issues())
 
     with pytest.raises(filing.FilingRefused):
-        _ = filing.file(world.forge, title='a ruling', body='', labels=LABELS, milestone=PARALLEL, blocks=READING)
+        _ = filing.file(world.forge, title='a ruling', body='', labels=LABELS, blocks=READING)
 
     assert len(world.forge.issues()) == before
 
@@ -329,7 +327,7 @@ def test_a_filed_issue_whose_link_fails_is_named_and_not_filed_again(
     monkeypatch.setattr(world.forge, 'link', fails)
 
     with pytest.raises(ForgeError) as failed:
-        _ = filing.file(world.forge, title='a ruling', body='', labels=LABELS, milestone=PARALLEL, blocks=READING)
+        _ = filing.file(world.forge, title='a ruling', body='', labels=LABELS, blocks=READING)
 
     [filed] = [issue for issue in world.forge.issues() if issue.title == 'a ruling']
     assert f'/{filed.number} is filed' in str(failed.value)
@@ -338,7 +336,7 @@ def test_a_filed_issue_whose_link_fails_is_named_and_not_filed_again(
 def test_the_alert_issue_of_the_chain_is_claimed_as_it_is_and_no_other_alert(world: World, tmp_path: Path) -> None:
     alert = world.forge.raise_alert()
     other = alert + 1
-    world.forge.add(other, None, ledger.ALERT)
+    world.forge.add(other, ledger.ALERT)
     path = tmp_path / 'brief.md'
 
     def claims(issue: int) -> None:
@@ -513,7 +511,7 @@ def test_a_deploy_at_the_approval_that_no_record_names_is_asked_for_on_an_issue_
     [asked] = world.forge.issues(label=OPERATOR)
     assert f'actions/runs/{world.forge.chain[-1].id}' in asked.body
     assert f'#{world.members[A].number}' in asked.body
-    assert not ledger.missing(asked.labels, asked.milestone)
+    assert not ledger.missing(asked.labels)
 
 
 def test_an_approval_is_asked_for_while_the_queue_still_moves(world: World) -> None:
