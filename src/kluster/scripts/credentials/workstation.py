@@ -52,6 +52,7 @@ __all__ = (
     'bundle_dir',
     'directory',
     'gates_key_path',
+    'passphrase',
     'passphrase_path',
     'physical_passphrase',
     'physical_passphrase_path',
@@ -116,24 +117,24 @@ def physical_passphrase_path() -> Path:
 
 
 def stack_passphrase() -> str | None:
-    """The stack passphrase as its slot holds it; None where the slot is absent or holds nothing (`_passphrase`)."""
-    return _passphrase(passphrase_path())
+    """The stack passphrase as its slot holds it; None where the slot is absent or holds nothing (`passphrase`)."""
+    return passphrase(passphrase_path())
 
 
 def physical_passphrase() -> str | None:
-    """`physical`'s passphrase as its slot holds it; None where the slot is absent or holds nothing (`_passphrase`)."""
-    return _passphrase(physical_passphrase_path())
+    """`physical`'s passphrase as its slot holds it; None where the slot is absent or holds nothing (`passphrase`)."""
+    return passphrase(physical_passphrase_path())
 
 
-def _passphrase(slot: Path) -> str | None:
+def passphrase(slot: Path) -> str | None:
     """The passphrase a slot holds; None where it is absent or holds nothing.
 
-    The one reader of the passphrase slots a `credentials` command reads:
-    each caller decides what None means to it -- a fall back to the kit
-    (`lifecycle.environment`), or a refusal naming the command that writes
-    the slot (`oci_recovery.slot_passphrase`). A slot that is there and
-    cannot be read is refused rather than taken for absent, so a caller never
-    falls back past a slot the operator meant it to use.
+    The one reader of the stack passphrase's slot and of `physical`'s, in
+    whichever checkout `slot` is: each caller decides what None means to it
+    -- a fall back to the kit (`lifecycle.environment`), or a refusal naming
+    the command that writes the slot (`oci_recovery.slot_passphrase`). A slot
+    that is there and cannot be read is refused rather than taken for absent,
+    so a caller never falls back past a slot the operator meant it to use.
     """
     try:
         return slot.read_text().strip() or None

@@ -23,9 +23,14 @@ step.
 **The 0 has one known gap**, the layer's and so the operator driver's too:
 the secret whose value alone changed that `kluster.lib.state_only` names.
 
+**`local-stack-plan <stack>` gives the same answer on a workstation**
+(`local`): the previews are of this checkout's program, under the slots of the
+primary checkout, so it runs from any workspace.
+
 **This package stands in for a flag the CLI does not have.** Its interface
 is the one that flag would have: print the plan, exit by what an `up` would
-write. But for the guard, it is part of the layer `kluster.lib.state_only` states, whose
-docstring holds the layer's boundary, its removal condition and its
-tripwire, for this command and the operator driver both.
+write. But for the guard and `local`, it is part of the layer
+`kluster.lib.state_only` states, whose docstring holds the layer's boundary,
+its removal condition and its tripwire, for this command and the operator
+driver both.
 """

@@ -50,6 +50,7 @@ import logging
 import os
 import sys
 import tempfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 if not __package__:
@@ -126,26 +127,33 @@ def main(argv: list[str] | None = None) -> int:
     refreshing: list[str] = args.refreshing
     if refreshing and saved is None:
         parser.error(f'{" ".join(refreshing)} without --save-plan')
+    return answered(stack, lambda: plan(stack) if saved is None else save_plan(stack, saved, *refreshing))
+
+
+def answered(stack: str, answer: Callable[[], int]) -> int:
+    """What `answer` returns for `stack`, or `NO_ANSWER` where it refuses; a signal it was told to stop by ends this process."""
     try:
-        return plan(stack) if saved is None else save_plan(stack, saved, *refreshing)
+        return answer()
     # An `OSError` is a `pulumi` that does not start, the event log in its
     # temporary directory, or the saved plan.
     except (Refused, OSError) as exc:
         log.error('no answer for %s: %s', stack, exc)
         return NO_ANSWER
     except preview.Signalled as signalled:
-        # Here, past every block `plan` holds open, so its temporary
-        # directory is gone before the command is.
+        # Here, past every block `answer` holds open, so its temporary
+        # directories are gone before the command is.
         log.error('no answer for %s: %s', stack, signalled)
         preview.die_of(signalled.signum)
 
 
-def _shown(stack: str, *options: str) -> int:
+def _shown(stack: str, *options: str, env: Mapping[str, str] | None = None, cwd: Path | None = None) -> int:
     """Preview `stack` on the terminal: 0, or the answer of a preview that plans a counted step or that failed."""
     # `--show-replacement-steps`, or a left-over old copy's delete is not
     # printed, and the log is what an approver reads.
     status, _ = preview.run(
-        ['preview', '--stack', stack, '--diff', '--show-replacement-steps', '--expect-no-changes', *options]
+        ['preview', '--stack', stack, '--diff', '--show-replacement-steps', '--expect-no-changes', *options],
+        env=env,
+        cwd=cwd,
     )
     if status == REFUSED:
         log.info('the preview of %s plans a step, so an `up` would make a resource step', stack)
@@ -168,9 +176,12 @@ def save_plan(stack: str, saved: Path, *refreshing: str) -> int:
     return HELD
 
 
-def plan(stack: str) -> int:
-    """Print `stack`'s plan and return what an `up` would write: `NOTHING`, `STEP`, `STATE_ONLY` or `NO_ANSWER`."""
-    if (status := _shown(stack)) != 0:
+def plan(stack: str, *, env: Mapping[str, str] | None = None, cwd: Path | None = None) -> int:
+    """Print `stack`'s plan and return what an `up` would write: `NOTHING`, `STEP`, `STATE_ONLY` or `NO_ANSWER`.
+
+    The previews run in `cwd`, under `env`; None is this process's own.
+    """
+    if (status := _shown(stack, env=env, cwd=cwd)) != 0:
         return status
     with tempfile.TemporaryDirectory(prefix='stack-plan-') as directory:
         events = Path(directory) / 'events.jsonl'
@@ -180,7 +191,10 @@ def plan(stack: str) -> int:
             stack,
         )
         status, printed = preview.run(
-            [*state_only.arguments(events), '--stack', stack], env=os.environ | state_only.ENVIRONMENT, captured=True
+            [*state_only.arguments(events), '--stack', stack],
+            env={**(os.environ if env is None else env), **state_only.ENVIRONMENT},
+            cwd=cwd,
+            captured=True,
         )
         try:
             written = state_only.answer(status, printed, events)

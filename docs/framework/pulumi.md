@@ -1097,8 +1097,11 @@ rather than going through `ci-stack`. The drill takes all of
 `kluster.scripts.manual_run` around each command of a rebuild
 (operations.md §3.5). `perf record` reads `physical`'s
 `node_private_ips` under `Environments` and from a working copy that holds
-the forge's `main` (`require_main`), since the rule covers reads. The
-`credentials` commands read a stack's outputs and state and read and
+the forge's `main` (`require_main`), since the rule covers reads.
+`local-stack-plan` prints a stack's plan from any workspace, under the
+environment `ci-stack` gives that stack and from a head that holds the
+forge's `main` ([testing.md](testing.md) §5.1). The `credentials` commands
+read a stack's outputs and state and read and
 write its configuration, running no program. Every run starts from
 `pulumi_config.Stack`'s environment, derived from the stack's name
 (`BackendEnvironment`), and is refused before it starts where the machine

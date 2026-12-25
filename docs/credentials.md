@@ -2725,7 +2725,9 @@ exists outranks the environment. The slots answer for the checkout that
 holds them and not under its `.claude/`, where every `jj` workspace
 sits, so a workspace's `mise x` hands on the caller's values and a
 `pulumi` run that needs this directory runs from the checkout that holds
-it (`kluster-ops#387`); a scratch probe runs `pulumi` as
+it (`kluster-ops#387`), or, for the plan of a stack CI deploys, through
+`local-stack-plan`, which reads it by path from any workspace; a scratch
+probe runs `pulumi` as
 [framework/testing.md](framework/testing.md) §5.1 says. It reads no
 provider credential at all, and no passphrase but the stack passphrase.
 **A run by hand of `physical` therefore takes its passphrase from

@@ -50,6 +50,7 @@ from kluster.lib import bundle as bundle_files
 from kluster.lib import stack_environment
 from kluster.lib import workstation as lib_workstation
 from kluster.scripts.credentials import workstation as credential_slots
+from kluster.scripts.stack_plan import local
 
 MISE = shutil.which('mise')
 needs_mise = pytest.mark.skipif(MISE is None, reason='mise is not on PATH')
@@ -173,11 +174,14 @@ def test_a_checkout_without_slots_resolves_what_the_caller_exported(tmp_path: Pa
 def test_the_slot_outranks_what_the_caller_exported(tmp_path: Path) -> None:
     # The slot is the source, so in a checkout that holds one an exported
     # value redirects nothing -- and the four state-backend values come from
-    # the one bundle together.
+    # the one bundle together. `local-stack-plan`, which reads the slots by
+    # path, gives a stack under the stack passphrase the same values.
     checkout = _checkout(tmp_path / 'checkout')
     slots = _fill_slots(checkout)
 
     assert _resolve(checkout, tmp_path / 'home') == slots
+    given = local.environment('dns', slots=lib_workstation.slots(checkout), base=EXPORTED, helm=tmp_path / 'helm')
+    assert {name: given[name] for name in EXPORTED} == slots
 
 
 @needs_mise

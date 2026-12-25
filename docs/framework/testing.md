@@ -1126,7 +1126,36 @@ workspace sits there: mise renders the enclosing checkout's `mise.toml` as
 well when it runs in a workspace, and under `.claude/` those templates
 yield nothing, so a workspace's `mise x` hands on what the shell exported
 (`kluster-ops#387`). A `pulumi` run that needs the slots therefore runs
-from the primary checkout, never from a workspace.
+from the primary checkout, with one exception, a plan.
+
+**`local-stack-plan <stack>` prints the plan of a stack CI deploys from
+any workspace**, wherever the workspace stands:
+
+    mise x uv -- uv run local-stack-plan physical
+
+The program and its configuration are the workspace's. The slots are the
+primary's: the command asks `jj` where the primary is, reads the slots by
+path, and hands what they hold to the previews it starts. The plan and
+the exit are those of `stack-plan`, which the deploy chain's gate reads
+([ci.md](ci.md) §3). It takes the stack and no word for `pulumi`, so it
+cannot apply: an `up` from a workstation goes through `ci-stack`, from the
+primary ([pulumi.md](pulumi.md) §3.4). A head that does not hold the
+forge's `main` is refused, since its plan would delete or put back what
+`main` added.
+
+From a workspace it writes nothing in the primary, and it leaves no
+credential behind: what the program writes under its own checkout's
+`.credentials/`, the libvirt session files of `physical` among it, is
+removed when the run ends, fails or is stopped. A command that is killed
+outright leaves the directory, and the next plan in that workspace refuses
+it by its path.
+
+**Its program is trusted as the program of an `up` is.** The preview runs
+it with every credential of the stack in reach, so the command is the
+dispatcher's, over a head they have read. What runs is what is on disk,
+uncommitted and ignored files with it, so it runs in a workspace that
+holds that head and nothing besides, and in which no agent is writing. A
+builder and a reviewer do not run it against a live stack.
 
 A probe still never runs `pulumi` through a checkout's `mise x`, `-C`
 included: in the primary checkout the slot wins, and `-C` reaches that

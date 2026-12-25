@@ -47,6 +47,7 @@ import sys
 import time
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
+from pathlib import Path
 from types import FrameType
 from typing import NoReturn
 
@@ -93,10 +94,13 @@ class Deadline:
         return self._at - time.monotonic()
 
 
-def run(args: Sequence[str], *, env: Mapping[str, str] | None = None, captured: bool = False) -> tuple[int, str]:
+def run(
+    args: Sequence[str], *, env: Mapping[str, str] | None = None, cwd: Path | None = None, captured: bool = False
+) -> tuple[int, str]:
     """`pulumi args`: its exit status, and its standard output where `captured`, which is otherwise the terminal's.
 
-    `env` replaces the command's own environment where it is given. Refuses a
+    `env` replaces the command's own environment, and `cwd` its directory,
+    where it is given. Refuses a
     run stopped at its bound, with no answer back, and raises `Signalled` for
     one the command was told to stop, in either case once the run has ended.
     """
@@ -109,6 +113,7 @@ def run(args: Sequence[str], *, env: Mapping[str, str] | None = None, captured: 
             stdout=sp.PIPE if captured else None,
             text=True,
             env=None if env is None else dict(env),
+            cwd=cwd,
             process_group=0,
         ) as child,
     ):

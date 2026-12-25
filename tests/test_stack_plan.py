@@ -18,6 +18,9 @@ A case about a grace or a bound runs `preview` in this process, on deadlines
 that come when the case says (`_Deadlines`): the bound once the run is ready,
 a grace once the run has taken the asking before it. The cases that start the
 command as its console script and signal it reach no deadline.
+
+`local-stack-plan` runs a stand-in of its own, over a scratch repository with
+a workspace.
 """
 
 from __future__ import annotations
@@ -35,11 +38,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
+import pinned_tools
 import process_sessions
 import pytest
+from memory_forge import Remote, repositories, run
 
-from kluster.lib import Refused
-from kluster.scripts.stack_plan import cli, guard, preview
+from kluster.lib import Refused, bundle, stack_environment, workstation
+from kluster.scripts import manual_run
+from kluster.scripts.credentials import workstation as credential_slots
+from kluster.scripts.stack_plan import cli, guard, local, preview
 
 STAND_IN = f"""\
 #!{sys.executable}
@@ -882,3 +889,106 @@ def test_an_exception_that_leaves_the_wait_stops_the_run_before_it_goes_on(
 
     assert _hung(stand_in).gone()
     assert deadlines.durations == [preview.TIMEOUT, preview.GRACE, preview.GRACE]
+
+
+# --------------------------------------------------------------------------
+# `local-stack-plan`: a workspace's program under the primary's slots.
+# --------------------------------------------------------------------------
+
+#: A `pulumi` whose program writes a working file where `physical`'s does. It
+#: records where it ran and what it was given, then plans a step, or has the
+#: command told to stop and ends when that reaches it.
+WORKING = f"""\
+#!{sys.executable}
+import json
+import os
+import signal
+import sys
+
+os.makedirs('.credentials/libvirt', exist_ok=True)
+open('.credentials/libvirt/identity', 'w').close()
+with open(os.environ['STARTED'], 'w') as started:
+    json.dump({{'cwd': os.getcwd(), 'env': dict(os.environ)}}, started)
+if os.environ.get('SIGNALLED'):
+    signal.pthread_sigmask(signal.SIG_BLOCK, {{signal.SIGTERM}})
+    os.kill(os.getppid(), signal.SIGTERM)
+    signal.sigwait({{signal.SIGTERM}})
+    sys.exit(1)
+sys.exit({cli.REFUSED})
+"""
+
+
+@dataclass(frozen=True)
+class Checkouts:
+    """A forge, the primary checkout of it, whose slots are filled, and a workspace of the primary outside it."""
+
+    remote: Remote
+    primary: Path
+    workspace: Path
+    #: What `WORKING` records of its start.
+    started: Path
+
+    def primarys_working_copy(self) -> str:
+        """The commit the primary's `@` is, read without a snapshot of it."""
+        return run(
+            self.workspace, 'jj', '--ignore-working-copy', 'log', '--no-graph', '-r', 'default@', '-T', 'commit_id'
+        )
+
+
+@pytest.fixture
+def checkouts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Checkouts:
+    pinned_tools.require('jj')
+    remote, primary = repositories(tmp_path, monkeypatch)
+    workspace = tmp_path / 'elsewhere'
+    _ = run(primary, 'jj', 'workspace', 'add', '-r', 'main', str(workspace))
+    slots = workstation.slots(primary)
+    (slots / credential_slots.BUNDLE).mkdir(parents=True)
+    _ = (slots / credential_slots.BUNDLE / bundle.URL_FILE).write_text('file:///the-estates-backend\n')
+    _ = (slots / credential_slots.PHYSICAL_PASSPHRASE).write_text('physicals-own-passphrase\n')
+    program = tmp_path / 'bin' / 'pulumi'
+    program.parent.mkdir()
+    _ = program.write_text(WORKING)
+    program.chmod(0o755)
+    monkeypatch.setenv('PATH', f'{program.parent}{os.pathsep}{os.environ["PATH"]}')
+    monkeypatch.setenv('STARTED', str(tmp_path / 'started.json'))
+    # What a shell exported names another backend and another passphrase.
+    monkeypatch.setenv(stack_environment.BACKEND_URL_ENV, 'file:///another-backend')
+    monkeypatch.setenv(stack_environment.PASSPHRASE_ENV, 'a-passphrase-a-shell-exported')
+    return Checkouts(remote=remote, primary=primary, workspace=workspace, started=tmp_path / 'started.json')
+
+
+def test_a_workspaces_program_runs_under_the_primarys_slots_and_leaves_no_working_file(
+    checkouts: Checkouts,
+) -> None:
+    before = checkouts.primarys_working_copy()
+
+    status = local.run(STACK, checkout=checkouts.workspace, base=os.environ)
+
+    assert status == cli.STEP
+    started = json.loads(checkouts.started.read_text())
+    assert started['cwd'] == str(checkouts.workspace)
+    assert started['env'][stack_environment.BACKEND_URL_ENV] == 'file:///the-estates-backend'
+    assert started['env'][stack_environment.PASSPHRASE_ENV] == 'physicals-own-passphrase'
+    assert not workstation.slots(checkouts.workspace).exists()
+    assert checkouts.primarys_working_copy() == before
+
+
+def test_a_plan_told_to_stop_leaves_no_working_file_in_the_workspace(
+    checkouts: Checkouts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('SIGNALLED', '1')
+
+    with pytest.raises(preview.Signalled):
+        _ = local.run(STACK, checkout=checkouts.workspace, base=os.environ)
+
+    assert checkouts.started.exists()
+    assert not workstation.slots(checkouts.workspace).exists()
+
+
+def test_a_workspace_behind_the_forges_main_is_refused_before_a_preview(checkouts: Checkouts) -> None:
+    _ = checkouts.remote.commit('main', 'landed.txt', 'landed\n')
+
+    with pytest.raises(manual_run.CheckRefused, match="the forge's main"):
+        _ = local.run(STACK, checkout=checkouts.workspace, base=os.environ)
+
+    assert not checkouts.started.exists()

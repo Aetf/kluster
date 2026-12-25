@@ -376,7 +376,9 @@ node = "24.24.0"
 # (`workstation.directory()`), gives a workspace none. So each template
 # answers as if no slot existed when the working directory lies under
 # `config_root/.claude/`, and a `pulumi` run that needs the slots runs from
-# the checkout that holds them (kluster-ops#387). The test is a prefix match
+# the checkout that holds them (kluster-ops#387), or, for the plan of a stack
+# CI deploys, through `local-stack-plan`, which reads them by path from any
+# workspace. The test is a prefix match
 # with the separator included, so `.claude-notes/`, or a sibling checkout
 # whose name extends this one's, is not under it; Tera's `starting_with`
 # takes only a literal, which is why it is spelled as a `split` whose first

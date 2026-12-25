@@ -11,7 +11,10 @@ them from here:
     `.claude/`, a temporary directory inside the checkout, and a word passed
     through to `pulumi` that names a stack (`stack_word`) or points it
     elsewhere (`elsewhere_word`). Every temporary directory a tool makes
-    after it is a plain one.
+    after it is a plain one. `require_plain_temporary` is the check of that
+    directory alone.
+-   **`primary`**: the checkout that holds the slots, for a run started in
+    another workspace of the same repository.
 -   **`require_main`**: the working copy holds the forge's current `main`;
     `forge_main` also answers that `main`'s commit. A run from an older one
     plans against older code, and for a stack whose state is committed,
@@ -125,6 +128,11 @@ def preflight(checkout: Path, *, passthrough: tuple[str, Sequence[str]] | None =
                 f'`{word}` points pulumi at another program or configuration: this run is of the program in '
                 f"{checkout}, under the {stack} stack's own configuration"
             )
+    require_plain_temporary(checkout)
+
+
+def require_plain_temporary(checkout: Path) -> None:
+    """Refuse, as `CheckRefused`, a temporary directory (`tempfile.gettempdir`) inside `checkout`."""
     temporary = Path(tempfile.gettempdir())
     if temporary.resolve().is_relative_to(checkout.resolve()):
         raise CheckRefused(
@@ -194,6 +202,23 @@ def working_copy(checkout: Path) -> str:
     else:
         command = ['git', 'rev-parse', 'HEAD']
     return _out(command, checkout, what='reading the working copy').strip()
+
+
+def primary(checkout: Path) -> Path:
+    """The primary checkout of the repository `checkout` is a workspace of: `checkout` itself where it is the primary.
+
+    The primary is the workspace `jj` names `default`, which `jj git init`
+    and `jj git clone` make, and which holds the repository every other
+    workspace shares. `jj` records where each workspace stands, so the
+    answer does not depend on where `checkout` does. It is asked without a
+    snapshot, so neither working copy is written to the repository. A clone
+    `jj` holds no workspace in is its own primary, as `working_copy` reads
+    it, wherever it stands.
+    """
+    if not (checkout / '.jj').is_dir():
+        return checkout
+    command = ['jj', '--ignore-working-copy', 'workspace', 'root', '--name', 'default']
+    return Path(_out(command, checkout, what='finding the primary checkout').strip())
 
 
 def _run(command: Sequence[str], cwd: Path, *, what: str) -> sp.CompletedProcess[str]:

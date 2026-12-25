@@ -69,6 +69,14 @@ def stacks() -> tuple[str, ...]:
     return tuple(name for name in conventions.STACK_NAMES if name not in conventions.OPERATOR_STACKS)
 
 
+def require_deployed(stack: str) -> None:
+    """Refuse a `stack` CI does not deploy: an operator stack, naming its driver, or a name the census does not hold."""
+    if stack in conventions.OPERATOR_STACKS:
+        raise Refused(f'{stack} is an operator stack, which no CI job runs: run it with `operator-stack {stack}`')
+    if stack not in stacks():
+        raise Refused(f'{stack} is not a stack CI deploys: name one of {", ".join(stacks())}')
+
+
 class Start(Protocol):
     """How `pulumi` is started once every check passes. Substituted in tests."""
 
@@ -118,10 +126,7 @@ def run(
     `base` is the environment `mise x` started `ci-stack` with. A refusal
     raises `Refused`, or the refusal of the check that made it.
     """
-    if stack in conventions.OPERATOR_STACKS:
-        raise Refused(f'{stack} is an operator stack, which no CI job runs: run it with `operator-stack {stack}`')
-    if stack not in stacks():
-        raise Refused(f'{stack} is not a stack CI deploys: name one of {", ".join(stacks())}')
+    require_deployed(stack)
     if not args:
         raise Refused(f'name the pulumi command, as in `ci-stack {stack} preview --diff`')
     manual_run.preflight(checkout, passthrough=(stack, args))
