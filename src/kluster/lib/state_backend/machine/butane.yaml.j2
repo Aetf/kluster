@@ -555,7 +555,7 @@ systemd:
 
         [Service]
         Type=oneshot
-        ExecStart=/usr/bin/bash -c '{ echo "kluster: the last state dump FAILED, so nothing was uploaded for it. Full story: journalctl -u state-dump.service -u rclone-pull.service -u age-install.service"; journalctl -u state-dump.service -u rclone-pull.service -u age-install.service -n 20 --no-pager -o short-iso; } > /etc/motd.d/10-state-dump.motd'
+        ExecStart=/usr/bin/bash -c '{ echo "kluster: the last state dump FAILED. Full story: journalctl -u state-dump.service -u rclone-pull.service -u age-install.service"; journalctl -u state-dump.service -u rclone-pull.service -u age-install.service -n 20 --no-pager -o short-iso; } > /etc/motd.d/10-state-dump.motd'
 
     - name: state-dump.timer
       enabled: true
