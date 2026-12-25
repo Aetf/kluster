@@ -1321,8 +1321,8 @@ its checkout held the hook. One that holds claims gives the name their
 records carry, and so stays their holder. The name is a dispatcher
 session's, not a role's: every agent the session spawns carries the same
 one, so it does not keep a builder from claiming, and what does is the
-hook of the builder's agent definition, which refuses `claim` and
-`abandon` from a builder (§2.2). A forked session has a name of its own,
+hook of the builder's agent definition, which refuses `claim`,
+`abandon`, `merge` and `hold` from a builder (§2.2). A forked session has a name of its own,
 and so has a session on a workstation after `/clear`. The claims of the
 session before it end and are claimed again on the operator's word.
 
@@ -1418,8 +1418,8 @@ refuses goes on to the session's permissions: no hook allows anything.
     resending, and a dispatcher whose builder ended that way resumes it
     with `SendMessage`, quoting what the refusal said.
 -   **A builder's command** that fetches, with `jj git fetch`,
-    `git fetch` or `git pull`, or that runs `dispatch claim` or
-    `abandon`, is refused by the hook of the builder's agent
+    `git fetch` or `git pull`, or that runs `dispatch claim`, `abandon`,
+    `merge` or `hold`, is refused by the hook of the builder's agent
     definition, which runs only in that agent (§1.2, §1.3). The
     definition also withholds the `Agent` tool, so a builder spawns
     nothing.

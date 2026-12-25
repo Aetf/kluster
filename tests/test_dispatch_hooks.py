@@ -495,6 +495,9 @@ def test_a_report_naming_no_brief_is_refused(
         "bash -c 'cd /tmp && git fetch'",
         'mise x uv -- uv run dispatch claim 922 /var/lib/build/kluster/briefs/b-s12.md',
         'dispatch abandon 922',
+        'dispatch merge --land',
+        "dispatch hold 922 'a reading'",
+        "dispatch hold 922 'an open quote",
     ],
 )
 def test_a_builder_neither_fetches_nor_takes_a_dispatchers_step(

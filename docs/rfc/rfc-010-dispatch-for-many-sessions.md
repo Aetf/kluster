@@ -936,6 +936,9 @@ since most of them change the same modules.
     -   *Done when* a builder and a reviewer in another harness have each
         done one issue from the repository's documents alone.
 
+    > **Updated:** 2026-12-25. The builder's hook refuses `dispatch merge`
+    > and `dispatch hold` from slice 5 on, as it does `claim` and `abandon`.
+
 **The proof.** A session that is told of no other session files one issue,
 builds it, has it reviewed, queues it and ends, having read only the first
 page of dispatch.md. Two coordinating sessions work meanwhile. The issue is

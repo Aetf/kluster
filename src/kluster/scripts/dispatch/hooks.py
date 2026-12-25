@@ -235,9 +235,9 @@ def _leads(words: Sequence[str], start: int, valued: Collection[str], *subcomman
 _GIT_VALUED = frozenset({'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env'})
 _JJ_VALUED = frozenset({'-R', '--repository', '--at-op', '--at-operation', '--config', '--config-file', '--color'})
 #: The `dispatch` subcommands that act as a dispatcher (dispatch.md §2.1).
-_DISPATCHER_STEPS = ('claim', 'abandon')
+_DISPATCHER_STEPS = ('claim', 'abandon', 'merge', 'hold')
 #: What a builder's command is refused for, when it cannot be read as words.
-_UNREAD_BUILDER = re.compile(r'\bgit\s+(?:fetch|pull)\b|\bdispatch\s+(?:claim|abandon)\b')
+_UNREAD_BUILDER = re.compile(rf'\bgit\s+(?:fetch|pull)\b|\bdispatch\s+(?:{"|".join(_DISPATCHER_STEPS)})\b')
 
 
 def _program(word: str) -> str:
@@ -277,7 +277,7 @@ def builder_refusals(command: str) -> list[str]:
                 )
             if program == 'dispatch' and any(_leads(words, index, (), step) for step in _DISPATCHER_STEPS):
                 refusals.add(
-                    "`dispatch claim` and `abandon` are the dispatcher's steps, and a builder takes none "
+                    f"`dispatch {', '.join(_DISPATCHER_STEPS)}` are the dispatcher's steps, and a builder takes none "
                     'of them (dispatch.md §1.3, §2.1); report instead'
                 )
     return sorted(refusals)
