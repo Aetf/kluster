@@ -549,7 +549,7 @@ class _Front:
     pool: str
     addresses: pulumi.Input[Sequence[str]]
     families: _Families
-    sharing: Mapping[str, str] | None
+    sharing: Mapping[str, str]
 
 
 def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
@@ -576,13 +576,15 @@ def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
                     sharing=sharing_annotations(gateway),
                 )
             case SiteForward():
+                # The worker's own addresses, which `wan-gw` already holds, so
+                # the Service shares them under that Gateway's key.
                 return _Front(
                     pool=conventions.POOL_WORKER,
                     addresses=pulumi.Output.from_input(fronts.worker_gua).apply(
                         lambda gua: [str(conventions.HOMELAB_NODE_IPV4), gua]
                     ),
                     families=_DUAL,
-                    sharing=None,
+                    sharing=sharing_annotations(conventions.GATEWAY_WAN),
                 )
             case None:
                 raise ValueError(f'the port {row.name!r} sets no `internet` side')
@@ -632,7 +634,8 @@ def port(
         alone, which is IPv4 and which OCI maps the reserved address onto,
         under `internet-gw`'s sharing key, since the Gateway sits there too;
     -   a `SiteForward` front at the worker's own two addresses, in the
-        worker's pool, where the site's forward and pinhole end;
+        worker's pool, where the site's forward and pinhole end, under
+        `wan-gw`'s sharing key, since that Gateway sits there too;
     -   a home side, `Vip` or `Heard`, at its Gateway's VIP, under that
         Gateway's sharing key, so no address is added: ports tell the
         Services apart (rfc-008 §4.1).
@@ -669,7 +672,7 @@ def port(
         side = _SIDE[gateway]
         annotations: pulumi.Input[Mapping[str, pulumi.Input[str]]] = {
             LB_IPAM_IPS: pulumi.Output.from_input(front.addresses).apply(','.join),
-            **(front.sharing or {}),
+            **front.sharing,
         }
         _ = k8s.core.v1.Service(
             f'{resource_name}-{side}',

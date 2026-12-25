@@ -504,18 +504,28 @@ def test_a_raw_home_port_shares_its_vip_with_its_gateway_under_one_sharing_key(
     assert found['spec']['allocateLoadBalancerNodePorts'] is False
 
 
-def test_a_dedicated_front_shares_its_nodes_address_with_internet_gw_under_its_sharing_key(exposed: Recorder) -> None:
-    """`internet-gw` already sits at the node's address, and LB IPAM gives one address to a second Service only under one key.
+@pytest.mark.parametrize(
+    ('application', 'gateway'),
+    [
+        ('peer', conventions.GATEWAY_INTERNET),
+        ('cache', conventions.GATEWAY_INTERNET),
+        ('torrent', conventions.GATEWAY_WAN),
+    ],
+    ids=['balancer', 'dedicated', 'site-forward'],
+)
+def test_an_internet_front_shares_the_address_of_the_gateway_there_under_its_sharing_key(
+    exposed: Recorder, application: str, gateway: str
+) -> None:
+    """A Gateway already sits at the front's addresses, and LB IPAM gives one address to a second Service only under one key.
 
     Without the Gateway's key the Service's address is refused as taken, and
-    the port at the dedicated address answers nothing.
+    the port at that front answers nothing.
     """
-    declared = the_one(exposed, GATEWAY, conventions.GATEWAY_INTERNET)
+    declared = the_one(exposed, GATEWAY, gateway)
     held = declared['spec']['infrastructure']['annotations']
-    annotations = service(exposed, 'cache', 'internet')['metadata']['annotations']
+    annotations = service(exposed, application, 'internet')['metadata']['annotations']
 
-    assert annotations[IPS] == NODE_PRIVATE_IPS[conventions.DEDICATED_VIP_NODE]
-    assert annotations[IPS] in {it['value'] for it in declared['spec']['addresses']}
+    assert set(annotations[IPS].split(',')) <= {it['value'] for it in declared['spec']['addresses']}
     assert annotations[SHARING_KEY] == held[SHARING_KEY]
     assert annotations['lbipam.cilium.io/sharing-cross-namespace'] == '*'
 

@@ -579,7 +579,7 @@ and `media`, on every row, and *how* is the row's type. One component call,
 | --- | --- | --- | --- |
 | By name, HTTPS (`Route`: blog, authelia, immich) | HTTPRoute → `internet-gw` (via NLB), with the row's gate | HTTPRoute → `lan-gw`, ungated; a bare label redirects to the name | HTTPRoute → `media-gw`, the IoT-reachable VIP (§3.4) |
 | A website's apex (`Apex`: the blog) | HTTPRoute → `internet-gw`'s apex listener | — | — |
-| Raw TCP/UDP (`Port`: syncthing 22000, hath, qbittorrent's peer port) | LoadBalancer Service at its front: the NLB (+ its listener, `physical`'s), the dedicated node's own address, shared with `internet-gw` (§3.2), or the worker's own address behind the site's forward | LoadBalancer Service at `lan-gw`'s VIP, sharing it | LoadBalancer Service at `media-gw`'s VIP, sharing it |
+| Raw TCP/UDP (`Port`: syncthing 22000, hath, qbittorrent's peer port) | LoadBalancer Service at its front: the NLB (+ its listener, `physical`'s), the dedicated node's own address, shared with `internet-gw` (§3.2), or the worker's own addresses, shared with `wan-gw`, behind the site's forward | LoadBalancer Service at `lan-gw`'s VIP, sharing it | LoadBalancer Service at `media-gw`'s VIP, sharing it |
 
 A `Passthrough` row, TLS the pod terminates on 443 by name, is refused:
 Cilium drops a passthrough listener together with the zone's wildcard

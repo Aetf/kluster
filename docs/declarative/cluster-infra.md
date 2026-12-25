@@ -1397,7 +1397,9 @@ All decided behavior from architecture.md §3, expressed as config:
     home port adds no address and is never handed the other VIP. The
     raw Services at `internet-gw`'s addresses are those of the
     `Balancer` ports and of the `Dedicated` ports, whose one address is
-    the dedicated VIP's node's own. Every side of a share carries `lbipam.cilium.io/sharing-cross-namespace` set to `*`,
+    the dedicated VIP's node's own, and those at the addresses of
+    `wan-gw` are the `SiteForward` ports'. Every side of a share carries
+    `lbipam.cilium.io/sharing-cross-namespace` set to `*`,
     since the raw Services live in their applications' namespaces and
     more than one may share a front (rfc-008 §4.1). Attaching a route to `media-gw` *is*
     the decision "reachable from the IoT VLAN", and the row records it
