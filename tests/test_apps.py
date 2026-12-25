@@ -25,6 +25,7 @@ import grimp
 import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
+from rendered_pods import in_namespace, the_one
 
 from kluster import conventions
 from kluster.components.apps import (
@@ -160,10 +161,6 @@ async def exposed() -> Recorder:
                 fronts=FRONTS,
             )
     return monitor
-
-
-def in_namespace(monitor: Recorder, typ: str, namespace: str) -> list[dict[str, Any]]:
-    return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata']['namespace'] == namespace]
 
 
 def parents(route: dict[str, Any]) -> list[str]:
@@ -378,7 +375,7 @@ def test_a_passthrough_is_refused_naming_its_host_and_where_its_reach_is_decided
 
 
 def test_an_apex_attaches_at_internet_gws_apex_listener_of_each_of_its_zones(exposed: Recorder) -> None:
-    (apex,) = [it for it in in_namespace(exposed, HTTP_ROUTE, 'site') if it['metadata']['name'] == 'apex']
+    apex = the_one(exposed, HTTP_ROUTE, 'apex', namespace='site')
 
     assert apex['spec']['hostnames'] == ['a.example', 'b.example']
     assert [(ref['name'], ref['sectionName']) for ref in apex['spec']['parentRefs']] == [
@@ -489,7 +486,7 @@ def test_a_raw_home_port_shares_its_vip_with_its_gateway_under_one_sharing_key(
     the host sends what it hears there. Ports tell the Services apart, so no
     address is added.
     """
-    (declared,) = [it.inputs for it in exposed.of_type(GATEWAY) if it.inputs['metadata']['name'] == gateway]
+    declared = the_one(exposed, GATEWAY, gateway)
     held = declared['spec']['infrastructure']['annotations']
     found = service(exposed, application, side)
     annotations = found['metadata']['annotations']
@@ -510,9 +507,7 @@ def test_a_dedicated_front_shares_its_nodes_address_with_internet_gw_under_its_s
     Without the Gateway's key the Service's address is refused as taken, and
     the port at the dedicated address answers nothing.
     """
-    (declared,) = [
-        it.inputs for it in exposed.of_type(GATEWAY) if it.inputs['metadata']['name'] == conventions.GATEWAY_INTERNET
-    ]
+    declared = the_one(exposed, GATEWAY, conventions.GATEWAY_INTERNET)
     held = declared['spec']['infrastructure']['annotations']
     annotations = service(exposed, 'cache', 'internet')['metadata']['annotations']
 

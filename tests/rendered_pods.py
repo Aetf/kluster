@@ -1,10 +1,11 @@
 """What a recorded run declared, read back as the cluster would hold it: one object, a Deployment's pod, and what a container of it is given.
 
 A pod is its template throughout, the object with a `metadata` and a `spec`,
-and a container is one of that template's, as declared. Each reader answers
-about exactly one object, and refuses a run or a pod that holds none or
-several of what it is asked for, or one variable, flag, mount or volume twice,
-naming what is there.
+and a container is one of that template's, as declared. `in_namespace` answers
+with every object of a type in one namespace. Each other reader answers about
+exactly one object, and refuses a run or a pod that holds none or several of
+what it is asked for, or one variable, flag, mount or volume twice, naming
+what is there.
 """
 
 from __future__ import annotations
@@ -36,20 +37,35 @@ def _name(declaration: Declaration) -> str:
     return declaration.inputs['metadata'].get('name', f'{declaration.name}-{AUTONAME_SUFFIX}')
 
 
-def the_one(monitor: Recorder, typ: str, name: str | None = None) -> dict[str, Any]:
-    """The inputs of the one object of `typ` the run declared, or of the one named `name` in Kubernetes.
+def _declared(monitor: Recorder, typ: str, namespace: str | None) -> list[Declaration]:
+    declared = monitor.of_type(typ)
+    if namespace is None:
+        return declared
+    if stray := [_name(it) for it in declared if 'namespace' not in it.inputs['metadata']]:
+        raise AssertionError(f'{typ} {stray} name no namespace, where those in {namespace!r} are read')
+    return [it for it in declared if it.inputs['metadata']['namespace'] == namespace]
+
+
+def in_namespace(monitor: Recorder, typ: str, namespace: str) -> list[dict[str, Any]]:
+    """The inputs of every object of `typ` the run declared in `namespace`; a run where one of `typ` names no namespace is refused."""
+    return [it.inputs for it in _declared(monitor, typ, namespace)]
+
+
+def the_one(monitor: Recorder, typ: str, name: str | None = None, *, namespace: str | None = None) -> dict[str, Any]:
+    """The inputs of the one object of `typ` the run declared, or of the one named `name` in Kubernetes, in `namespace` where one is given.
 
     An object declared with no name goes by the one `Autonaming` gives it, so
     a reference another object holds finds it.
     """
-    declared = monitor.of_type(typ)
+    declared = _declared(monitor, typ, namespace)
     found = [it.inputs for it in declared if name in (None, _name(it))]
-    return _the_one(typ if name is None else f'{typ} {name!r}', found, [_name(it) for it in declared])
+    what = ' '.join([typ, *([repr(name)] if name else []), *([f'in {namespace!r}'] if namespace else [])])
+    return _the_one(what, found, [_name(it) for it in declared])
 
 
-def pod_of(monitor: Recorder, name: str | None = None) -> dict[str, Any]:
-    """The pod template of the run's one Deployment, or of the one named `name`."""
-    return the_one(monitor, DEPLOYMENT, name)['spec']['template']
+def pod_of(monitor: Recorder, name: str | None = None, *, namespace: str | None = None) -> dict[str, Any]:
+    """The pod template of the run's one Deployment, or of the one `name` and `namespace` say."""
+    return the_one(monitor, DEPLOYMENT, name, namespace=namespace)['spec']['template']
 
 
 def container_of(pod: Mapping[str, Any], name: str | None = None) -> dict[str, Any]:

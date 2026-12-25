@@ -38,6 +38,7 @@ from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable, selected
 from pulumi import runtime
+from rendered_pods import container_of, environment, in_namespace, the_one
 
 from kluster import conventions
 from kluster.components.apps import storage
@@ -215,10 +216,6 @@ async def declared() -> Recorder:
     return monitor
 
 
-def in_namespace(monitor: Recorder, typ: str, namespace: str) -> list[dict[str, Any]]:
-    return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == namespace]
-
-
 def names(monitor: Recorder, typ: str, namespace: str) -> list[str]:
     return sorted(it['metadata']['name'] for it in in_namespace(monitor, typ, namespace))
 
@@ -232,8 +229,7 @@ def movers(monitor: Recorder, namespace: str | None = None) -> Iterator[tuple[st
 
 
 def egress(monitor: Recorder, namespace: str) -> list[dict[str, Any]]:
-    (policy,) = in_namespace(monitor, POLICY, namespace)
-    return policy['spec']['egress']
+    return the_one(monitor, POLICY, namespace=namespace)['spec']['egress']
 
 
 # -- off ----------------------------------------------------------------------
@@ -463,9 +459,9 @@ async def restored() -> Recorder:
 
 def test_a_claims_data_source_is_a_restore_of_its_own_repository_into_a_volume_like_it(restored: Recorder) -> None:
     """VolSync fills a claim from the image of the destination its data source names, so a destination that differs in any of this never fills it."""
-    (declared_claim,) = in_namespace(restored, CLAIM, 'restored')
-    (destination,) = in_namespace(restored, DESTINATION, 'restored')
-    (source,) = in_namespace(restored, SOURCE, 'restored')
+    declared_claim = the_one(restored, CLAIM, namespace='restored')
+    destination = the_one(restored, DESTINATION, namespace='restored')
+    source = the_one(restored, SOURCE, namespace='restored')
     spec, restic = declared_claim['spec'], destination['spec']['restic']
 
     assert spec['dataSourceRef'] == {
@@ -491,8 +487,8 @@ async def test_a_claim_made_again_is_restored_and_its_image_released_again() -> 
     templates: list[dict[str, Any]] = []
     for uid in ('first', 'second'):
         monitor = await restoring(uid)
-        (destination,) = in_namespace(monitor, DESTINATION, 'restored')
-        (release,) = in_namespace(monitor, JOB, 'restored')
+        destination = the_one(monitor, DESTINATION, namespace='restored')
+        release = the_one(monitor, JOB, namespace='restored')
         tags.append(destination['spec']['trigger']['manual'])
         templates.append(release['spec']['template'])
 
@@ -536,8 +532,7 @@ def test_a_restores_mover_is_made_again_only_where_it_has_no_node_and_its_claim_
     restored: Recorder, tmp_path: Path, claim_node: str, mover_node: str, read_status: int, deleted: list[str]
 ) -> None:
     """Deleting the Job of a mover that has a node ends a restore that runs, and keeping one that has none costs the scheduler's five minutes: neither says anything."""
-    (release,) = in_namespace(restored, JOB, 'restored')
-    (container,) = release['spec']['template']['spec']['containers']
+    container = container_of(the_one(restored, JOB, namespace='restored')['spec']['template'])
     stub, record = tmp_path / 'kubectl', tmp_path / 'deleted'
     _ = stub.write_text(KUBECTL)
     stub.chmod(0o755)
@@ -546,7 +541,7 @@ def test_a_restores_mover_is_made_again_only_where_it_has_no_node_and_its_claim_
     _ = process_sessions.run(
         container['command'],
         env={
-            **{it['name']: it['value'] for it in container['env']},
+            **environment(container),
             'PATH': str(tmp_path),
             'CLAIM_NODE': claim_node,
             'MOVER_NODE': mover_node,
@@ -576,7 +571,7 @@ async def test_a_named_copy_is_warned_of_at_every_run_and_the_newest_is_not(monk
     _ = await restoring()
     assert warned == []
 
-    (destination,) = in_namespace(await restoring(restore_as_of=NAMED_COPY), DESTINATION, 'restored')
+    destination = the_one(await restoring(restore_as_of=NAMED_COPY), DESTINATION, namespace='restored')
     restic = destination['spec']['restic']
     (warning,) = warned
     assert 'restored/data-g2' in warning
@@ -709,7 +704,7 @@ def test_a_movers_traffic_stays_inside_its_namespace_but_for_the_clusters_dns_an
 
 
 def test_a_mover_reaches_the_host_its_repository_names(declared: Recorder) -> None:
-    (secret,) = in_namespace(declared, SEALED_SECRET, 'anywhere')
+    secret = the_one(declared, SEALED_SECRET, namespace='anywhere')
     repository: str = secret['spec']['template']['data']['RESTIC_REPOSITORY']
 
     (rule,) = [rule for rule in egress(declared, 'anywhere') if 'toFQDNs' in rule]
@@ -721,7 +716,7 @@ def test_a_mover_reaches_the_host_its_repository_names(declared: Recorder) -> No
 
 def test_a_nas_claims_pod_admits_exactly_the_nodes_its_volume_does_and_those_are_at_home(declared: Recorder) -> None:
     """The export is reachable from home alone; the pod states what the volume's node affinity forces, and is held there."""
-    (volume,) = [it.inputs for it in declared.of_type(VOLUME)]
+    volume = the_one(declared, VOLUME)
     at_volume = selected(volume['spec']['nodeAffinity']['required']['nodeSelectorTerms'][0], NODES)
     spec = pods(declared)['photos']['spec']
 
@@ -731,8 +726,8 @@ def test_a_nas_claims_pod_admits_exactly_the_nodes_its_volume_does_and_those_are
 
 
 def test_a_nas_claim_is_its_volume_under_the_export_bound_to_it_alone(declared: Recorder) -> None:
-    (volume,) = [it.inputs for it in declared.of_type(VOLUME)]
-    (bound,) = in_namespace(declared, CLAIM, 'photos')
+    volume = the_one(declared, VOLUME)
+    bound = the_one(declared, CLAIM, namespace='photos')
 
     assert volume['spec']['nfs'] == {
         'server': str(conventions.HOMELAB_HOST_LEG_IPV4),
@@ -785,9 +780,7 @@ async def rendered(declare: Callable[[], NasClaim | NodeVolumeClaim]) -> Rendere
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
         _ = declare()
-    (volume,) = [it.inputs for it in monitor.of_type(VOLUME)]
-    (bound,) = in_namespace(monitor, CLAIM, 'photos')
-    return Rendered(volume=volume, claim=bound)
+    return Rendered(volume=the_one(monitor, VOLUME), claim=the_one(monitor, CLAIM, namespace='photos'))
 
 
 #: The home site's selector replaced by another site's, typed and as JSON.
