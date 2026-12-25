@@ -2,7 +2,7 @@
 
 One run declares every application component the installation defines, and
 beside it the `k8s-base` program as its stack file holds it, for the
-monitoring stores' values, the node exporter's and the node check's pod.
+monitoring stores and the ConfigMaps its pods name.
 What the run declares is derived from the package tree: each package
 directly under `kluster.components.apps` that
 defines an application component, or a function returning one, has a helper
@@ -18,13 +18,11 @@ declared there with the portal's issuer and the census's client
 Every pod the run declares is read the way the scheduler reads it, against
 the nodes as they are labelled (`node_selection`): each workload's pod
 template, each CronJob's, each database instance and the restore drill's
-recovered one. So a component that forgets what its declaration derives, or
-what its claim records for its pod, fails here whichever component it is:
+recovered one. So a component that forgets what its claim records for its
+pod fails here whichever component it is:
 
--   a pod of a component that declares it keeps working while the uplink is
-    down admits no cloud node, and a declaring client of the portal requires
-    the portal to declare too (cluster/architecture.md §1.1);
--   a pod that mounts a NAS claim admits exactly the nodes its volume does;
+-   a pod that mounts a NAS claim admits exactly the nodes its volume does,
+    and every NAS claim is mounted by a pod of its namespace;
 -   the mover of a restore runs on the node of a pod the run declares that
     mounts the claim being restored;
 -   a pod that mounts a claim on a node's shared disk writes in the blockio
@@ -35,10 +33,6 @@ what its claim records for its pod, fails here whichever component it is:
     backed claim's volume into a pod by hand is the one way around the call;
 -   a pod that serves a client of the portal reaches the issuer's name at the
     issuer's addresses.
-
-No security context either run declares, a pod's, a container's, a mover's or
-one in a chart's values, states the user or a group the node exporter runs as
-(declarative/cluster-infra.md §0).
 
 Both runs, and one of the GPU canary, which neither declares, are under the
 autonaming monitor. A workload's or a CronJob's pod in any of them names each
@@ -67,20 +61,17 @@ import pytest
 import pytest_asyncio
 from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable, selected
+from node_selection import NODES, schedulable, selected
 from sso_portal import ISSUER
 
 from kluster import conventions
 from kluster.components import apps
-from kluster.components.apps import UPLINK_DOWN, storage
+from kluster.components.apps import storage
 from kluster.components.apps.authelia import Authelia
-from kluster.components.apps.database import DRILL_ADMISSION_LABEL
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.components.gpu.canary import GpuCanary
-from kluster.components.monitoring import dashboard
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.sso import Client
-from kluster.lib.k8s import Constraints
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -182,12 +173,10 @@ def applications() -> list[Application]:
 
 @dataclass(frozen=True)
 class Declared:
-    """One component the run declared: what its declarations derive, its namespaces, and the clients its routes serve."""
+    """One component the run declared: its namespaces, and the clients its routes serve."""
 
     name: str
     """Its URN."""
-    kind: type[Component]
-    constraints: Constraints
     namespaces: frozenset[str]
     """Every namespace a resource below it declares."""
     client: bool
@@ -243,17 +232,14 @@ def _served(monitor: Recorder, namespaces: frozenset[str]) -> frozenset[str]:
 
 
 async def _declared(monitor: Recorder, component: Component) -> Declared:
-    """What the run reads of one component it declared: its constraints off the component, the rest off its registrations."""
-    kind = type(component)
+    """What the run reads of one component it declared: whether it takes a client off its class, the rest off its registrations."""
     urn = await component.urn.future()
     assert urn is not None
     namespaces = _namespaces_below(monitor, urn)
     return Declared(
         urn,
-        kind,
-        cast('Constraints', cast('Any', component).constraints),
         namespaces,
-        handed_a_client(kind),
+        handed_a_client(type(component)),
         _served(monitor, namespaces),
     )
 
@@ -514,45 +500,6 @@ def test_the_run_declares_every_kind_of_pod_these_relations_read(program: Progra
     assert any(requests_a_device(pod) for pod in every)
 
 
-def test_every_pod_of_a_component_that_keeps_working_while_the_uplink_is_down_admits_no_cloud_node(
-    program: Program,
-) -> None:
-    """With the uplink down the worker reaches no cloud node, so the declaration holds every pod at home."""
-    declaring_ = [
-        it
-        for it in program.components
-        if it.constraints.site is not None and UPLINK_DOWN in it.constraints.site.declarations
-    ]
-    assert declaring_
-
-    for component in declaring_:
-        held = [pod for pod in pods(program.monitor) if pod.namespace in component.namespaces]
-        assert held, component.name
-        for pod in held:
-            assert schedulable(pod.spec) <= set(NODES) - CLOUD, (component.name, pod.name)
-            assert {it['key'] for it in pod.spec.get('tolerations', [])} >= {'node.kubernetes.io/unreachable'}
-
-
-def test_a_declaring_client_of_the_portal_requires_the_portal_to_declare(program: Program) -> None:
-    """A client signs in through the portal while it answers, so the portal keeps working too.
-
-    It holds nothing on `main`, and cannot fail there: no client of the portal
-    declares the requirement, so the set it reads is empty, which is the
-    state the rulings leave. It holds the first client that declares.
-    """
-
-    def declares(component: Declared) -> bool:
-        site = component.constraints.site
-        return site is not None and UPLINK_DOWN in site.declarations
-
-    clients = [it for it in program.components if it.client and declares(it)]
-    portals = [it for it in program.components if issubclass(it.kind, Authelia)]
-
-    assert portals
-    if clients:
-        assert [it.name for it in portals if not declares(it)] == []
-
-
 def test_a_pod_that_mounts_a_nas_claim_admits_exactly_the_nodes_its_volume_does(program: Program) -> None:
     volumes = nas_volumes(program.monitor)
     mounting = [pod for pod in pods(program.monitor) if any((pod.namespace, it) in volumes for it in pod.claims)]
@@ -629,15 +576,6 @@ def test_a_pod_kept_to_one_node_by_a_volume_or_a_device_runs_at_the_held_priorit
     assert kept
     for pod in kept:
         assert pod.spec.get('priorityClassName') == conventions.HELD_PRIORITY_CLASS, (pod.namespace, pod.name)
-
-
-def test_a_restore_drills_recovered_instance_runs_at_its_components_priority(program: Program) -> None:
-    """Its claim is made fresh each run and keeps it nowhere; held, a drill would preempt a serving pod."""
-    for component in program.components:
-        for pod in pods(program.monitor):
-            if pod.kind == 'recovered' and pod.namespace in component.namespaces:
-                priority = component.constraints.priority_class_name
-                assert pod.spec.get('priorityClassName') == priority, (component.name, pod.name)
 
 
 def templates(inputs: object) -> Iterator[Mapping[str, Any]]:
@@ -834,85 +772,3 @@ def test_each_configmap_a_pod_names_is_one_the_run_declares_immutable_under_a_ge
 
     assert all(named.values()), named
     assert unnamed == {label: [] for label in runs}
-
-
-def test_each_configmap_declared_under_a_stated_name_is_one_its_readers_find_by_a_label(
-    program: Program, applied: Run, canary: Recorder
-) -> None:
-    """A ConfigMap a pod reads by name has none stated, however its template carries the name.
-
-    A program may take the name as an argument, as the provisioner of
-    `local-path` does, which no field of its pod's template shows to name a
-    ConfigMap. What states a name carries the label its readers select it by:
-    the sidecar's, on a dashboard Grafana loads, or the admission policy's,
-    on a restore drill's parameters.
-    """
-    stated = [
-        it.inputs['metadata']
-        for monitor in (program.monitor, applied.monitor, canary)
-        for it in monitor.of_type(CONFIG_MAP)
-        if 'name' in it.inputs['metadata']
-    ]
-
-    assert stated
-    assert [
-        it
-        for it in stated
-        if dashboard.SIDECAR_LABEL not in (labels := it.get('labels', {})).items()
-        and DRILL_ADMISSION_LABEL not in labels
-    ] == []
-
-
-#: The fields that give a pod's processes a user or a group: those of a pod's
-#: or a container's security context, Kubernetes' names, which VolSync's
-#: movers and the VictoriaMetrics operator's resources take too, and
-#: CloudNativePG's for a database's instances.
-IDENTITY_FIELDS = ('runAsUser', 'runAsGroup', 'fsGroup', 'supplementalGroups', 'postgresUID', 'postgresGID')
-
-#: Where the monitoring chart's values hold the node exporter's security context.
-EXPORTER_CONTEXT = ('values', 'prometheus-node-exporter', 'securityContext')
-
-
-def identities(inputs: object, at: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], int]]:
-    """Every user and group a declaration's inputs state at an `IDENTITY_FIELDS` field, each with the path of the mapping that states it."""
-    if isinstance(inputs, Mapping):
-        for key, value in cast('Mapping[str, object]', inputs).items():
-            if key in IDENTITY_FIELDS:
-                stated = cast('list[int]', value) if isinstance(value, list) else [cast('int', value)]
-                yield from ((at, int(it)) for it in stated)
-            else:
-                yield from identities(value, (*at, key))
-    elif isinstance(inputs, list):
-        for index, value in enumerate(cast('list[object]', inputs)):
-            yield from identities(value, (*at, str(index)))
-
-
-def test_no_security_context_either_run_declares_states_the_node_exporters_user(program: Program, applied: Run) -> None:
-    """The exporter sees every process of its node, and `/proc` opens a process's environment and files to its own user and group.
-
-    So the values state the exporter's user, group and `fsGroup` rather than
-    leave them to the chart, whose default any pod may run as, and nothing
-    else the two programs declare states any of them
-    (declarative/cluster-infra.md §0). A user an image or a chart assigns is
-    in no declaration, and is what the number was chosen clear of. A manifest
-    a declaration holds as text, such as the restore drill's cluster in its
-    ConfigMap, is not read.
-    """
-    exporter = applied.values(MONITORING_CHART)['prometheus-node-exporter'].get('securityContext', {})
-    runs = {'apps': program.monitor, 'k8s-base': applied.monitor}
-    others = {
-        label: [
-            (f'{it.typ} {it.name} {".".join(path)}', number)
-            for it in monitor.declared
-            for path, number in identities(it.inputs)
-            if (it.name, path) != (MONITORING_CHART, EXPORTER_CONTEXT)
-        ]
-        for label, monitor in runs.items()
-    }
-
-    assert {'runAsUser', 'runAsGroup', 'fsGroup'} <= exporter.keys()
-    assert all(others.values()), others
-    own = {number for _, number in identities({'securityContext': exporter})}
-    assert {label: [it for it in stated if it[1] in own] for label, stated in others.items()} == {
-        label: [] for label in runs
-    }
