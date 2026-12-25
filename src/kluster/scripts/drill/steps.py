@@ -2586,9 +2586,39 @@ def _carry(ctx: Context) -> Verdict:
     return PASS
 
 
+#: What `pulumi` prints as it takes a ^C, whether it then ends as `preview canceled` or as `update canceled`; its exit
+#: is that of a run that failed. One that comes before it takes the signal over kills it, with nothing printed.
+INTERRUPTED = '^C received'
+
+
 def _refresh_cluster_stacks(ctx: Context) -> Verdict:
-    refreshed = [ctx.pulumi(stack, 'refresh', '--yes', mode=Mode.SHOWN).ok for stack in (K8S_BASE, APPS)]
+    # Both are refreshed, so that one that fails does not hide the other's failure.
+    refreshed = [_refreshed(ctx, stack) for stack in (K8S_BASE, APPS)]
     return _verdict(all(refreshed))
+
+
+def _refreshed(ctx: Context, stack: str) -> bool:
+    """`stack`'s state refreshed off the cluster, which its program opens with the kubeconfig copy on `main`.
+
+    The program can fail over a cluster this empty. With no preview ahead of
+    it, it has recorded that copy where it came as far as its provider, and
+    the refresh without it then opens the cluster with the recorded one.
+    """
+    if _refresh(ctx, stack, '--run-program', '--skip-preview'):
+        return True
+    ctx.note(
+        f'the refresh of {stack} failed with its program run, and is made again without it. The chain runs the same '
+        'program next, and may fail as well'
+    )
+    return _refresh(ctx, stack)
+
+
+def _refresh(ctx: Context, stack: str, *options: str) -> bool:
+    """One refresh of `stack`, and whether it passed; a ^C it took is the step's as well, since the next would drop what it was stopped from dropping."""
+    ran = ctx.pulumi(stack, 'refresh', *options, '--yes', mode=Mode.SHOWN)
+    if ran.exit < 0 or INTERRUPTED in ran.out:
+        raise KeyboardInterrupt
+    return ran.ok
 
 
 def _listed(ctx: Context) -> list[chain.Run] | None:

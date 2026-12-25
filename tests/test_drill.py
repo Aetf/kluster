@@ -3836,6 +3836,44 @@ def test_a_carry_with_no_key_to_carry_dispatches_nothing(drill: Drill) -> None:
     assert drill.stand.ran('gh', 'workflow') == []
 
 
+@pytest.mark.parametrize('program_ends', [0, 1], ids=['the program ends', 'the program fails'])
+def test_a_stack_whose_state_records_a_kubeconfig_that_opens_no_cluster_is_refreshed(
+    drill: Drill, program_ends: int
+) -> None:
+    _step_8_estate(drill)
+    current: set[str] = set()
+
+    def refreshed(argv: tuple[str, ...]) -> Completed:
+        """As the engine opens the cluster: with the program's copy, or with the recorded one. It records the first unless the program fails in a preview."""
+        stack = argv[argv.index('--stack') + 1]
+        if '--run-program' in argv:
+            if program_ends == 0 or '--skip-preview' in argv:
+                current.add(stack)
+            return done(exit=program_ends)
+        return done(exit=0 if stack in current else 1, err='the server has asked for the client to provide credentials')
+
+    drill.stand.answer('pulumi', 'refresh', reply=refreshed)
+
+    assert drill.run('8') == cli.DONE
+
+    assert current == {steps.K8S_BASE, steps.APPS}
+
+
+@pytest.mark.parametrize(
+    'stopped',
+    [done('^C received; cancelling.\nerror: update canceled', exit=1), done(exit=-signal.SIGINT)],
+    ids=['taken', 'before it is taken'],
+)
+def test_a_refresh_stopped_by_a_ctrl_c_is_followed_by_no_other_refresh(drill: Drill, stopped: Completed) -> None:
+    _step_8_estate(drill)
+    drill.stand.answer('pulumi', 'refresh', reply=stopped)
+
+    assert drill.run('8') == cli.STOPPED
+
+    assert len(drill.stand.ran('pulumi', 'refresh')) == 1
+    assert drill.stand.ran('gh', 'workflow') == []
+
+
 def test_a_legacy_cluster_that_does_not_answer_stops_the_run_ahead_of_any_stop(drill: Drill) -> None:
     drill.stand.answer('kubectl', '--context', LEGACY, reply=done(exit=1, err='connection refused'))
 

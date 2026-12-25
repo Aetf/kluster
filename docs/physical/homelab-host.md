@@ -674,8 +674,8 @@ dials with the provider the program built. So every refresh of
 and §3.3 when the stack they name is `physical`. No other stack builds a
 provider that reads a file by path — each is built from values its
 inputs in state carry whole — so a refresh of another stack needs
-nothing on disk, and runs the program only where the provider changed
-since the last `up` of its stack (operations.md §3.5, step 8).
+nothing on disk. A rebuild's refreshes of `k8s-base` and `apps` run the
+program for the kubeconfig copy on `main` (operations.md §3.5, step 8).
 
 **Both paths go into the URI relative to the checkout root.** The URI
 is a provider input and therefore lives in state, so an absolute path
