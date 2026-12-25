@@ -733,13 +733,13 @@ def test_a_record_is_declared_for_each_name_on_internet_and_for_no_other(exposed
 
 
 def test_each_record_is_a_cname_to_the_anchor_the_dns_stack_declares(exposed: Recorder) -> None:
-    """Every name, in every zone, aliases the one cluster anchor, in the primary, so a rebuild moves one record."""
+    """Every name, in every zone, aliases the cluster's front, in the primary, so a rebuild moves no application's record."""
     anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', vip1_v4='203.0.113.20')
     declared = {
         record.fqdn(zone)
         for block in dns_base.blocks(anchors=anchors)
         for record in block.records
-        if record.type == 'A' and record.label == conventions.ANCHOR_CLUSTER
+        if record.type == 'A' and record.label == conventions.FRONT_CLUSTER.label
         for zone in block.zones
     }
 

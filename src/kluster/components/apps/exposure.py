@@ -18,7 +18,7 @@ that says how it is reached, and its component makes one call for it,
     `dialed_names`, which a component that names the port to a client, or
     certifies it, reads;
 -   for each name the exposure publishes (`conventions.routes.public_names`),
-    one CNAME to the cluster anchor in its zone, proxied exactly where its
+    one CNAME to the cluster's front in its zone, proxied exactly where its
     row is (`public_records`).
 
 Each of a row's three fields, `internet`, `lan` and `media`, is one Gateway
@@ -106,7 +106,6 @@ from kluster.lib.k8s import REMOTE_NODE_ENTITY, lb_pool_labels
 from putils import async_output
 
 __all__ = (
-    'CLUSTER_ANCHOR',
     'LB_IPAM_IPS',
     'PORTAL',
     'WORLD_ENTITY',
@@ -757,12 +756,6 @@ def _apex(
     )
 
 
-#: What every public record is a CNAME to: the cluster anchor, which the
-#: `dns` stack declares in the primary zone alone, whatever zone the name is
-#: in (declarative/dns.md §2).
-CLUSTER_ANCHOR = f'{conventions.ANCHOR_CLUSTER}.{conventions.ZONE_PRIMARY}'
-
-
 def _record_comment() -> str:
     """The comment a public record carries on Cloudflare's dashboard, where an operator reading the zone learns which stack holds it: the stack declaring it."""
     return f"an application's name, declared beside the application by the {pulumi.get_stack()} stack"
@@ -775,15 +768,19 @@ def public_records(
     zone_ids: pulumi.Input[Mapping[str, str]],
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
-    """One CNAME to the cluster anchor for each name the exposure publishes, in that name's zone.
+    """One CNAME to the cluster's front for each name the exposure publishes, in that name's zone.
+
+    The front's name, `conventions.FRONT_CLUSTER`, is the target whatever zone
+    the record is in: the `dns` stack declares it in the primary zone alone
+    (declarative/dns.md §2).
 
     The names are `conventions.routes.public_names` over this exposure alone:
     a row by name on `internet` publishes its host in each of its zones, a
     raw port's `Host` its label in the primary, a held row and an
     `Apex` nothing. Each record is proxied exactly where its row is, `Direct`
     and a raw port's host going past the proxy (declarative/dns.md §2), and
-    its TTL is Cloudflare's automatic one: the anchor carries the short TTL a
-    rebuild moves.
+    its TTL is Cloudflare's automatic one: the front's records carry the short
+    TTL an address that moves needs.
 
     :param resource_name: The logical name, which carries the declaring
         component's name; each record's is this with its name.
@@ -795,7 +792,7 @@ def public_records(
     """
     ids = pulumi.Output.from_input(zone_ids)
     for name in public_names((exposure,)):
-        record = cname(name.host, CLUSTER_ANCHOR, unproxied=name.unproxied, comment=_record_comment())
+        record = cname(name.host, conventions.FRONT_CLUSTER.name, unproxied=name.unproxied, comment=_record_comment())
         _ = dns_record(
             f'{resource_name}-record-{record.fqdn(name.zone)}',
             record,

@@ -512,7 +512,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     (physical/state-backend.md §3).
 -   **Anchors are declared in the primary zone only.** An app
     publishing in several zones gets a CNAME in each, and every one of
-    them targets `kluster.hosts.unlimited-code.works`, so an address
+    them targets `kluster.front.unlimited-code.works`, so an address
     that moves changes none of them. The legacy VPS anchor
     `archvps.hosts` is in the primary zone alone for the same reason:
     every CNAME that names the VPS, in every zone, targets that one
@@ -566,7 +566,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     client, whose resolver is alice or bob for every name, gets the
     rule's answer too, and every other device resolves the block
     through the public records.
--   **Apps are CNAMEs to anchors**: `<app>.<zone>` → `kluster.hosts.…`
+-   **Apps are CNAMEs to anchors**: `<app>.<zone>` → `kluster.front.…`
     declared inside the app component. An address that moves touches
     the records of the anchors and of the served apexes, previewed in
     `dns`, and no application's record.
@@ -1088,7 +1088,7 @@ are written.
 
 **Every record derives from the rows** too. The names come through
 `conventions.routes.public_names`: a row on `internet` publishes a
-CNAME to the cluster anchor in each zone it names, proxied, or direct
+CNAME to the cluster's front in each zone it names, proxied, or direct
 with the reason `Direct` carries, and a raw port's `Host` publishes one
 direct, in the primary, needing no reason of its own since a raw port
 cannot cross the proxy. An apex's record is the web origin (§2), in the
@@ -1121,7 +1121,7 @@ listener together with the zone's wildcard listener on the same port
 (cluster-infra.md §2), so such a pod is reached at a raw port, and by
 name through a `PortRedirect` to it (above).
 For each name the exposure publishes (`public_names` over that
-exposure alone) it declares one CNAME to the cluster anchor in the
+exposure alone) it declares one CNAME to the cluster's front in the
 name's zone, proxied exactly where its row is, through the Cloudflare
 provider of the program that declares the exposure and in the zone
 whose identifier the `dns` stack exports as `zone_ids`
@@ -1155,7 +1155,7 @@ site's forward and pinhole for a `SiteForward` port likewise
 
 Per-app cutover falls out of the anchor design: an app's records point
 at `archvps.hosts` until the app is cut, then its component declares
-the same names against `kluster.hosts`, and its `legacy.py` block is
+the same names against `kluster.front`, and its `legacy.py` block is
 deleted (below). DNSControl holds no entry by then: Aetf/dns retired
 at the zones' cutover, before any application migrates.
 

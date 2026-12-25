@@ -250,7 +250,7 @@ def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
     """The anchors, over the addresses the program supplies.
 
     `kluster.front` and `kluster.hosts` both name the cluster's balancer and
-    give one answer; an application's CNAME points to `kluster.hosts`.
+    give one answer; an application's CNAME points to `kluster.front`.
     `vip1.hosts` is the dedicated VIP, which nothing resolves in anger: it is
     there so an operator can name the address without looking it up. It is
     IPv4 only by construction — the VIP is a reserved public IPv4 that OCI
@@ -358,12 +358,12 @@ def _served_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
     """The web origin of a zone the cluster answers at its apex: a copy of the cluster anchor's address records.
 
     The apex is the one name of a site that no row publishes. Where every other
-    name aliases `kluster.hosts`, the apex carries the types and contents of
-    that anchor's records (dns.md §2), so it carries exactly the families the
-    anchor does. It is proxied, as the sites behind it are, and its TTL is
-    the edge's. Every other name a site there answers at is a row's
-    (`conventions.routes`), which `apps` publishes; a label that aliases the
-    apex reaches the Gateway and no route.
+    name aliases `kluster.front`, the apex carries the types and contents of
+    the records of `kluster.hosts`, which gives the same answer (dns.md §2), so
+    it carries exactly the families the balancer does. It is proxied, as the
+    sites behind it are, and its TTL is the edge's. Every other name a site
+    there answers at is a row's (`conventions.routes`), which `apps`
+    publishes; a label that aliases the apex reaches the Gateway and no route.
     """
     return tuple(
         Record(label='@', type=record.type, content=record.content, comment=SERVED_APEX_COMMENT)
