@@ -3901,19 +3901,15 @@ With the setup above:
     can hold step 9 up, as above.
 
     **What such a run asks for.** The workstation holds `.credentials/`
-    and `gh`, as for any run, and the talosconfig at `~/.talos/kluster`,
-    which step 5 reads the new worker with. One that lacks it writes it
-    first: `(umask 077; mkdir -p ~/.talos; mise x uv -- uv run ci-stack
-    physical stack output talosconfig --show-secrets >
-    ~/.talos/kluster)`. Away from the homelab host it also needs, as in
-    any run, an `ssh` to that host that asks for nothing, since the
+    and `gh`, as for any run. Away from the homelab host it also needs,
+    as in any run, an `ssh` to that host that asks for nothing, since the
     reading of the worker's card has no other way there (steps 0 and 5).
-    The opening asks for `clean`, the kit's password
-    and `go`, as below, and for no capacity reading, which licenses a
-    termination alone. The word stands for the whole run. Later steps
-    ask what they ask in any run, but for `accept`. Without the kit the
-    run waits: `etcd-snapshot fetch` takes the kit as well, so nobody
-    can tell yet whether §3.7's snapshot restores.
+    The opening asks for `clean`, the kit's password and `go`, as below,
+    and for no capacity reading, which licenses a termination alone. The
+    word stands for the whole run. Later steps ask what they ask in any
+    run, but for `accept`. Without the kit the run waits: `etcd-snapshot
+    fetch` takes the kit as well, so nobody can tell yet whether §3.7's
+    snapshot restores.
 
     **The point of no return is step 5's `up`**, and not the word. A
     stop of step 0 offers `stand down`, which enables the two workflows,
@@ -4054,16 +4050,30 @@ With the setup above:
     **Step 0: the baseline, and the go.** `drill rebuild 0` freezes the
     two workflows; previews `physical` refreshed with its program run
     and `dns`, `k8s-base` and `apps` refreshed, each expecting no
-    change, so that every later diff is the run's own; takes the
-    baselines; holds the sealing controller to the committed
-    certificate, and every backed claim to `local`; reads what the
-    stores are declared to start from; reads `gateway-health --state`,
-    which is clean where the device holds what is declared, whatever it
-    recorded of its past, since nothing the drill changes reaches
-    it; reads that the homelab host has the A380 where the new worker
-    takes it; reads what Let's Encrypt has issued of late; holds the
-    opening; and copies the claims and the metrics stores a first time.
-    No application stops in it, nor in steps 1 and 2.
+    change, so that every later diff is the run's own; writes the
+    workstation's kubeconfig, `$XDG_CONFIG_HOME/kube/kluster`, and the
+    talosconfig at `~/.talos/kluster` from the outputs of `physical`,
+    over whatever those files held, so that the run opens the cluster and
+    each node with files that are current; takes the baselines; holds
+    the sealing controller to the committed certificate, and every
+    backed claim to `local`; reads what the stores are declared to start
+    from; reads `gateway-health --state`, which is clean where the
+    device holds what is declared, whatever it recorded of its past,
+    since nothing the drill changes reaches it; reads that the homelab
+    host has the A380 where the new worker takes it; reads what Let's
+    Encrypt has issued of late; holds the opening; and copies the claims
+    and the metrics stores a first time. No application stops in it, nor
+    in steps 1 and 2.
+
+    **An output that holds Pulumi's unknown marker is no client file.** A
+    run of `physical` with targets leaves the marker in the outputs it
+    did not compute (framework/pulumi.md §1.4). Step 0 then writes
+    neither file and stops, and `mise x uv -- uv run ci-stack physical
+    up`, with no targets, writes the outputs, after which `drill
+    rebuild` goes on. After an actual loss nothing ahead of the `up` of
+    step 5 can write them, so a file whose output is unknown is left as
+    it is, the drill says so, and the run goes on: step 5 writes both
+    files behind that `up`.
 
     **A run that Let's Encrypt's limit does not carry stops here.** For
     the exact set of names of each certificate that a bootstrap orders,
@@ -4096,11 +4106,13 @@ With the setup above:
 
     **After an actual loss, step 0 reads the loss first**, and that
     nothing holds the reserved IP or the node volume. Then it freezes
-    the workflows, previews `dns` alone, takes the baselines that
-    outlive the cluster, reads `gateway-health --state` and the A380 as
-    in any run, and holds the opening. It copies nothing. The programs of
-    `k8s-base` and `apps` read the cluster, and a preview of `physical`
-    would plan the loss itself, which step 5 holds to the scope.
+    the workflows, previews `dns` alone, writes the kubeconfig and the
+    talosconfig, with the second of which step 5 resets the old worker
+    and waits for the new one, takes the baselines that outlive the
+    cluster, reads `gateway-health --state` and the A380 as in any run,
+    and holds the opening. It copies nothing. The programs of `k8s-base`
+    and `apps` read the cluster, and a preview of `physical` would plan
+    the loss itself, which step 5 holds to the scope.
 
     **The claims and the metrics stores are copied here a first time**,
     while the applications run, so that the last copies of step 3, which
@@ -4496,6 +4508,13 @@ With the setup above:
 
     Any other failure of the `up` stops the step at once.
 
+    **Without a talosconfig, the drill neither resets the old worker nor
+    hears the new one**, and after an actual loss step 0 can have left
+    none. The step goes on without the reset. An `up` that did not reach
+    the new worker is then waited for to the end of the 30 minutes, where
+    the step stops, and `drill rebuild` runs the `up` again, over an
+    entry that has expired by then.
+
     **An `up` that failed at the new domain's start leaves that domain
     defined on the host**, and `physical`'s state without it, so every
     later `up` fails at defining another. After an `up` that failed, the
@@ -4524,6 +4543,12 @@ With the setup above:
     the volumes' create, `can't find storage pool …`, and the drill has no
     way on.
 
+    **Behind the `up`, the drill writes the workstation's kubeconfig and
+    talosconfig again**, as step 0 wrote them, since the `up` issues the
+    kubeconfig anew, and after an actual loss there may have been no
+    file until here. Every reading behind that `up` is made with these
+    files, that of the worker's disk first.
+
     The new disk is created at the capacity `HOMELAB_DISK_GIB` declares
     (physical/homelab-host.md §1), so the worker needs no reboot to grow
     into it, and the drill holds its `EPHEMERAL` to 4 GiB less, within a
@@ -4550,26 +4575,22 @@ With the setup above:
 
     **Step 7: the readings that need no network plugin,**
     physical/gateway-cutover.md §8.1 on the rebuilt cluster. `drill
-    rebuild 7` writes the workstation's kubeconfig,
-    `$XDG_CONFIG_HOME/kube/kluster`, again from `physical`'s
-    `kubeconfig` output, and the talosconfig at `~/.talos/kluster` from
-    its `talosconfig` output, and reads: `version` answers from every
-    node at the pin; the worker's link-local is the convention's, and
-    the worker holds `worker_gua`; the etcd fsync item reads every
-    control plane, every boot volume being new, and prints each one's
-    figures, a diagnostic recorded on the rebuild's issue beside its
-    baseline: no figure fails the item, and a control plane it did not
-    read is no reading (declarative/physical.md §6);
-    the fronts item of the same section passes, an anonymous `GET
-    /version` on 6443 reading `401` at each of the balancer's addresses,
-    from a host that is no cluster member and reaches the internet in
-    each family, taken directly and never through an HTTP proxy, the
-    IPv4 address under the cluster's CA and the IPv6 address with
-    verification off, so the drill runs from such a host; the node
-    volume's first item passes, its `ids` compared with the baseline by
-    the rule below; `u-storage` is ready on every node; and the node
-    label sits on `cp1`. The volume's other items ran at bring-up and
-    are not repeated.
+    rebuild 7` reads: `version` answers from every node at the pin; the
+    worker's link-local is the convention's, and the worker holds
+    `worker_gua`; the etcd fsync item reads every control plane, every
+    boot volume being new, and prints each one's figures, a diagnostic
+    recorded on the rebuild's issue beside its baseline: no figure fails
+    the item, and a control plane it did not read is no reading
+    (declarative/physical.md §6); the fronts item of the same section
+    passes, an anonymous `GET /version` on 6443 reading `401` at each of
+    the balancer's addresses, from a host that is no cluster member and
+    reaches the internet in each family, taken directly and never
+    through an HTTP proxy, the IPv4 address under the cluster's CA and
+    the IPv6 address with verification off, so the drill runs from such
+    a host; the node volume's first item passes, its `ids` compared with
+    the baseline by the rule below; `u-storage` is ready on every node;
+    and the node label sits on `cp1`. The volume's other items ran at
+    bring-up and are not repeated.
 
     The comparison passes where both readings find one partition with
     the same partition UUID, and the rebuilt node holds a filesystem

@@ -51,6 +51,8 @@ from functools import cache
 from pathlib import Path
 from typing import Annotated, Any, cast
 
+from pulumi.runtime import rpc
+
 from kluster import conventions
 from kluster.conventions import schedule
 from kluster.lib import Refused, stack_addresses, versions, workstation
@@ -768,7 +770,7 @@ def _keep_state(ctx: Context) -> Verdict:
     if not export.ok:
         ctx.note(readings.failed(export, 'the export of physical').why)
         return NO_READING
-    _write_secret(ctx.checkout / STATE_KEPT, export.out)
+    _ = workstation.write(ctx.checkout / STATE_KEPT, export.out)
     ctx.note(f"kept `physical`'s state in {STATE_KEPT}")
     return PASS
 
@@ -2213,6 +2215,60 @@ def _up_replacing(ctx: Context) -> Completed | Verdict:
     return ctx.pulumi(PHYSICAL, 'up', '--diff', *replace, '--yes', mode=Mode.SHOWN)
 
 
+def _client_outputs(ctx: Context) -> dict[str, tuple[Path, str]] | None:
+    """Each client file by its output of `physical`, with what the output holds; None, said, where one is not read."""
+    held: dict[str, tuple[Path, str]] = {}
+    for name, path in (
+        (conventions.PHYSICAL_OUTPUTS.kubeconfig, ctx.kubeconfig),
+        (conventions.PHYSICAL_OUTPUTS.talosconfig, ctx.talosconfig),
+    ):
+        done = ctx.pulumi(PHYSICAL, 'stack', 'output', name, '--show-secrets', secret=True)
+        if not done.ok or not done.out.strip():
+            ctx.note(f'the {name} output was not read: {done.said}')
+            return None
+        held[name] = path, done.out
+    return held
+
+
+def _unknown(held: Mapping[str, tuple[Path, str]]) -> list[str]:
+    """The outputs of `held` that hold Pulumi's unknown marker, which `stack output` prints as it prints a value."""
+    return [name for name, (_, text) in held.items() if text.strip() == rpc.UNKNOWN]
+
+
+def _clients(ctx: Context) -> Verdict:
+    """The workstation's kubeconfig and talosconfig, written from the outputs of `physical` over whatever they held; neither where one is unknown."""
+    if (held := _client_outputs(ctx)) is None:
+        return FAIL
+    if unknown := _unknown(held):
+        ctx.note(
+            f"neither client file is written: Pulumi's unknown marker stands in {' and '.join(unknown)}, which a run of "
+            '`physical` with targets leaves there. `mise x uv -- uv run ci-stack physical up`, with no targets, writes '
+            'the outputs, and `drill rebuild` then goes on'
+        )
+        return FAIL
+    for path, text in held.values():
+        ctx.note(f'wrote {workstation.write(path, text)}')
+    return PASS
+
+
+def _clients_after_a_loss(ctx: Context) -> Verdict:
+    """The two files as `_clients` writes them, but one whose output is unknown left as it is: with the cluster lost, no `up` ahead of step 5 writes the output."""
+    if (held := _client_outputs(ctx)) is None:
+        return FAIL
+    unknown = _unknown(held)
+    for name, (path, text) in held.items():
+        if name in unknown:
+            left = (
+                'is left as it is'
+                if path.exists()
+                else 'is not there, and stays so until step 5 has rebuilt the cluster'
+            )
+            ctx.note(f"{path} {left}: the {name} output holds Pulumi's unknown marker")
+        else:
+            ctx.note(f'wrote {workstation.write(path, text)}')
+    return PASS
+
+
 #: What a system disk holds beside EPHEMERAL, in GiB: the image's boot
 #: partitions, for UEFI and for BIOS alike. Talos deletes the set the machine
 #: does not boot from and makes STATE in the room it leaves, and EPHEMERAL
@@ -2279,27 +2335,6 @@ def _nothing_else_moved(ctx: Context) -> Verdict:
 # --------------------------------------------------------------------------
 # Step 7: the readings that need no network plugin.
 # --------------------------------------------------------------------------
-
-
-def _write_secret(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch(mode=0o600)
-    path.chmod(0o600)
-    _ = path.write_text(text)
-
-
-def _clients(ctx: Context) -> Verdict:
-    for name, path in (
-        (conventions.PHYSICAL_OUTPUTS.kubeconfig, ctx.kubeconfig),
-        (conventions.PHYSICAL_OUTPUTS.talosconfig, ctx.talosconfig),
-    ):
-        done = ctx.pulumi(PHYSICAL, 'stack', 'output', name, '--show-secrets', secret=True)
-        if not done.ok or not done.out.strip():
-            ctx.note(f'the {name} output was not read: {done.said}')
-            return FAIL
-        _write_secret(path, done.out)
-        ctx.note(f'wrote {path}')
-    return PASS
 
 
 def _talos_pin(ctx: Context) -> str:
@@ -3489,6 +3524,10 @@ STEPS: tuple[Step, ...] = (
             Part('left', _nothing_holds_on, only=RunMode.LOSS),
             Part('freeze', _freeze),
             Part('converged', _converged),
+            # The baselines open the cluster with these files, and step 5 resets the old worker with the second.
+            # Behind its `up` that step writes both again.
+            Part('clients', _clients, only=RunMode.DELIBERATE),
+            Part('clients', _clients_after_a_loss, only=RunMode.LOSS),
             Part('baselines', _take_baselines),
             Part('sealing', _serves_committed, only=RunMode.DELIBERATE),
             Part('declared', _declared, only=RunMode.DELIBERATE),
@@ -3532,7 +3571,18 @@ STEPS: tuple[Step, ...] = (
         (Part('refresh', _refresh_loss), Part('recorded', _loss_recorded)),
         on_stop=_past_the_loss,
     ),
-    Step('5', 'the rebuild', (Part('rebuild', _rebuild), Part('ephemeral', _ephemeral)), on_stop=_past_the_loss),
+    Step(
+        '5',
+        'the rebuild',
+        (
+            Part('rebuild', _rebuild),
+            # Ahead of every reading of the new cluster and its nodes: the `up` has issued the kubeconfig anew, and
+            # after an actual loss there may have been no file until now.
+            Part('clients', _clients),
+            Part('ephemeral', _ephemeral),
+        ),
+        on_stop=_past_the_loss,
+    ),
     Step(
         STEP_6,
         '`physical` converges',
@@ -3546,7 +3596,6 @@ STEPS: tuple[Step, ...] = (
         '7',
         'the readings that need no network plugin',
         (
-            Part('clients', _clients),
             Part('versions', _versions),
             Part('link-local', _link),
             Part('etcd', _etcd),

@@ -41,6 +41,7 @@ from committed_stack_files import StackFiles
 from engine_urns import engine_urns
 from mock_monitor import declaring
 from physical_installation import install
+from pulumi.runtime import rpc
 
 from kluster import conventions
 from kluster.components import certificates
@@ -441,6 +442,8 @@ def estate() -> Estate:
     for name, value in outputs.items():
         stand.answer('pulumi', 'stack', 'output', name, reply=done(value + '\n'))
     stand.answer('pulumi', 'stack', 'output', '--json', '--show-secrets', reply=done(json.dumps({'keys': SECRET})))
+    for name in (conventions.PHYSICAL_OUTPUTS.kubeconfig, conventions.PHYSICAL_OUTPUTS.talosconfig):
+        stand.answer('pulumi', 'stack', 'output', name, '--show-secrets', reply=done(f'{name}: {SECRET}\n'))
     stand.answer('pulumi', 'stack', 'output', 'node_private_ips', '--json', reply=done(json.dumps(NODES)))
     anchors = {
         readings.ANCHORS[0]: '203.0.113.10\n',
@@ -2468,6 +2471,42 @@ def test_a_cluster_that_is_lost_is_admitted_and_nothing_of_it_is_read(drill: Dri
     assert any('declares each store to start from' in each for each in _unjudged(drill))
 
 
+@pytest.mark.parametrize('loss', [False, True], ids=['a deliberate run', 'after a loss'])
+def test_step_0_leaves_this_workstation_the_files_that_open_the_cluster_now(drill: Drill, loss: bool) -> None:
+    home = drill.checkout / 'home'
+    home.mkdir(exist_ok=True)
+    _ = (home / 'talosconfig').write_text('of the cluster before this one')
+    if loss:
+        _lose(drill)
+
+    assert drill.run('0', loss=loss) == cli.DONE
+
+    for name in ('kubeconfig', 'talosconfig'):
+        assert SECRET in (home / name).read_text()
+        assert (home / name).stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize('loss', [False, True], ids=['a deliberate run', 'after a loss'])
+def test_pulumis_unknown_marker_is_written_over_no_client_file(drill: Drill, loss: bool) -> None:
+    outputs = conventions.PHYSICAL_OUTPUTS
+    drill.stand.answer(
+        'pulumi', 'stack', 'output', outputs.kubeconfig, '--show-secrets', reply=done(f'{rpc.UNKNOWN}\n')
+    )
+    home = drill.checkout / 'home'
+    home.mkdir(exist_ok=True)
+    for name in ('kubeconfig', 'talosconfig'):
+        _ = (home / name).write_text('held')
+    if loss:
+        _lose(drill)
+
+    # After a loss nothing ahead of step 5 could write the output, so a refusal would have no way on.
+    assert drill.run('0', loss=loss) == (cli.DONE if loss else cli.STOPPED)
+
+    assert (home / 'kubeconfig').read_text() == 'held'
+    assert (SECRET in (home / 'talosconfig').read_text()) is loss
+    assert any('ci-stack physical up' in line for line in drill.said) is not loss
+
+
 def _unjudged(drill: Drill) -> list[str]:
     return cast('list[str]', drill.record().fact(steps.NOT_JUDGED) or [])
 
@@ -3109,8 +3148,8 @@ def test_a_value_printed_under_show_secrets_never_reaches_the_run_directory(dril
             reply=done(f'kubeconfig: {SECRET}\n', err=f'warning {SECRET}'),
         )
     assert drill.run('0') == cli.DONE
-    drill.passed('1', '2', '3', '4', '5', '6')
-    _ = drill.run('7')
+    drill.passed('1', '2', '3', '4')
+    _ = drill.run('5')
 
     written = drill.transcripts()
     assert written, 'the run wrote nothing to look through'
@@ -3346,6 +3385,22 @@ def test_the_workers_ephemeral_is_held_to_the_declared_disk(drill: Drill, gib: i
     _ = drill.run()
 
     assert drill.record().verdict('5') is verdict
+
+
+def test_step_5_writes_the_client_files_ahead_of_its_reading_of_the_new_worker(drill: Drill) -> None:
+    """A loss can leave this workstation no talosconfig, and the step is then the first that can write one."""
+    talosconfig = drill.checkout / 'home' / 'talosconfig'
+    drill.passed('0', '1', '2', '3', '4')
+    drill.state.resources = [each | {'protect': False} for each in drill.state.resources]
+
+    def ephemeral(_: tuple[str, ...]) -> Completed:
+        if not talosconfig.exists():
+            return done(exit=1, err='failed to determine endpoints')
+        return done(json.dumps({'spec': {'size': (conventions.HOMELAB_DISK_GIB - 4) << 30}}))
+
+    drill.stand.answer('talosctl', 'get', 'volumestatus', reply=ephemeral)
+
+    assert drill.run('5') == cli.DONE
 
 
 @pytest.mark.parametrize(
@@ -3594,7 +3649,7 @@ def test_an_empty_outside_never_compares_equal_to_an_empty_baseline() -> None:
 
 def _slow_disks(drill: Drill) -> None:
     """Steps 0 to 6 and step 7's parts ahead of the etcd item passed, on control planes whose disks stall etcd."""
-    drill.passed('0', '1', '2', '3', '4', '5', '6', parts={'7': ['clients', 'versions', 'link-local']})
+    drill.passed('0', '1', '2', '3', '4', '5', '6', parts={'7': ['versions', 'link-local']})
     drill.stand.answer(
         'kubectl', 'get', 'nodes', '-l', steps.CONTROL_PLANE_LABEL, reply=done(' '.join(conventions.CLOUD_NODES))
     )
