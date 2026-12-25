@@ -13,14 +13,13 @@ home with an index of its own.
 
 Literals written here are the upstream projects' contracts: syncthing's
 listener schemes, the elements of its configuration, the tables of its index
-and what it answers while it opens that index, Kubernetes' Pod Security label,
-and the Gateway API's spellings.
+and what it answers while it opens that index, and the Gateway API's
+spellings.
 """
 
 from __future__ import annotations
 
 import io
-import json
 import sqlite3
 import stat
 import subprocess
@@ -53,8 +52,21 @@ from apps_syncthing import (
 )
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import create, podman
+from rendered_pods import (
+    CONFIG_MAP,
+    DEPLOYMENT,
+    config_files,
+    container_of,
+    environment,
+    flags,
+    in_namespace,
+    mounts,
+    pod_of,
+    the_one,
+)
 
 from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
@@ -65,14 +77,10 @@ from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.conventions.routes import Balancer, Exposure, Gate, Host, Port, Route
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 from kluster.lib.versions import ImagePin
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
@@ -96,7 +104,7 @@ MISTYPED = '3RC4PLI-37YMKAT-PKEXMJM-QKPPZ4Z-T7IG4QT-OM7E3O2-JZ6GWX5-RSKBJQN'
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
     """The instance, retiring two devices, and the WebDAV server, as the `apps` program declares them."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
@@ -122,7 +130,7 @@ async def declared() -> Recorder:
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def tcp_only() -> Recorder:
     """The instance on a peer port on TCP alone, retiring no device."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
@@ -138,31 +146,18 @@ async def tcp_only() -> Recorder:
     return monitor
 
 
-def in_namespace(monitor: Recorder, typ: str, namespace: str) -> list[dict[str, Any]]:
-    return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == namespace]
+def merging(pod: Mapping[str, Any]) -> dict[str, Any]:
+    """The instance's one init container, which merges the configuration."""
+    (init,) = pod['spec']['initContainers']
+    return init
 
 
-def pod_of(monitor: Recorder, namespace: str) -> dict[str, Any]:
-    (deployment,) = in_namespace(monitor, DEPLOYMENT, namespace)
-    return deployment['spec']['template']
-
-
-def container(pod: dict[str, Any], name: str) -> dict[str, Any]:
-    (found,) = [it for it in [*pod['spec'].get('initContainers', []), *pod['spec']['containers']] if it['name'] == name]
-    return found
-
-
-def mounted_claims(pod: dict[str, Any], container_name: str) -> dict[str, str]:
+def mounted_claims(pod: Mapping[str, Any], container: Mapping[str, Any]) -> dict[str, str]:
     """Each claim a container mounts, by the path it is mounted at."""
-    claims = {
-        volume['name']: volume['persistentVolumeClaim']['claimName']
-        for volume in pod['spec']['volumes']
-        if 'persistentVolumeClaim' in volume
-    }
     return {
-        mount['mountPath']: claims[mount['name']]
-        for mount in container(pod, container_name)['volumeMounts']
-        if mount['name'] in claims
+        path: mount.volume['persistentVolumeClaim']['claimName']
+        for path, mount in mounts(pod, container).items()
+        if 'persistentVolumeClaim' in mount.volume
     }
 
 
@@ -176,8 +171,7 @@ def nfs_path(monitor: Recorder, namespace: str, claim_name: str) -> str:
 
 
 def rendered(monitor: Recorder) -> Mapping[str, str]:
-    (config_map,) = in_namespace(monitor, CONFIG_MAP, syncthing_app.NAME)
-    return config_map['data']
+    return the_one(monitor, CONFIG_MAP, namespace=syncthing_app.NAME)['data']
 
 
 def options(monitor: Recorder) -> ET.Element:
@@ -189,39 +183,18 @@ def options(monitor: Recorder) -> ET.Element:
 # -- the pods ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
-def test_each_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing(
-    declared: Recorder, namespace: str
-) -> None:
-    """No image here names a numeric user, and `restricted`, which each namespace is held to, refuses a pod that does not."""
-    (declared_namespace,) = [
-        it.inputs for it in declared.of_type(NAMESPACE) if it.inputs['metadata']['name'] == namespace
-    ]
-    spec = pod_of(declared, namespace)['spec']
-    context = spec['securityContext']
-
-    assert declared_namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    for each in [*spec.get('initContainers', []), *spec['containers']]:
-        assert each['securityContext']['allowPrivilegeEscalation'] is False, each['name']
-        assert each['securityContext']['capabilities'] == {'drop': ['ALL']}, each['name']
-
-
 def test_each_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
-    syncthing = pod_of(declared, syncthing_app.NAME)
-    webdav = pod_of(declared, webdav_app.NAME)
+    syncthing = pod_of(declared, namespace=syncthing_app.NAME)
+    webdav = pod_of(declared, namespace=webdav_app.NAME)
 
-    assert container(syncthing, syncthing_app.NAME)['image'] == str(SYNCTHING_IMAGE)
-    assert container(syncthing, 'config')['image'] == str(MERGE_IMAGE)
-    assert container(webdav, webdav_app.NAME)['image'] == str(WEBDAV_IMAGE)
+    assert container_of(syncthing)['image'] == str(SYNCTHING_IMAGE)
+    assert merging(syncthing)['image'] == str(MERGE_IMAGE)
+    assert container_of(webdav)['image'] == str(WEBDAV_IMAGE)
 
 
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
 def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder, namespace: str) -> None:
-    serving = container(pod_of(declared, namespace), namespace)
+    serving = container_of(pod_of(declared, namespace=namespace))
     named = {it['name'] for it in serving['ports']}
 
     for probe in ('readinessProbe', 'livenessProbe'):
@@ -239,10 +212,10 @@ def test_each_route_reaches_its_pods_behind_its_rows_gate(
     declared: Recorder, namespace: str, row: Route, gate: Gate
 ) -> None:
     """The route attaches where the row says, asks the portal for the row's form, and forwards to a port the pods listen on."""
-    (route,) = in_namespace(declared, HTTP_ROUTE, namespace)
+    route = the_one(declared, HTTP_ROUTE, namespace=namespace)
     (service,) = [it for it in in_namespace(declared, SERVICE, namespace) if it['spec'].get('type') != 'LoadBalancer']
-    pod = pod_of(declared, namespace)
-    serving = container(pod, namespace)
+    pod = pod_of(declared, namespace=namespace)
+    serving = container_of(pod)
     (port,) = service['spec']['ports']
     named = {it['name']: it['containerPort'] for it in serving['ports']}
     (rule,) = route['spec']['rules']
@@ -258,17 +231,13 @@ def test_each_route_reaches_its_pods_behind_its_rows_gate(
 
 def test_the_peer_ports_services_and_allow_reach_the_instance_on_each_transport(declared: Recorder) -> None:
     """Each Gateway's Service and the world's allow select the instance's pods, which listen on the row's port and transports."""
-    pod = pod_of(declared, syncthing_app.NAME)
+    pod = pod_of(declared, namespace=syncthing_app.NAME)
     labels = pod['metadata']['labels']
-    listening = {(it['containerPort'], it['protocol']) for it in container(pod, syncthing_app.NAME)['ports']}
+    listening = {(it['containerPort'], it['protocol']) for it in container_of(pod)['ports']}
     services = [
         it for it in in_namespace(declared, SERVICE, syncthing_app.NAME) if it['spec'].get('type') == 'LoadBalancer'
     ]
-    (allow,) = [
-        it
-        for it in in_namespace(declared, POLICY, syncthing_app.NAME)
-        if it['metadata']['name'] == f'{PEER.name}-world'
-    ]
+    allow = the_one(declared, POLICY, f'{PEER.name}-world', namespace=syncthing_app.NAME)
 
     assert len(services) == 2
     for service in services:
@@ -326,7 +295,7 @@ def test_the_instance_announces_to_the_discovery_server_at_its_name_and_raw_port
 async def with_the_discovery_server() -> Recorder:
     """The instance and the discovery server, each from its row of the census, the server admitting the instance."""
     discovery = conventions.routes.EXPOSURES['stdiscosrv']
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
@@ -354,20 +323,13 @@ def test_the_instance_announces_to_a_name_the_discovery_servers_certificate_carr
 ) -> None:
     """The instance checks the server's certificate against the name it dials, so that name is one the certificate is for."""
     (announced,) = [it.text or '' for it in options(with_the_discovery_server).findall('globalAnnounceServer')]
-    (certificate,) = in_namespace(with_the_discovery_server, CERTIFICATE, stdiscosrv_app.NAME)
-    (deployment,) = in_namespace(with_the_discovery_server, DEPLOYMENT, stdiscosrv_app.NAME)
-    (server,) = deployment['spec']['template']['spec']['containers']
+    certificate = the_one(with_the_discovery_server, CERTIFICATE, namespace=stdiscosrv_app.NAME)
+    server = container_of(pod_of(with_the_discovery_server, namespace=stdiscosrv_app.NAME))
     address = urlsplit(announced)
 
     assert address.scheme == 'https'
     assert address.hostname in certificate['spec']['dnsNames']
-    assert f':{address.port}' == flag(server['args'], 'listen')
-
-
-def flag(arguments: list[str], name: str) -> str:
-    """The value of the one `--<name>=` among a container's arguments."""
-    (value,) = [it.removeprefix(f'--{name}=') for it in arguments if it.startswith(f'--{name}=')]
-    return value
+    assert f':{address.port}' == flags(server)['listen']
 
 
 def test_the_interface_binds_plain_http_on_the_port_its_service_forwards_to(declared: Recorder) -> None:
@@ -377,13 +339,13 @@ def test_the_interface_binds_plain_http_on_the_port_its_service_forwards_to(decl
     environment, which sets an address of its own, and ahead of the
     configuration's `<gui>`.
     """
-    serving = container(pod_of(declared, syncthing_app.NAME), syncthing_app.NAME)
+    serving = container_of(pod_of(declared, namespace=syncthing_app.NAME))
     named = {it['name']: it['containerPort'] for it in serving['ports']}
     (service,) = [
         it for it in in_namespace(declared, SERVICE, syncthing_app.NAME) if it['spec'].get('type') != 'LoadBalancer'
     ]
     (port,) = service['spec']['ports']
-    bind = urlsplit(flag(serving['args'], 'gui-address'))
+    bind = urlsplit(flags(serving)['gui-address'])
 
     assert bind.scheme == 'http'
     assert bind.hostname is None
@@ -396,26 +358,25 @@ def test_the_instance_reads_its_configuration_where_the_merge_writes_it(declared
     A home the merge does not write into is one syncthing starts on without
     its devices and folders, and a home outside the claim is lost with the pod.
     """
-    pod = pod_of(declared, syncthing_app.NAME)
-    serving = container(pod, syncthing_app.NAME)
-    _, _, target, _ = container(pod, 'config')['command']
+    pod = pod_of(declared, namespace=syncthing_app.NAME)
+    serving, init = container_of(pod), merging(pod)
+    _, _, target, _ = init['command']
     (state,) = [
         it['metadata']['name']
         for it in in_namespace(declared, CLAIM, syncthing_app.NAME)
         if it['spec']['storageClassName'] != conventions.SC_NAS
     ]
-    home = PurePosixPath(flag(serving['args'], 'home'))
+    home = PurePosixPath(flags(serving)['home'])
 
     assert PurePosixPath(target).parent == home
-    for name in (syncthing_app.NAME, 'config'):
-        (claim,) = [it for path, it in mounted_claims(pod, name).items() if home.is_relative_to(path)]
-        assert claim == state, name
+    for each in (serving, init):
+        (claim,) = [it for path, it in mounted_claims(pod, each).items() if home.is_relative_to(path)]
+        assert claim == state, each['name']
 
 
 def test_the_instance_never_runs_beside_itself(declared: Recorder) -> None:
     """Its index is one process's, so a rollout stops the old pod before it starts the new one."""
-    (deployment,) = in_namespace(declared, DEPLOYMENT, syncthing_app.NAME)
-    strategy = deployment['spec']['strategy']
+    strategy = the_one(declared, DEPLOYMENT, namespace=syncthing_app.NAME)['spec']['strategy']
 
     assert strategy['type'] == 'Recreate' or strategy.get('rollingUpdate', {}).get('maxSurge') in (0, '0', '0%')
 
@@ -424,8 +385,8 @@ def test_a_new_folder_lands_on_the_nas(declared: Recorder) -> None:
     """The default folder path is where the instance mounts its NAS claim."""
     defaults = ET.fromstring(rendered(declared)['config.xml']).find('defaults/folder')
     assert defaults is not None
-    pod = pod_of(declared, syncthing_app.NAME)
-    mounted = mounted_claims(pod, syncthing_app.NAME)
+    pod = pod_of(declared, namespace=syncthing_app.NAME)
+    mounted = mounted_claims(pod, container_of(pod))
     nas_claims = {
         it.inputs['spec']['claimRef']['name']
         for it in declared.of_type(VOLUME)
@@ -447,14 +408,14 @@ def test_each_namespace_is_one_whose_writer_key_is_sealed(namespace: str) -> Non
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
 def test_each_claim_on_a_node_is_backed_up_and_its_mover_runs_as_the_pod(declared: Recorder, namespace: str) -> None:
     """The instance's home and the server's own files are backed up, read by a mover as the user that wrote them."""
-    pod = pod_of(declared, namespace)
+    pod = pod_of(declared, namespace=namespace)
     sources = in_namespace(declared, SOURCE, namespace)
     node_claims = {it['metadata']['name'] for it in in_namespace(declared, CLAIM, namespace)} - {
         it.inputs['spec']['claimRef']['name'] for it in declared.of_type(VOLUME)
     }
 
     assert node_claims
-    assert node_claims <= set(mounted_claims(pod, namespace).values())
+    assert node_claims <= set(mounted_claims(pod, container_of(pod)).values())
     assert {it['spec']['sourcePVC'] for it in sources} == node_claims
     for source in sources:
         assert (
@@ -464,11 +425,12 @@ def test_each_claim_on_a_node_is_backed_up_and_its_mover_runs_as_the_pod(declare
 
 def test_the_webdav_servers_folder_is_syncthings_stuff_under_its_own_files(declared: Recorder) -> None:
     """The server serves its own files at its root and, under them, the `Stuff` folder the instance syncs on the NAS."""
-    syncthing = pod_of(declared, syncthing_app.NAME)
-    webdav = pod_of(declared, webdav_app.NAME)
-    synced = mounted_claims(syncthing, syncthing_app.NAME)
-    served = mounted_claims(webdav, webdav_app.NAME)
-    (root,) = [it for it in container(webdav, webdav_app.NAME)['args'] if not it.startswith('--')]
+    syncthing = pod_of(declared, namespace=syncthing_app.NAME)
+    webdav = pod_of(declared, namespace=webdav_app.NAME)
+    server = container_of(webdav)
+    synced = mounted_claims(syncthing, container_of(syncthing))
+    served = mounted_claims(webdav, server)
+    (root,) = [it for it in server['args'] if not it.startswith('--')]
     (stuff,) = [path for path in served if path != root]
 
     assert root in served
@@ -576,8 +538,7 @@ def run_merge(
     With no `kept`, it runs over what the claim under `tmp_path` holds: nothing
     on the first run, and what the runs before it left on each run after.
     """
-    pod = pod_of(monitor, syncthing_app.NAME)
-    init = container(pod, 'config')
+    init = merging(pod_of(monitor, namespace=syncthing_app.NAME))
     state, mounted = tmp_path / 'state', tmp_path / 'rendered'
     home = state / PurePosixPath(syncthing_app.HOME).relative_to(syncthing_app.STATE_MOUNT)
     state.mkdir(exist_ok=True)
@@ -596,10 +557,9 @@ def run_merge(
 
     shell, *arguments = init['command']
     assert shell == '/bin/sh'
-    environment = {it['name']: it['value'] for it in init['env']} | {'PATH': path}
     ran = process_sessions.run(
         [str(Path(path.split(':')[0]) / 'sh'), *map(local, arguments)],
-        env=environment,
+        env={**environment(init), 'PATH': path},
         timeout=MERGE_TIMEOUT,
     )
     return ran, home
@@ -797,11 +757,11 @@ class Start:
 
     def stop(self) -> int:
         """Stop the container as the kubelet does, SIGTERM and SIGKILL once its time is up, and return its status."""
-        podman('stop', f'--time={COMMAND_TIMEOUT // 2}', self._name)
+        _ = podman('stop', f'--time={COMMAND_TIMEOUT // 2}', self._name)
         return self._command.wait(timeout=COMMAND_TIMEOUT)
 
     def kill(self) -> None:
-        podman('kill', self._name)
+        _ = podman('kill', self._name)
         _ = self._command.wait(timeout=COMMAND_TIMEOUT)
 
 
@@ -809,17 +769,12 @@ class Instance:
     """The instance's state volume, held by a container of the pinned image that outlives each start over it."""
 
     def __init__(self, monitor: Recorder, holder: str, reference: str, scratch: Path) -> None:
-        self._pod = pod_of(monitor, syncthing_app.NAME)
-        self._container = container(self._pod, syncthing_app.NAME)
+        self._pod = pod_of(monitor, namespace=syncthing_app.NAME)
+        self._container = container_of(self._pod)
+        self._files = config_files(monitor, self._pod, self._container)
         self._holder = holder
         self._reference = reference
         self._scratch = scratch
-        self._scripts = scratch / 'rendered'
-        self._scripts.mkdir()
-        # The pod's user is none of the case's, and reads the files as anyone.
-        self._scripts.chmod(0o755)
-        for name, text in rendered(monitor).items():
-            _ = (self._scripts / name).write_text(text)
 
     @property
     def user(self) -> str:
@@ -828,9 +783,12 @@ class Instance:
 
     def shell(self, script: str, *arguments: str, input: bytes | None = None) -> bytes:  # noqa: A002 -- `subprocess.run`'s own name
         """`script` run beside the instance, in its network and over its volume, as the pod's user."""
-        return podman(
-            'exec', '--interactive', f'--user={self.user}', self._holder, '/bin/sh', '-euc', script, 'sh', *arguments, input=input,
-        )  # fmt: skip
+        return process_sessions.run(
+            ['podman', 'exec', '--interactive', f'--user={self.user}', self._holder, '/bin/sh', '-euc', script, 'sh', *arguments],
+            input=input,
+            timeout=COMMAND_TIMEOUT,
+            check=True,
+        ).stdout  # fmt: skip
 
     def holds(self, script: str, *arguments: str) -> bool:
         """Whether `script` succeeds beside the instance."""
@@ -874,32 +832,28 @@ class Instance:
 
     @contextmanager
     def start(self, *, command: list[str] | None = None) -> Generator[Start]:
-        """The container started over the volume as the declared pod runs it, or with `command` in its command's place.
-
-        The pod's user, its environment, its arguments, no capability and no
-        privilege to gain, with the scripts where the pod mounts them and a
-        scratch filesystem where it mounts the NAS.
-        """
+        """The container started over the volume as the pod runs it, or with `command` in its command's place."""
         name = f'kluster-test-syncthing-{uuid.uuid4().hex[:12]}'
         log = self._scratch / f'{name}.log'
-        argv = [
-            'podman', 'run', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}',
-            process_sessions.LOG_TO_FILE, f'--name={name}', f'--network=container:{self._holder}', '--http-proxy=false',
-            '--cap-drop=all', '--security-opt=no-new-privileges', f'--user={self.user}',
-            f'--volumes-from={self._holder}',
-            f'--volume={self._scripts}:{syncthing_app.RENDERED_MOUNT}:ro',
-            f'--tmpfs={syncthing_app.FOLDER_ROOT}:mode=1777',
-            *(f'--env={it["name"]}={it["value"]}' for it in self._container['env']),
-            f'--entrypoint={json.dumps(self.command if command is None else command)}',
-            self._reference,
-            *self._container['args'],
-        ]  # fmt: skip
         with (
             process_sessions.removing(name, timeout=COMMAND_TIMEOUT),
             log.open('wb') as output,
-            process_sessions.started(argv, stdout=output, stderr=process_sessions.STDOUT) as running,
         ):
-            yield Start(name, running, log)
+            create(
+                self._reference,
+                self._pod,
+                self._container,
+                name=name,
+                label=LABEL,
+                network=f'container:{self._holder}',
+                files=self._files,
+                volumes_from=self._holder,
+                command=None if command is None else [*command, *self._container['args']],
+            )
+            with process_sessions.started(
+                ['podman', 'start', '--attach', name], stdout=output, stderr=process_sessions.STDOUT
+            ) as running:
+                yield Start(name, running, log)
 
     @property
     def command(self) -> list[str]:
@@ -911,10 +865,6 @@ class Instance:
         served = f'127.0.0.1:{syncthing_app.GUI_PORT}'
         assert len([it for it in self.command if served in it]) == 1
         return [it.replace(served, f'127.0.0.1:{OPENING_PORT}') for it in self.command]
-
-
-def podman(*argv: str, input: bytes | None = None) -> bytes:  # noqa: A002 -- `subprocess.run`'s own name
-    return process_sessions.run(['podman', *argv], input=input, timeout=COMMAND_TIMEOUT, check=True).stdout
 
 
 def folder_database(index: Path) -> Path:

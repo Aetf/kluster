@@ -104,21 +104,32 @@ def _mounted(
     container: Mapping[str, Any],
     files: Mapping[str, str | Placed],
     volumes: Mapping[str, Path],
+    volumes_from: str | None,
 ) -> list[str]:
-    """What stands at each mount no file is laid at: the one of `volumes` given for it, or a scratch filesystem, every user's to write.
+    """What stands at each mount no file is laid at: the one of `volumes` given for it, the one `volumes_from` holds there, or a scratch filesystem, every user's to write.
 
-    Each is read-only where the pod mounts it so, and hides what the image
-    holds there. The scratch filesystem is what the kubelet makes an empty
-    directory, and a stand-in for a claim, whose root the pod's user writes as
-    the pod's `fsGroup` (cluster/storage.md §2).
+    Each is read-only where the pod mounts it so. The scratch filesystem is
+    what the kubelet makes an empty directory, and a stand-in for a claim,
+    whose root the pod's user writes as the pod's `fsGroup` (cluster/storage.md
+    §2).
     """
     held = mounts(pod, container)
-    if unmounted := volumes.keys() - held.keys():
+    shared: set[str] = (
+        {it['Destination'] for it in json.loads(podman('inspect', '--format={{json .Mounts}}', volumes_from))}
+        if volumes_from is not None
+        else set()
+    )
+    if unmounted := (volumes.keys() | shared) - held.keys():
         raise AssertionError(f'the container mounts nothing at {sorted(unmounted)}; it mounts at {sorted(held)}')
-    options: list[str] = []
+    options = [f'--volumes-from={volumes_from}'] if volumes_from is not None else []
     for path, mount in held.items():
         read_only = mount.read_only or not mount.volume.keys() & _WRITABLE_KINDS
-        if path in volumes:
+        if path in shared:
+            if read_only:
+                raise AssertionError(
+                    f'the container mounts {path} read-only, and `volumes_from` hands it over writable'
+                )
+        elif path in volumes:
             options.append(f'--volume={volumes[path].absolute()}:{path}:{"ro" if read_only else "rw"}')
         elif not any(PurePosixPath(file).is_relative_to(path) for file in files):
             options.append(f'--tmpfs={path}:mode=1777,notmpcopyup' + (',ro' if read_only else ''))
@@ -135,6 +146,7 @@ def create(
     network: str = 'none',
     files: Mapping[str, str | Placed] | None = None,
     volumes: Mapping[str, Path] | None = None,
+    volumes_from: str | None = None,
     secrets: Mapping[SecretKey, str] | None = None,
     command: Sequence[str] | None = None,
 ) -> None:
@@ -142,8 +154,10 @@ def create(
 
     `files` are what the pod's volumes hold at their mounts, and any other
     file the case needs there. `volumes` are files and directories of the
-    host that stand at mounts, each by the mount's path. Any other mount is an
-    empty directory.
+    host that stand at mounts, each by the mount's path. `volumes_from` is
+    another container, each of whose volumes stands in this one where it does
+    in that one, and goes with the last container that mounts it. Any other
+    mount is an empty directory.
 
     `secrets` holds the value of each Secret key the container's environment
     reads. `command` runs in place of the declared command and arguments.
@@ -174,7 +188,7 @@ def create(
         ),
         *(f'--cap-drop={it.lower()}' for it in context.get('capabilities', {}).get('drop', [])),
         *(['--security-opt=no-new-privileges'] if context.get('allowPrivilegeEscalation') is False else []),
-        *_mounted(pod, container, files, volumes or {}),
+        *_mounted(pod, container, files, volumes or {}, volumes_from),
         *(f'--env={key}={value}' for key, value in _expanded(container, secrets or {}).items()),
         *([f'--entrypoint={json.dumps(list(entrypoint))}'] if entrypoint is not None else []),
     ]
