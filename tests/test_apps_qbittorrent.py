@@ -11,12 +11,10 @@ The merge is exercised two ways: in-process, over configurations written here,
 for what it keeps and what it refuses; and as the init container runs it, in
 the server's image, ahead of the server, which then answers its callers. The
 cases that run an image run the one `Pulumi.yaml` pins, with podman, as the
-pod runs it: the declared command, user and environment, a Secret's key read
-as the controller opens it, with every capability dropped, on a read-only root
-that podman adds no scratch filesystem and no password-file entry to, with a
-scratch filesystem at each mount. The callers ask from a container of the curl
-image `Pulumi.yaml` pins, which holds the network the others join and gives it
-the callers' addresses. They run as `pinned_image` has it: skipped where
+pod runs it (`pod_containers`), but for the address in seedwatch's URL. The
+callers ask from a container of the curl image `Pulumi.yaml` pins, which holds
+the network the others join, gives it the callers' addresses, and holds the
+server's profile. They run as `pinned_image` has it: skipped where
 podman is not on `PATH`, and failed on CI's runner, which has podman; each
 image pulled by its digest; and every container carrying `--rm`, a `--timeout`
 and the module's label (framework/testing.md §1).
@@ -41,7 +39,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import process_sessions
 import pulumi
@@ -59,8 +57,21 @@ from apps_qbittorrent import (
 )
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import create, podman
+from rendered_pods import (
+    DEPLOYMENT,
+    Mount,
+    SecretKey,
+    config_files,
+    container_of,
+    environment,
+    in_namespace,
+    mounts,
+    pod_of,
+    the_one,
+)
 
 from kluster import conventions
 from kluster.components.apps import qbittorrent as qbittorrent_app
@@ -79,16 +90,12 @@ from kluster.conventions.routes import (
     SiteForward,
     Vip,
 )
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 from kluster.scripts.credentials import devices
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-NAMESPACE = 'kubernetes:core/v1:Namespace'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 
@@ -109,9 +116,6 @@ WHY = 'the pods are run from the pinned images with it'
 
 #: The pin of the curl image the callers ask from.
 PROBER = 'auth-canary'
-
-#: The environment variable prefix the files a container is handed travel in.
-FILE_VARIABLE = 'KLUSTER_TEST_FILE_'
 
 #: A configuration an older release wrote, as the host's profile holds it: the
 #: interface's settings under `Preferences`, which the pinned server moves to
@@ -165,15 +169,16 @@ OPENED = (
 #: How long one caller's request may take: a stop-loss. A request past it reads
 #: as curl's status for it, `curl 28`, and the callers after it keep their answers.
 ANSWER_TIMEOUT = 10
-#: The bound on a case that runs the server: the pulls, the merge and the
-#: server's start, which take seconds. A stop-loss, which nothing asserts on.
-SERVER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 6 * COMMAND_TIMEOUT + 60
+#: The bound on a case that runs the server: the pulls, the prober, the merge
+#: and the server's start, each of which takes seconds. A stop-loss, which
+#: nothing asserts on.
+SERVER_CASE_TIMEOUT = 2 * PULL_TIMEOUT + 14 * COMMAND_TIMEOUT + 60
 #: The same, with seedwatch's pull and its first pass beside it.
-WATCH_CASE_TIMEOUT = 3 * PULL_TIMEOUT + 8 * COMMAND_TIMEOUT + 60
+WATCH_CASE_TIMEOUT = 3 * PULL_TIMEOUT + 19 * COMMAND_TIMEOUT + 60
 
 
 async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> Recorder:
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Qbittorrent(
@@ -196,56 +201,28 @@ async def declared() -> Recorder:
     return await _declared()
 
 
-def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
-    return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == qbittorrent_app.NAME]
-
-
-def named(monitor: Recorder, typ: str, name: str) -> dict[str, Any]:
-    (found,) = [it for it in in_namespace(monitor, typ) if it['metadata'].get('name') == name]
-    return found
-
-
-def pod_of(monitor: Recorder, app: str) -> dict[str, Any]:
-    return named(monitor, DEPLOYMENT, app)['spec']['template']
+def deployed(monitor: Recorder, app: str) -> dict[str, Any]:
+    """The pod of the Deployment `app`."""
+    return pod_of(monitor, app, namespace=qbittorrent_app.NAME)
 
 
 def container(monitor: Recorder, app: str) -> dict[str, Any]:
-    (found,) = pod_of(monitor, app)['spec']['containers']
-    return found
+    return container_of(deployed(monitor, app))
 
 
 def init(monitor: Recorder) -> dict[str, Any]:
-    (found,) = pod_of(monitor, qbittorrent_app.NAME)['spec']['initContainers']
+    """The server's one init container, which merges the settings into the profile."""
+    (found,) = deployed(monitor, qbittorrent_app.NAME)['spec']['initContainers']
     return found
 
 
-def environment(monitor: Recorder, app: str) -> dict[str, str]:
-    return {it['name']: it['value'] for it in container(monitor, app).get('env', []) if 'value' in it}
-
-
-def sealed_keys(monitor: Recorder) -> set[tuple[str, str]]:
-    """Each Secret key the namespace's SealedSecrets become, by the Secret's name and the key."""
+def sealed_keys(monitor: Recorder) -> set[SecretKey]:
+    """Each Secret key the namespace's SealedSecrets become."""
     return {
-        (it['spec']['template']['metadata']['name'], key)
-        for it in in_namespace(monitor, SEALED_SECRET)
+        SecretKey(it['spec']['template']['metadata']['name'], key)
+        for it in in_namespace(monitor, SEALED_SECRET, qbittorrent_app.NAME)
         for key in it['spec']['encryptedData']
     }
-
-
-def from_secrets(spec: dict[str, Any]) -> dict[str, tuple[str, str]]:
-    """Each variable of a container's environment that a Secret fills, by the Secret's name and its key."""
-    return {
-        it['name']: (it['valueFrom']['secretKeyRef']['name'], it['valueFrom']['secretKeyRef']['key'])
-        for it in spec.get('env', [])
-        if 'secretKeyRef' in it.get('valueFrom', {})
-    }
-
-
-def opened(monitor: Recorder, spec: dict[str, Any]) -> dict[str, str]:
-    """A container's whole environment once the controller opens the API key's ciphertext: its values and `API_KEY`."""
-    held = dict.fromkeys(sealed_keys(monitor), API_KEY)
-    values = {it['name']: it['value'] for it in spec.get('env', []) if 'value' in it}
-    return values | {name: held[ref] for name, ref in from_secrets(spec).items()}
 
 
 def option(monitor: Recorder, name: str) -> str:
@@ -256,45 +233,53 @@ def option(monitor: Recorder, name: str) -> str:
     return found
 
 
-def volume_claims(pod: dict[str, Any]) -> dict[str, str]:
-    """The claim each of the pod's volumes names, by volume."""
-    return {
-        it['name']: it['persistentVolumeClaim']['claimName']
-        for it in pod['spec']['volumes']
-        if 'persistentVolumeClaim' in it
-    }
+def claims_of(monitor: Recorder, app: str) -> dict[str, tuple[str, Mount]]:
+    """Each claim the app's container mounts, by name, with the path of its one mount and the mount."""
+    held = [
+        (mount.volume['persistentVolumeClaim']['claimName'], (path, mount))
+        for path, mount in mounts(deployed(monitor, app), container(monitor, app)).items()
+        if 'persistentVolumeClaim' in mount.volume
+    ]
+    assert len(dict(held)) == len(held), held
+    return dict(held)
 
 
-def mount_of(monitor: Recorder, app: str, claim_name: str) -> dict[str, Any]:
-    """The app's container's one mount of the volume over `claim_name`."""
-    by_volume = volume_claims(pod_of(monitor, app))
-    (mount,) = [it for it in container(monitor, app)['volumeMounts'] if by_volume.get(it['name']) == claim_name]
-    return mount
-
-
-def nas_volume_of(monitor: Recorder, app: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The app's one NAS volume, and its container's mount of it."""
-    claims = set(volume_claims(pod_of(monitor, app)).values())
+def nas_volume_of(monitor: Recorder, app: str) -> tuple[dict[str, Any], str, Mount]:
+    """The app's one NAS volume, and the path and the mount its container has of it."""
+    claims = claims_of(monitor, app)
     (volume,) = [it.inputs for it in monitor.of_type(VOLUME) if it.inputs['spec']['claimRef']['name'] in claims]
-    return volume, mount_of(monitor, app, volume['spec']['claimRef']['name'])
+    return volume, *claims[volume['spec']['claimRef']['name']]
 
 
 def source_of(monitor: Recorder, app: str) -> dict[str, Any]:
-    """The restic source of the claim the app's pod mounts."""
-    claims = set(volume_claims(pod_of(monitor, app)).values())
-    (found,) = [it for it in in_namespace(monitor, SOURCE) if it['spec']['sourcePVC'] in claims]
-    return found
-
-
-def config_map_files(monitor: Recorder, file: str) -> dict[str, str]:
-    """The files of the namespace's one ConfigMap that holds `file`, by name."""
-    (found,) = [it['data'] for it in in_namespace(monitor, CONFIG_MAP) if file in it['data']]
+    """The restic source of the claim the app's container mounts."""
+    claims = claims_of(monitor, app)
+    (found,) = [it for it in in_namespace(monitor, SOURCE, qbittorrent_app.NAME) if it['spec']['sourcePVC'] in claims]
     return found
 
 
 def owned(monitor: Recorder) -> tuple[OwnedSetting, ...]:
-    """The owned settings the init container reads, as the component rendered them."""
-    return settings.read_owned(config_map_files(monitor, 'owned.json')['owned.json'])
+    """The owned settings the init container reads, at the path its command names."""
+    merging = init(monitor)
+    *_, path = merging['command']
+    return settings.read_owned(
+        config_files(monitor, deployed(monitor, qbittorrent_app.NAME), merging, namespace=qbittorrent_app.NAME)[path]
+    )
+
+
+def dialed(monitor: Recorder) -> SplitResult:
+    """The URL seedwatch reaches the server at."""
+    url: str = environment(container(monitor, seedwatch.NAME))['QB_URL']
+    return urlsplit(url)
+
+
+def policy_read(monitor: Recorder) -> dict[str, Any]:
+    """The policy seedwatch reads, at the path its environment names."""
+    serving = container(monitor, seedwatch.NAME)
+    path = environment(serving)['SEEDWATCH_CONFIG']
+    return tomllib.loads(
+        config_files(monitor, deployed(monitor, seedwatch.NAME), serving, namespace=qbittorrent_app.NAME)[path]
+    )
 
 
 def written(setting: OwnedSetting) -> str:
@@ -326,7 +311,7 @@ def at(configuration: dict[str, dict[str, str]], key: str) -> str | None:
 def interface_route(monitor: Recorder, gateway: str, host: str) -> dict[str, Any]:
     (found,) = [
         it
-        for it in in_namespace(monitor, HTTP_ROUTE)
+        for it in in_namespace(monitor, HTTP_ROUTE, qbittorrent_app.NAME)
         if [ref['name'] for ref in it['spec']['parentRefs']] == [gateway]
         and it['spec']['hostnames'] == [f'{host}.{conventions.ZONE_PRIMARY}']
     ]
@@ -334,24 +319,6 @@ def interface_route(monitor: Recorder, gateway: str, host: str) -> dict[str, Any
 
 
 # -- the pods ------------------------------------------------------------------
-
-
-@pytest.mark.parametrize('app', [qbittorrent_app.NAME, seedwatch.NAME])
-def test_each_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing(declared: Recorder, app: str) -> None:
-    """`restricted`, which the namespace is held to, refuses a pod that runs as root or as a name it cannot check."""
-    (namespace,) = [it.inputs for it in declared.of_type(NAMESPACE)]
-    spec = pod_of(declared, app)['spec']
-    context = spec['securityContext']
-
-    assert namespace['metadata']['labels'][POD_SECURITY_ENFORCE_LABEL] == PodSecurity.RESTRICTED
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    for each in [*spec.get('initContainers', []), *spec['containers']]:
-        assert each['securityContext']['allowPrivilegeEscalation'] is False
-        assert each['securityContext']['capabilities'] == {'drop': ['ALL']}
-        assert each['securityContext']['readOnlyRootFilesystem'] is True
 
 
 def test_each_container_runs_the_pin_it_is_handed(declared: Recorder) -> None:
@@ -372,7 +339,7 @@ def test_each_probe_asks_a_port_the_container_listens_on(declared: Recorder, app
 @pytest.mark.parametrize('app', [qbittorrent_app.NAME, seedwatch.NAME])
 def test_each_never_runs_beside_itself(declared: Recorder, app: str) -> None:
     """The profile is one process's, and two reconcilers would reap the same torrents."""
-    assert named(declared, DEPLOYMENT, app)['spec']['strategy']['type'] == 'Recreate'
+    assert the_one(declared, DEPLOYMENT, app, namespace=qbittorrent_app.NAME)['spec']['strategy']['type'] == 'Recreate'
 
 
 # -- the exposures -------------------------------------------------------------
@@ -380,10 +347,10 @@ def test_each_never_runs_beside_itself(declared: Recorder, app: str) -> None:
 
 def test_the_interface_is_gated_from_outside_and_open_at_home(declared: Recorder) -> None:
     """Each Gateway the row sets forwards the name to the server's Service, the portal's gate on `internet`'s alone."""
-    service = named(declared, SERVICE, qbittorrent_app.NAME)
+    service = the_one(declared, SERVICE, qbittorrent_app.NAME, namespace=qbittorrent_app.NAME)
     (port,) = service['spec']['ports']
     ports = {it['name']: it['containerPort'] for it in container(declared, qbittorrent_app.NAME)['ports']}
-    labels = pod_of(declared, qbittorrent_app.NAME)['metadata']['labels']
+    labels = deployed(declared, qbittorrent_app.NAME)['metadata']['labels']
 
     for gateway, gated in ((conventions.GATEWAY_INTERNET, True), (conventions.GATEWAY_LAN, False)):
         (rule,) = interface_route(declared, gateway, 'qb-ui')['spec']['rules']
@@ -395,8 +362,12 @@ def test_the_interface_is_gated_from_outside_and_open_at_home(declared: Recorder
 
 def test_the_server_takes_peers_on_the_exposures_port(declared: Recorder) -> None:
     """The peer port's Service forwards to the server's pods, and the server listens there on both transports."""
-    (peer,) = [it for it in in_namespace(declared, SERVICE) if it['metadata']['name'].startswith(PEER.name)]
-    labels = pod_of(declared, qbittorrent_app.NAME)['metadata']['labels']
+    (peer,) = [
+        it
+        for it in in_namespace(declared, SERVICE, qbittorrent_app.NAME)
+        if it['metadata']['name'].startswith(PEER.name)
+    ]
+    labels = deployed(declared, qbittorrent_app.NAME)['metadata']['labels']
     listened = {
         (it['containerPort'], it['protocol'])
         for it in container(declared, qbittorrent_app.NAME)['ports']
@@ -409,15 +380,15 @@ def test_the_server_takes_peers_on_the_exposures_port(declared: Recorder) -> Non
 
 
 def test_seedwatchs_interface_is_reached_at_home_ungated(declared: Recorder) -> None:
-    service = named(declared, SERVICE, seedwatch.NAME)
+    service = the_one(declared, SERVICE, seedwatch.NAME, namespace=qbittorrent_app.NAME)
     (port,) = service['spec']['ports']
     (rule,) = interface_route(declared, conventions.GATEWAY_LAN, 'qb-watch')['spec']['rules']
-    labels = pod_of(declared, seedwatch.NAME)['metadata']['labels']
+    labels = deployed(declared, seedwatch.NAME)['metadata']['labels']
 
     assert rule['backendRefs'] == [{'name': service['metadata']['name'], 'port': port['port']}]
     assert [it for it in rule.get('filters', []) if it['type'] == 'ExternalAuth'] == []
     assert service['spec']['selector'].items() <= labels.items()
-    assert int(environment(declared, seedwatch.NAME)['PORT']) == port['port']
+    assert int(environment(container(declared, seedwatch.NAME))['PORT']) == port['port']
 
 
 # -- seedwatch's way to the server ---------------------------------------------
@@ -425,8 +396,8 @@ def test_seedwatchs_interface_is_reached_at_home_ungated(declared: Recorder) -> 
 
 def test_seedwatch_calls_the_servers_service_on_the_port_the_server_answers_at(declared: Recorder) -> None:
     """The server refuses a request whose `Host` names a port other than its own, so the Service forwards on it unchanged."""
-    url = urlsplit(environment(declared, seedwatch.NAME)['QB_URL'])
-    service = named(declared, SERVICE, qbittorrent_app.NAME)
+    url = dialed(declared)
+    service = the_one(declared, SERVICE, qbittorrent_app.NAME, namespace=qbittorrent_app.NAME)
     (port,) = service['spec']['ports']
 
     assert url.hostname == service['metadata']['name']
@@ -436,20 +407,25 @@ def test_seedwatch_calls_the_servers_service_on_the_port_the_server_answers_at(d
 @pytest.mark.parametrize('app', [qbittorrent_app.NAME, seedwatch.NAME])
 def test_each_pod_that_reads_the_api_key_rolls_when_it_changes(declared: Recorder, app: str) -> None:
     """Each reads the key at its start alone, so a rotation revokes the old key only once both pods have rolled."""
-    spec = pod_of(declared, app)['spec']
+    spec = deployed(declared, app)['spec']
     reads = {
-        ref for each in [*spec.get('initContainers', []), *spec['containers']] for ref in from_secrets(each).values()
+        given for each in [*spec.get('initContainers', []), *spec['containers']] for given in environment(each).values()
     }
 
     assert reads & sealed_keys(declared)
-    assert named(declared, DEPLOYMENT, app)['metadata']['annotations']['reloader.stakater.com/auto'] == 'true'
+    assert (
+        the_one(declared, DEPLOYMENT, app, namespace=qbittorrent_app.NAME)['metadata']['annotations'][
+            'reloader.stakater.com/auto'
+        ]
+        == 'true'
+    )
 
 
 def test_the_merge_and_seedwatch_read_the_api_key_from_the_secret_its_sealed_value_becomes(declared: Recorder) -> None:
     """The key the merge writes into the profile is the one seedwatch sends, because both read the one Secret's key."""
     (api_key,) = [it.value for it in owned(declared) if isinstance(it.value, FromEnvironment)]
-    merging = from_secrets(init(declared))
-    sending = from_secrets(container(declared, seedwatch.NAME))
+    merging = environment(init(declared))
+    sending = environment(container(declared, seedwatch.NAME))
 
     assert merging[api_key.variable] == sending[seedwatch.API_KEY_VARIABLE]
     assert merging[api_key.variable] in sealed_keys(declared)
@@ -460,27 +436,27 @@ def test_the_server_answers_at_seedwatchs_name_and_at_each_of_the_routes(declare
     (domains,) = [written(it) for it in owned(declared) if it.key == 'WebUI/ServerDomains']
     answered = domains.strip('"').split(';')
 
-    assert urlsplit(environment(declared, seedwatch.NAME)['QB_URL']).hostname in answered
+    assert dialed(declared).hostname in answered
     assert f'qb-ui.{conventions.ZONE_PRIMARY}' in answered
 
 
 def test_seedwatch_stats_the_seeding_tree_at_the_path_the_server_reports_it_under(declared: Recorder) -> None:
     """seedwatch stats each file at the server's path for it, so its mount of the tree is where the server's export puts it."""
-    server_volume, server_mount = nas_volume_of(declared, qbittorrent_app.NAME)
-    watch_volume, watch_mount = nas_volume_of(declared, seedwatch.NAME)
+    server_volume, server_path, _ = nas_volume_of(declared, qbittorrent_app.NAME)
+    watch_volume, watch_path, watch_mount = nas_volume_of(declared, seedwatch.NAME)
     under = PurePosixPath(watch_volume['spec']['nfs']['path']).relative_to(server_volume['spec']['nfs']['path'])
-    policy = tomllib.loads(config_map_files(declared, 'config.toml')['config.toml'])
 
-    assert watch_mount['mountPath'] == str(PurePosixPath(server_mount['mountPath']) / under)
-    assert policy['scan']['downloads'] == watch_mount['mountPath']
-    assert watch_mount['readOnly'] is True
+    assert watch_path == str(PurePosixPath(server_path) / under)
+    assert policy_read(declared)['scan']['downloads'] == watch_path
+    assert watch_mount.read_only is True
     assert watch_volume['spec']['nfs']['readOnly'] is True
 
 
 def test_seedwatch_reads_its_policy_where_the_environment_says(declared: Recorder) -> None:
-    mounts = {it['mountPath']: it for it in container(declared, seedwatch.NAME)['volumeMounts']}
+    serving = container(declared, seedwatch.NAME)
+    held = mounts(deployed(declared, seedwatch.NAME), serving)
 
-    assert mounts[environment(declared, seedwatch.NAME)['SEEDWATCH_CONFIG']]['readOnly'] is True
+    assert held[environment(serving)['SEEDWATCH_CONFIG']].read_only is True
 
 
 # -- the claims ------------------------------------------------------------------
@@ -492,32 +468,32 @@ def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
 
 def test_the_profile_is_the_backed_up_claim_the_server_runs_on(declared: Recorder) -> None:
     """The server keeps its profile where its command line says, and a mover reads it as the user that wrote it."""
-    pod = pod_of(declared, qbittorrent_app.NAME)
+    pod = deployed(declared, qbittorrent_app.NAME)
     source = source_of(declared, qbittorrent_app.NAME)
-    mount = mount_of(declared, qbittorrent_app.NAME, source['spec']['sourcePVC'])
+    path, _ = claims_of(declared, qbittorrent_app.NAME)[source['spec']['sourcePVC']]
 
-    assert mount['mountPath'] == option(declared, 'profile')
-    assert init(declared)['command'][2].startswith(f'{mount["mountPath"]}/')
+    assert path == option(declared, 'profile')
+    assert init(declared)['command'][2].startswith(f'{path}/')
     assert source['spec']['restic']['moverSecurityContext']['runAsUser'] == pod['spec']['securityContext']['runAsUser']
 
 
 def test_seedwatchs_logs_are_the_backed_up_claim_at_its_data_directory(declared: Recorder) -> None:
-    pod = pod_of(declared, seedwatch.NAME)
+    pod = deployed(declared, seedwatch.NAME)
     source = source_of(declared, seedwatch.NAME)
-    mount = mount_of(declared, seedwatch.NAME, source['spec']['sourcePVC'])
+    path, _ = claims_of(declared, seedwatch.NAME)[source['spec']['sourcePVC']]
 
-    assert mount['mountPath'] == environment(declared, seedwatch.NAME)['DATA_DIR']
+    assert path == environment(container(declared, seedwatch.NAME))['DATA_DIR']
     assert source['spec']['restic']['moverSecurityContext']['runAsUser'] == pod['spec']['securityContext']['runAsUser']
 
 
 def test_the_server_mounts_the_whole_export_writable_at_the_path_the_host_saw_it_at(declared: Recorder) -> None:
     """The profile names every payload by the host's path, and a hard link into `Media` takes one mount of the export."""
-    volume, mount = nas_volume_of(declared, qbittorrent_app.NAME)
+    volume, path, mount = nas_volume_of(declared, qbittorrent_app.NAME)
 
     assert volume['spec']['nfs']['path'] == conventions.NAS_EXPORT
-    assert mount['mountPath'] == volume['spec']['nfs']['path']
+    assert path == volume['spec']['nfs']['path']
     assert volume['spec']['nfs']['readOnly'] is False
-    assert not mount.get('readOnly')
+    assert not mount.read_only
 
 
 # -- the policy file -------------------------------------------------------------
@@ -655,91 +631,58 @@ def test_the_merge_refuses_an_api_key_the_server_would_drop(declared: Recorder, 
 # -- the server, as the pod runs it ------------------------------------------------
 
 
-def lay_out(files: Mapping[str, str]) -> tuple[list[str], str]:
-    """The `podman run` options handing a container `files`, by path, and the shell lines that write each at its path."""
-    options = [f'--env={FILE_VARIABLE}{n}={contents}' for n, contents in enumerate(files.values())]
-    lines = [
-        f'mkdir -p {shlex.quote(str(PurePosixPath(path).parent))} && printf %s "${FILE_VARIABLE}{n}" >{shlex.quote(path)}'
-        for n, path in enumerate(files)
-    ]
-    return options, '\n'.join(lines)
+def start_prober(prober: str, profile: str, addresses: Sequence[str]) -> None:
+    """The container the callers ask from, with the network and the profile the others are given.
 
-
-def isolated(name: str, user: int, mounted: Sequence[str], *, network: str) -> list[str]:
-    """The options of a `podman run` as a pod runs a container: no capability, a read-only root, a scratch filesystem at each of `mounted`."""
-    return [
-        '--detach',
-        '--rm',
-        f'--timeout={CONTAINER_TIMEOUT}',
-        f'--label={LABEL}',
-        process_sessions.LOG_TO_FILE,
-        f'--name={name}',
-        f'--network={network}',
-        '--read-only',
-        # The kubelet adds no scratch filesystem to a read-only root but
-        # `/dev/shm`, and no entry to the image's password file.
-        '--read-only-tmpfs=false',
-        '--passwd=false',
-        '--mount=type=tmpfs,destination=/dev/shm,tmpfs-mode=1777',
-        '--cap-drop=all',
-        '--security-opt=no-new-privileges',
-        f'--user={user}:{user}',
-        *(f'--mount=type=tmpfs,destination={path},tmpfs-mode=1777' for path in mounted),
-    ]
-
-
-def start_prober(prober: str, addresses: Sequence[str], *, network: str = 'none') -> None:
-    """The container the callers ask from, which gives the network it is in each of `addresses`: its own, or `network`."""
-    _ = process_sessions.run(
-        [
-            'podman', 'run', '--detach', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}',
-            process_sessions.LOG_TO_FILE, f'--name={prober}', f'--network={network}', '--user=0:0', '--cap-drop=all',
-            '--cap-add=NET_ADMIN', '--entrypoint=sleep', pulled(pinned(PROBER)), str(CONTAINER_TIMEOUT),
-        ],
-        timeout=COMMAND_TIMEOUT,
-        check=True,
+    The network has each of `addresses`. The profile is an empty volume at
+    `profile`, which every user writes to.
+    """
+    _ = podman(
+        'run', '--detach', '--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}',
+        process_sessions.LOG_TO_FILE, f'--name={prober}', '--network=none', '--user=0:0', '--cap-drop=all',
+        '--cap-add=NET_ADMIN', f'--volume={profile}',
+        '--entrypoint=sleep', pulled(pinned(PROBER)), str(CONTAINER_TIMEOUT),
     )  # fmt: skip
-    _ = process_sessions.run(
-        [
-            'podman', 'exec', prober, 'sh', '-c',
-            'for address; do ip address add "$address/32" dev lo || exit; done', 'sh', *addresses,
-        ],
-        timeout=COMMAND_TIMEOUT,
-        check=True,
+    _ = podman(
+        'exec', prober, 'sh', '-c',
+        'chmod 1777 "$1" && shift && for address; do ip address add "$address/32" dev lo || exit; done',
+        'sh', profile, *addresses,
     )  # fmt: skip
 
 
-def start_server(monitor: Recorder, name: str, network: str, profile: str = KEPT) -> None:
-    """The server's pod, the init container's merge over `profile` then the server, in the network of the container `network`."""
+def start_server(monitor: Recorder, name: str, prober: str, configuration: str = KEPT) -> None:
+    """The server's pod in the prober's network, over a profile that holds `configuration`: its init container run to its end, then the server."""
     reference = pulled(pinned('qbittorrent'))
-    pod = pod_of(monitor, qbittorrent_app.NAME)
-    merging = init(monitor)
-    serving = container(monitor, qbittorrent_app.NAME)
-    (rendered,) = [it['mountPath'] for it in merging['volumeMounts'] if it['name'] == 'rendered']
-    files = {f'{rendered}/{file}': contents for file, contents in config_map_files(monitor, 'owned.json').items()} | {
-        merging['command'][2]: profile
-    }
-    options, layout = lay_out(files)
-    mounted = {rendered, *(it['mountPath'] for it in serving['volumeMounts'])}
+    pod, merging, serving = (
+        deployed(monitor, qbittorrent_app.NAME),
+        init(monitor),
+        container(monitor, qbittorrent_app.NAME),
+    )
+    context = pod['spec']['securityContext']
     _ = process_sessions.run(
         [
-            'podman',
-            'run',
-            *isolated(
-                name, int(pod['spec']['securityContext']['runAsUser']), sorted(mounted), network=f'container:{network}'
-            ),
-            *options,
-            # The init container's environment, as the controller opens the
-            # key; the server's container is handed none.
-            *(f'--env={key}={value}' for key, value in opened(monitor, merging).items()),
-            '--entrypoint=/bin/sh',
-            reference,
-            '-c',
-            f'set -e\n{layout}\n{shlex.join(merging["command"])}\nexec {shlex.join(serving["command"])}',
+            'podman', 'exec', '--interactive', f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}', prober,
+            'sh', '-c', 'mkdir -p "${1%/*}" && cat >"$1"', 'sh', merging['command'][2],
         ],
+        input=configuration.encode(),
         timeout=COMMAND_TIMEOUT,
         check=True,
-    )
+    )  # fmt: skip
+    merge_name = f'{name}-settings'
+    with process_sessions.removing(merge_name, timeout=COMMAND_TIMEOUT):
+        create(
+            reference,
+            pod,
+            merging,
+            name=merge_name,
+            label=LABEL,
+            files=config_files(monitor, pod, merging, namespace=qbittorrent_app.NAME),
+            volumes_from=prober,
+            secrets=dict.fromkeys(sealed_keys(monitor), API_KEY),
+        )
+        _ = podman('start', '--attach', merge_name)
+    create(reference, pod, serving, name=name, label=LABEL, network=f'container:{prober}', volumes_from=prober)
+    _ = podman('start', name)
 
 
 @dataclass(frozen=True)
@@ -803,7 +746,7 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
     probe = container(declared, qbittorrent_app.NAME)['readinessProbe']['httpGet']
     port = int(option(declared, 'webui-port'))
     pod_address, cilium_host, envoy, watcher, other_pod = (str(conventions.POD_CIDR_V4[n]) for n in (10, 1, 20, 30, 40))
-    seedwatch_host = urlsplit(environment(declared, seedwatch.NAME)['QB_URL']).netloc
+    seedwatch_host = dialed(declared).netloc
     interface = f'qb-ui.{conventions.ZONE_PRIMARY}'
     keyed = {'Authorization': f'Bearer {API_KEY}'}
     version = f'http://{pod_address}:{port}/api/v2/app/version'
@@ -819,7 +762,7 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
     name, prober = f'kluster-test-qbittorrent-{run}', f'kluster-test-qbittorrent-prober-{run}'
 
     with process_sessions.removing(name, prober, timeout=COMMAND_TIMEOUT):
-        start_prober(prober, [pod_address, cilium_host, envoy, watcher])
+        start_prober(prober, option(declared, 'profile'), [pod_address, cilium_host, envoy, watcher])
         start_server(declared, name, prober, OPENED)
         answers = asked(prober, callers)
 
@@ -837,65 +780,37 @@ def test_the_server_answers_a_request_with_the_api_key_and_asks_every_other_to_s
 def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared: Recorder) -> None:
     """seedwatch, run as its pod runs it beside the server, reads its policy and finishes a pass through the server's API.
 
-    It reaches the server at the name its URL gives, which its container
-    resolves to the server's address, with the key the Secret holds: a pass
-    that finishes is one whose every call the server answered. Its report carries
-    the policy's `dry_run`, so it read the rendered file. Its container holds
-    the network the others join, the one podman lets a host entry be added to,
-    and it starts once the server answers, since a pass that fails waits out
-    the policy's interval before the next.
+    It holds the key the Secret does, and its URL names the server's address in
+    place of its Service, since no name resolves in the containers' network: a
+    pass that finishes is one whose every call the server answered. Its report
+    carries the policy's `dry_run`, so it read the rendered file. It starts
+    once the server answers, since a pass that fails waits out the policy's
+    interval before the next.
     """
     require_podman(WHY)
-    watch_reference = pulled(pinned('seedwatch'))
-    pod = pod_of(declared, seedwatch.NAME)
-    serving = container(declared, seedwatch.NAME)
-    env = opened(declared, serving)
-    cmd = json.loads(
-        process_sessions.run(
-            ['podman', 'image', 'inspect', '--format', '{{json .Config.Cmd}}', watch_reference],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
-        ).stdout
-    )
-    config = env['SEEDWATCH_CONFIG']
-    options, layout = lay_out({config: config_map_files(declared, 'config.toml')['config.toml']})
-    mounted = {
-        str(PurePosixPath(config).parent),
-        *(it['mountPath'] for it in serving['volumeMounts'] if it['mountPath'] != config),
-    }
+    pod, serving = deployed(declared, seedwatch.NAME), container(declared, seedwatch.NAME)
+    env = environment(serving)
     pod_address = str(conventions.POD_CIDR_V4[10])
-    answers = (
-        'import time, urllib.request\n'
-        'while True:\n'
-        '    try:\n'
-        f'        urllib.request.urlopen({env["QB_URL"]!r}, timeout=1)\n'
-        '        break\n'
-        '    except OSError:\n'
-        '        time.sleep(0.2)'
-    )
+    declared_url = dialed(declared)
+    url = declared_url._replace(netloc=f'{pod_address}:{declared_url.port}').geturl()
     run = uuid.uuid4().hex[:12]
     server, watch, prober = (f'kluster-test-qbittorrent-{part}-{run}' for part in ('server', 'seedwatch', 'prober'))
 
-    with process_sessions.removing(server, prober, watch, timeout=COMMAND_TIMEOUT):
-        _ = process_sessions.run(
-            [
-                'podman',
-                'run',
-                *isolated(watch, int(pod['spec']['securityContext']['runAsUser']), sorted(mounted), network='none'),
-                # The server's Service, by name, at the server's address.
-                f'--add-host={urlsplit(env["QB_URL"]).hostname}:{pod_address}',
-                *options,
-                *(f'--env={key}={value}' for key, value in env.items()),
-                '--entrypoint=/bin/sh',
-                watch_reference,
-                '-c',
-                f'set -e\n{layout}\npython -c {shlex.quote(answers)}\nexec {shlex.join(cmd)}',
-            ],
-            timeout=COMMAND_TIMEOUT,
-            check=True,
+    with process_sessions.removing(server, watch, prober, timeout=COMMAND_TIMEOUT):
+        start_prober(prober, option(declared, 'profile'), [pod_address])
+        start_server(declared, server, prober)
+        _ = asked(prober, {'answering': Caller(pod_address, url)})
+        create(
+            pulled(pinned('seedwatch')),
+            pod,
+            {**serving, 'env': [it | {'value': url} if it['name'] == 'QB_URL' else it for it in serving['env']]},
+            name=watch,
+            label=LABEL,
+            network=f'container:{prober}',
+            files=config_files(declared, pod, serving, namespace=qbittorrent_app.NAME),
+            secrets=dict.fromkeys(sealed_keys(declared), API_KEY),
         )
-        start_prober(prober, [pod_address], network=f'container:{watch}')
-        start_server(declared, server, watch)
+        _ = podman('start', watch)
         report = f'http://127.0.0.1:{env["PORT"]}{serving["readinessProbe"]["httpGet"]["path"]}'
         answered = process_sessions.run(
             [

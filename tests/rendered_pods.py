@@ -138,14 +138,20 @@ def mount_path(container: Mapping[str, Any], volume: str) -> str:
     )
 
 
-def config_files(monitor: Recorder, pod: Mapping[str, Any], container: Mapping[str, Any]) -> dict[str, str]:
-    """Every file the container finds where it mounts a ConfigMap, by its path there, with its text."""
+def config_files(
+    monitor: Recorder, pod: Mapping[str, Any], container: Mapping[str, Any], *, namespace: str | None = None
+) -> dict[str, str]:
+    """Every file the container finds where it mounts a ConfigMap, by its path there, with its text.
+
+    A pod finds the ConfigMaps of its own namespace alone: `namespace` is the
+    pod's, and one declared in another is refused.
+    """
     files: dict[str, str] = {}
     for path, mount in mounts(pod, container).items():
         if 'configMap' not in mount.volume:
             continue
         source = mount.volume['configMap']
-        data: dict[str, str] = the_one(monitor, CONFIG_MAP, source['name'])['data']
+        data: dict[str, str] = the_one(monitor, CONFIG_MAP, source['name'], namespace=namespace)['data']
         laid = {it['path']: data[it['key']] for it in source['items']} if 'items' in source else data
         if mount.sub_path is None:
             files |= {f'{path}/{file}': text for file, text in laid.items()}

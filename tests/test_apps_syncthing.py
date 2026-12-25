@@ -771,7 +771,7 @@ class Instance:
     def __init__(self, monitor: Recorder, holder: str, reference: str, scratch: Path) -> None:
         self._pod = pod_of(monitor, namespace=syncthing_app.NAME)
         self._container = container_of(self._pod)
-        self._files = config_files(monitor, self._pod, self._container)
+        self._files = config_files(monitor, self._pod, self._container, namespace=syncthing_app.NAME)
         self._holder = holder
         self._reference = reference
         self._scratch = scratch

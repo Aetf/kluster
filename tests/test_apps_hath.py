@@ -698,7 +698,7 @@ def exporting(
     for name, content in before.items():
         (log / name).write_text(content)
     (at,) = [path for path, mount in mounts(pod, container).items() if 'persistentVolumeClaim' in mount.volume]
-    configuration = config_files(declared, pod, container)
+    configuration = config_files(declared, pod, container, namespace=hath_app.NAMESPACE)
     (port,) = [int(it['containerPort']) for it in container['ports']]
     name = f'kluster-test-hath-exporter-{uuid.uuid4().hex[:12]}'
     reader = f'{name}-reader'
