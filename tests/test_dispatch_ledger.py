@@ -20,9 +20,9 @@ from pathlib import Path
 import pytest
 from memory_forge import MemoryForge
 
-from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, record, serialized
+from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, ready, record, serialized
 from kluster.scripts.dispatch.claim import Precondition
-from kluster.scripts.dispatch.forge import Comment, ForgeError, Milestone, Pull
+from kluster.scripts.dispatch.forge import LEDGER, Comment, ForgeError, Milestone, Pull, PullRequest
 from kluster.scripts.dispatch.paths import OwnedPath
 from kluster.scripts.dispatch.products import Products
 
@@ -184,7 +184,27 @@ def test_the_audit_lists_the_closed_issues_that_carry_the_claim_label(forge: Mem
     forge.relabel(2, add=[ledger.CLAIMED])
     for number in (1, 2, 3):
         forge.issues_[number].open = False
-    assert _found(forge) == {(audit.Anomaly.CLOSED_CLAIM, '#1, #2')}
+    assert _found(forge) == {(audit.Anomaly.CLOSED_CLAIM, '#1'), (audit.Anomaly.CLOSED_CLAIM, '#2')}
+
+
+def test_the_audit_lists_no_close_out_that_is_done_under_another_live_dispatch(forge: MemoryForge) -> None:
+    """The label stays on under the issue's other slice, so what says that one is owed is its own dispatch.
+
+    The one that is done has the latest ready record.
+    """
+    forge.add(1, PARALLEL, *LABELS)
+    for slice_ in ('one', 'two'):
+        built = _dispatch(1, f'tests/test_{slice_}.py', workspace=f'b-{slice_}', branch=slice_)
+        _ = claim.claim(forge, built, 1, serialized.read())
+        number, body = len(forge.requests) + 1, f'Refs {LEDGER}#1'
+        forge.requests[number] = PullRequest(number, slice_, body, 'MERGED', slice_, 'a' * 40, '', ())
+        forge.comment(1, ready.Ready('session-a', number, 'a' * 40, remains='the rest').render())
+    ended = record.Record(record.Event.END, 'session-a', ends=(record.Name('b-two', 'two'),))
+    forge.comment(1, ended.render())
+
+    owed = [about for anomaly, about in _found(forge) if anomaly is audit.Anomaly.CLOSE_OUT_OWED]
+
+    assert owed == ['pull request #1, of #1,']
 
 
 def test_the_audit_passes_an_alert_with_no_kind_label(forge: MemoryForge) -> None:
@@ -223,25 +243,28 @@ def test_the_audit_lists_a_directory_no_live_dispatch_names(forge: MemoryForge, 
     }
 
 
-@pytest.mark.parametrize('unreadable', [True, False], ids=['records-unreadable', 'label-without-record'])
+@pytest.mark.parametrize(
+    'anomaly',
+    [audit.Anomaly.RECORD_UNREADABLE, audit.Anomaly.CLAIM_WITHOUT_RECORD, audit.Anomaly.CLOSED_CLAIM],
+    ids=['records-unreadable', 'label-without-record', 'label-without-record-on-a-closed-issue'],
+)
 def test_the_audit_names_no_directory_while_what_is_live_is_unknown(
-    forge: MemoryForge, tmp_path: Path, unreadable: bool
+    forge: MemoryForge, tmp_path: Path, anomaly: audit.Anomaly
 ) -> None:
     """A claimed issue whose records do not read, or that has no live dispatch, may hold the directory's dispatch.
 
     The finding would then carry the command that removes a live dispatch's directory.
     """
-    if unreadable:
+    if anomaly is audit.Anomaly.RECORD_UNREADABLE:
         _plant(forge, 30, UNREADABLE['no block'])
     else:
-        forge.add(30, PARALLEL, *LABELS, ledger.CLAIMED)
+        forge.add(30, PARALLEL, *LABELS, ledger.CLAIMED, open_=anomaly is not audit.Anomaly.CLOSED_CLAIM)
     (tmp_path / 'b-30').mkdir()
 
     found = _found(forge, built=Products(tmp_path))
 
-    anomaly = audit.Anomaly.RECORD_UNREADABLE if unreadable else audit.Anomaly.CLAIM_WITHOUT_RECORD
     assert (anomaly, '#30') in found
-    assert not [about for anomaly, about in found if anomaly is audit.Anomaly.DIRECTORY_WITHOUT_RECORD]
+    assert not [about for listed, about in found if listed is audit.Anomaly.DIRECTORY_WITHOUT_RECORD]
 
 
 # -- the milestone gate --------------------------------------------------------

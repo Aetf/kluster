@@ -47,6 +47,8 @@ LEDGER = 'Aetf/kluster-ops'
 CODE = 'Aetf/kluster'
 #: The branch every pull request here merges into, whose protection names the required checks.
 MAIN = 'main'
+#: The state of a pull request that merged.
+MERGED = 'MERGED'
 
 #: How long any one `gh` invocation may take. Each is one request, so a slow
 #: one is a broken one rather than a big one.
@@ -285,7 +287,7 @@ class Forge(Protocol):
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None: ...
 
     def reopen(self, number: int, comment: str) -> None:
-        """Reopen a closed issue, with a comment."""
+        """Reopen a closed issue, once `comment` stands on it, which a call that stopped before may have posted."""
         ...
 
     def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
@@ -301,6 +303,11 @@ class PullForge(Forge, Protocol):
     """The forge, with the pull request read whole."""
 
     def pull_request(self, number: int) -> PullRequest: ...
+
+
+def said(forge: Forge, number: int, opening: str) -> bool:
+    """Whether a comment of the account's own on issue `number` opens with `opening`."""
+    return any(c.mine and c.body.startswith(opening) for c in forge.comments(number))
 
 
 def _issue(raw: dict[str, Any]) -> Issue:
@@ -511,7 +518,7 @@ class Gh:
             number=int(raw['number']),
             title=str(raw['title']),
             body=str(raw['body'] or ''),
-            state='MERGED' if raw['merged_at'] is not None else str(raw['state']).upper(),
+            state=MERGED if raw['merged_at'] is not None else str(raw['state']).upper(),
             branch=str(raw['head']['ref']),
             head=str(raw['head']['sha']),
             base=str(raw['base']['sha']),
@@ -599,6 +606,10 @@ class Gh:
         raw = cast(list[dict[str, Any]], self._get(f'repos/{CODE}/activity?ref=refs/heads/{MAIN}&per_page={PAGE}'))
         return [Update(before=str(update['before']), after=str(update['after'])) for update in raw]
 
+    def holds(self, commit: str, ancestor: str) -> bool:
+        compared = self._get(f'repos/{CODE}/compare/{ancestor}...{commit}?per_page=1')
+        return compared['status'] in {'ahead', 'identical'}
+
     def headed(self, commit: str) -> int | None:
         raw = self._pages(f'repos/{CODE}/commits/{commit}/pulls')
         return next((int(pull['number']) for pull in raw if pull['head']['sha'] == commit), None)
@@ -615,9 +626,11 @@ class Gh:
         _ = self._send('POST', f'repos/{CODE}/actions/runs/{run}/cancel')
 
     def close(self, number: int, comment: str) -> None:
-        self.comment(number, comment)
+        if not said(self, number, comment):
+            self.comment(number, comment)
         _ = self._send('PATCH', f'repos/{LEDGER}/issues/{number}', {'state': 'closed', 'state_reason': 'completed'})
 
     def reopen(self, number: int, comment: str) -> None:
-        self.comment(number, comment)
+        if not said(self, number, comment):
+            self.comment(number, comment)
         _ = self._send('PATCH', f'repos/{LEDGER}/issues/{number}', {'state': 'open'})

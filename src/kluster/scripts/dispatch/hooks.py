@@ -593,7 +593,7 @@ def builder_bash(event: Event) -> Deny | None:
     return Deny('; '.join(refusals)) if refusals else None
 
 
-def session_start(forge: Forge, repository: Repository, built: Products) -> str:
+def session_start(forge: PullForge, repository: Repository, built: Products) -> str:
     """The context a session starts with: `dispatch audit`'s findings, or why it could not run."""
     try:
         findings = audit.audit(forge, repository.workspaces(), built)

@@ -40,6 +40,7 @@ from kluster.scripts.dispatch.forge import (
     Run,
     Update,
     Wait,
+    said,
 )
 
 #: The bound on each command `run` starts: a stop-loss, which nothing asserts on.
@@ -80,6 +81,12 @@ class MemoryForge:
     #: Each label on a pull request, by both, with the event that put it on.
     carried: dict[tuple[int, str], LabelEvent] = field(default_factory=dict[tuple[int, str], LabelEvent])
     _label_events: int = 0
+    #: Called after each write to an issue, with what it was: the command that made it dying there, say.
+    after_write: Callable[[str], object] | None = None
+
+    def _wrote(self, what: str) -> None:
+        if self.after_write is not None:
+            _ = self.after_write(what)
 
     def add(self, number: int, milestone: str | None, *labels: str, title: str = 'a task', open_: bool = True) -> None:
         self.issues_[number] = _Issue(number, title, milestone, set(labels), open_)
@@ -103,16 +110,30 @@ class MemoryForge:
 
     def comment(self, number: int, body: str) -> None:
         self.issues_[number].comments.append(Comment(body, mine=True))
+        self._wrote(f'comment on #{number}: {body}')
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
         labels = self.issues_[number].labels
         assert not set(remove) - labels, 'GitHub refuses to remove a label the issue does not carry'
-        labels.difference_update(remove)
-        labels.update(add)
+        if add:
+            labels.update(add)
+            self._wrote(f'label #{number}: {", ".join(add)}')
+        for label in remove:
+            labels.remove(label)
+            self._wrote(f'unlabel #{number}: {label}')
+
+    def _turn(self, number: int, comment: str, *, open_: bool) -> None:
+        """Open or close an issue once `comment` stands on it, a write each, as `Gh` does."""
+        if not said(self, number, comment):
+            self.comment(number, comment)
+        self.issues_[number].open = open_
+        self._wrote(f'{"open" if open_ else "close"} #{number}')
 
     def reopen(self, number: int, comment: str) -> None:
-        self.issues_[number].open = True
-        self.comment(number, comment)
+        self._turn(number, comment, open_=True)
+
+    def close(self, number: int, comment: str) -> None:
+        self._turn(number, comment, open_=False)
 
     def create(self, *, title: str, body: str, labels: Sequence[str], milestone: str) -> str:
         number = max(self.issues_, default=0) + 1
@@ -333,6 +354,9 @@ class RemoteForge(MemoryForge):
     def updates(self) -> list[Update]:
         return list(self.moves)
 
+    def holds(self, commit: str, ancestor: str) -> bool:
+        return self._holds(commit, ancestor)
+
     def headed(self, commit: str) -> int | None:
         return next((number for number in self.requests if self._pull(number).head == commit), None)
 
@@ -362,7 +386,7 @@ class RemoteForge(MemoryForge):
         super().relabel(number, add=add, remove=remove)
 
     def close(self, number: int, comment: str) -> None:
-        self.issues_[number].open = False
+        super().close(number, comment)
         self.closed.append(comment)
 
 

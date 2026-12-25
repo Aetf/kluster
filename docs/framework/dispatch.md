@@ -263,9 +263,9 @@ the root, so every one there is a dispatch's. **Whether that dispatch is
 live is the ledger's answer**: the live dispatches the claim records name,
 not the list of `jj` workspaces, so a clone of another repository is
 judged as a workspace here is. `dispatch merge` removes the directory
-of each dispatch it ends, and `dispatch audit` names a directory no
-live dispatch names (§2.1). A brief names a dispatch's directory by
-that rule.
+of each dispatch it ends, with its workspace (below), and `dispatch
+audit` names a directory no live dispatch names (§2.1). A brief names a
+dispatch's directory by that rule.
 
 **An install from a dispatch's directory takes no release younger than
 the project's own bound**, the `exclude-newer` of `pyproject.toml`. `uv`
@@ -338,19 +338,33 @@ No workspace outlives the dispatch that created it:
     data that nothing reads after it on a `--tmpfs`. A reviewer is the
     exception (below).
 -   An agent that **opened** a pull request leaves the workspace
-    standing and names its path in the report. Removing it is the
-    merging dispatcher's closing step, beside the label, because each
-    dispatcher merges only its own pull requests (§2): `dispatch merge`
+    standing and names its path in the report. Removing it is a step of
+    the close-out, after the last write to the forge: `dispatch merge`
     takes it, with the workspace of each dispatch the merge ends and of
     none it leaves live (§2.1). With each it removes that dispatch's
     directory under the root, the workspace standing or removed
-    already. It first gives every directory in it its owner's read,
-    write and search permission back, which takes no `sudo` on a tree
-    the operator owns, and logs each removal before it starts, since a
-    tree of several GiB takes a while to remove. Where that removal is
-    refused, it empties the directory by the command above, and where
-    that fails too it warns what is left, with the command, and goes on
-    to the workspace.
+    already.
+
+    **It removes a workspace only where that holds nothing that has not
+    landed**: its `@` is empty, and stands on the change that landed, on a
+    commit below it, or on `main`. The command brings the workspace up to
+    date first, since its own rebase left it stale, so an edit no `jj`
+    command had recorded is recorded and counts. A workspace that holds
+    more stays, with its directory, and the command warns of it. What is
+    in it is settled by hand, pushed or abandoned, before it is removed.
+
+    **Only a session on the machine that has them removes them.** The
+    close-out may be another machine's (§2 rule 4), and that one leaves
+    them where they are. The same command run where they are removes them.
+    `dispatch audit` names each one that is left on its machine.
+
+    To remove the directory, the command first gives every directory in
+    it its owner's read, write and search permission back, which takes
+    no `sudo` on a tree the operator owns, and logs each removal before
+    it starts, since a tree of several GiB takes a while to remove.
+    Where that removal is refused, it empties the directory by the
+    command above, and where that fails too it warns what is left, with
+    the command, and goes on to the workspace.
 -   An agent that **stops** to ask, for a path outside its brief or a
     ruling, has not finished: it leaves the workspace standing, with
     whatever it holds, and its report opens with `Stopped:` (§2.2). The
@@ -667,9 +681,9 @@ milestone). The rules that keep them out of each other's way:
     claim is one a second dispatcher would pick up. `dispatch claim`
     applies `in-flight` and posts the dispatch record in one step
     (§2.1), and refuses an issue whose claim label stands under another
-    dispatcher's live dispatch or under none. An issue's claim may carry several dispatches at once,
-    each a brief of its own (§2.1), and one dispatcher holds it however
-    many it carries.
+    dispatcher's live dispatch or under none. An issue's claim may carry
+    several dispatches at once, each a brief of its own (§2.1), and one
+    dispatcher holds it however many it carries.
 2.  **Claims may overlap in paths, and an overlap is recorded.**
     Owned paths bound what each agent edits, not what another claim may
     own, so two concurrent claims whose paths intersect both go ahead,
@@ -697,7 +711,12 @@ milestone). The rules that keep them out of each other's way:
     issue. Where
     AGENTS.md names no such file in a form it reads, every claim is
     refused.
-4.  **Each dispatcher merges only its own pull requests** and absorbs
+4.  **Each dispatcher merges only its own pull requests, and any may
+    finish the close-out of one that has merged.** What a landing needs
+    and the forge does not say elsewhere stands on the issue as the ready
+    record (§2.1), so the session that landed it is not needed again:
+    `dispatch audit` names each close-out that is owed, with the command
+    that finishes it. A dispatcher absorbs
     its own rebases — `jj rebase -d main`, which rewrites commit hashes
     but carries every change ID through, so the branch stays the same
     piece of work under a new parent. One brings the branch up to date
@@ -889,19 +908,21 @@ takes the label off:
 -   **`dispatch audit`** lists the ledger's anomalies and changes
     nothing. Each kind is a member of `audit.Anomaly`, among them an
     open issue lacking a label family or a milestone (an `alert`
-    aside), a claim label with no record, the closed issues that carry a
-    claim label, a claimed build with no open
-    pull request naming its issue, a `jj` workspace no live dispatch
-    names, and a dispatch's directory (§1.2) no live dispatch names,
-    with the command that removes it. While some claimed issue's
-    records do not read, or its claim label stands with no live
-    dispatch, what is live is unknown, and it names no directory. The
-    closed issues that carry a claim label are one finding, and their
-    records are not read: the workspace and the directory of a dispatch
-    live on one are listed as those no live dispatch names, as the
-    finding itself says, so it is settled before either is removed. An
-    issue a dispatch is still at work on is reopened, and the claim of any
-    other is ended with `dispatch abandon`.
+    aside), a claim label with no record, a closed issue that carries the
+    claim label, a claimed build with no open pull request naming its
+    issue, a `jj` workspace no live dispatch names, a dispatch's
+    directory (§1.2) no live dispatch names, with the command that
+    removes it, and a merged pull request whose close-out is owed, with
+    the command that finishes it. **A close-out is owed where the claim
+    label says so**: it comes off last, so while it stands over a ready
+    record (below) of a pull request that has merged, and a dispatch of
+    that pull request is live or none on the issue is, something is left
+    to do. On a closed issue that carries the label with none owed,
+    `dispatch merge` closes out a pull request that was merged by hand, and
+    `dispatch abandon` ends any other claim; an issue a dispatch is still
+    at work on is reopened. While some claimed issue's records do not read,
+    or its claim label stands with no live dispatch, what is live is
+    unknown, and the audit names no directory.
 -   **`dispatch gates <pr>`** checks a pull request's content against
     its dispatch, then asks the model gates (§3). It exits non-zero on
     any finding of the checks, on what a blocking gate holds against the
@@ -1010,9 +1031,10 @@ takes the label off:
     a second run takes two things from elsewhere. The description's
     ledger line says whether the issue closes, since the merge held that
     line to the record of the dispatch that opened the pull request. And
-    the run is open to the session of each live dispatch on the issue
-    that opened the pull request, or, where none is live, of each ended
-    one whose record says it opened it.
+    a holder of the dispatch is then the session of a live dispatch on the
+    issue that opened the pull request, or, where none is live, of an
+    ended one whose record says it opened it: a holder runs the close-out,
+    and so does any session where the latest ready record is a holder's.
 
     A design's pull request merges at the head its report names in full,
     read after the push as §4 gives it for a builder's, and no hook holds
@@ -1020,14 +1042,49 @@ takes the label off:
 
     With the turn, or with none where the repository has no label for
     one, it fetches, compares the forge and the fetched branch again,
-    rebases the branch onto the forge's `main` and pushes it, waits for
-    the required checks and then for the stack previews, and moves `main`
-    to the pushed head. Right before each time it asks for that, it reads
-    again that the pull request is open to a merge as above, at that head,
-    and what is live on the issues the merge closes: the forge moves `main`
-    to a commit whatever the state of the pull request it is the head of.
-    One merged by another hand meanwhile is named as that, and the same
-    command closes it out.
+    posts the ready record of each pull request (below), rebases the
+    branch onto the forge's `main` and pushes it, waits for the required
+    checks and then for the stack previews, and moves `main` to the
+    pushed head. Right before each time it asks for that, it reads again
+    that the pull request is open to a merge as above, at that head,
+    that its ready record is not void, and what is live on the issues
+    the merge closes: the forge moves `main` to a commit whatever the
+    state of the pull request it is the head of. One merged by another
+    hand meanwhile is named as that, and the same command closes it out.
+    A head pushed between that reading and the move does not land
+    either: `main` then holds the reviewed change, and the pull request
+    stays open at the newer head. The command says so on the issue, ends
+    by naming it, and leaves its dispatch live. In a train, the
+    close-outs of the others that landed with it are then owed, and
+    `dispatch merge` finishes each when it names that pull request.
+
+    **It lands from the ready record**, a comment on the dispatch's issue
+    whose first line is `**Ready record**`, then lines for a reader, then a
+    fenced `json` block as a dispatch record has. It holds what a landing
+    needs and another session cannot read off the forge:
+
+    -   the pull request, its reviewed head, and the head of the pull
+        request it is built on, after which its own commits begin, where
+        there is one;
+    -   what remains of the issue, where the merge leaves that open;
+    -   the operator's word, where one is given, quoted whole, with the
+        stack previews it covers.
+
+    It authorizes an exact rebase of those commits and the push of it, the
+    move of `main` to the result, and the close-out below. It authorizes
+    no change of a line, no resolving of a conflict, and the end of no
+    other dispatch. The latest one of a pull request counts, so a landing
+    asked for again with another word or another remainder posts another,
+    and one that says the same posts none. It is void once the head is
+    neither the reviewed one nor an exact rebase of it, or once the
+    dispatch has ended or gone to another session, and a merge whose record
+    is void or no longer the latest stops with nothing merged.
+
+    It is data another session may have written, as every session writes as
+    one account. A close-out takes what remains and the operator's word from
+    it, which it posts and never runs, and reads the rest for itself. A
+    command that does not know its first line passes over it as over any
+    other comment.
 
     **What is pushed is the commit that was compared.** A bookmark here is
     rewritten only while it names the commit this command last compared or
@@ -1198,13 +1255,16 @@ takes the label off:
     not end or records that do not read, which it leaves open with a
     warning naming its dispatches; or it comments on the dispatch's own
     what remains;
-    posts an `end` record naming the dispatches it ends; takes
-    `in-flight` off once no dispatch on the issue is live; and forgets and
+    posts an `end` record naming the dispatches it ends; and takes
+    `in-flight` off once no dispatch on the issue is live. That is its last
+    write to the forge. Then, of what is on its own machine, it forgets and
     removes each workspace a dispatch it ends names and no live dispatch
     does, that stands under `.claude/workspaces/` and is not the
     checkout it runs in; and removes the directory off its checkout
     (§1.2) of each such dispatch, wherever its workspace stands or
-    whether it stands at all. A workspace name that is not one path
+    whether it stands at all, but for a workspace that holds what has not
+    landed, which is left with its directory (§1.2). A workspace name that
+    is not one path
     segment names no directory, and that dispatch's workspace and
     directory are left with a warning. The
     issue's other dispatches, their
@@ -1216,27 +1276,34 @@ takes the label off:
     request's and left as it is where it is not. On the last of these
     readings it reopens each issue such a dispatch is live on, or whose
     records do not read, that the description's keyword or the close-out
-    itself has closed, with a comment saying why. Where a record posted
+    itself has closed, with a comment saying why, before the label comes
+    off. Where a record posted
     since then does not read, the close-out stops with the label on, and the
     same command finishes it once the record reads.
-    Each step of the close-out is skipped where it is done already, and
+    Each write of the close-out is skipped where it is made already, and
     run on a pull request that is already merged it finds a dispatch an
     `end` ended (above) and closes that dispatch's issue only where the
-    description closes it, asking for `--remains` where it does not. So a
-    close-out that stopped part way is finished by running the command
-    again. In a train, a close-out that stops leaves
-    those of the other members to go on. A run that posts the `end`
-    record of a pull request merged already reads first the stack
-    previews its landing was judged on. The forge's record of the moves
-    of `main` says which they are: a member of a train is on `main` by
-    the move that ended at the top's head, so the top's previews are
-    read, and that its own were cancelled asks for no word and no new
-    run. While one is red that no word it is given names, it stops
-    without posting the record, naming each such preview. Where the
-    merge went past a preview, the stop of its close-out names the
-    command with the word and the previews it named. The commits `main`
-    does not contain are listed before each fetch (§1.2), and rule 5's
-    rebase of the primary's `@` after it stays the dispatcher's.
+    description closes it.
+
+    **So a close-out that stopped after any of its writes is finished by
+    running the command again, from any session**, with the pull request
+    and its head alone: what remains, and the operator's word, are the
+    ready record's. It reads the forge and none of the commits, which the
+    checkout may never have held. A pull request merged with no ready
+    record, by hand or by an older command, is closed out by the holder of
+    its dispatch alone, who gives `--remains` where the merge leaves the
+    issue open, and the word where a preview is red. In a train, a
+    close-out that stops leaves those of the other members to go on. A
+    run that posts the `end` record of a pull request merged already
+    reads first the stack previews its landing was judged on. The
+    forge's record of the moves of `main` says which they are: a member
+    of a train is on `main` by the move that ended at the top's head, so
+    the top's previews are read, and that its own were cancelled asks
+    for no word and no new run. While one is red that neither the ready
+    record's word nor one it is given names, it stops without posting
+    the record, naming each such preview. The commits `main` does not
+    contain are listed before each fetch (§1.2), and rule 5's rebase of
+    the primary's `@` after it stays the dispatcher's.
 
 `claim`, `abandon` and `merge` name the dispatcher by
 `DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other

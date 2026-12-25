@@ -302,8 +302,10 @@ These references are not provenance, and stay:
   worktree), and **a
   workspace dies with the dispatch that created it** — the agent removes
   its own when it finishes with no pull request (one that stops to ask
-  keeps it, and its report opens with `Stopped:`), the merging dispatcher
-  removes it after the merge, each with `jj workspace forget <name>` from
+  keeps it, and its report opens with `Stopped:`), and after a merge
+  `dispatch merge` removes it on the machine that has it, unless it holds
+  what has not landed, an edit or a commit of its own, which is settled by
+  hand first. Each removal is `jj workspace forget <name>` from
   the primary and then `rm -rf` of the directory, which `forget` leaves
   on disk.
   **What a dispatch keeps off its checkout** — uv's environment, the
@@ -317,7 +319,8 @@ These references are not provenance, and stay:
   /dispatch -mindepth 1 -delete` empties it and `rmdir <dir>` removes it.
   `<image>` is what `mise x uv -- uv run python -c 'from
   kluster.scripts.dispatch.products import IMAGE; print(IMAGE)'` prints.
-  `dispatch merge` removes the directory of each dispatch it ends.
+  `dispatch merge` removes the directory of each dispatch it ends, with
+  its workspace, and `dispatch audit` names either where it is left.
   A reviewer's stays until then, for the review's next round to build
   in. A container given a directory there keeps data that nothing reads
   after it on a `--tmpfs`.

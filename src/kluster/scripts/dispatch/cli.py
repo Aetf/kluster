@@ -151,7 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             'Merge a pull request at the head the agent that opened it reported, once the merges ahead of it in the '
             'queue at main are through, and end its dispatch (dispatch.md §2.1). Several, at most '
-            f'{train.TRAIN}, land together, each given as one alone is and joined by {THEN}, the bottom one first.'
+            f'{train.TRAIN}, land together, each given as one alone is and joined by {THEN}, the bottom one first. Of '
+            'a pull request that has merged already it finishes the close-out, whichever session landed it.'
         ),
         usage=(
             'dispatch merge <pr> <head> [--remains REMAINS] [--operator-word OPERATOR_WORD --past CHECK ...] '
@@ -161,7 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
     _ = merging.add_argument('pr', type=int)
     _ = merging.add_argument('head', help='the full head SHA the latest report of the agent that opened it names')
     _ = merging.add_argument(
-        '--remains', help='what is left of an issue the merge leaves open, for the comment on it (§4)'
+        '--remains',
+        help=(
+            'what is left of an issue the merge leaves open, for the comment on it (§4); of a pull request merged '
+            'already, the ready record says it'
+        ),
     )
     _ = merging.add_argument(
         '--operator-word',

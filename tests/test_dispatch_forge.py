@@ -54,6 +54,8 @@ class _GitHub:
     spent: list[str] = field(default_factory=list[str])
     #: Called once, as a page of a listing has been given: what changes between two of them.
     between: Callable[[], object] | None = None
+    #: How many changes of an issue's state are refused before one is made.
+    refusing: int = 0
 
     def __post_init__(self) -> None:
         self.issue(ISSUE, 'area/cluster', 'kind/task')
@@ -93,6 +95,9 @@ class _GitHub:
         path = next(arg for arg in rest if re.match(r'repos/|user', arg))
         if method != 'GET':
             self.spent.append(f'{method} {path}')
+            if method == 'PATCH' and self.refusing:
+                self.refusing -= 1
+                return self._refused(command, 'Server Error', 502)
             answer = self._write(method, unquote(path), json.loads(input) if input else {})
             return sp.CompletedProcess(command, 0, json.dumps(answer), '')
         url = urlsplit(path)
@@ -144,10 +149,12 @@ class _GitHub:
         return self.answers.get(path)
 
     def _write(self, method: str, path: str, sent: dict[str, Any]) -> Any:
-        found = re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)/(comments|labels)(?:/(.+))?', path)
+        found = re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)(?:/(comments|labels)(?:/(.+))?)?', path)
         assert found is not None, path
         number = int(found[1])
-        if found[2] == 'comments':
+        if found[2] is None:
+            self.issues[number] |= sent
+        elif found[2] == 'comments':
             self.say(number, sent['body'])
         elif method == 'POST':
             self.issues[number]['labels'] += [{'name': name} for name in sent['labels']]
@@ -182,6 +189,17 @@ def test_a_session_claims_an_issue_and_ends_its_claim_where_graphql_is_refused(g
 
     assert ledger.CLAIMED not in github.labels(ISSUE)
     assert not ledger.claims(gh).live
+
+
+def test_an_issue_whose_closing_stopped_at_its_comment_is_closed_with_that_one(github: _GitHub, gh: Gh) -> None:
+    github.refusing = 1
+    with pytest.raises(ForgeError):
+        gh.close(ISSUE, 'Closed by the merge.')
+
+    gh.close(ISSUE, 'Closed by the merge.')
+
+    assert not gh.issue(ISSUE).open
+    assert [c.body for c in gh.comments(ISSUE)] == ['Closed by the merge.']
 
 
 def test_an_audit_of_an_unchanged_ledger_spends_nothing_and_one_of_a_changed_ledger_sees_it(

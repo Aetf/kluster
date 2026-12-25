@@ -8,7 +8,6 @@ as one train is `test_dispatch_train`'s.
 from __future__ import annotations
 
 import re
-import shlex
 import shutil
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
@@ -18,7 +17,7 @@ import pinned_tools
 import pytest
 from memory_forge import BODY, PASSED, PREVIEWED, RUN, Clock, Remote, RemoteForge, repositories, run
 
-from kluster.scripts.dispatch import audit, brief, claim, cli, hooks, ledger, prcheck, record, train, turn
+from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, prcheck, ready, record, train, turn
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Landing, Milestone, PullRequest
 from kluster.scripts.dispatch.merge import Asked, Jj, PastRefused, Stopped
@@ -243,7 +242,7 @@ def _land_lower(
 def _restack(world: World) -> None:
     """The work's own commit rebased onto the forge's `main` here, and not pushed."""
     _ = run(world.checkout, 'jj', 'git', 'fetch')
-    _ = run(world.checkout, 'jj', 'rebase', '-r', BRANCH, '-d', 'main@origin')
+    _ = run(world.checkout, 'jj', 'rebase', '-s', BRANCH, '-d', 'main@origin')
 
 
 def _one_lower(world: World) -> None:
@@ -604,7 +603,10 @@ def _abandoned_beside(world: World, session: str = SESSION) -> None:
 def test_a_rerun_leaves_open_the_issue_a_refs_design_left_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opener: str, failing: str
 ) -> None:
-    """A design lands the pull request beside an abandoned builder of its branch, which the second run reads first."""
+    """A design lands the pull request beside an abandoned builder of its branch, which the second run reads first.
+
+    What remains is the ready record's, which the second run is not told again.
+    """
     world = _world(tmp_path, monkeypatch, closes=False, opener=opener)
     _abandoned_beside(world)
     world.review(world.reported)
@@ -613,14 +615,41 @@ def test_a_rerun_leaves_open_the_issue_a_refs_design_left_open(
     with pytest.raises(Stopped, match='close-out stopped'):
         _ = world.merge(remains='the rest')
     assert world.forge.issue(ISSUE).open
+    _ = world.merge()
+
+    world.landed()
+    assert world.forge.issue(ISSUE).open
+    assert [c.body for c in world.forge.comments(ISSUE) if 'What remains:' in c.body] == [
+        f'{world.forge.requests[PULL].url} merged, and leaves this issue open. What remains: the rest'
+    ]
+
+
+def test_a_close_out_told_what_remains_says_that_and_not_what_the_ready_record_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch, closes=False)
+    world.forge.comment(ISSUE, ready.Ready(SESSION, PULL, world.reported, remains='all of it').render())
+    world.forge.requests[PULL] = replace(world.forge.pull_request(PULL), state='MERGED')
+
+    _ = world.merge(remains='the rest')
+
+    [said] = [c.body for c in world.forge.comments(ISSUE) if 'What remains:' in c.body]
+    assert said.endswith('What remains: the rest')
+
+
+def test_a_pull_request_merged_by_hand_is_closed_out_on_what_its_holder_says_remains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No ready record stands, so nothing but the command line says what remains."""
+    world = _world(tmp_path, monkeypatch, closes=False)
+    world.forge.requests[PULL] = replace(world.forge.pull_request(PULL), state='MERGED')
+
     with pytest.raises(Refused) as refused:
         _ = world.merge()
     assert [r.precondition for r in refused.value.refusals] == [Precondition.REMAINS]
     _ = world.merge(remains='the rest')
 
-    world.landed()
-    assert world.forge.issue(ISSUE).open
-    assert sum('What remains:' in c.body for c in world.forge.comments(ISSUE)) == 1
+    assert not world.dispatches()
 
 
 def test_a_rerun_leaves_open_the_issue_whatever_a_design_claimed_since_says(
@@ -657,33 +686,18 @@ def test_the_session_that_merged_finishes_its_close_out_beside_another_sessions_
     world.landed()
 
 
-def test_a_session_whose_dispatch_has_ended_does_not_end_anothers_live_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize('posted', [False, True], ids=['no-record', 'a-record-of-its-own'])
+def test_a_merged_pull_request_with_no_ready_record_of_its_holders_is_closed_out_by_its_holder_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, posted: bool
 ) -> None:
-    """The close-out stopped before its `end`, and the session whose dispatch on the branch was abandoned runs it."""
-    world = _world(tmp_path, monkeypatch)
-    _abandoned_beside(world, 'session-of-another-dispatcher')
-    world.review(world.reported)
-    world.forge.fail = {'end-record'}
-    with pytest.raises(Stopped, match='close-out stopped'):
-        _ = world.merge()
-    live = world.dispatches()
-
-    with pytest.raises(Refused) as refused:
-        _ = world.merge(session='session-of-another-dispatcher')
-
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.NOT_HELD]
-    assert world.dispatches() == live
-
-
-def test_a_merged_pull_request_another_session_dispatched_is_not_closed_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    """Another session's dispatch opened it, and it was merged by hand."""
     world = _world(tmp_path, monkeypatch)
     held = world.forge.issues_[ISSUE]
     held.comments[:] = [
         replace(c, body=c.body.replace(SESSION, 'session-of-another-dispatcher')) for c in held.comments
     ]
+    if posted:
+        world.forge.comment(ISSUE, ready.Ready(SESSION, PULL, world.reported).render())
     world.forge.requests[PULL] = replace(world.forge.requests[PULL], state='MERGED')
 
     with pytest.raises(Refused) as refused:
@@ -1485,37 +1499,140 @@ def test_a_word_that_licenses_nothing_is_refused_before_anything_changes(
     world.unmerged()
 
 
-def test_the_end_record_a_second_merge_posts_waits_for_the_word(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The merge went past the red preview on the word, and the close-out
-    # stopped before the end record. A second run without the word posts
-    # none; the command the stop names posts it, quoting the word.
+def test_the_end_record_of_a_merge_by_hand_waits_for_the_word(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The preview is red at the head that merged, and no ready record holds a word that names it."""
     world = _world(tmp_path, monkeypatch)
-    world.review(world.reported)
+    world.forge.requests[PULL] = replace(world.forge.pull_request(PULL), state='MERGED')
     world.forge.previews = [[RED_PREVIEW]]
-    world.forge.fail = {'end-record'}
     word = "The preview's credential is missing; merge it."
-
-    with pytest.raises(Stopped) as stopped:
-        _ = world.merge(word=word, past=[RED_PREVIEW.name])
-    assert world.forge.requests[PULL].state == 'MERGED'
 
     with pytest.raises(Stopped, match=re.escape(RED_PREVIEW.name)):
         _ = world.merge()
     assert not _ends(world)
     assert world.dispatches()
+    _ = world.merge(word=word, past=[RED_PREVIEW.name])
 
-    [named] = re.findall(r'`(dispatch merge [^`]*)`', str(stopped.value))
-    again = cli.build_parser().parse_args(shlex.split(named)[1:])
-    assert (again.operator_word, again.past) == (word, [RED_PREVIEW.name])
-    _ = world.merge(word=again.operator_word, past=again.past)
-
-    world.landed()
     [ended] = _ends(world)
     assert ended.waiver is not None and ended.waiver.quote == word
     [passed] = ended.waiver.passed
     assert RED_PREVIEW.name in passed
+
+
+#: A session that holds nothing here.
+ELSEWHERE = 'session-of-another-machine'
+
+
+class Died(BaseException):
+    """The command's process ending where it stands, which no handler of its own runs after."""
+
+
+@pytest.mark.parametrize('keywords', [False, True], ids=['left-open', 'closed-by-the-forge'])
+@pytest.mark.parametrize('closes', [True, False], ids=['closes', 'refs'])
+def test_a_close_out_that_dies_after_any_write_is_finished_by_another_session_with_no_write_made_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, closes: bool, keywords: bool
+) -> None:
+    """Each run dies as the first write it makes is made, so every write is one that some run died after.
+
+    Every run after the first is another session's, on a machine whose
+    repository holds none of the commits, which is told the pull request and
+    its head alone. The audit names the close-out as owed until the last write.
+    """
+    world = _world(tmp_path, monkeypatch, closes=closes)
+    world.review(world.reported)
+    world.forge.keywords = keywords
+    world.forge.previews = [[*PREVIEWED, RED_PREVIEW]]
+    word = 'The k8s-base preview is red on the provider outage; merge it.'
+    elsewhere = tmp_path / 'elsewhere'
+    _ = run(tmp_path, 'jj', 'git', 'init', '--colocate', str(elsewhere))
+    built = _build(world, WORKSPACE)
+    made: list[str] = []
+
+    def dies(what: str) -> None:
+        if world.forge.requests[PULL].state == 'MERGED':
+            made.append(what)
+            raise Died
+
+    world.forge.after_write = dies
+    with pytest.raises(Died):
+        _ = world.merge(remains=None if closes else 'the live drill', word=word, past=[RED_PREVIEW.name])
+    again = replace(world, built=Products(tmp_path / 'dispatch-elsewhere'))
+    for _ in range(20):
+        found = audit.audit(world.forge, _workspaces(world), world.built)
+        owed = [f for f in found if f.anomaly is audit.Anomaly.CLOSE_OUT_OWED]
+        assert [f'#{PULL}' in f.about for f in owed] == ([True] if ledger.claimed(world.forge.issue(ISSUE)) else [])
+        # What a dispatch has on disk is named for removal once it has ended, and not as its issue closes.
+        assert any(WORKSPACE in f.about for f in found) == (not world.dispatches())
+        try:
+            _ = again.merge(repository=Jj(elsewhere), session=ELSEWHERE)
+        except Died:
+            continue
+        break
+    else:
+        pytest.fail('no run was left with nothing to write')
+
+    assert len(set(made)) == len(made)
+    assert made[-1] == f'unlabel #{ISSUE}: {ledger.CLAIMED}'
+    assert not world.dispatches()
+    assert not ledger.claimed(world.forge.issue(ISSUE))
+    for issue in (ISSUE, OTHER):
+        assert world.forge.issue(issue).open is not closes
+        closing = [c for c in world.forge.comments(issue) if c.body.startswith('Closed by')]
+        assert len(closing) == (1 if closes and not keywords else 0)
+    [ended] = _ends(world)
+    assert ended.waiver is not None and ended.waiver.quote == word
+    remaining = [c.body for c in world.forge.comments(ISSUE) if 'What remains:' in c.body]
+    assert [body.endswith('the live drill') for body in remaining] == ([] if closes else [True])
+    # What stands on this machine's disk is this machine's to remove.
+    assert WORKSPACE in _workspaces(world) and built.exists()
+    world.forge.after_write = None
+    _ = world.merge()
+    world.landed()
+    assert not built.exists()
+
+
+def _an_edit(workspace: Path) -> None:
+    _ = (workspace / 'unlanded.txt').write_text('not pushed\n')
+
+
+def _a_commit(workspace: Path) -> None:
+    _an_edit(workspace)
+    _ = run(workspace, 'jj', 'commit', '-m', 'not pushed')
+
+
+@pytest.mark.parametrize('late', [False, True], ids=['before-the-rebase', 'after-the-rebase'])
+@pytest.mark.parametrize('leaves', [_an_edit, _a_commit])
+def test_a_workspace_that_holds_what_has_not_landed_is_left_with_its_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    leaves: Callable[[Path], None],
+    late: bool,
+) -> None:
+    """An edit made after the merge's rebase is in a workspace that `jj` calls stale."""
+    world = _world(tmp_path, monkeypatch)
+    built = _build(world, WORKSPACE)
+    workspace = world.checkout / '.claude' / 'workspaces' / WORKSPACE
+    world.review(world.reported)
+    if not late:
+        leaves(workspace)
+    elif leaves is _an_edit:
+        world.forge.in_wait = lambda: leaves(workspace)
+    else:
+
+        def commits() -> None:
+            _ = run(workspace, 'jj', 'workspace', 'update-stale')
+            leaves(workspace)
+
+        world.forge.in_wait = commits
+
+    _ = world.merge()
+
+    assert not world.dispatches()
+    assert WORKSPACE in _workspaces(world) and workspace.exists() and built.exists()
+    assert f'left the workspace {WORKSPACE} standing' in caplog.text
+    # The edit is in the repository, whichever commit holds it.
+    held = run(world.checkout, 'jj', 'log', '-r', 'files("unlanded.txt")', '--no-graph', '-T', '"held\\n"')
+    assert held
 
 
 #: Another session's pull request, whose merge took the turn first.

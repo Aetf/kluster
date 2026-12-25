@@ -12,10 +12,8 @@ opened it reported; and the forge's head is that reported head, or the
 dispatcher's own rebase of it (§2 rule 8). `refuse_claimed_since` reads again,
 right before the landing, what a claim made since would refuse.
 
-Of a pull request merged already `check` reads less: that this session holds a
-live dispatch that opened it, or, where none is live, held an ended one, and
-whether the description closes the dispatch's issue. That, and not the record,
-then decides whether the close-out closes the issue or says what remains.
+Of a pull request merged already `check` reads less, and from the forge alone,
+since any session may close it out by its ready record.
 
 **A branch is judged and moved by its own commits.** They are the ones that
 make the change of the reported head since the commit it was built on, which
@@ -28,8 +26,9 @@ is refused.
 
 `close_out` ends the pull request's dispatches once it has merged, which are
 every dispatch on its branch and each on its issue whose `pr` it is, and
-nothing else on the issue. Each of its steps is skipped where it is done
-already, so a close-out that stopped part way is finished by running it again.
+nothing else on the issue. Each of its writes is skipped where it is made
+already, and the claim label comes off last, so a close-out that stopped after
+any of them is finished by running it again, from any checkout.
 
 The landing between the two is `train`'s.
 """
@@ -45,18 +44,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, Self
 
-from . import hooks, ledger, prbody, products, record
+from . import hooks, ledger, prbody, products, ready, record
 from .brief import FrontMatter, Role
 from .claim import Precondition, Refusal, refuse_blank_word
-from .forge import MAIN, ForgeError, Landing, PullForge, PullRequest, run_local
+from .forge import MAIN, MERGED, ForgeError, Landing, PullForge, PullRequest, run_local, said
 from .gates.tags import AT
 from .prcheck import Dispatched, PullUnreadable, dispatched
+from .ready import FULL_SHA, Ready, Word
 from .record import Event, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
 
-#: A full commit SHA.
-FULL_SHA = re.compile(r'[0-9a-f]{40}')
 #: The fewest leading characters of a head a review may name it by.
 SHORT_SHA = 12
 #: A review comment's first line (dispatch.md §3): a heading whose text is `Review` and then `(`, `:` or a dash, or
@@ -67,9 +65,6 @@ REVIEW_HEADING = re.compile(r'\A#{1,6}[ \t]+Review[ \t]*(?:[(:\-–—]|$)', re.
 _SHA = re.compile(r'(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])')
 #: What the comment on an issue left open says before what remains.
 REMAINS = 'What remains:'
-
-#: The state of a pull request that merged.
-MERGED = 'MERGED'
 
 
 class Stopped(Exception):
@@ -85,17 +80,6 @@ class StackUntold(Exception):
 
 class PastRefused(ValueError):
     """Previews named to go past with no operator's word to license them; nothing was read or changed."""
-
-
-@dataclass(frozen=True)
-class Word:
-    """The operator's word, quoted whole, and the stack previews it licenses a merge past, by their check names.
-
-    A red preview it does not name stops the merge as it would with no word.
-    """
-
-    quote: str
-    past: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -130,6 +114,12 @@ class Asked:
         word = Word(operator_word, frozenset(past)) if operator_word is not None else None
         return cls(number, reported, remains, word)
 
+    def filled(self, stands: Ready) -> Self:
+        """The pull request as its ready record `stands` has it, with what the command line gives in its place."""
+        return replace(
+            self, reported=stands.head, remains=self.remains or stands.remains, word=self.word or stands.word
+        )
+
     def arguments(self) -> str:
         """The pull request as `dispatch merge` takes it on its command line."""
         given = [str(self.number), self.reported]
@@ -145,7 +135,7 @@ class MergeForge(PullForge, Protocol):
     """The forge, with what judging a pull request and ending its dispatch take."""
 
     def close(self, number: int, comment: str) -> None:
-        """Close a ledger issue, with a comment."""
+        """Close a ledger issue, once `comment` stands on it, which a call that stopped before may have posted."""
         ...
 
     def discussed(self, since: datetime) -> list[tuple[int, str]]:
@@ -270,6 +260,15 @@ class Repository(Protocol):
     def workspaces(self) -> list[str]: ...
 
     def workspace_root(self, name: str) -> Path: ...
+
+    def holds_only(self, name: str, landed: Collection[str]) -> bool:
+        """Whether the workspace `name` holds nothing but what the commits `landed` or the forge's `main` hold.
+
+        Its files as they are on disk are read into its `@` first, which then
+        has to be empty, and to stand on one of those commits or below it. A
+        commit of `landed` that the store does not hold is passed over.
+        """
+        ...
 
     def forget(self, name: str) -> None: ...
 
@@ -412,6 +411,17 @@ class Jj:
 
     def workspace_root(self, name: str) -> Path:
         return Path(self._run('workspace', 'root', '--name', name).strip())
+
+    def holds_only(self, name: str, landed: Collection[str]) -> bool:
+        root = self.workspace_root(name)
+        there = replace(self, root=root) if root.is_dir() else self
+        if there is not self:
+            # A rebase made in another workspace leaves this one stale. Bringing it up to date snapshots its files
+            # first, and an edit among them leaves the `@` it was made in divergent.
+            _ = there._run('workspace', 'update-stale')
+        working, stands = f'{_symbol(name)}@', '|'.join([f'::present({commit})' for commit in landed])
+        clean = f'{working} & empty() ~ divergent() ~ ({working}- ~ (::present(main@origin)|{stands or "none()"}))+'
+        return bool(there._run('log', '-r', clean, '--no-graph', '-T', 'commit_id'))
 
     def forget(self, name: str) -> None:
         _ = self._run('workspace', 'forget', name)
@@ -698,6 +708,8 @@ def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Ref
 class Checked:
     """What `check` read: the pull request, its dispatch, the head the forge holds that may land, the refusals."""
 
+    #: What was asked, and, of a pull request merged already, what its ready record adds.
+    asked: Asked
     pull: PullRequest
     dispatch: Dispatched
     #: The reported head, or the dispatcher's rebase of it the forge holds.
@@ -712,13 +724,18 @@ def check(
 
     `beneath` is the reported head of each pull request that lands under it in one train.
 
-    Of a pull request merged already, the dispatch's front matter carries the
-    `closes` its description's ledger line says. The merge held that line to the
-    record of the dispatch that opened it, and nothing on the ledger says which
-    of the ended dispatches that was: one abandoned on the same branch reads
-    the same, and its `closes` can differ.
+    Of a pull request merged already, any session may ask where the latest ready
+    record is by a holder of the dispatch (`Dispatched.holders`), and what
+    remains and the operator's word are that record's where `asked` gives none.
+    It has merged by then, so the record's head is compared with nothing. Where
+    no such record stands, as after a merge by hand, the session has to be a
+    holder. The dispatch's front matter then carries the `closes` its
+    description's ledger line says. The merge held that line to the record of
+    the dispatch that opened it, and nothing on the ledger says which of the
+    ended dispatches that was: one abandoned on the same branch reads the same,
+    and its `closes` can differ.
     """
-    number, reported, remains = asked.number, asked.reported, asked.remains
+    number, reported = asked.number, asked.reported
     log.info('reading #%d', number)
     pull = forge.pull_request(number)
     merged = pull.state == MERGED
@@ -728,10 +745,17 @@ def check(
     if unfit is not None and not merged:
         refusals.append(Refusal(Precondition.CLOSED, unfit))
     holders = dispatch.holders if merged else {dispatch.opener.live.session}
-    if session not in holders:
+    stands = ready.latest(dispatch.issue.number, forge.comments(dispatch.issue.number), number) if merged else None
+    if stands is not None and stands.session in holders:
+        asked = asked.filled(stands)
+    elif session in holders:
+        # Without a record of a holder's, what landed is what the forge says did.
+        asked = replace(asked, reported=pull.head) if merged else asked
+    else:
         held = ' and '.join(sorted(holders))
+        alone = ', and no ready record of it lets another close its pull request out' if merged else ''
         refusals.append(
-            Refusal(Precondition.NOT_HELD, f'#{dispatch.issue.number} is claimed by dispatcher session {held}')
+            Refusal(Precondition.NOT_HELD, f'#{dispatch.issue.number} is claimed by dispatcher session {held}{alone}')
         )
     if merged:
         closes = dispatch.issue.number in {int(n) for n in ledger.CLOSES.findall(pull.body)}
@@ -741,7 +765,7 @@ def check(
         refusals.append(
             Refusal(Precondition.DESCRIPTION, f'the record of #{dispatch.issue.number} says nothing of `closes`')
         )
-    if closes is False and not (remains and remains.strip()):
+    if closes is False and not (asked.remains and asked.remains.strip()):
         refusals.append(
             Refusal(
                 Precondition.REMAINS,
@@ -750,7 +774,7 @@ def check(
             )
         )
     if merged:
-        return Checked(pull, dispatch, pull.head, tuple(refusals))
+        return Checked(asked, pull, dispatch, pull.head, tuple(refusals))
     refusals += [_refusal(pull, dispatch, standing) for standing in _standing(forge, pull, dispatch)]
     rfc = dispatch.front.rfc
     if rfc is not None and not pull.title.startswith(f'{rfc}:'):
@@ -781,7 +805,7 @@ def check(
     review = _review(dispatch, pull, reported)
     if review is not None:
         refusals.append(review)
-    return Checked(pull, dispatch, pull.head, tuple(refusals))
+    return Checked(asked, pull, dispatch, pull.head, tuple(refusals))
 
 
 def refused_late(number: int, *refusals: Refusal) -> Stopped:
@@ -794,12 +818,14 @@ def refused_late(number: int, *refusals: Refusal) -> Stopped:
     return Stopped(f'#{number} is refused after its check: {"; ".join(map(str, refusals))}')
 
 
-def refuse_claimed_since(forge: MergeForge, pull: PullRequest, front: FrontMatter) -> None:
+def refuse_claimed_since(forge: MergeForge, pull: PullRequest, front: FrontMatter, stands: Ready) -> None:
     """Read the issues the merge closes again, and raise `Stopped` on what `check` would now refuse the merge for.
 
     That is a live dispatch the merge does not end, or records that do not
-    read, on an issue it closes (`_standing`). The pull request's own dispatch
-    ended since, by `dispatch abandon`, stops it too. `front` is the front matter
+    read, on an issue it closes (`_standing`). So is what voids the ready
+    record `stands` that the merge lands from: the pull request's own dispatch
+    ended since, by `dispatch abandon`, or gone to another session, and a
+    later record of the pull request. `front` is the front matter
     the merge was checked under, and the pull request's own issue and those
     it closes are all that is read, so that little can land after it.
     """
@@ -808,6 +834,20 @@ def refuse_claimed_since(forge: MergeForge, pull: PullRequest, front: FrontMatte
         dispatch = replace(dispatched(forge, pull, on=front.issue), front=front)
     except PullUnreadable as exc:
         raise Stopped(str(exc)) from exc
+    holder = dispatch.opener.live.session
+    if holder != stands.session:
+        raise refused_late(
+            pull.number, Refusal(Precondition.NOT_HELD, f'#{front.issue} is claimed by dispatcher session {holder}')
+        )
+    try:
+        latest = ready.latest(front.issue, forge.comments(front.issue), pull.number)
+    except RecordUnreadable as exc:
+        raise Stopped(str(exc)) from exc
+    if latest != stands:
+        raise Stopped(
+            f'another ready record of #{pull.number} was posted on #{front.issue} since this merge posted its own, '
+            'and the latest one counts'
+        )
     standing = _standing(forge, pull, dispatch)
     if standing:
         raise refused_late(pull.number, *(_refusal(pull, dispatch, s) for s in standing))
@@ -836,31 +876,31 @@ def close_out(
     pull: PullRequest,
     front: FrontMatter,
     session: str,
-    remains: str | None,
+    asked: Asked,
     waiver: Waiver | None = None,
     *,
     built: products.Products,
 ) -> None:
-    """End the dispatches of a merged pull request, skipping each step that is done already.
+    """End the dispatches of a merged pull request, making each write that is not made already.
 
-    `front` is the front matter `check` returned, which says whether the
-    merge closes the issue. The dispatches are read here, and once
-    more right before the claim label comes off, so one claimed since the
-    check that the merge does not end keeps the label on, its workspace
-    standing and its issue open, whichever of the two readings finds it.
-    Raises `PullUnreadable` where a record posted since does not read, with
-    the label left on.
+    `asked` is what the pull request landed by: its reviewed head and what
+    remains of its issue. `front` is the front matter `check` returned, which
+    says whether the merge closes the issue. The dispatches are read here, and
+    once more after the `end` record, so one claimed since the check that the
+    merge does not end keeps the label on, its workspace standing and its
+    issue open, whichever of the two readings finds it. Raises
+    `PullUnreadable` where a record posted since does not read, with the label
+    left on.
 
     The steps: each issue the merge closes (`_closing`) closed where the
     merge left it open, except one a live dispatch the merge does not end
     stands on or whose records do not read (`_standing`); or the comment on
     what remains; the `end` record naming the dispatches it ends, and quoting
-    `waiver`; the claim label, once no dispatch on the issue is live; each
-    issue excepted above, as the second reading finds them, reopened where the
-    description's keyword or this close-out closed it; the directory under `built`'s root of each
-    dispatch it ends that no live dispatch names, and its workspace, where the
-    workspace is gone already as where it stands. A directory that cannot be
-    removed is left with a warning, and the steps after it go on.
+    `waiver`; each issue excepted above, as the second reading finds them,
+    reopened where the description's keyword or this close-out closed it; and
+    last on the forge the claim label, once no dispatch on the issue is live.
+    What this machine has of each dispatch that it ends and no live dispatch
+    names goes after that (`_remove`).
     """
     dispatch = replace(dispatched(forge, pull, ended=True, on=front.issue), front=front)
     number = dispatch.issue.number
@@ -873,47 +913,65 @@ def close_out(
             log.info('closing #%d, which the merge left open', issue)
             forge.close(issue, f'Closed by {pull.url}, merged through `dispatch merge`.')
     if not dispatch.front.closes:
-        said = any(c.mine and pull.url in c.body and REMAINS in c.body for c in forge.comments(number))
-        if not said:
+        merged = f'{pull.url} merged, and leaves this issue open.'
+        if not said(forge, number, merged):
             log.info('commenting on #%d what remains', number)
-            forge.comment(number, f'{pull.url} merged, and leaves this issue open. {REMAINS} {remains}')
+            forge.comment(number, f'{merged} {REMAINS} {asked.remains}')
     ending = to_end(dispatch)
     if ending:
         log.info('posting the end record on #%d for %s', number, '; '.join(map(str, ending)))
         forge.comment(number, Record(event=Event.END, session=session, waiver=waiver, ends=ending).render())
     last = replace(dispatched(forge, pull, ended=True, on=number), front=front)
-    live = last.live
-    if live:
-        log.info('leaving `%s` on #%d, where %d dispatches stay live', ledger.CLAIMED, number, len(live))
-    elif ledger.claimed(last.issue):
-        forge.relabel(number, remove=[ledger.CLAIMED])
     for left in _standing(forge, pull, last):
         if not forge.issue(left.issue).open:
             log.warning('reopening #%d, which is closed: %s', left.issue, _why(left))
             forge.reopen(left.issue, f'Reopened at the merge of {pull.url}: {_why(left)}.')
-    standing = repository.workspaces()
-    kept = {d.name.workspace for d in live}
-    names = dict.fromkeys(
-        d.name.workspace for d in dispatch.ending if d.name.workspace is not None and d.name.workspace not in kept
-    )
+    if last.live:
+        log.info('leaving `%s` on #%d, where %d dispatches stay live', ledger.CLAIMED, number, len(last.live))
+    elif ledger.claimed(last.issue):
+        forge.relabel(number, remove=[ledger.CLAIMED])
+    kept = {d.name.workspace for d in last.live}
+    names = dict.fromkeys(d.name.workspace for d in dispatch.ending if d.name.workspace not in kept)
+    standing_here = repository.workspaces()
     for name in names:
+        if name is not None:
+            _remove(repository, built, name, (asked.reported, pull.head), standing=name in standing_here)
+
+
+def _remove(
+    repository: Repository, built: products.Products, name: str, landed: Collection[str], *, standing: bool
+) -> None:
+    """Remove the ended dispatch's workspace `name` and its directory under `built`'s root, where this machine has them.
+
+    `standing` says whether `repository` has the workspace. One that holds
+    more than the commits `landed` and `main` (`Repository.holds_only`)
+    is left with its directory, and so is one that cannot be read. A directory
+    that cannot be removed is left with a warning, and the workspace goes all
+    the same. Of a workspace that is forgotten already, by a run that stopped
+    there, what is left on disk goes.
+    """
+    root = repository.workspace_root(name) if standing else repository.root / '.claude' / 'workspaces' / name
+    if standing:
         try:
-            built.remove(name)
-        except products.NameRefused as exc:
-            log.warning('left the workspace %s and its directory standing: %s', name, exc)
-            continue
-        except products.NotRemoved as exc:
-            log.warning('%s', exc)
-        if name in standing:
-            root = repository.workspace_root(name)
-            if root.resolve() == repository.root.resolve() or not _under_workspaces(root):
-                log.warning(
-                    'left the workspace %s standing: %s is the checkout this runs in, or not a workspace', name, root
-                )
-                continue
-            log.info('forgetting the workspace %s', name)
-            repository.forget(name)
-        else:
-            # Forgotten already, by a run that stopped before its directory went.
-            root = repository.root / '.claude' / 'workspaces' / name
-        products.remove(root, f'the workspace {name}')
+            unlanded = None if repository.holds_only(name, landed) else 'it holds what has not landed'
+        except ForgeError as exc:
+            unlanded = f'what it holds does not read: {exc}'
+        if unlanded is not None:
+            log.warning('left the workspace %s standing, at %s, with its directory: %s', name, root, unlanded)
+            return
+    try:
+        built.remove(name)
+    except products.NameRefused as exc:
+        log.warning('left the workspace %s and its directory standing: %s', name, exc)
+        return
+    except products.NotRemoved as exc:
+        log.warning('%s', exc)
+    if standing:
+        if root.resolve() == repository.root.resolve() or not _under_workspaces(root):
+            log.warning(
+                'left the workspace %s standing: %s is the checkout this runs in, or not a workspace', name, root
+            )
+            return
+        log.info('forgetting the workspace %s', name)
+        repository.forget(name)
+    products.remove(root, f'the workspace {name}')

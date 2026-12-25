@@ -19,14 +19,16 @@ import pinned_tools
 import pytest
 from memory_forge import BODY, PASSED, PREVIEWED, RUN, Clock, RemoteForge, repositories, run
 
-from kluster.scripts.dispatch import brief, claim, cli, record, train, turn
+from kluster.scripts.dispatch import brief, claim, cli, ready, record, train, turn
 from kluster.scripts.dispatch.claim import Refused
-from kluster.scripts.dispatch.forge import Bucket, Check, Comment, Landing, Milestone, PullRequest
+from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Landing, Milestone, PullRequest
 from kluster.scripts.dispatch.merge import Asked, Jj, Stopped
 from kluster.scripts.dispatch.products import Products
 
 PARALLEL = 'Parallel — non-blocking'
 SESSION = 'session-of-the-dispatcher'
+#: A session that holds nothing here.
+ELSEWHERE = 'session-of-another-machine'
 RED = [Check('checks', Bucket.FAIL), Check('changes', Bucket.PASS)]
 RED_PREVIEW = Check('preview (k8s-base)', Bucket.FAIL, RUN)
 #: The members, by the name each case gives them.
@@ -423,8 +425,14 @@ def test_a_red_preview_goes_past_only_on_a_word_given_with_every_member(world: W
 
 
 @pytest.mark.parametrize('red', [False, True], ids=['green', 'red'])
-def test_a_member_closed_out_by_a_second_run_is_judged_by_the_previews_of_the_top(world: World, red: bool) -> None:
-    """Its own previews were cancelled, which asks neither for a run nor for a word."""
+def test_a_member_closed_out_by_another_session_is_judged_by_the_previews_of_the_top(
+    world: World, tmp_path: Path, red: bool
+) -> None:
+    """Its own previews were cancelled, which asks neither for a run nor for a word.
+
+    The session has a repository that holds none of the commits, and the word
+    a red one went past is the ready record's.
+    """
     _three(world)
     a = world.members[A]
     if red:
@@ -437,15 +445,54 @@ def test_a_member_closed_out_by_a_second_run_is_judged_by_the_previews_of_the_to
         world.merge(A, B, C)
     assert world.end_record(C).event is record.Event.END
 
-    if red:
-        a.word = a.past = None
-        with pytest.raises(Stopped, match='Its end record is not posted'):
-            world.merge(A)
-        a.word, a.past = 'go past it', RED_PREVIEW.name
+    elsewhere = tmp_path / 'elsewhere'
+    _ = run(tmp_path, 'jj', 'git', 'init', '--colocate', str(elsewhere))
+    asked = [Asked.of(a.number, a.reported)]
+    train.land(world.forge, Jj(elsewhere), asked, ELSEWHERE, wait=Clock().wait(), built=world.built)
+    assert (world.end_record(A).waiver is not None) == red
+
+    world.merge(A)
+    world.ended(A, B, C)
+
+
+def test_a_close_out_on_another_machine_than_the_landings_removes_what_stands_there(
+    world: World, tmp_path: Path
+) -> None:
+    """The machine never held the commit that landed: its workspaces stand on the head that was reviewed, and on `main`."""
+    world.add(A)
+    _moves(world)()
+    a, assigned = world.members[A], 'r-a'
+    _ = run(world.checkout, 'jj', 'workspace', 'add', '-r', 'main@origin', str(world.place(A).with_name(assigned)))
+    world.claim(a.issue, f'issue: {a.issue}\ndone: x\nworkspace: {assigned}\nrole: review\nowned: []\npr: {a.number}\n')
+    assert world.forge.remote is not None
+    _ = run(tmp_path, 'jj', 'git', 'clone', '--colocate', str(world.forge.remote.bare), str(tmp_path / 'elsewhere'))
+    _ = run(tmp_path / 'elsewhere', 'jj', 'bookmark', 'track', f'{a.branch}@origin')
+    world.merge(A, repository=Jj(tmp_path / 'elsewhere'))
+    assert world.place(A).exists() and world.place(A).with_name(assigned).exists()
+
     world.merge(A)
 
-    world.ended(A, B, C)
-    assert (world.end_record(A).waiver is not None) == red
+    world.ended(A)
+    assert not world.place(A).with_name(assigned).exists()
+
+
+def test_a_landing_older_than_the_moves_the_forge_lists_is_judged_by_its_own_previews(world: World) -> None:
+    """Each move that is listed holds its head, and brought another pull request, whose previews say nothing of it."""
+    world.add(A)
+    world.add(B)
+    world.forge.fail = {'end-record'}
+    with pytest.raises(Stopped, match='close-out stopped'):
+        world.merge(A)
+    world.merge(B)
+    _ = world.forge.moves.pop()
+    checks = world.forge.checks
+    judged: list[int] = []
+    world.forge.checks = lambda number: judged.append(number) or checks(number)
+
+    world.merge(A)
+
+    world.ended(A, B)
+    assert judged == [world.members[A].number]
 
 
 def test_a_member_its_check_refuses_stops_the_train_with_nothing_changed(world: World) -> None:
@@ -681,6 +728,90 @@ def test_the_branch_of_a_pull_request_its_builder_goes_on_with_in_the_wait_is_le
 
     world.ended()
     assert (world.here('the-a'), world.head(A)) == (grown[0], grown[0])
+    # The ready record stands for the head that was reviewed, and for no other.
+    with pytest.raises(Refused, match='someone else moved the branch'):
+        world.merge(A)
+
+
+def _ready(world: World, name: str) -> list[ready.Ready]:
+    issue = world.members[name].issue
+    return [found for comment in world.forge.comments(issue) if (found := ready.parse(issue, comment)) is not None]
+
+
+def test_a_landing_run_again_posts_no_second_ready_record_that_says_the_same(world: World) -> None:
+    world.add(A)
+    world.add(B, on='the-a')
+    a, b = world.members[A], world.members[B]
+    world.forge.reports = [RED]
+    for _ in range(2):
+        with pytest.raises(Stopped, match='required checks'):
+            world.merge(A, B)
+    assert _ready(world, A) == [ready.Ready(SESSION, a.number, a.reported)]
+    assert _ready(world, B) == [ready.Ready(SESSION, b.number, b.reported, start=a.reported)]
+
+    # One whose word is another is another record, and the one that counts.
+    a.word, a.past = 'go past it', RED_PREVIEW.name
+    world.forge.reports = [PASSED]
+    world.merge(A, B)
+
+    assert len(_ready(world, A)) == 2 and len(_ready(world, B)) == 1
+    world.ended(A, B)
+
+
+@pytest.mark.parametrize('how', ['a-later-record', 'a-record-that-does-not-read', 'another-holder'])
+def test_a_member_whose_ready_record_is_void_as_main_is_to_move_does_not_land(world: World, how: str) -> None:
+    world.add(A)
+    a = world.members[A]
+    posted = {
+        'a-later-record': ready.Ready(ELSEWHERE, a.number, a.reported).render(),
+        'a-record-that-does-not-read': f'{ready.HEADING}\n\nno block',
+        'another-holder': world.forge.comments(a.issue)[0].body.replace(SESSION, ELSEWHERE),
+    }[how]
+    world.forge.in_wait = lambda: world.forge.comment(a.issue, posted)
+
+    with pytest.raises(Stopped, match=f'#{a.issue}'):
+        world.merge(A)
+
+    assert not world.forge.moves
+    world.ended()
+
+
+def test_a_head_pushed_as_main_moves_does_not_land_and_the_issue_says_so(world: World) -> None:
+    """The change that was reviewed lands, and its pull request stays open under its dispatch.
+
+    The answer to the comment that says so is lost, and the comment is not made again.
+    """
+    world.add(A)
+    world.add(B)
+    a = world.members[A]
+    reviewed: list[str] = []
+
+    def build() -> None:
+        reviewed.append(world.head(A))
+        world.build(A, {'more.txt': 'the next round\n'}, 'the-a')
+        world.push(A)
+        world.forge.after_write = lose
+
+    def lose(_what: str) -> None:
+        world.forge.after_write = None
+        raise ForgeError('no answer')
+
+    world.forge.before_merge = build
+
+    with pytest.raises(Stopped, match='stays open') as stopped:
+        world.merge(A, B)
+
+    assert world.main() == [A, B]
+    remote = world.forge.remote
+    assert remote is not None
+    assert 'more.txt' not in run(remote.bare, 'git', 'ls-tree', '--name-only', 'main').split()
+    assert world.head(A) in str(stopped.value)
+    [said] = [c.body for c in world.forge.comments(a.issue) if 'have not landed' in c.body]
+    assert reviewed[0] in said and world.head(A) in said
+    assert not world.forge.carried
+    # The other member has merged, and is closed out by itself.
+    world.merge(B)
+    world.ended(B)
 
 
 @pytest.mark.parametrize(

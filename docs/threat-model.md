@@ -807,6 +807,18 @@ top of a train lands on the top's checks and has none of its own
 unattended route, which merges a Renovate bump behind its allow-list and
 its zero-diff proof with nobody reading it (framework/ci.md §3).
 
+**A ready record is another session's word.** Any session finishes the
+close-out of a merged pull request by the ready record on its issue
+(framework/dispatch.md §2.1), and any session of the account can write
+that comment, in another's name too. Only the session that holds the
+dispatch lands, so what a forged one moves is the text of what remains
+and the quote in the `end` record, which another session then posts. The
+pull request has merged by then, and the quote licenses nothing more. One
+posted while a landing waits stops the landing, since the latest record
+counts, and the same command asked for again lands it. Neither is more
+than such a session does by itself, so a forged record fails the second
+clause of §4.
+
 **What closes this half, once it is built, is the clearance check of
 rfc-005 §5.2**, whose design is Aetf/kluster-ops#488's: one more status
 check `main` requires, accepted from one App alone, whose token writes
