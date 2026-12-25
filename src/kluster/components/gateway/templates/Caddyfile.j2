@@ -43,6 +43,10 @@
 		abort
 	}
 }
+
+http://{{ controller_bare_name }} {
+	redir https://{{ controller }}{uri} permanent
+}
 {%- if legacy %}
 
 *.{{ legacy_zone }} {

@@ -374,13 +374,14 @@ declarative/physical.md §4.
     about the image**, so where it differs from the image's own default
     it arrives as a mounted file. The reverse proxy is the case that
     has one: this device's own resolver, which is not the AdGuard pair
-    the proxy fronts. Exactly one entry, because the images' resolver
-    library asks every listed server in parallel and takes the first
-    answer.
+    the proxy fronts. It runs on this same device, so no other machine
+    has to be up. Exactly one entry: the proxy asks a second server only
+    after the first has failed it, and nothing it serves waits on an
+    answer, since an issuance that fails is retried.
 
-    That one resolver answers everything the proxy names: the
-    `home.arpa` upstreams behind its vhosts, the registrar's API and
-    the ACME directory that issuance calls, and — for a DNS-01
+    That one resolver answers everything the proxy names. Every upstream
+    behind its vhosts is an address, so it is asked for issuance alone:
+    the registrar's API, the ACME directory, and — for a DNS-01
     challenge — the zone the name being issued for belongs to and that
     zone's name servers. **What it is not asked is the challenge
     record.** No site block names a resolver of its own, and with none
@@ -411,6 +412,15 @@ declarative/physical.md §4.
     survive each other's outage do not share a credential, and the
     device holding one of them is the one machine the cluster cannot
     re-seal.
+
+    **The gateway's bare name redirects to the console.** Asked for
+    `gw` over plain HTTP, the proxy answers with a redirect to the
+    console's vhost, the path kept (`conventions.gateway.CONTROLLER_BARE_NAME`),
+    so a browser that is given the bare name ends at the name with a
+    certificate. No certificate can cover a bare name, so over HTTPS the
+    proxy refuses `gw` as it refuses any name it holds no certificate for.
+    The resolvers have no rule for `gw`, so the name leads to the proxy
+    only where a client dials the proxy's address itself.
 
     **The ACME account is named rather than found.** The proxy's
     configuration carries a contact address
@@ -1279,7 +1289,9 @@ these names from a rule of their own — and stops being served at the
 next apply rather than on the day its application moves.
 
 **The census is `conventions.gateway.LEGACY_VHOSTS`**, one row per
-name, carrying where the proxy sends it. **A row is deleted at its
+name, carrying where the proxy sends it: a port on the homelab host, at
+the address its reservation holds (§4.2 rule 8), so serving a row
+resolves no name. **A row is deleted at its
 wave's cut, once its application answers at its name under the primary
 zone**, in a change of its own behind `physical`'s gate
 (cluster/migration.md §2). Wave D's cut deletes the last of them, so the
@@ -1638,9 +1650,9 @@ The bare form is the daily run's.
 
 `gateway-health --certificates` reads nothing, and prints one line per
 certificate the declared proxy obtains: the proxy's address and one
-name that certificate covers. Each site block of the `Caddyfile` is one
-wildcard certificate, so the lines are the controller's vhost and, while
-the legacy census has a row, its first name (§1.5). A probe goes to the
+name that certificate covers. Each HTTPS site block of the `Caddyfile`
+is one wildcard certificate, so the lines are the controller's vhost
+and, while the legacy census has a row, its first name (§1.5). A probe goes to the
 address with the name as its SNI, because a site block refuses a name it
 does not serve.
 
@@ -3911,8 +3923,8 @@ unless the entry says otherwise.
     gap is answered by "The WAN port lost carrier" below.
 -   **The proxy's certificate is not renewing** — trigger: a probe from
     the LAN finds no certificate served for a name, one that does not
-    verify for it, or one with fewer than 21 days left. Each site block
-    renews its own wildcard, so the name says which zone. Read the
+    verify for it, or one with fewer than 21 days left. Each HTTPS site
+    block renews its own wildcard, so the name says which zone. Read the
     challenge in `journalctl -u systemd-nspawn@caddy.service` as §1
     describes: a propagation timeout that repeats, or the registrar
     refusing the token. The token's zones are §1.5's, and a token that
@@ -5075,8 +5087,9 @@ leg itself, and the controller stores the shape with the flag off (read
     mapping goes to whatever address the host holds. Were a lease to
     move it, the old mapping would hold the port until it lapsed and the
     host's daemon would take the next port up, an endpoint no reader
-    names. The address is the one the host's lease holds, so the
-    reservation moves nothing. It takes over the client the controller
+    names. The proxy's legacy vhosts dial that address too (§1.5), so
+    the reservation stays while the census has a row. The address is the
+    one the host's lease holds, so the reservation moves nothing. It takes over the client the controller
     already knows by the MAC. A destroy calls nothing on the controller
     (`skip_forget_on_destroy`): the client keeps its name, note and
     fixed IP. So removing the row, or a MAC change that replaces it,

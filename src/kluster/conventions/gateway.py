@@ -18,7 +18,7 @@ from ipaddress import IPv4Address
 from typing import ClassVar
 
 from kluster.conventions.dns import ZONE_PRIMARY, ZONE_SHORT
-from kluster.conventions.homelab import HOMELAB_HOST_NAME
+from kluster.conventions.homelab import HOMELAB_HOST
 from kluster.conventions.identity import CLUSTER_NAME
 from kluster.conventions.site import CONTAINER_VLAN
 
@@ -129,14 +129,11 @@ class SelfSignedUpstream:
     """
 
     host: str
-    #: Whether the client's `Host` header is named on the way to the upstream.
-    #: Caddy forwards it unchanged with or without the line — the reverse proxy
-    #: restores the client's host on every attempt — so what the line does is
-    #: state a requirement where a reader meets it: the controller console
-    #: answers a WebSocket upgrade whose `Origin` does not match the request's
-    #: `Host` with a 500, which blanks its own interface. It sits on this kind
-    #: because the console is the only upstream that requires it and the console
-    #: is reached this way.
+    #: Whether the upstream receives the client's `Host`. To an HTTPS upstream
+    #: Caddy sends the upstream's own host unless the client's is named, where
+    #: to a plain one it forwards the client's. The controller console requires
+    #: the client's: it answers a WebSocket upgrade whose `Origin` does not
+    #: match the request's `Host` with a 500, which blanks its own interface.
     pass_host_header: bool = False
 
     #: What the render branches on: this kind configures a transport.
@@ -159,6 +156,10 @@ class SelfSignedUpstream:
 #: which from the proxy's network namespace is the proxy itself, and not a LAN
 #: name, which resolves to an address that moves with the delegated prefix.
 VHOST_CONTROLLER = f'unifi.{ZONE_PRIMARY}'
+#: The gateway's bare name. Over plain HTTP the proxy redirects it to the
+#: console's vhost (physical/gateway.md §1). No certificate can cover it, so
+#: the proxy serves it on no other scheme.
+CONTROLLER_BARE_NAME = 'gw'
 CONTROLLER_UPSTREAM = SelfSignedUpstream(host=str(CONTAINER_VLAN.require_gateway()), pass_host_header=True)
 
 #: The controller site the UniFi resources are declared in. `default` is the
@@ -327,13 +328,11 @@ ACME_CONTACT = 'aetf@unlimited-code.works'
 #: `derived.GATEWAY_ACME_ZONES` says and `test_derived` holds it to.
 ZONE_LEGACY = f'lan.{ZONE_SHORT}'
 
-#: The host the census below proxies to a port on: the homelab host,
-#: by its device-plane name, which the device's own resolver answers and no
-#: public one does, which is why the proxy resolves through that resolver. It
-#: is spelled once so that no two rows can disagree about it, and it is
-#: `conventions.homelab`'s name because the `dns` stack aliases the same host
-#: by it after this census has emptied.
-LEGACY_UPSTREAM_HOST = HOMELAB_HOST_NAME
+#: The host the census below proxies to a port on: the homelab host, at the
+#: address its reservation holds (`HOMELAB_HOST`), so the proxy resolves no
+#: name to reach it. It is spelled once so that no two rows can disagree
+#: about it.
+LEGACY_UPSTREAM_HOST = str(HOMELAB_HOST.v4)
 
 
 @dataclass(frozen=True)

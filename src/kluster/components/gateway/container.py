@@ -524,7 +524,9 @@ def caddyfile(declaration: CaddyService) -> str:
     -   **The controller console** is proxied to the device's own leg on its
         self-signed certificate (`conventions.gateway.CONTROLLER_UPSTREAM`),
         with the client's `Host` named
-        (`conventions.gateway.SelfSignedUpstream.pass_host_header`).
+        (`conventions.gateway.SelfSignedUpstream.pass_host_header`). The
+        gateway's bare name, over plain HTTP alone, is redirected to the
+        console's vhost.
     -   **No site block names a resolver** for the DNS-01 challenge, so the
         record is checked against the zone's authoritative servers
         (physical/gateway.md §1).
@@ -540,6 +542,7 @@ def caddyfile(declaration: CaddyService) -> str:
         acme_contact=conventions.gateway.ACME_CONTACT,
         zone=conventions.ZONE_PRIMARY,
         controller=conventions.gateway.VHOST_CONTROLLER,
+        controller_bare_name=conventions.gateway.CONTROLLER_BARE_NAME,
         controller_upstream=conventions.gateway.CONTROLLER_UPSTREAM,
         token_path=CADDY_TOKEN_PATH,
         api_port=conventions.gateway.ADGUARD_API_PORT,

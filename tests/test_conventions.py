@@ -353,7 +353,8 @@ def test_every_name_the_rendered_caddyfile_serves_is_answered_at_the_proxy() -> 
     Held from the rendered file, whose site blocks and bare-name redirects are
     the side the rule list is not the source of, against what the gateway's
     and the legacy derivations answer with: a derivation that dropped one of
-    the proxy's names leaves a vhost no client can reach.
+    the proxy's names leaves a vhost no client can reach. The gateway's bare
+    name is the exception: no rule answers it (physical/gateway.md §1).
     """
     rendered = container.caddyfile(caddy())
     hosts = {*served(rendered), *re.findall(r'^http://(\S+) \{$', rendered, re.MULTILINE)}
@@ -367,6 +368,9 @@ def test_every_name_the_rendered_caddyfile_serves_is_answered_at_the_proxy() -> 
     }
 
     assert conventions.gateway.VHOST_CONTROLLER in hosts, 'the render serves no controller; the pattern is what broke'
+    bare_name = conventions.gateway.CONTROLLER_BARE_NAME
+    assert bare_name not in answered, 'a rule answers it now, so it is an exception no longer'
+    hosts -= {bare_name}
     assert {host: answered.get(host) for host in hosts} == dict.fromkeys(hosts, proxy.address)
 
 
@@ -1565,7 +1569,7 @@ def _vhost(label: str) -> conventions.gateway.LegacyVhost:
     """A legacy vhost under `label`, whose upstream no case here reads."""
     return conventions.gateway.LegacyVhost(
         label=label,
-        upstream=conventions.gateway.PlainUpstream(host='upstream.home.arpa', port=8096),
+        upstream=conventions.gateway.PlainUpstream(host='upstream.example.test', port=8096),
     )
 
 

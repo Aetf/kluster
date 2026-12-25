@@ -277,15 +277,12 @@ def test_caddy_is_told_where_to_read_its_configuration_and_where_to_keep_what_it
 
 
 def test_the_proxy_resolves_through_the_gateways_own_resolver_and_only_that_one() -> None:
-    """It has to answer two questions no single public resolver answers.
+    """Issuance names what it calls, and the resolver it asks is not one the proxy fronts.
 
-    The proxy's upstreams are internal names, and its certificate issuance
-    calls the registrar's API: the resolver on this same device answers the
-    first and forwards the second, and it is not the pair the proxy fronts, so
-    the proxy still does not depend on what it serves. Exactly one entry,
-    because the image's resolver library asks every listed server in parallel
-    and takes the first answer — a public resolver beside this one would win
-    the race with NXDOMAIN for the internal names.
+    That resolver runs on the proxy's own device, so the proxy depends neither
+    on what it serves nor on another machine. Exactly one entry: the proxy
+    asks a second server only after the first has failed it, and nothing it
+    serves waits on an answer.
     """
     caddy = declared_for('caddy')
     resolver = next(mounted for mounted in caddy.mounted_files if mounted.name == 'resolv.conf')
@@ -435,15 +432,15 @@ def test_the_certificate_asked_for_is_the_wildcard_and_never_the_apex() -> None:
 CENSUS = (
     conventions.gateway.LegacyVhost(
         label='plain',
-        upstream=conventions.gateway.PlainUpstream(host='plain.home.arpa', port=8096),
+        upstream=conventions.gateway.PlainUpstream(host='192.0.2.10', port=8096),
     ),
     conventions.gateway.LegacyVhost(
         label='card',
-        upstream=conventions.gateway.SelfSignedUpstream(host='card.home.arpa'),
+        upstream=conventions.gateway.SelfSignedUpstream(host='192.0.2.11'),
     ),
     conventions.gateway.LegacyVhost(
         label='console',
-        upstream=conventions.gateway.SelfSignedUpstream(host='console.home.arpa', pass_host_header=True),
+        upstream=conventions.gateway.SelfSignedUpstream(host='192.0.2.12', pass_host_header=True),
         bare_name=True,
     ),
 )
@@ -490,7 +487,7 @@ def test_an_empty_census_is_a_file_with_no_legacy_block_in_it() -> None:
     A block rendered unconditionally would go on asking for a wildcard for a
     zone nothing is served under, and go on needing that zone in the scope of
     the token the device answers challenges with. So the census is the switch:
-    with no rows there is no site block and no redirect.
+    with no rows there is no site block and no redirect to a name in it.
     """
     rendered = container.caddyfile(caddy(legacy=()))
 
@@ -513,6 +510,15 @@ def test_the_names_typed_by_hand_redirect_to_the_name_that_has_a_certificate() -
     for vhost in CENSUS:
         block = f'http://{vhost.label} {{\n\tredir https://{vhost.host}{{uri}} permanent\n}}\n'
         assert (block in rendered) == vhost.bare_name
+
+
+def test_the_gateways_bare_name_redirects_to_the_console_with_or_without_a_legacy_row() -> None:
+    """The redirect is the gateway's own, so it outlives the census whose redirects it is written like."""
+    bare = conventions.gateway.CONTROLLER_BARE_NAME
+    block = f'http://{bare} {{\n\tredir https://{conventions.gateway.VHOST_CONTROLLER}{{uri}} permanent\n}}\n'
+
+    for legacy in (CENSUS, ()):
+        assert block in container.caddyfile(caddy(legacy=legacy))
 
 
 ##

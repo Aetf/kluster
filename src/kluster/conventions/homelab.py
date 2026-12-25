@@ -11,17 +11,16 @@ from kluster.conventions.site import SERVER_LAN, SiteHost, eui64_link_local
 #: mapping lands on: the gateway's UPnP service maps a port to whatever
 #: address asks for it, so the controller's fixed-IP reservation for the MAC
 #: holds the IPv4 address, and no lease moves the mapping's endpoint. The
-#: reservation is a row of the gateway's census (physical/gateway.md §4.2
-#: rule 8). The host forms its ULA on the server LAN by EUI-64 of the same
+#: proxy's legacy vhosts are dialed at that address too, so the reservation
+#: outlasts the mapping while their census has a row. The reservation is a row
+#: of the gateway's census (physical/gateway.md §4.2 rule 8). The host forms its ULA on the server LAN by EUI-64 of the same
 #: MAC, which is what the type requires.
 HOMELAB_HOST = SiteHost(network=SERVER_LAN, v4=IPv4Address('192.168.80.238'), mac='50:eb:f6:b5:79:fd')
 
 #: The homelab host as the device plane names it: a DHCP-derived name the
 #: gateway's own resolver answers and no public one does (dns.md §4 item 1).
-#: Two programs dial or alias the host by it: `physical`'s proxy reaches the
-#: legacy services on it (`gateway.LEGACY_UPSTREAM_HOST`), and the `dns`
-#: stack's `nas` aliases answer with it. It outlives the legacy census, which
-#: empties in Wave D while the aliases stay.
+#: It is for what follows the host by name. A declaration that dials the host
+#: names `HOMELAB_HOST`'s address instead, which needs no resolver.
 HOMELAB_HOST_NAME = 'aetf-arch-homelab.home.arpa'
 
 #: A pure worker, because the control plane is cloud-side (nodes.md §4.2).
