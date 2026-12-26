@@ -66,11 +66,13 @@ preview, not the preview**: whatever reads its document or its event log,
 or exists only so that they can be read, in either caller. Today that is:
 
 -   this module, but for `REFUSED`, which every route below still reads,
-    and `CHANGES_NO_RESOURCE`, each of which moves to the reader that
-    survives;
+    `CHANGES_NO_RESOURCE`, and `ENVIRONMENT`, which the digest's event log
+    needs, each of which moves to the reader that survives;
 -   `src/kluster/scripts/stack_plan/`, but for `--save-plan`, whose answer is
-    read from the plan it saves (`kluster.scripts.stack_plan.guard`), and
-    every step that runs `stack-plan` without it;
+    read from the plan it saves (`kluster.scripts.stack_plan.guard`), and the
+    digest of a plan with a step, which is read off the first preview's event
+    log (`kluster.scripts.stack_plan.digest`); and every step that runs
+    `stack-plan` without `--save-plan`;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
     directory that holds the log, the section it prints, and the refusal
@@ -147,8 +149,8 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
 
 **Deleting the layer**, on the bump that meets the condition:
 
--   **deletes** this module, `stack-plan`'s package but for its guard, its
-    two test modules but for the guard's cases, the driver's
+-   **deletes** this module, `stack-plan`'s package but for its guard and its
+    digest, its two test modules but for the cases of those two, the driver's
     fake-`pulumi` cases of the second preview's fields and of the refusals
     only its reading makes, with `Unrefreshed` and `SUMMARY`, the case that
     holds the preview is given no `doing`, the
@@ -156,7 +158,8 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     `progress.py`'s paragraph on the preview's narration, and the
     testing.md §8 paragraph and census entry;
 -   **rewrites** the command in every step that runs `stack-plan` without
-    `--save-plan`;
+    `--save-plan`, which leaves the digest a command of its own, over the
+    event log of the preview that step then runs;
     `Run._unrefreshed`, to run `pulumi preview --expect-no-changes` with no
     refresh and read 0, 7 or anything else, keeping `REFUSED`, now its own,
     and its refusal of a failed exit; the refusal case of a failed exit; the
@@ -451,8 +454,8 @@ CHANGES_NO_RESOURCE = frozenset(
     {pulumi_engine.SAME, 'read', 'refresh', 'discard', 'discard-replaced', 'remove-pending-replace'}
 )
 
-#: What the second preview's environment adds to its caller's, on that run
-#: alone: the variable that makes the CLI take `--event-log`.
+#: What a preview that writes an event log needs in its environment: the
+#: variable that makes the CLI take `--event-log`.
 ENVIRONMENT = {pulumi_engine.DEBUG_COMMANDS_ENV: 'true'}
 
 

@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess as sp
@@ -254,10 +255,14 @@ def test_an_unchanged_program_would_write_nothing_whatever_order_its_dependencie
     assert planned.returncode == cli.NOTHING, _ran(planned)
 
 
-def test_an_input_change_is_a_resource_step(launched: Engine) -> None:
-    planned = launched.stack_plan('input')
+def test_an_input_change_is_a_resource_step_and_named_in_the_digest(launched: Engine) -> None:
+    """The digest reads the engine's own event log, whose shape is the engine's to move."""
+    on_actions = replace(launched, env=launched.env | {'GITHUB_ACTIONS': 'true'})
+
+    planned = on_actions.stack_plan('input')
 
     assert planned.returncode == cli.STEP, _ran(planned)
+    assert re.search(r'^::notice title=the probe plan::.*first$', planned.stdout, re.M), _ran(planned)
 
 
 @pytest.mark.parametrize('change', STATE_ONLY)

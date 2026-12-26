@@ -154,6 +154,12 @@ def made(stack: pulumi_config.Stack) -> pulumi_config.Stack:
     return stack
 
 
+#: The variables a GitHub Actions runner sets by which a command annotates the
+#: job and reads the push that started it. A scratch project is no job's, and
+#: the push would have it ask the forge (framework/testing.md §7).
+RUN_ON_ACTIONS = frozenset({'GITHUB_ACTIONS', 'GITHUB_EVENT_PATH'})
+
+
 def scratch_project(
     root: Path, program: str, *, name: str = 'probe', providers: Mapping[str, str] | None = None
 ) -> ScratchProject:
@@ -181,7 +187,7 @@ def scratch_project(
             _ = written.write(declared)
     (root / 'state').mkdir()
     env = (
-        scrubbed(os.environ)
+        {variable: value for variable, value in scrubbed(os.environ).items() if variable not in RUN_ON_ACTIONS}
         | cli_directories(root)
         | {
             'PULUMI_BACKEND_URL': f'file://{root / "state"}',

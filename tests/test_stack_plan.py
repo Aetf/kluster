@@ -2,9 +2,9 @@
 
 The stand-in is an executable first on `PATH` that answers as the pinned CLI
 does, from a scenario the case writes: the plain preview exits with the
-scenario's status; the JSON preview prints the scenario's document, writes
-its events to the `--event-log` path and exits with its status, and, as the
-pinned CLI does, refuses `--event-log` as an unknown flag unless
+scenario's status; the JSON preview prints the scenario's document and exits
+with its own; each writes its events to the `--event-log` path and, as the
+pinned CLI does, refuses that flag as an unknown one unless
 `PULUMI_DEBUG_COMMANDS` is `true`. The document and the events are the shapes
 `pulumi preview --json --show-sames` and its event log have at the pinned
 release; `tests/test_stack_plan_engine.py` holds the command to the real ones.
@@ -47,6 +47,7 @@ from kluster.lib import Refused, bundle, stack_environment, workstation
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import workstation as credential_slots
 from kluster.scripts.stack_plan import cli, guard, local, preview
+from kluster.scripts.stack_plan import digest as stack_digest
 
 STAND_IN = f"""\
 #!{sys.executable}
@@ -91,21 +92,17 @@ def behave(behavior):
     sys.exit(1)
 
 
-if '--json' not in args:
-    if isinstance(scenario['plain'], str):
-        behave(scenario['plain'])
-    sys.exit(scenario['plain'])
-if os.environ.get('PULUMI_DEBUG_COMMANDS') != 'true':
+asked = scenario['json' if '--json' in args else 'plain']
+if '--event-log' in args and os.environ.get('PULUMI_DEBUG_COMMANDS') != 'true':
     print('error: unknown flag: --event-log', file=sys.stderr)
     sys.exit(1)
-second = scenario['json']
-if isinstance(second['status'], str):
-    behave(second['status'])
-if second['events'] is not None:
+if isinstance(asked['status'], str):
+    behave(asked['status'])
+if '--event-log' in args and asked['events'] is not None:
     with open(args[args.index('--event-log') + 1], 'w') as log:
-        log.writelines(json.dumps(event) + '\\n' for event in second['events'])
-sys.stdout.write(second['document'])
-sys.exit(second['status'])
+        log.writelines(json.dumps(event) + '\\n' for event in asked['events'])
+sys.stdout.write(asked['document'])
+sys.exit(asked['status'])
 """
 
 STACK = 'physical'
@@ -155,6 +152,11 @@ RESOURCE_OUTPUTS = outputs_event(URN, {'value': 'as it was'}, {'value': 'as it w
 SUMMARY: dict[str, object] = {'summaryEvent': {'resourceChanges': {'same': 2}}}
 
 
+def _unchanged() -> list[dict[str, object]]:
+    """The event log of a preview that finds the resource and the stack as they are."""
+    return [RESOURCE_OUTPUTS, outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'}), SUMMARY]
+
+
 #: What a run the scenario gives no status does, as the pinned CLI does. Each
 #: that takes a signal writes `.asked.<n>` beside the scenario as it takes its
 #: n-th.
@@ -189,14 +191,10 @@ class Scenario:
     status: int | str = 0
     old: dict[str, object] = field(default_factory=lambda: dict(STATE))
     new: dict[str, object] = field(default_factory=lambda: dict(STATE))
-    #: The event log's lines, its summary included; `None` writes no log.
-    events: list[dict[str, object]] | None = field(
-        default_factory=lambda: [
-            RESOURCE_OUTPUTS,
-            outputs_event(STACK_URN, {'address': '10.0.5.1'}, {'address': '10.0.5.1'}),
-            SUMMARY,
-        ]
-    )
+    #: The JSON preview's event log's lines, its summary included; `None` writes no log.
+    events: list[dict[str, object]] | None = field(default_factory=_unchanged)
+    #: The plain preview's, likewise.
+    plain_events: list[dict[str, object]] | None = field(default_factory=_unchanged)
     #: The JSON preview's document as printed; `None` prints the steps of `old` and `new`.
     document: str | None = None
 
@@ -212,7 +210,7 @@ class Scenario:
         _ = path.write_text(
             json.dumps(
                 {
-                    'plain': self.plain,
+                    'plain': {'status': self.plain, 'document': '', 'events': self.plain_events},
                     'json': {'status': self.status, 'document': document, 'events': self.events},
                 }
             )
@@ -546,6 +544,205 @@ def test_a_state_only_plan_annotates_the_run_on_github_actions(
 
     assert planned.status == cli.STATE_ONLY, planned.out + planned.err
     assert any(line.startswith('::notice::') for line in planned.out.splitlines())
+
+
+# --------------------------------------------------------------------------
+# The digest of a plan with a resource step: one annotation of the job.
+# --------------------------------------------------------------------------
+
+
+def step_event(op: str, name: str, kind: str = 'oci:Core/instance:Instance') -> dict[str, object]:
+    """A planned step as the pinned CLI's event log opens it, with a value of the resource beside it."""
+    urn = f'urn:pulumi:physical::kluster::kluster:cloud:CloudNodes${kind}::{name}'
+    return {'resourcePreEvent': {'metadata': {'op': op, 'urn': urn, 'new': {'inputs': {'shape': PROPERTY}}}}}
+
+
+PROPERTY = 'a-value-of-a-property'
+
+#: The steps of a replacement, as the engine plans one that creates first.
+REPLACEMENT = ('create-replacement', 'replace', 'delete-replaced')
+
+#: A default provider's step, which a release of its package brings.
+PROVIDER_STEP: dict[str, object] = {'resourcePreEvent': {'metadata': {'op': 'create', 'urn': DEFAULT_PROVIDER}}}
+
+
+@pytest.fixture
+def digest_of(
+    plan: Callable[[Scenario], Plan], monkeypatch: pytest.MonkeyPatch
+) -> Callable[[Scenario], list[str] | None]:
+    """Run the command on GitHub Actions, and return the lines of its digest, as the runner reads them, or `None`.
+
+    `GITHUB_EVENT_PATH` is the case's to set: with none, no push started the run.
+    """
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    monkeypatch.delenv('GITHUB_EVENT_PATH', raising=False)
+
+    def run(scenario: Scenario) -> list[str] | None:
+        planned = plan(scenario)
+        assert planned.status == cli.STEP, planned.out + planned.err
+        opening = f'::notice title=the {STACK} plan::'
+        written = [line.removeprefix(opening) for line in planned.out.splitlines() if line.startswith(opening)]
+        if not written:
+            return None
+        (message,) = written
+        # The order the runner unescapes in (`ActionCommand.UnescapeData`).
+        return message.replace('%0D', '\r').replace('%0A', '\n').replace('%25', '%').split('\n')
+
+    return run
+
+
+def _stepped(*events: dict[str, object]) -> Scenario:
+    """A plan whose first preview refuses the steps `events` opens."""
+    return Scenario(plain=cli.REFUSED, plain_events=[*events, SUMMARY])
+
+
+def test_a_plan_with_a_step_says_what_changes_and_no_value(digest_of: Callable[[Scenario], list[str] | None]) -> None:
+    """A replacement is one change, whichever steps the engine makes it of, and is said ahead of an update."""
+    digest = digest_of(
+        _stepped(
+            step_event('update', 'node-b'),
+            step_event('update', 'node-a'),
+            step_event('same', 'untouched'),
+            step_event('read', 'looked-up'),
+            PROVIDER_STEP,
+            *(step_event(op, 'node-c') for op in REPLACEMENT),
+        )
+    )
+
+    assert digest is not None
+    assert '替换 1 个' in digest[0]
+    assert '更新 2 个' in digest[0]
+    replaced, updated = (line for line in digest if 'Instance' in line)
+    assert 'node-c' in replaced
+    assert 'node-a、node-b' in updated
+    assert '数据' in digest[1]
+    for left_out in ('untouched', 'looked-up', 'default', PROPERTY):
+        assert left_out not in '\n'.join(digest)
+
+
+def test_a_step_only_the_second_preview_plans_is_said_from_its_log(
+    digest_of: Callable[[Scenario], list[str] | None],
+) -> None:
+    digest = digest_of(
+        Scenario(
+            document=json.dumps({'steps': [{'op': 'delete-replaced', 'urn': URN, 'oldState': STATE}]}),
+            events=[step_event('delete-replaced', 'left-over'), SUMMARY],
+        )
+    )
+
+    assert digest is not None
+    assert any('left-over' in line for line in digest)
+
+
+def test_a_digest_too_long_drops_updates_before_a_delete_and_counts_them(
+    digest_of: Callable[[Scenario], list[str] | None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the push carries stays, and the counts are of the whole plan."""
+    monkeypatch.setenv('GITHUB_EVENT_PATH', str(_push(tmp_path, tmp_path, [('a' * 40, 'the one commit')])))
+    updated = [f'a-resource-with-a-name-of-some-length-{number:03}' for number in range(100)]
+
+    digest = digest_of(_stepped(*(step_event('update', name) for name in updated), step_event('delete', 'the-deleted')))
+
+    assert digest is not None
+    whole = '\n'.join(digest)
+    assert len(whole) <= stack_digest.LENGTH
+    assert '更新 100 个' in digest[0]
+    assert 'the-deleted' in whole
+    assert 'the one commit' in whole
+    named = sum(name in whole for name in updated)
+    assert 0 < named < len(updated)
+    assert any(f'{len(updated) - named} 个' in line for line in digest[1:])
+
+
+def test_an_old_copy_left_from_an_earlier_replacement_is_said_beside_the_next(
+    digest_of: Callable[[Scenario], list[str] | None],
+) -> None:
+    digest = digest_of(_stepped(*(step_event(op, 'node-c') for op in (*REPLACEMENT, 'delete-replaced'))))
+
+    assert digest is not None
+    assert '替换 1 个' in digest[0]
+    assert '删除旧副本 1 个' in digest[0]
+
+
+@pytest.mark.parametrize('address', ['10.20.0.16', '10.20.0.16:22', 'fd00:10:20::16'])
+def test_an_address_in_a_name_is_left_out(digest_of: Callable[[Scenario], list[str] | None], address: str) -> None:
+    digest = digest_of(_stepped(step_event('update', f'route-{address}/a')))
+
+    assert digest is not None
+    assert any('route-' in line for line in digest)
+    assert address.removesuffix(':22') not in '\n'.join(digest)
+
+
+def _push(directory: Path, repository: Path, commits: list[tuple[str, str]]) -> Path:
+    """The event of a push of `commits`, each its id and its message, as the runner writes it for a job."""
+    event = directory / 'event.json'
+    _ = event.write_text(
+        json.dumps(
+            {
+                'repository': {'clone_url': str(repository)},
+                'commits': [{'id': commit, 'message': message} for commit, message in commits],
+            }
+        )
+    )
+    return event
+
+
+def test_a_plan_with_a_step_says_which_pull_requests_the_push_carries(
+    digest_of: Callable[[Scenario], list[str] | None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pull request's commits are those up to its head, which the forge names over git."""
+    forge = tmp_path / 'forge'
+    _ = run(tmp_path, 'git', 'init', '--quiet', str(forge))
+    identity = ('-c', 'user.name=A Person', '-c', 'user.email=person@example.invalid')
+    commits: list[tuple[str, str]] = []
+    for subject in ('nodes: larger', 'dns: one of two', 'dns: a literal %0A', 'pushed by hand'):
+        message = f'{subject}\n\nWhy it is so.'
+        _ = run(forge, 'git', *identity, 'commit', '--quiet', '--allow-empty', '--message', message)
+        commits.append((run(forge, 'git', 'rev-parse', 'HEAD').strip(), message))
+    # 1149 was closed and opened again as 1153 at the same head, and git lists 7 after both.
+    for number, (head, _message) in {1149: commits[0], 1153: commits[0], 7: commits[0], 9: commits[2]}.items():
+        _ = run(forge, 'git', 'update-ref', f'refs/pull/{number}/head', head)
+    monkeypatch.setenv('GITHUB_EVENT_PATH', str(_push(tmp_path, forge, commits)))
+
+    digest = digest_of(_stepped(step_event('update', 'node-a')))
+
+    assert digest is not None
+    first, second, third = digest[-3:]
+    assert first == '#1153 nodes: larger'
+    assert second.startswith('#9 dns: a literal %0A')
+    assert '2' in second.removeprefix('#9 dns: a literal %0A')
+    assert third == 'pushed by hand'
+    assert '数据' not in '\n'.join(digest)
+
+
+def test_a_forge_that_does_not_answer_leaves_the_commits_their_titles(
+    digest_of: Callable[[Scenario], list[str] | None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event = _push(tmp_path, tmp_path / 'no-repository', [('a' * 40, 'nodes: larger'), ('b' * 40, 'dns: moved')])
+    monkeypatch.setenv('GITHUB_EVENT_PATH', str(event))
+
+    digest = digest_of(_stepped(step_event('update', 'node-a')))
+
+    assert digest is not None
+    assert digest[-2:] == ['nodes: larger', 'dns: moved']
+
+
+def test_a_log_that_says_no_step_leaves_the_answer_a_step_with_no_digest(
+    digest_of: Callable[[Scenario], list[str] | None],
+) -> None:
+    assert digest_of(Scenario(plain=cli.REFUSED, plain_events=[step_event('update', 'node-a')])) is None
+
+
+def test_a_digest_the_output_cannot_carry_leaves_the_answer_a_step(stand_in: Path, tmp_path: Path) -> None:
+    """The command as it is installed, since `pytest`'s own capture carries any character."""
+    _stepped(step_event('update', 'node-a')).write(stand_in)
+    event = _push(tmp_path, tmp_path / 'no-repository', [('a' * 40, 'nodes: \ud800')])
+    on_actions = {'GITHUB_ACTIONS': 'true', 'GITHUB_EVENT_PATH': str(event)}
+
+    planned = process_sessions.run(COMMAND, env=os.environ | on_actions, text=True, timeout=WAIT)
+
+    assert planned.returncode == cli.STEP, planned.stdout + planned.stderr
+    assert '::notice' not in planned.stdout
 
 
 @dataclass(frozen=True)
