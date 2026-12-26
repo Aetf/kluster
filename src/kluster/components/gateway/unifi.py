@@ -14,9 +14,10 @@
     every other input of the resource stays the console's (`adopt`).
 -   **A site network a policy is about is named as the controller's network
     object, what no network object holds through an address group, and a
-    single host as a literal**, each policy of one family. The `lan` pool is
-    the second kind, and is named on the internal → external pair, where its
-    traffic is classified (physical/gateway.md §4.1).
+    single host as a literal**, each policy of one family. The `lan` pool and
+    the overlay's subnet are the second kind, and are named on the internal →
+    external pair, where their traffic is classified (physical/gateway.md
+    §4.1).
 
 The controller's API key belongs to a dedicated local administrator, is never
 the SSH credential, and never reaches the environment that deploys
@@ -222,8 +223,13 @@ class Zone(enum.Enum):
     CLUSTER = enum.auto()
 
 
+#: What a zone policy does with a packet it matches. `BLOCK` drops it without
+#: an answer and `REJECT` answers the sender that it was refused.
+type Action = Literal['ALLOW', 'BLOCK', 'REJECT']
+
+
 def return_flag(
-    action: Literal['ALLOW', 'BLOCK'],
+    action: Action,
     destination: Zone,
     connection_state: Literal['ALL', 'RESPOND_ONLY'] = 'ALL',
 ) -> Literal[True] | None:
@@ -232,7 +238,8 @@ def return_flag(
     Set, the controller creates a `<name> (Return)` allow on the reverse pair
     beside the policy. It is set on an allow, except one to `External` or to
     `Gateway`, whose return leg is a predefined policy of the controller's, and
-    one of `RESPOND_ONLY`, which is a return leg itself. A drop sets nothing.
+    one of `RESPOND_ONLY`, which is a return leg itself. A drop and a refusal
+    set nothing.
     Why each exception holds, and what rests on the predefined policies, is
     physical/gateway.md §4.2, "An allow admits its return leg".
     """
@@ -277,6 +284,10 @@ POOL_V6 = AddressGroup('pool-v6', conventions.LAN_POOL.group_v6, (conventions.LA
 IOT_ROUTED_V6 = AddressGroup(
     'iot-routed-v6', f'{conventions.CLUSTER_NAME}-iot-routed-v6', conventions.IOT_VLAN.routed_v6
 )
+
+#: The overlay's subnet, which has no controller object either: the overlay
+#: assigns no IPv6 address, so it is one group (physical/gateway.md §2.2).
+OVERLAY_V4 = AddressGroup('overlay-v4', f'{conventions.CLUSTER_NAME}-overlay', (conventions.overlay.SUBNET,))
 
 
 def _site_forwarded() -> conventions.routes.Port:
@@ -334,7 +345,7 @@ class Policy:
     title: str
     #: The console's one-line reason, which is the row's.
     description: str
-    action: Literal['ALLOW', 'BLOCK']
+    action: Action
     ip_version: Literal['IPV4', 'IPV6', 'BOTH']
     protocol: Literal['all', 'tcp', 'udp', 'tcp_udp']
     #: Narrows the pair's source zone: one of its networks, matched by the
@@ -501,8 +512,10 @@ class Reservation:
 #: each citing the rule of physical/gateway.md §4.2 that holds its reason.
 #: Within a pair, the order is the rule.
 CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
-    # Rule 1: IoT → the `lan` pool, on the uplink pair, where pool-bound
-    # traffic is classified. The IoT VLAN may reach the media VIP on HTTPS,
+    # The uplink pair, where traffic to an address in no zone is classified:
+    # the pool's (rule 1) and the overlay's (rule 9).
+    #
+    # Rule 1: IoT → the `lan` pool. The IoT VLAN may reach the media VIP on HTTPS,
     # Home Assistant the whole pool, and the rest of the VLAN nothing, what is
     # routed onto it included; every allow ahead of every drop.
     Pair(
@@ -581,6 +594,28 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 protocol='all',
                 source=IOT_ROUTED_V6,
                 destination=POOL_V6,
+            ),
+            # Rule 9: home → an overlay address. What a member opened into the
+            # home is answered, and a new connection is refused at once. The
+            # refusal matches every state, so the replies rank ahead of it.
+            Policy(
+                key='overlay-replies-v4',
+                title='replies to overlay members (v4)',
+                description='Replies to connections overlay members opened, ahead of the refusal.',
+                action='ALLOW',
+                ip_version='IPV4',
+                protocol='all',
+                destination=OVERLAY_V4,
+                connection_state='RESPOND_ONLY',
+            ),
+            Policy(
+                key='overlay-refused-v4',
+                title='home to overlay addresses (v4)',
+                description='A home device off the overlay opens nothing to an overlay address, and is told so at once.',
+                action='REJECT',
+                ip_version='IPV4',
+                protocol='all',
+                destination=OVERLAY_V4,
             ),
         ),
     ),
@@ -919,8 +954,9 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
         self.policies: dict[str, unifi.FirewallZonePolicy] = {}
         self.orders: dict[str, ZonePolicyOrder] = {}
         for pair in pairs:
-            declared = [
-                unifi.FirewallZonePolicy(
+            declared: list[unifi.FirewallZonePolicy] = []
+            for policy in pair.policies:
+                resource = unifi.FirewallZonePolicy(
                     f'{name}-{policy.key}',
                     name=f'{conventions.CLUSTER_NAME} {policy.title}',
                     description=policy.description,
@@ -932,13 +968,13 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                     connection_state_type=policy.connection_state,
                     auto_allow_return_traffic=return_flag(policy.action, pair.destination, policy.connection_state),
                     enabled=True,
-                    opts=child,
+                    # Each waits for the one ranked ahead of it, so a drop or a
+                    # refusal is never in force without the allow it relies on
+                    # (physical/gateway.md §4.2).
+                    opts=self.child_opts(depends_on=declared[-1:]),
                 )
-                for policy in pair.policies
-            ]
-            self.policies.update(
-                (policy.key, resource) for policy, resource in zip(pair.policies, declared, strict=True)
-            )
+                declared.append(resource)
+                self.policies[policy.key] = resource
             self.orders[pair.order] = policy_order(
                 f'{name}-{pair.order}',
                 api_url=api_url,
