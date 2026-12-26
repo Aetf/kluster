@@ -4,6 +4,13 @@ What an agent needs before touching anything here. The protocol around
 the work — how it is dispatched, reviewed, and reported — is
 [docs/framework/dispatch.md](docs/framework/dispatch.md).
 
+**A session begins with `mise x uv -- uv run dispatch status`**, which says
+what it holds, the next command of each, and what waits for anybody. Claude
+Code prints it at the start. An agent that was given a brief does not run
+it: its brief says what comes next. **With one issue to do, read the first
+page of that document and nothing after it**: each step from filing to
+landed with its command, and what to do when one refuses.
+
 Claude Code reaches this file through the root `CLAUDE.md`, which
 imports it, so every session reads it. The rest of what a session needs
 is in the repository's `.claude/`: the role definitions in `agents/`,
