@@ -7096,7 +7096,11 @@ contract the issues and the Home Assistant side are built against:
     Each part a push is written from is an annotation of its own:
     `subject`, where the rule has one, `title`, `meaning`, `first_step`,
     and `reading`, how much, where the alert counts something
-    (architecture.md §4.3).
+    (architecture.md §4.3). Beside its labels and annotations each alert
+    carries its chart, as its `generatorURL`: Grafana's Explore page of
+    the rule's expression, from when the alert became active, at the name
+    Grafana's route gives it. It opens through the front door, behind the
+    portal's sign-in, so it does not open while either is the fault.
     alertmanager sends an alert's resolution as well as its firing.
     alertmanager posts this automation the cluster's check-in
     and `urgent` alerts alone: every other alert is an issue in the ops
@@ -7129,7 +7133,8 @@ contract the issues and the Home Assistant side are built against:
         phone's time zone, with the date when it is not today; a rule
         with no subject puts its reading at the head of this line.
     -   **Tap**: the page the response is on, which for an alert is its
-        playbook. **Buttons**: at most three, that page first.
+        playbook. **Buttons**: at most three, that page first; an
+        alert's second opens its chart, the alert's `generatorURL`.
     -   **Tag**: one per thing the push is about, an alert's name or a
         run, so that a repeat replaces it and the end of that thing
         withdraws it.

@@ -23,7 +23,9 @@ than queued.
 **Grafana is reached through the routes of its roll of route rows**, at the
 name they give it, and signs in through the portal with the client it is
 handed (`grafana`); with no row it is reached by a port-forward (rfc-007 §7.4),
-and with no client it configures no sign-in.
+and with no client it configures no sign-in. **An alert's chart is Grafana's**:
+vmalert links each alert it raises to Grafana's Explore page of the alert's own
+expression, from when it became active, at the same name.
 
 **Two stores keep what is scraped** (`stores`): the chart's vmsingle, the
 recent store, every series for a month; and the history store, a vmsingle the
@@ -597,6 +599,7 @@ def stack_values(
     *,
     restore: Sequence[Mapping[str, Any]],
     grafana_values: Mapping[str, object] | None = None,
+    grafana_address: str | None = None,
 ) -> dict[str, object]:
     """The VictoriaMetrics stack chart's values, installed as `release` from `chart`.
 
@@ -606,6 +609,10 @@ def stack_values(
     history store written to and read. `restore` holds the
     recent store's restore containers, and `grafana_values` what Grafana takes
     from its route rows and its client (`grafana.values`), laid over its own.
+    `grafana_address` is where Grafana answers (`grafana.address`), which
+    vmalert links each alert's chart under: the chart writes the rest of the
+    link, and its own default names no host (`vm.alert.spec` in
+    `templates/_helpers.tpl` at 0.91.2). None leaves that default.
     Last, each VM resource is marked with the digest of what it is rendered
     from (`operator_updates`), so what is laid over these values, as the
     component lays Grafana's admin, is what no VM resource is rendered from.
@@ -613,6 +620,8 @@ def stack_values(
     values = _stack_values(release, chart, restore)
     if grafana_values:
         values = memory.merged(values, {'grafana': grafana_values})
+    if grafana_address is not None:
+        values = memory.merged(values, {'vmalert': {'spec': {'extraArgs': {'external.url': grafana_address}}}})
     values = memory.merged(values, memory.chart_values(STACK_CHART))
     return marked_values(chart, values)
 
@@ -1066,6 +1075,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                     stack_chart,
                     restore=stores.restore_containers(recent, images=images),
                     grafana_values=grafana_values,
+                    grafana_address=grafana.address(routes),
                 ),
                 # The credentials are the component's Secret, so that the chart
                 # draws no password and renders no checksum of one. Its name
