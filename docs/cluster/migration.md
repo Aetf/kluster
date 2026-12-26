@@ -728,68 +728,191 @@ spends its way back (rfc-008 §5.9).
     explained or fixed as a line of §0 rule 6's logs is.
 -   **Wave D — host-native onboarding**: qbittorrent-nox and seedwatch,
     units of the homelab host, move together, once Wave C has passed its
-    gate and is retired (§0 rules 3 and 6). The peer port moves with
-    them: until this wave the legacy qbittorrent binds it on the homelab
-    host, nothing holds it at the WAN address, and `physical` declares no
-    forward for it (physical/gateway.md §4.2 rule 6). The wave runs in
-    this order, whose pull requests rfc-008 §10.3 lists:
-    1.  **Ahead of the head**, the server's pin moves to the release the
-        host runs, both components are sized on readings of the host's
-        units, which the stop ends, and the API key both pods read is
-        drawn and sealed (credentials.md §4). No record holds the name
-        `bt`, so it lands published, and the cut has no public name to
-        move.
-    2.  **The head's readings**, while the legacy client runs: its
-        release against the pin, its torrent set, seedwatch's report, the
-        entities of Home Assistant's `qBittorrent` entry, and what holds
-        the peer port at the gateway, which a device on the server LAN
-        can map by asking (physical/gateway.md §4.2 rule 8): the
-        console's port-forward list, and the UPnP lease table.
-    3.  **The stop** takes seedwatch and then qbittorrent, whose exit is
-        waited out and read as clean before anything is copied. The units
-        are disabled, and aconfmgr and yadm hold them so; they and the
-        profile stay until the soak ends, as the way back. A hand-kept
-        forward, if the head found one, is then deleted, and the lease
-        table read again. A
-        stopped client's NAT-PMP mapping lapses within its lifetime, and
-        its UPnP lease can last seven days. A lease left on the port
-        would stand beside the declared forward, since the gateway's
-        port-mapping daemon does not see the controller's forwards, so
-        one that outlives its client is deleted from the host it maps to
-        (`upnpc -d <port> <protocol>`), secure mode letting a host delete
-        its own mapping.
-    4.  **The land** is one merge, which wires both applications and sets
-        `kluster-py:qbittorrentOnWorker` in `Pulumi.physical.yaml`, so
-        `physical` creates the forward to the worker at its gate, ahead
-        of `apps`. seedwatch lands on `dry_run`. The profile, whole, and
-        seedwatch's records are then streamed into the new claims, as §3
-        streams a claim's files. Nothing in the profile is edited by
-        hand: its paths are the pod's, and the component turns port
-        mapping off at every start, the declared forward being the
-        mechanism from here on.
-    5.  **Verified before the cut**: the new server's torrent set against
-        the head's; the interface from home, and from outside through the
-        portal; and peers over v4 through the forward and over v6 through
-        the pinhole, which every apply declares (physical/gateway.md §4.2
-        rule 5). Peers that take hours to arrive are read in the soak.
-        Home Assistant's entry is deleted and added again at `bt`, since
-        the integration has no step that changes an entry's address, and
-        its entities are read back under the IDs the head read. **The
-        operator compares seedwatch's first report with the head's**, the
-        categories and the link counts included, and a merge then turns
-        `dry_run` off.
-    6.  **The cut** is one merge: the `bt` and `seedwatch` rows, the last
-        of `LEGACY_VHOSTS`, behind `physical`'s gate, so that census
-        empties with this wave.
+    gate and is retired (§0 rules 3, 6 and 7). rfc-008 §5.7 has the
+    design and its reasons, and rfc-008 §10.3 the pull requests. From
+    the head's readings to the cut the wave is one sitting, with the
+    operator present throughout. The dispatcher
+    ([framework/dispatch.md](../framework/dispatch.md) §1.3) takes each
+    step, save what the step gives the operator, and records each reading
+    on the wave's issue, with the times operations.md §8.6 asks for. The
+    steps, in order:
+    1.  **Ahead of the sitting**, three pull requests are reviewed and
+        wait unmerged, each built on the one before: the land, the merge
+        that sets seedwatch live, and the cut. The API key both pods read
+        is sealed (credentials.md §4), and the change that holds the
+        host's units stopped is written and not committed.
+    2.  **The head's readings**, while the legacy client runs:
+        -   the server's release on the host, against its pin in
+            `Pulumi.yaml`. A later release on the host moves the pin
+            first, after the readings its rule in `renovate.json5` asks
+            for;
+        -   the entity IDs of Home Assistant's `qBittorrent` entry;
+        -   what holds the peer port at the gateway, which a device on
+            the server LAN can map by asking (physical/gateway.md §4.2
+            rule 8): the console's port-forward list, and the UPnP lease
+            table, `/run/upnp.leases` on the device. The table is printed
+            whole, here and in step 4: one that does not show the
+            homelab member's own mapping (the same rule 8) is no reading;
+        -   last, with the stop directly after, the torrent set, each
+            torrent's hash, category, tags, save path, state, ratio,
+            seeding time and upload, with the state and the message of
+            each of its trackers, and seedwatch's report, whole. The
+            legacy seedwatch reaps on its passes until it is stopped. The
+            server's API gives the whole set in one request,
+            `torrents/info?includeTrackers=true`. Its answer holds
+            passkeys in the trackers' addresses, so it is reduced to
+            these fields, and each address to its host, before anything
+            is saved.
+    3.  **The stop** is the operator's, on the homelab host, since it
+        takes `sudo`:
 
-    From the land on, the way back reverts the land before a host unit
-    starts, after the cut's revert where the wave has been cut, so that
-    two clients never serve the same torrents. Until that revert has
-    applied, both Deployments are held at no replicas and nothing merges
-    here but the reverts (rfc-008 §5.7). At the soak's end, the host units
-    and the legacy profile are removed, with what renders the retiring
-    LAN zone, and the gateway's ACME token is minted again for the
-    primary zone alone.
+            systemctl --user stop seedwatch.service
+            sudo systemctl disable --now qbittorrent-nox@aetf.service
+
+        seedwatch goes first, so that nothing asks the server for
+        anything while it writes its resume data. The server's unit
+        allows the stop 30 minutes, and it is waited out. It has held
+        once:
+
+        -   both units are inactive, and the server's `Result` is
+            `success`;
+        -   nothing listens on 9876, the server's interface, 8490,
+            seedwatch's, or 53363, the peer port. The host's whole list
+            of listeners is printed, and one that shows no other listener
+            is no reading;
+        -   the profile's configuration directory,
+            `/var/lib/qBittorrent/qBittorrent/config`, holds neither
+            `lockfile` nor `ipc-socket`, which a clean exit removes. A
+            listing that does not show `qBittorrent.conf` is no reading.
+
+        Where any of these is not so, nothing is copied and nothing is
+        committed: the server's log is read, the operator enables and
+        starts the server and then starts seedwatch, and the stop is made
+        again from its first line, after the head's last reading is taken
+        again. Once it has held, the change that holds the units stopped
+        is committed to aconfmgr and yadm. The units and the profile stay
+        until the soak ends, as the way back.
+
+        The interface, seeding and seedwatch are down from here until the
+        fills are done, and Home Assistant's integration until its entry
+        is added again (step 7). The names of the retiring zone answer
+        with an error from here until the cut deletes them.
+    4.  **The peer port is freed.** The operator deletes a hand-kept
+        forward in the console, if the head found one, and the lease
+        table is read again. A lease left on the port is deleted from the
+        host it maps to, with `upnpc -d 53363 TCP` and
+        `upnpc -d 53363 UDP`, and the table is read once more. It would
+        otherwise last up to seven days, beside the forward the land
+        declares (physical/gateway.md §4.2 rules 6 and 8).
+    5.  **The land** is one merge, which wires both applications, with
+        `bt` published, and sets `kluster-py:qbittorrentOnWorker` in
+        `Pulumi.physical.yaml`. The operator approves `physical`'s gate,
+        and `physical` creates the forward to the worker ahead of `apps`.
+        Both claims start empty.
+
+        The same run replaces the portal's pod, since its access rules
+        gain `bt`. Until the new one is ready, every gated name answers
+        `403` to everyone, the signed-in included, and nobody signs in
+        through the portal (operations.md §13.4). It lasts seconds, and
+        is over once the portal's new pod is ready and a gated name,
+        asked from outside with no session, answers a `302` to the portal
+        or a `401`, and no longer `403`.
+
+        The land has held once the deploy run succeeded, the gateway's
+        NAT rules list the forward to the worker, both pods run on the
+        worker, and seedwatch's report, `/api/report` at its name, shows
+        `dry_run` true, no error, and a report with no torrents, which it
+        reads from the server. An answer whose report is still empty
+        (`null`) is no reading. An error means that the pass could not
+        read the server. seedwatch's log says why, a refused request or a
+        server it did not reach, and once that is mended a rescan, the
+        button on its page, reads again.
+    6.  **The fills.** With the deploy workflow idle, and nothing merging
+        here until both are back at one, both Deployments go to no
+        replicas, seedwatch first. Once their pods are gone, each claim
+        is emptied and then filled by §3's stream, from its directory on
+        the homelab host: the server's whole profile, in which nothing is
+        edited by hand (rfc-008 §5.7), from `/var/lib/qBittorrent`; and
+        seedwatch's records, from
+        `~/.local/share/containers/storage/volumes/seedwatch-data/_data`
+        of the user its unit runs as. The server is brought back first,
+        and its log is read for a torrent it failed to load and for a
+        recheck. A fill that fails its reading is made again from its
+        start, since the legacy profile is untouched. No fill runs across
+        03:00 UTC, when the nightly copies of both claims start.
+    7.  **Verified before the cut**:
+        -   the new server's torrent set against the head's, read once
+            the server has settled, since a torrent reads as checking
+            while the server starts: the same hashes, categories, tags
+            and save paths; no seeding time or upload below the head's,
+            nor any ratio of a torrent that was complete at the head; no
+            torrent still checking; and none in error or missing its
+            files that was not so at the head. A difference that neither
+            the legacy server's log nor seedwatch's audit log accounts
+            for stops the wave here;
+        -   the trackers of each torrent, by the head's request, reduced
+            the same way before anything is saved: none in error that
+            worked at the head. One in error is read again after its next
+            announce, and stops the wave here if it still is. A start
+            leaves trackers not contacted for hours. One that was so at
+            the head has nothing to be compared with, and is judged by
+            its message; one that is so now is read in the soak;
+        -   the interface at `bt`, by the operator's sign-in: from home,
+            and from outside through the portal;
+        -   peers over v4 through the forward and over v6 through the
+            pinhole, which every apply declares (physical/gateway.md §4.2
+            rule 5). Peers that take hours to arrive are read in the
+            soak;
+        -   Home Assistant's entry, which the operator deletes and adds
+            again at `bt`, since the integration has no step that changes
+            an entry's address. Its entities are read back under the IDs
+            the head read, and one that came back under another ID is
+            renamed. A failed sign-in there counts against every client
+            of the Gateway (`kluster.components.apps.qbittorrent`), so
+            the password is not guessed at;
+        -   the logs of both pods (operations.md §8.7).
+    8.  **seedwatch is set live** once the operator has compared its first
+        report on the filled server with the head's and recorded that
+        they agree: the same managed torrents and link counts, and the
+        same torrents it would tag and would reap, save those whose grace
+        or ratio was reached in between. The merge that turns `dry_run`
+        off follows, and it has held once the pod's `/config/config.toml`
+        reads `dry_run = false` and seedwatch's next pass has run on it.
+        Where the reports differ, the merge does not follow: the wave
+        stops here, with seedwatch still on `dry_run`.
+    9.  **The cut** is one merge: the `bt` and `seedwatch` rows, the last
+        of `LEGACY_VHOSTS`, behind `physical`'s gate, which the operator
+        approves. No name those rows answered then resolves at home, and
+        `gateway-health --certificates`, run on the device, names the
+        primary zone alone. The operator re-enters each bookmark and
+        client that held one of those names.
+    10. **The soak** (rfc-008 §5.9) also reads a torrent the new server
+        completed, with its hard link in the library, the trackers that
+        step 7 found not contacted, and the first nightly copy of each
+        claim. Its end is §0's: the gate, the logs and the measured sizes
+        (rules 6 and 7), and the retirement (rule 3). The retirement
+        removes the host's units and the legacy profile, where the
+        operator runs what takes `sudo`. It also removes what renders the
+        retiring LAN zone, and the gateway's ACME token is then minted
+        again (physical/gateway.md §1.5).
+
+    **The way back** is §0 rule 1's. From the land on, both Deployments
+    are first taken to no replicas and held there as rfc-008 §5.7 says,
+    which also gives what the way back costs. The land's revert takes
+    with it, in one pull request, the merge that set seedwatch live,
+    since that merge edits a line the land wrote. The operator approves
+    `physical`'s gate for each revert that reaches it. The revert of the
+    stop is the revert of the change that holds the units stopped, after
+    which the operator, on the homelab host, runs these in this order:
+
+        sudo systemctl enable --now qbittorrent-nox@aetf.service
+        systemctl --user start seedwatch.service
+
+    The stop disabled the server's unit, so one that is only started is
+    gone at the host's next boot. Home Assistant's entry, once it has
+    moved, is added again by the operator at the host's address. A fault
+    of seedwatch's alone takes the revert of the merge that set it live,
+    which holds it on `dry_run` again.
 -   **Wave F — decommission** (§4).
 
 Explicitly **not** migrating: AdGuard alice/bob (stay on the UDM, now
