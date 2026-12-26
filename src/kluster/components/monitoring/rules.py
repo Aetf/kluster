@@ -133,7 +133,9 @@ watch instead (`IMPORTED`). `up`, which vmagent writes for every target, adds
 no job where the selector names none, and an expression that reads no job
 beside it is refused. A recording rule no alert reads adds no job.
 `ScraperDown` is the one alert for every job at once, when no target reports
-at all, and while it holds the per-job alerts hold back (operations.md §6.4).
+at all. `CloudNodesUnreachable` is the one, `urgent`, for every job of the
+cloud nodes at once, when no target on any of them answers. The per-job
+alerts hold back while either condition holds (operations.md §6.4 and §3).
 
 **Every alert reads kube-state-metrics' series over a range**, so a restart
 of it, which leaves a gap in every one of them, changes no alert's verdict:
@@ -259,6 +261,7 @@ __all__ = (
     'CLAIM_FILLING_SHARE',
     'CLAIM_UNREAD',
     'CLASS_LABEL',
+    'CLOUD_NODES_UNREACHABLE',
     'COUNT',
     'DRIVER_REQUESTS',
     'HEARTBEAT',
@@ -2155,6 +2158,36 @@ SCRAPER_DOWN = AlertRule(
     pending=TARGET_DOWN_PENDING,
 )
 
+#: The targets that say whether vmagent reaches a cloud node: `up` of three
+#: jobs, each with a target on every node there, so no fault of one exporter
+#: reads as a node out of reach. Each writes the `node` its target runs on.
+_CLOUD_TARGETS = (
+    f'up{{{JOB_LABEL}=~"{ETCD_JOB}|{KUBELET_JOB}|{NODE_EXPORTER_JOB}", node=~"{"|".join(conventions.CLOUD_NODES)}"}}'
+)
+
+#: No target on any cloud node answers vmagent, which scrapes from the home
+#: site: every cloud node is cut off from the home, or down. No other `urgent`
+#: alert is sure to report it, since each that reads a cloud node reads it
+#: through a scrape that fails with the rest. `absent` is the same cut after
+#: vmagent restarts inside it: service discovery asks the API server, and then
+#: lists no cloud target.
+#:
+#: A loss of the home uplink reads the same to vmagent, and the playbook tells
+#: the two apart first. A push that arrives away from home has told them apart
+#: already, since it left by that uplink.
+CLOUD_NODES_UNREACHABLE = AlertRule(
+    alert='CloudNodesUnreachable',
+    expr=f'(max({_CLOUD_TARGETS}) == 0 or absent({_CLOUD_TARGETS})) unless on() ({SCRAPER_DOWN.expr})',
+    tier=Tier.URGENT,
+    subject=None,
+    title='家里连不上云端节点',
+    meaning='从外面打不开家里提供的应用，要登录的应用也拒绝外面的所有人；看云端节点的告警也都不会响。',
+    first_step='先看家里能不能上网；能上，就在家里的网络上看工作节点到云端节点的 KubeSpan 连接。',
+    reading=None,
+    playbook=Citation('docs/operations.md', '3'),
+    pending=dt.timedelta(minutes=10),
+)
+
 
 def target_down(job: str) -> AlertRule:
     """The job's targets report nothing: one whose scrape fails, or none listed at all, while some target reports.
@@ -2163,8 +2196,13 @@ def target_down(job: str) -> AlertRule:
     it for a target that leaves service discovery, marking the series stale
     at once (`lib/promscrape/scrapework.go` L333-356 at VictoriaMetrics
     v1.150.0), so the first is `up == 0` and the second `absent`, and either
-    alone misses the other. Neither holds while `ScraperDown` does: every job
-    reports nothing then, and that one alert says so.
+    alone misses the other. Neither holds while the condition of
+    `ScraperDown` does, when every job reports nothing, nor while that of
+    `CloudNodesUnreachable` does, when every job with a target on a cloud node
+    fails: one alert says so for all of them. A fault of the job's own that
+    begins meanwhile is reported once the condition ends, and an alert that
+    already fires resolves with the condition's first evaluation, however short
+    it stands, and fires again `TARGET_DOWN_PENDING` after it.
 
     It is one alert per job, labeled with the job alone, which is its
     identity (operations.md §6.4): the failing branch takes the lowest `up`
@@ -2175,7 +2213,10 @@ def target_down(job: str) -> AlertRule:
     selector = f'up{{{JOB_LABEL}="{job}"}}'
     return AlertRule(
         alert='ScrapeTargetDown',
-        expr=f'(min by ({JOB_LABEL}) ({selector}) == 0 or absent({selector})) unless on() ({SCRAPER_DOWN.expr})',
+        expr=(
+            f'(min by ({JOB_LABEL}) ({selector}) == 0 or absent({selector}))'
+            f' unless on() ({SCRAPER_DOWN.expr}) unless on() ({CLOUD_NODES_UNREACHABLE.expr})'
+        ),
         tier=Tier.ROUTINE,
         subject=f'{{{{ $labels.{JOB_LABEL} }}}}',
         title='没有上报监控数据',
@@ -2265,11 +2306,13 @@ def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = Ma
 
 
 def scrape_targets(groups: Sequence[RuleGroup], jobs: Sequence[ScrapeJob]) -> RuleGroup:
-    """The scrape-target family over `groups`: `ScraperDown`, and an alert for each job some alert of them reads."""
+    """The scrape-target family over `groups`: `ScraperDown`, `CloudNodesUnreachable`, and an alert for each job some alert of them reads."""
     records = recorded(groups)
     alerts = [rule for group in groups for rule in group.rules if isinstance(rule, AlertRule)]
     read = {job for rule in alerts for job in inputs(rule.expr, jobs, records)}
-    return RuleGroup('scrape-targets', (SCRAPER_DOWN, *(target_down(job) for job in sorted(read))))
+    return RuleGroup(
+        'scrape-targets', (SCRAPER_DOWN, CLOUD_NODES_UNREACHABLE, *(target_down(job) for job in sorted(read)))
+    )
 
 
 def rule_groups(jobs: Sequence[ScrapeJob]) -> tuple[RuleGroup, ...]:

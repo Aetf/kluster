@@ -149,7 +149,9 @@ TARGET_DOWN_PENDING = dt.timedelta(minutes=5)
 #: `app/vmselect/promql/eval.go` at v1.150.0). A longer gap is the
 #: scrape-target family's: one that begins with a failed scrape is
 #: `ScrapeTargetDown`'s, which fires as the window closes, since its hold
-#: starts at the first failed scrape, a scrape interval after the last sample;
+#: starts at the first failed scrape, a scrape interval after the last sample,
+#: or, where no cloud node answers, `CloudNodesUnreachable`'s, ten minutes in,
+#: with the rules' alerts resolved unreported in between (operations.md §6.4);
 #: one where vmagent stopped, which writes no marker, is `ScraperDown`'s, about
 #: ten minutes after it, and the rules' alerts resolve in between. The window
 #: delays nothing the series say, since the value read is the newest one, so a
