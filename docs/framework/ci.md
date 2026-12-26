@@ -1045,12 +1045,24 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     not what mise is: the action fetches the binary before any
     configuration is read. Renovate's `github-actions` manager reads
     the steps of a composite action as it reads a workflow's, knows this
-    action's `version` input by name and bumps it where it sits, at a
-    cadence this repository's `patch: enabled: false` sets to roughly
-    monthly: mise numbers releases by date, so `2026.9.1` to `2026.9.2`
-    reads as a patch and is suppressed, a new month reads as a minor
-    and opens a pull request, and a new year reads as a major and waits
-    on the dependency dashboard.
+    action's `version` input by name and bumps it where it sits, in one
+    group with the action itself, `mise release`, whose pull request opens
+    on the first of the month ([operations.md](../operations.md) §1). mise
+    numbers releases by date, so under this repository's
+    `patch: enabled: false` a move from `2026.9.1` to `2026.9.2` reads as a
+    patch and is suppressed, a new month reads as a minor, and a new year
+    reads as a major and waits on the dependency dashboard.
+-   **The action installs no mise that mise's own release workflow did
+    not sign.** It checks the download against the statement signed at
+    the version's tag, and reads the trust root for that signature from
+    `tuf-repo-cdn.sigstore.dev` in every job. While that host does not
+    answer, the step fails within half a minute with
+    `sigstore refused the bundle`, and with it every job that installs
+    mise, a deploy's among them. A deploy that cannot wait goes by a pull
+    request that gives each call the `sha256` input, which the action then
+    checks in place of the statement: the sum of the `mise` executable, the
+    line `mise-v<version>-linux-x64` of the release's `SHASUMS256.txt`. It
+    is taken out once the host is back.
 -   **Every action from outside this repository is pinned by commit.**
     Every `uses:` that does not name a path in this repository, in a
     workflow or in a composite action under `.github/actions/`, is
