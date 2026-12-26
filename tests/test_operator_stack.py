@@ -3054,20 +3054,19 @@ class ListedGh(landing.Gh):
     pages: tuple[list[tuple[int, str, int]], ...]
 
     def __init__(self, *pages: list[tuple[int, str, int]]) -> None:
-        super().__init__()
+        super().__init__(now=lambda: NOW)
         object.__setattr__(self, 'pages', pages)
 
     def _json(self, args: Sequence[str]) -> Any:
         (page,) = re.findall(r'[?&]page=(\d+)', args[-1])
         listed = self.pages[int(page) - 1] if int(page) <= len(self.pages) else []
-        now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: `landing.Gh` reads the real one, days from every edge here
         return {
             'workflow_runs': [
                 {
                     'id': id_,
                     'status': status,
                     'html_url': f'runs/{id_}',
-                    'created_at': (now - dt.timedelta(days=age)).isoformat(),
+                    'created_at': (NOW - dt.timedelta(days=age)).isoformat(),
                 }
                 for id_, status, age in listed
             ]
