@@ -465,9 +465,9 @@ def test_the_token_scope_is_the_zone_set_the_gateway_vhosts_need() -> None:
     vhosts = [
         conventions.gateway.VHOST_CONTROLLER,
         *(service.vhost for service in conventions.gateway.RESOLVERS),
-        # The names served for applications that have not migrated. They are in
-        # a zone of their own, so they widen the scope while any of them
-        # remains and narrow it again when the census empties.
+        # The names under the retiring LAN zone, which is inside a zone of its
+        # own: a row widens the scope, and an empty census leaves it at the
+        # primary.
         *(vhost.host for vhost in conventions.gateway.LEGACY_VHOSTS),
     ]
     served = {_vhost_zone(name) for name in vhosts if name is not None}

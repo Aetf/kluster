@@ -7,10 +7,9 @@ from dataclasses import dataclass
 ZONE_PRIMARY = 'unlimited-code.works'
 #: The shortest zone, which holds the hosts' zone (`HOSTS_ZONE`), the public
 #: site-uplink zone (`WAN_ZONE`), the overlay host block (`OVERLAY_ZONE`), and
-#: the retiring LAN names (`conventions.gateway.ZONE_LEGACY`). It has a name of
-#: its own because the declarations under it, the wildcard the gateway's proxy
-#: holds under it, and the scopes of the tokens that write to it have to agree
-#: on it.
+#: the retiring LAN zone (`conventions.gateway.ZONE_LEGACY`). It has a name of
+#: its own because the declarations under it and the scope of the gateway's
+#: dynamic DNS token have to agree on it.
 ZONE_SHORT = 'ucw.phd'
 
 #: The label the hosts' names sit under, in `ZONE_SHORT`: `<host>.h.ucw.phd`.
@@ -55,9 +54,8 @@ WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 #: retire with the machine; what each zone's apex then carries is the CAA set
 #: and nothing else (declarative/dns.md §2). No application is published in
 #: either. `ZONE_SHORT` also holds the hosts' zone (`HOSTS_ZONE`,
-#: `hosts.HOSTS`), the public site-uplink zone (`WAN_ZONE`), the overlay host
-#: block (`OVERLAY_ZONE`), and the retiring `*.lan.ucw.phd` names the gateway's
-#: proxy serves.
+#: `hosts.HOSTS`), the public site-uplink zone (`WAN_ZONE`), and the overlay
+#: host block (`OVERLAY_ZONE`).
 PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 
 #: The zone whose names something outside this installation serves: its mail,
