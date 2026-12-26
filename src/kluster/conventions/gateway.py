@@ -62,6 +62,11 @@ CLIENT_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHbSmpDYOHlgjIfrVs9WZ7BAl7kgwp
 #: the gateway asks for. Two roots rather than one because they answer to two
 #: different owners — the boot chain's directory is upstream's, and everything
 #: below `custom` is this program's.
+#:
+#: A changed `CUSTOM_ROOT` fails its `up`: each directory declared below it is
+#: replaced delete-first, and the delete refuses one that is not empty, which
+#: these are. The new root is declared beside the old one instead, and the old
+#: one is retired once it is empty.
 DATA_ROOT = '/data'
 ON_BOOT_D = f'{DATA_ROOT}/on_boot.d'
 CUSTOM_ROOT = f'{DATA_ROOT}/custom'
@@ -171,6 +176,10 @@ UNIFI_SITE = 'default'
 #: `lan` pool is the whole point — the VLAN is a network object *so that* it
 #: can be named, and the pool is not one so that it cannot fight the host
 #: routes.
+#:
+#: The controller already holds both objects under these names. The stack's
+#: state holds each by its id, so a changed name renames the live object in
+#: place (`filipowm/unifi` v1.1.0), and nothing is adopted or replaced for it.
 UNIFI_NETWORK_CLUSTER = CLUSTER_NAME
 UNIFI_ZONE_CLUSTER = CLUSTER_NAME
 
