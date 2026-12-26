@@ -60,7 +60,7 @@ from functools import cache
 
 from kluster.lib import workstation
 
-from . import ledger, milestones, record, signs
+from . import ledger, milestones, prcheck, record, signs
 from .brief import Brief, Role
 from .forge import BODY, Forge, Issue, Pull
 from .gates.change import Change, Changed, asks_about_briefs, brief_path
@@ -293,6 +293,16 @@ def _overlap_detail(other: record.Dispatch, session: str, open_pulls: Sequence[P
     return f' ({"; ".join(details)})' if details else ''
 
 
+def _opens(dispatch: record.Dispatch, pull: Pull) -> bool:
+    """Whether `dispatch` opened `pull`, by its branch or by a design's `pr` (`prcheck.openers`)."""
+    front = prcheck.opening(dispatch)
+    if front is None:
+        return False
+    return (bool(pull.branch) and dispatch.name.branch == pull.branch) or (
+        front.role is Role.DESIGN and front.pr == pull.number
+    )
+
+
 def _overlaps(
     owned: Sequence[OwnedPath],
     issue: int,
@@ -313,31 +323,33 @@ def _overlaps(
     the next rebase answers.
 
     Each live-dispatch overlap names the other holder's session where it
-    differs from `session`, and each open non-bot pull request whose
-    description references that issue, noting when queued. A file another pull
-    request changes is noted (marking when queued) where no live dispatch of an
-    issue its description names owns some of it. Where one does, the file is
+    differs from `session`, and each open non-bot pull request that dispatch
+    opened (by its branch, or by a design's `pr`), noting when queued. A file
+    another pull request changes is noted (marking when queued) where no live
+    dispatch that opened it owns some of the file. Where one does, the file is
     read by what those dispatches own of it, which the comparison with the
     claims has judged. A pull request that changes the file outside them is
     the finding of `prcheck.owned`, and is not noted here. `text_of` reads the
     documents whose sections are compared.
     """
+    own = [c for c in claims if c.issue == issue]
     others = [c for c in claims if c.issue != issue]
-    strangers = [(p, named) for p in pulls if not p.by_bot and issue not in (named := ledger.references(p.body))]
-    by_issue: dict[int, list[Pull]] = {}
-    for pull, named in sorted(strangers, key=lambda pair: pair[0].number):
-        for referenced in named:
-            by_issue.setdefault(referenced, []).append(pull)
+    strangers = [
+        p
+        for p in pulls
+        if not p.by_bot and issue not in ledger.references(p.body) and not any(_opens(d, p) for d in own)
+    ]
+    ordered = sorted(strangers, key=lambda pull: pull.number)
     unread = sorted(n for n in unknown if n != issue)
     notes: list[str] = [f"#{n}'s paths are unknown" for n in unread] if owned else []
     for path in owned:
         for other in others:
-            detail = _overlap_detail(other, session, by_issue.get(other.issue, ()))
+            detail = _overlap_detail(other, session, [p for p in ordered if _opens(other, p)])
             for theirs in other.owned:
                 if path.overlaps(theirs, text_of):
                     notes.append(f'{path} can touch what #{other.issue} owns as {theirs}{detail}')
-        for pull, named in strangers:
-            bounds = [theirs for other in others if other.issue in named for theirs in other.owned]
+        for pull in strangers:
+            bounds = [theirs for other in others if _opens(other, pull) for theirs in other.owned]
             touched = sorted(f for f in pull.files if path.owns(f) and not any(theirs.owns(f) for theirs in bounds))
             if touched:
                 suffix = ' (queued)' if pull.queued else ''
@@ -357,7 +369,7 @@ def _overlaps(
         ]
         refusals += [
             Refusal(Precondition.SERIALIZED, f'{name} is serialized and open pull request #{pull.number} touches it')
-            for pull, _ in strangers
+            for pull in strangers
             if name in pull.files
         ]
     return refusals, list(dict.fromkeys(notes))
@@ -382,7 +394,7 @@ def _unplaced(file: str, section: str, text: str | None) -> str | None:
         if len(places) == 1:
             return (
                 f"`{file}#{number}` is that section: a section is named by its number alone, or by its heading's "
-                'whole text'
+                'whole text, one section to a path'
             )
     if places:
         return f"{len(places)} sections of it go by that name in the dispatcher's checkout; own the section that holds them"

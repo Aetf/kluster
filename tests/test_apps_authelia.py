@@ -67,7 +67,6 @@ from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
-from section_numbers import sections
 from shared_container import cleared
 
 from kluster import conventions
@@ -99,6 +98,7 @@ from kluster.conventions.routes import PROXIED, REWRITE, Direct, Exposure, Gate,
 from kluster.conventions.sso import Factor
 from kluster.lib.k8s import REMOTE_NODE_ENTITY, Memory, sealed_ciphertext
 from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB
+from kluster.scripts.dispatch.paths import sections
 
 ROOT = Path(__file__).resolve().parents[1]
 

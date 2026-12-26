@@ -227,18 +227,12 @@ heading named by its text is its lines the same way.
 
 **A brief that works in one section of a document owns that section**,
 and owns the file whole only where its change is to the whole of it.
-What it owns is what its claim's overlaps are read from. A section and a
-part of it, `§3` and `§3.5`, overlap. An open pull request is read by
-the sections its issue's live dispatches own, and by the file alone
-where none of them owns the file. One that changes the file outside
-those sections is the finding of `dispatch gates`, and no claim notes
-it. `dispatch claim` refuses a brief whose section is not exactly one
+What it owns is what its claim's overlaps are read from (§2 rule 2).
+`dispatch claim` refuses a brief whose section is not exactly one
 section of its file in the dispatcher's checkout, and says what to name
 instead. A section the change is to add is not there yet, so its brief
 owns the section it goes into, `docs/operations.md#§3` for a new runbook
-of §3, or the file whole where it goes into none. Item 4's repair stops
-at the section: prose the change falsifies elsewhere in a file the brief
-owns in sections is outside the brief, and the agent stops and reports.
+of §3, or the file whole where it goes into none.
 
 **A pull request's description has a form**, to which `dispatch pr`,
 `dispatch gates` and the queue all hold it (§2.1). Its ledger line is
@@ -742,8 +736,16 @@ them out of each other's way:
     compares each owned path against every path a live dispatch owns and
     every file an open pull request changes, the issue's own dispatches
     and pull requests aside, and prints each overlap and writes it into
-    the record. Two patterns it cannot tell apart count as
-    intersecting; two sections of one file do not. A bot's pull
+    the record. Where a live dispatch that opened a pull request (by its
+    branch, or by a design's `pr`) owns some of a file that pull request
+    changes, the file is read by what those dispatches own of it, and is
+    not noted by name beside them; one that changes the file outside
+    those sections is the finding of `dispatch gates`, and no claim
+    notes it. Two patterns it cannot tell apart count as intersecting.
+    Two sections of one file intersect where one is the other or a part
+    of it (`§3` and `§3.5`), or, where either is named by a heading's
+    text, where they share a line in the dispatcher's checkout or either
+    cannot be found there. A bot's pull
     request, Renovate's, holds no paths, and lands with no dispatch where
     it is a bump (§2.1). Only the serialized files
     refuse an overlap (rule 3). While a structural campaign runs, a
@@ -899,8 +901,10 @@ that did is finished by any session:
     which name the dispatch; no other dispatcher holds it; a session that
     builds holds no second issue, and one that holds another issue builds
     none (§1.3); an RFC slice's issue title leads with the slice
-    ([rfc.md](rfc.md) §3.4); the design gate (§3.1) passes; and rule 3
-    holds. It records rule 2's overlaps and prints them, as it does each
+    ([rfc.md](rfc.md) §3.4); each section an owned path names is exactly
+    one section of its file in the dispatcher's checkout (§1.1); the
+    design gate (§3.1) passes; and rule 3 holds. It records rule 2's
+    overlaps and prints them, as it does each
     open issue that blocks this one, for which the pull request waits in
     the queue (§4). A brief claimed again under the workspace and branch
     of a live dispatch amends that dispatch, as an edited brief is, and

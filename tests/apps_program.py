@@ -25,24 +25,17 @@ import pulumi
 from fences import prose
 from k8s_base_installation import VERSIONS_CONFIG, Physical, sealed_values
 from mock_monitor import Recorder, declaring, run_under_backstop
-from section_numbers import sections
 
 from kluster import conventions
 from kluster.conventions.alert import Tier
 from kluster.lib.k8s import KUBECONFIG_KEY
+from kluster.scripts.dispatch.paths import section_lines, sections
 
 ROOT = Path(__file__).resolve().parents[1]
 
 #: A playbook as the payload carries it: a document from the repository's root,
 #: and a section (`conventions.alert.FIELDS`).
 PLAYBOOK = re.compile(r'^(?P<document>\S+\.md) §(?P<section>\d+(?:\.\d+)*)$')
-
-#: Where a numbered section starts, as `section_numbers` reads one: a numbered
-#: heading, with its depth, or a `**§N` label, which has none.
-_SECTION_START = re.compile(
-    r'^(?:(?P<hashes>#{1,6})\s+§?(?P<heading>\d+(?:\.\d+)*)\.?(?:\s|$)|.*?\*\*§(?P<label>\d+(?:\.\d+)*)\b)'
-)
-_HEADING = re.compile(r'^(#{1,6})\s')
 
 #: An entry's name, the two forms operations.md §5 gives it: a heading, or a
 #: bold label opening a paragraph or a list item, which may wrap onto the
@@ -51,30 +44,6 @@ _ENTRY = re.compile(
     r'^(?:#{1,6}[ \t]+(?P<heading>[^\n]+)|[ \t]*(?:[-*+]|\d+\.)?[ \t]*\*\*(?P<label>(?:(?!\*\*|\n[ \t]*\n).)+)\*\*)',
     re.M | re.S,
 )
-
-
-def section_lines(text: str, number: str) -> str | None:
-    """The prose of `§number`: from where it starts to where a section outside it starts.
-
-    A numbered start that is not beneath it ends it, and so does any heading
-    at or above its own, where it is a heading.
-    """
-    lines = text.splitlines()
-    start: int | None = None
-    depth: int | None = None
-    for index, line in enumerate(lines):
-        found = _SECTION_START.match(line)
-        heading = _HEADING.match(line)
-        if start is None:
-            if found and (found['heading'] or found['label']) == number:
-                start, depth = index, len(found['hashes']) if found['hashes'] else None
-            continue
-        begun = found['heading'] or found['label'] if found else None
-        if begun is not None and begun != number and not begun.startswith(f'{number}.'):
-            return '\n'.join(lines[start:index])
-        if begun is None and heading and depth is not None and len(heading[1]) <= depth:
-            return '\n'.join(lines[start:index])
-    return None if start is None else '\n'.join(lines[start:])
 
 
 def _entries(section: str) -> list[str]:
@@ -93,9 +62,10 @@ def assert_playbooks_resolve(rules: Iterable[Mapping[str, Any]]) -> None:
     beside that section (architecture.md §4.3, operations.md §5).
     """
     tiers = {tier.value for tier in Tier}
-    index = section_lines(prose((ROOT / 'docs/operations.md').read_text()), '5')
-
-    assert index is not None, 'operations.md has no §5'
+    ops = prose((ROOT / 'docs/operations.md').read_text())
+    index_lines = section_lines(ops, '§5')
+    assert not isinstance(index_lines, str), f'operations.md §5: {index_lines}'
+    index = ops.splitlines()[index_lines[0] - 1 : index_lines[1]]
     for rule in rules:
         alert = rule['alert']
         assert rule['labels'].get('tier') in tiers, alert
@@ -109,8 +79,9 @@ def assert_playbooks_resolve(rules: Iterable[Mapping[str, Any]]) -> None:
         assert playbook['section'] in sections(text), f'{alert}: {playbook["document"]} has no §{playbook["section"]}'
         if rule['labels']['tier'] == Tier.HEARTBEAT:
             continue
-        section = section_lines(text, playbook['section'])
-        assert section is not None, f'{alert}: §{playbook["section"]} of {playbook["document"]} starts nowhere'
+        found = section_lines(text, f'§{playbook["section"]}')
+        assert not isinstance(found, str), f'{alert}: {playbook["document"]} §{playbook["section"]}: {found}'
+        section = '\n'.join(text.splitlines()[found[0] - 1 : found[1]])
         assert any(f'`{alert}`' in name for name in _entries(section)), (
             f'{alert}: {playbook["document"]} §{playbook["section"]} holds no entry named for it'
         )
@@ -119,7 +90,7 @@ def assert_playbooks_resolve(rules: Iterable[Mapping[str, Any]]) -> None:
             if playbook['document'] == 'docs/operations.md'
             else f'{playbook["document"].removeprefix("docs/")} §{playbook["section"]}'
         )
-        assert any(f'`{alert}`' in row and where in row for row in index.splitlines() if row.startswith('|')), (
+        assert any(f'`{alert}`' in row and where in row for row in index if row.startswith('|')), (
             f'{alert}: no row of the playbook index names it beside {where}'
         )
 

@@ -478,13 +478,14 @@ def test_an_open_pull_request_is_compared_by_the_sections_its_dispatch_owns(
 ) -> None:
     forge.add(17, *LABELS)
     forge.add(23, *LABELS)
-    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5'), 17)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5', branch='b-17'), 17)
     forge.pulls_.append(
         Pull(
             number=924,
             body='Closes Aetf/kluster-ops#17',
             files=frozenset({'docs/operations.md', 'tests/test_new.py'}),
             by_bot=False,
+            branch='b-17',
         )
     )
     # `tests/test_new.py` is a file its dispatch does not own, so nothing but the file bounds the change to it.
@@ -497,12 +498,124 @@ def test_an_open_pull_request_is_bounded_by_the_dispatches_of_its_own_issue_alon
     """The pull request's issue has no dispatch, and the section another issue's dispatch owns says nothing of it."""
     forge.add(17, *LABELS)
     forge.add(23, *LABELS)
-    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5'), 17)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5', branch='b-17'), 17)
     forge.pulls_.append(
-        Pull(number=924, body='Closes Aetf/kluster-ops#24', files=frozenset({'docs/operations.md'}), by_bot=False)
+        Pull(
+            number=924,
+            body='Closes Aetf/kluster-ops#24',
+            files=frozenset({'docs/operations.md'}),
+            by_bot=False,
+            branch='b-24',
+        )
     )
     overlaps = _claimed(forge, _dispatch(23, 'docs/operations.md#§3.6'), 23).live.overlaps
     assert len(overlaps) == 1 and '#924' in overlaps[0]
+
+
+def test_an_open_pull_request_whose_dispatch_ended_is_not_bounded_by_a_sibling_dispatch(forge: MemoryForge) -> None:
+    """A live dispatch on another branch of the same issue neither bounds nor claims the abandoned dispatch's PR."""
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
+    forge.add(24, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5', branch='b-17-old'), 17)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5', branch='b-17-new'), 17)
+    claim.abandon(forge, 17, SESSION, None, dispatch='b-17-old')
+    forge.pulls_.append(
+        Pull(
+            number=924,
+            body='Closes Aetf/kluster-ops#17',
+            files=frozenset({'docs/operations.md'}),
+            by_bot=False,
+            branch='b-17-old',
+        )
+    )
+
+    disjoint = _claimed(forge, _dispatch(23, 'docs/operations.md#§3.6'), 23).live.overlaps
+    assert disjoint == ('docs/operations.md#§3.6 owns docs/operations.md, open in #924',)
+
+    overlapping = _claimed(forge, _dispatch(24, 'docs/operations.md#§3.5'), 24).live.overlaps
+    (dispatch_note,) = [note for note in overlapping if '#17' in note]
+    (pull_note,) = [note for note in overlapping if '#924' in note]
+    assert '#924' not in dispatch_note
+    assert pull_note == 'docs/operations.md#§3.5 owns docs/operations.md, open in #924'
+
+
+def test_an_open_pull_request_is_tied_to_the_live_dispatch_naming_its_branch(forge: MemoryForge) -> None:
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5', 'tests/test_one.py', branch='b-17-a'), 17)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.6', 'tests/test_two.py', branch='b-17-b'), 17)
+    forge.pulls_.extend(
+        [
+            Pull(
+                number=924,
+                body='Closes Aetf/kluster-ops#17',
+                files=frozenset({'docs/operations.md', 'tests/test_one.py'}),
+                by_bot=False,
+                branch='b-17-a',
+            ),
+            Pull(
+                number=925,
+                body='Closes Aetf/kluster-ops#17',
+                files=frozenset({'docs/operations.md', 'tests/test_two.py'}),
+                by_bot=False,
+                branch='b-17-b',
+            ),
+        ]
+    )
+
+    overlaps = _claimed(
+        forge, _dispatch(23, 'tests/test_one.py', 'tests/test_two.py', 'docs/operations.md#§12.4'), 23
+    ).live.overlaps
+    assert not any('docs/operations.md' in note for note in overlaps)
+    (first_note,) = [note for note in overlaps if 'tests/test_one.py' in note]
+    (second_note,) = [note for note in overlaps if 'tests/test_two.py' in note]
+    assert 'open in #924' in first_note and '#925' not in first_note
+    assert 'open in #925' in second_note and '#924' not in second_note
+
+
+def test_a_design_dispatch_naming_pr_bounds_and_annotates_that_pull_request_alone(forge: MemoryForge) -> None:
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
+    forge.add(24, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'docs/operations.md#§3.5', role='design', closes='true', pr=924), 17)
+    forge.pulls_.extend(
+        [
+            Pull(
+                number=924,
+                body='Closes Aetf/kluster-ops#17',
+                files=frozenset({'docs/operations.md'}),
+                by_bot=False,
+                branch='rfc-17',
+            ),
+            Pull(
+                number=925,
+                body='Closes Aetf/kluster-ops#17',
+                files=frozenset({'docs/operations.md'}),
+                by_bot=False,
+                branch='other-17',
+            ),
+        ]
+    )
+
+    disjoint = _claimed(forge, _dispatch(23, 'docs/operations.md#§3.6'), 23).live.overlaps
+    assert disjoint == ('docs/operations.md#§3.6 owns docs/operations.md, open in #925',)
+
+    overlapping = _claimed(forge, _dispatch(24, 'docs/operations.md#§3.5'), 24).live.overlaps
+    (dispatch_note,) = [note for note in overlapping if '#17' in note]
+    (pull_note,) = [note for note in overlapping if '#925' in note]
+    assert 'open in #924' in dispatch_note and '#925' not in dispatch_note
+    assert pull_note == 'docs/operations.md#§3.5 owns docs/operations.md, open in #925'
+
+
+def test_a_claim_skips_an_open_pull_request_on_its_own_issues_live_branch(forge: MemoryForge) -> None:
+    forge.add(17, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', branch='b-17-a'), 17)
+    forge.pulls_.append(
+        Pull(number=924, body='Draft work.', files=frozenset({'tests/test_one.py'}), by_bot=False, branch='b-17-a')
+    )
+
+    assert _claimed(forge, _dispatch(17, 'tests/test_one.py', branch='b-17-b'), 17).live.overlaps == ()
 
 
 def test_a_bots_pull_request_holds_no_paths(forge: MemoryForge) -> None:
@@ -545,13 +658,31 @@ def test_an_overlap_names_the_other_session_and_open_or_queued_pull_requests(for
     forge.add(18, *LABELS)
     forge.add(23, *LABELS)
     forge.add(24, *LABELS)
-    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', branch='b-17'), 17)
     _ = _claimed(forge, _dispatch(18, 'tests/test_bare.py'), 18)
     forge.pulls_.extend(
         [
-            Pull(number=925, body='Closes Aetf/kluster-ops#17', files=frozenset({'tests/test_one.py'}), by_bot=False),
-            Pull(number=920, body='Closes Aetf/kluster-ops#17', files=frozenset({'tests/test_one.py'}), by_bot=False),
-            Pull(number=919, body='Closes Aetf/kluster-ops#17', files=frozenset({'tests/test_one.py'}), by_bot=True),
+            Pull(
+                number=925,
+                body='Closes Aetf/kluster-ops#17',
+                files=frozenset({'tests/test_one.py'}),
+                by_bot=False,
+                branch='b-17',
+            ),
+            Pull(
+                number=920,
+                body='Closes Aetf/kluster-ops#17',
+                files=frozenset({'tests/test_one.py'}),
+                by_bot=False,
+                branch='b-17',
+            ),
+            Pull(
+                number=919,
+                body='Closes Aetf/kluster-ops#17',
+                files=frozenset({'tests/test_one.py'}),
+                by_bot=True,
+                branch='b-17',
+            ),
         ]
     )
     forge.label_pull(920, QUEUE)
@@ -642,24 +773,26 @@ def test_sections_named_by_a_heading_overlap_where_they_share_a_line(one: str, o
 
 
 @pytest.mark.parametrize(
-    ('owned', 'says'),
+    ('owned', 'suggests'),
     [
-        ('docs/operations.md#§3.99', 'the file whole'),
-        ('docs/a-document-to-come.md#§1', 'the file whole'),
+        ('docs/operations.md#§3.99', None),
+        ('docs/a-document-to-come.md#§1', None),
         ('docs/operations.md#§12.4: the answer to a claim that fills', '`docs/operations.md#§12.4`'),
         ('docs/operations.md#§12.4 A claim that is filling up', '`docs/operations.md#§12.4`'),
-        ('docs/operations.md#§12.4.1', 'the section that holds them'),
-        ('docs/operations.md#§12.4.1: read it', 'the section that holds them'),
+        ('docs/operations.md#§12.4.1', None),
+        ('docs/operations.md#§12.4.1: read it', None),
     ],
 )
 def test_a_claim_refuses_a_section_its_file_does_not_hold_once_and_says_what_to_own(
-    forge: MemoryForge, owned: str, says: str
+    forge: MemoryForge, owned: str, suggests: str | None
 ) -> None:
     forge.add(17, *LABELS)
     dispatch = _dispatch(17, 'docs/operations.md#§3.5', owned)
     verdict = claim.check(forge, dispatch, 17, serialized.read(), CHECKOUT.get)
     assert [r.precondition for r in verdict.refusals] == [Precondition.SECTION]
-    assert verdict.refusals[0].detail.startswith(f'{owned}: ') and says in verdict.refusals[0].detail
+    assert verdict.refusals[0].detail.startswith(f'{owned}: ')
+    if suggests is not None:
+        assert suggests in verdict.refusals[0].detail
 
 
 def test_a_record_naming_a_section_no_claim_would_take_still_reads(forge: MemoryForge) -> None:

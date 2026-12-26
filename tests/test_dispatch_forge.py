@@ -72,7 +72,14 @@ class _GitHub:
             f'repos/{LEDGER}/milestones': [{'number': 4, 'title': MILESTONE, 'state': 'open', 'description': None}],
             f'repos/{LEDGER}/labels': [{'name': name} for name in ('area/cluster', 'kind/task', ledger.CLAIMED)],
             f'repos/{CODE}/pulls': [
-                {'number': 5, 'body': None, 'user': ACCOUNT, 'head': {'sha': HEAD}, 'labels': [], 'updated_at': ''}
+                {
+                    'number': 5,
+                    'body': None,
+                    'user': ACCOUNT,
+                    'head': {'sha': HEAD, 'ref': 'b-5-change'},
+                    'labels': [],
+                    'updated_at': '',
+                }
             ],
             f'repos/{CODE}/issues': [],
             f'repos/{CODE}/pulls/5': {'number': 5, 'head': {'sha': HEAD}},
@@ -533,17 +540,21 @@ def test_a_label_is_read_past_a_page_of_later_events(github: _GitHub, gh: Gh) ->
     assert not gh.relabeled(since + timedelta(seconds=1))
 
 
-def test_open_pulls_read_queued_from_their_listing_labels_with_no_extra_requests(github: _GitHub, gh: Gh) -> None:
+def test_open_pulls_read_branch_and_queued_from_their_listing_with_no_extra_requests(github: _GitHub, gh: Gh) -> None:
     github.answers[f'repos/{CODE}/pulls'] = [
-        {'number': 5, 'body': None, 'user': ACCOUNT, 'labels': [{'name': QUEUE}]},
-        {'number': 6, 'body': None, 'user': ACCOUNT, 'labels': [{'name': 'other'}]},
-        {'number': 7, 'body': None, 'user': ACCOUNT},
+        {'number': 5, 'body': None, 'user': ACCOUNT, 'head': {'ref': 'b-5-queued'}, 'labels': [{'name': QUEUE}]},
+        {'number': 6, 'body': None, 'user': ACCOUNT, 'head': {'ref': 'b-6-other'}, 'labels': [{'name': 'other'}]},
+        {'number': 7, 'body': None, 'user': ACCOUNT, 'head': {'ref': 'b-7-plain'}},
     ]
     github.answers |= {f'repos/{CODE}/pulls/{n}/files': [{'filename': f'f{n}.py'}] for n in (5, 6, 7)}
 
     pulls = gh.pulls()
 
-    assert [(p.number, p.queued) for p in pulls] == [(5, True), (6, False), (7, False)]
+    assert [(p.number, p.branch, p.queued) for p in pulls] == [
+        (5, 'b-5-queued', True),
+        (6, 'b-6-other', False),
+        (7, 'b-7-plain', False),
+    ]
     assert len(github.spent) == 1 + len(pulls)
 
 

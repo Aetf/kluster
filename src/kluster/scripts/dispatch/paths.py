@@ -13,8 +13,7 @@ An owned path takes one of these forms:
 A section is named by its number, `§3.5`, or by a heading's whole text.
 `sections` reads what a number lands on and which lines that is: `dispatch
 gates` holds a change to it, a claim refuses a section it does not find, and
-the suites resolve every `§` reference of the prose by it
-(`tests/section_numbers.py`).
+the suites resolve every `§` reference of the prose by it.
 
 The comparison errs one way only: two paths it calls disjoint can never touch
 the same file, or the same lines of one, while two patterns or two sections it

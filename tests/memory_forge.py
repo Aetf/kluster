@@ -290,7 +290,7 @@ class MemoryForge:
             author=ACCOUNT,
         )
         self.requests[number] = pull
-        self.pulls_.append(Pull(number=number, body=body, files=frozenset(), by_bot=False))
+        self.pulls_.append(Pull(number=number, body=body, files=frozenset(), by_bot=False, branch=head))
         self._wrote(f'open pull request #{number}')
         return f'https://github.com/{CODE}/pull/{number}'
 

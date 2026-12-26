@@ -62,10 +62,8 @@ from pathlib import Path
 
 import pytest
 from fences import prose
-from section_numbers import sections
 
-from kluster.scripts.dispatch import paths
-from kluster.scripts.dispatch.paths import OwnedPath, section_lines
+from kluster.scripts.dispatch.paths import OwnedPath, section_lines, sections
 
 ROOT = Path(__file__).parent.parent
 
@@ -341,14 +339,19 @@ def test_two_numbers_a_claim_calls_disjoint_share_no_line_of_a_document() -> Non
         name = str(document.relative_to(corpus.root))
         placed = [
             (OwnedPath(name, f'§{number}'), place)
-            for number, places in paths.sections(document.read_text()).items()
+            for number, places in sections(document.read_text()).items()
             for place in places
         ]
-        assert [
-            f'{one} and {other}'
+        colliding = [
+            f'{one} {lines} and {other} {others}'
             for (one, lines), (other, others) in combinations(placed, 2)
             if lines[0] <= others[1] and others[0] <= lines[1] and not one.overlaps(other)
-        ] == []
+        ]
+        assert colliding == [], (
+            'each pair shares a line and neither number is a part of the other: '
+            'a heading that opens with a number, and a bold **§N that opens a paragraph or a list item, '
+            f"is read as section N (docs/style/README.md, 'Comments and docs'): {colliding}"
+        )
 
 
 # --------------------------------------------------------------------------

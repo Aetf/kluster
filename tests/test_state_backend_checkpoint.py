@@ -43,13 +43,13 @@ import oci
 import pytest
 from credentials_command_tree import commands
 from fences import prose
-from section_numbers import sections
 
 from kluster import conventions
 from kluster.components.monitoring import state_backend
 from kluster.components.monitoring import state_backend_checkpoint as reader
 from kluster.lib import stack_environment
 from kluster.lib.state_backend import settings
+from kluster.scripts.dispatch.paths import sections
 
 ROOT = Path(__file__).resolve().parents[1]
 UTC = dt.UTC

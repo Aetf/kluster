@@ -55,7 +55,6 @@ from fences import prose
 from k8s_base_installation import AUTONAME_SUFFIX, VERSIONS_CONFIG, Run, applied
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.iam.models import iam_backends
-from section_numbers import sections
 from state_dump_box import Box, Bucket, pinned_rclone
 
 from kluster import conventions
@@ -65,6 +64,7 @@ from kluster.conventions import schedule
 from kluster.lib import bucket
 from kluster.lib.state_backend import settings, state
 from kluster.scripts.credentials import b2, derived, pki
+from kluster.scripts.dispatch.paths import sections
 
 ROOT = Path(__file__).resolve().parents[1]
 UTC = dt.UTC

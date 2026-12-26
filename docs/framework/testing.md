@@ -632,7 +632,7 @@ imports another.** A test module is a file `pytest` collects, a `test_*.py` or
 a `*_test.py` (its default `python_files`). A helper, a fixture's body, a fake
 or a table that two of them share by import goes into a module under `tests/`
 named for what it holds, which `pytest` does not collect, and each of them
-imports that: `mock_monitor`, `workflow_files` and `section_numbers` are the
+imports that: `mock_monitor`, `workflow_files` and `memory_forge` are the
 form. A fixture `pytest` hands a case without any import may live in a
 `conftest.py` instead. The rule is about the import, not what it fetches, so
 any module that imports a test module breaks it, a helper module included.

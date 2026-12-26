@@ -205,6 +205,8 @@ class Pull:
     by_bot: bool
     #: Whether the pull request carries `QUEUE`.
     queued: bool = field(default=False, kw_only=True)
+    #: The head branch the pull request is opened from.
+    branch: str = field(default='', kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -764,6 +766,7 @@ class Gh:
                 ),
                 by_bot=raw['user']['type'] == 'Bot',
                 queued=any(label['name'] == QUEUE for label in cast(list[dict[str, Any]], raw.get('labels', []))),
+                branch=str(raw['head']['ref']),
             )
             for raw in self._pages(f'repos/{CODE}/pulls?state=open')
         ]

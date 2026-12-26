@@ -13,8 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..forge import CODE
-from ..paths import OwnedPath
-from ..prcheck import section_lines
+from ..paths import OwnedPath, section_lines
 from . import calibration
 from .ask import harness
 from .cases import Case
@@ -50,7 +49,7 @@ class Canon:
     """The canonical text a gate's prompt quotes: a section of a document of this repository."""
 
     document: str
-    #: The section, by its number (`§3`) or a heading's whole text (`prcheck.section_lines`).
+    #: The section, by its number (`§3`) or a heading's whole text (`paths.section_lines`).
     section: str
 
 
