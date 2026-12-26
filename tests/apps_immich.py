@@ -11,7 +11,7 @@ from exposure_fronts import FRONTS
 
 from kluster import conventions
 from kluster.components.apps import immich as immich_app
-from kluster.components.apps.immich import CONFIG, RECOVERY, REDIS, Immich
+from kluster.components.apps.immich import CONFIG, REDIS, Immich
 from kluster.conventions.routes import (
     REWRITE,
     Direct,
@@ -51,8 +51,6 @@ REDIS_DATA = {key: f'AgB-ported-{key}' for key in REDIS.keys}
 REDIS_CIPHERTEXT = Ciphertext(REDIS, REDIS_DATA)
 CONFIG_DATA = {key: f'AgB-ported-{key}' for key in CONFIG.keys}
 CONFIG_CIPHERTEXT = Ciphertext(CONFIG, CONFIG_DATA)
-RECOVERY_DATA = {key: f'AgB-ported-{key}' for key in RECOVERY.keys}
-RECOVERY_CIPHERTEXT = Ciphertext(RECOVERY, RECOVERY_DATA)
 
 
 def writer_key(namespace: str) -> Ciphertext:
@@ -76,7 +74,6 @@ def arguments(**changed: Any) -> dict[str, Any]:
         'drill_image': DRILL_IMAGE,
         'redis': REDIS_CIPHERTEXT,
         'config': CONFIG_CIPHERTEXT,
-        'recovery': RECOVERY_CIPHERTEXT,
         'writer_key': writer_key(immich_app.NAMESPACE),
         'fronts': FRONTS,
     } | changed

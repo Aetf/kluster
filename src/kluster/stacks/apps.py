@@ -257,7 +257,6 @@ async def main() -> None:
         drill_image=versions.image['database-restore-drill'],
         redis=sealed_ciphertext(immich.REDIS, sealed),
         config=sealed_ciphertext(immich.CONFIG, sealed),
-        recovery=sealed_ciphertext(immich.RECOVERY, sealed),
         writer_key=_writer_key(immich.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
         fronts=fronts,
         opts=opts,

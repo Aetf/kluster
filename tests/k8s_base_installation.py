@@ -363,7 +363,6 @@ PORTED: dict[str, tuple[PortedSecret, ...]] = {
         emailproxy.PORTED,
         immich.REDIS,
         immich.CONFIG,
-        immich.RECOVERY,
     ),
 }
 

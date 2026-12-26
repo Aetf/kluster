@@ -96,9 +96,6 @@ family's rules, and the server's connection setting that keeps the leak from
 starting on the client's side. It works
 around an upstream bug and goes with it.
 
-**The land recovers the database from the legacy store** (`RECOVERY`), a
-migration layer of the component's own, described where it is declared below.
-
 The images are the legacy pins: `immich-server`, `immich-machine-learning` in
 its OpenVINO flavour, the official `redis` with `redis_exporter` beside it,
 and the `vchord` operand built in `docker/`. None of the first three states a
@@ -128,7 +125,7 @@ from kluster.components.apps import (
     expose,
     issuer_aliases,
 )
-from kluster.components.apps.database import Database, Drill, LegacyStore, database
+from kluster.components.apps.database import Database, Drill, OwnArchive, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import Store, starts_after
@@ -171,7 +168,6 @@ __all__ = (
     'ML_SERVICE',
     'MOBILE_REDIRECT',
     'NAMESPACE',
-    'RECOVERY',
     'REDIS',
     'REDIS_LABELS',
     'REDIS_METRICS',
@@ -284,8 +280,8 @@ _CACHE_GIB = 16
 #: The database's claim, in GiB. It holds 2 GiB: 1.5 GiB of data, and 512 MB of
 #: WAL, which the operator keeps (`wal_keep_size`) whatever the archive has
 #: taken. The room is 3 GiB: the data doubled, and 1 GiB of WAL between two
-#: checkpoints (`max_wal_size`). The data is read again on the legacy database
-#: ahead of the land, the last moment the claim can be declared smaller.
+#: checkpoints (`max_wal_size`). A smaller one waits until the `Cluster` is
+#: made again, since CloudNativePG shrinks no claim.
 _DATABASE_GIB = 5
 
 # What each container asks for and is held to: an estimate for the node it runs
@@ -749,56 +745,6 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
     )
 
 
-# -- the recovery layer ----------------------------------------------------------
-#
-# Until its cut the database starts from the legacy store, where the legacy
-# cluster archived under its `Cluster`'s name, with the legacy Secret's
-# service-account key ported as it is (rfc-008 §4.3). From its land on the
-# database archives to the databases' bucket, and nothing reads the legacy store
-# again.
-#
-# The layer goes with Wave C's cut, slice 41 (rfc-008 §10.3), where the origin
-# `database` is handed becomes `OwnArchive()`. What lets that merge is a
-# completed base backup of the database's own, which
-# `kubectl -n immich get backups` lists: over an archive with none, a database
-# made again recovers nothing and never starts. The apply of that merge leaves
-# the running database as it is, and deletes the store `immich-db-recovery`
-# and its sealed key.
-#
-# The layer is everything in this module and in `tests/test_apps_immich.py`
-# that names the recovery. Today that is `RECOVERY` with its entry in
-# `__all__`, the import of `LegacyStore`, `_RECOVERY_KEY`, `_LEGACY_STORE`,
-# `_LEGACY_SERVER` and `_recovery` here, the module docstring's paragraph on
-# the land's recovery, and the `recovery` parameter of `Immich` with its
-# sentence in the class's docstring; and there the import of `RECOVERY`,
-# `RECOVERY_CIPHERTEXT`, the `recovery` its `arguments` hands and the cases
-# under "the recovery layer". Every other case reads the declared bootstrap
-# whichever way it bootstraps, so it holds once the layer is gone.
-
-#: The legacy Secret holding the service account's key that reads the legacy
-#: store, ported as it is.
-RECOVERY = PortedSecret(name='immich-db', namespace=NAMESPACE, keys=('gcs_credentials',))
-(_RECOVERY_KEY,) = RECOVERY.keys
-
-#: The store the legacy database archives to, and its server name there: the
-#: legacy `Cluster`'s name, which Pulumi suffixed. Both are the legacy
-#: cluster's own, read from its `Cluster` `immich/immich-db-b925d327`, whose
-#: `backup.barmanObjectStore` names this destination and no server name, so
-#: barman archives under the cluster's name.
-_LEGACY_STORE = 'gs://immich-postgresql-backup'
-_LEGACY_SERVER = 'immich-db-b925d327'
-
-
-def _recovery(recovery: Ciphertext) -> LegacyStore:
-    """The legacy store the database starts from until its cut, read with the ported key."""
-    return LegacyStore(
-        destination_path=_LEGACY_STORE,
-        server_name=_LEGACY_SERVER,
-        key=_RECOVERY_KEY,
-        ciphertext=recovery.of(RECOVERY)[_RECOVERY_KEY],
-    )
-
-
 # -- the component -----------------------------------------------------------------------
 
 
@@ -812,12 +758,11 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     `exporter_image`, `database_image` and `drill_image` are the pins it runs.
     `redis` and `config` are the ciphertexts
     `kluster.lib.k8s.sealed_ciphertext` reads for the ported Secrets `REDIS`
-    and `CONFIG`; `recovery` the one it reads for `RECOVERY`, which the
-    recovery layer reads (above). `writer_key` is the namespace's sealed writer
-    key of the barman family, which the database's archive is written with.
-    `fronts` is what the program read for `expose`. The providers arrive in
-    `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its record.
+    and `CONFIG`. `writer_key` is the namespace's sealed writer key of the
+    barman family, which the database's archive is written with. `fronts` is
+    what the program read for `expose`. The providers arrive in `opts`: the
+    Kubernetes provider for the cluster's objects and the Cloudflare one for
+    its record.
     """
 
     namespace: ApplicationNamespace
@@ -849,7 +794,6 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         drill_image: ImagePin,
         redis: Ciphertext,
         config: Ciphertext,
-        recovery: Ciphertext,
         writer_key: Ciphertext,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
@@ -900,9 +844,9 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             namespace=NAMESPACE,
             image=database_image,
             dbname=DBNAME,
-            origin=_recovery(recovery),
-            # Its archive's: the legacy VPS's, an amd64 machine
-            # (cluster/nodes.md §4.4).
+            origin=OwnArchive(),
+            # The worker's, where its data directory and its archive are
+            # written.
             architecture='amd64',
             resources=_DATABASE_RESOURCES,
             constraints=self.constraints,

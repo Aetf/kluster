@@ -40,7 +40,6 @@ from apps_immich import (
     EXPORTER_IMAGE,
     ISSUER,
     ML_IMAGE,
-    RECOVERY_DATA,
     REDIS_DATA,
     REDIS_IMAGE,
     ROUTE,
@@ -81,7 +80,6 @@ ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:RoleBinding'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 SEALED = 'crds:bitnami.com/v1alpha1:SealedSecret'
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
-OBJECT_STORE = 'crds:barmancloud.cnpg.io/v1:ObjectStore'
 VMRULE = type_token('VMRule')
 
 
@@ -777,28 +775,3 @@ def refuse(**changed: Any) -> None:
 def test_a_client_that_does_not_register_where_the_mobile_app_comes_back_is_refused() -> None:
     """The portal refuses a redirect it does not register, so every phone's sign-in would fail."""
     refuse(client=dataclasses.replace(CLIENT, native=()))
-
-
-# -- the recovery layer ----------------------------------------------------------
-#
-# What `kluster.components.apps.immich`'s recovery layer declares, which goes
-# with it: these cases, `RECOVERY_CIPHERTEXT` and the `recovery` `arguments`
-# hands.
-
-
-def test_the_database_recovers_from_the_legacy_server_with_the_ported_credential(declared: Recorder) -> None:
-    """The source is a server other than the one the database archives as, read through the ported ciphertext."""
-    (cluster,) = in_namespace(declared, CLUSTER)
-    spec = cluster['spec']
-    (archiver,) = spec['plugins']
-    (source,) = spec['externalClusters']
-    parameters = source['plugin']['parameters']
-    store = named(declared, OBJECT_STORE, parameters['barmanObjectName'])['spec']['configuration']
-    reference = store['googleCredentials']['applicationCredentials']
-    credential = named(declared, SEALED, reference['name'])
-
-    assert spec['bootstrap']['recovery']['source'] == source['name']
-    assert parameters['serverName'] != archiver['parameters']['serverName']
-    assert store['destinationPath'].startswith('gs://')
-    assert credential['spec']['encryptedData'] == {reference['key']: RECOVERY_DATA[reference['key']]}
-    assert credential['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
