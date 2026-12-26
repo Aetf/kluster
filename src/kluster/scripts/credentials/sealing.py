@@ -122,6 +122,11 @@ _SCOPE_ANNOTATION = 'sealedsecrets.bitnami.com/{scope}'
 _PEM_BLOCK = '-----BEGIN {kind}-----'
 
 
+def _now() -> dt.datetime:
+    """The date a certificate is held to before anything is sealed to it, and a drawn key starts at."""
+    return dt.datetime.now(dt.UTC)
+
+
 class Kubeseal(Protocol):
     """How `kubeseal` is run: its arguments, and what it reads on standard input."""
 
@@ -273,7 +278,7 @@ class Sealer:
 
     def __post_init__(self) -> None:
         certificate = _certificate(committed_certificate(self.certificate), what=str(self.certificate))
-        if (end := certificate.not_valid_after_utc) <= dt.datetime.now(dt.UTC):
+        if (end := certificate.not_valid_after_utc) <= _now():
             raise SlotRefused(
                 f'{self.certificate}, the certificate a value is sealed to, expired at {end.isoformat()}: '
                 '`credentials derived sealing-key generate --rotate` draws the next sealing key and writes its '
@@ -447,7 +452,7 @@ def draw_key(*, now: dt.datetime | None = None) -> str:
     as the controller writes its own.
     """
     key = rsa.generate_private_key(public_exponent=65537, key_size=KEY_SIZE)
-    start = now if now is not None else dt.datetime.now(dt.UTC)
+    start = now if now is not None else _now()
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, KEY_NAME)])
     certificate = (
         x509.CertificateBuilder()

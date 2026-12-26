@@ -15,6 +15,9 @@ The kit several suites share is `memory_kit.MemoryKit`, a kit that is not a
 file; it lives in its own module because test modules import the class
 directly, and `conftest` is not a name an import can aim at.
 
+The date the sealing commands read is the session's as well, one inside the
+committed certificate's validity (`sealing_date`).
+
 The other thing shared here is the cost of a key derivation. Several suites do
 want a real KeePass file rather than the in-memory stand-in -- the row shape is
 half of what they check -- and a KDBX4 file is guarded by Argon2 at settings
@@ -83,6 +86,7 @@ import pinned_image
 import pykeepass.pykeepass as pykeepass_module
 import pytest
 import root_credentials
+import sealing_clock
 from keyring.backends import fail as fail_keyring
 from memory_keyring import installed
 from memory_kit import MemoryKit
@@ -231,6 +235,14 @@ def secret_store_closed() -> Iterator[None]:
     fixture between two cases meets it as the cases do.
     """
     with installed(fail_keyring.Keyring()):
+        yield
+
+
+@pytest.fixture(autouse=True, scope='session')
+def sealing_date() -> Iterator[None]:
+    """`sealing` reads a date at which the committed sealing certificate is in force, for the whole session (`sealing_clock`)."""
+    with pytest.MonkeyPatch.context() as patch:
+        sealing_clock.install(patch)
         yield
 
 

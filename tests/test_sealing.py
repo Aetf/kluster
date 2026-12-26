@@ -916,12 +916,15 @@ def unsealed(args: Sequence[str], *, stdin: str | None) -> str:
     raise AssertionError(f'a seal whose value was never read ran kubeseal {" ".join(args)}')
 
 
-#: The sealer the cases about a refused read hand `seal`: reaching it at all
-#: fails the case, so a read that went through cannot pass for one refused.
-UNREACHED = sealing.Sealer(open_stack=unopened, run=unsealed)
+@pytest.fixture
+def unreached() -> sealing.Sealer:
+    """The sealer the cases about a refused read hand `seal`: reaching it at all fails the case, so a read that went through cannot pass for one refused."""
+    return sealing.Sealer(open_stack=unopened, run=unsealed)
 
 
-def test_seal_against_a_state_backend_that_does_not_answer_is_not_told_the_password_is_missing() -> None:
+def test_seal_against_a_state_backend_that_does_not_answer_is_not_told_the_password_is_missing(
+    unreached: sealing.Sealer,
+) -> None:
     """A backend that does not answer has said nothing about the password, so the read's own refusal travels.
 
     Told it is missing, the operator would draw and record a new password
@@ -937,17 +940,19 @@ def test_seal_against_a_state_backend_that_does_not_answer_is_not_told_the_passw
     )
 
     with pytest.raises(SlotRefused) as refused:
-        devices.seal(BGP, stack=slot, sealer=UNREACHED)
+        devices.seal(BGP, stack=slot, sealer=unreached)
 
     assert refused.value is runner.refusals[0]
 
 
-def test_seal_of_a_password_the_stack_holds_but_cannot_be_read_is_not_told_it_is_missing(stacks: Stacks) -> None:
+def test_seal_of_a_password_the_stack_holds_but_cannot_be_read_is_not_told_it_is_missing(
+    stacks: Stacks, unreached: sealing.Sealer
+) -> None:
     """The stack lists the key, so whatever the read was refused for, the password is not absent."""
     stacks.runner(PHYSICAL).undecryptable.add(physical.GATEWAY_BGP_PASSWORD)
 
     with pytest.raises(SlotRefused) as refused:
-        devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=UNREACHED)
+        devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=unreached)
 
     # The read's own refusal, unchanged, rather than one that says it is missing.
     with pytest.raises(SlotRefused) as read:
@@ -2792,8 +2797,9 @@ def test_a_value_sealed_with_no_cluster_opens_under_the_generation_whose_certifi
     found.runner(K8S_BASE).stacks.append(K8S_BASE)
     sealed: dict[str, dict[str, str]] = {}
     values = (conventions.sealed.DNS01_TOKEN, conventions.sealed.BGP_PASSWORD)
+    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: `kubeseal` holds the certificate to the real one
 
-    for start, value in zip((START, START + dt.timedelta(days=21)), values, strict=True):
+    for start, value in zip((now - dt.timedelta(days=21), now - dt.timedelta(days=1)), values, strict=True):
         _ = derived.sealing_key_import(lambda: vault, _sealing_value(start), certificate_file=committed)
         sealer = sealing.Sealer(open_stack=found.open, certificate=committed)
         sealer.deliver(value, dict.fromkeys(value.keys, 'a-value'))
