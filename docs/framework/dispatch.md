@@ -969,10 +969,10 @@ starts afresh:
     tells the session that it did. Its last lines say of each pull request
     that did not land why it was left out, or what it waits for. It exits
     non-zero, and says why, where the pull request it was given did not
-    land, where a run that does not end, a record that does not read or a
-    call that goes on failing keeps one in the queue, where a close-out is
-    still owed, and where the deploy failed, waits for the operator or
-    never started.
+    land, where `main` has other rules than the landing runs, where a run
+    that does not end, a record that does not read or a call that goes on
+    failing keeps one in the queue, where a close-out is still owed, and
+    where the deploy failed, waits for the operator or never started.
 
     `fuser "$(jj git root)/kluster-dispatch-merge.lock"` names the
     processes of the landings on this machine that move the queue, or wait
@@ -1150,7 +1150,8 @@ starts afresh:
     round reads the queue and every record anew, and does these in order:
 
     1.  It closes out what has merged, and leaves out what its record no
-        longer covers, by the checks that queueing makes. What is held
+        longer covers, by the checks that queueing makes, once it has
+        found that `main` has the rules it runs (below). What is held
         keeps its place, and the train goes without it.
     2.  It builds a train of the members whose own run was green, from the
         front of the queue, at most `train.TRAIN` of them, each on the one
@@ -1281,6 +1282,30 @@ starts afresh:
     queue, and the command ends by naming it. The reviewed commits may be on
     no branch by then, and a lander that does not have them fetches them
     from the forge by their ids.
+
+    **A landing judges by the rules `main` has, or stops.** A process goes
+    on by the code it started with, whatever has landed since, and a
+    checkout may be behind. So a landing compares the modules of
+    `src/kluster/scripts/dispatch/`, as it loaded them, with those of the
+    `main` it has just fetched. It does so each time it reads the members,
+    before it leaves one out, and again right before `main` moves. Where
+    they differ, it judges nothing more. What waits stays queued, a train
+    stands as it was pushed, and the command exits non-zero. Its last line
+    says to bring the checkout to `main` (rule 5) and to start the landing
+    again, which also follows a deploy that this one left.
+
+    Nothing else that moved ends a landing. The model gates below that
+    directory judge nothing here. What a landing takes from the rest of
+    the tree is the names of things on the forge, which are right when the
+    forge has them and not when `main` does, and the pins of the tools it
+    runs. Queueing compares nothing, since the landing makes its checks
+    again. Closing out compares nothing either, as what it ends has landed.
+    A train lands in one move, so a member above one that changes the rules
+    lands by those `main` had before it.
+
+    A checkout that is ahead of `main` stops as one behind it does. So a
+    defect of the lander that keeps its own repair from landing is one for
+    the operator, who merges that by hand.
 
     **A push after the last reading does not land.** `main` then holds the
     reviewed change, and the pull request stays open at the newer head. The

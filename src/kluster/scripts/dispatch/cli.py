@@ -353,6 +353,7 @@ def asked(args: argparse.Namespace) -> merge.Asked | None:
 
 
 def _merge(forge: Gh, args: argparse.Namespace, session: str) -> int:
+    rules = merge.rules()
     given, repository = asked(args), merge.Jj(workstation.repo_root())
     if given is not None:
         merge.queue(forge, repository, given, session)
@@ -364,7 +365,7 @@ def _merge(forge: Gh, args: argparse.Namespace, session: str) -> int:
             f'at {landed:%Y-%m-%d %H:%M} UTC' if landed is not None else 'longer ago than the forge lists',
         )
         return DONE
-    out = train.land(forge, repository, session, pull=args.pr, built=products.Products())
+    out = train.land(forge, repository, session, pull=args.pr, built=products.Products(), rules=rules)
     return REFUSED if args.pr in out else DONE
 
 

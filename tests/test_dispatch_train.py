@@ -23,6 +23,7 @@ import pinned_tools
 import pytest
 from memory_forge import BODY, SESSION, TAKES, Member, World, run
 
+from kluster.lib import workstation
 from kluster.scripts.dispatch import cli, ledger, merge, prcheck, ready, record, train
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, Comment, ForgeError, Issue, PullRequest
@@ -290,6 +291,100 @@ def test_a_second_lander_watches_the_run_of_the_train_it_finds(world: World, unr
     assert [world.pushes(name) for name in (A, B)] == [2, 2]
     for name in (A, B):
         assert world.end_record(name).session == ELSEWHERE
+
+
+def _land_by(world: World, rules: Mapping[str, str]) -> dict[int, str]:
+    """Land the queue by `rules`, as a process that loaded them does."""
+    checkout, wait = Jj(world.checkout), world.forge.clock.wait()
+    return train.land(world.forge, checkout, SESSION, wait=wait, built=world.built, rules=rules)
+
+
+def _rule(world: World, text: str, name: str = 'train.py') -> dict[str, str]:
+    """`main` gets a module of the lander that reads `text`; the rules it has then."""
+    remote = world.forge.remote
+    assert remote is not None
+    path = f'{merge.PACKAGE}/{name}'
+    (remote.other / path).parent.mkdir(parents=True, exist_ok=True)
+    moved = remote.commit('main', path, text)
+    checkout = Jj(world.checkout)
+    checkout.fetch()
+    return checkout.rules(moved)
+
+
+def _would_be_left_out(world: World, name: str) -> None:
+    """The rules this process runs refuse the member from here on."""
+    world.becomes(name, body='a description of no form')
+
+
+def test_a_lander_that_landed_another_lander_judges_nothing_more_by_its_own_rules(world: World) -> None:
+    """`B` is queued as `A` lands, which is the pull request that changes the rules."""
+    rules = _rule(world, 'the rules\n')
+    world.add(A, {f'{merge.PACKAGE}/train.py': 'other rules\n'})
+    world.add(B)
+    _ran(world)
+    world.queue(A)
+    world.forge.before_merge = lambda: world.queue(B)
+
+    with pytest.raises(Stopped, match=r'train\.py'):
+        _ = _land_by(world, rules)
+
+    world.ended(A)
+    assert (world.queued(), world.answers(B)) == ([B], [])
+
+
+def test_a_lander_judges_nothing_once_main_has_other_rules_by_the_end_of_a_wait(world: World) -> None:
+    rules = _rule(world, 'the rules\n')
+    world.add(A)
+    _ran(world)
+    _ = _moves(world)()
+    world.queue(A)
+
+    def another_lands() -> None:
+        _ = _rule(world, 'other rules\n')
+        _would_be_left_out(world, A)
+
+    world.forge.clock.in_pause = [another_lands]
+
+    with pytest.raises(Stopped):
+        _ = _land_by(world, rules)
+
+    assert (world.main(), world.queued(), world.answers(A)) == ([], [A], [])
+
+
+def test_a_command_run_from_a_checkout_behind_main_takes_nothing_out_and_its_last_line_says_what_to_do(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A close-out that it cannot do is owed as well, and is said before that."""
+    world.add(A)
+    world.add(B)
+    world.queue(A)
+    _would_be_left_out(world, A)
+    world.forge.merge_by_hand(world.members[B].number)
+    world.forge.label_pull(world.members[B].number, 'merge-ready')
+    _ = _rule(world, 'newer rules than the ones this process loaded\n')
+    monkeypatch.setattr(cli, 'Gh', lambda: world.forge)
+    monkeypatch.setattr(workstation, 'repo_root', lambda: world.checkout)
+    monkeypatch.setenv(cli.SESSION, SESSION)
+
+    assert cli.main(['merge', '--land']) == cli.REFUSED
+
+    assert (world.queued(), world.answers(A), world.pushes(A)) == ([A, B], [], 1)
+    *said, last = caplog.records[-1].getMessage().splitlines()
+    assert f'#{world.members[B].number}' in said[-1]
+    assert 'Bring this checkout to `main`' in last
+
+
+def test_a_lander_goes_on_while_main_has_the_rules_it_loaded_whatever_else_moved(world: World) -> None:
+    for module in Path(merge.__file__).parent.glob('*.py'):
+        _ = _rule(world, module.read_text(), module.name)
+    _ = _rule(world, 'the gates are asked by no landing\n', 'gates/gate.py')
+    world.add(A)
+    _ran(world)
+    world.queue(A)
+
+    assert not _land_by(world, merge.rules())
+
+    world.ended(A)
 
 
 def test_a_push_refused_for_one_branch_of_a_train_moves_none(world: World) -> None:

@@ -41,6 +41,12 @@ built, and each other gets a run of its own on `main`. One that is red by
 itself is left out; so of two that are green apart and red together, the
 second is, once `main` holds the first.
 
+**A lander judges by the rules `main` has, or stops.** It compares those it
+runs with those of the `main` it has just fetched each time it reads the
+members, before it leaves one out, and again before it moves `main`. The move
+is a fast-forward, so a `main` that took other rules after that reading, from
+outside the train, refuses it.
+
 A call the forge fails starts the round again, since each of its writes is
 skipped where it is made. One that goes on failing for a single pull request
 (`_for_one`) leaves that one in the queue, and the landing goes on without it.
@@ -213,6 +219,8 @@ class _Lander:
     session: str
     wait: Wait
     built: products.Products
+    #: The rules this run judges by (`merge.rules`); None compares them with nothing.
+    rules: Mapping[str, str] | None = None
     #: Whether the queue has been read.
     read: bool = False
     #: The commit of `main` this round builds on.
@@ -328,6 +336,7 @@ class _Lander:
         """Those of `numbers` that wait to land, in that order, once `main` is fetched.
 
         One that merged is closed out, and one that cannot land is left out.
+        Raises `Stopped` before it judges any by other rules than `main` has.
         """
         pulls = [self._pull(number) for number in numbers]
         if any(pull.state != MERGED for pull in pulls):
@@ -337,10 +346,11 @@ class _Lander:
         for pull in pulls:
             if pull.state == MERGED:
                 self._close(pull)
+        waiting = [pull for pull in pulls if pull.state != MERGED]
+        if waiting:
+            self._same_rules()
         members: list[Member] = []
-        for pull in pulls:
-            if pull.state == MERGED:
-                continue
+        for pull in waiting:
             try:
                 member = self._member(pull)
             except RecordUnreadable as exc:
@@ -349,6 +359,19 @@ class _Lander:
             if member is not None:
                 members.append(member)
         return members
+
+    def _same_rules(self) -> None:
+        """Raise `Stopped` where `main`, as it was last fetched, has other rules than this run judges by."""
+        if self.rules is None:
+            return
+        there = self.repository.rules(self.main)
+        differ = sorted(name for name in {*there, *self.rules} if there.get(name) != self.rules.get(name))
+        if differ:
+            raise Stopped(
+                f'`main` has another `dispatch` than this landing runs ({", ".join(differ)}), so it judges nothing '
+                'more, and what waits is still queued. Bring this checkout to `main` (dispatch.md §2 rule 5), and '
+                'start `dispatch merge --land` again'
+            )
 
     def _holds(self, members: Sequence[Member]) -> Holds:
         """What holds pull requests on the forge now, `members` among them."""
@@ -768,6 +791,7 @@ def land(
     pull: int | None = None,
     wait: Wait | None = None,
     built: products.Products,
+    rules: Mapping[str, str] | None = None,
 ) -> dict[int, str]:
     """Land what is in the queue, close out what of it has merged, and follow the deploy; what did not land, with why.
 
@@ -778,19 +802,22 @@ def land(
 
     One landing moves the queue at a time on a machine, and none holds
     another off while it waits for a deploy. `built` is where a close-out
-    finds the directory of each dispatch it ends. Raises `Stopped` where a
-    call goes on failing, and, with everything else done, where the queue
-    holds what this could not move for another reason than a hold, a
-    close-out is owed, or the deploy did not succeed.
+    finds the directory of each dispatch it ends. `rules` are those this
+    process judges by (`merge.rules`), read as it started; with none given,
+    it does not ask whether `main` has others. Raises `Stopped` where `main`
+    has others while a pull request waits, where a call goes on failing, and,
+    with everything else done, where the queue holds what this could not move
+    for another reason than a hold, a close-out is owed, or the deploy did not
+    succeed.
     """
     wait = wait or Wait()
     chain = Chain(forge, repository, wait)
-    lander = _Lander(forge, repository, chain, session, wait, built)
-    undone: list[str] = []
+    lander = _Lander(forge, repository, chain, session, wait, built, rules)
+    stopped: list[str] = []
     try:
         _until_deployed(lander, pull)
     except Stopped as exc:
-        undone.append(str(exc))
+        stopped.append(str(exc))
     waiting = dict(lander.held)
     if lander.behind is not None:
         waiting[lander.behind] = 'waits for the deploy chain to be at rest, so that its deploy carries nothing else'
@@ -799,7 +826,8 @@ def land(
     }
     for number, why in out.items():
         log.info('#%d has not landed: %s', number, why)
-    undone += [f'#{number}: {why}' for number, why in lander.owed.items()]
+    # What stopped the landing is said last, where a reader of the log's end finds it.
+    undone = [f'#{number}: {why}' for number, why in lander.owed.items()] + stopped
     if undone:
         raise Stopped('\n'.join(undone))
     return out
