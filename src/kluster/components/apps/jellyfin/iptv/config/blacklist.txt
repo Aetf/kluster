@@ -16,3 +16,7 @@ gitv_live/G_SHANXI-HQ/
 # Dragon's and Hubei's, listed as Dongnan's and Hebei's.
 :9901/tsfile/live/0137_1.m3u8
 :9901/tsfile/live/0117_1.m3u8
+# Relays that play advertisements of their own over a channel most of the time.
+//74.91.26.218
+//63.141.230.178
+//173.208.212.130

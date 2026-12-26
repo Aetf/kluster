@@ -32,9 +32,11 @@ few hours: the guide reaches from one day to two past the pod's daily pass, by
 channel, and the server's default, once in 24 hours from its start, can leave a
 channel without programmes until it comes round.
 
-**What plays may be another channel than the one listed.** iptv-api cannot
-tell, so a source found wrong goes into `config/blacklist.txt`, by a part of
-its URL that names it. `serve` logs the stream of every playback.
+**What plays may be another channel than the one listed**, or a relay's own
+advertisements over it. iptv-api cannot tell, so a source found to play another
+channel, or advertisements of its own most of the time, goes into
+`config/blacklist.txt`, by a part of its URL that names it. A relay that plays
+them less often stays. `serve` logs the stream of every playback.
 
 **The pod runs at the home site**, where jellyfin plays the streams, since a
 pass measures them over the uplink of the node it runs on.
