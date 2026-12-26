@@ -314,6 +314,26 @@
       groupSlug: 'actions',
     },
     {
+      // The patches of an action and of a reusable workflow, re-enabled: the
+      // global `patch: enabled: false` would drop them. Either runs in CI with
+      // what its job holds, its fixes land in patches, and no alert names one
+      // that is a security fix (docs/operations.md §1). A patch travels in the
+      // group the minors do, and waits the same release age.
+      //
+      // Matched by type, which leaves out the mise release passed to
+      // `jdx/mise-action`: the same manager reads it, and mise numbers its
+      // releases by date, so each but a month's first reads as a patch, and
+      // mise moves about monthly (framework/ci.md §3).
+      matchDepTypes: [
+        'action',
+        'workflow',
+      ],
+      matchUpdateTypes: [
+        'patch',
+      ],
+      enabled: true,
+    },
+    {
       // The runner images the workflows name (framework/ci.md §3), out of the
       // actions group and into one of their own. Two managers read them: the
       // github-actions one reads a label written in a `runs-on:`, and the
