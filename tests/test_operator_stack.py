@@ -79,7 +79,7 @@ import process_sessions
 import pytest
 from credentials_command_tree import named_leaves
 from memory_keyring import MemoryKeyring, installed
-from scratch_projects import cli_directories
+from scratch_projects import cli_directories, scrubbed
 
 from kluster import conventions
 from kluster.lib import (
@@ -156,6 +156,18 @@ GIT_ENV = {
 # --------------------------------------------------------------------------
 
 
+def _vcs_isolation(tmp_path: Path) -> dict[str, str]:
+    """The variables that keep `git` and `jj` to the case of `tmp_path`, in this process and in one it starts."""
+    return {
+        # `git` does not move up *into* a ceiling, so the case's own directory
+        # is the last one it looks in.
+        'GIT_CEILING_DIRECTORIES': str(tmp_path.parent),
+        'GIT_CONFIG_GLOBAL': os.devnull,
+        'GIT_CONFIG_NOSYSTEM': '1',
+        'JJ_CONFIG': os.devnull,
+    }
+
+
 @pytest.fixture(autouse=True)
 def isolated_vcs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The `git` and `jj` the code under test runs, kept to this case's own repositories and configuration.
@@ -170,12 +182,8 @@ def isolated_vcs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     for name in [name for name in os.environ if name.startswith('GIT_')]:
         monkeypatch.delenv(name)
-    # `git` does not move up *into* a ceiling, so the case's own directory is
-    # the last one it looks in.
-    monkeypatch.setenv('GIT_CEILING_DIRECTORIES', str(tmp_path.parent))
-    monkeypatch.setenv('GIT_CONFIG_GLOBAL', os.devnull)
-    monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
-    monkeypatch.setenv('JJ_CONFIG', os.devnull)
+    for name, value in _vcs_isolation(tmp_path).items():
+        monkeypatch.setenv(name, value)
 
 
 @pytest.fixture(autouse=True)
@@ -1995,7 +2003,8 @@ def _initialized(repository: Repository, stack: str, tmp_path: Path, program: st
     # The CLI's home and its temporary directory are the case's
     # (`scratch_projects.cli_directories`), so what a run leaves goes with it.
     base = (
-        dict(os.environ)
+        scrubbed(os.environ)
+        | _vcs_isolation(tmp_path)
         | cli_directories(tmp_path)
         | {
             'PULUMI_SKIP_UPDATE_CHECK': 'true',
@@ -2410,11 +2419,10 @@ def test_a_real_up_hands_pulumi_the_drivers_own_output_and_reads_what_it_needs_f
     # non-interactive one. Either way the plan, the apply and the checkpoint's
     # checks are read from the events and the state, never from the display.
     scratch.settings(gen='g2')
-    # `pulumi` reads a CI system's own variables -- `GITHUB_ACTIONS` on this
-    # repository's runner -- as a reason to draw its non-interactive display
-    # even at a terminal, so the run carries none, as an operator's terminal
-    # does not.
-    env = {name: value for name, value in scratch.base.items() if name != 'GITHUB_ACTIONS'} | {'TERM': 'xterm-256color'}
+    # The kind of terminal, which with the streams below is all that decides
+    # the display: `scratch.base` holds nothing else `pulumi` reads for it
+    # (`scratch_projects.scrubbed`).
+    env = scratch.base | {'TERM': 'xterm-256color'}
     program = UP_IN_A_PROCESS.format(
         tests=str(Path(__file__).parent), stack=PROBE, checkout=str(scratch.checkout), base=json.dumps(env)
     )

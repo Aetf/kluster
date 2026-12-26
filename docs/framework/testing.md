@@ -1694,9 +1694,10 @@ It runs in the suite, under the bounds every real-engine case carries
     on `PATH` skips it, saying so.
 -   **Its backend and its home are its own, named on every process it
     starts** — a `file://` directory and a `PULUMI_HOME` under the case's
-    temporary directory, with every `PULUMI_` and `PG` variable of the test
-    run's own removed — as they are for a scratch probe (§5.1), and it reads
-    `pulumi stack ls --all` back as empty before its first `stack init`.
+    temporary directory, in an environment started from the few variables of
+    the test run's own that `scratch_projects.scrubbed` names — as they are
+    for a scratch probe (§5.1), and it reads `pulumi stack ls --all` back as
+    empty before its first `stack init`.
 -   **The program runs on the locked SDK and fetches nothing from outside
     the case.** Its virtual environment's `.pth` file reaches the test run's
     own packages. An editable install's own `.pth` is read only in a site

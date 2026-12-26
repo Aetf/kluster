@@ -6,9 +6,9 @@ program is the same, and lives here: a Python project under the `uv`
 toolchain, in a virtual environment of the case's own whose `.pth` file
 reaches the test run's packages, so the locked SDK is the one that runs and
 nothing is fetched; a `file://` backend and a `PULUMI_HOME` under the case's
-temporary directory; and an environment with every `PULUMI_` and `PG`
-variable of the test run's own removed, so nothing steers a command at
-another backend (§5.1).
+temporary directory; and an environment that starts from the few variables
+of the test run's own a command needs (`scrubbed`), so nothing steers it at
+another backend (§5.1) or changes what it prints.
 
 **The CLI's own directories are the case's** (`cli_directories`): its
 `PULUMI_HOME`, and the `TMPDIR` every process under it makes its temporary
@@ -119,9 +119,33 @@ def cli_directories(root: Path, *, home: Path | None = None) -> dict[str, str]:
     return {'PULUMI_HOME': str(home or root / 'pulumi-home'), 'TMPDIR': str(temporary)}
 
 
+#: The test run's own variables that a run of the pinned CLI is given: where
+#: its programs and its home are, how a plugin is fetched from where the test
+#: run sits, and whether Python writes bytecode, which a round of mutations
+#: turns off (framework/testing.md §6).
+INHERITED = frozenset(
+    {
+        'PATH',
+        'HOME',
+        *('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy'),
+        *('SSL_CERT_FILE', 'SSL_CERT_DIR'),
+        'PYTHONDONTWRITEBYTECODE',
+    }
+)
+
+
 def scrubbed(environ: Mapping[str, str]) -> dict[str, str]:
-    """The test run's environment, without anything that could steer `pulumi` at another backend."""
-    return {key: value for key, value in environ.items() if not key.startswith(('PULUMI_', 'PG'))}
+    """What a run of the pinned CLI is given of the test run's environment: `INHERITED`, and nothing else.
+
+    What could steer it otherwise is more than a list can hold. `PULUMI_` and
+    `PG` variables name another backend. At a terminal, `NO_COLOR` and `TERM`
+    decide whether `pulumi` colors its output, and `TERM` and the variables
+    of every CI system it knows whether it draws its interactive display
+    (pulumi 3.281.0, `cmdutil` and `ciutil` under `sdk/go/common/util`).
+    `FORCE_COLOR` has `uv` color what it prints, which the Python language
+    host then fails to parse.
+    """
+    return {name: value for name, value in environ.items() if name in INHERITED}
 
 
 def write_project(directory: Path, program: str, *, name: str, venv: Path) -> None:

@@ -424,9 +424,9 @@ def test_the_write_is_held_to_what_the_real_cli_accepts(
     _ = (project / 'Pulumi.yaml').write_text('name: sealing-probe\nruntime: python\n')
     state = tmp_path / 'state'
     state.mkdir()
-    # The CLI's environment is the stack's overlaid on the caller's, so the
-    # run's own `PULUMI_`/`PG` variables are taken out of the caller's first:
-    # the CLI sees only what this case sets (testing.md §8).
+    # The CLI's environment is the stack's overlaid on the caller's, so
+    # everything of the caller's that `scrubbed` does not keep is taken out
+    # first: beside that, the CLI sees only what this case sets (testing.md §8).
     for name in set(os.environ) - set(scrubbed(os.environ)):
         monkeypatch.delenv(name)
     for variable, directory in cli_directories(tmp_path).items():
