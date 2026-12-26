@@ -742,9 +742,11 @@ classes its objects fall into (§1.2):
     family** (operations.md §6.4): a job that reports nothing leaves
     each alert that reads it evaluating over no series, silent rather
     than firing. `ScrapeTargetDown` fires for the job when a target of
-    it fails its scrape or no target of it is listed, and `ScraperDown`
-    when no target of any job reports, which holds the per-job alerts
-    back. The set of jobs is derived from the alerts: the metric names
+    it fails its scrape or no target of it is listed, but while one of
+    two alerts for many jobs stands in for it: `ScraperDown`, when no
+    target of any job reports, and `CloudNodesUnreachable`, `urgent`, when
+    no target on any cloud node answers. Each holds the per-job alerts
+    back from the moment its condition begins. The set of jobs is derived from the alerts: the metric names
     each expression selects, a recorded series read through the
     recording rule that writes it, each read from the job its selector
     names or from every scrape job that exports it, and a name no

@@ -883,6 +883,8 @@ delivery.** The payload convention carries it, as
 rule records as its tier where it is declared
 (`kluster.components.monitoring.rules`, for the cluster's), so that is
 where the tier's members are read. Today they are `NodeNotReady`;
+`CloudNodesUnreachable`, which speaks where the alerts that read the
+cloud nodes cannot, since none of those nodes answers the home;
 `EtcdNoLeader` where etcd's members show its quorum lost, which is
 `routine` for a member without a leader while the quorum holds;
 `EtcdNoWrites`; `EtcdStoreFilling` past half of etcd's quota, which is
@@ -1021,6 +1023,16 @@ producers' shapes:
     `ALERTS` series keep it, and the missed check-in says when to look.
     **When it fires**, the response is its entry in operations.md §4,
     `AlertNotificationsFailing`.
+-   **A loss of the home uplink is the residual.** The push from Home
+    Assistant and the issue both leave by that uplink, so while it is
+    down no alert reaches the operator away from home, by either leg.
+    Home Assistant takes alertmanager's post all the same, so the push of
+    an `urgent` alert that fires meanwhile is sent again only at
+    alertmanager's repeat of it. vmagent reads the loss as it reads a cut
+    between the home and the cloud, so `CloudNodesUnreachable` does not
+    tell the two apart, and the push does: one that arrives away from
+    home says that the uplink was up. The gateway keeps the record of a
+    loss (physical/gateway.md §3, "The uplink's own record of a window").
 
 Costs and facts on record:
 

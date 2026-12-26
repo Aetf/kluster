@@ -85,6 +85,7 @@ from kluster.components.monitoring.rules import (
     CLAIM_FILES,
     CLAIM_UNREAD,
     CLASS_LABEL,
+    CLOUD_NODES_UNREACHABLE,
     DRIVER_REQUESTS,
     HEARTBEAT,
     HEARTBEAT_REPEAT,
@@ -188,6 +189,10 @@ STALE = 'stale'
 
 #: The scrape-target family's per-job alert, by name.
 TARGET_DOWN = target_down('a-job').alert
+
+#: The jobs whose targets on the cloud nodes say whether vmagent reaches them
+#: (`CLOUD_NODES_UNREACHABLE`).
+CLOUD_JOBS = (ETCD_JOB, KUBELET_JOB, NODE_EXPORTER_JOB)
 
 #: The labels every series kube-state-metrics publishes carries beside its own.
 KSM = {JOB_LABEL: KUBE_STATE_METRICS_JOB, 'instance': '10.0.0.1:8080'}
@@ -3307,12 +3312,13 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
 
 
 def scrape_targets(group: Group) -> Iterator[Case]:
-    """Each watched job's scrape failing, leaving discovery and never reporting; vmagent stopping; and restarts.
+    """Each watched job's scrape failing, leaving discovery and never reporting; vmagent stopping; restarts; and the cloud nodes cut off.
 
     The jobs are the ones the declared family watches, read off its rules, and
-    each has a target of its own. The cases that need one job of them take the
-    first. Both alerts are timed by `TARGET_DOWN_PENDING`, which each rule
-    of the family is declared to wait out. A job is one alert carrying the job
+    each has a target of its own, on a cloud node for each of `CLOUD_JOBS`.
+    The cases that need one job of them take the first. `ScraperDown` and the
+    per-job alerts are timed by `TARGET_DOWN_PENDING`, which each is declared
+    to wait out. A job is one alert carrying the job
     alone, however many of its targets fail and whichever way.
     """
     scraper = group.rule(SCRAPER_DOWN.alert)
@@ -3324,7 +3330,8 @@ def scrape_targets(group: Group) -> Iterator[Case]:
     stops = _minutes(10)
 
     def up(job: str, points: Mapping[dt.timedelta, Point], instance: str | None = None) -> Series:
-        return series('up', {JOB_LABEL: job, 'instance': instance or instances[job]}, points, until)
+        node = {'node': conventions.CLOUD_NODES[0]} if job in CLOUD_JOBS else {}
+        return series('up', {JOB_LABEL: job, 'instance': instance or instances[job], **node}, points, until)
 
     def healthy(*skip: str) -> list[Series]:
         return [up(job, {start: 1}) for job in jobs if job not in skip]
@@ -3336,10 +3343,12 @@ def scrape_targets(group: Group) -> Iterator[Case]:
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, TARGET_DOWN) for time in at]
 
+    in_reach = Check(until - MARGIN, CLOUD_NODES_UNREACHABLE.alert)
+
     yield Case(
         'every target reports',
         healthy(),
-        [*quiet(stops, until - MARGIN), Check(until - MARGIN, scraper['alert'])],
+        [*quiet(stops, until - MARGIN), Check(until - MARGIN, scraper['alert']), in_reach],
     )
     for job in jobs:
         yield Case(
@@ -3349,6 +3358,7 @@ def scrape_targets(group: Group) -> Iterator[Case]:
                 *quiet(stops + pending - MARGIN),
                 down(job, at=stops + pending + MARGIN),
                 Check(stops + pending + MARGIN, scraper['alert']),
+                in_reach,
             ],
         )
         yield Case(
@@ -3385,6 +3395,7 @@ def scrape_targets(group: Group) -> Iterator[Case]:
             Check(stops + step + pending - 2 * MARGIN, scraper['alert']),
             Check(stops + step + pending + 2 * MARGIN, scraper['alert'], [Alert(scraper)]),
             Check(until - MARGIN, scraper['alert'], [Alert(scraper)]),
+            in_reach,
         ],
     )
     yield Case(
@@ -3394,6 +3405,7 @@ def scrape_targets(group: Group) -> Iterator[Case]:
             *quiet(*(stops + _minutes(m) for m in (1, 4, 6, 10))),
             Check(stops + pending - MARGIN, scraper['alert']),
             Check(stops + pending + MARGIN, scraper['alert'], [Alert(scraper)]),
+            in_reach,
         ],
     )
     yield Case(
@@ -3420,6 +3432,78 @@ def scrape_targets(group: Group) -> Iterator[Case]:
         f"{first}: the target's scrape fails for less than the pending",
         [*healthy(first), up(first, {start: 1, stops: 0, stops + pending - MARGIN: 1})],
         quiet(*(stops + _minutes(m) for m in (2, 4, 5, 6, 10))),
+    )
+    yield from _cloud_nodes_cut_off(group, jobs)
+
+
+def _cloud_nodes_cut_off(group: Group, jobs: Sequence[str]) -> Iterator[Case]:
+    """Every cloud node cut off from vmagent, one of them alone, and all of them for less than the alert waits.
+
+    Every watched job has a target on each cloud node and one at home, which
+    answers throughout, so a job's own alert is due in each case but for what
+    holds it back.
+    """
+    cut_off = group.rule(CLOUD_NODES_UNREACHABLE.alert)
+    alert = cut_off['alert']
+    pending = _pending(cut_off)
+    start = dt.timedelta(0)
+    cut = _minutes(10)
+    until = cut + pending + _minutes(30)
+
+    def targets(cloud: Mapping[str, Mapping[dt.timedelta, Point]]) -> list[Series]:
+        nodes = {**{node: {start: 1} for node in conventions.ALL_NODES}, **cloud}
+        return [
+            series('up', {JOB_LABEL: job, 'instance': f'{node}:{job}', 'node': node}, points, until)
+            for node, points in nodes.items()
+            for job in jobs
+        ]
+
+    def every(points: Mapping[dt.timedelta, Point]) -> list[Series]:
+        return targets(dict.fromkeys(conventions.CLOUD_NODES, points))
+
+    def quiet(begins: dt.timedelta, ends: dt.timedelta) -> list[Check]:
+        return [Check(begins + _minutes(m), TARGET_DOWN) for m in range((ends - begins) // _minutes(1))]
+
+    back = cut + pending + _minutes(10)
+    yield Case(
+        'every cloud node is cut off, and back',
+        every({start: 1, cut: 0, back: 1}),
+        [
+            *quiet(cut, until),
+            Check(cut + pending - MARGIN, alert),
+            Check(cut + pending + MARGIN, alert, [Alert(cut_off)]),
+            Check(back - MARGIN, alert, [Alert(cut_off)]),
+            Check(back + MARGIN, alert),
+        ],
+    )
+    unlisted = cut + _minutes(5)
+    yield Case(
+        'every cloud node is cut off, and vmagent, restarted, lists none of their targets',
+        every({start: 1, cut: 0, unlisted: STALE}),
+        [
+            *quiet(cut, until),
+            Check(cut + pending - MARGIN, alert),
+            Check(cut + pending + MARGIN, alert, [Alert(cut_off)]),
+            Check(until - MARGIN, alert, [Alert(cut_off)]),
+        ],
+    )
+    yield Case(
+        'one cloud node is cut off',
+        targets({conventions.CLOUD_NODES[0]: {start: 1, cut: 0}}),
+        [
+            Check(until - MARGIN, alert),
+            Check(
+                cut + TARGET_DOWN_PENDING + MARGIN,
+                TARGET_DOWN,
+                [Alert(group.rule(TARGET_DOWN, **{JOB_LABEL: job}), {JOB_LABEL: job}, job) for job in jobs],
+            ),
+        ],
+    )
+    short = cut + TARGET_DOWN_PENDING + MARGIN
+    yield Case(
+        'every cloud node is cut off for less than the alert waits, as by a short loss of the uplink',
+        every({start: 1, cut: 0, short: 1}),
+        [*quiet(cut, until), Check(short + MARGIN, alert), Check(cut + pending + MARGIN, alert)],
     )
 
 
@@ -4553,9 +4637,9 @@ def _application_targets(group: Group) -> Iterator[Case]:
     """The application's job reporting, its target's scrape failing, and no target of it ever reporting.
 
     The job is the one the group's `ScrapeTargetDown` watches, read off the
-    declared rule. Another job's target reports throughout, as some target of
-    the cluster's does: with no `up` at all, `ScraperDown` holds, and the
-    alert holds back for it.
+    declared rule. A cloud node's kubelet reports throughout: with no target
+    of a cloud node answering, `CloudNodesUnreachable` holds, and the alert
+    holds back for it, as it does for `ScraperDown` with no `up` at all.
     """
     rule = group.rule(TARGET_DOWN)
     job = rule['labels'][JOB_LABEL]
@@ -4564,7 +4648,12 @@ def _application_targets(group: Group) -> Iterator[Case]:
     until = _minutes(20)
     start = dt.timedelta(0)
     stops = _minutes(5)
-    elsewhere = series('up', {JOB_LABEL: 'another-job', 'instance': '10.0.0.2:8080'}, {start: 1}, until)
+    elsewhere = series(
+        'up',
+        {JOB_LABEL: KUBELET_JOB, 'instance': '10.0.0.2:10250', 'node': conventions.CLOUD_NODES[0]},
+        {start: 1},
+        until,
+    )
 
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, TARGET_DOWN) for time in at]

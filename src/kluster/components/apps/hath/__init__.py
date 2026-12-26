@@ -157,13 +157,15 @@ calls the network left unanswered:
     such requests. It holds only where the job reported through the window
     but for `TARGET_DOWN_PENDING` of it, counted in scrapes of the job: an
     absence that long is a restart of the exporter, which `ScrapeTargetDown`
-    leaves unreported, and a longer one is what that alert reports. So a
+    leaves unreported, and a longer one is what that alert reports, or
+    `CloudNodesUnreachable`, from ten minutes on, where no cloud node answers
+    (operations.md §6.4). So a
     restart within an outage leaves it firing, an exporter's first window
     and the one after a longer absence hold it back, and a window it finds
     idle is one the exporter read but for a restart.
 
 A counter with no series reads as 0 in each while the exporter reports, and
-gives the alert no value while it does not, which `ScrapeTargetDown` reports.
+gives the alert no value while it does not, which the same two report.
 
 **A counter that stands across a gap in the scrapes counts 0**
 (`kluster.components.monitoring.rules.counted`). An outage of the home uplink

@@ -2267,6 +2267,112 @@ that failed on it, so it goes to the operator (§2.1). Two control planes
 not ready at once is quorum to read before any replacement: §3.6, and
 §3.7 where no member is left.
 
+**`CloudNodesUnreachable`**, `urgent`: for ten minutes no target on any
+cloud node has answered vmagent, which scrapes from the home site. It
+reads `up` of the jobs `etcd`, `kubelet` and `node-exporter`, each of
+which has a target on every one of them, so a fault of one exporter does
+not raise it. Every cloud node is cut off from the home, or down, or
+vmagent fails to scrape or to list them all (step 3). In the first two,
+every route served from the home fails for a visitor from outside, and a
+gated one refuses everyone out there. A route served in the cloud alone
+goes on while its node runs, and so does the home site's own front. In
+the last, nothing is out for visitors.
+
+It stands in for alerts that cannot speak then, `GateCheckErrors`,
+`RouteErrors`, `EtcdNoLeader` and `NodeNotReady` among them: each reads a
+cloud node, or what kube-state-metrics learns from the API server, across
+the same path. While it holds, no `ScrapeTargetDown` fires, for the
+cloud's jobs or another (§6.4).
+
+**What it does not say.** vmagent reads a loss of the home uplink the
+same, so step 1 asks. A push raised while the uplink is down reaches no
+phone away from home (architecture.md §4.3). vmalert is held to no node,
+so where it runs on a cloud node, nothing evaluates this rule either, and
+the push is the cluster's check-in's (§4). A cut shorter than ten minutes
+raises nothing, and neither does one that a scrape gets through every ten
+minutes; `kluster:kubespan_paths_reachable:5m` keeps both.
+
+With the setup above:
+
+1.  **Whether the home has the internet.** The push left by the home
+    uplink, so one that arrived away from home says that it was up then;
+    at home, any page of the internet says. Where it is down, nothing in
+    the cluster is to be repaired: the alert resolves once it is back,
+    and the gateway's playbooks take over (physical/gateway.md §3, "The
+    uplink's own record of a window" and "The WAN port lost carrier").
+    Where it is up, the worker's own links are read from the home LAN,
+    dialing the worker rather than the balancer:
+    `tal -e "$WORKER" -n "$WORKER" get kubespanpeerstatuses` lists each
+    cloud node and whether its link is up. Away from home, that takes a
+    device that holds the overlay's tunnel (physical/gateway.md §2.2), or
+    a shell on the homelab host. With neither, step 2's first question is
+    next, and a phone answers it. A worker that does not answer there is
+    step 5 of `NodeNotReady`, above.
+2.  **Whether the control planes run, asked from outside the home.** A
+    phone on mobile data, with the overlay's tunnel off, opens
+    `https://unlimited-code.works/.well-known/matrix/server`. The blog
+    answers it from two nodes, at least one of them in the cloud, so an
+    answer on any of a few tries says that the balancer and a cloud node
+    run. Cloudflare's own error page on every try says that none was
+    reached. Then, at a workstation, `tal -n <address> version --short`
+    for each of them. From home that call leaves by the uplink, beside
+    KubeSpan and not over it.
+    -   **Some answer the workstation**: those are up and cut off, step
+        3, and each silent one is step 5 of `NodeNotReady` as well.
+    -   **None answers the workstation, and the phone had its answer**:
+        the nodes run, and the home reaches nothing at OCI. It is step 4,
+        and no node is reset for it.
+    -   **Neither had one**: the nodes are down, or the balancer is
+        (§3.9). Step 5 of `NodeNotReady` reads each instance, and two or
+        more lost is §3.6, or §3.7 where no member is left.
+3.  **They run, so the path is cut.**
+    `tal -n <a control plane> get kubespanpeerstatuses` is the other end
+    of step 1's reading.
+    -   **The worker down there, and the control planes up to one
+        another**: the way between the home and the cloud is cut, step 4.
+    -   **Every link up at both ends**: the nodes reach one another, so
+        nothing is out for visitors, and what fails is the scrape. A
+        target that is listed and fails is §6.4 step 2, whose targets
+        page names the error of each, and one that is not listed is §6.4
+        step 3.
+4.  **Revert what last changed on that path**, where something did. The
+    link is `51820/udp`, from the home to each cloud node:
+    -   in the cloud, each node's own firewall and OCI's security rules,
+        both `physical`'s ([declarative/physical.md](declarative/physical.md)
+        §2);
+    -   at home, the gateway's firewall, `physical`'s too
+        (physical/gateway.md §4.2); its intrusion prevention, set in the
+        console (physical/gateway.md §4.4); and a release of its firmware
+        or its Network application (§2.10).
+
+    `physical` reaches the worker's machine API over this same path, so a
+    run that changes the worker's configuration fails there, on
+    `dial tcp 192.168.70.10:50000: i/o timeout`, until the path is back.
+5.  **Last, reboot the worker**, from the home LAN:
+    `tal -e "$WORKER" -n "$WORKER" reboot`, which makes its links again.
+    It is taken only where step 2's calls answered at home: the kubelet
+    is given its pods by the API server, which it reaches through the
+    balancer in this cut (architecture.md §3.2), and with that way cut
+    too nothing at home starts again. It is last because it costs what
+    the home still has. The applications there run on through the cut.
+    After the reboot, a pod that needs the API server through the
+    `kubernetes` Service does not start until the path is back, and no
+    volume of `local` mounts, since the node driver of `topolvm` reads each
+    from the API server first (`internal/driver/node.go` L165 at v0.43.0). So
+    the databases and the monitoring at home stay down until then.
+
+    **Where nothing changed, or the links stay down after it**, the fault
+    is the provider's, OCI's, or the discovery service's by which the
+    nodes find one another (architecture.md §2.1). What is left is to
+    wait, and step 6 says when it is over.
+6.  **Confirm**: in Grafana's Explore,
+    `max(up{job=~"etcd|kubelet|node-exporter", node=~"cp1|cp2|cp3"})`
+    reads 1, and the alert resolves at the next evaluation. The
+    authentication canary's next run passes (§10.2 step 8), which says
+    that a visitor's request reaches the home again. A job that still
+    reports nothing raises its own `ScrapeTargetDown` five minutes later,
+    and a node still away its own `NodeNotReady`.
+
 **`NodeBooted`**, `routine`: the node the alert's `node` label names
 booted, at the time its reading gives. Every boot raises it, whatever
 came before: a reset, a panic, a reboot or an upgrade somebody ran, or a
@@ -7520,7 +7626,11 @@ contract the issues and the Home Assistant side are built against:
     alertmanager sends a resolution only after a firing it delivered:
     the metrics store's `ALERTS` series keep it, and the missed
     check-in says when to look. Its playbook, from the root of the
-    checkout: whether the worker is up and `Ready` (§3); whether
+    checkout: whether the home reaches the cloud nodes, by step 1 of
+    `CloudNodesUnreachable` (§3), whose entry is the one to follow where it
+    does not, pushed or not, since a vmalert on a cloud node that is cut
+    off raises nothing; whether the
+    worker is up and `Ready` (§3); whether
     vmalert, alertmanager and the issue receiver run in the
     `monitoring` namespace (`mise x -- kubectl -n monitoring get
     pods`); whether the receiver's configuration is in use (`mise x --
@@ -7595,7 +7705,8 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §2.5 here | `KubeconfigCopyExpiring` |
 | §2.9 here | `kubernetes` |
 | §3 here, ahead of §3.1 | `NodeNotReady` |
-| §3 here, after `NodeNotReady` | `NodeBooted` |
+| §3 here, after `NodeNotReady` | `CloudNodesUnreachable` |
+| §3 here, after `CloudNodesUnreachable` | `NodeBooted` |
 | §4 here, in the alert contract | `AlertNotificationsFailing` |
 | §6.1 here | `MetricsDropped` |
 | §6.2 here | `MetricsBackupStale`, `MetricsBackupFailed` |
@@ -7650,7 +7761,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a release offered to the gateway, an offer that could not be read, the console's update settings, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
 | The homelab host (its root filesystem running out of space, a disk that stalls, a ZFS pool degraded or missing, memory running out, a failed unit; and its kernel-log counter stopped) | physical/homelab-host.md §7 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
-| A node that is not ready, or that booted | §3 here, ahead of §3.1 |
+| A node that is not ready, or that booted; every cloud node out of the home's reach | §3 here, ahead of §3.1 |
 | etcd quorum lost (two control planes of three down, one member left) | §3.6 here |
 | etcd restored from the backup bucket (no member left, the account intact) | §3.7 here |
 | Upgrades (Talos serial, Cilium canary); the cluster credential's copies near their expiry (`KubeconfigCopyExpiring`); Kubernetes behind its pin (the deploy chain's `kubernetes` issue, and the drift check's reading of Kubernetes against its pin) | §2 here |
@@ -8075,9 +8186,10 @@ one-minute data for seven days.
 
 ### 6.4 A scrape job reports nothing
 
-**Trigger**: one of the scrape-target family's two alerts, both
-held for five minutes
-(`kluster.components.monitoring.rules`). A rule reads only what a scrape
+**Trigger**: `ScrapeTargetDown` or `ScraperDown`, of the scrape-target
+family, both held for five minutes
+(`kluster.components.monitoring.rules`). The family's third,
+`CloudNodesUnreachable`, is §3's. A rule reads only what a scrape
 job reports, so a job that reports nothing leaves every rule that reads
 it evaluating over no series: silent, whatever it watches. An alert
 reads a series of kube-state-metrics over a range: its last value until
@@ -8085,7 +8197,10 @@ this family's alert fires, a scrape interval and its hold after the
 last sample, or a reading's window. So a gap in it shorter than that,
 as each restart of kube-state-metrics leaves, changes no alert's
 verdict (`kluster.lib.monitoring.jobs`), and a longer one is this
-family's. The family
+family's. In a cut of every cloud node the family's alert is
+`CloudNodesUnreachable`, ten minutes in. Between the two, an alert over
+these series resolves with nothing said, and one that still holds after a
+shorter cut fires again once its own hold has passed. The family
 watches every job some other alert reads, directly or through the
 recording rules it reads, which the program derives from the rules'
 expressions. An application's job is watched by the alert its component
@@ -8099,6 +8214,15 @@ declares beside the alerts that read it, through `scraped`
     stopped, or none of what it scrapes reaching the recent store.
     While it holds, no `ScrapeTargetDown` fires, since every job is down
     for the one reason. Its readings are step 4.
+
+While every cloud node is out of vmagent's reach, no `ScrapeTargetDown`
+fires either: `CloudNodesUnreachable` (§3) is the one alert for all of
+their jobs, and pushes after ten minutes. So a loss of the home uplink
+shorter than that raises neither, and a job that fails for a reason of
+its own meanwhile is reported once the cloud nodes answer again. One that
+already fires resolves with the cut, however short, and fires again five
+minutes after it: its issue can read `resolved` meanwhile, and the new
+firing is a comment on it.
 
 A recent store that is itself down stops vmalert from evaluating
 anything, which is the cluster's check-in going quiet instead (§4).
@@ -8734,7 +8858,8 @@ reading.
     learner, as a member is from its join to its promotion (§3.1), never
     gives up its leader. Where no member that is read is at 0, this
     alert is silent at both tiers: `ScrapeTargetDown` on `etcd` (§6.4),
-    which is `routine`, says where members are not read, and
+    which is `routine`, says where members are not read, or
+    `CloudNodesUnreachable` where no cloud node is (§3), and
     `up{job="etcd"}` names them. Where every disk hangs, every member is
     read, so that alert is silent too. A quorum lost behind gauges that
     stay at 1 raises `EtcdNoWrites` instead (§8.9), five minutes after the
@@ -10178,7 +10303,8 @@ last. Every other answer is read at once.
      the home site, over the path the check takes, so the errors of that
      node's checks go unread, which is not the same as none.
      `ScrapeTargetDown` fires for the job once that has lasted five
-     minutes (§6.4), and the dashboard's `Network` row (§13.4 step 2) says
+     minutes (§6.4), or `CloudNodesUnreachable` after ten where it is
+     every cloud node (§3), and the dashboard's `Network` row (§13.4 step 2) says
      which nodes lost a path.
    - **None of these** is Cloudflare's own `403`, which stopped the
      request at its edge.
@@ -10412,7 +10538,8 @@ in the namespace `hath`, beside `ScrapeTargetDown` on the job `hath`
 log file: its contacts with the network, the calls the network left
 unanswered, the starts it refused, and the requests the client
 answered. While the exporter reports nothing, these alerts are silent
-and `ScrapeTargetDown` is the one that fires. A pod of the client
+and `ScrapeTargetDown` is the one that fires, or `CloudNodesUnreachable`
+(§3) where no cloud node is read. A pod of the client
 missing or a container that keeps restarting is the workloads' (§13).
 
 The client's log, without its request lines, is the first reading of
@@ -10489,7 +10616,7 @@ whether it wrote anything.
     not reported, so silence after an outage does not say that no start was
     refused: the log does. The line in the log opens with its time, so
     after a gap the log is read with a `--since` that reaches past it, and
-    `ScrapeTargetDown` on the job `hath` dates the gap. The code is in
+    `up{job="hath"}` in Grafana's Explore dates the gap. The code is in
     the log, after `Startup Failure:`. `FAIL_CONNECT_TEST` is retried by
     the kubelet: the liveness probe restarts the client within 5 minutes
     of the refusal, and `Start notification successful` confirms it.
@@ -12284,7 +12411,7 @@ minutes. `AuthCanaryFailed` fires at its first failed run, whichever node
 the fault is on. The errors of its checks count here as well, so a fault
 on every cloud node also raises this alert, unless it cuts the nodes off
 from vmagent at the home site too: their errors then go unread, and
-`ScrapeTargetDown` for the job `cilium-envoy` reports it (§6.4).
+`CloudNodesUnreachable` reports it (§3).
 
 **Gist**:
 
