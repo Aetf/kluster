@@ -20,9 +20,9 @@ from __future__ import annotations
 import dataclasses
 import json
 import shlex
-import subprocess
 import uuid
 from collections.abc import Callable, Generator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -380,35 +380,52 @@ IMAGE_PATH = '/logo.png'
 SESSION_COOKIE = '__Secure-next-auth.session-token'
 SESSION_TOKEN = 'stub-session-token'
 
-#: Asks the server, from its own container, as `argv[1]` says in JSON: a
-#: `url`, with a `cookie`, and an `upload` of a file of the container's under
-#: the form field SplitPro's upload route reads. A refused connection, which
-#: is the server not listening yet, is tried again up to `tries` times. Prints
+#: How long one answer may take, and how long a request asked again for what
+#: Next.js writes to its cache may be: a stop-loss.
+ANSWER_TIMEOUT = 10
+
+#: Asks the server, from its own container, each request a line of standard
+#: input holds in JSON, in turn: a `path`, with a `cookie`, and an `upload` of
+#: a file of the container's under the form field SplitPro's upload route
+#: reads. A request is asked again while no answer comes whole, or while the
+#: answer's cache header is not the `cache` it names, until `within` seconds
+#: have passed; the last answer stands. It is one line: the request's `mark`,
 #: the status, the content type, the cache header, the body's length and a
-#: text body.
-ASK = """
-const spec = JSON.parse(process.argv[1]);
-(async () => {
-  const init = {headers: spec.cookie ? {cookie: spec.cookie} : {}};
-  if (spec.upload) {
+#: text body. The status is 0 where no answer came whole, and the body is the
+#: reason.
+ASK = f"""
+const ask = async ({{path, cookie, upload, cache, within}}) => {{
+  const until = Date.now() + within * 1000;
+  const init = {{headers: cookie ? {{cookie}} : {{}}}};
+  if (upload) {{
     const form = new FormData();
-    form.append('file', new Blob([require('fs').readFileSync(spec.upload)], {type: 'image/png'}), 'receipt.png');
-    Object.assign(init, {method: 'POST', body: form});
-  }
-  for (let tried = 0; tried < spec.tries; tried++) {
-    let response;
-    try { response = await fetch(spec.url, init); }
-    catch { await new Promise((resume) => setTimeout(resume, 500)); continue; }
-    const type = response.headers.get('content-type') ?? '';
-    const body = Buffer.from(await response.arrayBuffer());
-    console.log(JSON.stringify({
-      status: response.status, type, cache: response.headers.get('x-nextjs-cache'), length: body.length,
-      body: type.startsWith('image/') ? '' : body.toString(),
-    }));
-    return;
-  }
-  process.exit(1);
-})();
+    form.append('file', new Blob([require('fs').readFileSync(upload)], {{type: 'image/png'}}), 'receipt.png');
+    Object.assign(init, {{method: 'POST', body: form}});
+  }}
+  for (;;) {{
+    let answer;
+    try {{
+      const signal = AbortSignal.timeout({ANSWER_TIMEOUT * 1000});
+      const response = await fetch(`http://127.0.0.1:3000${{path}}`, {{...init, signal}});
+      const kind = response.headers.get('content-type') ?? '';
+      const body = Buffer.from(await response.arrayBuffer());
+      answer = {{
+        status: response.status, kind, cache: response.headers.get('x-nextjs-cache') ?? '', length: body.length,
+        body: kind.startsWith('image/') ? '' : body.toString(),
+      }};
+    }} catch (error) {{
+      answer = {{status: 0, kind: '', cache: '', length: 0, body: `${{error}}: ${{error.cause}}`}};
+    }}
+    if ((answer.status && (!cache || answer.cache === cache)) || Date.now() >= until) return answer;
+    await new Promise((resume) => setTimeout(resume, 100));
+  }}
+}};
+(async () => {{
+  for await (const line of require('readline').createInterface({{input: process.stdin}})) {{
+    const {{mark, ...request}} = JSON.parse(line);
+    console.log(JSON.stringify({{mark, ...await ask(request)}}));
+  }}
+}})();
 """
 
 
@@ -475,12 +492,47 @@ def secrets(monitor: Recorder) -> dict[SecretKey, str]:
 
 
 @dataclass(frozen=True)
-class Running:
-    """The pinned server as it runs beside its stand-in database: what asks it, what runs SQL there, the working directory."""
+class Answer:
+    """What the server answered a request: `ASK` says what each field is."""
 
-    ask: Callable[..., dict[str, Any]]
+    status: int
+    kind: str
+    cache: str
+    length: int
+    body: str
+
+
+@dataclass(frozen=True)
+class Running:
+    """The pinned server as it runs beside its stand-in database: the command that asks it, what runs SQL there, the working directory."""
+
+    server: str
+    asking: process_sessions.Command
     sql: Callable[..., str]
     workdir: str
+
+    def ask(self, path: str, *, cookie: str = '', upload: str = '', cache: str = '', within: int = 0) -> Answer:
+        """The server's answer to one request, asked by the one `podman exec` every request goes through (`ASK`).
+
+        The answer is the line that carries the request's own mark, so one a
+        case left unread is never taken for another's.
+        """
+        assert self.asking.stdin is not None and self.asking.stdout is not None
+        mark = uuid.uuid4().hex
+        request = {'mark': mark, 'path': path, 'cookie': cookie, 'upload': upload, 'cache': cache, 'within': within}
+        # A command that has ended reads nothing and has no answer to read.
+        with suppress(BrokenPipeError):
+            _ = self.asking.stdin.write(f'{json.dumps(request)}\n')
+            self.asking.stdin.flush()
+        for line in self.asking.stdout:
+            answer = json.loads(line)
+            if answer.pop('mark') == mark:
+                return Answer(**answer)
+        # The server's last words, where it is still there to give them:
+        # a server that exited is gone with its `--rm`.
+        logs = process_sessions.run(['podman', 'logs', self.server], timeout=COMMAND_TIMEOUT)
+        said = (logs.stdout + logs.stderr).decode(errors='replace')[-4000:]
+        pytest.fail(f'what asks the server ended before it answered {path}:\n{said}')
 
 
 @pytest.fixture(scope='module')
@@ -493,20 +545,6 @@ def running(declared: Recorder) -> Generator[Running]:
     stand_in, server = (f'kluster-test-splitpro-{role}-{run}' for role in ('database', 'server'))
     owner, name = owner_and_database(declared)
     pod = pod_of(declared)
-
-    def ask(path: str, *, cookie: str = '', upload: str = '', tries: int = 1) -> dict[str, Any]:
-        spec = {'url': f'http://127.0.0.1:3000{path}', 'cookie': cookie, 'upload': upload, 'tries': tries}
-        try:
-            answer = podman(
-                'exec', server, 'node', '-e', ASK, json.dumps(spec), timeout=READY_TIMEOUT + COMMAND_TIMEOUT
-            )
-        except subprocess.CalledProcessError as failed:
-            # The server's last words, where it is still there to give them:
-            # a server that exited is gone with its `--rm`.
-            logs = process_sessions.run(['podman', 'logs', server], timeout=COMMAND_TIMEOUT)
-            failed.add_note((logs.stdout + logs.stderr).decode(errors='replace')[-4000:])
-            raise
-        return json.loads(answer)
 
     def sql(statement: str, *, as_owner: bool = False) -> str:
         """`statement`'s rows in the application's database, as the superuser or, over TCP, as the owner."""
@@ -537,10 +575,18 @@ def running(declared: Recorder) -> Generator[Running]:
             secrets=secrets(declared),
         )
         _ = podman('start', server)
-        # The server answers once its migrations have run.
-        _ = ask('/api/auth/providers', tries=2 * READY_TIMEOUT)
         workdir = podman('image', 'inspect', '--format', '{{.Config.WorkingDir}}', server_image).strip()
-        yield Running(ask, sql, workdir)
+        with process_sessions.started(
+            ['podman', 'exec', '--interactive', server, 'node', '-e', ASK],
+            stdin=process_sessions.PIPE,
+            stdout=process_sessions.PIPE,
+            text=True,
+        ) as asking:
+            asked = Running(server, asking, sql, workdir)
+            # The server answers once its migrations have run.
+            ready = asked.ask('/api/auth/providers', within=READY_TIMEOUT)
+            assert ready.status, ready.body
+            yield asked
 
 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
@@ -553,9 +599,9 @@ def test_the_pinned_server_signs_in_through_the_portal_alone_returning_where_the
     the address it sends a browser back to is one the row registers.
     """
     answer = running.ask('/api/auth/providers')
-    providers = json.loads(answer['body'])
+    providers = json.loads(answer.body)
 
-    assert answer['status'] == 200
+    assert answer.status == 200
     (provider,) = providers.values()
     assert provider['callbackUrl'] in conventions.sso.redirect_uris(CLIENT)
 
@@ -565,30 +611,29 @@ def test_the_pinned_server_keeps_its_image_cache_on_a_read_only_root(running: Ru
     """Next.js writes optimized images under its cache, so a repeated request is answered from it."""
     path = f'/_next/image?url={IMAGE_PATH.replace("/", "%2F")}&w=64&q=75'
     # Next.js writes the cache after it answers, so a request soon after the
-    # first one can still miss; a handful gives the write time to land.
-    answers = [running.ask(path) for _ in range(5)]
+    # first one can still miss.
+    answer = running.ask(path, cache='HIT', within=ANSWER_TIMEOUT)
 
-    assert [answer['status'] for answer in answers] == [200] * len(answers)
-    assert answers[-1]['cache'] == 'HIT'
+    assert (answer.status, answer.cache) == (200, 'HIT'), answer
 
 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
 def test_a_receipt_uploaded_to_the_pinned_server_is_read_back(running: Running) -> None:
     """A signed-in user's receipt is staged in `/tmp`, resized into the receipts directory and served back from it."""
-    user = running.sql("INSERT INTO \"User\" (name, email) VALUES ('Receipt', 'receipt@example.invalid') RETURNING id")
     _ = running.sql(
+        """WITH "user" AS (INSERT INTO "User" (name, email) VALUES ('Receipt', 'receipt@example.invalid') RETURNING id) """
         'INSERT INTO "Session" (id, "sessionToken", "userId", expires) '
-        f"VALUES ('stub-session', '{SESSION_TOKEN}', {int(user)}, now() + interval '1 day')"
+        f"SELECT 'stub-session', '{SESSION_TOKEN}', id, now() + interval '1 day' FROM \"user\""
     )
     cookie = f'{SESSION_COOKIE}={SESSION_TOKEN}'
 
     uploaded = running.ask('/api/upload', cookie=cookie, upload=f'{running.workdir}/public{IMAGE_PATH}')
-    assert uploaded['status'] == 200, uploaded['body']
-    served = running.ask(f'/api/files/{json.loads(uploaded["body"])["key"]}', cookie=cookie)
+    assert uploaded.status == 200, uploaded.body
+    served = running.ask(f'/api/files/{json.loads(uploaded.body)["key"]}', cookie=cookie)
 
-    assert served['status'] == 200
-    assert served['type'] == 'image/webp'
-    assert served['length'] > 0
+    assert served.status == 200
+    assert served.kind == 'image/webp'
+    assert served.length > 0
 
 
 @pytest.mark.timeout(SERVER_CASE_TIMEOUT)
