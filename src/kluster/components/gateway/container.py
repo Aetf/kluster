@@ -329,10 +329,10 @@ class CaddyService(BridgedDeclaration):
     container VLAN's gateway, the address its network setup takes as the
     default route.
 
-    `vhosts` are the services it fronts, and `legacy` the census of names it
-    still serves for applications that have not migrated (§1.5). Both are the
-    entries themselves rather than keys into a table, so the file this renders
-    changes when the census does and at no other time.
+    `vhosts` are the services it fronts, and `legacy` the names it serves
+    under the retiring LAN zone (§1.5). Both are the entries themselves rather
+    than keys into a table, so the file this renders changes when the census
+    does and at no other time.
     """
 
     acme_token: Annotated[pulumi.Input[str], Secret] = field(repr=False, compare=False)

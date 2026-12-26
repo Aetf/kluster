@@ -18,7 +18,6 @@ from ipaddress import IPv4Address
 from typing import ClassVar
 
 from kluster.conventions.dns import ZONE_PRIMARY, ZONE_SHORT
-from kluster.conventions.homelab import HOMELAB_HOST
 from kluster.conventions.identity import CLUSTER_NAME
 from kluster.conventions.site import CONTAINER_VLAN
 
@@ -324,33 +323,22 @@ SERVICES: tuple[ContainerService, ...] = (CADDY, *RESOLVERS, OVERLAY)
 #: fallback does not apply here.
 ACME_CONTACT = 'aetf@unlimited-code.works'
 
-#: The retiring LAN zone (dns.md §4.3), and the second wildcard the proxy holds
-#: a certificate for. It is a name inside `ZONE_SHORT` rather than a zone of
-#: its own at the registrar, so the DNS-01 challenge for it is written into
-#: that zone: the token the device answers challenges with has to be scoped to
-#: `ZONE_SHORT` for as long as the census below has a row in it, which is what
-#: `derived.GATEWAY_ACME_ZONES` says and `test_derived` holds it to.
+#: The retiring LAN zone (dns.md §4.3), and a second wildcard the proxy holds a
+#: certificate for while the census below has a row. It is a name inside
+#: `ZONE_SHORT` rather than a zone of its own at the registrar, so the DNS-01
+#: challenge for it is written into that zone, and a row needs `ZONE_SHORT` in
+#: the scope the device's token is minted with, `derived.GATEWAY_ACME_ZONES`,
+#: which `test_derived` holds.
 ZONE_LEGACY = f'lan.{ZONE_SHORT}'
-
-#: The host the census below proxies to a port on: the homelab host, at the
-#: address its reservation holds (`HOMELAB_HOST`), so the proxy resolves no
-#: name to reach it. It is spelled once so that no two rows can disagree
-#: about it.
-LEGACY_UPSTREAM_HOST = str(HOMELAB_HOST.v4)
 
 
 @dataclass(frozen=True)
 class LegacyVhost:
-    """One name under the retiring LAN zone that the proxy answers for meanwhile.
+    """One name under the retiring LAN zone that the proxy answers for.
 
-    A row is here because what answers behind the name has not moved yet. Under
-    the retiring zone the proxy serves the names this census holds and refuses
-    every other, so a name missing from it stops answering at the next apply.
-
-    A row is deleted at the cut of the wave that migrates its application, in
-    a change of its own once the application answers at its name under the
-    primary zone, and the census is empty from Wave D's cut on — the same
-    statement as the zone retiring (dns.md §4.3, migration.md §2).
+    Under that zone the proxy serves the names its census holds and refuses
+    every other. An empty census leaves the zone out of the proxy's
+    configuration, and the proxy then asks for no certificate there.
     """
 
     #: The one label under `ZONE_LEGACY`; a wildcard certificate covers one.
@@ -366,18 +354,11 @@ class LegacyVhost:
         return f'{self.label}.{ZONE_LEGACY}'
 
 
-#: What the proxy still answers for under the retiring zone. Wave D's cut
-#: deletes every row (migration.md §2).
-LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
-    # qBittorrent's interface, host-native and onboarded with seedwatch.
-    LegacyVhost(
-        label='bt',
-        upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=9876),
-        bare_name=True,
-    ),
-    # seedwatch, onboarded with the qBittorrent it reconciles.
-    LegacyVhost(label='seedwatch', upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8490)),
-)
+#: What the proxy answers for under the retiring zone, which is nothing: every
+#: application answers under the primary zone. The census and what renders from
+#: it are the way back until Wave D's retirement removes them
+#: (physical/gateway.md §1.5).
+LEGACY_VHOSTS: tuple[LegacyVhost, ...] = ()
 
 #: Where the container root filesystems are published: one registry repository
 #: per build, under a namespace of this installation's own. A pin carries its

@@ -148,24 +148,21 @@ ZONES_STACK = conventions.STACK_NAMES.dns
 #: it from one module, under the role that stack plays for the row.
 GITHUB_STACK = conventions.STACK_NAMES.github
 
-#: The zones the gateway may answer a DNS-01 challenge in, and the whole of its
-#: token's scope.
+#: The zones the gateway may answer a DNS-01 challenge in, and the whole of the
+#: scope its token is minted with.
 #:
-#: Two zones, because its caddy holds two wildcards. The controller console
-#: and both resolver interfaces are names under the primary zone. The names it
-#: still serves for applications that have not migrated are under
-#: `lan.<short zone>`, and a challenge for that wildcard is written into the
-#: short zone itself — so the scope is wider than the installation's end state
-#: by exactly one zone, and **narrows back to the primary alone when
-#: `conventions.gateway.LEGACY_VHOSTS` empties**, which the plan puts at the
-#: end of Wave D. It stays deliberately narrower than the zones token's: the
-#: gateway issues for itself, and a credential on a device the cluster cannot
-#: re-seal carries no reach it does not use.
+#: The primary alone, because every name its caddy serves is under it: the
+#: controller console and both resolver interfaces. It is deliberately narrower
+#: than the zones token's: the gateway issues for itself, and a credential on a
+#: device the cluster cannot re-seal carries no reach it does not use.
+#:
+#: It is what the next mint asks for. The token in the slot keeps the scope it
+#: was minted with, and when it is minted again is physical/gateway.md §1.5's.
 #:
 #: Stated here rather than imported from `kluster.components.gateway`, which would drag
 #: the Pulumi SDKs into `credentials --help`; a test holds the two equal
 #: instead, so a vhost moved to another zone fails there.
-GATEWAY_ACME_ZONES = (conventions.ZONE_PRIMARY, conventions.ZONE_SHORT)
+GATEWAY_ACME_ZONES = (conventions.ZONE_PRIMARY,)
 
 #: Where the `physical` stack reads the gateway's ACME token before writing it
 #: onto the device beside the nspawn unit it belongs to

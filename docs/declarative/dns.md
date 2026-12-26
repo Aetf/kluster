@@ -118,10 +118,10 @@ authority's check at a name on the front, hold a real certificate for it,
 and read the passwords sent there.
 
 It refuses no certificate this installation asks for. Those are for a
-zone's apex and wildcard, or for `*.lan.ucw.phd` (§4), whose check starts
-at the zone or at `lan.ucw.phd` and never meets the front's name; or for
-the names a raw port that serves its own TLS is dialed at, none of which
-is published at this front (§4 item 2). Nor does it refuse the edge's pair for
+zone's apex and wildcard, whose check starts at the zone and never meets
+the front's name; or for the names a raw port that serves its own TLS is
+dialed at, none of which is published at this front (§4 item 2). Nor does
+it refuse the edge's pair for
 `ucw.phd`, which is checked at the apex. What Cloudflare injects is
 served at the apex, and the front's name answers with its own record.
 
@@ -319,11 +319,9 @@ shape its asker mints: the pair — apex and `*.<zone>` in one certificate
 — from any permitted issuer, since the edge mints one for every zone it
 hosts and the cluster for every zone in its scope (§4) and the log does
 not say which asked; the wildcard *alone* for each zone the gateway's
-ACME scope names (`derived.GATEWAY_ACME_ZONES` — today the primary,
-whose `*.<ZONE_PRIMARY>` covers the console and resolver vhosts, and
-`ZONE_SHORT` for `*.<ZONE_LEGACY>` while the legacy census has a row,
-which is the zone the scope sheds at the end of Wave D), since the
-gateway asks for the wildcard and never the apex (§4,
+ACME scope names (`derived.GATEWAY_ACME_ZONES` — the primary alone,
+whose `*.<ZONE_PRIMARY>` covers the console and resolver vhosts), since
+the gateway asks for the wildcard and never the apex (§4,
 `gateway/container.py`); and a single name a record block
 (`dns/base.py`, `dns/legacy.py`) or a route row
 (`conventions/routes.py`) declares; and, for a raw port of the route
@@ -335,6 +333,12 @@ certificate for either alone is a finding. A lone `*.<zone>`
 from a permitted issuer for a zone outside that scope is as much a
 finding as a name nothing declares — only a token scoped like the
 gateway's produces that shape.
+
+**`*.lan.ucw.phd` alone is expected only where it was issued before Wave
+D's cut** ([cluster/migration.md](../cluster/migration.md) §2), until which
+the gateway's proxy asked for it (§4 item 3): one issued after the cut is a
+finding, and the first read whose window starts after the cut deletes this
+paragraph.
 
 **Until the legacy cluster stops, the primary has one more expected
 shape**: `<zone>`, `*.<zone>`, `*.hosts.<zone>` and `*.stats.<zone>`
@@ -678,9 +682,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     link that used to land on the primary's front page stops resolving
     rather than arriving somewhere else. peifeng.phd is
     held because a domain in hand is cheaper than a domain reacquired.
-    ucw.phd is in use besides: it holds the home site's front (above), and
-    the gateway's proxy holds `*.lan.ucw.phd` under it (§4), so its CAA is
-    load-bearing for the gateway's renewals whatever its apex carries.
+    ucw.phd is in use besides: it holds the home site's front (above).
 -   **A record published direct says why, at its declaration.** Every
     record of a type Cloudflare's proxy can front — A, AAAA and CNAME —
     is proxied unless it carries a reason not to be, in the record's
@@ -755,8 +757,8 @@ whole configuration, the split-horizon rewrites among it.
     rendered by `rewrites.user_rules`, a header saying the stack
     declares it and then each block under a comment naming its source —
     the exposures' split-horizon rewrites, the overlay members (§2), the
-    gateway's own names at its proxy, the legacy names until their
-    application migrates (§4 item 3), the aliases to device-plane names
+    gateway's own names at its proxy, the legacy names while their
+    census has a row (§4 item 3), the aliases to device-plane names
     (§4 item 1), and the hosts one client may not resolve. Each
     instance's `AdGuardConfiguration` owns the list and replaces it in
     one request, so a line added, edited or reordered in the UI is
@@ -945,14 +947,14 @@ plane names:
     superseded: split-horizon duplicates collapse into the rewrites on
     the public names, and LAN-only names become rewrite-only names in
     the public zones (with proper TLS, which `lan.` names never had
-    cleanly). The zone's entries are dropped one-by-one as each app
-    migrates, like the archvps repointing. Until then each row of
-    `conventions.gateway.LEGACY_VHOSTS` is answered by a rule in the
-    resolvers' list (§3), its name under the zone at the proxy's
-    address, and the bare label with its `home.arpa` form beside it
-    where the proxy answers the bare label too; a rule leaves with its
-    row. A name under the zone with no row gets the public answer,
-    NXDOMAIN, rather than reaching the proxy.
+    cleanly). No entry of the zone is left: its census,
+    `conventions.gateway.LEGACY_VHOSTS`, is empty, so every name under
+    the zone gets the public answer, NXDOMAIN, rather than reaching the
+    proxy. A row there, which only the way back of Wave D would restore
+    (physical/gateway.md §1.5), is answered by a rule in the resolvers'
+    list (§3), its name under the zone at the proxy's address, and the
+    bare label with its `home.arpa` form beside it where the proxy
+    answers the bare label too.
 4.  **Gateway-local TLS stays gateway-issued** (decided 2026-08-23).
     The UDM caddy's vhosts (UniFi console, AdGuard UIs) follow the
     same naming move — their `lan.ucw.phd` names become rewrite-only

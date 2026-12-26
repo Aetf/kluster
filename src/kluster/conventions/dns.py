@@ -5,10 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 ZONE_PRIMARY = 'unlimited-code.works'
-#: The shortest zone, and the one the retiring LAN names sit inside
-#: (`conventions.gateway.ZONE_LEGACY`). It has a name of its own because three
-#: declarations have to agree on it: that constant, the wildcard the gateway's
-#: proxy holds under it, and the scope of the token that buys the wildcard.
+#: The shortest zone, and the one the retiring LAN zone is a name inside of
+#: (`conventions.gateway.ZONE_LEGACY`).
 ZONE_SHORT = 'ucw.phd'
 
 #: The primary alone: every route's default, the cluster's anchor and the
@@ -33,8 +31,7 @@ WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 #: retire with the machine; what each zone's apex then carries is the CAA set
 #: and nothing else (declarative/dns.md §2). No application is published in
 #: either. `ZONE_SHORT` is parked and holds the home site's front besides
-#: (`FRONT_HOME`), and it is the zone the gateway's proxy holds
-#: `*.lan.ucw.phd` under.
+#: (`FRONT_HOME`).
 PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 
 #: The zone whose names something outside this installation serves: its mail,
