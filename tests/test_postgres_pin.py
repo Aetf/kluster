@@ -252,6 +252,7 @@ APPLIANCE_UPDATES: dict[str, dict[str, tuple[str, ...]]] = {
     **{
         f'mise age {kind}': {
             'matchDepNames': ('age',),
+            'matchPackageNames': ('FiloSottile/age',),
             # The aqua backend's data source, and the one the age rule overrides it with.
             'matchDatasources': ('github-tags', 'github-releases'),
             'matchUpdateTypes': (kind,),
@@ -261,6 +262,8 @@ APPLIANCE_UPDATES: dict[str, dict[str, tuple[str, ...]]] = {
     },
     'client major': {
         'matchDepNames': (PIN,),
+        # The conda backend's name, and the one the client's lookup rule overrides it with.
+        'matchPackageNames': ('postgresql', 'conda-forge/postgresql'),
         'matchDatasources': ('conda',),
         'matchUpdateTypes': ('major',),
         **_IN_MISE,

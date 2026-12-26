@@ -404,9 +404,9 @@
       groupSlug: 'toolchain',
     },
     {
-      // mise itself, by dependency rather than by manager, in a group of its
+      // mise itself, by package rather than by manager, in a group of its
       // own. It is pinned where CI calls its action, in the workflows and the
-      // `stack-tools` action, so the pin belongs to the `github-actions`
+      // `stack-tools` action, so that pin belongs to the `github-actions`
       // manager and would otherwise ride in the `github actions` group above.
       // It is the program that installs every other pinned tool, so its bump
       // changes how every other check runs, which a batch of unrelated action
@@ -429,34 +429,47 @@
       // exactly like one that works, and one no check here would catch, since
       // renovate reads its configuration from the default branch and not from
       // a pull request. A test holds the order instead. Nothing after this
-      // rule re-groups the dependency. The rule right after it names the
-      // package `jdx/mise` too, and stays off these pins because it matches
-      // the `renovate-config` manager alone; the rest match by file name
-      // (paths a workflow is not on) or by other dependency names.
+      // rule re-groups the dependency: the rule right after it sets no group,
+      // and the rest match by file name (paths a workflow is not on) or by
+      // other dependency names.
       //
-      // Both names, because the action and the program it fetches are separate
-      // dependencies: the `version:` input the workflows pass to the action is
-      // one renovate reads as a dependency of its own, named `jdx/mise`. That
-      // half is the one carrying mise's own releases, so dropping it would
-      // send exactly the bump this rule exists for back into the `github
-      // actions` group. The rule after this one adds renovate's own pin to
-      // the same pull request.
-      matchDepNames: [
+      // Both packages, because the action and the program it fetches are
+      // separate dependencies: the `version:` input the workflows pass to the
+      // action is one renovate reads as a dependency of its own, on the
+      // package `jdx/mise`. That half is the one carrying mise's own releases,
+      // so dropping it would send exactly the bump this rule exists for back
+      // into the `github actions` group. `constraints.mise` above, the mise
+      // renovate writes `mise.lock` with, is on that package too, so the
+      // release that moves the workflows' pin moves it in the same pull
+      // request: apart, each half fails the test that holds them equal.
+      //
+      // That pull request opens on the first of the month, as the image
+      // refreshes' does. The action releases most weeks, and its patches are
+      // offered with the other actions' (above), so what a month brings of
+      // the action and of mise is read once. The window delays a release and
+      // drops none: the pull request takes the newest one a week old, which
+      // holds the fixes of those it passes over. So a security fix of the
+      // action, which no alert names (docs/operations.md §1), is offered on
+      // the first of the month after it turns a week old. A person who knows
+      // of one that old need not wait: the dependency dashboard lists the
+      // group under "Awaiting Schedule", and ticking it there opens the pull
+      // request on renovate's next run. Once it is open, a newer release
+      // moves it on any day.
+      matchPackageNames: [
         'jdx/mise-action',
         'jdx/mise',
       ],
       groupName: 'mise release',
       groupSlug: 'mise-release',
+      schedule: [
+        '* 0-3 1 * *',
+      ],
     },
     {
-      // The mise renovate writes `mise.lock` with, `constraints.mise` above,
-      // beside CI's. The `renovate-config` manager reads the constraint as a
-      // dependency of the package `jdx/mise`, from its GitHub releases, whose
-      // tags carry a `v` the constraint does not write; the extraction drops
-      // it. Grouped
-      // with the workflows' pin, so the release that moves that pin moves
-      // this one in the same pull request: apart, each half fails the test
-      // that holds them equal.
+      // How `constraints.mise` is read. The `renovate-config` manager reads it
+      // as a dependency of the package `jdx/mise`, from its GitHub releases,
+      // whose tags carry a `v` the constraint does not write; the extraction
+      // drops it. Its group and window are the rule above's.
       matchManagers: [
         'renovate-config',
       ],
@@ -464,8 +477,6 @@
         'jdx/mise',
       ],
       extractVersion: '^v(?<version>.+)$',
-      groupName: 'mise release',
-      groupSlug: 'mise-release',
     },
     {
       // Inside the cluster: the charts, the definitions and the container

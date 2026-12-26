@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from renovate_config import Json5Object, as_python_spells_it, group, matchers, renovate_config
+from renovate_config import Json5Object, as_python_spells_it, matchers, renovate_config
 from workflow_files import mise_action_versions
 
 ROOT = Path(__file__).parent.parent
@@ -34,27 +34,20 @@ def test_renovates_mise_is_the_one_every_workflow_installs() -> None:
     assert versions == dict.fromkeys(versions, constrained), f"renovate's mise is {constrained}"
 
 
-def test_the_constraint_moves_with_the_workflows_pin_as_a_bare_version() -> None:
-    """The rule for the constraint's dependency puts it in the workflows' pin's pull request and drops the tag's `v`.
+def test_the_constraint_is_read_as_a_bare_version() -> None:
+    """The rule for the constraint's dependency drops the tag's `v`.
 
-    Apart from the group of the workflows' pin, a mise release moves one pin
-    and not the other, and the test above fails on either branch. A release
-    read with its `v` would be written into the constraint as the tag, which
-    is not the version the workflows pass.
+    A release read with its `v` would be written into the constraint as the
+    tag, which is not the version the workflows pass.
     """
     config = renovate_config()
     constrained = config['constraints']['mise']
-    rules = config['packageRules']
 
     (constraint,) = [
         rule
-        for rule in rules
+        for rule in config['packageRules']
         if rule.get('matchManagers') == ['renovate-config'] and rule.get('matchPackageNames') == ['jdx/mise']
     ]
-    (workflows_pin,) = [rule for rule in rules if 'jdx/mise' in rule.get('matchDepNames', [])]
-    assert len(group(workflows_pin)) == 2
-    assert group(constraint) == group(workflows_pin)
-
     tag = as_python_spells_it(constraint['extractVersion']).fullmatch(f'v{constrained}')
     assert tag is not None
     assert tag.group('version') == constrained
@@ -70,28 +63,27 @@ def _branch(rule: Json5Object) -> str | None:
 
 
 def test_the_pull_request_moving_mise_moves_nothing_but_mise() -> None:
-    """Every rule that puts a dependency on the branch the workflows' pin moves on matches only mise's own pins.
+    """Every rule that puts a dependency on the branch mise's pins move on matches only those pins.
 
     Renovate writes a branch's `mise.lock` with the constraint read from the
     default branch, so on the branch moving mise it is the previous mise. A
     `mise.toml` pin on that branch would get its lock entry from the previous
     mise and its install from the new one. So the rules that name the branch,
-    by slug or by the name renovate slugs, are held to two shapes: mise's own
-    names alone, the workflows' pin and the action; or the constraint, the
-    package `jdx/mise` of the `renovate-config` manager alone. Any other
-    matcher -- a manager, a data source, a file, another name -- could reach
-    a `mise.toml` pin.
+    by slug or by the name renovate slugs, are held to one shape: the packages
+    of mise and its action, and nothing else. Any other matcher -- a manager,
+    a data source, a file, another package -- could reach a `mise.toml` pin.
     """
     rules = renovate_config()['packageRules']
 
-    (workflows_pin,) = [rule for rule in rules if 'jdx/mise' in rule.get('matchDepNames', [])]
-    branch = _branch(workflows_pin)
-    assert branch is not None
+    (branch,) = {
+        slug
+        for rule in rules
+        if 'jdx/mise' in rule.get('matchPackageNames', []) and (slug := _branch(rule)) is not None
+    }
     on_branch = [rule for rule in rules if _branch(rule) == branch]
 
     for rule in on_branch:
         matching = {key: rule[key] for key in matchers(rule)}
-        names = set(matching.get('matchDepNames', []))
-        mise_names = set(matching) == {'matchDepNames'} and names <= {'jdx/mise-action', 'jdx/mise'}
-        constraint = matching == {'matchManagers': ['renovate-config'], 'matchPackageNames': ['jdx/mise']}
-        assert mise_names or constraint, f"a rule moving {matching} rides on mise's branch, {branch}"
+        names = set(matching.get('matchPackageNames', []))
+        assert set(matching) == {'matchPackageNames'}, f"a rule moving {matching} rides on mise's branch, {branch}"
+        assert names <= {'jdx/mise-action', 'jdx/mise'}, f"a rule moving {matching} rides on mise's branch, {branch}"

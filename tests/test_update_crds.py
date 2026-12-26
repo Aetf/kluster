@@ -1584,7 +1584,7 @@ def test_the_mise_action_rule_outranks_the_github_actions_group() -> None:
     rules = renovate_config()['packageRules']
 
     (actions,) = [index for index, rule in enumerate(rules) if 'github-actions' in rule.get('matchManagers', [])]
-    (action,) = [index for index, rule in enumerate(rules) if 'jdx/mise-action' in rule.get('matchDepNames', [])]
+    (action,) = [index for index, rule in enumerate(rules) if 'jdx/mise-action' in rule.get('matchPackageNames', [])]
 
     assert action > actions
 
