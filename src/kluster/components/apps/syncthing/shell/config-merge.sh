@@ -16,6 +16,12 @@
 # to group and other: syncthing holds its home at 0700, and the merge runs as
 # syncthing's user, so the home is that user's from the start.
 #
+# The merged file's `version`, the form it is written in, is the lower of the
+# two. syncthing migrates the whole of a file whose form is older than its own
+# when it starts, and nothing in a file that says it is new. So the template can
+# be written in a new form before the instance has saved in it, and the folders
+# and devices the instance keeps are migrated all the same.
+#
 # The merge records the file it installs as the initial state beside the
 # configuration, as `config.xml.installed`. A configuration file identical to
 # that record, or to the rendered file, is still the initial state -- a file
@@ -76,7 +82,10 @@ fi
 
 echo "merging the rendered configuration into $config"
 RENDERED=$rendered yq --input-format xml --output-format xml --xml-attribute-prefix '+@' '
-  (.configuration) += load_xml(strenv(RENDERED)).configuration
+  load_xml(strenv(RENDERED)).configuration as $rendered
+  | ([.configuration, $rendered] | map(.["+@version"] | to_number) | min) as $version
+  | .configuration += $rendered
+  | .configuration["+@version"] = $version
   | (strenv(RETIRED_DEVICES) | split(" ")) as $retired
   | del(
       ..

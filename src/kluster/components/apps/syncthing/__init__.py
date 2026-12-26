@@ -18,10 +18,12 @@ component renders (`templates/config.xml.j2`) into it
 (`shell/config-merge.sh`): each top-level part the rendered file holds
 replaces the instance's whole, and the devices and folders, which it does not
 hold, stay as the instance keeps them, which is where the interface edits
-them. A folder's attribute filter there holds the
-rendered defaults' entries or none: the pinned syncthing saves a folder whose
-entries differ with another folder's, and the defaults with them (the comment
-on the filter in `templates/config.xml.j2`, operations.md §2.6). A device on
+them. A folder's attribute filter there holds the rendered defaults' entries or
+none: the pinned syncthing saves a folder whose entries differ with another
+folder's, and the defaults with them (the comment on the filter in
+`templates/config.xml.j2`, operations.md §2.6). The merged file says the older
+of the two forms, by `version`, so syncthing migrates what the instance keeps
+even where the rendered file is written in a newer one. A device on
 `retired_devices` leaves the device list and every folder's list on each start.
 A device the instance marks as an introducer adds a retired device back on its
 next connection if it still lists it, and the entry then stays until the pod
@@ -31,11 +33,10 @@ where the claim holds none yet. The merge records the file it installs beside
 the configuration, and a configuration file identical, byte for byte, to that
 record or to the rendered file is still the initial state, which syncthing has
 not rewritten: a pod that starts again on it takes the rendered one again,
-whatever was rendered when it was installed. Any
-other configuration file that holds no device is refused, and the pod does not
-start: every configuration syncthing writes holds the instance's own, and yq
-reads a file cut short or emptied as nothing, which a merge would replace with
-no device and no folder.
+whatever was rendered when it was installed. Any other configuration file that
+holds no device is refused, and the pod does not start: every configuration
+syncthing writes holds the instance's own, and yq reads a file cut short or
+emptied as nothing, which a merge would replace with no device and no folder.
 
 **The interface's API key goes with the replaced part.** The instance's
 `<gui>` is the rendered one, which names no key. syncthing makes one up for a

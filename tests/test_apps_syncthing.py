@@ -9,8 +9,9 @@ test's own too; the merge's is the one `Pulumi.yaml` pins, because the merge
 script runs here under that image's busybox and its `yq`, the bytes the init
 container runs (`image_busybox`). The script the instance starts by runs in
 the syncthing image `Pulumi.yaml` pins, as the declared pod runs it, over a
-home with an index of its own. That home's configuration is the rendered one as
-the image saved it, from which the last section reads what syncthing keeps of it.
+home with an index of its own. That home's configuration is one the
+merge wrote and the image then saved, from which the last section reads what
+syncthing keeps of it.
 
 Literals written here are the upstream projects' contracts: syncthing's
 listener schemes, the elements of its configuration, the tables of its index
@@ -722,8 +723,21 @@ INSTANCE_CASE_TIMEOUT = PULL_TIMEOUT + 4 * READY_TIMEOUT
 #: and each peer's stand there: a start that drops the IDs leaves none of them.
 KNOWN_ID = 'feedfacefeedface'
 
-#: A form of the configuration, by its `version`, older than the pinned release's.
-OLDER_FORM = '50'
+#: The most files of a folder written at once, in a folder kept in an older form
+#: of the configuration: the default of its day, which the migration to form 51
+#: replaces wherever a folder holds it (`migrateToConfigV51` in syncthing's
+#: `lib/config/migrations.go`).
+OLD_CONCURRENT_WRITES = '2'
+
+#: A configuration the instance keeps in form 50, older than the one the template
+#: is written in: one folder, and one peer.
+OLDER_CONFIG = f"""<configuration version="50">
+  <folder id="kept" path="{syncthing_app.FOLDER_ROOT}/Kept">
+    <maxConcurrentWrites>{OLD_CONCURRENT_WRITES}</maxConcurrentWrites>
+  </folder>
+  <device id="{KEPT}"></device>
+</configuration>
+"""
 
 #: What syncthing answers at every path, with status 200, while it opens its
 #: index (`migratingAPI` in its `cmd/syncthing/main.go`), served at `OPENING_PORT`
@@ -898,16 +912,14 @@ def instance_over(monitor: Recorder, scratch: Path, home: bytes) -> Generator[In
 
 
 @pytest.fixture(scope='module', name='kept_home')
-def kept_home_fixture(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> bytes:
+def kept_home_fixture(declared: Recorder, merge_path: str, tmp_path_factory: pytest.TempPathFactory) -> bytes:
     """The home of an instance that has run without the script, as an archive: one folder, and `KNOWN_ID` in its index.
 
-    syncthing writes its configuration anew at a start that finds it in an
-    older form, as this one does, so the archive's is the one it saved.
+    It ran on `OLDER_CONFIG` with the rendered one merged into it. syncthing
+    writes its configuration anew at a start that finds it in an older form,
+    so the archive's is the one it saved.
     """
-    configuration = ET.fromstring(rendered(declared)['config.xml'])
-    configuration.set('version', OLDER_FORM)
-    _ = ET.SubElement(configuration, 'folder', id='kept', path=f'{syncthing_app.FOLDER_ROOT}/Kept')
-    content = ET.tostring(configuration)
+    content = ET.tostring(merged(declared, tmp_path_factory.mktemp('kept-merge'), merge_path, OLDER_CONFIG))
     member = tarfile.TarInfo('config.xml')
     member.size = len(content)
     packed = io.BytesIO()
@@ -1022,15 +1034,21 @@ def test_what_the_rendered_configuration_states_survives_the_instances_own_save(
 ) -> None:
     """syncthing drops what it does not read, an unknown element or attribute, with nothing logged, and writes its own default there.
 
-    `version` is left out. It names the form the template is written in, and
-    syncthing writes its own. A template one form behind is right until the
-    instance has saved in the new one: a merge that raised it sooner would have
-    syncthing skip the migration of the folders the instance keeps.
+    `version` is left out: it names the form the template is written in, which
+    may be older than the one syncthing writes.
     """
     source = ET.fromstring(rendered(declared)['config.xml'])
     del source.attrib['version']
     saved = saved_configuration(kept_home)
 
-    # syncthing wrote it: every configuration it writes holds the instance's own device, and this one was given none.
-    assert saved.find('device') is not None
+    # syncthing wrote it: every configuration it writes holds the instance's own device, and this one was given a peer's alone.
+    assert set(device_ids(saved)) > {KEPT}
     assert set(stated(source)) - set(stated(saved)) == set()
+
+
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_a_folder_kept_in_an_older_form_than_the_rendered_configurations_is_migrated(kept_home: bytes) -> None:
+    """syncthing migrates a file by the form it says it is in, so a merge that raised it would leave the folder as it was, with nothing logged."""
+    (folder,) = saved_configuration(kept_home).findall('folder')
+
+    assert folder.findtext('maxConcurrentWrites') not in (None, OLD_CONCURRENT_WRITES)
