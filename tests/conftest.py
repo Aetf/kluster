@@ -5,8 +5,8 @@ fixture, so that no suite can be the one that forgot to ask. What it takes is
 that module. The two channels it leaves open are closed here as well, each
 where it is first reached. The credential file layer is closed for the whole
 process from `pytest_configure`, before any test module is collected
-(`file_layer.close`), the workstation's kubeconfig outside the checkout with
-it, and a case that needs a layer asks for `credential_files`. The desktop
+(`file_layer.close`), the workstation's two client files outside the checkout
+with it, and a case that needs a layer asks for `credential_files`. The desktop
 secret store is closed for the whole session (`secret_store_closed`): the store
 is read and written at test time, never at import or collection, so a fixture
 reaches it.
@@ -175,7 +175,7 @@ FILE_LAYER = pytest.StashKey[pytest.MonkeyPatch]()
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Close the credential file layer for the process, the workstation's kubeconfig with it, before collection.
+    """Close the credential file layer for the process, the workstation's two client files with it, before collection.
 
     In a hook rather than a fixture because collection resolves slots before
     any fixture exists: building the `credentials` parser, as a

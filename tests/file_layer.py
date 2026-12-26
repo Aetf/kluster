@@ -23,12 +23,15 @@ variable that names the kit. A named module rather than part of `conftest`,
 because test modules import from it and `conftest` is not a name an import can
 aim at -- the reason `memory_keyring` is one.
 
-The one slot outside the checkout, the workstation's kubeconfig, is closed the
-same way: `kluster.lib.workstation.kubeconfig` is replaced, and asked while the
-environment still names the operator's file it answers `KUBECONFIG_CLOSED`,
-below the same device file. A case that points `XDG_CONFIG_HOME`, or `HOME`
-where that variable is unset, at a directory of its own is answered there,
-because that file is the case's. `live` leaves it closed: no drill reads it.
+The two slots outside the checkout, the workstation's kubeconfig and its
+talosconfig, are closed the same way: `kluster.lib.workstation.kubeconfig` and
+`talosconfig` are replaced, and asked while the environment still names the
+operator's file each answers a path below the same device file,
+`KUBECONFIG_CLOSED` and `TALOSCONFIG_CLOSED`. A case that points the
+environment at a directory of its own is answered there, because that file is
+the case's: `HOME` for the talosconfig, and for the kubeconfig
+`XDG_CONFIG_HOME`, or `HOME` where that variable is unset. `live` leaves both
+closed: no drill reads them.
 """
 
 from __future__ import annotations
@@ -53,6 +56,7 @@ if TYPE_CHECKING:
 #: opens the running one's real layer through.
 _SLOTS = workstation.slots
 _KUBECONFIG = workstation.kubeconfig
+_TALOSCONFIG = workstation.talosconfig
 
 #: The running checkout's `.credentials/` while the layer is closed: below a
 #: device file, so every slot is absent and nothing can be created, and a
@@ -60,9 +64,10 @@ _KUBECONFIG = workstation.kubeconfig
 #: is the same path whether or not the closure is installed yet.
 CLOSED = _SLOTS(Path(os.devnull))
 
-#: The workstation's kubeconfig while the layer is closed, below the same
-#: device file: absent to every reader, and created by no writer.
+#: The workstation's kubeconfig and talosconfig while the layer is closed,
+#: below the same device file: absent to every reader, and created by no writer.
 KUBECONFIG_CLOSED = Path(os.devnull) / workstation.KUBECONFIG
+TALOSCONFIG_CLOSED = Path(os.devnull) / workstation.TALOSCONFIG
 
 
 @dataclass
@@ -73,8 +78,9 @@ class _Layer:
     running: Path | None = None
     #: The kit's path variable as the process received it, for `live` to hand back.
     kit: str | None = None
-    #: The workstation's kubeconfig as the process received its environment.
+    #: The workstation's two client files as the process received its environment.
     kubeconfig: Path | None = None
+    talosconfig: Path | None = None
     opened: list[Path] = field(default_factory=list)
 
 
@@ -94,6 +100,12 @@ def _kubeconfig() -> Path:
     return KUBECONFIG_CLOSED if answer == _LAYER.kubeconfig else answer
 
 
+def _talosconfig() -> Path:
+    """`workstation.talosconfig` while the layer is closed: `TALOSCONFIG_CLOSED` where it would be the operator's file."""
+    answer = _TALOSCONFIG()
+    return TALOSCONFIG_CLOSED if answer == _LAYER.talosconfig else answer
+
+
 def close(patch: pytest.MonkeyPatch) -> None:
     """Close the running checkout's file layer through `patch`, whose `undo` opens it again.
 
@@ -101,15 +113,18 @@ def close(patch: pytest.MonkeyPatch) -> None:
     resolves it. The variables removed are `root_credentials.UNMASKED_PATHS`:
     left unmasked as values, because a path discloses nothing, they are still
     the way a process a case starts would follow its way to that material.
-    The workstation's kubeconfig is resolved here too, under the environment
-    the process received, which is what makes it the operator's.
+    The workstation's kubeconfig and talosconfig are resolved here too, under
+    the environment the process received, which is what makes them the
+    operator's.
     """
     _LAYER.running = workstation.repo_root().resolve()
     _LAYER.kubeconfig = _KUBECONFIG()
+    _LAYER.talosconfig = _TALOSCONFIG()
     _LAYER.kit = os.environ.get(PATH_ENV)
     _LAYER.opened.clear()
     patch.setattr(workstation, 'slots', _slots)
     patch.setattr(workstation, 'kubeconfig', _kubeconfig)
+    patch.setattr(workstation, 'talosconfig', _talosconfig)
     for name in root_credentials.UNMASKED_PATHS:
         patch.delenv(name, raising=False)
 

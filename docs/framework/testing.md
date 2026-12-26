@@ -293,16 +293,19 @@ all that leads a case to it, so the closure below removes it.
     either. Collection is what makes it this early: building the
     `credentials` parser, as a parametrization over its commands does,
     computes the client bundle's directory for an option's default.
--   **The one slot outside the checkout is closed with it**: the
-    workstation's kubeconfig (credentials.md §4.4), whose path
-    `kluster.lib.workstation.kubeconfig` alone forms. The same step
-    replaces that function, and while the environment names the file the
-    process received, the replacement answers
-    `file_layer.KUBECONFIG_CLOSED`, `/dev/null/kube/kluster`. A case that
-    points `XDG_CONFIG_HOME` at a directory of its own, or `HOME` where
-    that variable is unset, is answered there, because that file is the
-    case's: that is how a case about the `credentials derived sync` that
-    writes it asks for one.
+-   **The two slots outside the checkout are closed with it**: the
+    workstation's kubeconfig and its talosconfig (credentials.md §4.4),
+    whose paths `kluster.lib.workstation.kubeconfig` and `talosconfig`
+    alone form. The same step replaces both functions, and while the
+    environment names the file the process received, each replacement
+    answers a path below the device file: `file_layer.KUBECONFIG_CLOSED`,
+    `/dev/null/kube/kluster`, and `file_layer.TALOSCONFIG_CLOSED`,
+    `/dev/null/.talos/kluster`. A case that points the environment at a
+    directory of its own is answered there, because that file is the
+    case's: `HOME` for the talosconfig, and for the kubeconfig
+    `XDG_CONFIG_HOME`, or `HOME` where that variable is unset. That is how
+    a case about the `credentials derived sync` that writes them asks for
+    one.
 -   **What a case meets is a checkout with no file layer and no way to make
     one.** For reads, that is what every workspace and every CI run already
     is: each slot is absent, and each reader takes the branch it takes on
@@ -337,11 +340,11 @@ all that leads a case to it, so the closure below removes it.
     inside `file_layer.live()`, which hands that variable back as the
     process received it. The kit is the one credential a drill reads, so
     the running checkout's `.credentials/`, the other path variables and the
-    kubeconfig stay closed there. Nothing is
+    two client files stay closed there. Nothing is
     collected from there without `RUN_LIVE_DRILLS=1` (§5).
 -   **What it does not reach** is a resolution outside the test process's
     own code: a process a case starts that imports `kluster` finds its own
-    checkout from its own copy of the package, and its own kubeconfig from
+    checkout from its own copy of the package, and its own client files from
     the environment it was handed. Today's instances are none:
     the children that import `kluster` are handed a checkout under
     `tmp_path` or a working directory, or run an installed copy with no

@@ -13,9 +13,10 @@ than it should be, and about every directory outside that tree, which is the
 operator's and is not touched.
 
 The root half is about which checkout all of that is relative to, and that
-every reader of the checkout finds the same one. The last is where the one
-secret outside the checkout is, the workstation's kubeconfig, which follows
-the XDG Base Directory rule.
+every reader of the checkout finds the same one. The last is about the two
+secrets outside the checkout: where the workstation's kubeconfig is, which
+follows the XDG Base Directory rule, and that neither it nor the talosconfig
+is the operator's own in a test process.
 """
 
 from __future__ import annotations
@@ -308,8 +309,9 @@ def test_the_kubeconfig_is_under_the_configuration_directory_the_variable_names(
     assert workstation.kubeconfig() == tmp_path / 'elsewhere' / 'kube' / 'kluster'
 
 
-def test_the_operators_kubeconfig_is_closed_to_the_test_process() -> None:
-    # Under the environment the process received, the path is the operator's
+def test_the_operators_client_files_are_closed_to_the_test_process() -> None:
+    # Under the environment the process received, each path is the operator's
     # file, which the harness answers with one below a device file instead
     # (framework/testing.md §1.1).
     assert workstation.kubeconfig().is_relative_to(os.devnull)
+    assert workstation.talosconfig().is_relative_to(os.devnull)

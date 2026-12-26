@@ -19,9 +19,10 @@ by.
 **Every value comes from one of four places**, which is the row's source class.
 The derived and the state-read values can be obtained again from here, and
 `derived sync` copies those into their slots -- the GitHub secrets, the Pulumi
-config secrets, and the kubeconfig's workstation slot. A minted value is born
-into its slot, and a manual one is delivered when a person hands it over, so
-filling the slots of either is no business of that command:
+config secrets, and the workstation slots of the kubeconfig and the
+talosconfig. A minted value is born into its slot, and a manual one is
+delivered when a person hands it over, so filling the slots of either is no
+business of that command:
 
 -   **derived** -- obtainable again from the kit alone, with no provider
     involved. Most such rows are an escrow label (§2.2): the value is
@@ -44,13 +45,14 @@ filling the slots of either is no business of that command:
     exists because a stack ran. What separates this from *minted* is whether
     anything has to read the value again: a credential whose every slot the
     creating run fills is minted, and one that a second consumer needs a copy
-    of is read back out of state. The second consumer is a workflow, which
-    takes the copy as a GitHub secret, or another stack that cannot read the
-    first one's secrets -- the kubeconfig, which `k8s-base` and `apps` take as
-    a config secret of their own because `physical` is encrypted under a
-    passphrase they do not hold. The kubeconfig has a third, the workstation's
-    `kubectl`, which reads a file rather than a stack, and takes its copy as
-    the one workstation slot outside `.credentials/`. One value read this way
+    of is read back out of state. The second consumer is one of three. It is a
+    workflow, which takes the copy as a GitHub secret. Or it is another stack
+    that cannot read the first one's secrets -- the kubeconfig, which
+    `k8s-base` and `apps` take as a config secret of their own because
+    `physical` is encrypted under a passphrase they do not hold. Or it is a
+    client on the workstation, which reads a file rather than a stack:
+    `kubectl` the kubeconfig and `talosctl` the talosconfig, each in a
+    workstation slot outside `.credentials/`. One value read this way
     is no credential: the overlay network's id, which a workflow can only take
     as a secret.
 -   **manual** -- a value this system does not produce. Some are made by hand
@@ -313,8 +315,8 @@ class Recorded:
     """A channel this map records and no command here fills or reads: `derived ls` prints it, and that is all.
 
     A program reads the other channels -- `sync` fills a GitHub secret, a
-    config secret and the kubeconfig's workstation slot, and a seal writes a
-    `SealedSecret` -- so each of those is a type a reader can branch on. These
+    config secret and a workstation slot outside `.credentials/`, and a seal
+    writes a `SealedSecret` -- so each of those is a type a reader can branch on. These
     are written by whatever produces the value, or by nothing at runtime, and
     what the map owes a reader of the register is where the value sits, said
     in §3's own term (`RecordedTerm`).
@@ -838,9 +840,10 @@ class Row:
     def workstation_sinks(self) -> tuple[escrow.WorkstationSlot, ...]:
         """The workstation slots `sync` writes: the ones outside `.credentials/`, which no command of their own writes.
 
-        Today the kubeconfig's, a third reader of the same value as the two
-        stacks' copies, so the run that copies it into their configuration
-        writes it here too. A slot in `.credentials/` is its row's own
+        Today the kubeconfig's and the talosconfig's. The kubeconfig's is a
+        third reader of the same value as the two stacks' copies, so the run
+        that copies it into their configuration writes it here too; the
+        talosconfig has no other copy. A slot in `.credentials/` is its row's own
         command's: a passphrase's `recover`, the bundle's `state-backend
         bundle`.
         """
@@ -879,6 +882,11 @@ class Row:
 def _workstation_kubeconfig() -> Path:
     """The workstation's kubeconfig, looked up at each call, since the test harness replaces the function."""
     return lib_workstation.kubeconfig()
+
+
+def _workstation_talosconfig() -> Path:
+    """The workstation's talosconfig, looked up at each call, for the reason the kubeconfig is."""
+    return lib_workstation.talosconfig()
 
 
 def _github(name: str, environments: tuple[str, ...]) -> tuple[Slot, ...]:
@@ -1320,13 +1328,20 @@ ROWS: dict[str, Row] = {
     'talos': Row(
         register='Talos machine secrets + talosconfig',
         source=StateRead(PHYSICAL_STACK, conventions.PHYSICAL_OUTPUTS.talosconfig),
-        # State alone: its readers are workstations, and the deploy chain's
+        # The workstation's file is the one copy. The deploy chain's
         # `plan-physical` and `up-physical` and the drift check's `physical`
-        # entry, each of which reads it there under `physical`'s passphrase
+        # entry read it out of the state under `physical`'s passphrase
         # (`kluster.scripts.kubernetes_upgrade`). The etcd snapshot job is no reader of it:
         # it speaks Talos with a certificate Talos issues it inside the
         # cluster (storage.md §5).
-        targets=(Recorded('Pulumi state', f'{PHYSICAL_STACK}: the cluster PKI roots'),),
+        targets=(
+            Recorded('Pulumi state', f'{PHYSICAL_STACK}: the cluster PKI roots'),
+            escrow.WorkstationSlot(
+                lib_workstation.TALOSCONFIG_NAME,
+                read_by='`talosctl`, `perf` and `drill` read it there',
+                locate=_workstation_talosconfig,
+            ),
+        ),
     ),
     'kubeconfig': Row(
         register='kubeconfig',
@@ -1520,7 +1535,12 @@ def _fill_workstation(name: str, slot: escrow.WorkstationSlot, value: str) -> bo
     text = value.strip() + '\n'
     try:
         found = path.lstat()
-        held = stat.S_ISREG(found.st_mode) and not stat.S_IMODE(found.st_mode) & 0o077 and path.read_text() == text
+        # Bytes, since what is there need not be text: any other content is replaced.
+        held = (
+            stat.S_ISREG(found.st_mode)
+            and not stat.S_IMODE(found.st_mode) & 0o077
+            and path.read_bytes() == text.encode()
+        )
     except FileNotFoundError:
         held = False
     if held:
@@ -1537,9 +1557,9 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
     Resolve, push, verify -- per row, every run -- so a first fill and a refill
     after a channel is lost are the same command. The slots are the GitHub
     secrets, the Pulumi config secrets `Row.config_sinks` names, and the
-    workstation slot outside `.credentials/`, the kubeconfig's
-    (`Row.workstation_sinks`), written after its row's config secrets and
-    left alone where it holds the value. A row with none of
+    workstation slots outside `.credentials/` (`Row.workstation_sinks`), each
+    written after its row's config secrets, where it has any, and left alone
+    where it holds the value. A row with none of
     them is skipped with its reason; asking for one by name is an error
     instead, because a request for a specific row that quietly does nothing is
     worse than a refusal.

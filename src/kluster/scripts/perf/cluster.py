@@ -1,9 +1,9 @@
 """How `perf` reaches the cluster: Talos for a node's files, the API server for etcd and the history store, `physical` for the nodes.
 
 Each through the pinned client the operator uses by hand
-(physical/gateway-cutover.md §8.1): `talosctl` under the operator's
-talosconfig, whose one endpoint is the balancer and which names a control
-plane by its VCN address;
+(physical/gateway-cutover.md §8.1): `talosctl` under the workstation's
+talosconfig (`kluster.lib.workstation.talosconfig`), whose one endpoint is the
+balancer and which names a control plane by its VCN address;
 `kubectl` under the workstation's cluster-admin kubeconfig
 (`kluster.lib.workstation.kubeconfig`), through the API server's node
 proxy to etcd's metrics listener and its service proxy to the history store;
@@ -47,7 +47,6 @@ from kluster.scripts.credentials import oci_recovery
 
 __all__ = (
     'CALL_TIMEOUT',
-    'TALOSCONFIG',
     'Answered',
     'Api',
     'Kubectl',
@@ -63,12 +62,6 @@ __all__ = (
     'proxied',
     'run_command',
 )
-
-#: Where the operator keeps the cluster's talosconfig
-#: (physical/gateway-cutover.md §8.1). The kubeconfig is the workstation's
-#: (`kluster.lib.workstation.kubeconfig`), which `credentials derived sync`
-#: writes.
-TALOSCONFIG = Path('~/.talos/kluster')
 
 #: The bound of one call to the cluster, past which the call is stopped and
 #: counts as unanswered. A stop-loss: a read through Talos or the API server

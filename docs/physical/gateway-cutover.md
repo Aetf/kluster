@@ -2114,7 +2114,7 @@ fronts item, the `GET /version` on 6443 at each of the balancer's
 addresses, since the API server is on the host network. They share one setup:
 
 ```sh
-TC=~/.talos/kluster          # the talosconfig the ceremony's step 3 wrote
+TC=~/.talos/kluster          # the workstation's talosconfig, which credentials derived sync --only talos writes
 WORKER=192.168.70.10
 ip_of() { mise x uv -- uv run ci-stack physical stack output node_private_ips --json | mise x -- jq -r --arg n "$1" '.[$n]'; }
 CP=($(mise x uv -- uv run ci-stack physical stack output node_private_ips --json | mise x -- jq -r '.[]'))

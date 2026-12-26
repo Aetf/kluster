@@ -40,7 +40,7 @@ from slot_sources import INTO_THE_FORGE, AtHand
 
 from kluster import conventions
 from kluster.lib import bundle as bundle_files
-from kluster.lib import pulumi_cli, stack_environment
+from kluster.lib import pulumi_cli, stack_environment, workstation
 from kluster.lib.state_backend import settings as appliance_settings
 from kluster.scripts.credentials import devices, escrow, pki, pulumi_config, slots
 from kluster.scripts.credentials.github_secrets import Forge, Slot
@@ -1411,6 +1411,49 @@ def test_the_kubeconfig_copy_prints_nothing_of_the_value(caplog: pytest.LogCaptu
     assert 'forge' not in caplog.text
     assert f'the {K8S_BASE_STACK} stack already holds it' in caplog.text
     assert f'commit Pulumi.{APPS_STACK}.yaml' in caplog.text
+
+
+def test_the_talosconfig_is_copied_out_of_physical_to_the_workstation_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`sync --only talos` writes the workstation's file, its owner's alone, and nothing else, and says nothing of the value.
+
+    The row fills no GitHub secret and no stack's configuration, so the forge
+    stays shut, and the one run against a stack is the read of `physical`.
+    """
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    pulumi = RecordedPulumi(
+        stacks=[PHYSICAL_STACK],
+        outputs={conventions.PHYSICAL_OUTPUTS.talosconfig: 'context: a-fake-cluster-nothing-reaches\n'},
+    )
+    copying = context(RecordedGh(), runner=pulumi)
+    copying.open_forge = no_forge
+
+    pushed = slots.sync(copying, only='talos')
+
+    copy = workstation.talosconfig()
+    assert copy.is_relative_to(tmp_path)
+    assert copy.read_text() == 'context: a-fake-cluster-nothing-reaches\n'
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+    assert len(pushed) == 1
+    assert pulumi.config == {}
+    assert 'a-fake-cluster-nothing-reaches' not in caplog.text
+
+
+def test_a_client_file_whose_content_is_no_text_is_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('HOME', str(tmp_path))
+    copy = workstation.talosconfig()
+    copy.parent.mkdir()
+    _ = copy.write_bytes(b'\xff\xfe')
+    copy.chmod(0o600)
+    pulumi = RecordedPulumi(
+        stacks=[PHYSICAL_STACK], outputs={conventions.PHYSICAL_OUTPUTS.talosconfig: 'context: kluster\n'}
+    )
+
+    _ = slots.sync(context(RecordedGh(), runner=pulumi), only='talos')
+
+    assert copy.read_text() == 'context: kluster\n'
 
 
 def test_a_manual_row_s_config_slots_are_left_to_its_own_command() -> None:

@@ -172,12 +172,11 @@ class Context:
     #: The commit of the forge's `main`, refused as `require_main` refuses: read
     #: where a step goes by which commit it is.
     forge_main: Callable[[Path], str] = manual_run.forge_main
-    #: The cluster's client configurations: the workstation's kubeconfig,
-    #: looked up when the context is made rather than bound here, since the
-    #: test harness replaces it (`workstation.kubeconfig`), and the
-    #: talosconfig where the operator keeps it.
+    #: The cluster's client configurations, the workstation's two files,
+    #: each looked up when the context is made rather than bound here, since
+    #: the test harness replaces both functions.
     kubeconfig: Path = field(default_factory=lambda: workstation.kubeconfig())
-    talosconfig: Path = field(default_factory=lambda: cluster.TALOSCONFIG.expanduser())
+    talosconfig: Path = field(default_factory=lambda: workstation.talosconfig())
 
     #: What `apps` declares, as `make-again` reads it.
     declares: Callable[[Path, Mapping[str, str]], Declared] = make_again.declared

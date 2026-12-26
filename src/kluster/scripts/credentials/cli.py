@@ -838,7 +838,8 @@ def build_parser() -> argparse.ArgumentParser:
             "kubeconfig, from physical's state into k8s-base's and apps's -- and a stack already holding the value is left "
             'alone, so the file to commit changes only when the value did. The same copy writes the '
             f"workstation's kubeconfig, at {lib_workstation.KUBECONFIG_NAME}, mode 0600, and leaves a file "
-            'already holding the value alone. Resolve, push, verify, per row, so a '
+            "already holding the value alone; the talosconfig, out of physical's state too, is written the same way "
+            f'to {lib_workstation.TALOSCONFIG_NAME}, its one copy. Resolve, push, verify, per row, so a '
             'first fill and a refill after a channel is lost are one command. '
             'A row born into its slot is out of scope: a minted credential is disclosed once, to the call that '
             'creates it, so its own `mint` fills its slot in the same run and asking again would produce a '

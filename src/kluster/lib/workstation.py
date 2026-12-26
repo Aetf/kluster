@@ -7,18 +7,18 @@ credentials scripts name their slots in `kluster.scripts.credentials.workstation
 and the `physical` stack's libvirt transport names its working files beside the
 component that writes them.
 
-One directory holds all of it but the cluster's kubeconfig (below), for two
-reasons:
+One directory holds all of it but the cluster's two client files (below), for
+two reasons:
 
 -   **A checkout carries everything local it needs.** The seed kit is one
     file in the operator's synced folder, which a machine that opens it
     names with `$KLUSTER_KDBX` (credentials.md §2.1). Moving a workstation
-    is `git clone` plus copying one directory, and the kubeconfig is written
-    again by the command that wrote it.
+    is `git clone` plus copying one directory, and the client files are
+    written again by the command that wrote them.
 -   **One thing to protect.** `.credentials/` is `0700`, and so is every
     level under it that a write passes through; `.gitignore` covers it in one
     line, and the answer to "what on this machine is secret" is that
-    directory and the kubeconfig.
+    directory and the client files.
 
 Which mode a file in it has depends on whether the file is a secret:
 
@@ -44,16 +44,24 @@ checkout rather than finding its own. That is a property of this package
 rather than a style, because the test harness closes the layer by replacing
 that one function (framework/testing.md §1.1).
 
-**One secret is the workstation's rather than a checkout's: the cluster's
-kubeconfig** (`kubeconfig`). It is what `perf` and `drill` read, and what a
-`kubectl` run through `mise x` reads in every checkout, since `mise.toml` sets
-`KUBECONFIG` to the same path. Being the workstation's, it sits where a user's
-kubeconfigs sit, under the XDG configuration directory, beside the legacy
-cluster's `kube/config` and kept apart from it by its name. `credentials
-derived sync` writes it with `write`, so it has a secret's modes like any slot.
-`kubeconfig` is the one place its path is formed, and the test harness closes
-it by replacing that function, as it closes `.credentials/` by replacing
-`slots`.
+**Two secrets are the workstation's rather than a checkout's: the cluster's
+kubeconfig and its talosconfig** (`kubeconfig`, `talosconfig`), with which
+every checkout on the machine opens the one cluster. `credentials derived
+sync` writes both with `write`, so each has a secret's modes like any slot.
+
+-   **The kubeconfig** is what `perf` and `drill` read, and what a `kubectl`
+    run through `mise x` reads in every checkout, since `mise.toml` sets
+    `KUBECONFIG` to the same path. It sits where a user's kubeconfigs sit,
+    under the XDG configuration directory, beside the legacy cluster's
+    `kube/config` and kept apart from it by its name.
+-   **The talosconfig** is what `perf`, `drill` and a `talosctl` handed it by
+    `--talosconfig` read. It sits in the directory `talosctl` keeps its own
+    configuration in, `~/.talos/config`, and is kept apart from that by its
+    name.
+
+`kubeconfig` is the one place the first path is formed, and `talosconfig` the
+second. Each is a function read at each call, so that the test harness can
+close it by replacing it, as it closes `.credentials/` by replacing `slots`.
 """
 
 from __future__ import annotations
@@ -81,6 +89,13 @@ KUBECONFIG = Path('kube', 'kluster')
 
 #: That path as a reader is told it, for a listing and for a help text.
 KUBECONFIG_NAME = f'$XDG_CONFIG_HOME/{KUBECONFIG.as_posix()}'
+
+#: The workstation's talosconfig for the cluster, relative to the home
+#: directory; `talosconfig` is the path.
+TALOSCONFIG = Path('.talos', 'kluster')
+
+#: That path as a reader is told it, for a listing and for a help text.
+TALOSCONFIG_NAME = f'~/{TALOSCONFIG.as_posix()}'
 
 
 class WorkstationError(Refused):
@@ -131,6 +146,16 @@ def kubeconfig() -> Path:
     configured = os.environ.get('XDG_CONFIG_HOME', '')
     base = Path(configured) if os.path.isabs(configured) else Path.home() / '.config'
     return base / KUBECONFIG
+
+
+def talosconfig() -> Path:
+    """The workstation's talosconfig for the cluster: `~/.talos/kluster`.
+
+    Under the home directory whatever the XDG variables say, as the directory
+    `talosctl` keeps its own configuration in is. Read at each call, and
+    reached as an attribute of this module, for the reasons `kubeconfig` is.
+    """
+    return Path.home() / TALOSCONFIG
 
 
 def secret_dir(path: Path) -> Path:

@@ -5,8 +5,8 @@ slot** is a repo-relative file under `.credentials/`, git-ignored, written by a
 `credentials` command and read non-interactively afterwards — by `mise.toml`
 when it builds a `pulumi` run's environment, or by a script that needs the
 value without asking anybody for it. Every slot is one of those but the
-kubeconfig's, which is the workstation's rather than a checkout's and which
-`kluster.lib.workstation.kubeconfig` locates.
+kubeconfig's and the talosconfig's, which are the workstation's rather than a
+checkout's and which `kluster.lib.workstation` locates.
 
 The stack passphrase and the state-backend client bundle are deliberately not
 in the desktop secret store: they are read on *every* `pulumi` run by a

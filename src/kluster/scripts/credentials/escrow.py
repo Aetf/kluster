@@ -297,12 +297,13 @@ class WorkstationSlot:
     A channel of the slot map (`slots.py`), and the one type both that map and
     this register name a slot with: an escrowed row's slot is a field of its
     label here, and the map lists the label's slot rather than a second
-    address for the same file. Every slot but one is a file under the
-    checkout's git-ignored `.credentials/` (`workstation.py`), `name` its path
-    there, written by its row's own command -- `recover` for a label's. The
-    kubeconfig's is the workstation's rather than a checkout's
-    (`kluster.lib.workstation.kubeconfig`): `locate` finds it, `name` is how a
-    listing names it, and `derived sync` writes it (`slots.Row.workstation_sinks`).
+    address for the same file. A slot is a file under the checkout's
+    git-ignored `.credentials/` (`workstation.py`), `name` its path there,
+    written by its row's own command -- `recover` for a label's -- unless it
+    has a `locate`. One that does is the workstation's rather than a
+    checkout's, as the cluster's client files are (`kluster.lib.workstation`):
+    `locate` finds it, `name` is how a listing names it, and `derived sync`
+    writes it (`slots.Row.workstation_sinks`).
     """
 
     name: str
@@ -315,7 +316,7 @@ class WorkstationSlot:
     #: with no store. None for a row read by a `mise.toml` template, which
     #: opens no store, so the file is its only home.
     store: str | None = None
-    #: Where the one slot outside `.credentials/` is, looked up at each call.
+    #: Where a slot outside `.credentials/` is, looked up at each call.
     locate: Callable[[], Path] | None = None
 
     def path(self) -> Path:

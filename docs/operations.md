@@ -6743,9 +6743,8 @@ With the setup above:
 
     **Step 5: the tokens, the copies, and the chain.** `credentials derived
     sync --only kubeconfig` writes the workstation's kubeconfig and both stack
-    files (§2.5), and `tal`'s talosconfig is taken again from the
-    `talosconfig` output, as physical/gateway-cutover.md §8.1's setup
-    reads it. Then the issuer of each API server is read:
+    files (§2.5), and `credentials derived sync --only talos` the talosconfig
+    that `tal` names (credentials.md §4.4). Then the issuer of each API server is read:
 
         kub -n kube-system get pods -l k8s-app=kube-apiserver -o json | mise x -- jq -r '.items[] | "\(.spec.nodeName) \(.status.containerStatuses[0].ready) \(.spec.containers[0].command[] | select(startswith("--service-account-issuer=")))"'
 
@@ -6971,7 +6970,7 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, each from its last backup, and the history's earliest sample and rows match the baseline, or reach as far back as its retention keeps, or, after an actual loss, its earliest sample is older than the run (§3.5, pass conditions 5 and 7) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4; each trust anchor's watch, credentials.md §5.4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census), and read by the tripwire rule below; a `routine` alert when an expiry approaches, or when a renewal nobody makes has not happened |
-| **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One issue, human-run |
+| **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + the date each Talos root expires, read (credentials.md §5.5) + anything the probes can't reach | Yearly | One issue, human-run |
 
 **The peak recorder runs around every run that creates nodes or
 applies `k8s-base` from empty, from the moment `physical` holds the
@@ -7059,7 +7058,9 @@ there that stops (the alert contract below). A device's own jobs are
 watched as the census below says: the gateway's by its daily check,
 and the daily check by its check-in. One calendar act is left to the
 operator, the yearly offline day, because its steps need the offline
-kit and physical custody, which no job holds (the table above). The
+kit and physical custody, which no job holds (the table above). Its
+reading of the Talos roots' expiry needs neither, and is made there because
+no renewal moves that date, which is years away. The
 copy of the kubeconfig into `k8s-base`'s and `apps`'s configuration is
 an operator act too, since it reads `physical`'s state under
 `physical`'s passphrase, which no job but `physical`'s own holds, but it
@@ -7100,7 +7101,7 @@ reads it from outside.
 | State-backend box against the checkpoint on `main`, hourly | The cluster: the CronJob `state-backend-checkpoint` in `monitoring`, reading which box OCI has the appliance's address assigned to against the box the checkpoint on the forge's `main` records, which it fetches as a public file (state-backend.md §6). It acts on nothing on GitHub, and its key reads identifiers the committed checkpoint already publishes | The `OCI API key (address reader)`, sealed (credentials.md §3) | The family's rules (state-backend.md §6), then the cluster's check-in |
 | Each node's kernel log for a disk's failed read or write, hourly | The cluster: the CronJob `node-disk-check` in `monitoring`, asking the log store, which holds every node's kernel log (declarative/cluster-infra.md §1, item 6). One job asks for every node, so none runs on the node it watches alone | None: the store asks for none, and its policy admits the check's pod | The family's rules (§12.5), then the cluster's check-in |
 | The kubeconfig copies' expiry, `KubeconfigCopyExpiring` | The cluster: a rule vmalert evaluates against the expiry `k8s-base` reads off its own copy, `conventions.cluster.KUBECONFIG_ALERT_MARGIN` ahead of it. It holds no credential, and it watches a date in `k8s-base`'s configuration rather than the cluster it runs on (§2.5) | None: the date is the certificate's public half | The cluster's check-in |
-| The other credential expiry tripwires | Each placed by the same rule. In the cluster, the state backend's server certificate is checked by the CronJob above, the kubeconfig copies' client certificate by the rule above, and every certificate cert-manager issues by the cert-manager row above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
+| The other credential expiry tripwires | Each placed by the same rule. In the cluster, the state backend's server certificate is checked by the CronJob above, the kubeconfig copies' client certificate by the rule above, and every certificate cert-manager issues by the cert-manager row above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates, and the reading of the Talos roots' expiry, stay with the offline day | — | — |
 | etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
 | CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill`, which each database's component declares with the family's rules over it, in the database's namespace; it recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in |
 | Orphan-volume audit | The cluster (the drills above) | None | The family's rules, then the cluster's check-in |
@@ -7177,7 +7178,8 @@ decides how its date is read, in one of three shapes:
     threshold.** `KubeconfigCopyExpiring` reads the expiry off
     `k8s-base`'s kubeconfig copy (§2.5). Another certificate a stack
     holds is another row of that family, never a rule with plumbing of
-    its own.
+    its own. The Talos roots' is the exception, read by a person on the
+    yearly offline day (credentials.md §5.5).
 -   **A certificate a platform reports is read from its status.**
     `CertificateRenewalOverdue` reads each cert-manager `Certificate`'s
     renewal time and `Ready` condition (§14.1).
