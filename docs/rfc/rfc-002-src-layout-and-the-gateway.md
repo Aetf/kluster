@@ -1538,6 +1538,11 @@ once is what keeps them consistent:
     node affinity on that label. That declaration is not this document's — it is
     named here because it is the reason the label exists.
 
+    > **Updated:** 2026-12-26. This is what is built, and the class of a
+    > volume's own that stood in its place from 2026-11-28 is gone with its
+    > provisioner. The volume is `node_volume_claim`'s, over the directory the
+    > row names ([cluster/storage.md](../cluster/storage.md) §6).
+
 That path is what keeps the vendor in the physical layer: the cloud provider
 appears where the volume is created and attached, and everything above it sees a
 directory on a node.

@@ -89,7 +89,7 @@ from kluster.components.backup import KEY_VARIABLES
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
-from kluster.lib.k8s import Keeper, Resources, kept, restricted_container, restricted_pod, writer_annotations
+from kluster.lib.k8s import Keeper, Resources, kept, restricted_container, restricted_pod
 from kluster.lib.monitoring.jobs import APISERVER_JOB, AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB, HATH_JOB
 from kluster.lib.monitoring.vmsingle import METRICS_STORES, VMSINGLE_PORT, stack_fullname, vmsingle_workload
 
@@ -526,7 +526,7 @@ def store_pod() -> dict[str, object]:
     """
     return {
         **_CONSTRAINTS.pod_fields_json(),
-        'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL))},
+        'podMetadata': {'annotations': dict(conventions.ETCD_DISK_WRITER.pod_annotation)},
         'securityContext': {'fsGroup': STORE_GROUP, 'fsGroupChangePolicy': 'OnRootMismatch'},
     }
 

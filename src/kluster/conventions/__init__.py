@@ -201,10 +201,10 @@ node volume
     A block volume attached to a node (`cloud.NODE_VOLUMES`,
     `cloud.NodeVolumeEntry`; rfc-002 §3.1). What it is for belongs to whatever
     claims it, so an entry is named after its claimant and the type is not;
-    that name is also its dataset's identity on the node, its mount path, its
-    node label and its storage class (`cloud.node_volume_mount`,
-    `cloud.NODE_VOLUME_LABEL`, `cluster.node_volume_class`). The entry also
-    says where in the mount the dataset lies (`cloud.node_volume_directory`).
+    that name is also its dataset's identity on the node, its mount path and
+    its node label (`cloud.node_volume_mount`, `cloud.NODE_VOLUME_LABEL`). The
+    entry also says where in the mount the dataset lies
+    (`cloud.node_volume_directory`).
 
 thin pool
     The LVM thin pool that claims of the classes `local` and `local-clone`
@@ -352,9 +352,6 @@ from kluster.conventions.cluster import (
     KUBEPRISM_PORT,
     KUBESPAN_MTU,
     LB_POOL_LABEL,
-    LOCAL_PATH_NAMESPACE,
-    LOCAL_PATH_ROOT,
-    LOCAL_PATH_VOLUME,
     MAIL_SENDER_LABEL,
     MANAGEMENT_PORTS,
     MAY_BE_EMPTY,
@@ -373,7 +370,6 @@ from kluster.conventions.cluster import (
     RETENTION_LABEL,
     SC_LOCAL,
     SC_LOCAL_CLONE,
-    SC_LOCAL_PATH,
     SC_NAS,
     SC_NODE_VOLUME,
     SCRAPER,
@@ -402,7 +398,6 @@ from kluster.conventions.cluster import (
     Site,
     TalosGrant,
     Transports,
-    node_volume_class,
 )
 from kluster.conventions.dns import (
     ALL_ZONES,
@@ -589,9 +584,6 @@ __all__ = (
     'LABEL_DOMAIN',
     'LAN_POOL',
     'LB_POOL_LABEL',
-    'LOCAL_PATH_NAMESPACE',
-    'LOCAL_PATH_ROOT',
-    'LOCAL_PATH_VOLUME',
     'MAIL_SENDER_LABEL',
     'MANAGEMENT_PORTS',
     'MAY_BE_EMPTY',
@@ -632,7 +624,6 @@ __all__ = (
     'SCRAPER',
     'SC_LOCAL',
     'SC_LOCAL_CLONE',
-    'SC_LOCAL_PATH',
     'SC_NAS',
     'SC_NODE_VOLUME',
     'SEALING_CERTIFICATE',
@@ -704,7 +695,6 @@ __all__ = (
     'gateway',
     'hosts',
     'max_age',
-    'node_volume_class',
     'node_volume_directory',
     'node_volume_mount',
     'overlay',

@@ -12,8 +12,11 @@ itself, under the name its containers mount it by, and states none of this:
     it. The hold of the GPU a pod requests is written beside them;
 -   for a `Claim`, **the user it runs as**, which its movers share, **the
     label** a restore's mover finds the pod's node by, on the template alone,
-    since a workload's selector cannot change, and **the blockio class** of a
-    claim on a node's shared disk.
+    since a workload's selector cannot change, and **the blockio class**
+    `conventions.ETCD_DISK_WRITER`, which caps what the pod writes to the
+    disk etcd shares where its node is a control plane (cluster/nodes.md
+    §1.2). A node volume and the NAS are disks of their own, so the pod of
+    another kind of claim is in no class.
 
 So the constraints a component writes are the ones it declares, and it writes
 them once. `pod`'s first parameter takes them and has no default: a pod that
@@ -31,6 +34,7 @@ from collections.abc import Mapping, Sequence
 
 import pulumi_kubernetes as k8s
 
+from kluster import conventions
 from kluster.components.apps import GPU_HOLD
 from kluster.components.apps.storage import Claim, NasClaim, NodeVolumeClaim
 from kluster.components.gpu import GpuPodFields, GpuRequest
@@ -116,7 +120,7 @@ def pod(
     return k8s.core.v1.PodTemplateSpecArgs(
         metadata=k8s.meta.v1.ObjectMetaArgs(
             labels={**labels, **(claim.pod_labels if claim else {})},
-            annotations=dict(claim.pod_annotations) if claim else None,
+            annotations=dict(conventions.ETCD_DISK_WRITER.pod_annotation) if claim else None,
         ),
         spec=k8s.core.v1.PodSpecArgs(
             automount_service_account_token=False,

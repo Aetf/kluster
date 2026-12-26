@@ -1,3 +1,0 @@
-#!/bin/sh
-set -eu
-mkdir -m 0700 -p "$VOL_DIR"

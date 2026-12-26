@@ -189,7 +189,7 @@ from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.pod import pod
-from kluster.components.apps.storage import NodeVolumeClaim, claim, node_volume_claim, off
+from kluster.components.apps.storage import NodeVolumeClaim, node_volume_claim
 from kluster.components.monitoring.rules import COUNT, TARGET_DOWN_PENDING, AlertRule, chinese, counted
 from kluster.conventions.alert import Citation, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
@@ -504,20 +504,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
 
         self.login = sealed_value(f'{name}-login', PORTED, ciphertext=login, opts=in_namespace)
         self.cache = node_volume_claim(f'{name}-cache', 'cache', CACHE_VOLUME, namespace=NAMESPACE, opts=in_namespace)
-        # A claim of the node volume's `local-path` class, bound, or bound at its
-        # first mount, to a volume over the same data. No pod mounts it: while
-        # it is declared, the pods can be put on it instead of `self.cache`,
-        # with no data to copy.
-        _ = claim(
-            f'{name}-cache',
-            'cache',
-            50,
-            off("a slice of the H@H network's archive, whose redundancy is the network it came from"),
-            namespace=NAMESPACE,
-            uid=USER,
-            storage_class=conventions.node_volume_class(CACHE_VOLUME),
-            opts=in_namespace,
-        )
         self.deployment = k8s.apps.v1.Deployment(
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(
