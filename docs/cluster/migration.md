@@ -737,10 +737,12 @@ spends its way back (rfc-008 §5.9).
     on the wave's issue, with the times operations.md §8.6 asks for. The
     steps, in order:
     1.  **Ahead of the sitting**, three pull requests are reviewed and
-        wait unmerged, each built on the one before: the land, the merge
-        that sets seedwatch live, and the cut. The API key both pods read
-        is sealed (credentials.md §4), and the change that holds the
-        host's units stopped is written and not committed.
+        wait unmerged: the land, and two that are each built on it, the
+        merge that sets seedwatch live and the cut. Nothing in the queue
+        holds the order of those two, so each is queued only at its own
+        step, and the cut only once step 8 has held. The API key both
+        pods read is sealed (credentials.md §4), and the change that
+        holds the host's units stopped is written and not committed.
     2.  **The head's readings**, while the legacy client runs:
         -   the server's release on the host, against its pin in
             `Pulumi.yaml`. A later release on the host moves the pin
@@ -880,12 +882,25 @@ spends its way back (rfc-008 §5.9).
         reads `dry_run = false` and seedwatch's next pass has run on it.
         Where the reports differ, the merge does not follow: the wave
         stops here, with seedwatch still on `dry_run`.
+
+        From that merge's deploy on, seedwatch deletes: a torrent it reaps
+        loses its files, wherever the server keeps them, unless another
+        torrent holds them. A restore of the server's claim takes the
+        torrents' tags back to its copy, and operations.md §3.8 says what
+        is done before seedwatch acts on them.
     9.  **The cut** is one merge: the `bt` and `seedwatch` rows, the last
         of `LEGACY_VHOSTS`, behind `physical`'s gate, which the operator
         approves. No name those rows answered then resolves at home, and
         `gateway-health --certificates`, run on the device, names the
         primary zone alone. The operator re-enters each bookmark and
         client that held one of those names.
+
+        The gateway's proxy restarts in that run. It also serves the
+        controller's console and both resolvers' interfaces at their
+        names, and none of these answers until its machine is back. The
+        resolvers do not restart with it. A run of `check-gateway` that
+        meets the restart, between 08:23 and 08:33 on the homelab host's
+        clock, mails a finding on a certificate.
     10. **The soak** (rfc-008 §5.9) also reads a torrent the new server
         completed, with its hard link in the library, the trackers that
         step 7 found not contacted, and the first nightly copy of each
