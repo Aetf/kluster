@@ -894,16 +894,16 @@ issue.** That sentence is a definition, not a list: a rule is
 reaches the phone by default.
 
 A `routine` alert's issue is deduplicated by alert identity (one
-issue per alert; body = summary and reading, start, playbook link,
-labels) and closed by the
+issue per alert; body = summary, meaning, first step, reading, start,
+playbook link, labels) and closed by the
 human as the playbook completes. The issue is the durable form of the
 alert: it tracks that the response actually happened, and **it is
 also the notification, by e-mail, with no SMTP credential anywhere**.
 GitHub mails an issue's creation, a comment and a reopening, and no
 rewrite of a title or a body, so a firing after the first is commented
 on its issue, once, by the issue receiver's commenter (below), with the
-head of the body: the summary and the reading, the start and the
-playbook. Each firing of an alert is thereby mailed, its first as the
+head of the body: everything above the labels. Each firing of an alert
+is thereby mailed, its first as the
 new issue and every later one as a comment; a resolve is mailed by
 neither, since the response it asks for outlives it and the title
 shows it.

@@ -31,13 +31,14 @@ alert it posts here by every label (`components.monitoring.receiver_spec`),
 so each post carries one alert and its group's labels are that alert's.
 
 **The issue reads the alert alone** (operations.md §4 says what it
-carries, cluster/architecture.md §4.3 why). `TITLE_TEMPLATE` reads the
-alert's name, its summary and its status, none of which moves while the
-alert fires. `BODY_TEMPLATE` reads the summary, the reading, the start,
-the playbook and every label, and reads the reading only under `with`,
-since a rule may declare none. After the playbook it renders the firing's
-marker, the start in UTC to the second inside an HTML comment, which the
-commenter keys a firing's comment by and copies the body up to
+carries, cluster/architecture.md §4.3 why), in Chinese, the language of the
+alert's own texts. `TITLE_TEMPLATE` reads the alert's name, its summary and
+its status, none of which moves while the alert fires. `BODY_TEMPLATE` reads
+the summary, the meaning, the first step, the reading, the start, the
+playbook with its address and every label, and reads the reading only under
+`with`, since a rule may declare none. After the playbook's link it renders the
+firing's marker, the start in UTC to the second inside an HTML comment, which
+the commenter keys a firing's comment by and copies the body up to
 (`commenter.firing_marker`). Neither reads a time of writing, nor the
 address alertmanager gives itself, a Service of the cluster's, which opens
 nowhere a reader is. The receiver
@@ -150,32 +151,42 @@ _PROGRAM_MODE = 0o444
 #: order, so one label set renders one id.
 ALERT_ID_TEMPLATE = '{{ json .Payload.GroupLabels }}'
 
-#: The issue's title: `<summary> (<alertname>)`, and `<summary> (<alertname>,
-#: resolved)` once the alert resolves (cluster/architecture.md §4.3 says why it
-#: opens with the summary).
+#: The issue's title: `<summary>（<alertname>）`, and
+#: `<summary>（<alertname>，已恢复）` once the alert resolves
+#: (cluster/architecture.md §4.3 says why it opens with the summary).
 TITLE_TEMPLATE = (
-    '{{ .Payload.CommonAnnotations.summary }} ({{ .Payload.CommonLabels.alertname }}'
-    '{{ if eq (print .Payload.Status) "resolved" }}, resolved{{ end }})\n'
+    '{{ .Payload.CommonAnnotations.summary }}（{{ .Payload.CommonLabels.alertname }}'
+    '{{ if eq (print .Payload.Status) "resolved" }}，已恢复{{ end }}）\n'
 )
 
-#: The issue's body: the summary and the reading on its first line, then when
-#: the alert started, in UTC, the playbook as a link to its document, the
-#: firing's marker, and every label. The reading is read only under `with`: a
-#: rule without one renders no `reading` annotation, and Go's template prints a
-#: missing key as `<no value>`. The marker is the start in UTC to the second,
-#: hidden, in the form `commenter.firing_marker` writes, and everything above it
-#: is what the commenter copies into a recurrence's comment.
+#: The issue's body: the summary, what the fault means, and the first step, a
+#: paragraph each; then the reading, when the alert started, in UTC, and the
+#: link to its playbook, on one line; then the firing's marker, and every
+#: label. The reading is read only under `with`: a rule without one renders no
+#: `reading` annotation, and Go's template prints a missing key as
+#: `<no value>`. The link names the playbook's section, since its address is
+#: the document's, and the document as well where that is not operations.md,
+#: which holds most of them. The marker is the start in UTC to the second,
+#: hidden, in the form `commenter.firing_marker` writes, and everything above
+#: it is what the commenter copies into a recurrence's comment.
 BODY_TEMPLATE = """\
 {{- $payload := .Payload -}}
-{{ $payload.CommonAnnotations.summary }}{{ with $payload.CommonAnnotations.reading }} · {{ . }}{{ end }}
+{{- $operations := "docs/operations.md " -}}
+**{{ $payload.CommonAnnotations.summary }}**
+
+{{ $payload.CommonAnnotations.meaning }}
+
+**先做**：{{ $payload.CommonAnnotations.first_step }}
 {{ range $payload.Alerts }}
-Started at {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}.
-{{ end }}
-Playbook: [{{ $payload.CommonAnnotations.playbook }}]({{ $payload.CommonAnnotations.playbook_url }})
-{{ range $payload.Alerts }}
+{{ with $payload.CommonAnnotations.reading }}{{ . }} · {{ end -}}
+开始于 {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }} · [处理步骤
+{{- with $payload.CommonAnnotations.playbook }} {{ if and (ge (len .) (len $operations)) (eq (slice . 0 (len $operations)) $operations) -}}
+{{ slice . (len $operations) }}{{ else }}{{ . }}{{ end }}{{ end -}}
+]({{ $payload.CommonAnnotations.playbook_url }})
+
 <!-- firing {{ .StartsAt.UTC.Format "2006-01-02T15:04:05Z" }} -->
 {{ end }}
-Labels:
+标签：
 {{ range $name, $value := $payload.CommonLabels }}
 - `{{ $name }}`: `{{ $value }}`
 {{- end }}

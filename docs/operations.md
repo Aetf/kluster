@@ -392,7 +392,7 @@ branch on `main`, which drops every commit renovate did not write.
     still lists both extensions.
 
     Each node's reboot raises `NodeBooted` (§3): an issue per node, closed
-    once it reads `resolved`.
+    once it reads `已恢复`.
 
     **Each node is read before the next is upgraded, and a reading that
     fails stops the rollout**, the nodes not yet upgraded staying on the
@@ -2278,9 +2278,9 @@ of its evaluations, 80 seconds, within the 15 minutes.
 within the 15 minutes keeps the alert firing, and alertmanager posts a
 firing alert again only at its repeat interval, four hours. It posts an
 alert's end up to five minutes late, and a boot before that post counts
-as the same firing too. So the issue stays open, not `resolved`, with the
+as the same firing too. So the issue stays open, not `已恢复`, with the
 reading of its first boot, and nothing on it says that the node booted
-again. An issue that still does not read `resolved` 25 minutes after the
+again. An issue that still does not read `已恢复` 25 minutes after the
 time its reading gives is such a loop, and step 4 shows every boot.
 
 **What it does not see**: a boot that is first scraped more than 15
@@ -2346,7 +2346,7 @@ With the setup above:
     for the others. A control plane that goes on looping is given up by
     §3.1, and the worker by §3.2. A loop that never gets as far as the
     node exporter is `NodeNotReady`'s.
-5.  **Close once the title reads `resolved`**, within about 20 minutes
+5.  **Close once the title reads `已恢复`**, within about 20 minutes
     of the node's last boot, and not before. A boot that follows while the
     alert still fires posts nothing, so an issue closed too early stays
     closed through it. A node that is `Ready` again after one boot has
@@ -7172,18 +7172,21 @@ contract the issues and the Home Assistant side are built against:
     hash, and takes the newest as the alert's issue: it opens one where
     none holds it, rewrites the title and body of the one that does, and
     reopens it when the alert fires while it is closed. Each issue is
-    labeled `alert`. Its title is `<summary> (<alertname>)`, and
-    `<summary> (<alertname>, resolved)` once the alert resolves: it opens
+    labeled `alert`, and is in Chinese, both the alert's own texts and
+    what the templates write beside them. Its title is `<summary>（<alertname>）`, and
+    `<summary>（<alertname>，已恢复）` once the alert resolves: it opens
     with who is in trouble and what is wrong, so the subject line of
     GitHub's mail of it names them right after the repository's name;
     it names the alert after them, and stays the same at every repeat
     (architecture.md §4.3 says why the summary comes first). Its
-    body opens on the summary with the alert's `reading` beside it,
-    `<summary> · <reading>`, or on the summary alone where the alert has
-    none; then when the alert started, in UTC; then the playbook, linked
-    to its document by the alert's `playbook_url`; then the firing's
+    body opens on the summary; then the alert's `meaning`; then its
+    `first_step`, after `先做：`; then, on one line, its `reading`, where
+    it has one, when it started, in UTC, after `开始于`, and its playbook,
+    a link to the alert's `playbook_url` that names the section,
+    `处理步骤 §13.1`, and the document before it where that is not this
+    one; then the firing's
     marker, `<!-- firing <start> -->`, the start in UTC to the second,
-    which no rendered page shows; then every label. It
+    which no rendered page shows; then every label, under `标签：`. It
     holds no time of writing, so a repeat rewrites it to the text it
     holds unless the reading has moved, and the issue shows the reading
     of the latest post. GitHub's mail of a new issue is that title and
@@ -7202,10 +7205,11 @@ contract the issues and the Home Assistant side are built against:
     written the issue, it comments on it where the post is a firing, other than a check-in,
     that started after the issue was opened, and no comment yet holds
     that firing's marker. The comment is the body up to and including
-    that marker: the summary and the reading, the start and the playbook,
-    and none of the labels or the hash below them. GitHub mails it under the title the
+    that marker: the summary, the meaning, the first step, the reading,
+    the start and the playbook, and none of the labels or the hash below
+    them. GitHub mails it under the title the
     receiver has just written, so a firing of an alert whose issue was
-    left open under `resolved` is mailed with the alert's present
+    left open under `已恢复` is mailed with the alert's present
     reading, and one whose issue was closed is mailed twice, as the
     reopening and as the comment. A repeat of one firing, the first
     firing, whose new issue is the mail, and a resolve comment nothing.

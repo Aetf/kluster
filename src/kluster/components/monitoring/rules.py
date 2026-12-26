@@ -7,8 +7,9 @@ raised it (cluster/architecture.md §4.3). Home Assistant's intake for
 alertmanager and the issue receiver read them off each alert (operations.md
 §4). Beside them every rule renders `playbook_url`, the address of the
 playbook's document on the forge (`playbook_url`), which the issue receiver
-links the playbook to: its templates can render a field but not split one
-into a path and a section. The types below are
+links the playbook to: its templates can take a known document off a
+citation, as the link's text does, but not split any citation into a path and
+a section. The types below are
 what makes a rule without one impossible to write: `AlertRule` has no default
 for any of the three, the tier is the census's enumeration, and a playbook is
 a document and a section, which `tests/test_monitoring.py` resolves against

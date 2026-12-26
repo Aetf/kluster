@@ -222,8 +222,8 @@ def test_the_issue_carries_every_value_its_alert_has_and_its_title_opens_with_th
     """For every set of annotations a rule carries, both templates render, and the issue shows what the alert says.
 
     The body holds every annotation's value, apart from the subject, which
-    the summary opens with, and the meaning and the first step, which the
-    issue does not print, and every label's; neither holds `<no value>`.
+    the summary opens with, and the playbook's citation, which the link
+    names in a form of its own, and every label's; neither holds `<no value>`.
     The title opens with the summary (cluster/architecture.md §4.3 says
     why), and names the alert and, once it resolves, that it has.
     """
@@ -234,7 +234,7 @@ def test_the_issue_carries_every_value_its_alert_has_and_its_title_opens_with_th
         assert NO_VALUE not in title, f'{alert}: {title}'
         assert NO_VALUE not in body, f'{alert}: {body}'
         for name, value in rule['annotations'].items():
-            if name not in ('subject', 'meaning', 'first_step'):
+            if name not in ('subject', 'playbook'):
                 assert value in body, f'{alert}: the body does not show its {name}, {value!r}: {body}'
         for name, value in payload(rule, status)['commonLabels'].items():
             assert value in body, f'{alert}: the body does not show its label {name}, {value!r}: {body}'
@@ -242,7 +242,29 @@ def test_the_issue_carries_every_value_its_alert_has_and_its_title_opens_with_th
         assert title.startswith(summary), f'{alert}: {title}'
         named = title.removeprefix(summary)
         assert rule['alert'] in named, f'{alert}: {title}'
-        assert ('resolved' in named) == (status == 'resolved'), f'{alert}: {title}'
+        assert ('已恢复' in named) == (status == 'resolved'), f'{alert}: {title}'
+
+
+@pytest.mark.timeout(RENDER_TIMEOUT)
+@pytest.mark.parametrize(
+    ('playbook', 'named'),
+    [
+        ('docs/operations.md §13.1', '§13.1'),
+        ('docs/physical/homelab-host.md §7.1', 'docs/physical/homelab-host.md §7.1'),
+        ('docs/a.md §1', 'docs/a.md §1'),
+    ],
+    ids=['operations.md', 'another document', 'a shorter one'],
+)
+def test_the_link_names_the_playbooks_section_and_its_document_where_that_is_not_operations(
+    kinds: Sequence[Mapping[str, Any]], receiver: Path, playbook: str, named: str, tmp_path: Path
+) -> None:
+    """The link's address is the document's alone, so its text is what says where in it the entry is."""
+    post = payload(kinds[0], 'firing')
+    post['commonAnnotations']['playbook'] = playbook
+
+    body = rendered_once(receiver, tmp_path / 'body', issues.BODY_TEMPLATE, post)
+
+    assert f' · [处理步骤 {named}]({post["commonAnnotations"]["playbook_url"]})\n' in body
 
 
 @pytest.mark.timeout(RENDER_TIMEOUT)
@@ -269,8 +291,8 @@ def test_the_body_holds_the_marker_the_commenter_reads_after_what_a_comment_copi
     """The body renders the post's start as the commenter reads it, and the commenter's head of the body ends there.
 
     alertmanager posts a start to the nanosecond, in any offset; the marker is
-    its second in UTC. The head holds the summary and the playbook, and none of
-    the labels after them.
+    its second in UTC. The head holds what the alert says and the playbook's
+    address, and none of the labels after them.
     """
     rule = kinds[0]
     post = payload(rule, 'firing')
@@ -283,6 +305,7 @@ def test_the_body_holds_the_marker_the_commenter_reads_after_what_a_comment_copi
     head = commenter.head(body, marker)
 
     assert head is not None, body
-    assert head.startswith(rule['annotations']['summary'])
-    assert rule['annotations']['playbook'] in head
-    assert 'Labels:' not in head
+    for name in ('summary', 'meaning', 'first_step', 'playbook_url'):
+        assert rule['annotations'][name] in head, f'{name}: {head}'
+    assert '`alertname`' in body
+    assert '`alertname`' not in head
