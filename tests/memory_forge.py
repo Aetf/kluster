@@ -29,6 +29,7 @@ import pytest
 
 from kluster.scripts.dispatch import brief, claim, ledger, merge, record, train
 from kluster.scripts.dispatch.forge import (
+    CODE,
     LEDGER,
     MAIN,
     QUEUE,
@@ -273,6 +274,40 @@ class MemoryForge:
         if number not in self.requests:
             raise Gone('Not Found (HTTP 404)')
         return self.requests[number]
+
+    def open_pull(self, *, head: str, title: str, body: str, base: str = MAIN) -> str:
+        number = max((*self.requests, *(p.number for p in self.pulls_)), default=0) + 1
+        pull = PullRequest(
+            number=number,
+            title=title,
+            body=body,
+            state='OPEN',
+            branch=head,
+            head='',
+            base=self.main_head,
+            comments=(),
+            into=base,
+            author=ACCOUNT,
+        )
+        self.requests[number] = pull
+        self.pulls_.append(Pull(number=number, body=body, files=frozenset(), by_bot=False))
+        self._wrote(f'open pull request #{number}')
+        return f'https://github.com/{CODE}/pull/{number}'
+
+    def edit_pull(self, number: int, *, title: str | None = None, body: str | None = None) -> str:
+        if number not in self.requests:
+            raise Gone('Not Found (HTTP 404)')
+        held = self.requests[number]
+        updated = replace(
+            held,
+            title=held.title if title is None else title,
+            body=held.body if body is None else body,
+        )
+        self.requests[number] = updated
+        if body is not None:
+            self.pulls_ = [replace(p, body=body) if p.number == number else p for p in self.pulls_]
+        self._wrote(f'edit pull request #{number}')
+        return f'https://github.com/{CODE}/pull/{number}'
 
     def main(self) -> str:
         return self.main_head

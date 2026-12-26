@@ -14,17 +14,20 @@
     dispatch merge --land
     dispatch hold <issue> (<why> | --lift [<why>])
     dispatch push <branch> [--drop]
+    dispatch pr open --head <branch> --title <title> --body-file <file>
+    dispatch pr edit <pr> [--title <title>] [--body-file <file>]
     dispatch say <to> (<text> | --body-file <file>)
     dispatch listen --minutes <n> [--place <place> | --keep <directory>]
 
-Run from the dispatcher's checkout, `push` from the workspace its work is in,
-under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on `PATH`.
-`claim`, `abandon`, `merge`, `hold`, `say` and `listen` name the dispatcher by
-`DISPATCH_SESSION`, which the session sets to a text of its own, and refuse
-without it, while `status` says then nothing of what the session holds. Every command that
-asks a model gate (`gates/`) asks with the key the register files for them, and
-nothing else here reads it: today `gates` and `gates calibrate`, and `claim`,
-which asks about the brief. docs/framework/dispatch.md is the protocol.
+Run from the dispatcher's checkout — `push` from the workspace its work is in,
+and `pr` from either — under `mise x uv -- uv run`, which puts the pinned `gh`
+and `jj` on `PATH`. `claim`, `abandon`, `merge`, `hold`, `say` and `listen`
+name the dispatcher by `DISPATCH_SESSION`, which the session sets to a text of
+its own, and refuse without it, while `status` says then nothing of what the
+session holds. Every command that asks a model gate (`gates/`) asks with the
+key the register files for them, and nothing else here reads it: today `gates`
+and `gates calibrate`, and `claim`, which asks about the brief.
+docs/framework/dispatch.md is the protocol.
 """
 
 from __future__ import annotations
@@ -52,6 +55,7 @@ from . import (
     hooks,
     ledger,
     merge,
+    pr,
     prcheck,
     products,
     push,
@@ -144,9 +148,9 @@ def build_parser() -> argparse.ArgumentParser:
         'gates',
         help="check a pull request's content against its dispatch, and ask the model gates about it",
         description=(
-            'Check a pull request: its paths, its host names and its sweep, then the model gates its paths '
-            'trigger, whose findings it posts in one comment (model-gates.md §2.1). The steps below keep the model '
-            'gates honest.'
+            'Check a pull request: its description, its paths, its host names and its sweep, then the model gates its '
+            'paths trigger, whose findings it posts in one comment (model-gates.md §2.1). The steps below keep the '
+            'model gates honest.'
         ),
         usage='dispatch gates <pr> | calibrate <gate> | harvest <pr>... | appeal <pr> <report>',
     )
@@ -257,6 +261,37 @@ def build_parser() -> argparse.ArgumentParser:
     _ = pushing.add_argument(
         '--drop', action='store_true', help='let the commits go that a refusal says the push takes off the forge'
     )
+    pulling = commands.add_parser(
+        'pr',
+        help='open or edit a pull request of the code repository',
+        description=(
+            'Open a pull request into `main` or edit an open one over REST, holding its title and description to '
+            "its dispatch's rules before writing (dispatch.md §2.1)."
+        ),
+    )
+    pr_steps = pulling.add_subparsers(dest='pr_command', required=True)
+    opening = pr_steps.add_parser(
+        'open',
+        help='open a pull request from a branch into main',
+        description=(
+            "Validate the branch's live dispatch, RFC title prefix and §1.1 description form, then open the pull "
+            'request into `main` and print its URL.'
+        ),
+    )
+    _ = opening.add_argument('--head', required=True, help='the branch the brief names')
+    _ = opening.add_argument('--title', required=True)
+    _ = opening.add_argument('--body-file', type=Path, required=True)
+    editing = pr_steps.add_parser(
+        'edit',
+        help="edit an open pull request's title or description",
+        description=(
+            "Validate the provided fields against the pull request's live dispatch, then update the pull request "
+            'and print its URL.'
+        ),
+    )
+    _ = editing.add_argument('pr', type=int)
+    _ = editing.add_argument('--title')
+    _ = editing.add_argument('--body-file', type=Path)
     saying = commands.add_parser(
         'say',
         help='write to the other dispatcher sessions, or on an issue or a pull request',
@@ -415,6 +450,14 @@ def _run(args: argparse.Namespace) -> int:
         print(push.push(workstation.repo_root(), args.branch, drop=args.drop), flush=True)
         return DONE
     forge = Gh()
+    if args.command == 'pr':
+        if args.pr_command == 'open':
+            url = pr.open_pull(forge, head=args.head, title=args.title, body=Path(args.body_file).read_text())
+        else:
+            body = Path(args.body_file).read_text() if args.body_file is not None else None
+            url = pr.edit_pull(forge, args.pr, title=args.title, body=body)
+        print(url, flush=True)
+        return DONE
     if args.command == 'file':
         log.info(
             'filed %s',

@@ -195,7 +195,10 @@ STATES: dict[str, tuple[Callable[[MemoryForge], object], Sequence[str]]] = {
     'claimed-on-the-branch-of-another-issues-landing': (_elsewhere, [f'`dispatch push {BRANCH}`']),
     'claimed-again-once-its-branch-had-landed': (_again, [f'`dispatch push {BRANCH}`']),
     'its-pull-request-in-another-repository': (_opened_elsewhere, [f'{CODE} has no branch of that name']),
-    'pushed': (_pushed, ['2026-12-24 12:00', f'`gh pr create --repo {CODE} --head {BRANCH} ']),
+    'pushed': (
+        _pushed,
+        ['2026-12-24 12:00', f'`dispatch pr open --head {BRANCH} --title <title> --body-file <file>`'],
+    ),
     'open': (_open, [f'`dispatch gates {PULL}`', f'`dispatch claim {ISSUE} <brief>`']),
     'under-review': (_dispatched, ['its reviewer', HEAD[:12]]),
     'pushed-again-after-its-review': (_fixed, ['its reviewer', FIXED[:12]]),

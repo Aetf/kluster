@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import process_sessions
 import pytest
 from memory_forge import MemoryForge, repositories
 from memory_forge import run as run_cmd
@@ -331,6 +333,57 @@ def test_a_pull_request_on_a_branch_no_record_names_is_refused(
     ran = _run(monkeypatch, capsys, 'pr-create', _bash(command, cwd=tmp_path), forge, repository)
     assert ran.denied is not None
     assert BRANCH in ran.denied
+
+
+def test_pr_create_refuses_bad_rfc_title_prefix_and_ambiguous_design_beside_builder(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    forge: MemoryForge,
+    repository: Repository,
+) -> None:
+    rfc_brief = tmp_path / 'briefs' / f'{WORKSPACE}-rfc.md'
+    rfc_brief.parent.mkdir(exist_ok=True)
+    _ = rfc_brief.write_text(
+        f'---\nissue: {SLICE}\nrole: builder\ndone: The blog merges.\n'
+        f'owned: [src/kluster/components/apps/blog/]\ncloses: true\n'
+        f'rfc: rfc-008 slice 12\nworkspace: {WORKSPACE}\nbranch: {BRANCH}\n---\n\nBuild the blog.\n'
+    )
+    _claimed(forge, rfc_brief)
+    body_path = tmp_path / 'body.md'
+    _ = body_path.write_text(f'Closes Aetf/kluster-ops#{SLICE}\n{_SECTIONS}')
+
+    bad_title = f'gh pr create --repo Aetf/kluster --head {BRANCH} --title "the blog" --body-file {body_path}'
+    refused = _run(monkeypatch, capsys, 'pr-create', _bash(bad_title, cwd=tmp_path), forge, repository)
+    assert refused.denied is not None
+    assert 'rfc-008 slice 12:' in refused.denied
+
+    good_title = (
+        f'gh pr create --repo Aetf/kluster --head {BRANCH} --title "rfc-008 slice 12: the blog" --body-file {body_path}'
+    )
+    assert _run(monkeypatch, capsys, 'pr-create', _bash(good_title, cwd=tmp_path), forge, repository) == Ran(
+        hooks.RAN, None, ''
+    )
+
+    design_brief = tmp_path / 'briefs' / 'd-s12.md'
+    _ = design_brief.write_text(
+        f'---\nissue: {SLICE}\nrole: design\ndone: The design merges.\n'
+        f'owned: [docs/rfc/]\ncloses: true\nworkspace: d-s12\nbranch: {BRANCH}\n---\n\nWrite the design.\n'
+    )
+    _claimed(forge, design_brief)
+    ambiguous = _run(monkeypatch, capsys, 'pr-create', _bash(good_title, cwd=tmp_path), forge, repository)
+    assert ambiguous.denied is not None
+    assert WORKSPACE in ambiguous.denied
+    assert 'd-s12' in ambiguous.denied
+
+
+def test_importing_hooks_keeps_status_and_anthropic_unloaded() -> None:
+    script = (
+        'import sys, kluster.scripts.dispatch.hooks; '
+        'loaded = [m for m in ("kluster.scripts.dispatch.status", "anthropic") if m in sys.modules]; '
+        'assert not loaded, loaded'
+    )
+    _ = process_sessions.run([sys.executable, '-c', script], text=True, check=True, timeout=30)
 
 
 @pytest.mark.parametrize(

@@ -510,3 +510,45 @@ def test_a_file_the_change_deletes_is_no_host_name(tmp_path: Path, repository: P
     )
 
     assert _findings(report, Check.HOSTS) == []
+
+
+def test_gates_reports_description_form_findings_under_check_description(tmp_path: Path, repository: Path) -> None:
+    base = _commit(repository, BASE)
+    tip = _commit(repository, {'docs/operations.md': OPERATIONS.replace('What step 3.5 does.', 'What step 3.5 now.')})
+    git = Git(repository)
+
+    # Valid description produces no Check.DESCRIPTION findings.
+    forge = _claimed(tmp_path, '[docs/operations.md#§3.5]')
+    valid_body = BODY.format(sweep=SWEEP, extra='')
+    forge.requests[PULL] = PullRequest(PULL, 'docs: runbook', valid_body, 'OPEN', BRANCH, tip, base, ())
+    assert _findings(prcheck.gates(forge, git, PULL), Check.DESCRIPTION) == []
+
+    # Missing required section and wrong ledger keyword both report under Check.DESCRIPTION.
+    bad_body = valid_body.replace(f'Closes Aetf/kluster-ops#{ISSUE}', f'Refs Aetf/kluster-ops#{ISSUE}').replace(
+        '## Live\n\nNot provider-facing.\n', ''
+    )
+    forge.requests[PULL] = PullRequest(PULL, 'docs: runbook', bad_body, 'OPEN', BRANCH, tip, base, ())
+    findings = _findings(prcheck.gates(forge, git, PULL), Check.DESCRIPTION)
+    assert any(f'Closes Aetf/kluster-ops#{ISSUE}' in finding for finding in findings)
+    assert any('## Live' in finding for finding in findings)
+
+    # A recorded dispatch with `closes: None` reports under Check.DESCRIPTION.
+    no_closes = MemoryForge()
+    no_closes.add(ISSUE, 'area/docs', 'kind/task')
+    front = brief.FrontMatter(
+        issue=ISSUE,
+        role=brief.Role.BUILDER,
+        done='The runbook merges.',
+        owned=(OwnedPath.parse('docs/operations.md#§3.5'),),
+        closes=None,
+        rfc=None,
+        workspace=None,
+        branch=BRANCH,
+        pr=None,
+    )
+    no_closes.comment(ISSUE, record.Record(event=record.Event.CLAIM, session=SESSION, front=front, start=True).render())
+    no_closes.relabel(ISSUE, add=[ledger.CLAIMED])
+    no_closes.requests[PULL] = PullRequest(PULL, 'docs: runbook', valid_body, 'OPEN', BRANCH, tip, base, ())
+    assert _findings(prcheck.gates(no_closes, git, PULL), Check.DESCRIPTION) == [
+        f'the record of #{ISSUE} says nothing of `closes`'
+    ]

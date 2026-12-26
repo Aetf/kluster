@@ -62,6 +62,8 @@ class _GitHub:
     refusing: int = 0
     #: When each comment is written, and each label goes on: the clock its users wait on.
     clock: Clock = field(default_factory=Clock)
+    #: Every write request's (method, path, payload) as received.
+    writes: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list[tuple[str, str, dict[str, Any]]])
 
     def __post_init__(self) -> None:
         self.issue(ISSUE, 'area/cluster', 'kind/task')
@@ -188,6 +190,19 @@ class _GitHub:
         return self.answers.get(path)
 
     def _write(self, method: str, path: str, sent: dict[str, Any]) -> Any:
+        self.writes.append((method, path, sent))
+        if path == f'repos/{CODE}/pulls' and method == 'POST':
+            pulls = cast(list[dict[str, Any]], self.answers[f'repos/{CODE}/pulls'])
+            number = max((int(raw['number']) for raw in pulls), default=0) + 1
+            created = {'number': number, 'html_url': f'https://github.com/{CODE}/pull/{number}', **sent}
+            pulls.append(created)
+            self.answers[f'repos/{CODE}/pulls/{number}'] = created
+            return created
+        if (found := re.fullmatch(rf'repos/{CODE}/pulls/(\d+)', path)) and method == 'PATCH':
+            number = int(found[1])
+            existing = cast(dict[str, Any], self.answers[path])
+            existing |= sent
+            return {'number': number, 'html_url': f'https://github.com/{CODE}/pull/{number}', **existing}
         if found := re.fullmatch(rf'repos/{LEDGER}/issues/(\d+)/dependencies/blocked_by', path):
             blocker = next((raw for raw in self.issues.values() if raw['id'] == sent['issue_id']), None)
             assert blocker is not None, 'GitHub finds no issue by that id'
@@ -530,3 +545,22 @@ def test_open_pulls_read_queued_from_their_listing_labels_with_no_extra_requests
 
     assert [(p.number, p.queued) for p in pulls] == [(5, True), (6, False), (7, False)]
     assert len(github.spent) == 1 + len(pulls)
+
+
+def test_open_pull_and_edit_pull_use_rest_where_graphql_is_refused(github: _GitHub, gh: Gh) -> None:
+    opened = gh.open_pull(head='b-917-demo', title='demo: add it', body='Closes Aetf/kluster-ops#917')
+
+    assert opened == f'https://github.com/{CODE}/pull/6'
+    assert github.writes[-1] == (
+        'POST',
+        f'repos/{CODE}/pulls',
+        {'head': 'b-917-demo', 'base': 'main', 'title': 'demo: add it', 'body': 'Closes Aetf/kluster-ops#917'},
+    )
+
+    edited_title = gh.edit_pull(6, title='demo: refine it')
+    assert edited_title == f'https://github.com/{CODE}/pull/6'
+    assert github.writes[-1] == ('PATCH', f'repos/{CODE}/pulls/6', {'title': 'demo: refine it'})
+
+    edited_body = gh.edit_pull(6, body='Updated body')
+    assert edited_body == f'https://github.com/{CODE}/pull/6'
+    assert github.writes[-1] == ('PATCH', f'repos/{CODE}/pulls/6', {'body': 'Updated body'})

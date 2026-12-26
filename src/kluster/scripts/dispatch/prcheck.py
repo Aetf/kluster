@@ -3,6 +3,9 @@
 Each check returns findings, sentences naming the path, line or text each is
 about, so a run reports every one at once:
 
+-   **Description** (`prbody.lint`): the description carries the ledger line
+    that agrees with the dispatch's `closes` flag and every section the form
+    requires (§1.1).
 -   **Owned paths** (`owned`): every path the change touches is one the
     dispatch owns, or a new file the description names (§1.1 items 2 and
     5). A file owned only in a section of it is held hunk by hunk to that
@@ -77,7 +80,7 @@ class Dispatched:
     #: The dispatch that opened it, a builder's or a design's, as `dispatched`
     #: orders the ones that say so: live, or, where `ended`, one an `end` ended.
     opener: record.Dispatch
-    #: The front matter it opened it under (`_opening`).
+    #: The front matter it opened it under (`opening`).
     front: FrontMatter
     #: Every dispatch live on the issue, `opener` among them unless it has ended.
     live: tuple[record.Dispatch, ...]
@@ -102,7 +105,7 @@ class Dispatched:
         return tuple(d for d in self.live if d.name not in ending)
 
 
-def _opening(dispatch: record.Dispatch) -> FrontMatter | None:
+def opening(dispatch: record.Dispatch) -> FrontMatter | None:
     """The front matter `dispatch` opens a pull request under; None for one that holds only reviews.
 
     It is that of its latest record as a builder or a design, which amends those before it.
@@ -118,10 +121,10 @@ def openers(found: Sequence[record.Dispatch], pull: PullRequest | Merge) -> list
     design also where its `pr` is `pull`, so a design that names neither
     opened nothing.
     """
-    opening = [(d, front) for d in found if (front := _opening(d)) is not None]
+    opened = [(d, front) for d in found if (front := opening(d)) is not None]
     return [
         (d, front)
-        for d, front in opening
+        for d, front in opened
         if d.name.branch == pull.branch or (front.role is Role.DESIGN and front.pr == pull.number)
     ]
 
@@ -598,6 +601,7 @@ def sweep(body: str, texts: Mapping[str, str]) -> tuple[list[str], list[str]]:
 class Check(enum.StrEnum):
     """A check `gates` runs, by what its findings are about."""
 
+    DESCRIPTION = 'description'
     OWNED = 'owned-paths'
     HOSTS = 'host-names'
     SWEEP = 'sweep'
@@ -624,6 +628,11 @@ def gates(forge: PullForge, git: Git, number: int) -> Report:
         )
     base = git.merge_base(pull.base, pull.head)
     log.info('reading the change of #%d against %s', number, base[:12])
+    description_findings = (
+        [f'the record of #{dispatch.issue.number} says nothing of `closes`']
+        if dispatch.front.closes is None
+        else prbody.lint(pull.body, issue=dispatch.issue.number, closes=dispatch.front.closes)
+    )
     owned_findings, owned_notes = owned(
         git.statuses(base, pull.head),
         dispatch.front.owned,
@@ -638,7 +647,8 @@ def gates(forge: PullForge, git: Git, number: int) -> Report:
     sweep_findings, sweep_notes = sweep(pull.body, texts)
     return Report(
         findings=tuple(
-            [(Check.OWNED, f) for f in owned_findings]
+            [(Check.DESCRIPTION, f) for f in description_findings]
+            + [(Check.OWNED, f) for f in owned_findings]
             + [(Check.HOSTS, f) for f in host_findings]
             + [(Check.SWEEP, f) for f in sweep_findings]
         ),

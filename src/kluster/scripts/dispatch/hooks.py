@@ -45,9 +45,9 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from ruamel.yaml import YAML, YAMLError
 
-from kluster.lib import workstation
+from kluster.lib import Refused, workstation
 
-from . import brief, ledger, prbody, record
+from . import brief, ledger, pr, record
 from .forge import CODE, Forge, Gh, PullForge, Wait, run_local
 from .products import Products
 
@@ -530,30 +530,8 @@ def _pr_creates(command: str) -> list[list[str]] | None:
     ]
 
 
-def _branch_record(forge: Forge, branch: str) -> brief.FrontMatter | str:
-    """The front matter of the latest live dispatch that names `branch`; why there is none, where there is none.
-
-    Several dispatches of one issue may name the branch, one dispatched
-    again after another died, and the latest speaks for them; dispatches of
-    several issues naming it are a conflict.
-    """
-    log.info('reading every live dispatch for the record of %s', branch)
-    claims = ledger.claims(forge)
-    fronts = {number: d.front for number, found in claims.live.items() for d in found if d.name.branch == branch}
-    if len(fronts) > 1:
-        return f'the live dispatches of {", ".join(f"#{n}" for n in sorted(fronts))} all name branch {branch}'
-    if not fronts:
-        unread = f' (the records of {", ".join(f"#{n}" for n in sorted(claims.unreadable))} do not read)'
-        return (
-            f'no live dispatch record names branch {branch}'
-            + (unread if claims.unreadable else '')
-            + ': the work is claimed with `dispatch claim` before its pull request opens'
-        )
-    return next(iter(fronts.values()))
-
-
 def pr_create(event: Event, forge: Forge) -> Deny | None:
-    """A `gh pr create` on the code repository goes ahead only with a description of the form `prbody` reads."""
+    """A `gh pr create` on the code repository goes ahead only when `pr.check_open` passes."""
     command = event.text('command')
     calls = _pr_creates(command)
     if calls is None:
@@ -593,14 +571,10 @@ def pr_create(event: Event, forge: Forge) -> Deny | None:
                 body = path.read_text()
             except OSError as exc:
                 return Deny(f'The description file {path} does not read: {exc.strerror or exc}')
-        front = _branch_record(forge, branch)
-        if isinstance(front, str):
-            return Deny(f'This pull request belongs to no dispatch: {front}')
-        if front.closes is None:
-            return Deny(f'The record of #{front.issue} for branch {branch} says nothing of `closes`')
-        problems = prbody.lint(body, issue=front.issue, closes=front.closes)
-        if problems:
-            return Deny('The description does not hold its form: ' + '; '.join(problems) + ' (dispatch.md §1.1)')
+        try:
+            _ = pr.check_open(forge, branch=branch, body=body, title=options.get('--title'))
+        except Refused as exc:
+            return Deny(f'{exc} (dispatch.md §1.1)')
     return None
 
 

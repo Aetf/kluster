@@ -5,13 +5,13 @@ what holds a pull request in the queue, whether a claim may be ended and what
 a deploy waits for are asked of the modules whose commands go by the answer.
 So what is said here is what those would do now.
 
-**Every line names the command or the person that it waits for.** Where this
-checkout does not contain `main` on the forge, a line ahead of both says so and
-names how to bring it up to date. What a session holds stands in the first part
-alone, so the second is what no session may be at: a held pull request, a queue
-nobody lands, a close-out that is owed, an issue that holds `main`, a deploy
-that failed or that waits at the approval, a claim that may be taken, and what
-this machine has left of no live dispatch.
+**Every line names the command or the person that it waits for.** What a
+session holds stands in the first part alone, so the second is what no session
+may be at: a held pull request, a queue nobody lands, a close-out that is owed,
+an issue that holds `main`, a deploy that failed or that waits at the approval,
+a claim that may be taken, and what this machine has left of no live dispatch.
+Where this checkout does not contain `main` on the forge, a line ahead of both
+says so and names how to bring it up to date.
 """
 
 from __future__ import annotations
@@ -208,8 +208,8 @@ def _stands(forge: StatusForge, held: Dispatch, issue: Issue, queue: Mapping[int
     moves = forge.updates(name.branch)
     pushed = f'pushed last at {_at(moves[0].at)}' if moves else f'and {CODE} has no branch of that name'
     return (
-        f'at work, {pushed}: `dispatch push {name.branch}` after each commit, and `gh pr create --repo {CODE} '
-        f'--head {name.branch} …` once it is done'
+        f'at work, {pushed}: `dispatch push {name.branch}` after each commit, and `dispatch pr open '
+        f'--head {name.branch} --title <title> --body-file <file>` once it is done'
     )
 
 
@@ -357,7 +357,17 @@ def contains(root: Path, commit: str) -> bool:
     """
     if (root / '.jj').exists():
         parents = run_local(
-            ['jj', '--ignore-working-copy', 'log', '-r', '@-', '--no-graph', '-T', 'commit_id ++ "\\n"'],
+            [
+                'jj',
+                '--ignore-working-copy',
+                '--color=never',
+                'log',
+                '-r',
+                '@-',
+                '--no-graph',
+                '-T',
+                'commit_id ++ "\\n"',
+            ],
             root,
             timeout=_LOCAL_TIMEOUT,
         ).split()
@@ -365,7 +375,9 @@ def contains(root: Path, commit: str) -> bool:
             return True
         if not parents:
             return False
-        store = run_local(['jj', '--ignore-working-copy', 'git', 'root'], root, timeout=_LOCAL_TIMEOUT).strip()
+        store = run_local(
+            ['jj', '--ignore-working-copy', '--color=never', 'git', 'root'], root, timeout=_LOCAL_TIMEOUT
+        ).strip()
         return any(
             _is_ancestor(['git', '--git-dir', store, 'merge-base', '--is-ancestor', commit, parent], root)
             for parent in parents

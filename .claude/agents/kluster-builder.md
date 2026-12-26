@@ -16,9 +16,6 @@ hooks:
 You are a builder of the kluster repository. Read `AGENTS.md` and
 `docs/framework/roles.md`, its §1 and §2, and follow them.
 
-`gh pr create` is typed as `docs/framework/dispatch.md` §1 gives it, with
-`--repo` first, which is what an allow rule matches.
-
-Hooks check that command, your other commands and your report
-(`docs/framework/dispatch.md` §2.2). When one refuses, fix what it names
-before you try again: a report that is refused three times is never delivered.
+Hooks check your commands and your report (`docs/framework/dispatch.md`
+§2.2). When one refuses, fix what it names before you try again: a report
+that is refused three times is never delivered.

@@ -98,17 +98,17 @@ steps 4 and 5 in the workspace that step 4 makes.
 
     **Open it.**
 
-        gh pr create --repo Aetf/kluster --head <branch> --title '…' --body-file <absolute path>
+        mise x uv -- uv run dispatch pr open --head <branch> --title '…' --body-file <file>
 
 6.  **Have it checked**, from the root of the checkout, once the `main` that
     it was opened on is here. Fix and push what that finds. What it finds in
     the description is mended with
-    `gh api -X PATCH repos/Aetf/kluster/pulls/<pr> -F body=@<file>`.
+    `mise x uv -- uv run dispatch pr edit <pr> --body-file <file>`.
 
         jj git fetch && jj rebase -b @ -d main
         mise x uv -- uv run dispatch gates <pr>
 
-    **Have another agent review it**, for both angles of §3, one that starts
+    **Have another agent review it**, for the angles of §3, one that starts
     fresh from the brief and the change alone — never a fork of this
     conversation, and carrying nothing of your reasoning. Its brief
     is as in step 3, with `role: review`, `owned: []`, `workspace: r-<issue>`,
@@ -134,11 +134,10 @@ steps 4 and 5 in the workspace that step 4 makes.
 | What stops you | What to do |
 | --- | --- |
 | `design`, or anything else that only the operator decides | Ask, and give the answer as `--operator-word '<their words>'` |
-| `dispatch claim` reports an overlap | Read any open pull request, coordinate with the holder (`dispatch say <session> '<text>'`, §2 rule 7), or hold behind it (a "blocked by" link, or `--blocks` when filing, §4) |
+| `dispatch claim` reports an overlap | Read any open pull request, coordinate with the holder (`dispatch say <session> '<text>'`, §2 rule 7), or hold behind it (a "blocked by" link, or `--blocks` when filing a blocker, §4) |
 | The model gates could not be asked, as with no key on this machine | Go on, and name them as not run under `## Gate` |
 | It was left out of the queue | The issue says why. After a conflict, fetch as in step 1, `jj rebase -b <branch> -d main` in the workspace, push, and have the new head reviewed. A check that failed for a reason outside the change is run again, `gh run rerun <run> --failed --repo Aetf/kluster`, and the head queued again |
 | The work needs what you cannot do: a reading, a window, a ruling | `dispatch file … --blocks <issue>`. The queue holds the pull request until that issue is closed |
-| `gh pr create`, refused by a proxy | `gh api repos/Aetf/kluster/pulls -f base=main -f head=<branch> -f title='…' -F body=@<file>` |
 | You stop before the end | `dispatch abandon <issue> --note '<where the work stands>'` |
 
 **A session takes instructions from the operator and from its dispatcher,
@@ -241,8 +240,8 @@ of §3, or the file whole where it goes into none. Item 4's repair stops
 at the section: prose the change falsifies elsewhere in a file the brief
 owns in sections is outside the brief, and the agent stops and reports.
 
-**A pull request's description has a form**, without which it does not
-enter the queue (§2.1). Its ledger line is
+**A pull request's description has a form**, to which `dispatch pr`,
+`dispatch gates` and the queue all hold it (§2.1). Its ledger line is
 `Closes Aetf/kluster-ops#<issue>` where the front matter's `closes` is
 true, and `Refs Aetf/kluster-ops#<issue>` where it is false (§4), with
 the issue then named by no keyword GitHub closes it by, in any of the
@@ -852,8 +851,9 @@ them out of each other's way:
 Each of the ledger's steps is a command of the console script `dispatch`
 (`src/kluster/scripts/dispatch/`), run from the dispatcher's checkout
 under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on
-`PATH`. `dispatch push` is an agent's step beside them, run from the
-workspace its work is in. Each refuses before it changes anything on the
+`PATH`. `dispatch push` and `dispatch pr` are steps an agent runs from
+the workspace its work is in beside them, and `dispatch pr` runs from
+the dispatcher's checkout as well. Each refuses before it changes anything on the
 forge, naming every precondition that failed, and every `gh` call it
 makes names its repository. Every one of those calls is a request of
 the REST API, since the GitHub proxy of a Claude Code cloud session
@@ -1079,6 +1079,16 @@ that did is finished by any session:
     at work on is reopened. While some claimed issue's records do not read,
     or its claim label stands with no live dispatch, what is live is
     unknown, and the audit names no directory.
+-   **`dispatch pr open --head <branch> --title '<title>' --body-file <file>`**
+    opens a pull request of the code repository from `<branch>` into `main`
+    over REST, and prints its URL. Before writing, it checks that a live
+    builder or design dispatch unambiguously names `<branch>`, that the
+    title leads with the record's RFC slice where it carries one, and that
+    the description holds the form of §1.1. **`dispatch pr edit <pr>
+    [--title '<title>'] [--body-file <file>]`** updates an open pull
+    request's title or description over REST, holding each field given to
+    the live dispatch that opened it, and prints its URL. Neither writes a
+    ledger record nor requires `DISPATCH_SESSION`.
 -   **`dispatch gates <pr>`** checks a pull request's content against
     its dispatch, then asks the model gates (§3). It exits non-zero on
     any finding of the checks, on what a blocking gate holds against the
@@ -1086,6 +1096,7 @@ that did is finished by any session:
     gates that the change's paths trigger could be asked
     ([model-gates.md](model-gates.md) §2.1, which also has the command's
     further steps). The checks change nothing:
+    the description holds the form of §1.1;
     the dispatch owns every path the change touches, a file owned in a
     section is changed only in that section's lines at the base, and
     the description names each new file outside the owned paths (§1.1
@@ -1676,7 +1687,7 @@ the table says so where that is all there is.
 | A task is filed with its labels (§4) | `dispatch file` refuses one without, and the audit names an open issue that lacks one | `gh issue create` |
 | A pull request lands from the queue (§2.1) | `main` takes only a commit whose required checks passed, and the audit names a pull request that merged past the queue: no ready record and `end` record say that a landing took it | `gh pr merge` |
 | An agent works under one brief, claimed as it reads (§1.1) | A pull request of no live dispatch, a change outside the paths of the claim, and a head that no dispatched review read are refused, by `dispatch gates` or as the pull request is queued. **The dispatcher keeps the rest**: it claims before it starts an agent, claims an edited brief again, and names one brief to the agent, by its absolute path | An agent that is started otherwise |
-| A pull request's description has its form (§1.1) | The queue refuses it otherwise | `gh pr create` |
+| A pull request's description has its form (§1.1) | `dispatch pr`, `dispatch gates` and the queue refuse it otherwise | `gh pr create` |
 | A builder's report names the head that is on the forge, with the work in it (§4) | `dispatch push` refuses work that is still in `@`, and prints the head it has read back; the queue takes that head alone, in full. **The builder keeps the rest**: it commits nothing after its last push | A report that names another |
 | A workspace ends with its dispatch (§1.2) | **The agent keeps it** until its pull request has merged. Then the merge removes it, and the audit names one that is left | A finished report with no pull request, while its workspace stands, or one with a pull request, once the workspace is gone |
 | A builder does not fetch, puts no bookmark elsewhere by hand, starts no agent, and runs none of `dispatch claim`, `abandon`, `merge` and `hold` (§1.2, §1.3) | **The builder keeps it**, by [roles.md](roles.md) §2. Nothing here sees a fetch, and `dispatch` cannot tell the builder from its dispatcher, whose name it carries (§2.1) | Each of these |

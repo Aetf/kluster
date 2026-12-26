@@ -787,6 +787,21 @@ class Gh:
             author=str(raw['user']['login']),
         )
 
+    def open_pull(self, *, head: str, title: str, body: str, base: str = MAIN) -> str:
+        """Open a pull request of the code repository over REST; its URL."""
+        raw = self._send('POST', f'repos/{CODE}/pulls', {'head': head, 'base': base, 'title': title, 'body': body})
+        return str(json.loads(raw)['html_url'])
+
+    def edit_pull(self, number: int, *, title: str | None = None, body: str | None = None) -> str:
+        """Update a pull request of the code repository over REST with the provided fields; its URL."""
+        payload: dict[str, object] = {}
+        if title is not None:
+            payload['title'] = title
+        if body is not None:
+            payload['body'] = body
+        raw = self._send('PATCH', f'repos/{CODE}/pulls/{number}', payload)
+        return str(json.loads(raw)['html_url'])
+
     def accounts(self, commit: str) -> tuple[str, str]:
         # The answer holds the commit's changes a page of files at a time, and nothing here reads one.
         raw = self._get(f'repos/{CODE}/commits/{commit}?per_page=1')
