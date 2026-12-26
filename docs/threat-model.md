@@ -331,9 +331,11 @@ Each of these carries its reason, and these are accepted residuals:
     the distribution serves wait for nothing either;
 -   mise itself in CI, whose version CI hands `jdx/mise-action` wherever
     it calls it, and renovate moves by pull request, under the release
-    age: the action takes no sum renovate could fill, so a release asset
-    replaced under a version already reviewed passes
-    (Aetf/kluster-ops#504);
+    age. The action takes no sum renovate could fill. It checks the
+    download against the statement mise's release workflow signs at the
+    version's tag, so an asset replaced under a version already reviewed
+    is refused, and one that workflow signs again under the same version
+    passes;
 -   the ZeroTier client, installed from ZeroTier's apt repository at the
     version the action pins and renovate moves by pull request, with the
     repository's signing key trusted only at its fingerprint: an upload

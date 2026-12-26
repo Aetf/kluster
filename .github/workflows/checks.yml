@@ -46,7 +46,7 @@ jobs:
         timeout-minutes: 5
 
       - &mise
-        uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         timeout-minutes: 5
         with:
           # Pinned like every tool `mise.toml` manages, and for the same
