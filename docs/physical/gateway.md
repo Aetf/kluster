@@ -3064,10 +3064,11 @@ gateway-cutover.md §8.
 
 **What `protect` holds, and what it does not.** The network is declared
 with `protect=True`, because a replaced network is a new id that every
-member has to join by hand. A replace the provider asks for is refused
-where the network is planned, ahead of every member's step, so nothing of
-the overlay is written (`unable to replace resource … as it is currently
-marked for protection`). A delete is refused at the network's own step,
+member has to join by hand, a move with a playbook of its own (§3, "The
+overlay moves to another network"). A replace the provider asks for is
+refused where the network is planned, ahead of every member's step, so
+nothing of the overlay is written (`unable to replace resource … as it is
+currently marked for protection`). A delete is refused at the network's own step,
 which the engine reaches after its dependents': a `destroy` of the stack, a
 run with the declaration removed, and a run with the network declared under
 another resource name each delete every member at Central first, the last
@@ -3336,16 +3337,14 @@ Every home name is served over TLS under the zone's certificate, which
 bounds what a forged answer achieves, and the combination is the
 misconfiguration the table above already names.
 
-**The block may not survive the create that makes the network.**
+**The create writes the block with the rest of the declaration**, at the
+pinned release: a network just made holds it before any update.
 `zerotier/terraform-provider-zerotier#43`, open, reports it lost on the
-first apply and written by the second. Whether the pinned release still
-loses it is not established. So the block is read by the refreshed
-preview that follows the run which makes the network (§2.5 step 1): a `~`
-on `kluster-network` whose only field is `dns` is that loss, and one more
-apply with the same targets writes the block. That apply updates the
-network, so the MTU is read again after it (§2.8). An update writes the
-block with the rest of the declaration, so no other plan is expected to
-show a `dns` diff.
+first apply and written by the second. That loss would show in the
+refreshed preview that follows the run which makes the network (§2.5
+step 1), as a `~` on `kluster-network` whose only field is `dns`, and one
+more apply with the same targets would write the block. An update writes
+it with the rest too, so no other plan is expected to show a `dns` diff.
 
 ### 2.8 The MTU: declared here, held at Central by hand
 
@@ -3410,27 +3409,16 @@ it: the provider builds the whole configuration anew from its own
 arguments, and the client library writes the missing MTU as
 `"mtu": null`. Any change to the network's declared inputs is such an
 update, a roster change that places or frees an address included, since
-the pools derive from the roster (§2.1). Central kept 1280 when that null
-was sent to it by hand, on 2026-11-17. ZeroTier's published controller
-stores its default, 2800, for an MTU that is no number, so what keeps the
-value is Central's own handling of the null.
+the pools derive from the roster (§2.1).
 
-**That the provider's update keeps it is unproven.** Either of these
-readings proves it, 1280 being the pass:
-
--   **On the scratch network of §2.4.1**, with production untouched: set
-    the MTU to 1280 by the request that sets it, sent to the scratch
-    network's id, `probe stack output network_id`. Change one declared
-    field in the probe's program, such as the domain of its DNS block, and
-    run `probe up`, whose summary shows the network updated. Then send the
-    request that reads it to the same id.
--   **On production**, after the first `physical` apply that updates
-    `kluster-network`: the request that reads it, or `netconf=` on the
-    next CI join.
-
-A reading of 2800 means that every update of the network resets the MTU.
-The request that sets it then follows each of them, and holding the value
-by hand no longer suffices.
+**Central keeps the value over that null.** An update that the provider
+made of this network, its MTU set, left it at 1280, read before the
+update and after it. ZeroTier's published controller stores its default,
+2800, for an MTU that is no number, so what keeps the value is Central's
+own handling of the null, which nothing pinned here holds. `netconf=` on
+the next CI join reads it after any update. A 2800 there means that
+Central keeps the value no longer, and the request that sets it then
+follows every update of the network.
 
 **The bump that adds the argument is the other way to lose it.** The
 argument proposed upstream (`zerotier/terraform-provider-zerotier#73`)
@@ -3551,6 +3539,276 @@ down, or the gateway, fail the job at the join.
     the instance exits before its wizard starts (`kluster-ops#515`).
     Last, read intrusion prevention's settings in the console against
     §4.4, which no stack writes back.
+-   **The overlay moves to another network** — trigger: its network is no
+    longer to be trusted, or is lost. The program makes the new network
+    with the same members at the same addresses, so no record, flow rule
+    or firewall row changes, and then each device is moved from the old
+    network to the new one. **No device is ever on both**: the two carry
+    one subnet, and a member of both sends on the one it joined first. A
+    device on the new network and one still on the old do not reach each
+    other, so steps 5 to 7 are one sitting, at home.
+
+    From step 5 until the drift run of step 7 nothing reaches the site
+    over the overlay, so every shell of the sitting is opened another way:
+    the gateway, the homelab host and `haos` at their LAN addresses, and
+    the VPS over the internet. Commands run from the root of the checkout
+    that holds `.credentials/`, unless a step names a host. Four things
+    are the operator's: the tunnel off in step 1, the approval in step 3,
+    the devices of step 8 and the word for step 9.
+
+    1.  **Hold `main` and keep the state.** Every device that holds the
+        tunnel (§2.2) switches it off. `main` is held from here until CI
+        is proven in step 7, since a deploy in between would meet a site
+        that is half moved. The deploy chain is idle, as
+        [ci.md](../framework/ci.md) §3.3 step 1 reads it.
+
+            mise x uv -- uv run dispatch hold <issue> '<why>'
+            OLD=$(mise x uv -- uv run ci-stack physical stack output overlay_network_id) && echo "$OLD"
+            mise x uv -- uv run ci-stack physical stack export --file .claude/before-move.json
+
+    2.  **Take the old network out of state**, its members with it.
+        Central keeps them all, and nothing is cut. The declaration keeps
+        its `protect`, which `--force` steps over in state alone.
+
+            mise x uv -- uv run ci-stack physical state delete --force --target-dependents \
+                'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay$zerotier:index/network:Network::kluster-network'
+            s=$(mise x uv -- uv run ci-stack physical stack --show-urns) && grep -F 'overlay:Overlay$' <<<"$s"
+
+        The last line prints the CI identities (§2.6), and no network and
+        no member. The identities stay, so CI keeps its node ids and
+        `ZEROTIER_IDENTITY` is not synced again.
+    3.  **Make the new network and every member**, in one `up` of the
+        deploy chain.
+
+            mise x uv -- uv run ci-stack physical preview --diff
+            mise x -- gh workflow run deploy.yml --repo Aetf/kluster
+
+        **The operator approves** once `plan-physical`'s log shows what
+        the preview has to: a `+` on `zerotier:index:Network
+        kluster-network`, a `+` on each roster member, and no other row
+        but unchanged ones. A plan with no `+` on the network means that
+        step 2 was not made. An `up` that failed at the network is §2.5
+        step 1's. Nothing is cut: every device is still on the old
+        network, and so is CI. `up-dns`, later in the same run, joins it
+        too, so step 5 waits until the whole run has ended.
+    4.  **Read the new network, and set its MTU**, before any device
+        joins it.
+
+            NEW=$(mise x uv -- uv run ci-stack physical stack output overlay_network_id) && echo "$OLD -> $NEW"
+
+        Two equal ids mean that the `up` has not ended. The first ten
+        digits of an id are the address of the network's controller, which
+        derives from the controller's key. Where the move is for want of
+        trust, **stop** if the two ids share them: the new network is on
+        the same key. The MTU is set by §2.8's request and reads 1280.
+        Then the readings Z2, Z3 and Z4 of
+        [sources-of-truth.md](../sources-of-truth.md) §4 show the network
+        as declared, and each roster member authorized at its address. Z3
+        with `N=$OLD` shows the members still authorized on the old
+        network, which the way back needs. Both networks can stand:
+        Central counts a node on two of them once against the account's
+        limit.
+
+        **From step 3 to step 7 nobody runs `credentials derived sync`**,
+        the bare form included: it would give CI the new id while the
+        site is on the old network.
+    5.  **The gateway**, on the device. From here CI has no path to the
+        site until step 7, the tunnel has no next hop, and a device is off
+        the overlay until it moves too. The machine itself is down for
+        seconds.
+
+            OLD=<old id> NEW=<new id>
+            [[ $OLD =~ ^[0-9a-f]{16}$ && $NEW =~ ^[0-9a-f]{16}$ && $OLD != "$NEW" ]] &&
+                cd /data/custom/machines/zerotier/state/networks.d && [ -f "$OLD.conf" ] &&
+                systemctl stop systemd-nspawn@zerotier.service &&
+                rm "$OLD.conf" && : > "$NEW.conf" &&
+                systemctl start systemd-nspawn@zerotier.service
+            leader=$(machinectl show --property=Leader --value zerotier)
+            nsenter --target "$leader" --mount -- /usr/sbin/zerotier-cli listnetworks   # the new id alone, OK, 10.144.1.1/16
+            ip -4 -br addr | grep -F 10.144.1.1/    # the name of the interface
+
+        **The file is swapped with the machine down, and `zerotier-cli
+        leave` and `join` are not used**: at 1.16.2 the `leave` timed out
+        on this device and left the daemon's network API hung, with the old
+        network still up. An empty file is enough, as at a first start
+        (§1). An answer other than `OK` is read as §2.5 step 3 reads it.
+
+        The interface's name follows from the network's id alone, so it is
+        a new one, and the same on every Linux member that does not
+        override it. Step 8 needs it.
+    6.  **Every other `INFRA` entry of `conventions.overlay.ROSTER`**:
+        today the homelab host, `haos` and `Aetf-Arch-VPS`. One with no
+        item here is moved as the homelab host is, or by what manages its
+        daemon.
+
+        -   **The homelab host**, as root. Its libvirt session is cut for
+            the restart. The lines that name `NAME` or `devicemap` are the
+            legacy cluster's, and go with it (below).
+
+                OLD=<old id> NEW=<new id>
+                NAME=$(ip -4 -o addr show | awk '$4 ~ /^10\.144\./ {print $2}')
+                [[ $OLD =~ ^[0-9a-f]{16}$ && $NEW =~ ^[0-9a-f]{16}$ && $OLD != "$NEW" ]] &&
+                    cd /var/lib/zerotier-one/networks.d && [ -f "$OLD.conf" ] &&
+                    [ -n "$NAME" ] &&
+                    systemctl stop zerotier-one &&
+                    while ip link show "$NAME" >/dev/null 2>&1; do sleep 1; done &&
+                    rm "$OLD.conf" && rm -f "$OLD.local.conf" &&
+                    : > "$NEW.conf" && chown --reference=. "$NEW.conf" &&
+                    echo "$NEW=$NAME" > ../devicemap &&
+                    systemctl start zerotier-one
+
+            The block stops at the first thing that fails, and changes
+            nothing unless the host is on the old network and the new id
+            is another one. A failure after the stop leaves the daemon
+            down. Then:
+
+                zerotier-cli listnetworks
+                cat "$NEW.local.conf"
+                nc -w 5 10.144.1.1 22 </dev/null
+
+            They show the new id alone, `OK`, at `10.144.180.10/16`; the
+            line `allowManaged=10.144.0.0/16`, which is the drop-in's to
+            write ([homelab-host.md](homelab-host.md) §4); and the
+            `SSH-2.0-` banner of the gateway.
+        -   **`haos`**: the option `networks` of its ZeroTier add-on is set
+            to the new id alone, and the add-on restarted. Each start
+            builds the daemon's networks anew from that option, so the
+            restart is the leave and the join. The other options stay as
+            they are, the add-on's API token among them. `ping -c 3
+            10.144.84.129` from the homelab host then answers.
+        -   **Until the legacy cluster retires** (`kluster-ops#79`), its
+            two nodes, the homelab host and `Aetf-Arch-VPS`, keep the
+            interface name that their flannel is configured with, by the
+            line that the block writes to `/var/lib/zerotier-one/devicemap`.
+            The daemon takes the name only while no interface has it, and
+            otherwise takes the derived one and says nothing, which is why
+            the block waits for the old interface to go. The homelab host's
+            change-set writes that file at each boot, so its line takes the
+            new id too.
+
+            The VPS is moved after the homelab host by the same block, as
+            root, with `mv "$OLD.local.conf" "$NEW.local.conf"` in place of
+            the `rm -f` where it has that file, since no drop-in writes one
+            there. Its readings are its own: the address its roster entry
+            places, and a settings file that holds what the old one held.
+            Then its route to the other node's pods is put back by hand,
+            `ip route replace <the homelab host's pod subnet> via
+            10.144.180.10 dev <that name>`. The homelab host's own comes
+            back by itself. That cluster's traffic between its nodes is cut
+            from the homelab host's stop to this route.
+    7.  **CI, and the hold.** Its secret follows the site, never ahead of
+        it.
+
+            mise x uv -- uv run credentials derived sync --only zerotier-network
+            mise x -- gh workflow run drift.yml --repo Aetf/kluster
+
+        Until the legacy cluster retires, kluster-code's repository holds
+        a secret `ZEROTIER_NETWORK_ID` of its own, which is set to the new
+        id by hand. CI is proven when the drift run's `physical` and `dns`
+        jobs succeed: both join the new network, and the `zt-reading:` line
+        of either shows `netconf=1280` (ci.md §2). Then
+        `mise x uv -- uv run dispatch hold <issue> --lift` lets `main` go
+        on.
+    8.  **The personal devices**, each by its owner and in its own time,
+        from wherever it is: it is authorized on the new network since
+        step 3. A Linux device is moved as the homelab host is, without the
+        legacy cluster's lines. On Windows, the tray menu leaves the old
+        network and then joins the new one. On Android, the app deletes
+        the old one and joins the new one in the DNS mode of §2.7. The
+        firewall of `Aetf-Arch-XPS` names the interface in one of its
+        zones, which takes the new name in that host's change-set.
+    9.  **Delete the old network at Central**, on the operator's word,
+        once no device in use is on it. It ends the way back. The id to
+        delete is the one that step 1 exported:
+
+            GONE=$(mise x -- jq -r '.deployment.resources[] | select(.type == "zerotier:index/network:Network") | .id' .claude/before-move.json)
+
+        The two blocks of "Deleting a network at Central" below do the
+        rest. In the list that the first prints, a device last seen after
+        step 5 may still be on the old network, and `zerotier-cli
+        listnetworks` there, or its app, says whether it is. Then
+        `.claude/before-move.json` is deleted. A device that never moved
+        joins the new network when it is next used.
+
+    **Deleting a network at Central.** The two carry one name and one
+    roster, so what tells them apart is the id. The step that sends you
+    here sets `GONE`, the id to delete, in the shell that runs both blocks.
+    The id to keep is what the stack holds. The first block shows the two,
+    and when each member of the one to delete was last seen on it, one
+    that never joined at the epoch:
+
+        central() {
+            { printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
+                curl -fsS -H @- "$@"
+        }
+        two() {
+            [[ $KEEP =~ ^[0-9a-f]{16}$ && $GONE =~ ^[0-9a-f]{16}$ && $KEEP != "$GONE" ]] ||
+                { echo 'not two networks: nothing is sent'; return 1; }
+        }
+        NETWORKS=https://api.zerotier.com/api/v1/network
+        KEEP=$(mise x uv -- uv run ci-stack physical stack output overlay_network_id)
+        echo "kept: $KEEP, to delete: $GONE"
+        two && members=$(central "$NETWORKS/$GONE/member") &&
+            mise x -- jq -r 'sort_by(.lastSeen // 0)[] | "\((.lastSeen // 0) / 1000 | floor | todate) \(.name)"' <<<"$members"
+
+    The second deletes it, and then prints the id of every network that
+    Central still holds, the kept one alone:
+
+        two && members=$(central "$NETWORKS/$GONE/member") &&
+            mise x -- jq -e 'all(.[]; now - (.lastSeen // 0) / 1000 > 1800)' <<<"$members" &&
+            central -X DELETE "$NETWORKS/$GONE" &&
+            left=$(central "$NETWORKS") && mise x -- jq -r '.[].id' <<<"$left"
+
+    It sends nothing where an id did not read or where the two are equal,
+    and deletes nothing, printing `false`, where a member was seen in the
+    last half hour: a device forgotten on the deleted network loses the
+    overlay. A device that has just moved is waited for, and the block is
+    run again.
+
+    **The way back** is whole until the hold is lifted. Each device that
+    has moved is put back by its own step, with the two ids exchanged.
+    Then the program gets the old network back:
+
+        GONE=$(mise x uv -- uv run ci-stack physical stack output overlay_network_id) && echo "$GONE"
+        mise x uv -- uv run ci-stack physical stack import --file .claude/before-move.json
+
+    Where CI had the new id, the `sync` of step 7 gives it the old one
+    again, and kluster-code's secret is set back by hand. Last, the new
+    network, which `GONE` holds from ahead of the import, is deleted by the
+    two blocks above. The import puts back the whole of `physical`'s state
+    as step 1 found it, and so forgets what a later deploy made. So once
+    another deploy has run, what is left of the way back, until step 9, is
+    a single device's own.
+
+    **Until the declaration of the gateway's daemon names no network
+    (`kluster-ops#1596`), two of its files take the new id too**, by a
+    pull request that changes `conventions.overlay.NETWORK_ID`, after the
+    hold is lifted and before the old network is deleted. Until it is
+    applied the daemon runs on the client's defaults, since its settings
+    file names the old network. The plan has four rows, each a
+    `DeviceFile`: the settings file created under its new name, the initial
+    state replaced, the machine's settings file updated, and the old
+    settings file deleted. The `up` restarts the gateway's machine three
+    times, and each restart cuts the path that the run dials over: a run
+    that fails at one is run again, and goes on from there. The run of
+    2026-12-25 went through all three at once. After it,
+    `zerotier-cli listnetworks -j` on the device shows `allowGlobal` true,
+    which the declared file alone sets, and
+    `/data/custom/machines/zerotier/state/networks.d/<old id>.local.conf`,
+    an empty file that the old bind left, is removed by hand.
+
+    **Where the old network is lost**, there is no way back, and CI has no
+    path to the site. So step 3 is a run from the checkout with
+    `gatewayBootstrapHost` set, made as steps 1 and 3 of §2.5 make the
+    network and its members, and what steps 4 and 9 say of the old network
+    falls away.
+
+    **Done on 2026-12-25** (`kluster-ops#1571`), with the old network
+    standing, which was deleted on 2026-12-26. Step 3 planned 14 creates,
+    the network and its 13 members, beside 221 unchanged rows. The gateway
+    was on the new network within two seconds of its start, and the drift
+    run of step 7 had passed less than ten minutes later. Neither the way
+    back nor the case of a lost network has been run.
 -   **A resolver's login rotated, or its account lost** — trigger: a
     new `adguardPassword`, or a resolver refusing the stack's login. No
     endpoint changes an account, so each resolver is reset in turn, and
