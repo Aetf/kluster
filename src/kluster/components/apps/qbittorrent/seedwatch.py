@@ -359,7 +359,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
                         k8s.core.v1.VolumeMountArgs(
                             name='policy', mount_path=CONFIG_FILE, sub_path='config.toml', read_only=True
                         ),
-                        k8s.core.v1.VolumeMountArgs(name='downloads', mount_path=self.tree, read_only=True),
+                        k8s.core.v1.VolumeMountArgs(name='downloads', mount_path=self.tree),
                     ],
                 )
             ],

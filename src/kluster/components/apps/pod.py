@@ -4,7 +4,8 @@ What a claim asks of the pod that mounts it is the claim's to say, and `pod`
 writes all of it (declarative/workloads.md §2). A component hands the claim
 itself, under the name its containers mount it by, and states none of this:
 
--   **its volume**, with the read-only flag of a `NasClaim` that is one;
+-   **its volume**, and for a read-only `NasClaim`, the read-only flag on
+    the volume and on every container and init-container mount of it;
 -   **its hold** (`constraints`): the home site for a claim on the NAS, and
     for a claim on a node that node, which the scheduler reads from the
     volume, so the pod runs at the held priority and states no affinity for
@@ -25,6 +26,7 @@ of the user it runs as (cluster/storage.md §2).
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping, Sequence
 
 import pulumi_kubernetes as k8s
@@ -84,7 +86,11 @@ def pod(
         which a claim's movers run in.
 
     A second `Claim` is refused: a pod carries one claim's label, and runs as
-    the user of one claim's movers.
+    the user of one claim's movers. A read-only `NasClaim` sets
+    `read_only=True` on its volume and on every container and init-container
+    mount of it; a mount of such a volume that sets `read_only` itself is
+    refused, since the claim already decides it, as is a deferred mount input
+    that cannot be read at declaration time.
     """
     mounted = [it for it in volumes.values() if isinstance(it, Claim)]
     if len(mounted) > 1:
@@ -92,6 +98,10 @@ def pod(
     claim = mounted[0] if mounted else None
     if claim is not None and user is not None:
         raise ValueError(f'the pod that mounts {claim.name!r} runs as the user its movers do, so it names none')
+
+    read_only_nas = frozenset(name for name, it in volumes.items() if isinstance(it, NasClaim) and it.read_only)
+    resolved_containers = _containers(containers, read_only_nas)
+    resolved_init_containers = None if init_containers is None else _containers(init_containers, read_only_nas)
 
     for it in volumes.values():
         if isinstance(it, Claim | NasClaim | NodeVolumeClaim):
@@ -111,11 +121,60 @@ def pod(
             host_aliases=host_aliases,
             **(gpu.pod_fields() if gpu else GpuPodFields(resource_claims=None)),
             security_context=restricted_pod(runs_as, group=group, fs_group=runs_as),
-            init_containers=init_containers,
-            containers=containers,
+            init_containers=resolved_init_containers,
+            containers=resolved_containers,
             volumes=[_volume(name, it) for name, it in volumes.items()],
         ),
     )
+
+
+def _containers(
+    containers: Sequence[k8s.core.v1.ContainerArgs],
+    read_only_nas: frozenset[str],
+) -> Sequence[k8s.core.v1.ContainerArgs]:
+    """Copies of `containers` with `read_only=True` carried onto each mount of a volume in `read_only_nas`."""
+    if not read_only_nas:
+        return containers
+    return [_container(it, read_only_nas) for it in containers]
+
+
+def _container(
+    container: k8s.core.v1.ContainerArgs,
+    read_only_nas: frozenset[str],
+) -> k8s.core.v1.ContainerArgs:
+    """`container` with `read_only=True` carried onto each mount of a volume in `read_only_nas`."""
+    raw_mounts = container.volume_mounts
+    if raw_mounts is None:
+        return container
+    if not isinstance(raw_mounts, Sequence):
+        raise ValueError(
+            'a pod that mounts a read-only `NasClaim` takes concrete `volume_mounts`, not a deferred input'
+        )
+    updated: list[k8s.core.v1.VolumeMountArgs] = []
+    changed = False
+    for mount in raw_mounts:
+        if not isinstance(mount, k8s.core.v1.VolumeMountArgs):
+            raise ValueError(
+                'a pod that mounts a read-only `NasClaim` takes concrete `VolumeMountArgs`, not a deferred input'
+            )
+        if not isinstance(mount.name, str):
+            raise ValueError('a pod that mounts a read-only `NasClaim` takes a string mount name, not a deferred input')
+        if mount.name in read_only_nas:
+            if mount.read_only is not None:
+                raise ValueError(
+                    f'the mount of {mount.name!r} takes its read-only flag from its `NasClaim`, so it names none'
+                )
+            copied = copy.copy(mount)
+            copied.read_only = True
+            updated.append(copied)
+            changed = True
+        else:
+            updated.append(mount)
+    if not changed:
+        return container
+    copied_container = copy.copy(container)
+    copied_container.volume_mounts = updated
+    return copied_container
 
 
 def _volume(name: str, mounted: Mounted) -> k8s.core.v1.VolumeArgs:

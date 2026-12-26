@@ -29,7 +29,8 @@ rollout is `Recreate`: the server's database is SQLite, one process's.
     at under its data directory: the metadata at the default the server
     takes while its settings name no other, the previews at the one it
     always takes;
--   the library, `LIBRARY` on the export, read-only;
+-   the library, `LIBRARY` on the export, writable so the server can delete
+    media;
 -   its cache, transcodes among them, in a volume of `local` made with the
     pod and deleted with it (a generic ephemeral volume), since a new pod
     loses nothing it needs. Its size is its own, so a transcode that
@@ -406,7 +407,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         self.derived = nas_claim(
             f'{name}-derived', 'derived', NAS_DERIVED, namespace=NAME, read_only=False, opts=in_namespace
         )
-        self.media = nas_claim(f'{name}-media', 'media', LIBRARY, namespace=NAME, read_only=True, opts=in_namespace)
+        self.media = nas_claim(f'{name}-media', 'media', LIBRARY, namespace=NAME, read_only=False, opts=in_namespace)
         self.data = claim(
             f'{name}-data',
             'data',
@@ -528,7 +529,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                         ),
                         k8s.core.v1.VolumeMountArgs(name='derived', mount_path=METADATA, sub_path='metadata'),
                         k8s.core.v1.VolumeMountArgs(name='derived', mount_path=TRICKPLAY, sub_path='trickplay'),
-                        k8s.core.v1.VolumeMountArgs(name='media', mount_path=MEDIA, read_only=True),
+                        k8s.core.v1.VolumeMountArgs(name='media', mount_path=MEDIA),
                         k8s.core.v1.VolumeMountArgs(name='cache', mount_path=CACHE_DIR),
                     ],
                 )

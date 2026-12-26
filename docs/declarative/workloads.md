@@ -277,7 +277,9 @@ in `kluster.components.apps.pod`, and the class is a name:
     its call returned it, a `ConfigMap`, or Kubernetes' own source for a
     Secret, an empty directory or an ephemeral volume. A claim's name does
     not type-check. The call adds:
-    -   each claim's volume, read-only where a NAS claim is, and its hold;
+    -   each claim's volume and its hold, and for a read-only NAS claim,
+        the read-only flag on the volume and on every mount of it in
+        `containers` and `init_containers`;
     -   the hold of the GPU, where the pod is handed the request of one;
     -   for a `Claim`, the user the pod runs as (`uid`), the `blockio`
         annotation, and, where the claim restores itself, the label its
@@ -288,7 +290,10 @@ in `kluster.components.apps.pod`, and the class is a name:
 
     A `Claim` decides the user its pod runs as, so a pod mounts one at
     most, and one that mounts none may name its `user`; the call refuses a
-    second `Claim`, and a `user` beside one. The other fields of the pod's
+    second `Claim`, and a `user` beside one. A read-only `NasClaim`
+    decides the read-only flag of every mount of it, so the call refuses a
+    mount that sets `read_only` beside one, and any deferred mount input it
+    cannot read at declaration time. The other fields of the pod's
     spec that it takes are passed on under the names `PodSpecArgs` gives
     them. A pod that mounts a backed claim is written by this call and no
     other way, which a test over every application component holds by the

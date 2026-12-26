@@ -167,7 +167,7 @@ class Library(Component, pulumi_type='kluster:apps:Library'):
                             resources=_RESOURCES.requirements(),
                             security_context=restricted_container(),
                             volume_mounts=[
-                                k8s.core.v1.VolumeMountArgs(name=root, mount_path=f'{SERVED}/{root}', read_only=True)
+                                k8s.core.v1.VolumeMountArgs(name=root, mount_path=f'{SERVED}/{root}')
                                 for root in self.roots
                             ],
                         )

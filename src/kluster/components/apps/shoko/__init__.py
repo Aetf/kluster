@@ -286,7 +286,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
                     security_context=restricted_container(),
                     volume_mounts=[
                         k8s.core.v1.VolumeMountArgs(name='configuration', mount_path=CONFIGURATION),
-                        k8s.core.v1.VolumeMountArgs(name='library', mount_path=LIBRARY_MOUNT, read_only=True),
+                        k8s.core.v1.VolumeMountArgs(name='library', mount_path=LIBRARY_MOUNT),
                         k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_TMP),
                     ],
                 )

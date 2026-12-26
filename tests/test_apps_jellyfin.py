@@ -933,14 +933,17 @@ def test_the_metadata_and_scrub_previews_are_on_the_nas_where_the_server_keeps_t
     assert volume['spec']['accessModes'] == ['ReadWriteMany']
 
 
-def test_the_library_is_the_exports_media_mounted_read_only(declared: Recorder) -> None:
+def test_the_library_is_the_exports_media_mounted_writable(declared: Recorder) -> None:
+    """The server deletes media through its library mount, so the claim and its mount are writable."""
     pod = pod_of(declared)
     library = mounts(pod, jellyfin_app.NAME)[jellyfin_app.MEDIA]
     volume = nas_volume(declared, library['volume']['persistentVolumeClaim']['claimName'])
 
-    assert library['mount']['readOnly'] is True
+    assert not library['mount'].get('readOnly', False)
+    assert not library['volume']['persistentVolumeClaim'].get('readOnly', False)
     assert volume['spec']['nfs']['path'] == f'{conventions.NAS_EXPORT}/{jellyfin_app.LIBRARY}'
-    assert volume['spec']['nfs']['readOnly'] is True
+    assert volume['spec']['nfs']['readOnly'] is False
+    assert volume['spec']['accessModes'] == ['ReadWriteMany']
 
 
 def test_custom_fonts_are_read_from_the_data_claim_where_fontconfig_scans(declared: Recorder) -> None:

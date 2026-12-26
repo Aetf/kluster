@@ -787,3 +787,99 @@ async def test_a_pod_of_two_claims_and_one_that_names_a_user_beside_its_claims_a
         _ = pod(UNCONSTRAINED, labels=LABELS, volumes={'one': one, 'other': other}, containers=[CONTAINER])
     with pytest.raises(ValueError, match='names none'):
         _ = pod(UNCONSTRAINED, labels=LABELS, volumes={'one': one}, containers=[CONTAINER], user=UID + 1)
+
+
+@pytest.mark.asyncio
+async def test_a_pod_carries_a_read_only_nas_claims_flag_onto_container_and_init_mounts() -> None:
+    """A read-only NAS claim marks its volume and every container mount of it read-only without mutating caller inputs.
+
+    A writable NAS claim leaves its mounts untouched, so a container may still
+    mount a writable claim read-only where it needs to.
+    """
+    monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    ro_mount = k8s.core.v1.VolumeMountArgs(name='ro', mount_path='/ro')
+    rw_mount = k8s.core.v1.VolumeMountArgs(name='rw', mount_path='/rw')
+    rw_capped = k8s.core.v1.VolumeMountArgs(name='rw', mount_path='/rw-ro', read_only=True)
+    init_mount = k8s.core.v1.VolumeMountArgs(name='ro', mount_path='/init-ro')
+    main = k8s.core.v1.ContainerArgs(name='app', image='example.com/app', volume_mounts=[ro_mount, rw_mount, rw_capped])
+    init = k8s.core.v1.ContainerArgs(name='init', image='example.com/init', volume_mounts=[init_mount])
+
+    async with declaring():
+        ro = nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
+        rw = nas_claim('rw', 'rw', 'Derived', namespace='photos', read_only=False)
+        _ = k8s.core.v1.PodTemplate(
+            'mounting',
+            template=pod(
+                UNCONSTRAINED,
+                labels=LABELS,
+                volumes={'ro': ro, 'rw': rw},
+                containers=[main],
+                init_containers=[init],
+            ),
+        )
+
+    spec = monitor.inputs_of('mounting')['template']['spec']
+    volumes = {it['name']: it['persistentVolumeClaim'] for it in spec['volumes']}
+    main_mounts = {it['mountPath']: it for it in spec['containers'][0]['volumeMounts']}
+    init_mounts = {it['mountPath']: it for it in spec['initContainers'][0]['volumeMounts']}
+
+    assert volumes['ro']['readOnly'] is True
+    assert not volumes['rw'].get('readOnly', False)
+    assert main_mounts['/ro']['readOnly'] is True
+    assert init_mounts['/init-ro']['readOnly'] is True
+    assert not main_mounts['/rw'].get('readOnly', False)
+    assert main_mounts['/rw-ro']['readOnly'] is True
+    assert ro_mount.read_only is None
+    assert init_mount.read_only is None
+
+
+@pytest.mark.parametrize('read_only', [True, False])
+@pytest.mark.parametrize('init', [False, True])
+@pytest.mark.asyncio
+async def test_a_pod_refuses_an_explicit_read_only_flag_on_a_mount_of_a_read_only_nas_claim(
+    read_only: bool, init: bool
+) -> None:
+    """The claim already decides read-only, so a mount that repeats or contradicts it is refused."""
+    _ = await run_with(Recorder(), stack='apps')
+    async with declaring():
+        ro = nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
+
+    offending = k8s.core.v1.ContainerArgs(
+        name='app',
+        image='example.com/app',
+        volume_mounts=[k8s.core.v1.VolumeMountArgs(name='ro', mount_path='/ro', read_only=read_only)],
+    )
+    with pytest.raises(ValueError, match='read-only flag'):
+        _ = pod(
+            UNCONSTRAINED,
+            labels=LABELS,
+            volumes={'ro': ro},
+            containers=[CONTAINER] if init else [offending],
+            init_containers=[offending] if init else None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_pod_with_a_read_only_nas_claim_refuses_deferred_mount_inputs() -> None:
+    """A read-only NAS claim cannot carry its flag onto mounts hidden behind a deferred Pulumi output."""
+    _ = await run_with(Recorder(), stack='apps')
+    async with declaring():
+        ro = nas_claim('ro', 'ro', 'Media', namespace='photos', read_only=True)
+        deferred_list = k8s.core.v1.ContainerArgs(
+            name='app', image='example.com/app', volume_mounts=pulumi.Output.from_input([])
+        )
+        deferred_mount = k8s.core.v1.ContainerArgs(
+            name='app',
+            image='example.com/app',
+            volume_mounts=[pulumi.Output.from_input(k8s.core.v1.VolumeMountArgs(name='ro', mount_path='/ro'))],
+        )
+        deferred_name = k8s.core.v1.ContainerArgs(
+            name='app',
+            image='example.com/app',
+            volume_mounts=[k8s.core.v1.VolumeMountArgs(name=pulumi.Output.from_input('ro'), mount_path='/ro')],
+        )
+
+    for container in (deferred_list, deferred_mount, deferred_name):
+        with pytest.raises(ValueError, match='deferred input'):
+            _ = pod(UNCONSTRAINED, labels=LABELS, volumes={'ro': ro}, containers=[container])

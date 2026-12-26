@@ -3029,6 +3029,11 @@ streamed from its legacy claim's directory on the homelab host.
     after the cut, by a television on each VLAN playing a title through
     the name. **Cut**: `tube`, and then its vhost row. **Rollback** points
     the unit back at the legacy LoadBalancer.
+
+    > **Updated:** 2026-12-26. Jellyfin's claim on `Media` is writable, so
+    > the server can delete media from its library
+    > (`kluster.components.apps.jellyfin`).
+
 *   **shoko**, in a namespace of its own, with its claim on `Media`
     read-only, kept for now as ruled (§11.4). **Data**: its
     configuration, streamed. **Verified** by its interface answering at the

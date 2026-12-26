@@ -1133,7 +1133,7 @@ class NasClaim:
     volume: k8s.core.v1.PersistentVolume
     claim: k8s.core.v1.PersistentVolumeClaim
     read_only: bool
-    """Whether the volume is mounted read-only, which a pod that mounts the claim says of its own volume too."""
+    """Whether the volume is mounted read-only, which a pod that mounts the claim carries onto its volume and every container mount of it."""
 
     @property
     def constraints(self) -> Constraints:
