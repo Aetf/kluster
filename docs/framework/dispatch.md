@@ -14,6 +14,9 @@ whoever opens a pull request back here for steps 4 and 5. Everybody else
 begins at the top. Commands run from the root of the checkout, and those of
 steps 4 and 5 in the workspace that step 4 makes.
 
+In a container that has the checkout and none of its tools,
+`bin/prepare-container` comes first, and says what the session types next.
+
 1.  **Begin at `main`**, since a checkout that is behind goes by older rules.
 
         jj git fetch && jj rebase -b @ -d main

@@ -1,0 +1,185 @@
+#!/bin/sh
+# Makes a container that holds a clone of this repository, and nothing else of
+# it, ready for a session, whatever harness the session runs in:
+#
+#     bin/prepare-container
+#
+# It installs mise and the tools `mise.toml` pins, makes the clone a jj
+# repository, and builds the Python environment. Then it says what the session
+# types next, and what this container cannot do.
+#
+# A step that finds its work done does nothing, so it can be run again: after a
+# step that failed, or in a container that has been ready before.
+#
+# It is shell because it runs before there is a Python. Everything it fetches is
+# held to a sum this repository records: mise to the one below, the tools to
+# `mise.lock`, the interpreter to uv's own table, the packages to `uv.lock`
+# (docs/threat-model.md §2.5).
+set -eu
+
+# The mise CI installs, by its release's tag, and the sha256 of that release's
+# `linux-x64` archive. Renovate moves both lines together, in the pull request
+# that moves CI's (`renovate.json5`).
+RELEASE=v2026.12.10
+SHA256=05e5e54d05d5babc491f7eae3173a55d73a17101c0391d0d9102b09578db1119
+
+# The step under way, which the script names if it ends before the last one,
+# and the directory a download is in, which goes however the script ends.
+step='begin'
+work=
+leave() {
+    status=$?
+    [ -z "$work" ] || rm -rf "$work"
+    [ "$status" = 0 ] || echo "prepare-container: stopped with exit $status at this step: $step" >&2
+}
+trap leave EXIT
+trap 'exit 143' HUP INT TERM
+
+begin() {
+    step=$1
+    printf '\n==> %s\n' "$step"
+}
+
+refuse() {
+    echo "prepare-container: $1" >&2
+    exit 1
+}
+
+cd "$(dirname "$0")/.."
+
+begin 'look for what the steps below run on'
+[ "$(uname -s) $(uname -m)" = 'Linux x86_64' ] ||
+    refuse "this script installs Linux x86_64 binaries, and this is $(uname -s) on $(uname -m)"
+[ -e /lib64/ld-linux-x86-64.so.2 ] ||
+    refuse 'this script installs glibc binaries, and this image has no /lib64/ld-linux-x86-64.so.2'
+missing=
+for program in curl git tar gzip sha256sum; do
+    command -v "$program" >/dev/null || missing="$missing $program"
+done
+# The suite reads the system's time zones, and curl verifies HTTPS downloads
+# against a system CA bundle; minimal images can leave both out.
+[ -e /usr/share/zoneinfo/UTC ] || missing="$missing tzdata"
+[ -e /etc/ssl/certs/ca-certificates.crt ] || [ -e /etc/ssl/cert.pem ] ||
+    [ -e /etc/pki/tls/certs/ca-bundle.crt ] || missing="$missing ca-certificates"
+[ -z "$missing" ] || refuse "install these with the image's package manager, and run this again:$missing"
+
+# Whether the mise on PATH is this release or a later one. A later one stays,
+# since it reads the same files.
+has_mise() {
+    command -v mise >/dev/null || return 1
+    found=$(mise --version 2>/dev/null) || return 1
+    printf '%s\n' "${RELEASE#v}" "${found%% *}" | sort -c -V 2>/dev/null
+}
+
+# Where a shell finds a program with no line of its own, or else the user's own
+# directory.
+bin=$HOME/.local/bin
+case :$PATH: in
+    *:/usr/local/bin:*) [ ! -w /usr/local/bin ] || bin=/usr/local/bin ;;
+esac
+given=$PATH
+PATH=$bin:$PATH
+export PATH
+
+if has_mise; then
+    begin "keep the mise that is here, $(command -v mise)"
+else
+    begin "install mise $RELEASE as $bin/mise (a download of 70 MB)"
+    mkdir -p "$bin"
+    # Beside its place, so that the move is a rename and leaves no half of a program.
+    work=$(mktemp -d "$bin/.mise.XXXXXX")
+    curl --fail --silent --show-error --location --retry 3 --output "$work/mise.tar.gz" \
+        "https://github.com/jdx/mise/releases/download/$RELEASE/mise-$RELEASE-linux-x64.tar.gz"
+    echo "$SHA256  $work/mise.tar.gz" | sha256sum -c >/dev/null
+    tar -xzf "$work/mise.tar.gz" -C "$work" mise/bin/mise
+    mv "$work/mise/bin/mise" "$bin/mise"
+    hash -r
+    rm -rf "$work"
+fi
+
+begin 'install the tools mise.toml pins (a minute or more the first time)'
+mise trust
+mise install
+
+# jj reads no identity from git, and pushes no commit that has none.
+name=$(git config user.name || true)
+email=$(git config user.email || true)
+if [ ! -e .jj ]; then
+    # A harness may clone one branch, or a few commits of it. The gate and
+    # `dispatch` compare with `main`, so the clone gets every branch, whole.
+    begin 'fetch every branch with its history'
+    git remote set-branches origin '*'
+    if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+        git fetch --quiet --unshallow origin
+    else
+        git fetch --quiet origin
+    fi
+    begin 'make the clone a jj repository'
+    mise x -- jj git init --colocate
+fi
+updated=
+if [ -z "$(mise x -- jj config get user.name 2>/dev/null || true)" ] && [ -n "$name" ]; then
+    mise x -- jj config set --repo user.name "$name"
+    updated=1
+fi
+if [ -z "$(mise x -- jj config get user.email 2>/dev/null || true)" ] && [ -n "$email" ]; then
+    mise x -- jj config set --repo user.email "$email"
+    updated=1
+fi
+[ -z "$updated" ] || mise x -- jj metaedit --update-author
+mise x -- jj bookmark track main@origin
+
+begin 'build the Python environment'
+mise x uv -- uv sync --locked
+
+begin 'see what this container can do'
+ledger=$(mise x -- gh api repos/Aetf/kluster-ops --silent 2>&1) && ledger=
+podman=$(podman --version 2>/dev/null) || podman=
+
+echo
+echo 'The container is ready. Every shell of the session begins with'
+echo
+installed=$(command -v mise)
+[ "$(PATH=$given; command -v mise)" = "$installed" ] || echo "    export PATH=\"$(dirname "$installed"):\$PATH\""
+echo "    $(mise activate bash --shims)"
+[ -n "${DISPATCH_SESSION:-}" ] || echo '    export DISPATCH_SESSION=<a name that no other session has, kept to the end>'
+cat <<END
+
+and the session itself, in $PWD, with
+
+    mise x uv -- uv run dispatch status
+
+What this container cannot do:
+
+END
+[ -z "$ledger" ] || cat <<END
+-   Read the ledger, and so run \`dispatch\`. Export a GH_TOKEN that may read
+    Aetf/kluster-ops. gh said: $(printf '%s' "$ledger" | head -n 1)
+END
+if [ -z "$(mise x -- jj config get user.name 2>/dev/null || true)" ] ||
+    [ -z "$(mise x -- jj config get user.email 2>/dev/null || true)" ]; then
+    cat <<END
+-   Push a commit, since jj has no name and address to write in it:
+        jj config set --repo user.name '<name>'
+        jj config set --repo user.email '<address>'
+        jj metaedit --update-author
+END
+fi
+if [ -z "$podman" ]; then
+    echo '-   Run a container. It has no podman, so a test that needs one skips, or'
+    echo '    fails because it finds none.'
+else
+    echo "-   Vouch for a test that runs a container. It has $podman, and"
+    echo '    CI has the one mise.ci.toml pins.'
+fi
+[ -d .credentials ] || cat <<END
+-   Reach a stack, the state backend or a live system, since it holds no
+    credential of theirs (.credentials/).
+END
+cat <<END
+-   Keep its heavy commands apart from what else its host runs. \`gate-run\`
+    sees this container's alone.
+
+A part of the gate that could not run here is named as not run under the pull
+request's \`## Gate\`, and CI runs it.
+END

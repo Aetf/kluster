@@ -408,6 +408,8 @@
       // own. It is pinned where CI calls its action, in the workflows and the
       // `stack-tools` action, so that pin belongs to the `github-actions`
       // manager and would otherwise ride in the `github actions` group above.
+      // `bin/prepare-container` pins it too, with its archive's sum, which a
+      // custom manager below reads.
       // It is the program that installs every other pinned tool, so its bump
       // changes how every other check runs, which a batch of unrelated action
       // bumps would bury.
@@ -430,7 +432,7 @@
       // renovate reads its configuration from the default branch and not from
       // a pull request. A test holds the order instead. Nothing after this
       // rule re-groups the dependency: the rule right after it sets no group,
-      // and the rest match by file name (paths a workflow is not on) or by
+      // and the rest match by file name (paths no pin of mise is on) or by
       // other dependency names.
       //
       // Both packages, because the action and the program it fetches are
@@ -441,7 +443,9 @@
       // into the `github actions` group. `constraints.mise` above, the mise
       // renovate writes `mise.lock` with, is on that package too, so the
       // release that moves the workflows' pin moves it in the same pull
-      // request: apart, each half fails the test that holds them equal.
+      // request: apart, each half fails the test that holds them equal. The
+      // release `bin/prepare-container` installs is on it as well, and a test
+      // holds that one equal to the workflows'.
       //
       // That pull request opens on the first of the month, as the image
       // refreshes' does. The action releases most weeks, and its patches are
@@ -1984,6 +1988,25 @@
       matchStrings: [
         'versions:manifest-[\\w-]+:\\s+value:\\s+repository: (?<depName>[\\w.-]+/[\\w.-]+)\\s+release: (?<currentValue>\\S+)\\s+asset: \\S+\\s+sha256: (?<currentDigest>[0-9a-f]{64})',
       ],
+      datasourceTemplate: 'github-release-attachments',
+    },
+    {
+      // The mise `bin/prepare-container` installs: the release and the sha256
+      // of its archive, in one match so that they move together, by the data
+      // source the manifest pins use. The release is written as its tag, `v`
+      // included, since that data source looks the digest up under the value
+      // as it stands. Its group is mise's own, by the package. Where renovate
+      // finds no such archive in the next release it leaves both lines as
+      // they are, and the test that holds the release to the workflows' is
+      // red on that group's pull request.
+      customType: 'regex',
+      managerFilePatterns: [
+        '/^bin/prepare-container$/',
+      ],
+      matchStrings: [
+        'RELEASE=(?<currentValue>v[\\d.]+)\\nSHA256=(?<currentDigest>[0-9a-f]{64})',
+      ],
+      depNameTemplate: 'jdx/mise',
       datasourceTemplate: 'github-release-attachments',
     },
     {
