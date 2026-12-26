@@ -3309,7 +3309,7 @@ join.
     suffix (`osdep/WinDNSHelper.cpp`), and the Linux recipe above sets a
     routing-only domain, `~<primary>`, so on both a member is reached at
     its full name. Labels are the roster names as the record helper
-    normalizes them (`pixel-7-pro`, `aetf-arch-homelab`). The resolvers
+    normalizes them (`s26-ultra`, `aetf-arch-homelab`). The resolvers
     answer such a name from a rule of their own, one per roster entry
     (declarative/dns.md §3), with the address the public record carries.
     Both are derived from the same entry, so the answer is the same

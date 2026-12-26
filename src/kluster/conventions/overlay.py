@@ -286,7 +286,6 @@ ROSTER: tuple[RosterEntry, ...] = (
     ),
     EnrolledMember(name='PC-Homelab', node_id='3383aa0836', address=IPv4Address('10.144.147.56'), role=Role.PERSONAL),
     EnrolledMember(name='OnePlus6T', node_id='ecd8be1a4e', address=IPv4Address('10.144.164.143'), role=Role.PERSONAL),
-    EnrolledMember(name='Pixel 7 Pro', node_id='f80515f135', address=IPv4Address('10.144.0.120'), role=Role.PERSONAL),
     EnrolledMember(name='S26 Ultra', node_id='1aaec45044', address=IPv4Address('10.144.92.151'), role=Role.PERSONAL),
 )
 
