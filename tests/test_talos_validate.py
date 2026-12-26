@@ -62,7 +62,7 @@ import pytest
 import talos_provider
 import yaml
 from mock_monitor import declaring
-from renovate_config import matchers, pins_off, reaches, renovate_config
+from renovate_config import looked_up, matchers, pins_off, reaches, renovate_config
 from ruamel.yaml import YAML
 
 from kluster import conventions
@@ -434,13 +434,7 @@ def test_renovate_moves_both_pins_in_one_pull_request() -> None:
     assert rule.get('groupSlug') is not None
     # No later rule that sets a group can match either half, by any matcher.
     halves = {
-        depname: {
-            'matchDepNames': (depname,),
-            'matchPackageNames': (depname,),
-            'matchManagers': ('custom.regex', 'regex'),
-            'matchFileNames': ('Pulumi.yaml',),
-            'matchDatasources': (datasource,),
-        },
+        depname: looked_up(pin, 'Pulumi.yaml'),
         # Renovate's mise manager resolves `talosctl` to that same repository.
         TOOL: {
             'matchDepNames': (TOOL,),

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from renovate_config import Pin, effective, group, pins_off, renovate_config
+from renovate_config import Json5Object, Pin, effective, group, pins_off, presented, renovate_config
 
 from kluster.lib.state_backend import settings
 
@@ -65,19 +65,12 @@ def test_the_manager_falls_in_the_appliances_group() -> None:
     # the appliance's Postgres image does, read off the same file.
     config = renovate_config()
 
-    def release(dependency: str, datasource: str) -> dict[str, tuple[str, ...]]:
-        return {
-            'matchDepNames': (dependency,),
-            'matchPackageNames': (dependency,),
-            'matchManagers': ('custom.regex', 'regex'),
-            'matchFileNames': (_settings_path(),),
-            'matchDatasources': (datasource,),
-            'matchUpdateTypes': ('minor',),
-        }
+    def grouping(name: str) -> Json5Object | None:
+        release = {**presented(config, _settings_path(), name), 'matchUpdateTypes': ('minor',)}
+        return effective(config, release, 'groupSlug')
 
-    pin = _pin()
-    rule = effective(config, release(pin.name, pin.datasource), 'groupSlug')
-    image = effective(config, release(settings.POSTGRES_REPOSITORY, 'docker'), 'groupSlug')
+    rule = grouping(_pin().name)
+    image = grouping(settings.POSTGRES_REPOSITORY)
     assert rule is not None, 'no rule names the group a release of the stream travels in'
     assert image is not None
     assert len(group(rule)) == 2, 'the rule names a group and its slug'

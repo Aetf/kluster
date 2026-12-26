@@ -16,8 +16,10 @@ from urllib import request as urllib_request
 import pytest
 from renovate_config import (
     Json5Object,
+    Presents,
     effective,
     enabled,
+    presented,
     reaches,
     renovate_config,
 )
@@ -29,17 +31,14 @@ from kluster.scripts.state_backend import provision
 APPLIANCE = 'src/kluster/lib/state_backend/settings.py'
 
 
+def _update(config: Json5Object, kind: str) -> Presents:
+    """An update of the image, of `kind`, as renovate presents it to its rules."""
+    return {**presented(config, APPLIANCE, settings.PGBOUNCER_REPOSITORY), 'matchUpdateTypes': (kind,)}
+
+
 def _appliance_rule(config: Json5Object) -> Json5Object:
     """The rule grouping the appliance's releases: the one a minor release of the pooler takes its branch from."""
-    release = {
-        'matchDepNames': (settings.PGBOUNCER_REPOSITORY,),
-        'matchPackageNames': (settings.PGBOUNCER_REPOSITORY,),
-        'matchManagers': ('custom.regex', 'regex'),
-        'matchFileNames': (APPLIANCE,),
-        'matchDatasources': ('docker',),
-        'matchUpdateTypes': ('minor',),
-    }
-    rule = effective(config, release, 'groupSlug')
+    rule = effective(config, _update(config, 'minor'), 'groupSlug')
     assert rule is not None, 'no rule names the branch a release of the appliance travels on'
     return rule
 
@@ -63,15 +62,7 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
     merges them.
     """
     config = renovate_config()
-    # The custom manager reads the image from the appliance's settings, off Docker's data source.
-    digest = {
-        'matchDepNames': (settings.PGBOUNCER_REPOSITORY,),
-        'matchPackageNames': (settings.PGBOUNCER_REPOSITORY,),
-        'matchManagers': ('custom.regex', 'regex'),
-        'matchFileNames': (APPLIANCE,),
-        'matchDatasources': ('docker',),
-        'matchUpdateTypes': ('digest',),
-    }
+    digest = _update(config, 'digest')
 
     scheduling = effective(config, digest, 'schedule')
     assert scheduling is not None, 'no rule gives the digest a window, so each rebuild opens a pull request'
@@ -108,14 +99,7 @@ def test_a_patch_release_of_the_pooler_is_offered() -> None:
     left to the global block.
     """
     config = renovate_config()
-    patch = {
-        'matchDepNames': (settings.PGBOUNCER_REPOSITORY,),
-        'matchPackageNames': (settings.PGBOUNCER_REPOSITORY,),
-        'matchManagers': ('custom.regex', 'regex'),
-        'matchFileNames': (APPLIANCE,),
-        'matchDatasources': ('docker',),
-        'matchUpdateTypes': ('patch',),
-    }
+    patch = _update(config, 'patch')
 
     assert enabled(config, patch), 'the global patch block drops every PgBouncer patch release, and no rule offers one'
     enabling = effective(config, patch, 'enabled')

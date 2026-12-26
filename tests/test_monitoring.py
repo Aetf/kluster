@@ -61,7 +61,7 @@ from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Declaration, Recorder, declaring, run_under_backstop
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.s3.models import s3_backends
-from renovate_config import effective, renovate_config
+from renovate_config import effective, presented, renovate_config
 
 from kluster import conventions
 from kluster.components.apps.database import Drill, Empty, database, drill_job
@@ -2659,9 +2659,10 @@ def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_the
     """
     import tomllib
 
-    from kluster.lib.versions import OCI_SCHEME, Versions, read_project
+    from kluster.lib.versions import Versions, read_project
 
-    pinned = Versions(read_project(ROOT / 'Pulumi.yaml'))
+    config = renovate_config()
+    chart_name = Versions(read_project(ROOT / 'Pulumi.yaml')).chart['victoria-metrics-k8s-stack'].name
     images = sorted(pin.repository for pin in _at_the_charts_release(applied))
     tools: dict[str, Any] = tomllib.loads((ROOT / 'mise.toml').read_text())['tools']
     # The pin that puts `vmalert-tool` on the path: the subject of the test
@@ -2673,43 +2674,23 @@ def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_the
         and 'vmalert-tool' in str(cast('dict[str, Any]', tool).get('filter_bins', '')).split(',')
     ]
 
-    def update(
-        name: str, file: str, managers: tuple[str, ...], datasource: str, package: str | None = None
-    ) -> dict[str, tuple[str, ...]]:
-        return {
-            'matchDepNames': (name,),
-            'matchPackageNames': (package or name,),
-            'matchManagers': managers,
-            'matchFileNames': (file,),
-            'matchDatasources': (datasource,),
-            'matchUpdateTypes': ('minor',),
-        }
-
-    pulumi_yaml = ('custom.regex', 'regex')
-    # A chart served from an OCI registry is read as an image: its package is
-    # the registry path with the chart's name appended. The mise manager names
-    # a GitHub backend's tool by its key and its package by the repository.
-    chart_pin = pinned.chart['victoria-metrics-k8s-stack']
-    chart_update = (
-        update(
-            chart_pin.name,
-            'Pulumi.yaml',
-            pulumi_yaml,
-            'docker',
-            f'{chart_pin.repository.removeprefix(OCI_SCHEME)}/{chart_pin.name}',
-        )
-        if chart_pin.oci
-        else update(chart_pin.name, 'Pulumi.yaml', pulumi_yaml, 'helm')
-    )
     updates = {
-        'the chart': chart_update,
-        **{image: update(image, 'Pulumi.yaml', pulumi_yaml, 'docker') for image in images},
-        vmutils: update(vmutils, 'mise.toml', ('mise',), 'github-releases', vmutils.partition(':')[2]),
+        name: {**presented(config, 'Pulumi.yaml', name), 'matchUpdateTypes': ('minor',)}
+        for name in (chart_name, *images)
     }
-    config = renovate_config()
-    grouping = {name: effective(config, presented, 'groupSlug') for name, presented in updates.items()}
+    # The mise manager names a GitHub backend's tool by its key and its
+    # package by the repository.
+    updates[vmutils] = {
+        'matchDepNames': (vmutils,),
+        'matchPackageNames': (vmutils.partition(':')[2],),
+        'matchManagers': ('mise',),
+        'matchFileNames': ('mise.toml',),
+        'matchDatasources': ('github-releases',),
+        'matchUpdateTypes': ('minor',),
+    }
+    grouping = {name: effective(config, update, 'groupSlug') for name, update in updates.items()}
     slugs = {name: None if rule is None else rule['groupSlug'] for name, rule in grouping.items()}
-    chart = grouping['the chart']
+    chart = grouping[chart_name]
     assert chart is not None, f'no rule groups the chart: {slugs}'
     assert all(rule is chart for rule in grouping.values()), (
         f'the chart and the pins at its release are grouped apart: {slugs}'

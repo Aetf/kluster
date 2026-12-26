@@ -21,13 +21,13 @@ import pulumi
 import pytest
 from renovate_config import (
     Pin,
-    Presents,
     as_version,
     effective,
     enabled,
     looked_up,
     merged,
     pins_off,
+    presented,
     reaches,
     renovate_config,
     versioning,
@@ -414,18 +414,6 @@ def test_every_image_pin_is_a_release_renovate_can_replace(name: str) -> None:
         assert not reaches(rule, beside), f'the versioning of {pin.value} is stated of other images as well:\n{rule}'
 
 
-def _update(dependency: str, update: str) -> Presents:
-    """An update of this type of a `Pulumi.yaml` image pin, as renovate presents it to a rule's matchers."""
-    return {
-        'matchDepNames': (dependency,),
-        'matchPackageNames': (dependency,),
-        'matchManagers': ('custom.regex',),
-        'matchFileNames': ('Pulumi.yaml',),
-        'matchDatasources': ('docker',),
-        'matchUpdateTypes': (update,),
-    }
-
-
 def test_immichs_two_images_are_one_release() -> None:
     """immich's server and its machine-learning service are one release, and renovate looks each up by itself.
 
@@ -451,8 +439,9 @@ def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: st
     and an approval on the dashboard.
     """
     config = renovate_config()
-    rebuild = _update(f'ghcr.io/aetf/{image}', 'digest')
-    in_no_rule = _update('registry.example.invalid/image', 'digest')
+    rebuild = {**presented(config, 'Pulumi.yaml', f'ghcr.io/aetf/{image}'), 'matchUpdateTypes': ('digest',)}
+    unnamed = ('registry.example.invalid/image',)
+    in_no_rule = {**rebuild, 'matchDepNames': unnamed, 'matchPackageNames': unnamed}
 
     assert enabled(config, rebuild)
     assert merged(config, rebuild, 'groupSlug') != merged(config, in_no_rule, 'groupSlug')

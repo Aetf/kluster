@@ -23,6 +23,7 @@ api.anaconda.org does not answer, so the rule names the package as
 
 from __future__ import annotations
 
+import functools
 import tomllib
 from pathlib import Path
 from typing import cast
@@ -37,6 +38,7 @@ from renovate_config import (
     matches,
     pins_off,
     pins_read,
+    presented,
     reaches,
     reads,
     renovate_config,
@@ -68,7 +70,7 @@ def _client_rules(config: Json5Object) -> list[Json5Object]:
 
 def _appliance_rule(config: Json5Object) -> Json5Object:
     """The rule grouping the appliance's releases: the one a release of the Postgres image takes its branch from."""
-    rule = effective(config, APPLIANCE_UPDATES['Postgres image major'], 'groupSlug')
+    rule = effective(config, _appliance_updates()['Postgres image major'], 'groupSlug')
     assert rule is not None, 'no rule names the branch a release of the appliance travels on'
     return rule
 
@@ -168,15 +170,7 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
     merges them.
     """
     config = renovate_config()
-    # The custom manager reads the image from the appliance's settings, off Docker's data source.
-    digest = {
-        'matchDepNames': (settings.POSTGRES_REPOSITORY,),
-        'matchPackageNames': (settings.POSTGRES_REPOSITORY,),
-        'matchManagers': ('custom.regex', 'regex'),
-        'matchFileNames': (APPLIANCE,),
-        'matchDatasources': ('docker',),
-        'matchUpdateTypes': ('digest',),
-    }
+    digest = _appliance_updates()['Postgres image digest']
 
     scheduling = effective(config, digest, 'schedule')
     assert scheduling is not None, 'no rule gives the digest a window, so each rebuild opens a pull request'
@@ -201,74 +195,57 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
     )
 
 
-#: The updates renovate can make of the appliance's pins, each as it presents
-#: itself to a rule's matchers: each pin the custom managers read off the
-#: appliance's files (`test_every_pin_of_the_appliance_is_an_update_listed`),
-#: and the two `mise.toml` pins rules take into the appliance's group. An
-#: update has one type, so each type a pin can move by is an update of its
-#: own; a type a rule disables is listed all the same, since an update listed
-#: in excess only adds to what is checked. A value an update would present
-#: that is not settled here is left out, and a matcher with nothing presented
-#: to it is taken as matching (`reaches` in `renovate_config.py`).
 _RELEASES = ('major', 'minor', 'patch')
-_IN_SETTINGS = {'matchManagers': ('custom.regex', 'regex'), 'matchFileNames': (APPLIANCE,)}
 _IN_MISE = {'matchManagers': ('mise',), 'matchFileNames': ('mise.toml',)}
-APPLIANCE_UPDATES: dict[str, dict[str, tuple[str, ...]]] = {
-    **{
-        f'{name} {kind}': {
-            'matchDepNames': (repository,),
-            'matchPackageNames': (repository,),
-            'matchDatasources': ('docker',),
-            'matchUpdateTypes': (kind,),
-            **_IN_SETTINGS,
-        }
-        for name, repository in (
-            ('Postgres image', settings.POSTGRES_REPOSITORY),
-            ('PgBouncer image', settings.PGBOUNCER_REPOSITORY),
-            ('rclone image', settings.RCLONE_REPOSITORY),
-        )
-        for kind in ('digest', *_RELEASES)
-    },
-    **{
-        f'Fedora CoreOS {kind}': {
-            'matchDepNames': ('fedora-coreos',),
-            'matchPackageNames': ('fedora-coreos',),
-            'matchDatasources': ('custom.fedora-coreos-stable',),
-            'matchUpdateTypes': (kind,),
-            **_IN_SETTINGS,
-        }
-        for kind in ('digest', *_RELEASES)
-    },
-    **{
-        f'settings age {kind}': {
-            'matchDepNames': ('FiloSottile/age',),
-            'matchPackageNames': ('FiloSottile/age',),
-            'matchDatasources': ('github-releases',),
-            'matchUpdateTypes': (kind,),
-            **_IN_SETTINGS,
-        }
-        for kind in _RELEASES
-    },
-    **{
-        f'mise age {kind}': {
-            'matchDepNames': ('age',),
-            'matchPackageNames': ('FiloSottile/age',),
-            # The aqua backend's data source, and the one the age rule overrides it with.
-            'matchDatasources': ('github-tags', 'github-releases'),
-            'matchUpdateTypes': (kind,),
+
+
+@functools.cache
+def _appliance_updates() -> dict[str, Presents]:
+    """The updates renovate can make of the appliance's pins, each as it presents itself to a rule's matchers.
+
+    Each pin the custom managers read off the appliance's files is listed by
+    its name (`test_every_pin_of_the_appliance_is_an_update_listed`), beside
+    the two `mise.toml` pins rules take into the appliance's group. An update
+    has one type, so each type a pin can move by is an update of its own; a
+    type a rule disables is listed all the same, since an update listed in
+    excess only adds to what is checked. A value an update would present that
+    is not settled here is left out, and a matcher with nothing presented to
+    it is taken as matching (`reaches` in `renovate_config.py`).
+    """
+    config = renovate_config()
+    in_settings = (
+        ('Postgres image', settings.POSTGRES_REPOSITORY, ('digest', *_RELEASES)),
+        ('PgBouncer image', settings.PGBOUNCER_REPOSITORY, ('digest', *_RELEASES)),
+        ('rclone image', settings.RCLONE_REPOSITORY, ('digest', *_RELEASES)),
+        ('Fedora CoreOS', 'fedora-coreos', ('digest', *_RELEASES)),
+        ('settings age', 'FiloSottile/age', _RELEASES),
+    )
+    return {
+        **{
+            f'{name} {kind}': {**presented(config, APPLIANCE, dependency), 'matchUpdateTypes': (kind,)}
+            for name, dependency, kinds in in_settings
+            for kind in kinds
+        },
+        **{
+            f'mise age {kind}': {
+                'matchDepNames': ('age',),
+                'matchPackageNames': ('FiloSottile/age',),
+                # The aqua backend's data source, and the one the age rule overrides it with.
+                'matchDatasources': ('github-tags', 'github-releases'),
+                'matchUpdateTypes': (kind,),
+                **_IN_MISE,
+            }
+            for kind in _RELEASES
+        },
+        'client major': {
+            'matchDepNames': (PIN,),
+            # The conda backend's name, and the one the client's lookup rule overrides it with.
+            'matchPackageNames': ('postgresql', 'conda-forge/postgresql'),
+            'matchDatasources': ('conda',),
+            'matchUpdateTypes': ('major',),
             **_IN_MISE,
-        }
-        for kind in _RELEASES
-    },
-    'client major': {
-        'matchDepNames': (PIN,),
-        # The conda backend's name, and the one the client's lookup rule overrides it with.
-        'matchPackageNames': ('postgresql', 'conda-forge/postgresql'),
-        'matchDatasources': ('conda',),
-        'matchUpdateTypes': ('major',),
-        **_IN_MISE,
-    },
-}
+        },
+    }
 
 
 def _branch(config: Json5Object, update: Presents) -> str | None:
@@ -307,12 +284,12 @@ def test_every_update_on_an_appliance_branch_carries_that_branchs_window() -> No
     """
     config = renovate_config()
     releases = _appliance_rule(config)['groupSlug']
-    rebuilds = _branch(config, APPLIANCE_UPDATES['Postgres image digest'])
+    rebuilds = _branch(config, _appliance_updates()['Postgres image digest'])
     assert releases is not None
     assert rebuilds is not None
 
     windows: dict[str, set[tuple[str, ...]]] = {releases: set(), rebuilds: set()}
-    for name, update in APPLIANCE_UPDATES.items():
+    for name, update in _appliance_updates().items():
         branch = _branch(config, update)
         assert branch in windows, f'the {name} travels on {branch}, apart from the appliance'
         windows[branch].add(_window(config, update))
@@ -322,7 +299,7 @@ def test_every_update_on_an_appliance_branch_carries_that_branchs_window() -> No
 
     naming = [rule for rule in config['packageRules'] if rule.get('groupSlug') in windows]
     for rule in naming:
-        assert any(effective(config, update, 'groupSlug') == rule for update in APPLIANCE_UPDATES.values()), (
+        assert any(effective(config, update, 'groupSlug') == rule for update in _appliance_updates().values()), (
             f'a rule brings onto an appliance branch an update this check does not hold:\n{rule}'
         )
 
@@ -350,14 +327,14 @@ def test_a_pin_of_the_appliances_dependencies_in_another_file_joins_neither_bran
     patterns = _appliance_rule(config)['matchFileNames']
     branches = {
         _appliance_rule(config)['groupSlug'],
-        _branch(config, APPLIANCE_UPDATES['Postgres image digest']),
+        _branch(config, _appliance_updates()['Postgres image digest']),
     }
     assert None not in branches
     naming = [rule for rule in config['packageRules'] if rule.get('groupSlug') in branches]
 
     for path in ELSEWHERE:
         assert not any(matches(pattern, path) for pattern in patterns), f'the appliance rule matches {path}'
-        for name, update in APPLIANCE_UPDATES.items():
+        for name, update in _appliance_updates().items():
             if update['matchFileNames'] != (APPLIANCE,):
                 continue
             stray = {key: value for key, value in update.items() if key != 'matchManagers'}
@@ -377,7 +354,7 @@ def _appliance_files(config: Json5Object) -> list[str]:
 
 
 def test_every_pin_of_the_appliance_is_an_update_listed() -> None:
-    """Each dependency a custom manager reads off the appliance's files is one `APPLIANCE_UPDATES` presents.
+    """Each dependency a custom manager reads off the appliance's files is one `_appliance_updates` presents.
 
     The appliance rule groups by file, so a pin added to the settings with a
     manager of its own joins the releases' branch with no rule naming it, and
@@ -387,7 +364,7 @@ def test_every_pin_of_the_appliance_is_an_update_listed() -> None:
     config = renovate_config()
     files = _appliance_files(config)
     assert APPLIANCE in files
-    listed_names = {name for update in APPLIANCE_UPDATES.values() for name in update['matchDepNames']}
+    listed_names = {name for update in _appliance_updates().values() for name in update['matchDepNames']}
 
     for manager in config['customManagers']:
         read = [path for path in files if reads(manager, path)]

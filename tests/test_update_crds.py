@@ -44,6 +44,7 @@ from renovate_config import (
     group,
     matchers,
     pins_off,
+    presented,
     reaches,
     renovate_config,
 )
@@ -1502,31 +1503,23 @@ def test_a_chart_renders_for_the_release_it_is_given(probe: ChartPin, tmp_path: 
 def test_the_cilium_chart_travels_alone() -> None:
     """A Cilium bump replaces every node's datapath, so it is a pull request of its own, as Talos's is.
 
-    The rule names the chart pin's dependency, which the OCI chart manager
-    takes from the key's `<name>`, and sits after the in-cluster rule, which
-    matches the same pin by file and data source: the last matching rule wins
-    a field. No later rule that sets a group may reach it. Renovate reads its
-    configuration from the default branch, so nothing goes red there when
-    this breaks.
+    The rule names the chart pin's dependency, and sits after the in-cluster
+    rule, which matches the same pin by file and data source: the last
+    matching rule wins a field. No later rule that sets a group may reach it.
+    Renovate reads its configuration from the default branch, so nothing goes
+    red there when this breaks.
     """
-    rules = renovate_config()['packageRules']
-    versions = Versions(ProjectFile(project_config()))
+    config = renovate_config()
+    rules = config['packageRules']
     in_cluster = in_cluster_rule(rules)
     (cilium,) = [index for index, rule in enumerate(rules) if 'cilium' in rule.get('matchDepNames', [])]
     rule = rules[cilium]
 
-    assert versions.chart['cilium'].oci
     assert rule['matchDepNames'] == ['cilium']
     assert rule['matchFileNames'] == ['Pulumi.yaml']
     assert own_slug(rules, cilium) not in sibling_slugs(rules, cilium)
     assert in_cluster < cilium
-    presents = {
-        'matchDepNames': ('cilium',),
-        'matchPackageNames': ('quay.io/cilium/charts/cilium',),
-        'matchFileNames': ('Pulumi.yaml',),
-        'matchDatasources': ('docker',),
-        'matchManagers': ('custom.regex', 'regex'),
-    }
+    presents = presented(config, 'Pulumi.yaml', 'cilium')
     for later in rules[cilium + 1 :]:
         if 'groupName' not in later and 'groupSlug' not in later:
             continue
@@ -1541,24 +1534,17 @@ def test_the_topolvm_chart_travels_with_the_image_it_runs() -> None:
     release the image is built from is not in the group: its pull request
     builds the image the group then moves to.
     """
-    rules = renovate_config()['packageRules']
-    versions = Versions(ProjectFile(project_config()))
-    image = versions.image['topolvm'].repository
+    config = renovate_config()
+    rules = config['packageRules']
+    image = Versions(ProjectFile(project_config())).image['topolvm'].repository
     (group,) = [index for index, rule in enumerate(rules) if rule.get('groupSlug') == 'topolvm']
     rule = rules[group]
 
-    assert not versions.chart['topolvm'].oci
     assert set(rule['matchDepNames']) == {'topolvm', image}
     assert rule['matchFileNames'] == ['Pulumi.yaml']
     assert in_cluster_rule(rules) < group
-    for name, datasource in (('topolvm', 'helm'), (image, 'docker')):
-        presents = {
-            'matchDepNames': (name,),
-            'matchPackageNames': (name,),
-            'matchFileNames': ('Pulumi.yaml',),
-            'matchDatasources': (datasource,),
-            'matchManagers': ('custom.regex', 'regex'),
-        }
+    for name in ('topolvm', image):
+        presents = presented(config, 'Pulumi.yaml', name)
         for later in rules[group + 1 :]:
             if 'groupName' not in later and 'groupSlug' not in later:
                 continue

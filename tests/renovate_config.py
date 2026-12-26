@@ -412,6 +412,11 @@ def pins_off(config: Json5Object, path: str) -> list[Pin]:
 def looked_up(pin: Pin, path: str) -> Presents:
     """What a pin of the file at `path` presents to a rule's matchers when renovate looks it up.
 
+    Its manager's name is `custom.regex` and no other: renovate puts the
+    prefix before a custom manager's name for `matchManagers`, so a rule that
+    lists the bare `regex` matches no pin (renovate 45.47.1,
+    `lib/util/package-rules/managers.ts`).
+
     The type of an update is not known until the lookup has found one, so it
     is not among them.
     """
@@ -422,6 +427,18 @@ def looked_up(pin: Pin, path: str) -> Presents:
         'matchFileNames': (path,),
         'matchDatasources': (pin.datasource,),
     }
+
+
+def presented(config: Json5Object, path: str, name: str) -> Presents:
+    """What the pins of this name in the file at `path` present (`looked_up`): one name may be pinned under many keys.
+
+    A name no manager reads there fails the reading, and so does one whose
+    pins present apart, since no one update stands for them.
+    """
+    read = [looked_up(pin, path) for pin in pins_off(config, path) if pin.name == name]
+    assert read, f'the custom managers read no {name} off {path}'
+    assert all(presents == read[0] for presents in read), f'the pins of {name} in {path} present apart: {read}'
+    return read[0]
 
 
 def versioning(config: Json5Object, pin: Pin, path: str) -> str:

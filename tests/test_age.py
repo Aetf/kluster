@@ -18,7 +18,7 @@ from pathlib import Path
 import pinned_tools
 import process_sessions
 import pytest
-from renovate_config import effective, group, matchers, renovate_config
+from renovate_config import effective, group, matchers, presented, renovate_config
 
 from kluster.scripts.credentials import age
 
@@ -352,18 +352,9 @@ def test_renovate_bumps_both_pins_in_one_pull_request() -> None:
     config = renovate_config()
     # The rule grouping the appliance's releases: the one a release of the
     # settings' age pin, read by its custom manager, takes its branch from.
-    appliance_rule = effective(
-        config,
-        {
-            'matchDepNames': ('FiloSottile/age',),
-            'matchPackageNames': ('FiloSottile/age',),
-            'matchManagers': ('custom.regex', 'regex'),
-            'matchFileNames': ('src/kluster/lib/state_backend/settings.py',),
-            'matchDatasources': ('github-releases',),
-            'matchUpdateTypes': ('minor',),
-        },
-        'groupSlug',
-    )
+    appliance = 'src/kluster/lib/state_backend/settings.py'
+    release = {**presented(config, appliance, 'FiloSottile/age'), 'matchUpdateTypes': ('minor',)}
+    appliance_rule = effective(config, release, 'groupSlug')
     assert appliance_rule is not None
 
     # Two rules name the mise manager: the toolchain rule matches all of it,

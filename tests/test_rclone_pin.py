@@ -8,7 +8,7 @@ the pin.
 
 from __future__ import annotations
 
-from renovate_config import Json5Object, effective, renovate_config
+from renovate_config import Json5Object, Presents, effective, presented, renovate_config
 
 from kluster.lib.state_backend import settings
 
@@ -16,19 +16,12 @@ from kluster.lib.state_backend import settings
 APPLIANCE = 'src/kluster/lib/state_backend/settings.py'
 
 
-def _update(kind: str) -> dict[str, tuple[str, ...]]:
+def _update(config: Json5Object, image: str, kind: str) -> Presents:
     """An update of the image, of `kind`, as renovate presents it to its rules."""
-    return {
-        'matchDepNames': (settings.RCLONE_REPOSITORY,),
-        'matchPackageNames': (settings.RCLONE_REPOSITORY,),
-        'matchManagers': ('custom.regex', 'regex'),
-        'matchFileNames': (APPLIANCE,),
-        'matchDatasources': ('docker',),
-        'matchUpdateTypes': (kind,),
-    }
+    return {**presented(config, APPLIANCE, image), 'matchUpdateTypes': (kind,)}
 
 
-def _slug(config: Json5Object, update: dict[str, tuple[str, ...]]) -> str:
+def _slug(config: Json5Object, update: Presents) -> str:
     rule = effective(config, update, 'groupSlug')
     assert rule is not None, f'no rule names the branch of {update}'
     return str(rule['groupSlug'])
@@ -43,15 +36,12 @@ def test_the_images_digest_moves_with_the_other_images_refreshes_apart_from_the_
     would wait for no window at all.
     """
     config = renovate_config()
-    postgres = {
-        **_update('digest'),
-        'matchDepNames': (settings.POSTGRES_REPOSITORY,),
-        'matchPackageNames': (settings.POSTGRES_REPOSITORY,),
-    }
+    digest = _update(config, settings.RCLONE_REPOSITORY, 'digest')
+    postgres = _update(config, settings.POSTGRES_REPOSITORY, 'digest')
 
-    assert _slug(config, _update('digest')) == _slug(config, postgres)
-    assert _slug(config, _update('digest')) != _slug(config, _update('minor'))
-    window, postgres_window = effective(config, _update('digest'), 'schedule'), effective(config, postgres, 'schedule')
+    assert _slug(config, digest) == _slug(config, postgres)
+    assert _slug(config, digest) != _slug(config, _update(config, settings.RCLONE_REPOSITORY, 'minor'))
+    window, postgres_window = effective(config, digest, 'schedule'), effective(config, postgres, 'schedule')
     assert window is not None, 'no rule gives the digest a window, so each rebuild opens a pull request'
     assert postgres_window is not None
     assert window['schedule'] == postgres_window['schedule']
