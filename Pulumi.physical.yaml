@@ -14,7 +14,7 @@ config:
   kluster-py:unifiApiKey:
     secure: v1:buCqL3+89zQD62j4:F6YTwaIzJBktTw7NSRPoQ+m2TATbCKzU5/QrqIGQzctcCMY9pwfq7fL6RFLcqSHG
   kluster-py:zerotierApiToken:
-    secure: v1:HdjBZysP/wyVnlWI:lMTUPPNzWbWeDvCHI2nWuPUYTg2Mdo2Lcu/A1MuqBmsT1eevI26bIiWlQZAR5fX1
+    secure: v1:W2VQEG6axdz7RrNI:FRMa7WIFxRSGCGu5zLo/9Ow7/RHHpqKNhWJdpG/fVqYVizMjvrLpSee0NV8HRt+j
   kluster-py:ociUserOcid:
     secure: v1:J10z3Jztc6pGYmwZ:cidw2112N5jPsZEyA8oaZJfTNPzGeD0buDAOnzv5Nq4ZzTcvCPe4M87tVpracbVfBfTsfd1lqwWvD1BqfGKivxrI2MUwXug8kOmbK79pCh0vJ5nq0iv2KZ6QMs8=
   kluster-py:ociFingerprint:
