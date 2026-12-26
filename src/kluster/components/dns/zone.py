@@ -36,13 +36,7 @@ class ManagedZone(Component, pulumi_type='kluster:dns:ManagedZone'):
         records: Iterable[Record],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        # The `dns` stack's state holds every zone, imported, under the type
-        # below rather than this class's own: the alias moves each onto this
-        # one at the next `up` with nothing replaced, and the engine carries it
-        # down to every resource beneath (style/pulumi.md, a type token is
-        # chosen). It goes once that state carries this class's type.
-        aliases = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_='kluster:dns:zone:ManagedZone')])
-        super().__init__(name, opts=pulumi.ResourceOptions.merge(opts, aliases))
+        super().__init__(name, opts=opts)
         self.zone_name = zone
 
         self.zone = cloudflare.Zone(

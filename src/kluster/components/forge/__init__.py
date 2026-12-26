@@ -109,12 +109,7 @@ class ManagedRepository(Component, pulumi_type='kluster:forge:ManagedRepository'
             It has no default, so that a call site that lost the argument
             fails rather than taking the protection off `main`.
         """
-        # A stack whose state holds the repositories under the type below
-        # moves each onto this class's own at its next `up`, with nothing
-        # replaced (style/pulumi.md, a type token is chosen). The alias goes
-        # once that state carries this class's type.
-        aliases = pulumi.ResourceOptions(aliases=[pulumi.Alias(type_='kluster:components:forge:ManagedRepository')])
-        super().__init__(name, opts=pulumi.ResourceOptions.merge(opts, aliases))
+        super().__init__(name, opts=opts)
         self.entry = entry
 
         if required_checks and not entry.plan_offers_public_features:
