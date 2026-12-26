@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import ctypes
 import os
+import select
 import socket
 import stat
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 #: The socket's name in the run's directory.
@@ -51,11 +53,52 @@ def _is(path: str, inode: int) -> bool:
     return stat.S_ISSOCK(found.st_mode) and found.st_ino == inode
 
 
+def _since_boot() -> float:
+    """Seconds on a clock that runs on while the host is suspended."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def next_connection(server: socket.socket, seconds: float) -> socket.socket | None:
+    """The next connection to `server`, None where none comes within `seconds`; at zero it looks once."""
+    ready, _, _ = select.select([server], [], [], seconds)
+    if not ready:
+        return None
+    asked, _ = server.accept()
+    return asked
+
+
+def serve(
+    value: bytes,
+    server: socket.socket,
+    path: str,
+    inode: int,
+    seconds: float,
+    *,
+    now: Callable[[], float] = _since_boot,
+    connection: Callable[[socket.socket, float], socket.socket | None] = next_connection,
+) -> None:
+    """Hand `value` to each that connects to `server`, until `seconds` have passed on `now` or `path` is no longer the socket that has `inode`.
+
+    `connection` waits for the next one, for as many seconds as it is given at most.
+    """
+    ends = now() + seconds
+    while (left := ends - now()) > 0 and _is(path, inode):
+        if (asked := connection(server, min(left, LOOK_SECONDS))) is None:
+            continue
+        with asked:
+            asked.settimeout(EXCHANGE_SECONDS)
+            try:
+                asked.sendall(value)
+            except OSError:
+                # Whoever asked is gone, or reads nothing; the next one is answered.
+                continue
+    if _is(path, inode):
+        os.unlink(path)
+
+
 def hold(value: bytes, directory: int, seconds: float) -> None:
     """Hand `value` to each that connects, for `seconds` at most; says its pid on standard output once it answers."""
     path = address(directory)
-    # A clock that runs on while the host is suspended.
-    ends = time.clock_gettime(time.CLOCK_BOOTTIME) + seconds
     with socket.socket(socket.AF_UNIX) as server:
         # The mode is on the socket from its first moment.
         _ = os.umask(0o177)
@@ -68,21 +111,7 @@ def hold(value: bytes, directory: int, seconds: float) -> None:
         null = os.open(os.devnull, os.O_RDWR)
         for stream in (0, 1, 2):
             _ = os.dup2(null, stream)
-        while (left := ends - time.clock_gettime(time.CLOCK_BOOTTIME)) > 0 and _is(path, inode):
-            server.settimeout(min(left, LOOK_SECONDS))
-            try:
-                asked, _ = server.accept()
-            except TimeoutError:
-                continue
-            with asked:
-                asked.settimeout(EXCHANGE_SECONDS)
-                try:
-                    asked.sendall(value)
-                except OSError:
-                    # Whoever asked is gone, or reads nothing; the next one is answered.
-                    continue
-        if _is(path, inode):
-            os.unlink(path)
+        serve(value, server, path, inode, seconds)
 
 
 def main() -> None:
