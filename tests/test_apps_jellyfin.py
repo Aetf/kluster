@@ -65,6 +65,7 @@ from pinned_image import (
     pulled,
     require_podman,
 )
+from pod_containers import ALONE, joining
 from shared_container import cleared
 
 from kluster import conventions
@@ -565,8 +566,8 @@ def lay_out(files: Mapping[str, str], prefix: str = FILE_VARIABLE) -> tuple[list
     return options, '\n'.join(lines)
 
 
-def run_options(monitor: Recorder, name: str, mounted: Sequence[str], *, network: str = 'none') -> list[str]:
-    """The options of a `podman run` of the pod's image as the pod runs its containers, with a scratch filesystem at each of `mounted`."""
+def run_options(monitor: Recorder, name: str, mounted: Sequence[str], *, network: Sequence[str] = ALONE) -> list[str]:
+    """The options of a `podman run` of the pod's image as the pod runs its containers, with a scratch filesystem at each of `mounted`, and `network`'s options."""
     context = pod_of(monitor)['spec']['securityContext']
     return [
         '--rm',
@@ -574,7 +575,7 @@ def run_options(monitor: Recorder, name: str, mounted: Sequence[str], *, network
         f'--label={LABEL}',
         process_sessions.LOG_TO_FILE,
         f'--name={name}',
-        f'--network={network}',
+        *network,
         '--cap-drop=all',
         '--security-opt=no-new-privileges',
         f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
@@ -859,7 +860,7 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
                 'podman',
                 'run',
                 '--detach',
-                *run_options(declared, name, sorted(mounted), network=f'container:{prober}'),
+                *run_options(declared, name, sorted(mounted), network=joining(prober)),
                 *(f'--env={key}={value}' for key, value in environment(declared).items()),
                 *options,
                 '--entrypoint=/bin/sh',

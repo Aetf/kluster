@@ -54,7 +54,7 @@ from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
-from pod_containers import create, podman
+from pod_containers import create, joining, podman
 from rendered_pods import (
     CONFIG_MAP,
     DEPLOYMENT,
@@ -845,7 +845,7 @@ class Instance:
                 self._container,
                 name=name,
                 label=LABEL,
-                network=f'container:{self._holder}',
+                network=joining(self._holder),
                 files=self._files,
                 volumes_from=self._holder,
                 command=None if command is None else [*command, *self._container['args']],

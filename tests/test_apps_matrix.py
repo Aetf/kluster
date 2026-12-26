@@ -35,7 +35,7 @@ from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
-from pod_containers import Placed, create, lay_in, podman
+from pod_containers import Placed, create, joining, lay_in, podman
 from pulumi import runtime
 from rendered_pods import DEPLOYMENT, SecretKey, config_files, container_of, environment, mounts, pod_of, the_one
 
@@ -430,7 +430,7 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
             container_of(pod),
             name=server,
             label=LABEL,
-            network=f'container:{stub}',
+            network=joining(stub),
             files=server_files(homeserver),
             secrets={SecretKey(OIDC.name, key): plain for key, plain in PLAINTEXT.items()},
         )

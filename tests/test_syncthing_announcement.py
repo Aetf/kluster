@@ -40,13 +40,10 @@ from __future__ import annotations
 
 import io
 import json
-import subprocess
 import tarfile
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -59,6 +56,7 @@ from control_plane import COMMAND_TIMEOUT, READY_TIMEOUT, podman, until
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import Attached, attached, joining
 from rendered_pods import CONFIG_MAP, the_one
 
 from kluster.components.apps import stdiscosrv, syncthing
@@ -110,56 +108,29 @@ def archive(config: bytes, hosts: str) -> bytes:
     return stream.getvalue()
 
 
-@dataclass(frozen=True)
-class Started:
-    """A container that was started, by its name, with the command attached to it, which ends when the container does."""
-
-    name: str
-    attached: process_sessions.Command
-    log: Path
-    """Where the attached command writes the container's output, which outlives the container's `--rm`."""
-
-    def ran(self, *argv: str) -> bytes | None:
-        """What `argv` prints inside the container, or `None` where it fails."""
-        done = process_sessions.run(['podman', 'exec', self.name, *argv], timeout=COMMAND_TIMEOUT)
-        return done.stdout if done.returncode == 0 else None
-
-    def answered(self, argv: tuple[str, ...], what: str) -> bytes:
-        """What `argv` prints once it succeeds, within the stop-loss; the miss, `what`, carries the container's last log lines.
-
-        A container that has ended ends the wait.
-        """
-        found: list[bytes] = []
-
-        def probe() -> bool:
-            printed = self.ran(*argv)
-            if printed is not None:
-                found.append(printed)
-                return True
-            try:
-                status = self.attached.wait(timeout=0)
-            except subprocess.TimeoutExpired:
-                return False
-            raise AssertionError(f'{what}: its container ended with status {status}')
-
-        try:
-            until(probe, what)
-        except AssertionError as missed:
-            missed.add_note('\n'.join(self.log.read_text().splitlines()[-20:]))
-            raise
-        return found[0]
+def ran(container: Attached, *argv: str) -> bytes | None:
+    """What `argv` prints inside the container, or `None` where it fails."""
+    done = process_sessions.run(['podman', 'exec', container.name, *argv], timeout=COMMAND_TIMEOUT)
+    return done.stdout if done.returncode == 0 else None
 
 
-@contextmanager
-def started(name: str, log: Path) -> Generator[Started]:
-    """The container `name`, created already, started for as long as the block lasts; its removal is the caller's."""
-    with (
-        log.open('wb') as output,
-        process_sessions.started(
-            ['podman', 'start', '--attach', name], stdout=output, stderr=process_sessions.STDOUT
-        ) as attached,
-    ):
-        yield Started(name, attached, log)
+def answered(container: Attached, argv: tuple[str, ...], what: str) -> bytes:
+    """What `argv` prints inside the container once it succeeds, within the stop-loss, whose miss is `what`.
+
+    A container that has ended ends the wait.
+    """
+    found: list[bytes] = []
+
+    def probe() -> bool:
+        printed = ran(container, *argv)
+        if printed is not None:
+            found.append(printed)
+            return True
+        assert container.ended is None, f'{what}: its container ended'
+        return False
+
+    until(probe, what)
+    return found[0]
 
 
 def curl(url: str) -> tuple[str, ...]:
@@ -204,39 +175,41 @@ def test_the_discovery_server_records_each_name_the_instance_announces_and_never
     common = ['--rm', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}', process_sessions.LOG_TO_FILE,
               '--http-proxy=false']  # fmt: skip
     at = f'https://127.0.0.1:{DISCOVERY.port}'
-    # The instance goes first: podman refuses to remove a container whose network another shares.
     with process_sessions.removing(instance, server, timeout=COMMAND_TIMEOUT):
         _ = podman(
             'create', f'--name={server}', *common, '--network=none', f'--user={stdiscosrv.USER}',
             f'--tmpfs={stdiscosrv.DATABASE}:mode=1777', server_image, f'--listen=:{DISCOVERY.port}',
         )  # fmt: skip
-        _ = podman(
-            'create', f'--name={instance}', *common, f'--network=container:{server}', '--no-hosts',
-            f'--user={syncthing.USER}:{syncthing.USER}', f'--env=STGUIAPIKEY={API_KEY}', instance_image,
-            f'--home={HOME}',
-        )  # fmt: skip
-        _ = process_sessions.run(
-            ['podman', 'cp', '--archive=false', '-', f'{instance}:/'],
-            input=archive(ET.tostring(configuration), ''.join(f'{ip} {name}\n' for name, ip in hosts.items())),
-            timeout=COMMAND_TIMEOUT,
-            check=True,
-        )
         status = curl(f'http://127.0.0.1:{syncthing.GUI_PORT}/rest/system/status')
-        with started(server, tmp_path / 'server.log') as serving:
+        with attached(server, tmp_path) as serving:
             # An announcement that finds no server is made again only five minutes later.
             ping = ('wget', '-q', '-O', '-', '--no-check-certificate', f'{at}/ping')
-            _ = serving.answered(ping, 'the discovery server did not answer')
-            with started(instance, tmp_path / 'instance.log') as announcing:
-                device = json.loads(announcing.answered(status, 'the instance did not answer'))['myID']
+            _ = answered(serving, ping, 'the discovery server did not answer')
+            # The hosts file podman would write stands over the one the case lays in.
+            _ = podman(
+                'create', f'--name={instance}', *common, *joining(server), '--no-hosts',
+                f'--user={syncthing.USER}:{syncthing.USER}', f'--env=STGUIAPIKEY={API_KEY}', instance_image,
+                f'--home={HOME}',
+            )  # fmt: skip
+            _ = process_sessions.run(
+                ['podman', 'cp', '--archive=false', '-', f'{instance}:/'],
+                input=archive(ET.tostring(configuration), ''.join(f'{ip} {name}\n' for name, ip in hosts.items())),
+                timeout=COMMAND_TIMEOUT,
+                check=True,
+            )
+            with attached(instance, tmp_path) as announcing:
+                device = json.loads(answered(announcing, status, 'the instance did not answer'))['myID']
                 try:
-                    recorded = announcing.answered(
-                        curl(f'{at}/?device={device}'), 'the server recorded no announcement of the instance'
+                    recorded = answered(
+                        announcing,
+                        curl(f'{at}/?device={device}'),
+                        'the server recorded no announcement of the instance',
                     )
                 except AssertionError as missed:
-                    said = json.loads(announcing.ran(*status) or b'{}')
+                    said = json.loads(ran(announcing, *status) or b'{}')
                     missed.add_note(f"the instance's discoveryStatus: {said.get('discoveryStatus')}")
                     raise
-                listeners = json.loads(announcing.answered(status, 'the instance did not answer'))[
+                listeners = json.loads(answered(announcing, status, 'the instance did not answer'))[
                     'connectionServiceStatus'
                 ]
 

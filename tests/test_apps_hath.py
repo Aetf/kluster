@@ -49,7 +49,7 @@ from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPORTER, IMAGE, SERV
 from exposure_fronts import DEDICATED_NODE_ADDRESS, FRONTS
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
-from pod_containers import create, podman
+from pod_containers import create, joining, podman
 from rendered_pods import (
     DEPLOYMENT,
     config_files,
@@ -702,8 +702,6 @@ def exporting(
     (port,) = [int(it['containerPort']) for it in container['ports']]
     name = f'kluster-test-hath-exporter-{uuid.uuid4().hex[:12]}'
     reader = f'{name}-reader'
-    # The reader goes first, since podman removes no container whose network
-    # namespace another one shares.
     with (
         printed_at_its_end(scratch / 'reader-stderr') as errors,
         process_sessions.removing(reader, name, timeout=COMMAND_TIMEOUT),
@@ -728,7 +726,7 @@ def exporting(
                 f'--label={LABEL}',
                 process_sessions.LOG_TO_FILE,
                 f'--name={reader}',
-                f'--network=container:{name}',
+                *joining(name),
                 # The address it reads is the namespace's own loopback.
                 '--http-proxy=false',
                 '--read-only',

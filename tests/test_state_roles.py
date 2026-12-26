@@ -97,6 +97,7 @@ import held_ports
 import process_sessions
 import psutil
 import pytest
+from pod_containers import joining
 from root_credentials import fake
 from scratch_projects import cli_directories, made, write_project
 
@@ -545,9 +546,9 @@ def _named(created: list[str], name: str) -> list[str]:
     return [*created[:1], '--name', name, *created[1:]]
 
 
-def _joined(created: list[str], netns: str) -> list[str]:
-    """A `podman create` built without a network, given the network namespace at `netns`."""
-    return [*created[:1], '--network', f'ns:{netns}', *created[1:]]
+def _joined(created: list[str], network: list[str]) -> list[str]:
+    """A `podman create` built without a network, given the options `network` that join it to one (`_network`)."""
+    return [*created[:1], *network, *created[1:]]
 
 
 def _published(port: int) -> list[str]:
@@ -571,8 +572,8 @@ def _network_container(name: str, port: int) -> list[str]:
     return _bounded('run', '--detach', *_published(port), '--name', name, '--entrypoint', 'sleep', IMAGE, 'infinity')
 
 
-def _network(name: str) -> tuple[str, int]:
-    """Start a box's network as the container `name`: the namespace's path, and the host port it is published on.
+def _network(name: str) -> tuple[list[str], int]:
+    """Start a box's network as the container `name`: the options that join a container to it, and the host port it is published on.
 
     **The port is held until the `podman run` that publishes it has
     returned** (`held_ports`), and never one podman picks
@@ -588,17 +589,13 @@ def _network(name: str) -> tuple[str, int]:
     container's network namespace by its path. The port is bound before this
     returns it, so no box is created on a port nothing holds.
 
-    The path rather than `--network container:<name>`, because the second
-    makes the box a dependent of this container, which podman then does not
-    remove while the box exists, whether `--rm` or `podman rm` asks
-    (framework/testing.md §1.2): this one, which starts first and so ends
-    first, would outlive its own `--rm`, and a teardown that removes it
-    first would be refused.
+    By its path (`pod_containers.joining`), because this container starts
+    first and so ends first, and `--rm` removes it then only where the box
+    is no dependent of it.
     """
     with held_ports.held() as port:
         _ = _podman(*_network_container(name, port))
-    netns = _podman('container', 'inspect', '--format', '{{.NetworkSettings.SandboxKey}}', name).decode().strip()
-    return netns, port
+    return joining(name), port
 
 
 def _network_name(box: str) -> str:
@@ -691,8 +688,8 @@ class Launcher:
         name = f'kluster-test-pgstate-{uuid.uuid4().hex[:12]}'
         network = _network_name(name)
         self.arm(network, name)
-        netns, port = _network(network)
-        _fill(name, _joined(created, netns), copies)
+        joined, port = _network(network)
+        _fill(name, _joined(created, joined), copies)
         _ = _podman('start', name)
         _await_ready(name)
         return Box(name=name, port=port, superuser=superuser)
@@ -709,7 +706,7 @@ class Launcher:
         name = f'kluster-test-pgstate-{uuid.uuid4().hex[:12]}'
         network, pooler = _network_name(name), f'{name}-pooler'
         self.arm(network, name, pooler)
-        netns, port = _network(network)
+        joined, port = _network(network)
         created, copies = _unit_container(ignition, UNIT)
         _fill(name, created, [*copies, *([held] if held else [])])
         _own(ignition, name)
@@ -719,14 +716,14 @@ class Launcher:
             return Box(name=name, port=port, superuser=superuser, pooler=pooler)
         _await_ready(name)
         box = Box(name=name, port=port, superuser=superuser, pooler=pooler)
-        self.pooler(ignition, box, netns)
+        self.pooler(ignition, box, joined)
         return box
 
-    def pooler(self, ignition: dict[str, Any], box: Box, netns: str) -> None:
-        """Start `box`'s pooler in the network at `netns`, with the directories it shares mounted from `box`."""
+    def pooler(self, ignition: dict[str, Any], box: Box, network: list[str]) -> None:
+        """Start `box`'s pooler with the options `network`, which join it to the box's, with the directories it shares mounted from `box`."""
         assert box.pooler is not None
         created, copies = _unit_container(ignition, POOLER_UNIT, box.name)
-        _fill(box.pooler, _joined(created, netns), copies)
+        _fill(box.pooler, _joined(created, network), copies)
         _ = _podman('start', box.pooler)
         _await_log(box.pooler, (POOLER_UP,))
 

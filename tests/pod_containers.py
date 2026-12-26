@@ -33,8 +33,10 @@ from __future__ import annotations
 import io
 import json
 import re
+import subprocess
 import tarfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -78,6 +80,80 @@ def lay_in(name: str, files: Mapping[str, str | Placed]) -> None:
         timeout=COMMAND_TIMEOUT,
         check=True,
     )
+
+
+#: The options of a container with a loopback of its own and no other network.
+ALONE = ('--network=none',)
+
+
+def joining(name: str) -> list[str]:
+    """The options that put a new container in the network namespace of the container `name`, which is running.
+
+    The namespace is joined by its path, so the new container is no dependent
+    of `name`'s, and podman removes the two in either order
+    (framework/testing.md §1.2). podman knows the path while `name` runs, and
+    a container that is not running fails the case here.
+
+    `--dns=none` keeps podman from writing the new container a resolver file
+    out of the host's, over the one its image or the case lays in. A namespace
+    with no network reaches none of the name servers in that file. One with
+    pasta's network reaches them, and with the option a container there
+    resolves no name either, which no case needs.
+
+    podman still writes the new container a hosts file, which holds
+    `localhost`, unless it is created with `--no-hosts`. That file does not
+    hold what `name`'s does: neither container's own name, nor a host added to
+    `name`.
+    """
+    path = podman('container', 'inspect', '--format', '{{.NetworkSettings.SandboxKey}}', name).strip()
+    assert path, f'{name} is not running, so it has no network namespace to join'
+    return [f'--network=ns:{path}', '--dns=none']
+
+
+@dataclass(frozen=True)
+class Attached:
+    """A container that was started, with the command attached to it, which ends when the container does."""
+
+    name: str
+    command: process_sessions.Command
+    output: Path
+    """Where the command writes what the container says, which outlives the container's `--rm`."""
+
+    @property
+    def ended(self) -> int | None:
+        """The status the container ended with, or `None` while it runs."""
+        try:
+            return self.command.wait(timeout=0)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def __str__(self) -> str:
+        """The container's state and what it has said, for a failure to show."""
+        ended = self.ended
+        state = 'running' if ended is None else f'ended with status {ended}'
+        return f'{self.name}: {state}\n{self.output.read_text(errors="replace")}'
+
+
+@contextmanager
+def attached(name: str, scratch: Path) -> Generator[Attached]:
+    """The created container `name`, started for as long as the block lasts, with its output in a file of its own under `scratch`.
+
+    Whatever leaves the block by an exception carries the container's state
+    and its output as a note. The container's removal is the caller's.
+    """
+    output = scratch / name
+    with (
+        output.open('wb') as written,
+        process_sessions.started(
+            ['podman', 'start', '--attach', name], stdout=written, stderr=process_sessions.STDOUT
+        ) as command,
+    ):
+        container = Attached(name, command, output)
+        try:
+            yield container
+        except BaseException as error:
+            error.add_note(str(container))
+            raise
 
 
 def _expanded(container: Mapping[str, Any], secrets: Mapping[SecretKey, str]) -> dict[str, str]:
@@ -143,7 +219,7 @@ def create(
     *,
     name: str,
     label: str,
-    network: str = 'none',
+    network: Sequence[str] = ALONE,
     files: Mapping[str, str | Placed] | None = None,
     volumes: Mapping[str, Path] | None = None,
     volumes_from: str | None = None,
@@ -152,12 +228,13 @@ def create(
 ) -> None:
     """Creates the container `name`, from the image `reference`, as `pod` runs its `container`, with `files` laid in and not started.
 
-    `files` are what the pod's volumes hold at their mounts, and any other
-    file the case needs there. `volumes` are files and directories of the
-    host that stand at mounts, each by the mount's path. `volumes_from` is
-    another container, each of whose volumes stands in this one where it does
-    in that one, and goes with the last container that mounts it. Any other
-    mount is an empty directory.
+    `network` is the options of its network: `ALONE`, or `joining` another
+    container's. `files` are what the pod's volumes hold at their mounts, and
+    any other file the case needs there. `volumes` are files and directories
+    of the host that stand at mounts, each by the mount's path.
+    `volumes_from` is another container, each of whose volumes stands in this
+    one where it does in that one, and goes with the last container that
+    mounts it. Any other mount is an empty directory.
 
     `secrets` holds the value of each Secret key the container's environment
     reads. `command` runs in place of the declared command and arguments.
@@ -172,7 +249,7 @@ def create(
         f'--label={label}',
         process_sessions.LOG_TO_FILE,
         f'--name={name}',
-        f'--network={network}',
+        *network,
         '--passwd=false',
         '--http-proxy=false',
         f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',

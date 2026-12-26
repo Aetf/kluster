@@ -41,7 +41,7 @@ import shlex
 import subprocess
 import tarfile
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -66,6 +66,7 @@ from k8s_base_installation import VERSIONS_CONFIG
 from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from pod_containers import ALONE, attached, joining
 from pulumi import runtime
 from shared_container import cleared
 
@@ -987,17 +988,15 @@ def _create(
     *,
     env: Mapping[str, str] | None = None,
     tmpfs: tuple[str, ...] = ('/tmp',),
-    network: str = 'none',
-    kept: bool = False,
+    network: Sequence[str] = ALONE,
 ) -> None:
     """A container of the pinned `image` running `argv`, created as `who` with every capability dropped on a read-only root, its files laid in.
 
     `argv` takes the place of the image's entrypoint and command, as a pod's
     container's command and args do. The files are laid in before the start,
     owned by root, through a stream `podman cp` reads, because the podman a
-    case reaches may run where the case's files are not. A container is
-    removed when it exits, unless it is `kept` for its logs to be read after it
-    exits; the case's `removing` removes it either way.
+    case reaches may run where the case's files are not. `network` is the
+    options of its network.
     """
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode='w') as tar:
@@ -1009,12 +1008,12 @@ def _create(
         [
             'podman',
             'create',
-            *(() if kept else ('--rm',)),
+            '--rm',
             f'--timeout={CONTAINER_TIMEOUT}',
             f'--label={LABEL}',
             process_sessions.LOG_TO_FILE,
             f'--name={name}',
-            f'--network={network}',
+            *network,
             '--read-only',
             '--cap-drop=all',
             '--security-opt=no-new-privileges',
@@ -1461,17 +1460,8 @@ def _kubelet_expanded(text: str, variables: Mapping[str, str]) -> str:
     )
 
 
-def _state(name: str) -> str:
-    """A kept container's state and its own output, for a failure to name."""
-    state = process_sessions.run(
-        ['podman', 'inspect', '--format', '{{.State.Status}} {{.State.ExitCode}}', name], timeout=COMMAND_TIMEOUT
-    )
-    logs = process_sessions.run(['podman', 'logs', name], timeout=COMMAND_TIMEOUT)
-    return f'{name}: {state.stdout.decode().strip()}\n{(logs.stdout + logs.stderr).decode()}'
-
-
 @pytest.fixture(scope='module')
-def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
+def served(portal: Recorder, tmp_path_factory: pytest.TempPathFactory) -> dict[str, Answer]:
     """The served portal's answer to each request of `_asks`, by its case.
 
     Redis starts first and holds the network namespace the server and the
@@ -1479,9 +1469,9 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
     declared container's command and args as the kubelet hands them over, its
     password variable holding `TEST_SECRET`, which the server reads from its
     own file: a Redis that holds a password other than the one the server
-    sends refuses the server's start, and every case fails. The server
-    and Redis are kept after they exit, so a run that gets no answer fails
-    naming their state and their own output.
+    sends refuses the server's start, and every case fails. A run that
+    gets no answer fails naming the state of the server and of Redis, and
+    their own output.
     """
     require_podman('the configuration is served by the pinned Authelia')
     redis, server, client = _name('redis'), _name('server'), _name('client')
@@ -1490,7 +1480,7 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
     # Each of Redis's variables is a key of the server's Secret, which holds the
     # test value under every key.
     variables = dict.fromkeys(env(declared), TEST_SECRET)
-    # The containers that join Redis's network are removed ahead of it.
+    scratch = tmp_path_factory.mktemp('served')
     with process_sessions.removing(client, server, redis, timeout=COMMAND_TIMEOUT):
         _create(
             redis,
@@ -1500,46 +1490,44 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
             {},
             env=variables,
             tmpfs=('/data',),
-            kept=True,
         )
-        _ = process_sessions.run(['podman', 'start', redis], timeout=COMMAND_TIMEOUT, check=True)
-        _create(
-            server,
-            'authelia',
-            AsPod.of(pod_of(portal)),
-            (
-                'sh',
-                '-c',
-                _server_script(
-                    portal,
-                    REDIS_WAIT.format() + 'exec authelia --config /tmp/configuration.yml\n',
+        with attached(redis, scratch) as store:
+            # A Redis that ended has no namespace left to join.
+            running = process_sessions.run(['podman', 'wait', '--condition=running', redis], timeout=COMMAND_TIMEOUT)
+            assert running.returncode == 0, running.stderr.decode()
+            _create(
+                server,
+                'authelia',
+                AsPod.of(pod_of(portal)),
+                (
+                    'sh',
+                    '-c',
+                    _server_script(
+                        portal,
+                        REDIS_WAIT.format() + 'exec authelia --config /tmp/configuration.yml\n',
+                    ),
                 ),
-            ),
-            {CONFIGURATION: Placed(raw_configuration(portal).encode())},
-            env=_server_env(portal),
-            tmpfs=('/tmp', users.rsplit('/', 1)[0]),
-            network=f'container:{redis}',
-            kept=True,
-        )
-        _ = process_sessions.run(['podman', 'start', server], timeout=COMMAND_TIMEOUT, check=True)
-        _create(
-            client,
-            'auth-canary',
-            AsPod.of(canary_pod(portal)),
-            ('sh', '-c', _client_script()),
-            {},
-            env={'USER_PASSWORD': USER_PASSWORD},
-            network=f'container:{redis}',
-        )
-        done = process_sessions.run(['podman', 'start', '--attach', client], timeout=COMMAND_TIMEOUT * 4)
-        out = (done.stdout + done.stderr).decode()
-        running = process_sessions.run(
-            ['podman', 'inspect', '--format', '{{.State.Running}}', server, redis], timeout=COMMAND_TIMEOUT
-        )
-        assert running.stdout.decode().split() == ['true', 'true'], f'{out}\n{_state(server)}\n{_state(redis)}'
-        answers = _answers(out)
-        assert set(answers) == set(_asks()), f'{out}\n{_state(server)}\n{_state(redis)}'
-        yield answers
+                {CONFIGURATION: Placed(raw_configuration(portal).encode())},
+                env=_server_env(portal),
+                tmpfs=('/tmp', users.rsplit('/', 1)[0]),
+                network=joining(redis),
+            )
+            _create(
+                client,
+                'auth-canary',
+                AsPod.of(canary_pod(portal)),
+                ('sh', '-c', _client_script()),
+                {},
+                env={'USER_PASSWORD': USER_PASSWORD},
+                network=joining(redis),
+            )
+            with attached(server, scratch) as authelia:
+                done = process_sessions.run(['podman', 'start', '--attach', client], timeout=COMMAND_TIMEOUT * 4)
+                out = (done.stdout + done.stderr).decode()
+                assert (authelia.ended, store.ended) == (None, None), out
+                answers = _answers(out)
+                assert set(answers) == set(_asks()), out
+    return answers
 
 
 def test_the_session_form_redirects_a_request_with_no_session_to_the_portal_naming_it(

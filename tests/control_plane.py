@@ -73,6 +73,7 @@ import pinned_tools
 import process_sessions
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
+from pod_containers import joining
 
 from kluster.lib.versions import ImagePin, Versions, read_project
 
@@ -166,8 +167,8 @@ class ApiServer:
     """The client's `HOME`, which holds `host_kubeconfig`."""
     label: str
     """The label every container beside the server carries."""
-    network: str
-    """The `--network` a container beside the server joins: the server's namespace."""
+    _network: str
+    """The container whose network a container beside the server joins, which is the server's."""
     kubeconfig: Path
     """A kubeconfig that reaches the server as `ADMIN` from inside its network namespace."""
 
@@ -179,13 +180,13 @@ class ApiServer:
         kubeconfig is at `_KUBECONFIG`, which `KUBECONFIG` names, in an
         environment that also holds `env`. The container carries the
         server's label and the bound every container here does, and is
-        removed after the block, before the server's own.
+        removed after the block.
         """
         name = f'kluster-test-{role}-{uuid.uuid4().hex[:12]}'
         environment = {'KUBECONFIG': _KUBECONFIG, **(env or {})}
         with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
             _ = podman(
-                'create', '--name', name, *_common(self.label), '--network', self.network,
+                'create', '--name', name, *_common(self.label), *joining(self._network),
                 *(f'--env={key}={value}' for key, value in environment.items()),
                 image, *args,
             )  # fmt: skip
@@ -322,7 +323,6 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
     suffix = uuid.uuid4().hex[:12]
     etcd, server = (f'kluster-test-{role}-{suffix}' for role in ('etcd', 'apiserver'))
     common = _common(label)
-    # The server goes first: podman refuses to remove a container whose network another shares.
     with process_sessions.removing(server, etcd, timeout=COMMAND_TIMEOUT):
         # `etcd`'s container is the one whose network the others join, so it
         # publishes the server's port. pasta is named rather than left to the
@@ -340,7 +340,7 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
         # pasta delivers the host's connections to is its release's to choose.
         # Nothing reaches the namespace but through the published port.
         _ = podman(
-            'create', '--name', server, *common, '--network', f'container:{etcd}', '--tmpfs', '/certs',
+            'create', '--name', server, *common, *joining(etcd), '--tmpfs', '/certs',
             images['kube-apiserver'], 'kube-apiserver',
             '--etcd-servers=http://127.0.0.1:2379', f'--secure-port={SERVER_PORT}',
             '--bind-address=0.0.0.0', '--advertise-address=127.0.0.1', '--cert-dir=/certs',
@@ -351,7 +351,7 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
         for name in ('sa.key', 'sa.pub', 'tokens.csv'):
             _ = podman('cp', str(files / name), f'{server}:/{name}')
         _ = podman('start', server)
-        apiserver = ApiServer(kubectl, home, label, f'container:{etcd}', kubeconfig)
+        apiserver = ApiServer(kubectl, home, label, etcd, kubeconfig)
         until(lambda: apiserver.kubectl('get', '--raw', '/readyz').returncode == 0, 'the API server did not answer')
         if not controllers:
             yield apiserver

@@ -59,7 +59,7 @@ from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
-from pod_containers import create, podman
+from pod_containers import create, joining, podman
 from rendered_pods import (
     DEPLOYMENT,
     Mount,
@@ -681,7 +681,7 @@ def start_server(monitor: Recorder, name: str, prober: str, configuration: str =
             secrets=dict.fromkeys(sealed_keys(monitor), API_KEY),
         )
         _ = podman('start', '--attach', merge_name)
-    create(reference, pod, serving, name=name, label=LABEL, network=f'container:{prober}', volumes_from=prober)
+    create(reference, pod, serving, name=name, label=LABEL, network=joining(prober), volumes_from=prober)
     _ = podman('start', name)
 
 
@@ -806,7 +806,7 @@ def test_seedwatch_run_as_its_pod_runs_it_reconciles_against_the_server(declared
             {**serving, 'env': [it | {'value': url} if it['name'] == 'QB_URL' else it for it in serving['env']]},
             name=watch,
             label=LABEL,
-            network=f'container:{prober}',
+            network=joining(prober),
             files=config_files(declared, pod, serving, namespace=qbittorrent_app.NAME),
             secrets=dict.fromkeys(sealed_keys(declared), API_KEY),
         )

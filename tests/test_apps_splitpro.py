@@ -49,7 +49,7 @@ from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import matches
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
-from pod_containers import create, podman
+from pod_containers import create, joining, podman
 from rendered_pods import SecretKey, container_of, environment, mounts, pod_of, the_one
 
 from kluster import conventions
@@ -533,7 +533,7 @@ def running(declared: Recorder) -> Generator[Running]:
             container_of(pod),
             name=server,
             label=LABEL,
-            network=f'container:{stand_in}',
+            network=joining(stand_in),
             secrets=secrets(declared),
         )
         _ = podman('start', server)
