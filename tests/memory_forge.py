@@ -273,7 +273,7 @@ class MemoryForge:
     def pull_request(self, number: int) -> PullRequest:
         if number not in self.requests:
             raise Gone('Not Found (HTTP 404)')
-        return self.requests[number]
+        return replace(self.requests[number], queued=number in self.queue)
 
     def open_pull(self, *, head: str, title: str, body: str, base: str = MAIN) -> str:
         number = max((*self.requests, *(p.number for p in self.pulls_)), default=0) + 1
@@ -495,10 +495,11 @@ class RemoteForge(MemoryForge):
     def _pull(self, number: int) -> PullRequest:
         """The pull request as the remote has it, once what was pushed to it since the last reading has started its run."""
         held = self.requests[number]
+        queued = number in self.queue
         if held.head:
-            return held
+            return replace(held, queued=queued)
         assert self.remote is not None
-        pull = replace(held, head=self.remote.ref(held.branch), base=self.remote.ref('main'))
+        pull = replace(held, head=self.remote.ref(held.branch), base=self.remote.ref('main'), queued=queued)
         moves = self.moves.setdefault(held.branch, [])
         if not moves or moves[0].after != pull.head:
             before = moves[0].after if moves else '0' * 40

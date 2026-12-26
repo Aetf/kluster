@@ -208,6 +208,10 @@ def _for_one[One: int | PullRequest | Member, **P, R](
     return named
 
 
+def _silent(_: str) -> None:
+    """Default phase callback when no lock holder status is updated."""
+
+
 @dataclass
 class _Lander:
     """The landings of one `land`."""
@@ -249,34 +253,44 @@ class _Lander:
     cancelled: set[int] = field(default_factory=set[int])
     #: When this run first saw each head, for one whose push the forge does not list.
     seen: dict[str, datetime] = field(default_factory=dict[str, datetime])
+    #: Callback reporting the current phase to the lock holder status file.
+    _note: Callable[[str], None] = field(default=_silent, repr=False)
 
-    def land(self) -> None:
+    def land(self, note: Callable[[str], None] = _silent) -> None:
         """Go round until nothing in the queue can move, a round the forge fails run again for as long as `Wait.head`.
 
         What goes on failing for one pull request alone is then gone on
         without, and what fails otherwise is `Stopped`.
         """
+        self._note = note
         self.behind = None
-        while True:
-            try:
-                again = self.round()
-                self.failing = None
-            except ForgeError as exc:
-                self.failing = self.failing or self.wait.now()
-                if self.wait.now() - self.failing >= timedelta(seconds=self.wait.head):
-                    if isinstance(exc, _About):
-                        self._set_aside(exc.number, str(exc.why))
-                        self.failing = None
-                        continue
-                    raise Stopped(f'{exc}. What waits is still queued, and `dispatch merge --land` goes on') from exc
-                log.warning('the round failed, going round again: %s', exc)
-                self.wait.sleep(self.wait.poll)
-                continue
-            if not again:
-                return
+        try:
+            while True:
+                try:
+                    again = self.round()
+                    self.failing = None
+                except ForgeError as exc:
+                    self.failing = self.failing or self.wait.now()
+                    if self.wait.now() - self.failing >= timedelta(seconds=self.wait.head):
+                        if isinstance(exc, _About):
+                            self._set_aside(exc.number, str(exc.why))
+                            self.failing = None
+                            continue
+                        raise Stopped(
+                            f'{exc}. What waits is still queued, and `dispatch merge --land` goes on'
+                        ) from exc
+                    self._note('waiting for the forge after an error')
+                    log.warning('the round failed, going round again: %s', exc)
+                    self.wait.sleep(self.wait.poll)
+                    continue
+                if not again:
+                    return
+        finally:
+            self._note = _silent
 
     def round(self) -> bool:
         """One round, from the reading of the queue; whether another may move what this one did not."""
+        self._note('reading the queue')
         queued = self.forge.queued()
         if not queued and not self.read:
             log.info(EMPTY)
@@ -303,6 +317,7 @@ class _Lander:
         if any(commit != m.head for m, commit in train.items()):
             top = list(train)[-1]
             if self._judge(top, top.head).verdict is Verdict.PENDING:
+                self._note(f'waiting for the checks of another lander at #{top.number}')
                 log.info(
                     'waiting for the checks of another lander at the head of #%d, built otherwise than here', top.number
                 )
@@ -324,6 +339,7 @@ class _Lander:
             _ = self._free(free, hold, among=())
             # The front of a red train that could not go by itself is out of the way of the others now.
             return self.first is not None
+        self._note(f'waiting for the own runs of {_numbers([m.number for m in waiting])}')
         log.info('waiting for the own runs of %s', _numbers([m.number for m in waiting]))
         while all(self._judge(m, head, m.past).verdict is Verdict.PENDING for m, head in waiting.items()):
             self.failing = None
@@ -412,6 +428,7 @@ class _Lander:
         if not self.repository.contains(self.main, pull.head):
             return pull
         self.landed[pull.number] = pull.head
+        self._note(f'waiting for the forge to read #{pull.number} as merged')
         log.info('waiting for the forge to read #%d as merged (usually seconds)', pull.number)
         seen = [pull]
 
@@ -610,6 +627,7 @@ class _Lander:
         moving = {m: commit for m, commit in placed.items() if commit != m.head}
         if not moving:
             return True
+        self._note(f'pushing {_numbers([m.number for m in moving])}')
         log.info('pushing %s', _numbers([m.number for m in moving]))
         try:
             self.repository.push({m.pull.branch: (m.head, commit) for m, commit in moving.items()})
@@ -628,6 +646,7 @@ class _Lander:
     @_for_one
     def _reported(self, member: Member, commit: str) -> None:
         """Wait until the forge reports `commit`, which was pushed, as the member's head."""
+        self._note(f"waiting for the forge to report {commit[:12]} as #{member.number}'s head")
         self._until(
             member.number,
             f'the forge to report {commit} as its head',
@@ -673,6 +692,7 @@ class _Lander:
         """Run again what was cancelled at `head`, where nothing there says anything and none is under way."""
         if self._judge(member, head).verdict is not Verdict.SILENT:
             return
+        self._note(f'waiting for the cancelled checks of #{member.number} to start again')
         log.info('running the cancelled checks of #%d again at %s', member.number, head[:12])
         for run in self._runs(head):
             if run.bucket not in {Bucket.PASS, Bucket.SKIPPING}:
@@ -701,6 +721,8 @@ class _Lander:
         commit, numbers = train[top], [m.number for m in train]
         past = () if below else top.past
         self._run_again(top, commit)
+        carried = f' (for {_numbers(numbers)})' if below else ''
+        self._note(f'waiting for the checks of #{top.number} at {commit[:12]}{carried}')
         log.info(
             'waiting for the checks at %s, the head of #%d, which stand for %s (usually ten to twenty minutes)',
             commit[:12],
@@ -717,6 +739,7 @@ class _Lander:
                 self.first = numbers[0]
                 self.apart |= set(numbers)
             return
+        self._note(f'landing {_numbers(numbers)}')
         onto = self.main
         now = {m.number: m for m in self._queue([n for n in self.forge.queued() if n in numbers])}
         stands = all(
@@ -749,6 +772,7 @@ class _Lander:
     def _close(self, pull: PullRequest) -> None:
         """Close out the merged `pull`, its label last; what stops it is said at the end, and stops no landing."""
         number = pull.number
+        self._note(f'closing out #{number}')
         try:
             dispatch = opener(self.forge, pull)
             if dispatch is None:
@@ -828,12 +852,35 @@ def land(
     return out
 
 
+def _left_queue(lander: _Lander, pull: int) -> Callable[[], bool]:
+    """Predicate for a named landing waiting on the lock: True once `pull` leaves the queue."""
+
+    def check() -> bool:
+        try:
+            pr = lander.forge.pull_request(pull)
+        except ForgeError as exc:
+            log.warning('asking the forge about #%d again while waiting for the lock: %s', pull, exc)
+            return False
+        if pr.queued:
+            return False
+        if pr.state == MERGED:
+            log.info('#%d merged while waiting for the landing lock; following its deploy', pull)
+        else:
+            log.info('#%d left the queue while waiting for the landing lock', pull)
+        return True
+
+    return check
+
+
 def _until_deployed(lander: _Lander, pull: int | None) -> None:
     """Land, and follow the deploy, until what `land` was asked for is done."""
     followed: str | None = None
+    stop = _left_queue(lander, pull) if pull is not None else None
     while True:
-        with lander.repository.alone():
-            lander.land()
+        lander.behind = None
+        with lander.repository.alone(lander.session, pull=pull, wait=lander.wait, stop=stop) as note:
+            if note is not None:
+                lander.land(note)
         if pull is not None:
             landed = lander.chain.patient(lambda: lander.forge.pull_request(pull))
             if landed.state == MERGED:

@@ -34,14 +34,16 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import json
 import logging
+import os
 import re
-from collections.abc import Collection, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, Self
+from typing import Protocol, Self, cast
 
 from . import hooks, ledger, prbody, products, ready, record
 from .brief import FrontMatter
@@ -58,6 +60,7 @@ from .forge import (
     ForgeError,
     PullForge,
     PullRequest,
+    Wait,
     run_local,
     said,
 )
@@ -80,6 +83,10 @@ _SHA = re.compile(r'(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])')
 REMAINS = 'What remains:'
 #: The file a landing locks (`Jj.alone`), in a directory where neither `jj` nor `git` tracks anything.
 LOCK = 'kluster-dispatch-merge.lock'
+#: Advisory status of the current lock holder, written beside `LOCK` as single-line JSON (`Holder`).
+HOLDER = 'kluster-dispatch-merge.holder'
+#: Sentinel distinct from every `Holder | None` value, so the first contention always logs.
+_UNSEEN = object()
 #: Where the rules of a landing are in the repository: this package with all below it, and beside it what names the
 #: labels, the account and the marker by which a hold, a bump and the alert of a failed deploy are told on the forge.
 PACKAGE = 'src/kluster/scripts/dispatch'
@@ -190,6 +197,75 @@ class MergeForge(PullForge, Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Holder:
+    """Who holds the landing lock on this machine, and what it is doing or waiting for."""
+
+    pid: int
+    session: str
+    #: The pull request the holder was asked for; None for a queue-wide landing.
+    pull: int | None = None
+    #: Current phase or wait condition of the holder.
+    waiting: str = ''
+
+    def describe(self) -> str:
+        scope = f'for #{self.pull}' if self.pull is not None else 'for the queue'
+        phase = f': {self.waiting}' if self.waiting else ''
+        return f'pid {self.pid}, session {self.session}, {scope}{phase}'
+
+
+def _alive(pid: int) -> bool:
+    """Whether a process with `pid` exists on this machine."""
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def _read_holder(path: Path) -> Holder | None:
+    """Read and validate `Holder` from `path`; None if missing, unreadable, malformed, or dead."""
+    try:
+        raw: object = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    data = cast(dict[str, object], raw)
+    pid = data.get('pid')
+    session = data.get('session')
+    pull = data.get('pull')
+    waiting = data.get('waiting')
+    if (
+        not isinstance(pid, int)
+        or isinstance(pid, bool)
+        or pid <= 0
+        or not isinstance(session, str)
+        or (pull is not None and (not isinstance(pull, int) or isinstance(pull, bool)))
+        or not isinstance(waiting, str)
+    ):
+        return None
+    if not _alive(pid):
+        return None
+    return Holder(pid=pid, session=session, pull=pull, waiting=waiting)
+
+
+def _write_holder(path: Path, holder: Holder) -> None:
+    """Atomically write `holder` as single-line UTF-8 JSON to `path`, logging a warning on failure."""
+    payload = (
+        json.dumps({'pid': holder.pid, 'session': holder.session, 'pull': holder.pull, 'waiting': holder.waiting})
+        + '\n'
+    )
+    staging = path.with_name(f'{path.name}.new')
+    try:
+        _ = staging.write_text(payload, encoding='utf-8')
+        os.replace(staging, path)
+    except OSError as exc:
+        log.warning('could not update lock holder status at %s: %s', path, exc)
+
+
 class Repository(Protocol):
     """The `jj` repository the dispatcher's checkout and every workspace share."""
 
@@ -197,8 +273,19 @@ class Repository(Protocol):
     @property
     def root(self) -> Path: ...
 
-    def alone(self) -> AbstractContextManager[None]:
-        """Hold off every other landing on this machine, in any workspace of the repository, waiting for one that runs."""
+    def alone(
+        self,
+        session: str,
+        *,
+        pull: int | None = None,
+        wait: Wait | None = None,
+        stop: Callable[[], bool] | None = None,
+    ) -> AbstractContextManager[Callable[[str], None] | None]:
+        """Hold off every other landing on this machine, in any workspace of the repository, waiting for one that runs.
+
+        Yields a callback that updates the holder's current phase while the lock
+        is held, or None when `stop` returns True before the lock is acquired.
+        """
         ...
 
     def fetch(self) -> None:
@@ -312,16 +399,61 @@ class Jj:
         return self._run(*args, program='git', answers=answers)
 
     @contextmanager
-    def alone(self) -> Generator[None]:
+    def alone(
+        self,
+        session: str,
+        *,
+        pull: int | None = None,
+        wait: Wait | None = None,
+        stop: Callable[[], bool] | None = None,
+    ) -> Generator[Callable[[str], None] | None]:
         # The kernel drops the lock with the process that holds it.
-        path = Path(self._run('git', 'root').strip()) / LOCK
-        with path.open('a') as held:
+        root = Path(self._run('git', 'root').strip())
+        lock_path = root / LOCK
+        holder_path = root / HOLDER
+        timing = wait if wait is not None else Wait()
+        with lock_path.open('a') as held:
+            last: object = _UNSEEN
+            while True:
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    current = _read_holder(holder_path)
+                    if current != last:
+                        if current is not None:
+                            log.info(
+                                'another landing on this machine holds %s (%s); waiting',
+                                lock_path,
+                                current.describe(),
+                            )
+                        else:
+                            log.info(
+                                'another landing on this machine holds %s (holder details unavailable); '
+                                'waiting for it to end',
+                                lock_path,
+                            )
+                        last = current
+                    timing.sleep(timing.poll)
+                    if stop is not None and stop():
+                        yield None
+                        return
+            state = Holder(pid=os.getpid(), session=session, pull=pull, waiting='reading the queue')
+
+            def note(waiting: str) -> None:
+                nonlocal state
+                if waiting != state.waiting:
+                    state = replace(state, waiting=waiting)
+                    _write_holder(holder_path, state)
+
             try:
-                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                log.info('another landing on this machine holds %s; waiting for it to end', path)
-                fcntl.flock(held, fcntl.LOCK_EX)
-            yield
+                _write_holder(holder_path, state)
+                yield note
+            finally:
+                try:
+                    holder_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning('could not remove lock holder status at %s: %s', holder_path, exc)
 
     def fetch(self) -> None:
         unmerged = self._run('log', '-r', 'mutable() & ~::main & ~empty()', '--no-graph', '-T', 'builtin_log_oneline')

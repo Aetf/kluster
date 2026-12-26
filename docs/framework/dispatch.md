@@ -1157,10 +1157,17 @@ that did is finished by any session:
     still owed, and where the deploy failed, waits for the operator or
     never started.
 
-    `fuser "$(jj git root)/kluster-dispatch-merge.lock"` names the
+    Beside `kluster-dispatch-merge.lock`, the holder writes
+    `kluster-dispatch-merge.holder` with its PID, session, scope, and
+    current phase, and waiting landings log that status whenever it
+    changes. `fuser "$(jj git root)/kluster-dispatch-merge.lock"` names the
     processes of the landings on this machine that move the queue, or wait
     for one that does. One that follows a deploy holds no lock and is not
-    among them. Any landing may be terminated: it leaves nothing to undo.
+    among them. A named `dispatch merge <pr> <head> --land` leaves the
+    lock wait once its pull request leaves the queue — whether merged and
+    closed out, or left out — to follow its deploy or exit without
+    acquiring the lock. Any landing may be terminated: it leaves nothing
+    to undo.
 
     **Queueing refuses, before it changes anything**, unless the pull
     request is open, no draft, and asks to merge into `main`; a live

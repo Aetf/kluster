@@ -575,3 +575,37 @@ def test_open_pull_and_edit_pull_use_rest_where_graphql_is_refused(github: _GitH
     edited_body = gh.edit_pull(6, body='Updated body')
     assert edited_body == f'https://github.com/{CODE}/pull/6'
     assert github.writes[-1] == ('PATCH', f'repos/{CODE}/pulls/6', {'body': 'Updated body'})
+
+
+def test_pull_request_reads_queued_from_its_labels_with_no_extra_requests(github: _GitHub, gh: Gh) -> None:
+    def pr_payload(number: int, labels: list[dict[str, str]] | None) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            'number': number,
+            'title': f'change {number}',
+            'body': '',
+            'state': 'open',
+            'merged_at': None,
+            'head': {'ref': f'b-{number}', 'sha': HEAD},
+            'base': {'ref': 'main', 'sha': HEAD},
+            'changed_files': 1,
+            'draft': False,
+            'merge_commit_sha': None,
+            'user': ACCOUNT,
+        }
+        if labels is not None:
+            payload['labels'] = labels
+        return payload
+
+    github.answers |= {
+        f'repos/{CODE}/pulls/10': pr_payload(10, [{'name': QUEUE}]),
+        f'repos/{CODE}/pulls/11': pr_payload(11, [{'name': 'other'}]),
+        f'repos/{CODE}/pulls/12': pr_payload(12, None),
+        f'repos/{CODE}/issues/10/comments': [],
+        f'repos/{CODE}/issues/11/comments': [],
+        f'repos/{CODE}/issues/12/comments': [],
+    }
+
+    pulls = [gh.pull_request(number) for number in (10, 11, 12)]
+
+    assert [(p.number, p.queued) for p in pulls] == [(10, True), (11, False), (12, False)]
+    assert len(github.spent) == 1 + 2 * len(pulls)

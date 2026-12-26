@@ -237,6 +237,8 @@ class PullRequest:
     mine: bool = True
     #: The login of the account that opened it.
     author: str = ''
+    #: Whether the pull request carries `QUEUE`.
+    queued: bool = field(default=False, kw_only=True)
 
     @property
     def url(self) -> str:
@@ -788,6 +790,7 @@ class Gh:
             landed=str(raw['merge_commit_sha'] or ''),
             mine=raw['user']['login'] == self._login,
             author=str(raw['user']['login']),
+            queued=any(label['name'] == QUEUE for label in cast(list[dict[str, Any]], raw.get('labels', []))),
         )
 
     def open_pull(self, *, head: str, title: str, body: str, base: str = MAIN) -> str:

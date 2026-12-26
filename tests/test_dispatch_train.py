@@ -12,22 +12,29 @@ commits are by the accounts a case names. What one pull request does alone is
 
 from __future__ import annotations
 
+import fcntl
+import json
 import logging
+import os
 import shutil
+import signal
+import sys
 from collections.abc import Callable, Collection, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pinned_tools
+import process_sessions
 import pytest
-from memory_forge import BODY, SESSION, TAKES, Member, World, run
+from memory_forge import BODY, SESSION, TAKES, Clock, Member, World, run
 
 from kluster.lib import workstation
 from kluster.scripts.dispatch import cli, ledger, merge, prcheck, ready, record, train
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, Comment, ForgeError, Issue, PullRequest
+from kluster.scripts.dispatch.forge import ACTIONS, GITHUB, QUEUE, Bucket, Comment, ForgeError, Issue, PullRequest
 from kluster.scripts.dispatch.merge import Jj
 from kluster.scripts.dispatch.train import Stopped
 
@@ -1272,3 +1279,255 @@ def test_a_bots_branch_that_a_session_works_on_lands_under_the_dispatch_that_nam
 
     world.ended(A)
     assert _posted(world, A) == []
+
+
+def _git_root(world: World) -> Path:
+    return Path(run(world.checkout, 'jj', 'git', 'root').strip())
+
+
+def test_a_waiting_landing_logs_the_lock_holders_status_when_it_changes_and_removes_it_on_release(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    checkout = Jj(world.checkout)
+    holder_path = _git_root(world) / merge.HOLDER
+    first = ExitStack()
+    holder_after_first_release: list[bool] = []
+    try:
+        note = first.enter_context(checkout.alone('session-holder', pull=4901))
+        assert note is not None
+        assert holder_path.exists()
+
+        def release() -> None:
+            first.close()
+            holder_after_first_release.append(holder_path.exists())
+
+        updated = 'waiting for the checks of #4901 at aaaaaaaaaaaa'
+        clock = Clock(
+            in_pause=[
+                lambda: None,
+                lambda: note(updated),
+                lambda: note(updated),
+                release,
+            ]
+        )
+        with (
+            caplog.at_level(logging.INFO),
+            checkout.alone('session-waiter', pull=4902, wait=clock.wait()) as waiter_note,
+        ):
+            assert waiter_note is not None
+            written = json.loads(holder_path.read_text(encoding='utf-8'))
+            assert written == {
+                'pid': os.getpid(),
+                'session': 'session-waiter',
+                'pull': 4902,
+                'waiting': 'reading the queue',
+            }
+    finally:
+        first.close()
+
+    assert holder_after_first_release == [False]
+    assert not holder_path.exists()
+    waits = [r.getMessage() for r in caplog.records if merge.LOCK in r.getMessage()]
+    assert len(waits) == 2
+    assert all(token in waits[0] for token in (str(os.getpid()), 'session-holder', '#4901', 'reading the queue'))
+    assert all(token in waits[1] for token in (str(os.getpid()), 'session-holder', '#4901', updated))
+
+
+def test_a_killed_lock_holders_dead_pid_is_not_reported_and_its_status_file_is_replaced(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = _git_root(world)
+    lock_path, holder_path = root / merge.LOCK, root / merge.HOLDER
+    script = (
+        'import fcntl, json, os, sys; from pathlib import Path; '
+        'lock = Path(sys.argv[1]).open("a"); '
+        'fcntl.flock(lock, fcntl.LOCK_EX); '
+        'Path(sys.argv[2]).write_text('
+        'json.dumps({"pid": os.getpid(), "session": "dead-session", "pull": None, "waiting": "pushing #1"}) + "\\n", '
+        'encoding="utf-8"); '
+        'print("ready", flush=True); '
+        'sys.stdin.read()'
+    )
+    with process_sessions.started(
+        [sys.executable, '-c', script, str(lock_path), str(holder_path)],
+        stdin=process_sessions.PIPE,
+        stdout=process_sessions.PIPE,
+        text=True,
+    ) as child:
+        assert child.stdout is not None
+        assert child.stdout.readline().strip() == 'ready'
+        dead_pid = child.pid
+
+    assert child.returncode == -signal.SIGKILL
+    assert json.loads(holder_path.read_text(encoding='utf-8'))['pid'] == dead_pid
+
+    reheld = ExitStack()
+    try:
+        held_file = reheld.enter_context(lock_path.open('a'))
+        fcntl.flock(held_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        clock = Clock(in_pause=[reheld.close])
+        with (
+            caplog.at_level(logging.INFO),
+            Jj(world.checkout).alone('session-fresh', pull=None, wait=clock.wait()) as note,
+        ):
+            assert note is not None
+            written = json.loads(holder_path.read_text(encoding='utf-8'))
+            assert written == {
+                'pid': os.getpid(),
+                'session': 'session-fresh',
+                'pull': None,
+                'waiting': 'reading the queue',
+            }
+            assert not holder_path.with_name(f'{merge.HOLDER}.new').exists()
+    finally:
+        reheld.close()
+
+    assert not holder_path.exists()
+    waits = [r.getMessage() for r in caplog.records if merge.LOCK in r.getMessage()]
+    assert len(waits) == 1
+    assert str(dead_pid) not in waits[0]
+    assert 'dead-session' not in waits[0]
+
+
+def test_a_landing_updates_the_lock_holder_phase_while_checking_and_landing(world: World) -> None:
+    world.add(A)
+    world.add(B)
+    _ran(world)
+    _moves(world)()
+    world.queue(A, B)
+    holder_path = _git_root(world) / merge.HOLDER
+    seen_phases: list[str] = []
+
+    def record_phase() -> None:
+        seen_phases.append(str(json.loads(holder_path.read_text(encoding='utf-8'))['waiting']))
+
+    world.forge.clock.in_pause = [record_phase]
+    world.forge.before_merge = record_phase
+
+    assert not world.land()
+
+    assert not holder_path.exists()
+    a_num, b_num = world.members[A].number, world.members[B].number
+    assert len(seen_phases) == 2
+    assert f'#{b_num}' in seen_phases[0]
+    assert f'#{a_num}, #{b_num}' in seen_phases[0]
+    assert seen_phases[1] == f'landing #{a_num}, #{b_num}'
+
+
+def test_a_named_landing_leaves_the_lock_wait_and_follows_its_deploy_once_merged_and_closed_out(world: World) -> None:
+    world.add(A)
+    _ran(world)
+    world.queue(A)
+    world.forge.deploying = TAKES
+    holder_path = _git_root(world) / merge.HOLDER
+    deploy_started: list[datetime] = []
+
+    def merge_and_close() -> None:
+        world.forge.fast_forward(world.head(A))
+        world.forge.unlabel_pull(world.members[A].number, QUEUE)
+        deploy_started.append(world.forge.clock.now)
+
+    def assert_following() -> None:
+        assert world.forge.chain[-1].began is not None, 'still waiting on the lock after pull request closed out'
+
+    with ExitStack() as held:
+        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        world.forge.clock.in_pause = [merge_and_close, assert_following]
+
+        out = world.land(asked=A)
+
+        assert out == {}
+        assert len(deploy_started) == 1
+        assert world.forge.clock.now - deploy_started[0] >= timedelta(seconds=TAKES)
+        assert [run_.bucket for run_ in world.forge.chain_runs()] == [Bucket.PASS]
+        assert json.loads(holder_path.read_text(encoding='utf-8'))['session'] == 'session-holder'
+
+
+def test_a_named_landing_stays_waiting_for_the_lock_while_its_merged_pull_request_still_owes_close_out(
+    world: World,
+) -> None:
+    world.add(A)
+    _ran(world)
+    world.queue(A)
+    world.forge.deploying = TAKES
+    world.forge.fast_forward(world.head(A))
+    assert A in world.queued()
+
+    held = ExitStack()
+    polls: list[str] = []
+
+    def keep_holding() -> None:
+        assert A in world.queued()
+        polls.append('held')
+
+    def release() -> None:
+        assert A in world.queued()
+        polls.append('released')
+        held.close()
+
+    try:
+        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        world.forge.clock.in_pause = [keep_holding, release]
+
+        out = world.land(asked=A)
+    finally:
+        held.close()
+
+    assert polls == ['held', 'released']
+    assert out == {}
+    world.ended(A)
+    assert [run_.bucket for run_ in world.forge.chain_runs()] == [Bucket.PASS]
+
+
+@pytest.mark.parametrize('state', ['OPEN', 'CLOSED'], ids=['left-out', 'closed-without-merge'])
+def test_a_named_landing_leaves_the_lock_wait_when_its_pull_request_leaves_the_queue_unmerged(
+    world: World, state: str
+) -> None:
+    world.add(A)
+    _ran(world)
+    world.queue(A)
+    holder_path = _git_root(world) / merge.HOLDER
+
+    def leave_queue() -> None:
+        world.withdraw(A)
+        if state == 'CLOSED':
+            world.becomes(A, state='CLOSED')
+
+    with ExitStack() as held:
+        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        world.forge.clock.in_pause = [
+            leave_queue,
+            lambda: pytest.fail('still waiting on the lock after pull request left the queue'),
+        ]
+
+        out = world.land(asked=A)
+
+        assert out == {A: train.UNQUEUED}
+        assert json.loads(holder_path.read_text(encoding='utf-8'))['session'] == 'session-holder'
+
+
+def test_a_transient_forge_error_during_the_lock_wait_warns_and_keeps_waiting(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.add(A)
+    _ran(world)
+    world.queue(A)
+    holder_path = _git_root(world) / merge.HOLDER
+
+    with ExitStack() as held:
+        _ = held.enter_context(Jj(world.checkout).alone('session-holder'))
+        world.forge.fail.add('pull-request')
+        world.forge.clock.in_pause = [
+            lambda: None,
+            lambda: world.withdraw(A),
+            lambda: pytest.fail('still waiting on the lock after pull request left the queue'),
+        ]
+
+        with caplog.at_level(logging.WARNING):
+            out = world.land(asked=A)
+
+        assert out == {A: train.UNQUEUED}
+        assert any(
+            r.levelno == logging.WARNING and f'#{world.members[A].number}' in r.getMessage() for r in caplog.records
+        )
+        assert json.loads(holder_path.read_text(encoding='utf-8'))['session'] == 'session-holder'
