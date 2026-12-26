@@ -3352,6 +3352,16 @@ def test_an_up_over_a_backend_that_lacks_one_stack_exits_3_and_names_it(
     assert lacking in owed
 
 
+def test_a_failed_up_keeps_its_status_over_a_backend_that_lacks_one_stack(repository: Repository) -> None:
+    # 1 is what `pulumi` answers for a failed `up`, and what the driver
+    # answers for something planned: the first is not to pass for the second,
+    # which 3 stands in for.
+    fake = FakePulumi(printed=_planned(*_replacement(), *_address('ocid1.privateip.box')), code=1)
+    _, *others = sorted(appliance.kept())
+
+    assert _appliance(repository, fake, Backend(stacks=others)).up(yes=True, force=True) == 1
+
+
 def test_the_callers_permission_never_reaches_a_run(repository: Repository) -> None:
     # A shell that exported the permission grants nothing: not to the preview,
     # not to an `up` with no `--force`, not to a passed-through `up`, which the
@@ -3417,7 +3427,7 @@ def test_the_gate_reads_a_silent_backend_apart_from_a_missing_bundle(
     monkeypatch.setattr(state, 'stacks', unanswered)
     assert gate.backend() is appliance.Backend.SILENT
     monkeypatch.setattr(state, 'stacks', _served([]))
-    assert gate.backend() is appliance.Backend.LACKING
+    assert gate.backend() is appliance.Backend.EMPTY
     monkeypatch.setattr(state, 'stacks', _served(sorted(appliance.kept())))
     assert gate.backend() is appliance.Backend.SERVING
 

@@ -246,11 +246,15 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     (`conventions.OPERATOR_STACKS`). A stack that was never made is
     therefore missing too: from a site's first launch until the last of
     them has had its `pulumi stack init`, and again from the merge that
-    adds a stack until its own, every `plan` and `up` exits 3 and names
-    what is still to be made. That holds nothing up, since the backend is
-    read after the run has applied what it was to apply, but whether the
-    run itself failed is then in its output alone. A stack that is in the
-    backend and not in the census is named too, and changes no status.
+    adds a stack until its own, every `plan` exits 3, and so does an `up`
+    that did not itself fail, and each names what is still to be made.
+    That holds nothing up: the backend is read after the run has applied
+    what it was to apply, and where a step asks for a `0` or a `1`, a `3`
+    that names no stack but those never made serves as well. Which of the
+    two it stands for is in the run's output, as what is planned. An `up`
+    that failed keeps its own status as soon as the backend serves one
+    stack. A stack that is in the backend and not in the census is named
+    too, and changes no status.
 -   **A create beside a held address is refused, `--force` or not.**
     A run whose refreshed state holds no instance, while the reserved
     address is assigned to something, would launch a second box beside
@@ -2141,18 +2145,20 @@ The statuses are an interface, so a script can branch on them
 | Exit | What happened | What to do |
 | --- | --- | --- |
 | `0` | Nothing planned, or what was planned applied, and the backend serves every stack that it keeps (§1). | Where the run wrote a checkpoint, review and merge the pull request it names. |
-| other | `pulumi up` itself failed, and the backend serves every stack that it keeps: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
-| `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. No `up` is run for a plan that deletes the image the box was launched from ("Replacing the box" below), nor for an `update` of `state-backend-fcos-<release>` alone ("Rotating a provider's credential" below). |
+| other | `pulumi up` itself failed: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
+| `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. Or `pulumi up` failed, which its output ends in. | A failed `pulumi up` is read as under `other`. For the rest, read the plan; run `up`, or `up --force` for the box. No `up` is run for a plan that deletes the image the box was launched from ("Replacing the box" below), nor for an `update` of `state-backend-fcos-<release>` alone ("Rotating a provider's credential" below). |
 | `2` | A refusal, a failed preview or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, under `--force` or `--replace` a `deploy` run that is not over or a forge that does not say ("Replacing the box"), no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. Where the preview failed, the cause is in the messages above the refusal: a provider that refuses its credential is "Rotating a provider's credential" below. |
-| `3` | The estate's backend answers and lacks a stack that it keeps, which the run names: a box owed a restore, or a stack before its first `pulumi stack init`. | Where it serves no stack, `state-backend restore <file>` of the dump the replacement took or of the newest nightly one, whichever carries the later time in its name. Where it serves others, "A backend that lacks a stack" below. One that was never made needs only its first `stack init`. |
+| `3` | The estate's backend answers and serves no stack, whatever the run did, or it serves some and lacks another that it keeps, and the run did not itself fail. The run names what is missing: a restore is owed, or a stack is before its first `pulumi stack init`. | Where it serves no stack, `state-backend restore <file>` of the dump the replacement took or of the newest nightly one, whichever carries the later time in its name. Where it serves others, "A backend that lacks a stack" below. One that was never made needs only its first `stack init`. |
 | `4` | The estate's backend does not answer at the address the run names, or its certificate is of another CA than the slot's bundle. | After an `up --force` or an `up --replace` that did not exit `0`, "Replacing the box" below, by its three readings, whatever the message. Otherwise, where the message says `certificate signed by unknown authority`, a box answers, and the slot's bundle is of another CA: write it again, by item 3 of "Under a new CA" below. With any other message, `state-backend ssh` reaches the box for diagnosis (§6), and one that cannot be made to answer is "Losing it". |
 | `5` | The run wrote its checkpoint and the checks passed, and the checkpoint did not land: the commit, the push or the pull request failed. | Read the refusal: `operator-stack state-backend land --issue N` where it names it; a branch another run holds takes the reconcile it names. |
 
 `3` reads the backend itself rather than a record on one workstation,
 so every workstation reads it the same way, and over a backend that
-lacks a stack it is the answer whatever else the run did, a failed
-`pulumi up` included: only `2` keeps its own answer, a checkpoint that
-must not be pushed. `4` likewise stands in for `0` and `1`, the `1` of a
+serves no stack it is the answer whatever else the run did, a failed
+`pulumi up` included. Over one that serves some and lacks another, a
+failed `pulumi up` keeps its own status, and the next `plan` answers `3`.
+`2` keeps its own answer over either, a checkpoint that must not be
+pushed. `4` likewise stands in for `0` and `1`, the `1` of a
 failed `pulumi up` included, and for no other status of `pulumi`'s. `5` stands in for every status but
 `3`, `pulumi`'s own included; a failed check lands nothing, so it keeps
 its `2`, and under `3` the landing's remedy is still the run's last
@@ -2748,33 +2754,37 @@ is going, by the command of [framework/ci.md](../framework/ci.md) §3.3,
 
     mise x -- gh run cancel <number> --force --repo Aetf/kluster
 
-**A backend that lacks a stack** and serves others makes `up` and `plan`
-exit 3 and name both. They say how it came to:
+**A backend that lacks a stack** and serves others makes `plan` exit 3,
+and an `up` that did not itself fail, and each names both. They say how it
+came to:
 
 -   **It serves one stack alone**: a `deploy` run was applying that one
     when the old box went. The next paragraph has it.
 -   **An older dump was restored**, which did not hold the stack yet.
     With no merge gone on since, `state-backend restore <file> --force`
     puts the file in the place of all the backend holds.
--   **What it lacks was never made**, and the list of step 1 lacks it too.
-    No restore is owed, so go on as after a `0`. The run answers 3 until
-    the stack's first `pulumi stack init`.
+-   **What it lacks was never made**: the list of step 1 lacks it too or,
+    for a lost box, which has no such list, each `up-<stack>` job there has
+    been, if any, ended in `no stack named`. `github` has no such job, and
+    counts as made on a site that has had its bring-up. Where that leaves a
+    doubt, it was made, and an older dump was restored. For one never made
+    no restore is owed, so go on as after a `0`. `plan` exits 3 until the
+    stack's first `pulumi stack init`.
 
 **An `up-…` job that was going when the old box went** still holds its
 stack's state, and its `pulumi` can write that into the new box, even
 after the cancel, while the run already reads as over. The new box then
-serves that one stack, and `up --force` and `plan` exit 3 and name the
-others. For such a run:
+serves that one stack, and `plan` exits 3 and names the others. For such a
+run:
 
 1.  After the cancel, wait the hour that framework/ci.md §3.3 has. Then,
     where no new box answers, run the `up --force`.
 2.  Once the new box answers, `plan` says what it serves. Where it is
     that stack alone, keep it first, since the restore replaces all the
-    box holds: `mise x uv -- uv run ci-stack
-    <stack> stack export --file ".claude/<stack>-late.json"`. Then
-    `state-backend restore <file> --force`, and put it back: `mise x uv
-    -- uv run ci-stack <stack> stack import --file
-    ".claude/<stack>-late.json"`. The import drops the pending
+    box holds: `mise x uv -- uv run ci-stack <stack> stack export --file
+    ".claude/<stack>-late.json"`. Then `state-backend restore <file>
+    --force`, and put it back: `mise x uv -- uv run ci-stack <stack> stack
+    import --file ".claude/<stack>-late.json"`. The import drops the pending
     operations, which the file still lists. Where it refuses because the
     stack is locked, the dump was taken during the apply: step 2 of
     framework/ci.md §3.3 removes that lock.
@@ -3043,5 +3053,6 @@ lists. This prints the instance that a commit records:
     that only the side left out records is terminated**, its boot volume
     with it, once `plan` exits 0 or 1, which says that the backend serves
     every stack that it keeps, and where its OCID is not the one the
-    address serves. Left running with stacks of its own, it goes on writing nightly dumps, and
-    the newest nightly object can then be one of a state that has stopped.
+    address serves. Left running with stacks of its own, it goes on
+    writing nightly dumps, and the newest nightly object can then be one of
+    a state that has stopped.

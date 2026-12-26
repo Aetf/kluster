@@ -27,8 +27,8 @@ certificate's expiry:
 
 And one thing is read off the estate's backend after every run, which is the
 record of a restore owed: a backend that answers and lacks a stack it keeps
-(`kept`) is a box owed a restore or a stack before its first `stack init`, and
-one that does not answer is neither (`Gate.backend`).
+(`kept`), or every one, is a box owed a restore or a stack before its first
+`stack init`, and one that does not answer is neither (`Gate.backend`).
 """
 
 from __future__ import annotations
@@ -123,8 +123,10 @@ class Backend(enum.Enum):
 
     #: It serves every stack it keeps.
     SERVING = 'serving'
-    #: It answers and lacks one or more: a box owed a restore, or a stack before its first `stack init`.
+    #: It serves some and lacks another: a restore owed, or a stack before its first `stack init`.
     LACKING = 'lacking'
+    #: It answers and serves none: a box owed a restore, or a site before its first `stack init`.
+    EMPTY = 'empty'
     #: It does not answer.
     SILENT = 'silent'
 
@@ -442,12 +444,12 @@ class Gate:
                 lacks,
                 ', '.join(held),
             )
-        else:
-            log.warning(
-                "the estate's backend answers and serves no stack, and lacks %s: a box owed a restore -- "
-                '`state-backend restore <file>` with the dump its replacement took or the newest nightly one, '
-                'whichever carries the later time in its name -- or a site before its first `pulumi stack init`, '
-                'which needs nothing more',
-                lacks,
-            )
-        return Backend.LACKING
+            return Backend.LACKING
+        log.warning(
+            "the estate's backend answers and serves no stack, and lacks %s: a box owed a restore -- "
+            '`state-backend restore <file>` with the dump its replacement took or the newest nightly one, '
+            'whichever carries the later time in its name -- or a site before its first `pulumi stack init`, '
+            'which needs nothing more',
+            lacks,
+        )
+        return Backend.EMPTY

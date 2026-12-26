@@ -77,10 +77,11 @@ PLANNED = 1
 #: A refusal, a failed preview, or a committed checkpoint that failed its
 #: checks: nothing the operator can push as it stands.
 FAILED = 2
-#: A gated stack's answers after the run, whatever it planned or applied: the
-#: estate's backend answers and lacks a stack it keeps -- a box owed a
-#: restore, or a stack before its first `stack init` -- or it does not answer
-#: at all (`appliance.Gate.backend`).
+#: A gated stack's answers after the run, by what the estate's backend says
+#: (`appliance.Gate.backend`): it answers and lacks a stack it keeps -- a box
+#: owed a restore, or a stack before its first `stack init` -- or it does not
+#: answer at all. An `up` that failed keeps its own status over a backend that
+#: lacks some of its stacks and serves others (`Run._settle`).
 RESTORE_OWED = 3
 BACKEND_SILENT = 4
 #: A committed stack's answer, in place of any status but 3, when a command
@@ -428,7 +429,8 @@ class Run:
                     command=command,
                     granted=granted,
                     doing=doing,
-                )
+                ),
+                applied=True,
             )
         )
 
@@ -583,17 +585,24 @@ class Run:
                 log.error('%s', refusal)
                 return code if code == RESTORE_OWED else NOT_LANDED
 
-    def _settle(self, code: int) -> int:
+    def _settle(self, code: int, *, applied: bool = False) -> int:
         """`code`, unless the gate reads the estate's backend as owed a restore or not answering.
 
         A refusal or a failed check keeps its own answer: the checkpoint is
-        not to be pushed, whatever the backend holds.
+        not to be pushed, whatever the backend holds. `applied` says that
+        `code` is the status of the `up` itself, where a 1 is a failure and
+        not something planned. A failed one keeps its status over a backend
+        that lacks some of its stacks, which a stack still to be made is
+        enough for. Over an empty one the restore owed is the answer all the
+        same: a run that has nothing to restore fails for that alone.
         """
         if self.gate is None or code == FAILED:
             return code
         match self.gate.backend():
-            case appliance.Backend.LACKING:
+            case appliance.Backend.EMPTY:
                 return RESTORE_OWED
+            case appliance.Backend.LACKING:
+                return code if applied and code != NOTHING_PLANNED else RESTORE_OWED
             case appliance.Backend.SILENT:
                 return BACKEND_SILENT if code in (NOTHING_PLANNED, PLANNED) else code
             case appliance.Backend.SERVING:
