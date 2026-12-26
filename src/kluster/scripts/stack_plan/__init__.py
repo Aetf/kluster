@@ -20,6 +20,10 @@ after it the second preview of `kluster.lib.state_only`, which reads the
 steps its exit does not count and every field an `up` would write with no
 step.
 
+**On GitHub Actions a plan with a resource step also writes its digest**
+(`digest`), one annotation of the job, for the push that asks the reviewer
+(operations.md §4).
+
 **The 0 has one known gap**, the layer's and so the operator driver's too:
 the secret whose value alone changed that `kluster.lib.state_only` names.
 
@@ -29,7 +33,7 @@ primary checkout, so it runs from any workspace.
 
 **This package stands in for a flag the CLI does not have.** Its interface
 is the one that flag would have: print the plan, exit by what an `up` would
-write. But for the guard and `local`, it is part of the layer
+write. But for the guard, the digest and `local`, it is part of the layer
 `kluster.lib.state_only` states, whose docstring holds the layer's boundary,
 its removal condition and its tripwire, for this command and the operator
 driver both.

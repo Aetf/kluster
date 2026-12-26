@@ -15,8 +15,8 @@ with the stack's backend and passphrase already set. The answer takes at
 most two runs:
 
 1.  `pulumi preview --diff --show-replacement-steps --expect-no-changes`,
-    its output on the terminal unchanged. `REFUSED` is a step, and the
-    answer is `STEP` with nothing more run.
+    its output on the terminal unchanged and an event log beside it.
+    `REFUSED` is a step, and the answer is `STEP` with nothing more run.
 2.  After a 0 only: the second preview of `kluster.lib.state_only`, its
     output kept off the terminal. A step it plans is `STEP` too, whether
     the exit of the first does not count it, as a replaced resource's
@@ -39,8 +39,9 @@ bound and a document or an event log that does not say what an `up` would
 write. A JSON preview that fails writes its error into the document's
 `diagnostics` and nothing on standard error, so those are printed. Each run
 is bounded, and ends with the command whatever signal ends it (`preview`).
-On GitHub Actions, a plan that changes no resource and rewrites state is
-also an annotation on the run's page (`GITHUB_ACTIONS_ENV`).
+On GitHub Actions, a plan that makes a resource step or rewrites state is
+also an annotation on the run's page (`GITHUB_ACTIONS_ENV`): the step's is
+the plan's digest (`digest`), and one that cannot be written changes no answer.
 """
 
 from __future__ import annotations
@@ -60,7 +61,7 @@ if not __package__:
 
 from kluster.lib import Refused, state_only
 from kluster.lib.state_only import REFUSED
-from kluster.scripts.stack_plan import guard, preview
+from kluster.scripts.stack_plan import digest, guard, preview
 
 log = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ STATE_ONLY = 12
 HELD = 0
 
 #: The variable a GitHub Actions runner sets on every step. Under it a plan
-#: that changes no resource and rewrites state also writes a `::notice::`
+#: that makes a step, or rewrites state alone, also writes a `::notice::`
 #: workflow command, which the run's page shows as an annotation.
 GITHUB_ACTIONS_ENV = 'GITHUB_ACTIONS'
 
@@ -181,27 +182,38 @@ def plan(stack: str, *, env: Mapping[str, str] | None = None, cwd: Path | None =
 
     The previews run in `cwd`, under `env`; None is this process's own.
     """
-    if (status := _shown(stack, env=env, cwd=cwd)) != 0:
-        return status
+    recording = {**(os.environ if env is None else env), **state_only.ENVIRONMENT}
     with tempfile.TemporaryDirectory(prefix='stack-plan-') as directory:
         events = Path(directory) / 'events.jsonl'
-        log.info(
-            'previewing %s again, as JSON with an event log, for the state an `up` would write beside its steps; '
-            'it takes about as long as the preview above',
-            stack,
-        )
-        status, printed = preview.run(
-            [*state_only.arguments(events), '--stack', stack],
-            env={**(os.environ if env is None else env), **state_only.ENVIRONMENT},
-            cwd=cwd,
-            captured=True,
-        )
-        try:
-            written = state_only.answer(status, printed, events)
-        except state_only.Failed as failed:
-            log.error('the JSON preview of %s failed (exit %d), so there is no answer', stack, failed.status)
-            _print_diagnostics(failed)
-            return NO_ANSWER
+        answer = _shown(stack, '--event-log', str(events), env=recording, cwd=cwd)
+        if answer == NOTHING:
+            # A second preview that writes no log is not read by the first's.
+            events.unlink(missing_ok=True)
+            answer = _beside_the_steps(stack, events, env=recording, cwd=cwd)
+        if answer == STEP and _on_actions():
+            _annotate(stack, events)
+    return answer
+
+
+def _beside_the_steps(stack: str, events: Path, *, env: Mapping[str, str], cwd: Path | None) -> int:
+    """The second preview's answer, for a stack whose first preview plans no counted step; its event log is `events`."""
+    log.info(
+        'previewing %s again, as JSON with an event log, for the state an `up` would write beside its steps; '
+        'it takes about as long as the preview above',
+        stack,
+    )
+    status, printed = preview.run(
+        [*state_only.arguments(events), '--stack', stack],
+        env=env,
+        cwd=cwd,
+        captured=True,
+    )
+    try:
+        written = state_only.answer(status, printed, events)
+    except state_only.Failed as failed:
+        log.error('the JSON preview of %s failed (exit %d), so there is no answer', stack, failed.status)
+        _print_diagnostics(failed)
+        return NO_ANSWER
     match written:
         case state_only.Stepped(uncounted=()):
             log.warning(
@@ -225,9 +237,22 @@ def plan(stack: str, *, env: Mapping[str, str] | None = None, cwd: Path | None =
             return NOTHING
         case state_only.Fields(changes=found):
             print(state_only.section(stack, found), flush=True)
-    if os.environ.get(GITHUB_ACTIONS_ENV) == 'true':
+    if _on_actions():
         print(f"::notice::the plan of {stack} changes no resource and rewrites the stack's state", flush=True)
     return STATE_ONLY
+
+
+def _on_actions() -> bool:
+    return os.environ.get(GITHUB_ACTIONS_ENV) == 'true'
+
+
+def _annotate(stack: str, events: Path) -> None:
+    """Write the digest of a plan that waits for its reviewer, from the event log of the preview that planned it."""
+    try:
+        written = digest.text(stack, events.read_text(), digest.carried(os.environ))
+        print(digest.command(stack, written), flush=True)
+    except Exception as exc:  # noqa: BLE001 -- whatever stops the digest, the plan has its answer, and the reviewer the log
+        log.warning('the plan of %s has no digest: %r', stack, exc)
 
 
 def _print_diagnostics(failed: state_only.Failed) -> None:
