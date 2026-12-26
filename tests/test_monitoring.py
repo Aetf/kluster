@@ -445,11 +445,12 @@ def _grafana_ini(run: Run) -> dict[str, Any]:
 @pytest.mark.parametrize('host', ['graphs', 'dashboards'])
 @pytest.mark.asyncio
 async def test_grafana_answers_at_the_name_of_the_row_it_is_handed(host: str) -> None:
-    """The row's routes carry its name to Grafana's Service, and Grafana renders its links under that name.
+    """The row's routes carry its name to Grafana's Service, and Grafana's links and each alert's chart are under that name.
 
     The routes attach through the namespace's route label, which the
     Gateways' `allowedRoutes` select on, and forward to the Service the chart
-    names Grafana's (`grafana.fullname`, grafana chart 12.7.3).
+    names Grafana's (`grafana.fullname`, grafana chart 12.7.3). The link
+    vmalert gives an alert starts with its `-external.url`.
     """
     run = await declare(routes=(_grafana_row(host),))
     name = f'{host}.{conventions.ZONE_PRIMARY}'
@@ -465,6 +466,7 @@ async def test_grafana_answers_at_the_name_of_the_row_it_is_handed(host: str) ->
     ]
 
     assert _grafana_ini(run)['server']['root_url'] == f'https://{name}'
+    assert _values(run)['vmalert']['spec']['extraArgs']['external.url'] == f'https://{name}'
     assert routes
     assert all(spec['hostnames'] == [name] for spec in routes)
     assert {(ref['name'], ref['port']) for spec in routes for rule in spec['rules'] for ref in rule['backendRefs']} == {
