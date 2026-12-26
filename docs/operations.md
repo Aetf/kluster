@@ -4898,8 +4898,14 @@ With the setup above:
     **Then the drill stops the peak recorder**, and imports what it
     recorded into the history store, which prints the lines written for
     each control plane (§8.5). The import refuses while vmagent still
-    holds what it queued for the stores while they waited in `Init`, so
-    the drill tries it again each minute, for half an hour.
+    holds what it queued for the stores while they waited in `Init`, up
+    to 1 GiB for each, so the drill first waits until that is sent, as
+    long as the queue falls. Each quarter of an hour it prints what is
+    left. A queue that falls no further for half an hour stops the step,
+    which names what is left in it: vmagent's log says why (§6.4, step
+    4), and `drill rebuild` then waits again. As with a restore, a
+    vmagent that is not read for that long is no reading. The import is
+    then made once, and one that fails stops the step.
 
     **Last, every store is held to its last copy**, which after an
     actual loss none has, so none is judged. It is read once the

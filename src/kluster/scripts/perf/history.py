@@ -75,7 +75,7 @@ from kluster.lib import Refused
 from kluster.lib.monitoring.jobs import ETCD_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import series
 from kluster.scripts.perf import exposition
-from kluster.scripts.perf.cluster import CALL_TIMEOUT, Api, history
+from kluster.scripts.perf.cluster import CALL_TIMEOUT, Api, Reads, history
 from kluster.scripts.perf.record import INTERVAL
 
 __all__ = (
@@ -134,8 +134,17 @@ class Imported:
     """Left out as written by an earlier import."""
 
 
-def vmagent_pending(api: Api) -> float:
-    """The bytes vmagent holds queued for every store it writes to, read off its own metrics."""
+def vmagent_pending(api: Reads) -> float:
+    """The bytes vmagent holds queued for every store it writes to, read off its own metrics.
+
+    What it scrapes meanwhile is queued behind the rest, so the figure falls
+    by what is sent less what comes in (`lib/persistentqueue` at
+    VictoriaMetrics v1.150.0). A queue at its cap gives up its oldest block
+    for each new one and sways by less than a block. The block each sender
+    has in hand, and tries again until a store takes it, is in no queue and
+    not in the figure. A restart of the container keeps the queue, which is
+    on a disk of the pod's, and a new pod starts with none.
+    """
     namespace = conventions.MONITORING_NAMESPACE
     query = urllib.parse.urlencode({'labelSelector': _VMAGENT})
     found = json.loads(api.get(f'/api/v1/namespaces/{namespace}/services?{query}'))

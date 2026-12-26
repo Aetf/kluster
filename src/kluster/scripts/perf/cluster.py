@@ -53,6 +53,7 @@ __all__ = (
     'Kubectl',
     'Node',
     'Proxy',
+    'Reads',
     'Run',
     'Talos',
     'Talosctl',
@@ -103,10 +104,14 @@ class Talos(Protocol):
     def read(self, address: str, path: str) -> str: ...
 
 
-class Api(Protocol):
-    """The API server, by the path of a request."""
+class Reads(Protocol):
+    """The API server, as it is read: by the path of a request."""
 
     def get(self, path: str) -> bytes: ...
+
+
+class Api(Reads, Protocol):
+    """The API server, by the path of a request."""
 
     def post(self, path: str, body: bytes) -> None: ...
 

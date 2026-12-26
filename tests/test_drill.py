@@ -3772,6 +3772,29 @@ def _step_9_estate(drill: Drill) -> None:
     drill.directory.mkdir(parents=True, exist_ok=True)
     _ = (drill.checkout / steps.PEAKS).write_text('a line\n')
     stand.answer('perf', 'import', reply=done())
+    _queued(drill, [])
+
+
+#: vmagent's Service, by the labels and in the shape the operator gives it.
+VMAGENT = 'vmagent-monitoring-victoria-metrics-k8s-stack'
+VMAGENT_LISTED = f'/api/v1/namespaces/{METRICS_NAMESPACE}/services?labelSelector=app.kubernetes.io%2Fname%3Dvmagent'
+VMAGENT_METRICS = f'/api/v1/namespaces/{METRICS_NAMESPACE}/services/{VMAGENT}:8429/proxy/metrics'
+
+
+def _queued(drill: Drill, mib: Iterable[float]) -> None:
+    """What vmagent holds queued for the history store, in MiB and minute by minute, and nothing behind the last."""
+    service = {'metadata': {'name': VMAGENT}, 'spec': {'ports': [{'name': 'http', 'port': 8429}]}}
+    minutes = iter(mib)
+
+    def metrics(_: tuple[str, ...]) -> Completed:
+        drill.now += dt.timedelta(minutes=1)
+        held = {'1:secret-url': 0, '2:secret-url': next(minutes, 0) * 2**20}
+        return done(
+            ''.join(f'vmagent_remotewrite_pending_data_bytes{{url="{url}"}} {size:g}\n' for url, size in held.items())
+        )
+
+    drill.stand.answer('kubectl', 'get', '--raw', VMAGENT_LISTED, reply=done(json.dumps({'items': [service]})))
+    drill.stand.answer('kubectl', 'get', '--raw', VMAGENT_METRICS, reply=metrics)
 
 
 def _fetched(lacked: str, percent: float) -> str:
@@ -3846,6 +3869,17 @@ def test_a_metrics_store_whose_restore_stands_still_fails_the_step(drill: Drill,
     assert drill.record().verdict('9') is Verdict.FAIL
 
 
+def test_a_metrics_store_whose_container_never_starts_fails_the_step_with_what_refuses_its_log(drill: Drill) -> None:
+    _restoring(drill, itertools.repeat(''))
+    waiting = 'container "restore" is waiting to start: trying and failing to pull image'
+    drill.stand.answer('kubectl', 'logs', reply=done(exit=1, err=waiting))
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.record().verdict('9') is Verdict.FAIL
+    assert waiting in drill.said[-2]
+
+
 def test_a_cluster_that_stays_away_from_a_metrics_stores_restore_is_no_reading(drill: Drill) -> None:
     _restoring(drill, itertools.chain([_fetched('24Gi', 39)], itertools.repeat(AWAY)))
 
@@ -3853,6 +3887,38 @@ def test_a_cluster_that_stays_away_from_a_metrics_stores_restore_is_no_reading(d
 
     assert 'stores' not in drill.record().passed_parts('9')
     assert drill.record().verdict('9') is Verdict.NO_READING
+
+
+def test_the_peaks_are_imported_once_a_queue_that_falls_for_hours_is_sent(drill: Drill) -> None:
+    _step_9_estate(drill)
+    _queued(drill, range(1024, 0, -2))
+
+    assert drill.run('9') == cli.DONE
+
+    assert len(drill.stand.ran('perf', 'import')) == 1
+
+
+@pytest.mark.parametrize(
+    'mib',
+    [
+        itertools.chain(range(1024, 512, -8), itertools.repeat(512)),
+        # At its cap a queue holds more or less of a block below it.
+        (512 - minute / 100 for minute in itertools.count()),
+    ],
+    ids=['falls no further', 'sways at its cap'],
+)
+def test_a_queue_that_stands_still_stops_the_step_ahead_of_the_import_with_what_is_left(
+    drill: Drill, mib: Iterable[float]
+) -> None:
+    _step_9_estate(drill)
+    _queued(drill, mib)
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.record().verdict('9') is Verdict.FAIL
+    assert 'peaks' not in drill.record().passed_parts('9')
+    assert drill.stand.ran('perf', 'import') == []
+    assert re.search(r'\b51[12]\.\d MiB', drill.said[-2])
 
 
 def test_the_pinned_restore_says_how_far_it_is_as_the_drill_reads_it(
@@ -5475,7 +5541,8 @@ def test_the_recorder_is_stopped_ahead_of_the_import_and_with_a_run_that_stops(d
 
     (recorder,) = drill.recorders
     imports = [index for index, call in enumerate(drill.stand.calls) if call.argv[:2] == ('perf', 'import')]
-    assert recorder.stopped_after == imports[0]
+    assert recorder.stopped_after is not None
+    assert recorder.stopped_after <= imports[0]
 
 
 def test_the_recorder_ends_with_a_run_that_stops(drill: Drill) -> None:

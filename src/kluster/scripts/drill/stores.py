@@ -123,6 +123,10 @@ class Kubectl(live.Kubectl):
             'logs', '-n', ref.namespace, f'{KINDS[ref.kind]}/{ref.name}', *named, '--tail=-1', what=f'the log of {ref}'
         )
 
+    def get(self, path: str) -> bytes:
+        """What the API server answers at `path`."""
+        return self._run('get', '--raw', path, what=f'the reading of {path}').encode()
+
     def available(self, deployment: Ref) -> bool:
         """Whether `deployment` is `Available`, which one of a single replica is once that pod is up, however long that took: `rollout status` fails once the deadline a Deployment sets its rollout has passed."""
         printed = self._run(

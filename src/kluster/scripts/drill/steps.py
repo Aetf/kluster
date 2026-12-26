@@ -49,7 +49,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Protocol, Self, cast
 
 from pulumi.runtime import rpc
 
@@ -71,7 +71,7 @@ from kluster.scripts.make_again import cli as make_again
 from kluster.scripts.make_again.declared import Declared
 from kluster.scripts.make_again.live import Live
 from kluster.scripts.make_again.objects import DATABASE, KINDS, SOURCE, Ref, at, items
-from kluster.scripts.perf import cluster
+from kluster.scripts.perf import cluster, history
 
 PASS, FAIL, NO_READING = Verdict.PASS, Verdict.FAIL, Verdict.NO_READING
 
@@ -3063,12 +3063,60 @@ def _host_memory(ctx: Context) -> str:
     return f'{int(found[1]) / (1 << 20):.1f} GiB' if found else 'not read from here'
 
 
-#: How long a metrics store may stay in `Init` with nothing more of it restored. What comes in no byte is shorter: its
-#: pod placed and its images pulled, the five minutes at most before the kubelet starts a failed container again, the
-#: last files synced to the disk, and the store opened on them.
+#: How long something that is waited for may come no nearer. All that shows no progress is shorter: a store's pod placed
+#: and its images pulled, the five minutes at most before the kubelet starts a failed container again, the last files of
+#: a restore synced to the disk and the store opened on them, and the minute at most between two tries of vmagent's.
 STANDS_STILL = dt.timedelta(minutes=30)
-#: The pause between two reads of a restore, in seconds, and how many reads go by from one line that says how far it is to the next.
-RESTORE_PAUSE, READS_A_LINE = 60.0, 15
+#: The pause between two looks at it, in seconds, and how many looks go by from one line that says how far it is to the next.
+LOOK_PAUSE, LOOKS_A_LINE = 60.0, 15
+
+
+class Progress(Protocol):
+    """How far something that is waited for has come."""
+
+    def beyond(self, furthest: Self | None) -> bool: ...
+
+
+@dataclass(frozen=True)
+class Look[P: Progress]:
+    """What a look at something that is not so yet finds."""
+
+    said: str
+    at: P | None = None
+    """How far it is, or None where nothing says."""
+
+
+def _becomes_so[P: Progress](ctx: Context, what: str, look: Callable[[], Look[P] | None], *, why: str) -> bool:
+    """Whether `what` becomes so, waited for however long it takes, until it has come no nearer for `STANDS_STILL`.
+
+    `look` gives None once it is so. Where the look that ends the wait is
+    refused, so is this: it may have come nearer all the while. `why` names
+    where it is read why one stands still.
+    """
+    furthest, moved = None, ctx.clock()
+    looks = 0
+    while True:
+        try:
+            seen, refused = look(), None
+        except Refused as exc:
+            seen, refused = Look[P](str(exc)), exc
+        if seen is None:
+            ctx.note(what)
+            return True
+        if seen.at is not None and seen.at.beyond(furthest):
+            furthest, moved = seen.at, ctx.clock()
+        if ctx.clock() - moved >= STANDS_STILL:
+            if refused is not None:
+                raise Refused(f'whether {what} is not read: {refused}; `drill rebuild` waits again') from refused
+            ctx.note(
+                f'waited until {what}, which came no nearer in {STANDS_STILL}: {seen.said}. {why}, and `drill rebuild` '
+                'waits again'
+            )
+            return False
+        if looks % LOOKS_A_LINE == 0:
+            ctx.note(f'waiting until {what}, as long as that comes nearer: {seen.said}')
+        looks += 1
+        ctx.pause(LOOK_PAUSE)
 
 
 def _stores(ctx: Context) -> Verdict:
@@ -3078,35 +3126,20 @@ def _stores(ctx: Context) -> Verdict:
 
 
 def _starts(ctx: Context, store: str) -> bool:
-    """Whether the metrics store `store` starts, waited for as long as its restore moves; refused where the cluster has not answered for as long as one may stand still."""
-    cluster, furthest, moved = ctx.cluster(), None, ctx.clock()
-    reads = 0
-    while True:
-        started, fetched = None, None
+    """Whether the metrics store `store` starts, waited for as long as its restore moves."""
+    cluster = ctx.cluster()
+
+    def restored() -> Look[stores.Fetched] | None:
+        if cluster.available(stores.metrics_store(store)):
+            return None
         try:
-            started = cluster.available(stores.metrics_store(store))
-            if started:
-                ctx.note(f'the {store} store has started')
-                return True
             fetched = stores.metrics_fetched(cluster, store)
-            said = 'its log names nothing fetched yet' if fetched is None else fetched.said
         except Refused as exc:
-            said = str(exc)
-        if fetched is not None and fetched.beyond(furthest):
-            furthest, moved = fetched, ctx.clock()
-        if ctx.clock() - moved >= STANDS_STILL:
-            if started is None:
-                # The restore may have moved all the while.
-                raise Refused(f'whether the {store} store has started is not read: {said}; `drill rebuild` waits again')
-            ctx.note(
-                f'the {store} store has not started, and in {STANDS_STILL} its restore came no further: {said}. '
-                'operations.md §6.2 step 7 reads why, and `drill rebuild` waits again'
-            )
-            return False
-        if reads % READS_A_LINE == 0:
-            ctx.note(f'waiting for the {store} store, as long as its restore moves: {said}')
-        reads += 1
-        ctx.pause(RESTORE_PAUSE)
+            # The Deployment was read as not up, and what refuses its log says why.
+            return Look(str(exc))
+        return Look('its log names nothing fetched yet' if fetched is None else fetched.said, fetched)
+
+    return _becomes_so(ctx, f'the {store} store has started', restored, why='operations.md §6.2 step 7 reads why')
 
 
 def _came_back(ctx: Context) -> Verdict:
@@ -3222,25 +3255,34 @@ def _history(ctx: Context) -> Verdict:
     return _verdict(back)
 
 
+@dataclass(frozen=True)
+class Queued:
+    """What vmagent holds queued for the metrics stores."""
+
+    size: float
+    """In bytes."""
+
+    def beyond(self, furthest: Queued | None) -> bool:
+        """Whether more of it is sent than at `furthest`, by more than the figure sways where nothing is: at its cap a queue gives up its oldest block for each new one."""
+        return furthest is None or self.size < furthest.size - history.QUEUE_SLACK
+
+
 def _import_peaks(ctx: Context) -> Verdict:
     ctx.sitting.end()
     if not (recorded := ctx.checkout / PEAKS).exists() or not recorded.stat().st_size:
         ctx.note(f'the recorder left nothing to import; {PEAKS_LOG} says why')
         return PASS
-    ctx.note(
-        'importing the recording, which is refused while vmagent holds what it queued for the stores; tried for '
-        f'{IMPORT_TRIES * IMPORT_PAUSE / 60:g} minutes at most'
-    )
-    for tried in range(IMPORT_TRIES):
-        if tried:
-            ctx.pause(IMPORT_PAUSE)
-        if ctx.run(['perf', 'import', str(PEAKS)], mode=Mode.SHOWN).ok:
-            return PASS
-    return FAIL
+    cluster = ctx.cluster()
 
+    def drained() -> Look[Queued] | None:
+        size = history.vmagent_pending(cluster)
+        return None if size <= history.QUEUE_SLACK else Look(f'{size / (1 << 20):.1f} MiB left', Queued(size))
 
-#: How often the recording's import is tried, and how far apart in seconds.
-IMPORT_TRIES, IMPORT_PAUSE = 30, 60.0
+    # The import is refused until then.
+    sent = 'vmagent has sent the metrics stores what it queued for them'
+    if not _becomes_so(ctx, sent, drained, why="operations.md §6.4 step 4 reads vmagent's log, which says why"):
+        return FAIL
+    return _verdict(ctx.run(['perf', 'import', str(PEAKS)], mode=Mode.SHOWN).ok)
 
 
 # --------------------------------------------------------------------------
