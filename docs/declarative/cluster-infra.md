@@ -66,9 +66,8 @@ that speaks the k8s API, consumed by `apps`.
     `/var/log` and `/var/lib`, as root, accepted under
     [threat-model.md](../threat-model.md) §4 on its second clause, since
     the operator from the same publisher already holds every Secret),
-    local-path-provisioner's (its helper pods mount the path
-    they provision), `TopoLVM`'s (its pod on each node runs the node's
-    LVM and mounts the host's devices and the kubelet's directories),
+    `TopoLVM`'s (its pod on each node runs the node's LVM and mounts
+    the host's devices and the kubelet's directories),
     and NFD's and the GPU plugin's (device and host mounts). What installs into `kube-system` — Cilium and the sealing
     controller — stays under Talos' exemption. A chart whose pods need
     no host and still miss `restricted` has its security-context values
@@ -835,15 +834,6 @@ classes its objects fall into (§1.2):
 8.  **The small standing set the legacy cluster already proved**
     (nodes.md §4.4 counted them as "kept as-is" but this list never
     named them — explicit now so the closed list is honest):
-    **local-path-provisioner** (the class `local-path`, which no
-    declared claim is on, and the node volumes' classes; the default
-    class is `TopoLVM`'s, item 13; the backing directory of `local-path`
-    is a Talos user volume on every node, physical.md §2),
-    declared as resources of this program after the
-    release's own manifest rather than installed from a chart, since
-    its upstream publishes no chart repository; its namespace is
-    `privileged`, because the helper pods it starts mount the path they
-    provision (§0),
     **metrics-server**, **reloader**. What reloader is relied on for is a
     Secret a controller writes: one the sealing controller unseals, one
     cert-manager renews, one a database operator writes. Each is updated
@@ -923,9 +913,9 @@ classes its objects fall into (§1.2):
     declared size onto the disk its node's images and logs share. Its
     standing rent is one controller and one pod on each node, about
     0.3 GiB of requests over the four nodes, an estimate until the
-    cluster's reading replaces it. It is a second provisioner beside
-    local-path-provisioner, which the node volumes' classes are served
-    by.
+    cluster's reading replaces it. It is the cluster's one provisioner:
+    a claim on the NAS or on a node volume is bound to a static volume
+    (cluster/storage.md §3.3).
 
     It is behind Cilium and the volume snapshot definitions, whose kind
     its snapshot class is, and not behind cert-manager, since its chart's
@@ -944,8 +934,7 @@ classes its objects fall into (§1.2):
 Every chart this list installs is pinned in `Pulumi.yaml`'s `versions:`
 block as `versions:chart-<name>`, the Gateway API definitions as
 `versions:manifest-gateway-api`, and the images a component runs beside
-a chart, local-path-provisioner's two among them, the provisioner's and
-its helper pod's, `TopoLVM`'s, the etcd snapshot's and its
+a chart, among them `TopoLVM`'s, the etcd snapshot's and its
 restore-verify's, and the state table's upkeep's, as `versions:image-<name>`
 (framework/pulumi.md §3.2). One copy:
 the stack program installs from those pins, and `update_crds` reads the

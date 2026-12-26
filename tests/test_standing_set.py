@@ -2,17 +2,16 @@
 
 The program runs whole, against a `physical` that has published its addresses
 (`k8s_base_installation`), and the cases read what it handed the provider:
-the sealing controller, cert-manager, local-path-provisioner and reloader
+the sealing controller, cert-manager and reloader
 (rfc-007 §6.1, §8), the namespaces each creates, and the order they are
 installed in (declarative/cluster-infra.md §1). The run's configuration is
 what the stack file holds, every sealed value the stack declares sealed in,
 and the rule every child's name keeps is held over that run.
 
 Literals written here are upstream contracts: the name and namespace
-`kubeseal` looks for the controller under, the charts' value names, the
-provisioner's configuration format, and Kubernetes' own label and annotation
-keys and Pod Security levels. What the program derives from a convention or a
-pin is held to that convention or pin.
+`kubeseal` looks for the controller under, the charts' value names, and
+Kubernetes' own label keys and Pod Security levels. What the program derives
+from a pin is held to that pin.
 
 The namespace helper every one of those namespaces is created through is
 held at the end, on its own.
@@ -20,34 +19,16 @@ held at the end, on its own.
 
 from __future__ import annotations
 
-import json
-import re
-from pathlib import Path
-
 import pytest
 import pytest_asyncio
-import yaml
-from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
+from k8s_base_installation import Run, applied
 from mock_monitor import Recorder, declaring, run_with
-from renovate_config import renovate_config
 
-from kluster import conventions
-from kluster.components import talos
 from kluster.lib.k8s import LooserLevel, PodSecurity, namespace
-from kluster.lib.versions import Versions, read_project, versions
-
-ROOT = Path(__file__).resolve().parents[1]
+from kluster.lib.versions import versions
 
 CHART = 'kubernetes:helm.sh/v4:Chart'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
-CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
-STORAGE_CLASS = 'kubernetes:storage.k8s.io/v1:StorageClass'
-SERVICE_ACCOUNT = 'kubernetes:core/v1:ServiceAccount'
-ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:Role'
-ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:RoleBinding'
-CLUSTER_ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:ClusterRole'
-CLUSTER_ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:ClusterRoleBinding'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 
 #: The name and namespace `kubeseal` fetches the controller's certificate from
@@ -59,48 +40,12 @@ KUBESEAL_CONTROLLER = ('sealed-secrets-controller', 'kube-system')
 #: from.
 ENFORCE = 'pod-security.kubernetes.io/enforce'
 
-#: The provisioner's configuration key for "every node not listed by name".
-EVERY_NODE = 'DEFAULT_PATH_FOR_NON_LISTED_NODES'
-
-#: The provisioner's permissions as the release's own manifest grants them, rule
-#: for rule (`deploy/local-path-storage.yaml` at v0.0.37,
-#: https://github.com/rancher/local-path-provisioner/blob/v0.0.37/deploy/local-path-storage.yaml):
-#: the helper pods it creates and deletes in its own namespace, and the
-#: volumes it creates and deletes for the whole cluster.
-RELEASE_ROLE_RULES = [
-    {
-        'apiGroups': [''],
-        'resources': ['pods'],
-        'verbs': ['get', 'list', 'watch', 'create', 'patch', 'update', 'delete'],
-    },
-]
-RELEASE_CLUSTER_ROLE_RULES = [
-    {
-        'apiGroups': [''],
-        'resources': ['nodes', 'persistentvolumeclaims', 'configmaps', 'pods', 'pods/log'],
-        'verbs': ['get', 'list', 'watch'],
-    },
-    {
-        'apiGroups': [''],
-        'resources': ['persistentvolumes'],
-        'verbs': ['get', 'list', 'watch', 'create', 'patch', 'update', 'delete'],
-    },
-    {'apiGroups': [''], 'resources': ['events'], 'verbs': ['create', 'patch']},
-    {'apiGroups': ['storage.k8s.io'], 'resources': ['storageclasses'], 'verbs': ['get', 'list', 'watch']},
-]
-
 #: The logical name of each component the program declares, which its chart
 #: or its objects carry.
 SEALING = 'sealed-secrets'
 CERT_MANAGER = 'cert-manager'
-LOCAL_PATH = 'local-path'
 RELOADER = 'reloader'
 CILIUM = 'cilium'
-
-
-def local_path_configuration(run: Run) -> dict[str, str]:
-    """What the provisioner's ConfigMap holds: its configuration, the helper pod's template and its scripts."""
-    return run.inputs(CONFIG_MAP, LOCAL_PATH)['data']
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
@@ -141,168 +86,6 @@ def test_cert_managers_definitions_are_installed_and_its_start_up_check_is_off(a
 
     assert values['crds']['enabled'] is True
     assert values['startupapicheck']['enabled'] is False
-
-
-# -- local-path-provisioner ------------------------------------------------------
-
-
-def test_local_paths_configuration_hands_each_class_its_pool_on_every_node(applied: Run) -> None:
-    """`local-path`'s volumes are under the user volume, each node volume's class's under the volume's mount.
-
-    No class has a path outside its pool, and none is keyed by a node's name.
-    """
-    configuration = json.loads(local_path_configuration(applied)['config.json'])
-
-    assert configuration['nodePathMap'] == []
-    # Keyed by the class the component declares, at the path Talos mounts the
-    # user volume its machine configuration declares.
-    storage_class = applied.inputs(STORAGE_CLASS, LOCAL_PATH)['metadata']['name']
-    mounted = conventions.node_volume_mount(talos.local_path_volume_document()['name'])
-    node_volume_pools = {
-        applied.inputs(STORAGE_CLASS, f'{LOCAL_PATH}-{row}')['metadata']['name']: conventions.node_volume_mount(row)
-        for row in conventions.NODE_VOLUMES
-    }
-    assert configuration['storageClassConfigs'] == {
-        klass: {'nodePathMap': [{'node': EVERY_NODE, 'paths': [path]}]}
-        for klass, path in {storage_class: mounted, **node_volume_pools}.items()
-    }
-
-
-@pytest.mark.parametrize('row', sorted(conventions.NODE_VOLUMES))
-def test_a_node_volumes_class_retains_names_each_claims_directory_and_hands_out_local_volumes(
-    applied: Run, row: str
-) -> None:
-    """The class `conventions.node_volume_class` names, served by the same provisioner.
-
-    Its data is preserved rather than backed up, so it is retained; a claim
-    made again under its name finds its directory; and its volumes are
-    `local`, whose path the kubelet checks at every start. The volume type is
-    read off the class's annotations and the pattern off its parameters at the
-    pinned release, so each in the other place is ignored.
-    """
-    storage_class = applied.inputs(STORAGE_CLASS, f'{LOCAL_PATH}-{row}')
-
-    assert storage_class['metadata']['name'] == conventions.node_volume_class(row)
-    assert storage_class['provisioner'] == applied.inputs(STORAGE_CLASS, LOCAL_PATH)['provisioner']
-    assert storage_class['reclaimPolicy'] == 'Retain'
-    assert storage_class['volumeBindingMode'] == 'WaitForFirstConsumer'
-    assert storage_class['parameters'].keys() == {'pathPattern'}
-    # The provisioner refuses every claim of a class whose rendered path does
-    # not start with the claim's namespace and name (`provisioner.go` at
-    # v0.0.37, the `pathPattern` check).
-    rendered = re.sub(
-        r'{{\s*\.PVC\.(\w+)\s*}}',
-        lambda field: {'Namespace': 'some-namespace', 'Name': 'some-claim'}[field.group(1)],
-        storage_class['parameters']['pathPattern'],
-    )
-    assert rendered.startswith('some-namespace/some-claim/')
-    assert storage_class['metadata']['annotations'] == {'defaultVolumeType': 'local'}
-
-
-def test_local_path_hands_out_local_volumes_reclaims_delete_and_binds_on_scheduling(
-    applied: Run,
-) -> None:
-    """The class the configuration names, served by the provisioner the Deployment runs.
-
-    Its volumes are `local`, which the kubelet gives to the `fsGroup` of the
-    pod that mounts them; the type is read off the class's annotations at the
-    pinned release.
-    """
-    storage_class = applied.inputs(STORAGE_CLASS, LOCAL_PATH)
-
-    assert storage_class['metadata']['annotations'] == {'defaultVolumeType': 'local'}
-    assert storage_class['reclaimPolicy'] == 'Delete'
-    assert storage_class['volumeBindingMode'] == 'WaitForFirstConsumer'
-    # The release's default provisioner name, which the Deployment sets no other.
-    (container,) = applied.inputs(DEPLOYMENT, LOCAL_PATH)['spec']['template']['spec']['containers']
-    assert storage_class['provisioner'] == 'rancher.io/local-path'
-    assert '--provisioner-name' not in container['command']
-    assert 'PROVISIONER_NAME' not in {variable['name'] for variable in container['env']}
-
-
-def test_both_local_path_images_come_from_their_pins(applied: Run) -> None:
-    """The provisioner's image is its container's, and the helper's is the helper pod template's."""
-    (container,) = applied.inputs(DEPLOYMENT, LOCAL_PATH)['spec']['template']['spec']['containers']
-    helper = yaml.safe_load(local_path_configuration(applied)['helperPod.yaml'])
-
-    assert container['image'] == str(versions.image['local-path-provisioner'])
-    assert [it['image'] for it in helper['spec']['containers']] == [str(versions.image['local-path-helper'])]
-
-
-def test_the_provisioner_reads_the_configmap_the_component_declares(applied: Run) -> None:
-    """Named by the provider, so the Deployment takes the name from the ConfigMap rather than spelling one."""
-    (container,) = applied.inputs(DEPLOYMENT, LOCAL_PATH)['spec']['template']['spec']['containers']
-    command = container['command']
-    configmap = applied.monitor.inputs_of(LOCAL_PATH, CONFIG_MAP)
-
-    assert command[command.index('--configmap-name') + 1] == f'{LOCAL_PATH}-{AUTONAME_SUFFIX}'
-    assert 'name' not in configmap['metadata']
-    assert {'setup', 'teardown'} <= local_path_configuration(applied).keys()
-
-
-def test_the_helper_pods_run_under_the_account_the_component_declares(applied: Run) -> None:
-    """The provisioner sets the account it is told on every helper pod, and its default names none that exists.
-
-    So the name is read off the provisioner's own pod, whose account is the
-    one declared beside it.
-    """
-    account = applied.inputs(SERVICE_ACCOUNT, LOCAL_PATH)['metadata']
-    pod = applied.inputs(DEPLOYMENT, LOCAL_PATH)['spec']['template']['spec']
-    (container,) = pod['containers']
-    told = {variable['name']: variable for variable in container['env']}['SERVICE_ACCOUNT_NAME']
-
-    assert told == {'name': 'SERVICE_ACCOUNT_NAME', 'valueFrom': {'fieldRef': {'fieldPath': 'spec.serviceAccountName'}}}
-    assert pod['serviceAccountName'] == account['name']
-    (namespace,) = [
-        it.inputs['metadata']['name'] for it in applied.monitor.of_type(NAMESPACE) if it.name.startswith(LOCAL_PATH)
-    ]
-    assert account['namespace'] == namespace
-
-
-@pytest.mark.parametrize(
-    ('binding', 'role', 'rules'),
-    [(ROLE_BINDING, ROLE, RELEASE_ROLE_RULES), (CLUSTER_ROLE_BINDING, CLUSTER_ROLE, RELEASE_CLUSTER_ROLE_RULES)],
-    ids=['helper-pods', 'volumes'],
-)
-def test_the_account_is_granted_the_releases_permissions(
-    applied: Run, binding: str, role: str, rules: list[dict[str, list[str]]]
-) -> None:
-    """Each role carries the release's rules and is bound to the provisioner's account, and to nothing else."""
-    account = applied.inputs(SERVICE_ACCOUNT, LOCAL_PATH)['metadata']
-    granted = applied.inputs(role, LOCAL_PATH)
-    bound = applied.inputs(binding, LOCAL_PATH)
-    kind = role.rsplit(':', 1)[-1]
-
-    assert granted['rules'] == rules
-    assert bound['roleRef'] == {
-        'apiGroup': 'rbac.authorization.k8s.io',
-        'kind': kind,
-        'name': granted['metadata']['name'],
-    }
-    assert bound['subjects'] == [{'kind': 'ServiceAccount', 'name': account['name'], 'namespace': account['namespace']}]
-
-
-def test_the_provisioners_patches_are_named_by_a_rule_of_its_own() -> None:
-    """Every provisioner release is `v0.0.N`, a patch to docker versioning, and one rule names the provisioner alone.
-
-    The rule names the pin's repository, matches patch updates and nothing
-    else, and names no other dependency: an image whose releases are patches
-    is named by a rule of its own, and a pin no such rule names keeps its
-    patches folded into its minors. That renovate reads the pin as a
-    dependency of that name is
-    `test_versions.py::test_renovate_reads_every_image_pin_whole`, and whether
-    it proposes the next release, which turns on how it merges that rule with
-    the global `patch` object, is
-    `test_versions.py::test_renovate_offers_the_next_release_of_every_image_pin`.
-    """
-    pin = Versions(read_project(ROOT / 'Pulumi.yaml')).image['local-path-provisioner']
-    rules = [rule for rule in renovate_config()['packageRules'] if pin.repository in rule.get('matchDepNames', [])]
-
-    assert re.fullmatch(r'v0\.0\.\d+', pin.tag)
-    assert len(rules) == 1
-    (rule,) = rules
-    assert rule['matchDepNames'] == [pin.repository]
-    assert rule.get('matchUpdateTypes') == ['patch']
 
 
 # -- reloader -----------------------------------------------------------------
@@ -386,12 +169,6 @@ def test_cert_managers_children_are_installed_behind_the_sealing_controller(appl
 
     assert children
     assert [urn for urn in children if sealing not in _behind(applied, urn)] == []
-
-
-@pytest.mark.parametrize('binding', [ROLE_BINDING, CLUSTER_ROLE_BINDING], ids=['helper-pods', 'volumes'])
-def test_the_provisioner_is_created_behind_each_of_its_bindings(applied: Run, binding: str) -> None:
-    """It needs its permissions from its first API call, and names neither binding, so it is declared behind both."""
-    assert applied.urn(binding, LOCAL_PATH) in applied.dependencies(DEPLOYMENT, LOCAL_PATH)
 
 
 def test_every_child_carries_its_components_name(applied: Run) -> None:

@@ -205,14 +205,11 @@ claim in `kluster.components.apps.storage` and the one that writes its pod
 in `kluster.components.apps.pod`, and the class is a name:
 
 -   **`claim(resource_name, name, size, retention, *, namespace, uid,
-    generation=0, storage_class=local, protect=False)`** is the
-    one call for a claim on a node that outlives its pod, of `size` GiB. A
+    generation=0, protect=False)`** is the one call for a claim on a
+    node that outlives its pod, of the class `local` and `size` GiB. A
     cache that lives as long as its pod and is too large for an `emptyDir` is a
     generic ephemeral volume of `local` in the pod instead (storage.md §2).
-    `storage_class` is named by one claim: hath's of its node volume's
-    `local-path` class (§4). It is taken beside `off` alone, since a claim
-    under a class is of `local` and restores itself. `retention` is
-    `backed(<class>, <key>, restore_as_of=None)`, a retention class (§3) with
+    `retention` is `backed(<class>, <key>, restore_as_of=None)`, a retention class (§3) with
     the namespace's writer key, or `off('<reason>')`, which emits the claim
     alone and takes no key, since `off` has no writer scope. The key is the
     ciphertext of the namespace's sealed writer key as the program read it,
@@ -468,12 +465,7 @@ per-app number:
     the app and its data. The claim is `ReadWriteOnce`, which a second
     pod on its node mounts, so the exporter beside the client reads the
     client's log file through the same claim, placed on the volume's
-    node by the volume. The component also declares a claim of the node
-    volume's `local-path` class, `cloud-block-<row>`
-    (`conventions.node_volume_class(row)`), under `off`, bound, or bound
-    at its first mount, to a volume over the same directory. No pod
-    mounts it: it is what the pods go back to where the static volume
-    has to be given up, with no data to copy.
+    node by the volume.
 -   **CNPG-backed app (immich, splitpro, …)**: one call on the
     application base, **`database(resource_name, name, size, retention,
     *, namespace, image, dbname, origin, architecture, resources,

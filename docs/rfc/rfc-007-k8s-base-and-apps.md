@@ -12,8 +12,8 @@
     [declarative/cluster-infra.md](../declarative/cluster-infra.md) §1,
     Cilium and the Gateway in §2 of the same document, the `apps` stack's
     component contract in
-    [declarative/workloads.md](../declarative/workloads.md), local-path,
-    the node volumes and the backups in
+    [declarative/workloads.md](../declarative/workloads.md), the storage
+    classes, the node volumes and the backups in
     [cluster/storage.md](../cluster/storage.md), the sealed-value rules
     in [credentials.md](../credentials.md), and the playbooks for the
     metrics stores, the etcd snapshots and the control planes in
@@ -664,6 +664,9 @@ which style/pulumi.md ("Layering") puts in `kluster.lib`. The module
 imports no generated bindings, so `update_crds`, which regenerates them,
 starts when they do not import. local-path-provisioner is no manifest: it is declared as resources of this program, its image
 an ordinary image pin (§8).
+
+> **Updated:** 2026-12-26. local-path-provisioner is not installed, as the
+> note under its item in §8 says.
 
 --------------------------------------------------------------------------------
 
@@ -1507,6 +1510,11 @@ root filesystem written as comments in the chart's own values, which
 the component sets.
 **New rule**, landing in cluster-infra.md §0.
 
+> **Updated:** 2026-12-26. local-path-provisioner's namespace went with it,
+> and `TopoLVM`'s is `privileged`.
+> [declarative/cluster-infra.md](../declarative/cluster-infra.md) §0 has
+> today's.
+
 Install steps, each a component area of its own, in cluster-infra.md
 §1's order:
 
@@ -1539,6 +1547,14 @@ Install steps, each a component area of its own, in cluster-infra.md
     is installed from a clone of its repository
     ([its chart's README at v0.0.37](https://github.com/rancher/local-path-provisioner/blob/v0.0.37/deploy/chart/local-path-provisioner/README.md))
     — and the few objects it is are clearer declared than fetched.
+
+    > **Updated:** 2026-12-26. The provisioner, its class, its two pins and
+    > the node volumes' classes it served are gone. `TopoLVM` provisions every
+    > claim on a node, as a volume with snapshots and a size it cannot
+    > exceed, which a directory has neither of, and its class `local` is the
+    > default ([cluster/storage.md](../cluster/storage.md) §3.4). A node
+    > volume is reached through a static volume and needs no provisioner
+    > (§6 there).
 *   **metrics-server**, installed by the monitoring component (§7.1),
     and **reloader** on its own.
 

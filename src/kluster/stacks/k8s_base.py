@@ -74,7 +74,7 @@ not pre-decided"), and each chart is a project-level `versions:chart-<name>`
 pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 (framework/pulumi.md §3.2), as the Gateway API definitions are a
 `versions:manifest-<name>` pin and the images a component runs beside a chart,
-local-path-provisioner's and its helper's, the snapshot controller's, TopoLVM's, the monitoring stack's history store, log store,
+the snapshot controller's, TopoLVM's, the monitoring stack's history store, log store,
 log agents, backups, restores, OCI pull, issue receiver and its commenter, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The volume snapshot definitions are
@@ -103,7 +103,6 @@ from kluster.components.certificates import CertManager
 from kluster.components.cilium import BgpSession, Cilium, InternetPoolMembers, NodeCheck, internet_pool_members
 from kluster.components.coredns import CoreDnsPerSite
 from kluster.components.gpu import IntelGpuPlugin, NodeFeatureDiscovery
-from kluster.components.local_path import LocalPathProvisioner
 from kluster.components.monitoring import Monitoring, grafana
 from kluster.components.postgres import PostgresOperator
 from kluster.components.reloader import Reloader
@@ -350,13 +349,6 @@ async def main() -> None:
         operator_chart=versions.chart['intel-device-plugins-operator'],
         gpu_chart=versions.chart['intel-device-plugins-gpu'],
         after=[cert_manager, node_features],
-        opts=opts,
-    )
-    _ = LocalPathProvisioner(
-        'local-path',
-        provisioner_image=versions.image['local-path-provisioner'],
-        helper_image=versions.image['local-path-helper'],
-        after=[cilium],
         opts=opts,
     )
     _ = Reloader('reloader', chart=versions.chart['reloader'], after=[cilium], opts=opts)

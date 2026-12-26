@@ -97,7 +97,6 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps.storage import claim_hold
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Citation
@@ -111,6 +110,7 @@ from kluster.lib.k8s import (
     Constraints,
     Cpu,
     Estimate,
+    Keeper,
     Measured,
     Memory,
     NodeClass,
@@ -118,11 +118,11 @@ from kluster.lib.k8s import (
     SecretTemplate,
     Start,
     immutable_config_map,
+    kept,
     on_architecture,
     restricted_container,
     restricted_pod,
     sealed_secret,
-    writer_annotations,
 )
 from kluster.lib.versions import ImagePin
 
@@ -550,7 +550,9 @@ def database(
     start = _start(name, origin, dbname=dbname)
     # The instance's claim keeps it to the node it is bound on; the drill's
     # recovered instance has a fresh claim each run, which keeps it nowhere.
-    held = instance.constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL)
+    held = instance.constraints & kept(
+        Keeper.VOLUME, f"the instance's claim of {name!r} is bound on the node it is first placed on"
+    )
     rendered = resources.rendered()
     cluster = crds.postgresql.v1.Cluster(
         resource_name,
@@ -581,7 +583,7 @@ def database(
             affinity=_as_given(_affinity(held)),
             priority_class_name=held.priority_class_name,
             inherited_metadata=crds.postgresql.v1.ClusterSpecInheritedMetadataArgs(
-                labels=labels, annotations=dict(writer_annotations(conventions.SC_LOCAL))
+                labels=labels, annotations=dict(conventions.ETCD_DISK_WRITER.pod_annotation)
             ),
             postgresql=_postgresql(instance),
             bootstrap=start.bootstrap,
@@ -909,7 +911,7 @@ def _drill_manifest(
             **({'priorityClassName': priority_class_name} if priority_class_name is not None else {}),
             'inheritedMetadata': {
                 'labels': dict(instance.labels),
-                'annotations': dict(writer_annotations(conventions.SC_LOCAL)),
+                'annotations': dict(conventions.ETCD_DISK_WRITER.pod_annotation),
             },
             **({'postgresql': postgresql} if postgresql else {}),
             'bootstrap': {'recovery': {'source': _ARCHIVE_SOURCE, 'database': dbname, 'owner': dbname}},

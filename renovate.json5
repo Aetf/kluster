@@ -668,21 +668,6 @@
       groupSlug: 'in-cluster',
     },
     {
-      // local-path-provisioner, whose every release is `v0.0.N`: docker
-      // versioning reads each one as a patch, which the global
-      // `patch: enabled: false` would drop, so its pin would never move. Its
-      // patches are re-enabled here, in a rule naming it alone; the update
-      // then travels in the in-cluster group like any other chart or image
-      // bump.
-      matchDepNames: [
-        'docker.io/rancher/local-path-provisioner',
-      ],
-      matchUpdateTypes: [
-        'patch',
-      ],
-      enabled: true,
-    },
-    {
       // The issue receiver, `alertmanager-to-github`, whose releases move
       // mostly by patches on a 0.x line (v0.3.0, v0.3.1, v0.3.2). Docker
       // versioning reads each one as a patch, which the global
@@ -1195,9 +1180,8 @@
       // The local xsltproc's releases, every one of them a `1.1.N` on the one
       // line libxslt publishes: each is a patch, which the global
       // `patch: enabled: false` would drop, so its pin would never move. Its
-      // patches are re-enabled here, as local-path-provisioner's are above,
-      // and the update travels in the toolchain group with the other mise
-      // pins.
+      // patches are re-enabled here, and the update travels in the toolchain
+      // group with the other mise pins.
       matchDepNames: [
         'conda:libxslt',
       ],
@@ -1966,11 +1950,11 @@
       // not a version and is ignored. A third-party image carries its
       // upstream's release tag, so its bumps are majors, minors or patches as
       // that upstream numbers them, and a patch reaches a pull request only
-      // where a package rule re-enables it (local-path-provisioner's and the
-      // application images' whose line moves by patches, above). A tag that
-      // carries a revision beside its version takes a regex versioning from a
-      // package rule, since docker versioning would hold the revision fixed,
-      // and so does one that ends in a commit's hash.
+      // where a package rule re-enables it (the application images' whose line
+      // moves by patches, above). A tag that carries a revision beside its
+      // version takes a regex versioning from a package rule, since docker
+      // versioning would hold the revision fixed, and so does one that ends in
+      // a commit's hash.
       customType: 'regex',
       managerFilePatterns: [
         '/^Pulumi\\.yaml$/',

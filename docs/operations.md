@@ -301,7 +301,7 @@ branch on `main`, which drops every commit renovate did not write.
 | Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | same PR family (Talos-coupled) | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor rides the Talos pull request that moves the release's default; a move onto the next minor is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). `tests/test_kubernetes_pin.py` holds the pin to the release `talosctl images default` names for `kube-apiserver`, a later one on its minor, or one on the minor before. A Talos pin that goes back leaves this one where it is (§2.1). Whichever pull request moves the pin moves with it, by hand, the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for the release, without which the suites that run them refuse the pin by name. Onto another minor, it also moves the `kubectl` pin in `mise.toml` with the `allowedVersions` bound on it in `renovate.json5`, because `tests/test_cluster_clients.py` holds that pin's minor equal to this one's, and it is finished by a run of `update_crds` on its branch, because `packages/crds` records the minor the CRD bundle was rendered for (framework/pulumi.md §4); and the passages of the scheduler's source that `tests/test_volsync_layers.py` names are read at it, after which the minor joins `KUBERNETES_READ`, in `components.apps.storage`, or the layer goes (cluster/storage.md §3.1). Onto 1.37, it also drops the `MemoryQoS` gate from `memory_throttle_documents`, in `components.talos`, and keeps the factor beside it (declarative/physical.md §2, "The kubelet slows a container before its memory limit"). The `etcd` entry of `CONTROL_PLANE_PINS`, in the same file, follows the Talos release instead: a Talos pull request whose release defaults to another `etcd` tag moves it, by hand, to the tag `talosctl images default` names and its digest, which `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` holds red until then |
 | Cilium chart | renovate — the custom manager for an OCI chart's `versions:chart-` pin in `Pulumi.yaml`, moving its version and digest together; alone in a `cilium` group, out of the `in-cluster` one, the way Talos travels alone | CI chain (merge = deploy) | Reviewed, **never automerged** — §2.2 runbook; ≥1.20.2 floor (ExternalAuth, which from that release fails closed on a backend it cannot use, [cilium/cilium#47929](https://github.com/cilium/cilium/pull/47929)), checked by `update_crds`, which the bump is finished by running on its branch: the chart's version is the ref Cilium's definitions are rendered from |
 | k8s-base charts (cert-manager, CNPG, VolSync, sealed-secrets, VictoriaMetrics, …) and the definitions `k8s-base` applies from files rather than from a chart: a release's asset (`versions:manifest-`, the Gateway API's) or a file kept here at the release of an image the block pins (the volume snapshots', at the snapshot controller's) | renovate — custom managers on the `versions:chart-` pins (the Helm data source for an HTTP repository, the docker one for an OCI registry, which moves the digest with the version) and on the `versions:manifest-` pins (the release and the asset's sha256 together); one `in-cluster` group with the cluster images the block pins, except the pins a later rule gives a group of their own: Cilium's chart (the row above), the VictoriaMetrics stack chart with the pins at its release (`victoriametrics`), the log store's image with its agents' (`victorialogs`), immich's server with its machine-learning service (`immich`), the `topolvm` chart with the image it runs (`topolvm`), and every other self-built image's rebuild under one version (`self-built image rebuilds`) | CI chain | Reviewed — chart bumps always produce a real diff; major behind dashboard approval. A bump of a chart or manifest pin `update_crds` reads is red until `update_crds` runs on its branch, because `packages/crds` records the pins it was generated from (framework/pulumi.md §4). So is a new release of the snapshot controller's image, at whose tag the script reads the volume snapshot definitions into `packages/crds` (framework/pulumi.md §3.2). `mise.toml`'s `kubeseal` moves in this group's pull request with the sealed-secrets chart: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into this one, because a test holds it equal to the chart's `appVersion` (framework/pulumi.md §4). The tool's half waits out the release age, which the chart's does not, and is finished by `mise lock`, as a bump in the `toolchain` group is. A release of the VictoriaMetrics stack chart may move the operator its `victoria-metrics-operator` dependency installs, which no manager of renovate's follows into the tests: the `victoriametrics` pull request then also moves, by hand, `VICTORIA_METRICS_OPERATOR` in `tests/pinned_image.py`, to the tag `packages/crds/app-versions.json` holds under `subcharts` once `update_crds` has run on the branch and the digest the registry serves for it, which `test_the_operators_pin_names_the_release_the_stack_chart_installs` holds red until the tag has moved and `test_the_operator_image_the_tripwire_runs_is_the_release_the_stack_chart_installs` until the digest has |
-| **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | Reviewed: a merge restarts what people use, and only the preview shows which. immich's server and its machine-learning service are one release, and the pull request of their `immich` group is red while it leaves the two at different releases. The patch stream is folded into minor (the legacy `patch: enabled: false` precedent), except where a pin's release line moves by patches alone, as local-path-provisioner's does, each of its releases being a `v0.0.N` patch: a package rule in `renovate.json5` names each such dependency and re-enables its patches. The patches of a GitHub Action are offered as well (the row of the Pulumi SDK and providers). A major waits behind dashboard approval; a CNPG operand major is additionally gated on the self-built image line (workloads.md §4). A self-built image (ci.md §4) is pinned by its version's tag and digest, and `images.yml` points that tag at the build of the recipe `main` holds, so a rebuild under an unchanged version moves the digest alone. The rebuilds arrive in a group of their own, `self-built image rebuilds`; the rebuild of `topolvm` arrives in the `topolvm` group. kluster-code pins `vchord-cnpg` too, by plain tag. Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; a `pgvecto.rs` or `vchord` release (both in `vchord-cnpg.conf`) waits on dashboard approval, because each is an extension upgrade of immich's existing database; `oci-sdk`'s `oci` release, and the `fastmcp-slim` and `PyYAML` releases of `mcp-sdk`, arrive once a month, in the window of the digest refreshes, since the OCI SDK releases about weekly and `fastmcp-slim` every few days; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk`, `mcp-sdk` and `postgres-client`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a pull request of its own, which builds an image and deploys nothing, and which names what else to re-read at the new release: the patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; whether `waitForVolumeProvisioning` still deletes a volume the node refused before it returns the refusal, without which a claim deleted meanwhile leaves its volume in the pool; the version of the external provisioner the release pins, which the build holds and which decides what the code the patch of `CreateVolume` answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; whether the `lvmd` embedded in the driver's pod still starts on a node with no volume group (cluster/storage.md §3.4), without which a node that has no pool pages; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); the chart that image runs under, `versions:chart-topolvm`, travels with `versions:image-topolvm` in a `topolvm` group, and since renovate offers the chart before the image of its release is built, `tests/test_update_crds.py` holds the two to one release, so the group's pull request is red until both have moved; every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month |
+| **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | Reviewed: a merge restarts what people use, and only the preview shows which. immich's server and its machine-learning service are one release, and the pull request of their `immich` group is red while it leaves the two at different releases. The patch stream is folded into minor (the legacy `patch: enabled: false` precedent), except where a pin's release line moves by patches alone, as the image of hath's client does, every one of its releases being a patch of 1.6: a package rule in `renovate.json5` names each such dependency and re-enables its patches. The patches of a GitHub Action are offered as well (the row of the Pulumi SDK and providers). A major waits behind dashboard approval; a CNPG operand major is additionally gated on the self-built image line (workloads.md §4). A self-built image (ci.md §4) is pinned by its version's tag and digest, and `images.yml` points that tag at the build of the recipe `main` holds, so a rebuild under an unchanged version moves the digest alone. The rebuilds arrive in a group of their own, `self-built image rebuilds`; the rebuild of `topolvm` arrives in the `topolvm` group. kluster-code pins `vchord-cnpg` too, by plain tag. Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; a `pgvecto.rs` or `vchord` release (both in `vchord-cnpg.conf`) waits on dashboard approval, because each is an extension upgrade of immich's existing database; `oci-sdk`'s `oci` release, and the `fastmcp-slim` and `PyYAML` releases of `mcp-sdk`, arrive once a month, in the window of the digest refreshes, since the OCI SDK releases about weekly and `fastmcp-slim` every few days; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk`, `mcp-sdk` and `postgres-client`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a pull request of its own, which builds an image and deploys nothing, and which names what else to re-read at the new release: the patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; whether `waitForVolumeProvisioning` still deletes a volume the node refused before it returns the refusal, without which a claim deleted meanwhile leaves its volume in the pool; the version of the external provisioner the release pins, which the build holds and which decides what the code the patch of `CreateVolume` answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; whether the `lvmd` embedded in the driver's pod still starts on a node with no volume group (cluster/storage.md §3.4), without which a node that has no pool pages; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); the chart that image runs under, `versions:chart-topolvm`, travels with `versions:image-topolvm` in a `topolvm` group, and since renovate offers the chart before the image of its release is built, `tests/test_update_crds.py` holds the two to one release, so the group's pull request is red until both have moved; every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month |
 | blog image / built branch | blog repo CI | git-sync | Automatic — content, not code |
 | nspawn rootfs (caddy, AdGuard, ZeroTier) | renovate here — docker datasource, reading whole references off the `versions:image-gateway-…` pins | `physical` stack: the device pulls the pinned manifest itself and unpacks it beside the tree it is running, then the boot chain's machine script restarts what changed | Reviewed; the run-number tag reads as a major bump, so every one waits on dashboard approval |
 | State-backend pins: the Fedora CoreOS release the image is imported from, with its artifact's digest (`settings.FCOS_RELEASE`, `settings.FCOS_ARTIFACT_SHA256`); the Postgres image, its major line's tag with the digest the box runs (`settings.POSTGRES_IMAGE`, rendered into the Butane file); the pooler's image, a release's tag with the digest the box runs (`settings.PGBOUNCER_IMAGE`); the image the box uploads its dumps with, a release tag of `rclone` with the digest the box pulls (`settings.RCLONE_IMAGE`); the age release (`settings.AGE_VERSION`) | Zincati (periodic window) for the running OS; renovate for the five settings, one custom manager each on `state_backend/settings.py` — the release and its digest captured together, read off the stream's own metadata through a custom data source; each image's tag and digest captured together | Zincati: auto. Nothing on the box moves any of the images. A Fedora CoreOS release bump: `operator-stack state-backend up --issue N`, which imports a new image, deletes the old one and leaves the box. Where a move below waits too, that run is held and imports nothing, and the import is the targeted run ahead of the replacement (state-backend.md §7.5). A move of an image's digest or tag, or an age bump: `operator-stack state-backend up --force --issue N`, which dumps the box, replaces it and restores into the new one (state-backend.md §7.2) | Reviewed. The releases are grouped apart from everything else, in the `state-backend appliance` group, because each changes the box, and all but the Fedora CoreOS release replace it; no window holds them. The images' digest moves under an unchanged tag — the tag rebuilt for a new base, or Postgres's for a minor release — are a group of their own, `state-backend image refreshes`, whose pull request opens on the first of the month only: renovate opens a grouped branch on the schedule of the update it sorts first, so a window holds only for a group in which every update carries it. A month that brings a release of an image or of age and a rebuild opens two pull requests, each of them a replacement of the box. An age bump is one pull request moving `settings.AGE_VERSION` and the `age` pin in `mise.toml` together: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into the `state-backend appliance` one, because `tests/test_age.py` holds the two pins equal. The pull request is finished by hand: `AGE_SHA256` beside `settings.AGE_VERSION` is a digest renovate cannot recompute, and the `checks` workflow's `state-backend pins` refuses it stale. state-backend.md §1–2, and §7 for the age pin |
@@ -2546,11 +2546,6 @@ With the setup above:
     not delete it, and `make-again` would take it for a claim that is
     whole. One made later is on the new node, and is left.
 
-    The PersistentVolume objects of its `local-path` volumes stay, naming
-    the node, so reading 3 below lists them for `<node>` after the loss as
-    before it. Their claims are under `off`, and nothing brings their data
-    back.
-
     **A deliberate replacement.** The node is up and is to be replaced
     by a new instance. The order is delete-first: the old instance is
     terminated, and the recovery is the lost node's. The A1 quotas hold
@@ -2595,11 +2590,11 @@ With the setup above:
         `kub` returned, so a failed read prints `kub`'s error and no
         count, rather than the empty list of a node that holds nothing.
 
-        A `local-path` volume dies with the instance's system disk, and a
-        volume of `local` with the thin pool on it (cluster/storage.md
-        §2). The delete of the `Node` object then deletes the claim of
-        `local` as well, and `make-again` makes it again: a backed one
-        from its newest copy, and one under `off` empty. A metrics
+        A volume of `local` dies with the instance's system disk, which
+        the thin pool is on (cluster/storage.md §2). The delete of the
+        `Node` object then deletes its claim as well, and `make-again`
+        makes it again: a backed one from its newest copy, and one under
+        `off` empty. A metrics
         store's is made again by the VictoriaMetrics operator, and the
         store restores itself from its last hourly backup. The log store's
         is made again by the same operator, and the store starts empty.
@@ -2610,9 +2605,8 @@ With the setup above:
         §3.8; what it took since its last copy, up to its class's period
         (cluster/storage.md §5), is given up. A claim under `off` is given up,
         and starts empty. A node volume loses nothing, since the block volume
-        outlives the instance. A claim of the class `cloud-block-<row>` is
-        listed all the same, and a static volume over the node volume is not,
-        since it names the node by the row's label.
+        outlives the instance. It is not listed, since the static volume
+        over it names the node by the row's label.
 
         A database's instance claim, `<name>-1`, goes with the node, and
         the database is made again ahead of the drain, below. It starts
@@ -2795,11 +2789,11 @@ With the setup above:
         prints `1`, and `kub get node <node> -L kluster.ucw.phd/thin-pool`
         shows `local` in the label's column: the module and the label
         need no room, and arrived with the configuration.
-    3.  *What the node holds is given up knowingly*: the deliberate
-        replacement's reading 3, under its rule. EPHEMERAL holds the
-        node's `local-path` volumes, which the reset wipes as a
-        termination does. It leaves alone a node volume's claim, on a
-        disk of its own, and a claim of `local`, in the raw volume.
+    3.  *No claim is on EPHEMERAL*: every volume the deliberate
+        replacement's reading 3 lists is of the class `local`, in the raw
+        volume, which the reset leaves, as it leaves a node volume, on a
+        disk of its own. What it wipes is the node's images and logs and
+        its pods' `emptyDir`s.
 
     **The node is stepped down and reset.**
 
@@ -2997,11 +2991,10 @@ With the setup above:
         An EPHEMERAL that is full has a writer, which fills the new one
         too, so it is named and stopped before the reset.
         `tal -n "$(ip_of <node>)" usage -H -d 2 /var` prints the size of
-        each directory: `/var/mnt/storage` holds the `local-path`
-        volumes, whose claims' sizes nothing enforces
-        (cluster/storage.md §2). A directory's size counts what is
-        mounted under it from another disk or partition, which is not
-        EPHEMERAL's.
+        each directory: `/var/lib/kubelet` holds the pods' `emptyDir`s,
+        which grow unbounded where the pod states no limit. A directory's
+        size counts what is mounted under it from another disk or
+        partition, which is not EPHEMERAL's.
 
         Reading 3 stands as it is.
     3.  *Which reset the node takes is read, before either is asked.*
@@ -3139,11 +3132,8 @@ With the setup above:
     current machine config, and keeps the pool disk, which the new
     domain attaches (declarative/physical.md §3) — the way to a
     fresh worker, where a STATE wipe on the kept disk boots the seed as
-    it stood at the last rebuild; a claim of `local-path` keeps its pod
-    pending, its volume's directory gone with the disk, until the claim is
-    made again, empty, and derived again; NAS
-    claims re-point untouched; BGP session re-establishes from the
-    static IP in the config.
+    it stood at the last rebuild; NAS claims re-point untouched; BGP
+    session re-establishes from the static IP in the config.
 
     **A rebuild of the worker keeps its pool disk and its `Node`.** The
     pool disk is protected, and neither the disk's replacement nor the
@@ -3448,11 +3438,10 @@ With the setup above:
 
     The window closes when `unready`, taken again until it does, names no
     owner the baseline did not. The comparison is by owner, since a pod
-    the drain evicted comes back under another name. After a rebuild it
-    closes with the pods of the `local-path` claims §3.1's reading 3 names
-    for the worker still listed too, and, where the pool disk was lost,
-    with the pods of its claims of `local`, its databases and their
-    applications: those wait on `make-again` and not on the taint.
+    the drain evicted comes back under another name. After a rebuild that
+    lost the pool disk, it closes with the pods of the worker's claims of
+    `local`, its databases and their applications still listed: those wait
+    on `make-again` and not on the taint.
 
     **The peak recorder runs around the `up`** (§8.5): `mise x uv -- uv
     run perf record .claude/peaks`, from the root of the checkout in a
@@ -4642,8 +4631,8 @@ With the setup above:
     through an HTTP proxy, the IPv4 address under the cluster's CA and
     the IPv6 address with verification off, so the drill runs from such
     a host; the node volume's first item passes, its `ids` compared with
-    the baseline by the rule below; `u-storage` is ready on every node;
-    and the node label sits on `cp1`. The volume's other items ran at
+    the baseline by the rule below; and the node label sits on `cp1`.
+    The volume's other items ran at
     bring-up and are not repeated.
 
     The comparison passes where both readings find one partition with
@@ -5296,12 +5285,10 @@ With the setup above:
         directory, then stops the etcd service whatever its state and
         starts it again in bootstrap mode
         ([`etcd.go` L682–717](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L682-L717)).
-    -   **The wipe takes more than etcd.** etcd's directory and the
-        `local-path` class both live on the `EPHEMERAL` partition
-        (cluster/storage.md §2, "What local-path data outlives"), so
-        step 4 costs each wiped node its images, its kubelet state and
-        every `local-path` claim on it, and each such claim comes back
-        empty. What it leaves is every claim of `local`, whose
+    -   **The wipe takes more than etcd.** etcd's directory is on the
+        `EPHEMERAL` partition, so step 4 costs each wiped node its images
+        and its kubelet state, its pods' `emptyDir`s among it. What it
+        leaves is every claim of `local`, whose
         pool is a partition of its own beside `EPHEMERAL`
         (cluster/storage.md §3.4); `STATE`, so the node boots configured;
         and a node volume (`conventions.NODE_VOLUMES`), which is a disk
@@ -5721,7 +5708,7 @@ With the setup above:
     | | This runbook | §3.5 |
     | --- | --- | --- |
     | The day-1 chain | stays in state, so the `Bootstrap` is not run again | taken out of state and created again, which bootstraps an empty etcd |
-    | The worker | kept, with its `local-path` data, and rebooted | replaced |
+    | The worker | kept, with its system disk, and rebooted | replaced |
     | The sealing key, and every object | kept, as of the snapshot | lost, and declared again by both stacks |
     | Applies | wherever a snapshot in the bucket restores | where none does |
 
@@ -6481,7 +6468,8 @@ With the setup above:
     -   an older point read under a `targetTime`, and the copy of a whole
         database out of `<name>-drill-1`, with its extensions;
     -   the way back to a kept volume: one of `local` taken over by a
-        `Cluster` made again, which has been read for one of `local-path`,
+        `Cluster` made again, which has been read for a volume that was a
+        directory and not for a thin one,
         and a base backup into the archive hidden ahead of it.
 
 -   **§3.9 The balancer, created again.** Trigger: the balancer reads
@@ -6859,8 +6847,8 @@ Of the drills above, the state-backend rebuild alone runs in the ops
 repository, because its OCI user administers the `drill` compartment.
 The CNPG restore recovers a throwaway cluster in its database's
 namespace, a kube-native operation, the restore-verify starts a scratch
-etcd inside its own pod, and the orphan-volume audit compares each
-node's on-disk volume directories against the live volumes, which needs
+etcd inside its own pod, and the orphan-volume audit compares the
+volumes in each node's pool against the live volumes, which needs
 what only a node can read; each is the cluster's. Each automated job in
 the cluster, and the gateway's daily check on the
 homelab host, is covered against stopping silently, because a job that
@@ -11034,9 +11022,8 @@ Done when a sync's count is read and the alert resolves.
 **Trigger: `ClaimPending`**, `routine`, one alert per claim, by its
 namespace and name: for 30 minutes the claim has been `Pending` while a
 pod that mounts it has been `Pending` too. A claim no pod mounts raises
-nothing, since `local` and `local-path` make a volume only once a pod
-needs it. The claim may be of any class, and it may be one a backup makes
-for itself.
+nothing, since `local` makes a volume only once a pod needs it. The claim
+may be of any class, and it may be one a backup makes for itself.
 
 1.  **Read the claim and its pod.**
 
@@ -11093,11 +11080,20 @@ for itself.
         `kub -n topolvm-system logs deploy/topolvm-controller -c csi-provisioner --tail=50`
         what it last did. A controller that does not run is a workload's
         case, §13.3.
-    -   **The claim names another class.** A class that does not exist is
-        named in the claim's event, and the component that declares the
-        claim is repaired. For `local-path`, the provisioner's log says
-        what it met: `kub -n local-path-storage get pods`, then
-        `kub -n local-path-storage logs <pod> --tail=50`.
+    -   **The claim's `FailedBinding` says `volume "<volume>" already bound
+        to a different claim.`** The claim is of the class `nas` or
+        `node-volume`, which its component declares with its volume
+        (cluster/storage.md §3.3). It was deleted by hand and made again,
+        and the volume is still kept for the deleted one. The volume object
+        holds no data, so it is deleted, and an apply of `apps` that
+        refreshes it makes it again. The claim then binds. `U` lists its one
+        URN, and nothing runs where it does not:
+
+            U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg v <volume> '.deployment.resources[] | select(.type == "kubernetes:core/v1:PersistentVolume" and .outputs.metadata.name == $v) | .urn'))
+            [ ${#U[@]} -eq 1 ] && kub delete pv <volume>
+            [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh --run-program "${U[@]/#/--target=}"
+    -   **The claim names a class that does not exist.** Its event names the
+        class, and the component that declares the claim is repaired.
 3.  **Make room on a node.** Read what each pool offers, and then what
     holds the room on the node the pod is to run on, with the setup entered
     for that node:
@@ -11575,8 +11571,9 @@ pool has less room than its claims explain.
 namespace and name: for 15 minutes more than 85 % of the claim's size has
 been in use, and its reading is the share. The claim is of the class
 `local`, whose volume is exactly as large as the claim declares: at 100 %
-the application's writes fail, and those of no other claim. A `local-path`
-claim never raises it, since its figures are its node's disk's.
+the application's writes fail, and those of no other claim. A claim on the
+NAS or on a node volume never raises it, since its figures are its pool's or
+its disk's.
 
 1.  **Read what fills it.** `<pod>` is a pod that mounts the claim, which
     the first line lists as `Used By`:
@@ -11747,9 +11744,9 @@ nothing.
             the `dm-<n>` lines of the same second name the one. Without such a
             line, any of them may have been hit.
         -   **`EPHEMERAL`** is the node's own `/var`, `sda4` on a control plane
-            and `vda5` on the worker: images, logs, the claims of
-            `local-path`, and on a control plane etcd's data (cluster/nodes.md
-            §1.2). No claim of `local` is on it, and step 4 has its repair.
+            and `vda5` on the worker: images, logs, `emptyDir`s, and on a
+            control plane etcd's data (cluster/nodes.md §1.2). No claim of
+            `local` is on it, and step 4 has its repair.
         -   **`u-hath-cache`**, on the one node that carries it, holds the
             cache of hath. It is a block volume of its own, `sdb`, mounted at
             `/var/mnt/hath-cache` and in no pool, so `volumes` does not list
@@ -11821,8 +11818,7 @@ nothing.
         nothing compares it with what was written. On a control plane that is
         §3.1's "EPHEMERAL made again in place", after which its etcd member
         takes its data from the other two. On the worker it is the rebuild of
-        §3.2, which keeps the pool's disk. The claims of `local-path` on the
-        node go with either.
+        §3.2, which keeps the pool's disk.
     -   **hath's cache** is in no backup, since its redundancy is its
         network (cluster/storage.md §3.3). What the client says of it is in
         its log (§10.4).

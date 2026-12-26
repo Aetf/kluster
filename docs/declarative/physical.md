@@ -368,11 +368,8 @@ machine_secrets
     on the control planes, the controller manager's
     `terminated-pod-gc-threshold` (`TERMINATED_POD_GC_THRESHOLD`), held
     above what CronJob history keeps so that a failed run's pods are not
-    the first collected;
-    the **local-path volume** (`/var/mnt/storage`, storage.md §2 — the
-    StorageClass's provisioner is k8s-base's, but the directory under
-    it is machine config); and on a node a block volume
-    attaches to (§1), the **node volume** and a **node label** naming
+    the first collected; on a node a block volume attaches to (§1), the
+    **node volume** and a **node label** naming
     it (`conventions.NODE_VOLUME_LABEL`), which the node affinity of a
     static volume over it matches, in the configuration the node
     boots with; and on every node, the **raw volume** `local` its thin
@@ -667,11 +664,11 @@ machine_secrets
     sets no threshold.
 
     **All of it goes once the kernel the nodes run no longer kills such a
-    writer.** The reading: eight pods on `local-path`, each with a memory
-    request and limit of `256Mi`, write
-    `dd if=/dev/zero of=<new file> bs=1M count=1024` on a node holding
-    5 GiB of clean page cache. `/sys/fs/cgroup/memory.high` reads `max`
-    in each, a request that equals the limit being given no threshold, and
+    writer.** The reading: eight pods, each with a memory request and
+    limit of `256Mi` and an `emptyDir` of its own, write
+    `dd if=/dev/zero of=<new file> bs=1M count=1024` into it on a node
+    holding 5 GiB of clean page cache. `/sys/fs/cgroup/memory.high`
+    reads `max` in each, a request that equals the limit being given no threshold, and
     none of the eight is killed. The clean cache is part of the reading,
     since a kernel can pass without it and fail with it. What goes:
 
@@ -936,18 +933,6 @@ machine_secrets
         Talos orders after it: no boot step, no health check, no volume
         already made, and no reset. EPHEMERAL takes its cap when it is made
         again, in place, by operations.md §3.1's sitting.
-    -   `UserVolumeConfig` named `storage` (`conventions.LOCAL_PATH_VOLUME`),
-        on every node: the directory `local-path` hands out. A
-        `directory` volume, which has no disk: Talos creates
-        `/var/mnt/storage` on the system disk's EPHEMERAL partition and
-        bind-mounts it onto itself, and a directory already at that path
-        keeps its contents. The document states its type and nothing
-        else, because Talos refuses a provisioning, filesystem,
-        encryption or mount block for that type. It is not a node volume
-        and does not count against one per node, which exists for the
-        disk selector's sake; it does share Talos' one namespace of
-        user-volume names with them, so no row of
-        `conventions.NODE_VOLUMES` may be named `storage`.
 
     **A host path a pod reaches is a Talos user volume under
     `/var/mnt`, and the machine configuration carries no kubelet
@@ -1886,13 +1871,6 @@ controller restarts etcd when its configuration changes, and the
 machine API refuses to restart the service. So reboot each such control
 plane by operations.md §2.7, whose step 4 reads the listener's flag,
 `--listen-metrics-urls`.
-
-The local-path volume (§2) is first exercised there as well:
-
--   `mise x -- talosctl get volumestatus u-storage` reports it ready on every
-    node.
--   Once `k8s-base` runs the provisioner, a `local-path` claim binds
-    and a pod writes through it.
 
 **The NLB item keeps source preservation on both families.** Each IPv6
 backend names a node's GUA inside a source-preserving backend set, the

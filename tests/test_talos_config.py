@@ -386,20 +386,7 @@ def test_a_control_plane_without_a_key_says_nothing_about_encryption() -> None:
 
 
 @pytest.mark.parametrize('shape', list(SHAPES))
-def test_local_path_hands_out_a_user_volume_and_no_kubelet_mount(shape: str) -> None:
-    # The StorageClass is k8s-base's; the directory underneath it is machine
-    # configuration (storage.md §2). The kubelet sees `/var/mnt` read-only, so
-    # the directory has to be a mount of its own there: a `directory` user
-    # volume, which Talos mounts at its root under the volume's name. Exactly
-    # one, on every node, and nothing but its type stated, since Talos refuses
-    # a disk, a filesystem, encryption or mount options for that type.
-    directories = [
-        volume for volume in of_kind('UserVolumeConfig', **SHAPES[shape]) if volume['volumeType'] == 'directory'
-    ]
-    assert [f'{conventions.USER_VOLUME_ROOT}/{volume["name"]}' for volume in directories] == [
-        conventions.LOCAL_PATH_ROOT
-    ]
-    assert set(directories[0]) == {'apiVersion', 'kind', 'name', 'volumeType'}
+def test_no_node_states_a_kubelet_mount(shape: str) -> None:
     # A host path a pod reaches is a user volume, and never a kubelet mount
     # (physical.md §2): a base generated for Talos v1.14 carries a
     # `KubeletConfig`, beside which any `machine.kubelet` is refused.

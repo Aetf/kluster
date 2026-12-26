@@ -2012,6 +2012,10 @@ canary cluster-infra.md §2 requires lands with Authelia's component
     > [declarative/workloads.md](../declarative/workloads.md) §2 has the
     > calls, `pod` among them.
 
+    > **Updated:** 2026-12-26. `claim` takes no `storage_class`: every claim
+    > on a node that it makes is of `local`, since no other class is left
+    > for one.
+
 *   **A class** emits, beside the claim, which is of `local`, a VolSync
     `ReplicationSource` with the restic mover and `copyMethod: Clone`,
     scheduled by the class, and what fills the claim each time it is
@@ -2048,6 +2052,11 @@ canary cluster-infra.md §2 requires lands with Authelia's component
     `emptyDir` and no claim, or, where it is too large for one, a generic
     ephemeral volume of `local`, whose claim is made with the pod
     ([cluster/storage.md](../cluster/storage.md) §2).
+
+    > **Updated:** 2026-12-26. The class is gone, with the provisioner that
+    > served it. A node volume is claimed by `node_volume_claim`, which
+    > declares a static volume over the row's directory
+    > ([cluster/storage.md](../cluster/storage.md) §6).
 
 **A move is asked for, and it backs nothing up.** VolSync 0.16.0 has no
 idle mover to leave standing. Every source syncs on its first reconcile,
@@ -2121,6 +2130,11 @@ mounts a claim whose class names its node.
 storage.md §6's static `PersistentVolume` and seeding step go, and
 `k8s-base` gains the class and one key of a configuration it already
 renders.
+
+> **Updated:** 2026-12-26. None of this is declared: the static volume
+> stands, and `local-path`, its classes and hath's claim of one are gone. A
+> provisioner that runs one `mkdir` at a rebuild, and makes an empty
+> directory in silence where the disk was lost, was not worth its rent.
 
 **A volume that failed to mount still cannot take the data**, and
 neither half needs a step of its own. The class's allowed topology
@@ -3434,6 +3448,9 @@ worker has given the memory back. **New rule**, landing in migration.md
     no longer a restore drill; operations.md §4's drill stands (§4.2).
 *   **From storage.md §6, a static `local` volume over a node volume.**
     A node volume is a `local-path` pool (§4.2).
+
+    > **Updated:** 2026-12-26. storage.md §6 has the static volume, and
+    > there is no such pool.
 *   **From workloads.md §3, the freshness rule's labels coming from the
     helper.** VolSync's metrics carry no class or sync time (§4.2).
 *   **From workloads.md §2, thumbnails on `local-path`, and hath's client

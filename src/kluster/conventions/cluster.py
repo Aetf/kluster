@@ -11,7 +11,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from kluster.conventions.cloud import NODE_VOLUMES, USER_VOLUME_ROOT
 from kluster.conventions.identity import LABEL_DOMAIN
 from kluster.conventions.site import LAN_POOL, Vip
 
@@ -176,9 +175,9 @@ CONTROL_PLANE_THIN_POOL_GIB = 30
 #: A control plane's EPHEMERAL, in GiB, made at this size where it would
 #: otherwise fill the boot volume, so that the thin pool has room beside it
 #: (`CONTROL_PLANE_THIN_POOL_GIB`). It holds etcd, the node's images and logs,
-#: its `emptyDir`s and the `local-path` volume (`LOCAL_PATH_VOLUME`), 4.8 to
-#: 5.6 GiB on each control plane (the kubelet, 2026-12-13), and the cap is
-#: three times that, room for them to grow (cluster/nodes.md §1.2).
+#: and its `emptyDir`s, 4.8 to 5.6 GiB on each control plane (the kubelet,
+#: 2026-12-13), and the cap is three times that, room for them to grow
+#: (cluster/nodes.md §1.2).
 CONTROL_PLANE_EPHEMERAL_GIB = 16
 
 #: The label a pod carries to call the kube-apiserver from an application's
@@ -341,8 +340,6 @@ NFD_NAMESPACE = 'node-feature-discovery'
 #: The namespace the Intel device-plugin operator runs in, and so the one the
 #: GPU plugin's DaemonSet runs in: the operator's upstream default.
 INTEL_DEVICE_PLUGINS_NAMESPACE = 'inteldeviceplugins-system'
-#: The namespace the local-path provisioner and its helper pods run in.
-LOCAL_PATH_NAMESPACE = 'local-path-storage'
 #: The namespace the CloudNativePG operator and its backup plugin run in: the
 #: operator's upstream default, which the plugin's documentation installs into
 #: too.
@@ -532,7 +529,6 @@ GATEWAY_PORTS = GatewayPorts(http=80, https=443)
 #: its backend sets checks is physical.md §1.
 NODE_CHECK_PATH = '/kluster-node-check'
 
-SC_LOCAL_PATH = 'local-path'
 #: The class of a claim on a node's thin pool, and the cluster's default: a
 #: logical volume of the claim's declared size, on the node its first pod is
 #: scheduled to, with snapshots and clones (cluster/storage.md §3.4).
@@ -547,32 +543,6 @@ SC_NAS = 'nas'
 #: The class the static PersistentVolume over a directory of a node volume and
 #: its claim name, which no StorageClass object answers to, as `SC_NAS`.
 SC_NODE_VOLUME = 'node-volume'
-
-
-def node_volume_class(row: str) -> str:
-    """The `local-path` class served from the node volume `row` of `cloud.NODE_VOLUMES`.
-
-    One per row, each a pool of its own in the provisioner's configuration at
-    the row's mount (`cloud.node_volume_mount`), which `k8s-base` declares
-    (storage.md §6). A row the table does not hold has no class, and is
-    refused rather than named.
-    """
-    if row not in NODE_VOLUMES:
-        raise ValueError(f'{row!r} is no node volume: the rows are {sorted(NODE_VOLUMES)}')
-    return f'cloud-block-{row}'
-
-
-#: The Talos user volume `local-path` hands directories out of, on every
-#: node: a `directory` volume, which has no disk of its own and lives on the
-#: system disk's EPHEMERAL partition (physical.md §2; storage.md §2 says what
-#: that makes its lifetime). It shares Talos' one namespace of user-volume
-#: names with the node volumes (`cloud.NODE_VOLUMES`), so no row may take it.
-LOCAL_PATH_VOLUME = 'storage'
-
-#: Where that volume is mounted, and so the directory the provisioner is
-#: pointed at: Talos mounts a user volume at its root under the volume's
-#: name. The StorageClass above is k8s-base's.
-LOCAL_PATH_ROOT = f'{USER_VOLUME_ROOT}/{LOCAL_PATH_VOLUME}'
 
 
 #: The pod annotation containerd reads a blockio class from, for every

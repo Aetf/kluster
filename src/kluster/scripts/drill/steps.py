@@ -2478,25 +2478,6 @@ def _volume_ids(ctx: Context) -> Verdict:
     return _verdict(ok)
 
 
-def _local_storage(ctx: Context) -> Verdict:
-    nodes = _all_nodes(ctx)
-    if nodes is None:
-        return NO_READING
-    done = ctx.talosctl('-n', ','.join(nodes), 'get', 'volumestatus', 'u-storage', '-o', 'json')
-    if (documents := _documents(ctx, done, 'u-storage')) is None:
-        return NO_READING
-    phases: dict[str, str] = {}
-    for document in documents:
-        spec = readings.specification(document)
-        node = cast('dict[str, object]', document).get('node', '') if isinstance(document, dict) else ''
-        phases[str(node)] = str(spec.get('phase'))
-    ready = len(phases) == len(nodes) and all(phase == 'ready' for phase in phases.values())
-    ctx.note(
-        f'u-storage: {", ".join(f"{node} {phase}" for node, phase in sorted(phases.items())) or "no node answered"}'
-    )
-    return _verdict(ready)
-
-
 def _node_label(ctx: Context) -> Verdict:
     ok = True
     for volume, entry in conventions.NODE_VOLUMES.items():
@@ -3665,7 +3646,6 @@ STEPS: tuple[Step, ...] = (
             Part('etcd', _etcd),
             Part('fronts', _fronts),
             Part('ids', _volume_ids),
-            Part('u-storage', _local_storage),
             Part('node label', _node_label),
         ),
     ),

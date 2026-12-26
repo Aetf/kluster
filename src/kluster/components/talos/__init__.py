@@ -579,22 +579,6 @@ def blockio_patch(capped: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def local_path_volume_document() -> dict[str, Any]:
-    """The directory the `local-path` StorageClass hands out (cluster/storage.md §2).
-
-    A `directory` user volume on the system disk, which states its type
-    alone, since Talos refuses every other block for that type. It is no node
-    volume, and does not count against a node's one node volume
-    (declarative/physical.md §2, "Document kinds").
-    """
-    return {
-        'apiVersion': 'v1alpha1',
-        'kind': 'UserVolumeConfig',
-        'name': conventions.LOCAL_PATH_VOLUME,
-        'volumeType': 'directory',
-    }
-
-
 #: How a node volume's disk is found the first time, before Talos has written
 #: anything to it: by exclusion, as the disk that is not the one Talos booted
 #: from. It matches exactly one disk because a node carries at most one volume;
@@ -658,7 +642,7 @@ def thin_pool_patch() -> dict[str, Any]:
 SYSTEM_DISK_SELECTOR = 'system_disk'
 
 #: Talos' name for the volume on the system disk that holds the node's state:
-#: etcd, containerd's images, the kubelet's logs and the `local-path` volume.
+#: etcd, containerd's images and the kubelet's logs.
 EPHEMERAL_VOLUME = 'EPHEMERAL'
 
 
@@ -850,7 +834,6 @@ def patches(
         node_patch(site),
         installer_patch(installer),
         kubespan_document(),
-        local_path_volume_document(),
         *memory_throttle_documents(),
     ]
     if hostname is not None:

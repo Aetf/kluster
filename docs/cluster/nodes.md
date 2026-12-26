@@ -294,7 +294,7 @@ places on the node, each written in the same class. That class caps each
 whole disk, and a cap on a whole disk reaches a container's writes
 through a thin volume: at 20 write
 operations a second on both disks of a scratch Talos node, a container
-took 9 writes a second on a thin volume and 10 on `local-path`
+took 9 writes a second on a thin volume and 10 in a directory of EPHEMERAL
 (Aetf/kluster-ops#1203, 2026-12-13).
 
 **etcd's store has a quota, 2 GiB, and at the quota every write the
@@ -354,19 +354,18 @@ whole database file against it, the free pages inside the file included.
     first two, and rule 5 the third. The rule on Cilium's rolls, below,
     bounds how many control planes one roll puts in a peak together.
 4.  **hath's cache I/O is on its own volume**, outside this budget.
-5.  **Rule: an application's writes to a claim of `local` or
-    `local-path` run in containerd's `blockio` class
-    `etcd-disk-writer`**, which caps each container's write bandwidth
+5.  **Rule: an application's writes to a claim of `local` run in
+    containerd's `blockio` class `etcd-disk-writer`**, which caps
+    each container's write bandwidth
     and write operations on every whole disk of a control plane, the
     system disk among them (`components.talos`). The class is on every
-    node, and a pod runs in it when it writes to such a claim, which is
-    on the disk the node's other writers share, a `local-path` directory
-    in EPHEMERAL and a volume of `local` in the thin pool beside it:
-    `kluster.lib.k8s.writer_annotations` gives the class to the pod of
-    every such claim (`components.apps.storage`), to a database instance
-    on either and to its restore drill (`components.apps.database`), and
-    to monitoring's two metrics stores and its log store
-    (`components.monitoring`). A claim on a node volume or on the NAS is
+    node, and a pod runs in it when it writes to such a claim, whose
+    volume is on the disk the node's other writers share, in the thin
+    pool beside EPHEMERAL: the pod of every such claim
+    (`components.apps.storage`), a database's instance and its restore
+    drill (`components.apps.database`), and monitoring's two metrics
+    stores and its log store (`components.monitoring`). A claim on a
+    node volume or on the NAS is
     a disk of its own and takes none. **A per-node agent that writes to
     the node's system disk through a host path runs in the class too**,
     as a pod on such a claim does: monitoring's log agent, whose
@@ -432,9 +431,9 @@ rebuild brought up):
 **The cause is the disk path**, established by a controlled
 reproduction on one control plane that was not the leader
 (Aetf/kluster-ops#785, 2026-11-17). Each load ran for 120 s in a
-privileged pod on `/var/mnt/storage`, the filesystem etcd's write-ahead
-log lives on, beside a probe shaped like etcd's log: 2,300-byte writes,
-each followed by `fdatasync`.
+privileged pod on a directory of EPHEMERAL, the filesystem etcd's
+write-ahead log lives on, beside a probe shaped like etcd's log:
+2,300-byte writes, each followed by `fdatasync`.
 
 | Load beside the probe | Rate | Probe's `fdatasync`, p99 | etcd's WAL syncs on the member, over 1 s |
 | --- | --- | --- | --- |
@@ -1158,7 +1157,7 @@ answered with `kubectl top` on the legacy cluster (2026-08-22), of
 | Monitoring's log store (none on the legacy cluster) | — | **a line of its own**, the `VLSingle` that keeps the lines it is sent for 31 days (declarative/cluster-infra.md §1 item 6): a 64 Mi request beside monitoring's line and the history store's 150 Mi, what it ran at once the agents' backlog was in, read 2026-12-12. Its caches are bounded at 307 Mi by a flag of their own rather than at a share of its limit, so its 1 GiB limit leaves the rest to a burst of lines, such as that backlog, which killed it under a 512 Mi limit |
 | Monitoring's log agents (none on the legacy cluster) | — | **a line of its own**, the `vlagent` on every node that sends the log store each line its node's containers and its kernel write: a 48 Mi request on each node, the worker's one of them at the home site. Its own memory had a median of 23.4 Mi over the 24 hours to 2026-12-25 14:10Z, the highest of its pods, and the request is about twice that, since what it holds while it sends a backlog is unread |
 | Shared-JuiceFS stack (CSI ×5, redis, 4 mount pods) | ~1.0 GiB | gone by design: no CSI driver, no shared metadata store, and no workload mounts JuiceFS (storage.md §6). A workload admitted later brings its own sidecar mount, **budgeted honestly at 0.5–1 GiB requests** — root cause (b) of the legacy instability was starving exactly this process |
-| Everything else in kube-system (coredns, metrics-server, cert-manager, sealed-secrets, nfd, local-path, reloader) | ~0.45 GiB | kept as-is — **sealed-secrets stays** (the secret-management model is unchanged from kluster-code); only the JuiceFS dashboard is dropped |
+| Everything else in kube-system (coredns, metrics-server, cert-manager, sealed-secrets, nfd, local-path, reloader) | ~0.45 GiB | kept as-is — **sealed-secrets stays** (the secret-management model is unchanged from kluster-code); only the JuiceFS dashboard is dropped, and local-path, whose place `TopoLVM` takes (declarative/cluster-infra.md §1 item 13) |
 | CNPG operator + traefik | ~0.3 GiB | CNPG stays; traefik → the two Envoy gateways (similar) |
 | **Total** | **~5 GiB (~30%)** | **projected ~4.15 GiB** |
 

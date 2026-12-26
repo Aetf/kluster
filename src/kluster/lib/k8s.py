@@ -63,7 +63,6 @@ __all__ = (
     'POD_SECURITY_ENFORCE_LABEL',
     'PRIVATE_SPACE',
     'REMOTE_NODE_ENTITY',
-    'SHARED_DISK_CLASSES',
     'UNCONSTRAINED',
     'ApiClients',
     'ApplicationNamespace',
@@ -114,7 +113,6 @@ __all__ = (
     'sealed_ciphertext',
     'sealed_secret',
     'sealed_value',
-    'writer_annotations',
 )
 
 
@@ -1653,28 +1651,6 @@ def at_home(declaration: str) -> Constraints:
 def kept(keeper: Keeper, declaration: str) -> Constraints:
     """The pod kept to one node by `keeper`, for `declaration`: held, at the held priority, with no affinity of its own."""
     return Constraints(kept=(Kept(keeper, declaration),))
-
-
-#: The classes of a workload's claim on a node's shared disk: the claim binds
-#: on the node its first consumer is placed on, and its volume is on the disk
-#: the node's other writers use. A `local-clone` claim is on that disk too and
-#: is none of these: a backup's mover mounts it, no workload does, and it
-#: binds before any consumer (cluster/storage.md §3.4).
-SHARED_DISK_CLASSES = (conventions.SC_LOCAL, conventions.SC_LOCAL_PATH)
-
-
-def writer_annotations(storage_class: str) -> Mapping[str, str]:
-    """What a pod that writes to a claim of `storage_class` carries in its metadata: its blockio class, or nothing.
-
-    A claim of `SHARED_DISK_CLASSES` is on the disk the node's other writers
-    share, etcd's among them on a control plane, so its pod writes in
-    `conventions.ETCD_DISK_WRITER` (cluster/nodes.md §1.2). A pod that mounts
-    a claim of any other class takes none: a node volume and the NAS are
-    disks of their own.
-    """
-    if storage_class in SHARED_DISK_CLASSES:
-        return conventions.ETCD_DISK_WRITER.pod_annotation
-    return {}
 
 
 def on_architecture(architecture: Architecture, declaration: str) -> Constraints:

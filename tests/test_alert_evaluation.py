@@ -1974,14 +1974,14 @@ def _claims_pending(pending: Rule) -> Case:
 
 
 def _claims_filling(filling: Rule) -> Case:
-    """A full claim of `local`, a half-full one, and a claim of `local-path`, whose figures are its node's disk's."""
+    """A full claim of `local`, a half-full one, and a claim on a node volume, whose dataset is sized to fill its disk."""
     hold = _pending(filling)
     start, until = dt.timedelta(0), hold + _minutes(10)
     read: list[Series] = []
     for claim, storage_class, used in (
         ('full', conventions.SC_LOCAL, 90),
         ('half-full', conventions.SC_LOCAL, 50),
-        ('a-directory', conventions.SC_LOCAL_PATH, 90),
+        ('a-dataset', conventions.SC_NODE_VOLUME, 90),
     ):
         named = {'namespace': 'blog', 'persistentvolumeclaim': claim}
         kubelet = {JOB_LABEL: KUBELET_JOB, 'node': CONTROL, **named}
@@ -1999,7 +1999,7 @@ def _claims_filling(filling: Rule) -> Case:
         reading='已用 90%',
     )
     return Case(
-        'ClaimFilling: a claim of `local`, beside a `local-path` one on a full disk',
+        'ClaimFilling: a claim of `local`, beside one on a full node volume',
         read,
         [Check(hold - MARGIN, filling['alert']), Check(hold + MARGIN, filling['alert'], [full])],
     )

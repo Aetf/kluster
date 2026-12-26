@@ -20,9 +20,9 @@ resort, object storage used directly where an app supports it.
 > [architecture.md](architecture.md). Declared in code: the backup
 > buckets and their keys (`BackupBucket`, §4) and the cloud block volumes
 > (`conventions.NODE_VOLUMES`, §6), both by the `physical` stack. The
-> storage classes — `local`, `local-clone`, `local-path` and one class
-> per node volume — VolSync and CNPG are the `k8s-base` stack's, and the
-> claims, their backups and their restores are the `apps` stack's
+> storage classes, `local` and `local-clone`, VolSync and CNPG are the
+> `k8s-base` stack's, and the claims, their backups and their restores
+> are the `apps` stack's
 > (`kluster.components.apps.storage`), as are the databases, their
 > archives and their drills (`kluster.components.apps.database`).
 > Whether each backup and drill runs is read as operations.md §4 says.
@@ -62,7 +62,6 @@ resort, object storage used directly where an app supports it.
 | --- | --- | --- | --- | --- |
 | `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the metrics stores, which restore themselves from their own backups (§5); the log store, which is backed up nowhere and starts empty; a cache too large for an `emptyDir`, made with its pod | anything that may need to change nodes |
 | `local-clone` | the same pools, bound at once rather than at the first mount | RWO, on its source's node | a volume made from another one: the clone a backup's mover reads (§3.1) | a claim with no source, which would bind before its pod has a node; a workload |
-| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | nothing: no claim is declared of it | any claim |
 | ~~`longhorn`~~ (deferred, §3.2) | Longhorn v1 engine | RWO | — not in the initial build — | — |
 | NAS (`nas_claim`) | a static NFS PersistentVolume over a path of the host's one export, and its claim | RWX or read-only, the worker only | bulk media, large read-mostly sets | a pod that may not be held at home; databases |
 | Node volume (`node_volume_claim`) | a static `local` PersistentVolume over a directory of an OCI block volume on a cloud node, one volume per node (`conventions.NODE_VOLUMES`), mounted at `/var/mnt/<name>` (§6), and its claim | RWO, the volume's node only | the preserved dataset on a cloud node: the hath cache | a pod held at home; anything a node may have to lose |
@@ -75,14 +74,13 @@ call: a generic ephemeral volume its pod declares, whose claim
 Kubernetes makes with the pod and deletes with it.
 It is for a cache too large for an `emptyDir`, which is on the disk of the
 node's images, and it counts in the node's pool as any claim of its size
-does. `claim` is the one call for a claim on a node that outlives its pod.
-It is of `local` unless its call names another class. Its
-retention is required: `backed(<class>, <key>)`, a retention class with
-the namespace's writer key (§4), which the claim's repository Secret
-carries, or `off('<reason>')`, which emits the claim alone. A claim under
-a retention class is of `local`, whose snapshots its copies and its
-restore go through, so `claim` takes `storage_class` beside `off` alone. A
-claim under `off` has no writer scope and takes no key. The class and the
+does. `claim` is the one call for a claim on a node that outlives its pod,
+and the claim is of `local`, whose snapshots the copies and the restore of
+a backed one go through. Its retention is required: `backed(<class>,
+<key>)`, a retention class with the namespace's writer key (§4), which
+the claim's repository Secret carries, or `off('<reason>')`, which emits
+the claim alone. A claim under `off` has no writer scope and takes no key.
+The class and the
 key are one value, so a claim under a class with no key, and one under
 `off` with a key, do not type-check. A namespace with no claim under a
 class has no `volsync` family in `conventions.backup.BACKED_NAMESPACES`, so
@@ -103,9 +101,7 @@ little is written to it, and refuses one that does not fit (§3.4), so a
 claim declared large for safety takes the room from the claims beside
 it. Its filesystem is that size, and a claim that fills it fails its own
 writes and no other claim's. The class lets a claim grow in place,
-admitted by the same count; a claim gets smaller only where it is made
-again. A `local-path` claim's size is a request nothing enforces: it
-shares EPHEMERAL with the node's images and logs.
+admitted by the same count; a claim gets smaller only where it is made again.
 
 **What a volume of `local` outlives** is its pool's disk and its `Node`
 object, on each kind of node:
@@ -120,20 +116,6 @@ object, on each kind of node:
 -   **On either**, deleting the `Node` object deletes the node's claims
     of `local` (§3.4).
 
-**What local-path data outlives.** `/var/mnt/storage` is a Talos
-user volume of the `directory` type (physical.md §2), which has no
-disk of its own: it lives on the system disk's EPHEMERAL partition,
-the one Talos mounts at `/var`, and shares that partition's capacity
-with everything else under `/var`, the node's container images and logs
-among it. EPHEMERAL is a partition name rather
-than a lifetime, and nothing clears it on its own. The data survives
-a reboot and a `talosctl upgrade`, which keeps `/var`. It is lost on
-`talosctl reset`, whose default wipe takes the whole system disk; when
-the node is reinstalled, or replaced by a new cloud instance or a
-rebuilt worker VM; and with the system disk itself. Nothing on
-it outlives its node, which is why the class holds only data that can be
-derived again.
-
 **New rule: a volume's root is closed when it is mounted and given to
 the mounting pod's group; the driver closes it, and the pod's `fsGroup`
 opens it to the group.** Under `local` the driver sets the root to
@@ -141,27 +123,18 @@ opens it to the group.** Under `local` the driver sets the root to
 for a pod, and the kubelet then gives it to the pod's group, so it reads
 `0:<group> 2770`. Upstream's driver leaves it open to every user, and
 the image the cluster runs closes it (`docker/topolvm.Containerfile`).
-`local-path` mounts nothing, so there the root is closed once, when it is
-made, as the next paragraph says.
 
-**Under `local-path`, a volume's root is root's, closed when it is made,
-and given to the group of the pod that mounts it.** The provisioner's
-helper makes each root `0700`, owned by root, and every class it serves
-hands out volumes of the type `local` (the annotation
-`defaultVolumeType`). The kubelet gives such a volume to the `fsGroup`
-of the pod that mounts it, at a read-write mount while no other pod has
-the volume mounted: the root's group becomes that group, and its mode
-gains the group's read, write and search bits and the set-group-ID bit,
-so the root reads `0:<group> 2770`. It changes no owner and adds no
+**No driver mounts a node volume's directory (§6), so a person closes it
+when making it**, as the kubelet would leave it, `0:<group> 2770`
+(operations.md §10.4), and its first mount finds nothing to change. It
+reaches the pod as a volume of the type `local`, since the kubelet does
+nothing with a pod's `fsGroup` on a `hostPath` one. The kubelet gives a
+`local` volume to the `fsGroup` of the pod that mounts it, at a
+read-write mount while no other pod has the volume mounted: the root's
+group becomes that group, and its mode gains the group's read, write and
+search bits and the set-group-ID bit. It changes no owner and adds no
 other bit, so the root is open to that group and to no other user, and a
-workload that does not run as root cannot open it further. The kubelet
-does nothing with a pod's `fsGroup` on a `hostPath` volume, and a volume
-keeps its type for its life. Such a volume's directory has to exist at
-every mount, so a claim whose directory was lost with its node, by any
-of the losses above, keeps its pod pending until the claim is made
-again. A node volume's directory (§6) is of the same type of volume, and
-a person makes it as the kubelet would leave it, `0:<group> 2770`
-(operations.md §10.4), so its first mount finds nothing to change.
+workload that does not run as root cannot open it further.
 
 **Every pod that mounts a claim states its `fsGroup`**, the one
 statement that gives a root to its workload, whoever made the claim.
@@ -496,9 +469,7 @@ Three related lessons, folded into policy:
     and volume are deleted after it. What `Retain` leaves is accounted for by
     hand: a volume whose claim was deleted by hand stays `Released`, and is
     deleted before the claim is made again, since the controller binds it to no
-    other claim. The class over a node volume, `cloud-block-<row>`, reclaims
-    `Retain` as well, over the directory the provisioner made for a claim of it
-    (§6).
+    other claim.
 -   **Deliberate preservation happens at the IaC layer, not the reclaim
     layer: `protect=True`.** Data-bearing and identity-bearing
     resources are Pulumi-protected so destroys/replaces fail loudly:
@@ -553,7 +524,7 @@ Three related lessons, folded into policy:
     declares, is given up by a delete as well, and its operator makes it
     again (§3.4).
 -   **Orphan audit is a standing procedure.** A `just` recipe compares
-    on-disk PV directories against live PVs (per node) and reports
+    the volumes in each node's pool against live PVs and reports
     unaccounted entries; scheduled quarterly as an unattended check
     that alerts only on findings (operations.md §4), target zero. The legacy cluster's accumulated retained-PV folders get a
     one-time census during migration — each mapped to an app or
@@ -563,13 +534,13 @@ Three related lessons, folded into policy:
 
 A claim of `local` is a thin LVM volume in the thin pool of the node its
 pod is placed on, served by `TopoLVM` (`components.topolvm`). It buys two
-things a directory under `local-path` does not have. A volume takes
+things a directory on the node's disk does not have. A volume takes
 snapshots and clones, so a copy can be read from the state a power cut
 would leave, which an embedded database is built to recover from, rather
 than file by file while the application writes (§3.1). And a claim has a
-size it cannot exceed, where a `local-path` claim shares EPHEMERAL with
-the node's images and logs and can grow until the kubelet evicts every
-pod on the node.
+size it cannot exceed, where a directory shares its disk with the node's
+images and logs and can grow until the kubelet evicts every pod on the
+node.
 
 **New rule: a node's thin pool is built by the driver's pod on that node
 whenever its partition is blank, adopted where it carries this
@@ -1332,15 +1303,6 @@ are the rules a node volume lives by:
     selects no node and lands on the node that carries the volume, and a
     volume that moves changes which node carries the label and nothing
     else.
--   **`k8s-base` also serves a class over each node volume**,
-    `cloud-block-<row>` (`conventions.node_volume_class(row)`), a pool of
-    local-path-provisioner at the row's mount. The provisioner names a
-    claim's directory in it, `<namespace>/<claim>/`, and hands out a
-    volume of the type `local` that reclaims `Retain`, so a claim made
-    again under its name finds its directory. The class allows one
-    topology, the node label with the row's name, which places its
-    consumers. hath's claim of it is mounted by no pod
-    ([declarative/workloads.md](../declarative/workloads.md) §4).
 -   **A volume that failed to mount cannot take the data.** Talos leaves
     the mount point behind on the node's own disk, and the directory
     inside it is not there, so the kubelet refuses the volume and the pod
@@ -1393,5 +1355,5 @@ reason to write the criterion, not a license to skip it.
 -   **SeaweedFS / S3QL / s3backer** (from the 2025 vps-upgrade survey):
     unchanged verdicts — SeaweedFS's cloud modes lose either caching or
     encryption; S3QL is single-mounter; s3backer is a block device with the
-    same mobility problems as local-path. None beat "object storage direct
-    where possible, volumes on the node + VolSync otherwise".
+    same mobility problems as any volume on a node. None beat "object
+    storage direct where possible, volumes on the node + VolSync otherwise".

@@ -222,9 +222,8 @@ still names what it named. Today:
 -   every container image this repository writes a reference to, by the
     digest in it. Today these are the images the `versions:` block of
     `Pulumi.yaml` pins, whose parser refuses a reference without a digest:
-    the gateway's root filesystems, local-path-provisioner's images and
-    the images the applications' components run, those built in `docker/`
-    among them. They are also the images the test suite pulls beside
+    the gateway's root filesystems and the images the applications'
+    components run, those built in `docker/` among them. They are also the images the test suite pulls beside
     those (`tests/pinned_image.py`), and the images a self-built image's
     recipe builds on or copies from ([framework/ci.md](framework/ci.md)
     §4). Those the state backend's box runs are instances as well, and a

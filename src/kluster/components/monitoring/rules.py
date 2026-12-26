@@ -1416,8 +1416,8 @@ def _claim_filling() -> str:
     """The share of its filesystem in use, for each claim of `local` past `CLAIM_FILLING_SHARE`.
 
     The kubelet reads a volume's usage off the filesystem it is mounted from.
-    A `local-path` claim's is its node's disk, which every claim and image on
-    the node shares, so the figure says nothing of the claim, and the rule
+    For a claim on the NAS or on a node volume that is the export's pool or
+    the dataset's whole disk, whose size the claim does not state, so the rule
     reads `local` alone, whose every claim is a filesystem of its own size.
     """
     used, capacity = (

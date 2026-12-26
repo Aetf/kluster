@@ -2258,14 +2258,6 @@ vol; ids; mnt; boot
     is the kubelet's write path through `/var/mnt`, which is the
     deferred pod item.
 
-**The local-path volume.**
-
-```sh
-for n in "${CP[@]}" "$WORKER"; do tal -n "$n" get volumestatus u-storage -o json | mise x -- jq -r '.spec.phase'; done
-```
-
-It passes on `ready` from every node.
-
 **The node label**, on the Node object rather than in the machine
 configuration:
 

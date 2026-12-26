@@ -109,12 +109,7 @@ def exporter(monitor: Recorder) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def cache_claim(monitor: Recorder) -> dict[str, Any]:
-    (found,) = [
-        it
-        for it in in_namespace(monitor, CLAIM, hath_app.NAMESPACE)
-        if it['spec']['storageClassName'] == conventions.SC_NODE_VOLUME
-    ]
-    return found
+    return the_one(monitor, CLAIM, namespace=hath_app.NAMESPACE)
 
 
 # -- the pod -------------------------------------------------------------------

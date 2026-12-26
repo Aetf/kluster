@@ -4,13 +4,12 @@ Each kind of claim that outlives its pod has a call (declarative/workloads.md
 §2). A cache that lives as long as its pod is the pod's own to declare, as a
 generic ephemeral volume (cluster/storage.md §2):
 
--   **`claim`** is the one call for a claim on a node, of `local` unless it
-    names another class. Its `retention` is required:
-    `backed(<class>, <key>)`, a retention class (`conventions.backup`) with
-    the namespace's writer key, which backs the claim up to the bucket on the
-    class's schedule, or `off('<reason>')`, which emits the claim alone and
-    takes no key, so that an unbacked claim is a decision on record rather
-    than an omission.
+-   **`claim`** is the one call for a claim on a node, which is of `local`.
+    Its `retention` is required: `backed(<class>, <key>)`, a retention class
+    (`conventions.backup`) with the namespace's writer key, which backs the
+    claim up to the bucket on the class's schedule, or `off('<reason>')`,
+    which emits the claim alone and takes no key, so that an unbacked claim is
+    a decision on record rather than an omission.
 -   **`nas_claim`** is a static PersistentVolume over a path of the host's one
     export and its claim, for data the cluster does not own, scheduled to the
     home site alone, since no node elsewhere can reach the export.
@@ -33,8 +32,8 @@ audit records. The password is protected, since restic opens a repository
 under no other password; a land retried after a revert, whose password is a
 new one, initializes the path its rollback hid (storage.md §3.3, §5).
 
-**A backed claim starts from a copy of itself.** It is of `local`, whose
-snapshots its restore and its backup go through. Its data source is a
+**A backed claim starts from a copy of itself**, through the snapshots of
+`local`, which its backup goes through as well. Its data source is a
 `ReplicationDestination` of its own name (`_restore`), which restores the
 repository's newest copy, or the one `backed`'s `restore_as_of` names, into a
 volume of its own and takes a snapshot of it; VolSync's volume populator fills
@@ -75,12 +74,11 @@ the node it can run nowhere else than (`kluster.lib.k8s.kept`). A `Claim`
 records three things more: the user the pod runs as (`uid`), whose number is
 the `fsGroup` the claim's root opens to; the label its restore finds the pod's
 node by, where it is backed; and the blockio annotation (`pod_annotations`).
-The pod of a claim on a node's shared disk
-(`kluster.lib.k8s.SHARED_DISK_CLASSES`) writes in the blockio class
-`conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
-shares where its node is a control plane (cluster/nodes.md §1.2), and a node
-volume is a disk of its own and takes no class. A mover carries no blockio
-class: VolSync gives its pod labels alone, and no annotation.
+That pod writes in the blockio class `conventions.ETCD_DISK_WRITER`, which
+caps what it writes to the disk etcd shares where its node is a control plane
+(cluster/nodes.md §1.2). A node volume and the NAS are disks of their own, so
+their claims record no class. A mover carries none either: VolSync gives its
+pod labels alone, and no annotation.
 
 **A pod writes to the NAS as the export's anonymous user.** The export squashes
 every client (`conventions.NAS_EXPORT`), so every write arrives as one user
@@ -96,7 +94,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, overload
+from typing import Any
 from urllib.parse import urlsplit
 
 import pulumi
@@ -109,7 +107,6 @@ from kluster.conventions.sealed import SealingScope
 from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
     HOME_NODE_SELECTOR_JSON,
-    SHARED_DISK_CLASSES,
     UNCONSTRAINED,
     Ciphertext,
     Constraints,
@@ -125,7 +122,6 @@ from kluster.lib.k8s import (
     restricted_container,
     restricted_pod,
     sealed_secret,
-    writer_annotations,
 )
 from kluster.lib.versions import versions
 
@@ -143,7 +139,6 @@ __all__ = (
     'Off',
     'backed',
     'claim',
-    'claim_hold',
     'claim_name',
     'nas_claim',
     'node_volume_claim',
@@ -344,38 +339,11 @@ class Claim:
     constraints: Constraints
     """The claim's own hold, which a pod that mounts it states: the node the claim is bound on."""
     pod_annotations: Mapping[str, str]
-    """The annotations the workload's pod carries for the claim: the blockio class of a claim on a node's shared disk, or nothing."""
+    """The annotations the workload's pod carries for the claim: its blockio class."""
     pod_labels: Mapping[str, str]
     """The labels the workload's pod carries for the claim: the one its restore's mover finds its node by, or nothing."""
 
 
-@overload
-def claim(
-    resource_name: str,
-    name: str,
-    size: int,
-    retention: Backed,
-    *,
-    namespace: str,
-    uid: int,
-    generation: int = 0,
-    protect: bool = False,
-    opts: pulumi.ResourceOptions | None = None,
-) -> Claim: ...
-@overload
-def claim(
-    resource_name: str,
-    name: str,
-    size: int,
-    retention: Off,
-    *,
-    namespace: str,
-    uid: int,
-    generation: int = 0,
-    storage_class: str = conventions.SC_LOCAL,
-    protect: bool = False,
-    opts: pulumi.ResourceOptions | None = None,
-) -> Claim: ...
 def claim(
     resource_name: str,
     name: str,
@@ -385,18 +353,17 @@ def claim(
     namespace: str,
     uid: int,
     generation: int = 0,
-    storage_class: str = conventions.SC_LOCAL,
     protect: bool = False,
     opts: pulumi.ResourceOptions | None = None,
 ) -> Claim:
-    """A claim on a node, backed up by its retention class or `off`.
+    """A claim on a node, of `local`, backed up by its retention class or `off`.
 
-    Under a class it emits, beside the claim, which is of `local`, the restic
-    source, the password generated in state, the repository Secret, and what
-    restores the claim: the destination its data source names, and the Job
-    that has a refused mover made again and deletes the restore's image once
-    the claim is filled, with the allow for the movers' traffic. Under `off`
-    it emits the claim alone.
+    Under a class it emits, beside the claim, the restic source, the password
+    generated in state, the repository Secret, and what restores the claim:
+    the destination its data source names, and the Job that has a refused
+    mover made again and deletes the restore's image once the claim is
+    filled, with the allow for the movers' traffic. Under `off` it emits the
+    claim alone.
 
     :param resource_name: The logical name, which carries the declaring
         component's name.
@@ -404,9 +371,7 @@ def claim(
         repository's path and its Secret are derived from.
     :param size: The claim's size, in GiB.
     :param retention: `backed(<class>, <key>)` or `off('<reason>')`.
-        `storage_class` is given beside `off` alone, by the overloads: a
-        backed claim restores itself through the snapshots of `local`, the
-        one class that has them. The copy it starts from is the newest, or
+        The copy a backed claim starts from is the newest, or
         `backed`'s `restore_as_of`. Under `backed`, the key is the ciphertext
         of the namespace's sealed writer key, as the program read it, sealed
         namespace-wide so that it opens under the repository Secret's name
@@ -433,7 +398,6 @@ def claim(
         smaller size. The repository is the same under every generation, so a
         backed claim starts from its newest copy, without what was written
         since, and one under `off` starts empty.
-    :param storage_class: `local`, the default, or a node volume's class.
     :param protect: Whether a claim is protected: a precious claim
         (storage.md §3.3). One is unprotected by a merge of its own ahead of
         the merge that raises its generation.
@@ -454,7 +418,6 @@ def claim(
         name,
         generation,
         size,
-        storage_class,
         restored=backing is not None,
         namespace=namespace,
         opts=child,
@@ -508,22 +471,12 @@ def claim(
         repository=repository,
         movers=movers,
         uid=uid,
-        constraints=claim_hold(f'its claim {claim_name(name, generation)!r}', storage_class),
-        pod_annotations=writer_annotations(storage_class),
+        constraints=kept(
+            Keeper.VOLUME, f'its claim {claim_name(name, generation)!r} is bound on the node it is first placed on'
+        ),
+        pod_annotations=conventions.ETCD_DISK_WRITER.pod_annotation,
         pod_labels=label if backing is not None else {},
     )
-
-
-def claim_hold(what: str, storage_class: str) -> Constraints:
-    """The hold of a pod to the node a claim of `storage_class` is bound on, saying `what` the claim is.
-
-    A node volume's claim is on its node before any pod is placed
-    (`Keeper.NODE_VOLUME`), and one on a node's shared disk binds where its
-    pod is placed (`Keeper.VOLUME`).
-    """
-    if storage_class not in SHARED_DISK_CLASSES:
-        return kept(Keeper.NODE_VOLUME, f'{what} is on the node its node volume is attached to')
-    return kept(Keeper.VOLUME, f'{what} is bound on the node it is first placed on')
 
 
 def _refuse_long_job(resource_name: str, name: str, generation: int) -> None:
@@ -550,26 +503,24 @@ def _claim(
     name: str,
     generation: int,
     size: int,
-    storage_class: str,
     *,
     restored: bool,
     namespace: str,
     opts: pulumi.ResourceOptions | None,
 ) -> k8s.core.v1.PersistentVolumeClaim:
     """The claim of one generation, whose data source, where it is `restored`, is the destination of its own name (`_restore`)."""
-    if storage_class == conventions.SC_LOCAL:
-        # A bound claim's data source cannot change, so a claim of `local`
-        # takes the one its retention gives it, or none, at a making alone.
-        # The API server writes `dataSource` beside `dataSourceRef`.
-        opts = pulumi.ResourceOptions.merge(
-            opts, pulumi.ResourceOptions(ignore_changes=['spec.dataSourceRef', 'spec.dataSource'])
-        )
+    # A bound claim's data source cannot change, so a claim takes the one its
+    # retention gives it, or none, at a making alone. The API server writes
+    # `dataSource` beside `dataSourceRef`.
+    opts = pulumi.ResourceOptions.merge(
+        opts, pulumi.ResourceOptions(ignore_changes=['spec.dataSourceRef', 'spec.dataSource'])
+    )
     return k8s.core.v1.PersistentVolumeClaim(
         f'{resource_name}-g{generation}',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=claim_name(name, generation), namespace=namespace),
         spec=k8s.core.v1.PersistentVolumeClaimSpecArgs(
             access_modes=list(_ACCESS_MODES),
-            storage_class_name=storage_class,
+            storage_class_name=conventions.SC_LOCAL,
             resources=k8s.core.v1.VolumeResourceRequirementsArgs(requests={'storage': _quantity(size)}),
             data_source_ref=k8s.core.v1.TypedObjectReferenceArgs(
                 api_group='volsync.backube', kind='ReplicationDestination', name=claim_name(name, generation)

@@ -79,9 +79,8 @@ CONTAINER = k8s.core.v1.ContainerArgs(name='app', image='example.com/app')
 
 UID = 1234
 
-#: A node volume, the first the table holds, and its class.
+#: A node volume, the first the table holds.
 NODE_VOLUME = next(iter(conventions.NODE_VOLUMES))
-NODE_VOLUME_CLASS = conventions.node_volume_class(NODE_VOLUME)
 
 
 def writer_key_data(namespace: str) -> dict[str, str]:
@@ -133,7 +132,6 @@ async def declared() -> Recorder:
             off('re-derived on start'),
             namespace='models',
             uid=UID,
-            storage_class=NODE_VOLUME_CLASS,
         )
         # A protected claim on a node's shared disk that nothing backs up.
         _ = claim(
@@ -767,11 +765,7 @@ async def test_the_pod_of_a_backed_claim_writes_in_the_capped_class_and_carries_
 @pytest.mark.asyncio
 async def test_the_pod_of_a_claim_on_a_node_volume_writes_in_no_class() -> None:
     """A node volume is a disk of its own, apart from the one etcd shares."""
-    _, made = await template(
-        lambda: claim(
-            'models', 'models', 1, off('scratch'), namespace='models', uid=UID, storage_class=NODE_VOLUME_CLASS
-        )
-    )
+    _, made = await template(on_a_node_volume)
 
     assert conventions.BLOCKIO_POD_ANNOTATION not in made['metadata'].get('annotations', {})
 
