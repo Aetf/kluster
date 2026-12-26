@@ -3476,31 +3476,28 @@ With the setup above:
 -   **§3.4 Cloud CP node resize.** Trigger: a merged change to
     `conventions.NODE_OCPUS` or `NODE_MEMORY_GB`. Gist: the merge's own
     `up-physical` is rejected at its approval; then the guardrails, then
-    one control plane at a time, each a targeted `ci-stack physical up` from the
-    checkout, with etcd healthy again before the next; then a deploy
-    that finds nothing to do. Facts that shape it:
+    one control plane at a time, each resized in the console and taken
+    into the state by a targeted refresh, with etcd healthy again before
+    the next; then a deploy that finds nothing to do. Facts that shape
+    it:
 
-    -   **A resize is an update in place that reboots the node.** The
-        pinned OCI provider marks neither `shapeConfig` nor any field in
-        it as replacing, and its Terraform upstream gives `shape_config`
-        no `ForceNew` and no `CustomizeDiff` rule
-        (`core_instance_resource.go`, at the commit pulumi-oci 5.6.0
-        bridges). The change goes out as one `UpdateInstance` call
-        carrying the new `shapeConfig`, and the provider waits on its
-        work request (`updateOptionsViaWorkRequest`). The call sets no
-        `updateOperationConstraint`, so OCI's default, `ALLOW_DOWNTIME`,
-        applies, and a running instance "is rebooted as part of the
-        change shape operation"
+    -   **A resize reboots the node, and is made outside the program.** A
+        running instance "is rebooted as part of the change shape
+        operation"
         ([Changing the Shape of an Instance](https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/resizinginstances.htm)).
+        The pinned OCI provider plans a new `shapeConfig` as an update in
+        place, and the program declares every instance at
+        `AVOID_DOWNTIME`, under which OCI answers that update with an
+        error and changes nothing (declarative/physical.md §1).
         The instance keeps its addresses, its network interfaces and its
         volume attachment. Talos boots again from STATE, and the machine
         configuration selects its link by `physical: true` rather than
         by name, so an interface the new shape renames changes nothing.
     -   **Every control plane is an etcd member**, so one apply that
         resized all three would reboot them together and lose quorum.
-        The merge's `up-physical` plans exactly that, which is why it is
-        rejected rather than approved (framework/ci.md §3). The
-        rejection stops that run's chain and sends its failure notice,
+        The merge's `up-physical` plans exactly that, and OCI would
+        refuse each of the three and fail the run, so it is rejected
+        rather than approved (framework/ci.md §3). The rejection stops that run's chain and sends its failure notice,
         and it frees the `deploy` concurrency group, which holds a later
         run queued behind a pending one.
     -   **The quotas go first.** A resize grows the counts the
@@ -3569,7 +3566,7 @@ With the setup above:
     For `VM.Standard.A1.Flex` the count comes back `null` beside
     `AVAILABLE`. **An AD passes at `AVAILABLE`, with a count of at least
     1 where a count is given.** A resize reads each node's AD before
-    that node's `up`, and a node whose AD does not pass waits.
+    that node is resized, and a node whose AD does not pass waits.
 
     From the root of the checkout that holds `.credentials/`, with
     `urns` and `ask` the helpers of §3.1, and `tal` and `CPS` the setup
@@ -3587,12 +3584,15 @@ With the setup above:
     moved the leadership off it and `etcd status` names another leader
     on every row (§2.7 step 3 says why); the status read before each
     node is what names the leader at that moment. **§2.7 step 1 passes
-    before each node's `up`, the first one's included**, with a member
-    list from every control plane:
+    before each node is resized, the first one included**, with a member
+    list from every control plane. Then *Edit shape* on `kluster-<node>`
+    in the console sets the size that `conventions` declares, which OCI
+    reboots the instance for once it is confirmed. Once the instance
+    reads `RUNNING` at it:
 
         U=($(urns '\$oci:Core/instance:Instance::kluster-<node>$')); printf '%s\n' "${U[@]}"
-        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack physical preview --diff "${U[@]/#/--target=}"    # one update: shapeConfig
-        mise x uv -- uv run ci-stack physical up "${U[@]/#/--target=}"
+        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack physical refresh --run-program "${U[@]/#/--target=}"    # one update: shapeConfig
+        mise x uv -- uv run ci-stack physical preview --diff "${U[@]/#/--target=}"    # no change: the node has the declared size
         ask -n "$CPS" etcd status                # every member listed, none a learner, none reporting an error
 
     Each list is printed, and its first command runs only at the count
@@ -3605,19 +3605,18 @@ With the setup above:
     `true` there, as an error or as no row from any of them, and both are
     read again.
 
-    **A node that does not come back** — the `up` fails, the instance
+    **A node that does not come back** — the edit fails, the instance
     is not `RUNNING`, or §2.7 step 1 keeps failing for its member — stops
     the rollout where it is, with no other node touched, since quorum
     holds at two. The instance's state and shape, which
     `credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"`
     prints, with `ocid` the helper of §3.1, say which case it is.
-    `RUNNING` at its old shape is a failed update: nothing changed,
-    `mise x uv -- uv run ci-stack physical refresh --run-program "${U[@]/#/--target=}"`
-    brings state back to the cloud, and the node is retried later.
+    `RUNNING` at its old shape is a failed edit: nothing changed, in the
+    state either, and the node is retried later.
     Stopped, it is started from the console. One that does not boot at
     its new shape goes back to its original one, Oracle's instruction
     for that case, through the console's *Edit shape*, followed by the
-    same refresh, and the resize waits for capacity. One that cannot be
+    refresh above, and the resize waits for capacity. One that cannot be
     started at all is replaced by §3.1, which creates the replacement
     at the declared size.
 
@@ -6780,6 +6779,45 @@ With the setup above:
     -   the length of step 4;
     -   the preview of step 6 plans nothing on the address once OCI has
         assigned it.
+
+-   **§3.10 A date for a cloud node's maintenance.** Trigger: OCI's
+    notice that an instance is scheduled for maintenance. Gist: the node
+    is moved off its host by a reboot from the console, ahead of the date
+    and at a time of the operator's choosing, one control plane at a
+    time.
+
+    OCI moves a virtual machine off a host that needs work by live
+    migration where it can, which restarts nothing. Where it cannot, it
+    sends the notice and sets a date, 14 to 16 days ahead, and within 24
+    hours after that date it stops the instance, moves it and starts it
+    again
+    ([Instance Maintenance](https://docs.oracle.com/en-us/iaas/Content/Compute/References/infrastructure-maintenance.htm)).
+    Nothing this program declares holds that back: the constraint on the
+    instances binds the program's own updates
+    (declarative/physical.md §1). The date stands on the instance's
+    *Maintenance* tab in the console, where it can be put off, within a
+    limit OCI sets.
+
+    With `kub` as §3.1 defines it:
+
+    1.  §2.7 step 1 passes, with another control plane as the leader. A
+        node that leads hands over first (§2.7 step 3).
+    2.  `kub drain <node> --ignore-daemonsets --delete-emptydir-data`,
+        and then *Reboot* on the instance in the console. A reboot from
+        inside the machine, `talosctl reboot` among them, does not move
+        it to another host
+        ([Moving a Compute Instance to a New Host](https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/movinganinstance.htm)).
+    3.  Once the node answers, `kub uncordon <node>`. §2.7 step 1 passes
+        again before any other control plane is touched, and the
+        *Maintenance* tab shows the event as *Succeeded*, or no event.
+
+    An event that reads *Failed*, or a notice that asks for the instance
+    to be terminated, is a deliberate replacement (§3.1), made ahead of
+    the date.
+
+    A host that fails gives no date: OCI starts the instance again, on
+    another host where it has to, and the node is one that went down
+    (§3).
 
 ## 4. Drill program
 

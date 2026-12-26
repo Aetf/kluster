@@ -442,9 +442,20 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
                 instance_options=oci.core.InstanceInstanceOptionsArgs(
                     are_legacy_imds_endpoints_disabled=True,
                 ),
-                # Both launch inputs are read only when the instance is
-                # created, and another owner keeps a running node current, so
-                # the instance keeps the values it launched with:
+                # OCI reboots a running instance to give it a new shape, and
+                # nothing orders the instances among themselves, so one `up`
+                # with a new size would take etcd's quorum. Under
+                # `AVOID_DOWNTIME` OCI refuses an update that needs a reboot
+                # and leaves the instance as it is, and a resize is made
+                # outside the program, one node at a time (operations.md
+                # §3.4). The value goes with each update request and OCI
+                # stores it nowhere, so OCI's own maintenance is not bound by
+                # it (declarative/physical.md §1).
+                update_operation_constraint='AVOID_DOWNTIME',
+                # These launch inputs are read only when the instance is
+                # created, so the instance keeps the values it launched with,
+                # and another owner keeps a running node's configuration and
+                # release current:
                 #
                 # -   `user_data` is first-boot input: Talos reads it from the
                 #     metadata service only while STATE holds no
@@ -459,6 +470,9 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
                 #     the boot volume, which would restart the node with no
                 #     STATE on its launch-time `user_data`, and all three at
                 #     once.
+                # -   The fault domain is where a new instance is placed, read
+                #     from the region at each run. A running instance stays
+                #     where it was launched.
                 #
                 # Protected, because a control plane's replacement is an
                 # operation with an order of its own -- what etcd tolerates
@@ -469,8 +483,11 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
                 # `--target-replace` asks for it, before it creates anything,
                 # and the instance leaves the state only through a refresh
                 # that reads it gone (declarative/physical.md §1). An update
-                # in place, a resize, passes.
-                opts=self.child_opts(protect=True, ignore_changes=['metadata.user_data', 'sourceDetails.sourceId']),
+                # in place passes, and `update_operation_constraint` refuses
+                # the ones that reboot the node.
+                opts=self.child_opts(
+                    protect=True, ignore_changes=['metadata.user_data', 'sourceDetails.sourceId', 'faultDomain']
+                ),
             )
 
         # The one node the dedicated VIP is mapped onto. That is one

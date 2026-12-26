@@ -144,8 +144,11 @@ for an output no apply has written yet is
     upgrade` (Day-2, §2). The provider plans a changed `user_data` as a
     replacement of the instance, and a changed image as a rebuild of
     its boot volume in place, which restarts the node with no STATE
-    on whatever `user_data` it holds. So the declaration ignores
-    changes to both and the instance keeps the values it launched with;
+    on whatever `user_data` it holds. The fault domain is launch input
+    too: it is where a new instance is placed, read from the region at
+    each run, and a running one stays where it was launched. So the
+    declaration ignores changes to all three and the instance keeps the
+    values it launched with;
     a node that is replaced for any reason boots the current image and
     configuration, and takes its predecessor's name, the declared one
     (§2), whatever hostname the VCN gives the new instance. A control
@@ -286,11 +289,11 @@ for an output no apply has written yet is
     operation with an order of its own, which the engine cannot hold
     (operations.md §3.1), so the engine refuses it before it creates
     anything: a replacement the provider plans for a changed input,
-    such as the placement read from the region at apply time, and one
-    that `--replace` or `--target-replace` asks for. An update in place
-    passes, a resize among them (operations.md §3.4), and a refresh
-    drops an instance that reads back without an ID whatever its
-    `protect`. A deliberate replacement terminates the instance
+    such as the availability domain read from the region at apply time,
+    and one that `--replace` or `--target-replace` asks for. An update in
+    place passes, one that reboots the node being OCI's to refuse
+    (below), and a refresh drops an instance that reads back without an
+    ID whatever its `protect`. A deliberate replacement terminates the instance
     outside the program, and the refresh after it drops the instance
     from the state (operations.md §3.1, physical/gateway-cutover.md §5).
     `tests/test_node_loss_engine.py` runs that refresh, and the `up`
@@ -299,6 +302,20 @@ for an output no apply has written yet is
     takes everything behind it down, and moves the cluster endpoint while
     the balancer holds an ephemeral address, so it is created again only
     in the order of operations.md §3.9, once a refresh has read it gone.
+-   **No update of an instance reboots its node.** OCI reboots a running
+    instance to give it a new shape, and nothing orders the instances
+    among themselves, so one `up` with a new size would take etcd's
+    quorum with it. So each instance is declared with
+    `update_operation_constraint` at `AVOID_DOWNTIME`, under which OCI
+    answers an update that needs a reboot with an error and leaves the
+    instance as it is (`UpdateInstanceDetails`, `oci-go-sdk` v65.129.0),
+    and the run fails. **A resize is made outside the program**, one
+    control plane at a time (operations.md §3.4), as a deliberate
+    replacement is, and a refresh brings the new shape into the state.
+    The constraint binds this program's updates and nothing else: it is
+    a field of the update request, which OCI stores nowhere, so the
+    maintenance of OCI's hosts goes by OCI's schedule (operations.md
+    §3.10).
 -   **Guardrails**: compartment quotas pinning creatable shapes to the
     envelope the design is budgeted against, plus a budget with alert
     rules (nodes.md §3.2).
