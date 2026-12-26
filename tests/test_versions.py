@@ -646,9 +646,10 @@ def test_renovate_offers_the_next_release_of_every_image_pin(dependency: str) ->
 def test_immichs_two_images_are_one_release() -> None:
     """immich's server and its machine-learning service are one release, and renovate looks each up by itself.
 
-    Where the lookup of one finds nothing, the group's pull request moves the
-    other alone. The machine-learning tag is its release and then its flavour,
-    after the last hyphen.
+    Their group's pull request moves one alone where the lookup of the other
+    finds nothing, and where upstream has published the release for one image
+    and not for the other. The machine-learning tag is its release and then
+    its flavour, after the last hyphen.
     """
     pins = Versions(ProjectFile(project_block())).image
     release, _, _ = pins['immich-machine-learning'].tag.rpartition('-')
