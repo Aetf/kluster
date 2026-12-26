@@ -157,9 +157,9 @@ class RoamingHost:
     """A roaming machine with reserved home IPv4 interfaces and no derived ULA.
 
     LAN clients receive each home interface's IPv4 address in declared order
-    followed by the overlay address (so a client at home still reaches the
-    machine while it is away with ZeroTier on); overlay clients receive the
-    overlay address alone. Public DNS carries the overlay address directly,
+    followed by the overlay address, at which a client at home that is itself
+    on the overlay still reaches the machine while it is away; overlay clients
+    receive the overlay address alone. Public DNS carries the overlay address directly,
     and `internet_ssh` is never set.
     """
 

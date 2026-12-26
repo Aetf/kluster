@@ -775,7 +775,8 @@ therefore split a declared host's answer on `conventions.overlay.SUBNET`:
 -   **Roaming hosts (`xps`, `conventions.hosts.RoamingHost`)**: clients
     outside the overlay subnet (`client=~10.144.0.0/16`) receive the
     host's reserved home IPv4 addresses in declared order followed by
-    its overlay IPv4 as fallback when away — wired dock
+    its overlay IPv4 as fallback when away, for a client that is itself
+    on the overlay (physical/gateway.md §4.2 rule 11) — wired dock
     (`192.168.80.169`), built-in Wi-Fi (`192.168.80.6`), then overlay
     (`10.144.175.24`) — and no `AAAA` (empty `NOERROR`), because both
     home interfaces run `stable-privacy` IPv6 rather than modified
