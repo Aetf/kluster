@@ -6,17 +6,20 @@ the work — how it is dispatched, reviewed, and reported — is
 
 **A session begins with `mise x uv -- uv run dispatch status`**, which says
 what it holds, the next command of each, and what waits for anybody. Claude
-Code prints it at the start. An agent that was given a brief does not run
-it: its brief says what comes next. **With one issue to do, read the first
-page of that document and nothing after it**: each step from filing to
-landed with its command, and what to do when one refuses.
+Code prints it at the start. **An agent that was given a brief does not run
+it, and reads [docs/framework/roles.md](docs/framework/roles.md)**: its §1,
+and then the section of the role that the brief names. **With one issue to
+do and no brief, read the first page of dispatch.md and nothing after it**:
+each step from filing to landed with its command, and what to do when one
+refuses.
 
 Claude Code reaches this file through the root `CLAUDE.md`, which
 imports it, so every session reads it. The rest of what a session needs
-is in the repository's `.claude/`: the role definitions in `agents/`,
-and `settings.json`, which holds what every session here runs under.
-Today that is the hooks and the deny rules that hold a session to the
-dispatch protocol ([dispatch.md](docs/framework/dispatch.md) §2.2), and
+is in the repository's `.claude/`: the definitions of its agents in
+`agents/`, which name roles.md, and `settings.json`, which holds what every
+session here runs under. Today that is the hooks and the deny rules that
+refuse sooner what the dispatch protocol refuses
+([dispatch.md](docs/framework/dispatch.md) §2.2), and
 the exclusion that keeps a workspace's own copy of these instructions
 from loading as a second set. Those are the
 only tracked paths under `.claude/`, each named in `.gitignore`;
