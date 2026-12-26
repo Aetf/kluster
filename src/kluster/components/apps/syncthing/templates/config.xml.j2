@@ -45,7 +45,10 @@
     <folder id="" label="" path="{{ folder_root }}" type="sendreceive" fsWatcherEnabled="true" ignorePerms="false" autoNormalize="true">
       <versioning type="staggered">
         <cleanupIntervalS>3600</cleanupIntervalS>
-        <param key="maxAge" value="604800"></param>
+{#- In seconds, for a folder added from these defaults. A folder that exists
+    keeps its own age, unless it is staggered and holds no `maxAge`: the next
+    save gives it this one, and the versions past it are deleted for good. #}
+        <param key="maxAge" val="604800"></param>
       </versioning>
       <order>random</order>
       <ignoreDelete>false</ignoreDelete>

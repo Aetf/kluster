@@ -9,7 +9,8 @@ test's own too; the merge's is the one `Pulumi.yaml` pins, because the merge
 script runs here under that image's busybox and its `yq`, the bytes the init
 container runs (`image_busybox`). The script the instance starts by runs in
 the syncthing image `Pulumi.yaml` pins, as the declared pod runs it, over a
-home with an index of its own.
+home with an index of its own. That home's configuration is the rendered one as
+the image saved it, from which the last section reads what syncthing keeps of it.
 
 Literals written here are the upstream projects' contracts: syncthing's
 listener schemes, the elements of its configuration, the tables of its index
@@ -27,7 +28,7 @@ import tarfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -721,6 +722,9 @@ INSTANCE_CASE_TIMEOUT = PULL_TIMEOUT + 4 * READY_TIMEOUT
 #: and each peer's stand there: a start that drops the IDs leaves none of them.
 KNOWN_ID = 'feedfacefeedface'
 
+#: A form of the configuration, by its `version`, older than the pinned release's.
+OLDER_FORM = '50'
+
 #: What syncthing answers at every path, with status 200, while it opens its
 #: index (`migratingAPI` in its `cmd/syncthing/main.go`), served at `OPENING_PORT`
 #: beside the instance by a shell that writes a line to `ASKED` for each request.
@@ -895,8 +899,13 @@ def instance_over(monitor: Recorder, scratch: Path, home: bytes) -> Generator[In
 
 @pytest.fixture(scope='module', name='kept_home')
 def kept_home_fixture(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> bytes:
-    """The home of an instance that has run without the script, as an archive: one folder, and `KNOWN_ID` in its index."""
+    """The home of an instance that has run without the script, as an archive: one folder, and `KNOWN_ID` in its index.
+
+    syncthing writes its configuration anew at a start that finds it in an
+    older form, as this one does, so the archive's is the one it saved.
+    """
     configuration = ET.fromstring(rendered(declared)['config.xml'])
+    configuration.set('version', OLDER_FORM)
     _ = ET.SubElement(configuration, 'folder', id='kept', path=f'{syncthing_app.FOLDER_ROOT}/Kept')
     content = ET.tostring(configuration)
     member = tarfile.TarInfo('config.xml')
@@ -984,3 +993,44 @@ def test_a_stop_reaches_syncthing_at_a_start_whose_api_has_not_answered(instance
         start.until(instance.healthy)
 
         assert start.stop() == 0
+
+
+# -- what syncthing keeps of the configuration it is given ---------------------------
+
+
+def saved_configuration(home: bytes) -> ET.Element:
+    """The configuration in the archive of an instance's home."""
+    with tarfile.open(fileobj=io.BytesIO(home)) as tar:
+        file = tar.extractfile('./config.xml')
+        assert file is not None
+        return ET.parse(file).getroot()
+
+
+def stated(element: ET.Element, above: str = '') -> Iterator[tuple[str, str, str]]:
+    """Everything a configuration says: each element's text and attributes, by the path of tags to it."""
+    path = f'{above}/{element.tag}'
+    yield path, '', (element.text or '').strip()
+    for name, value in element.items():
+        yield path, name, value
+    for child in element:
+        yield from stated(child, path)
+
+
+@pytest.mark.timeout(INSTANCE_CASE_TIMEOUT)
+def test_what_the_rendered_configuration_states_survives_the_instances_own_save(
+    declared: Recorder, kept_home: bytes
+) -> None:
+    """syncthing drops what it does not read, an unknown element or attribute, with nothing logged, and writes its own default there.
+
+    `version` is left out. It names the form the template is written in, and
+    syncthing writes its own. A template one form behind is right until the
+    instance has saved in the new one: a merge that raised it sooner would have
+    syncthing skip the migration of the folders the instance keeps.
+    """
+    source = ET.fromstring(rendered(declared)['config.xml'])
+    del source.attrib['version']
+    saved = saved_configuration(kept_home)
+
+    # syncthing wrote it: every configuration it writes holds the instance's own device, and this one was given none.
+    assert saved.find('device') is not None
+    assert set(stated(source)) - set(stated(saved)) == set()
