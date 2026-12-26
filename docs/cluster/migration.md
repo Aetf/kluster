@@ -808,8 +808,8 @@ spends its way back (rfc-008 §5.9).
     5.  **The land** is one merge, which wires both applications, with
         `bt` published, and sets `kluster-py:qbittorrentOnWorker` in
         `Pulumi.physical.yaml`. The operator approves `physical`'s gate,
-        and `physical` creates the forward to the worker ahead of `apps`.
-        Both claims start empty.
+        and `physical` creates the forward of 53363 to the worker ahead of
+        `apps`. Both claims start empty.
 
         The same run replaces the portal's pod, since its access rules
         gain `bt`. Until the new one is ready, every gated name answers
@@ -820,10 +820,10 @@ spends its way back (rfc-008 §5.9).
         or a `401`, and no longer `403`.
 
         The land has held once the deploy run succeeded, the gateway's
-        NAT rules list the forward to the worker, both pods run on the
-        worker, and seedwatch's report, `/api/report` at its name, shows
-        `dry_run` true, no error, and a report with no torrents, which it
-        reads from the server. An answer whose report is still empty
+        NAT rules list the forward of 53363 to the worker, for TCP and for
+        UDP, both pods run on the worker, and seedwatch's report,
+        `/api/report` at its name, shows `dry_run` true, no error, and a
+        report with no torrents, which it reads from the server. An answer whose report is still empty
         (`null`) is no reading. An error means that the pass could not
         read the server. seedwatch's log says why, a refused request or a
         server it did not reach, and once that is mended a rescan, the
@@ -860,10 +860,12 @@ spends its way back (rfc-008 §5.9).
             its message; one that is so now is read in the soak;
         -   the interface at `bt`, by the operator's sign-in: from home,
             and from outside through the portal;
-        -   peers over v4 through the forward and over v6 through the
-            pinhole, which every apply declares (physical/gateway.md §4.2
-            rule 5). Peers that take hours to arrive are read in the
-            soak;
+        -   peers over v4 through the forward, and over v6 through the
+            allow toward the cluster zone, which stands ahead of the land
+            (physical/gateway.md §4.2 rule 5), at the worker's live
+            address, which `worker-gua-sync` gives the peer port's
+            Service (declarative/cluster-infra.md §2). Peers that take
+            hours to arrive are read in the soak;
         -   Home Assistant's entry, which the operator deletes and adds
             again at `bt`, since the integration has no step that changes
             an entry's address. Its entities are read back under the IDs
@@ -924,9 +926,10 @@ spends its way back (rfc-008 §5.9).
 
     The stop disabled the server's unit, so one that is only started is
     gone at the host's next boot. Home Assistant's entry, once it has
-    moved, is added again by the operator at the host's address. A fault
-    of seedwatch's alone takes the revert of the merge that set it live,
-    which holds it on `dry_run` again.
+    moved, is added again by the operator at the address it had,
+    `http://homelab.h.ucw.phd:9876`. A fault of seedwatch's alone takes
+    the revert of the merge that set it live, which holds it on `dry_run`
+    again.
 -   **Wave F — decommission** (§4).
 
 Explicitly **not** migrating: AdGuard alice/bob (stay on the UDM, now

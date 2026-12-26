@@ -565,6 +565,8 @@ APPS_WORKLOAD_PINS = (
     'jellyfin',
     'iptv',
     'shoko',
+    'qbittorrent',
+    'seedwatch',
 )
 
 

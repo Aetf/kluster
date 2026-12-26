@@ -39,8 +39,8 @@ root (below).
 **What it keeps, and where** (rfc-008 §4.2):
 
 -   its profile, the settings, the resume data of every torrent and the logs,
-    under `PROFILE`, a claim backed up under `STANDARD`, which the land copies
-    from the host's profile through the NAS;
+    under `PROFILE`, a claim backed up under `STANDARD`, which the land fills
+    with the host's profile, whole (cluster/migration.md §2, Wave D);
 -   the payloads, on the whole export, mounted at `conventions.NAS_EXPORT`:
     the profile names every path absolutely, as the host saw the export, and
     a finished download is hardlinked into `Media`, which takes one mount of
@@ -99,6 +99,7 @@ from kluster.components.apps.pod import pod
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
+from kluster.components.apps.startup import Store
 from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.conventions.routes import Exposure, Held, Port, Route, SiteForward
 from kluster.lib import templates
@@ -157,6 +158,15 @@ PROFILE = '/var/lib/qBittorrent'
 #: settings into.
 CONFIGURATION = f'{PROFILE}/qBittorrent/config/qBittorrent.conf'
 
+#: How long the server is given to stop, in seconds. It saves the resume data
+#: at once, and then tells each torrent's tracker that it stops, 50 requests at
+#: a time, which takes as long as the trackers do to answer. That last announce
+#: carries what was uploaded since the one before it, and takes the client off
+#: the tracker's list, where the next start would otherwise stand beside it.
+#: The homelab host's client, with about 490 torrents and more addresses to
+#: announce from than a pod has, took up to 206 seconds.
+_GRACE_SECONDS = 300
+
 #: Where the export is mounted, whole: the path the host saw it at, which every
 #: path in the profile names.
 EXPORT = conventions.NAS_EXPORT
@@ -188,7 +198,7 @@ _PROFILE_SIZE = 2
 #: the server held, and three times the peak of its cgroup.
 #:
 #: What traffic fills is bounded, and no bound is read off the machine's
-#: memory. Among the bounds, at the defaults of release 5.3.1 under libtorrent
+#: memory. Among the bounds, at the defaults of release 5.3.2 under libtorrent
 #: 2.1.3, are the blocks waiting for the disk, 100 MiB
 #: (`Session\DiskQueueSize`); the peers a torrent remembers, 3000 (libtorrent's
 #: `max_peerlist_size`), under 100 MiB over 500 torrents; a copy of the torrent
@@ -216,8 +226,8 @@ _RESOURCES = Resources(
     Memory(request=504, limit=2048),
     Cpu(request=100, limit=2000),
     Estimate(
-        "no reading on this cluster covers it. The homelab host's own unit, `qbittorrent-nox@aetf.service`, at the "
-        'same releases of the server and of libtorrent, read over the 24 hours to 2026-12-23 21:01Z: 499 MiB resident, '
+        "no reading on this cluster covers it. The homelab host's own unit, `qbittorrent-nox@aetf.service`, at "
+        'release 5.3.1 under the same libtorrent, read over the 24 hours to 2026-12-23 21:01Z: 499 MiB resident, '
         '513 MiB at its highest, 451 MiB of it anonymous and up from 329 MiB eighteen hours before; 661 MiB at the '
         "peak of its cgroup; and 4,509 CPU-seconds, of the host's i9. Those are another kernel's and another C "
         "library's, and the host reads the payloads from ZFS, whose cache no cgroup is charged for"
@@ -432,7 +442,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             f'{name}-{seedwatch_app.NAME}',
             namespace=self.namespace,
             namespace_name=NAME,
-            server=f'http://{NAME}:{HTTP_PORT}',
+            server=Store(service=self.service, workload=self.deployment),
             api_key=_API_KEY,
             server_tree=EXPORT,
             exposure=seedwatch_exposure,
@@ -453,6 +463,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             labels=LABELS,
             # It finds no Service by the variables Kubernetes would hand it.
             enable_service_links=False,
+            termination_grace_period_seconds=_GRACE_SECONDS,
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='settings',

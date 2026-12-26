@@ -583,11 +583,11 @@ both IP families (cluster-infra.md §2).
     so ISP delegated prefix rotations leave inbound IPv6 in force with no
     apply (physical/gateway.md §4.2 rule 5).
     "Outbound-only v6" is the accepted first stage (peers are mostly
-    reachable outbound; inbound v4 arrives via the v4 port forward
-    that qbittorrent's own migration wave declares — physical/gateway.md
-    §4.2). Both families arrive at the peer Service's addresses from the
-    `worker` and `worker-v6` pools (§3.1), which `worker-gua-sync` binds
-    dynamically, where the forward and the allow end.
+    reachable outbound; inbound v4 arrives via the v4 port forward —
+    physical/gateway.md §4.2). Both families arrive at the peer Service's
+    addresses from the `worker` and `worker-v6` pools (§3.1), which
+    `worker-gua-sync` binds dynamically, where the forward and the allow
+    end.
 -   **Stable-IP workloads (hath)**: served by the dedicated-VIP pattern
     (§3.2) — reserved public IP in, and out on the same address. It
     leaves by ordinary masquerading, through the reserved IP on its
@@ -1259,13 +1259,10 @@ The entire stack is deployed via Pulumi using multiple providers:
     NAT-PMP for the server LAN alone, through which the homelab host's
     member maps its port, with the fixed-IP reservations that hold the
     host's address, the UPS card's, the workstation's wired and
-    Wi-Fi addresses, and the PS4's two (physical/gateway.md §4.2 rules 7 and 8). The peer-port
-    forward is declared only once qbittorrent runs on the worker
-    (`qbittorrentOnWorker`, physical/gateway.md §4.2): until its
-    migration wave the legacy qbittorrent binds the port on the homelab
-    host and nothing holds it at the WAN address, neither a lease nor a
-    forward (physical/gateway.md §4.2 rule 6); moving it is a step of
-    that wave (migration.md §2, Wave D). Provider selection: the UDM runs the
+    Wi-Fi addresses, and the PS4's two (physical/gateway.md §4.2 rules 7
+    and 8). The peer-port forward is declared because qbittorrent runs on
+    the worker, which `qbittorrentOnWorker` says (physical/gateway.md
+    §4.2 rule 6). Provider selection: the UDM runs the
     **zone-based firewall** (measured, §3.4), whose v2 API the
     pulumiverse/unifi provider cannot drive — it bridges the stalled
     paultyng/ubiquiti-community lineage, whose `firewall_rule` targets

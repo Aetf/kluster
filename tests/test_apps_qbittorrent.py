@@ -404,6 +404,14 @@ def test_seedwatch_calls_the_servers_service_on_the_port_the_server_answers_at(d
     assert url.port == port['port'] == int(option(declared, 'webui-port'))
 
 
+def test_seedwatch_starts_after_the_server_it_calls(declared: Recorder) -> None:
+    """A pass that meets no server is not made again for an hour, so one lost at the start is an hour of no report."""
+    (wait,) = deployed(declared, seedwatch.NAME)['spec']['initContainers']
+    url = dialed(declared)
+
+    assert wait['command'][-2:] == [url.hostname, str(url.port)]
+
+
 @pytest.mark.parametrize('app', [qbittorrent_app.NAME, seedwatch.NAME])
 def test_each_pod_that_reads_the_api_key_rolls_when_it_changes(declared: Recorder, app: str) -> None:
     """Each reads the key at its start alone, so a rotation revokes the old key only once both pods have rolled."""

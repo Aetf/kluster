@@ -1659,8 +1659,8 @@ device's own traffic toward the WAN being a predefined accept
 the qbittorrent v6 allow on `External → cluster`, on the port and
 transports of its row in the exposure census (`conventions.routes.SiteForward`) — targeting the cluster zone whole, so ISP delegated prefix
 rotations leave it in force without an apply (physical/gateway.md §4.2
-rule 5) — and its v4 peer-port forward to `192.168.70.10`, declared only
-once `qbittorrentOnWorker` says qbittorrent runs on the worker, the
+rule 5) — and its v4 peer-port forward to `192.168.70.10`, declared
+because `qbittorrentOnWorker` says qbittorrent runs on the worker, the
 **home site's front**, TCP 443 to the cluster zone whole in IPv6 and a
 forward to the worker in IPv4, neither of which waits for anything
 (physical/gateway.md §4.2 rule 9), **the ssh of each host the internet
