@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import sys
 import tomllib
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
@@ -1587,27 +1588,83 @@ def test_a_restore_is_refused_a_generation_the_run_did_not_open() -> None:
         _ = kept.Generations({2: GENERATION_1}).numbered([1, 2])
 
 
+#: How long a holder's process may take to end once nothing keeps it: a stop-loss.
+ENDS_TIMEOUT = 30.0
+
+
 def _wait_ended(identity: kept.Identity) -> None:
-    _ = waiting.until(
-        lambda: tools.started_at(identity[0]) != identity[1], 'the holder ends', within=6 * holder.LOOK_SECONDS
-    )
+    _ = waiting.until(lambda: tools.started_at(identity[0]) != identity[1], 'the holder ends', within=ENDS_TIMEOUT)
 
 
-def test_a_holder_ends_with_the_record_of_its_run(held: tuple[Path, kept.Identity]) -> None:
-    directory, identity = held
+@dataclass
+class Quiet:
+    """A holder's clock, and its wait for a connection while nobody asks: each wait moves the clock by all it was given."""
 
-    shutil.rmtree(directory)
+    now: float = 0.0
+    waits: list[float] = field(default_factory=list[float])
+    #: What happens while a wait lasts.
+    during: Callable[[], object] = lambda: None
 
-    _wait_ended(identity)
+    def connection(self, server: socket.socket, seconds: float) -> None:
+        del server
+        self.during()
+        self.waits.append(seconds)
+        self.now += seconds
 
 
-def test_a_holder_ends_once_its_time_is_over(tmp_path: Path) -> None:
-    identity = kept.Holder().start(tmp_path, VALUE, lasts=dt.timedelta(seconds=2))
+def _looped(directory: Path, quiet: Quiet, *, seconds: float) -> None:
+    """A holder's loop over a socket of its own in `directory`, for `seconds` from now on the clock of `quiet`."""
+    there = os.open(directory, os.O_PATH | os.O_DIRECTORY)
     try:
-        _wait_ended(identity)
-        assert not (tmp_path / holder.SOCKET).exists()
+        path = holder.address(there)
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(path)
+            holder.serve(
+                VALUE,
+                server,
+                path,
+                os.lstat(path).st_ino,
+                quiet.now + seconds,
+                now=lambda: quiet.now,
+                connection=quiet.connection,
+            )
     finally:
-        _ = tools.stop_left(*identity)
+        os.close(there)
+
+
+def test_a_holder_ends_with_the_record_of_its_run(tmp_path: Path) -> None:
+    directory = tmp_path / 'drill'
+    directory.mkdir()
+    quiet = Quiet(during=lambda: shutil.rmtree(directory))
+
+    _looped(directory, quiet, seconds=3600)
+
+    # It ends at the first look after, which comes within `LOOK_SECONDS`.
+    (waited,) = quiet.waits
+    assert waited <= holder.LOOK_SECONDS
+
+
+def test_a_holder_nobody_asks_lasts_its_time_and_no_longer(tmp_path: Path) -> None:
+    quiet = Quiet()
+    seconds = 2.5 * holder.LOOK_SECONDS
+
+    _looped(tmp_path, quiet, seconds=seconds)
+
+    assert quiet.now == seconds
+    assert not (tmp_path / holder.SOCKET).exists()
+
+
+def test_the_time_a_holder_is_started_with_is_the_time_it_has(tmp_path: Path) -> None:
+    argv = [sys.executable, '-I', '-m', holder.__name__, str(tmp_path), '0']
+    with process_sessions.started(
+        argv, stdin=process_sessions.PIPE, stdout=process_sessions.PIPE, stderr=process_sessions.PIPE
+    ) as started:
+        said, wrong = started.communicate(VALUE, timeout=ENDS_TIMEOUT)
+        assert said.strip().isdigit(), wrong
+
+        _ = waiting.until(
+            lambda: not (tmp_path / holder.SOCKET).exists(), 'the holder takes its socket with it', within=ENDS_TIMEOUT
+        )
 
 
 def test_a_run_stood_down_is_licensed_by_no_earlier_word(drill: Drill) -> None:

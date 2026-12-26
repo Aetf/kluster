@@ -33,7 +33,6 @@ from __future__ import annotations
 import io
 import json
 import re
-import subprocess
 import tarfile
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -122,10 +121,7 @@ class Attached:
     @property
     def ended(self) -> int | None:
         """The status the container ended with, or `None` while it runs."""
-        try:
-            return self.command.wait(timeout=0)
-        except subprocess.TimeoutExpired:
-            return None
+        return self.command.poll()
 
     def __str__(self) -> str:
         """The container's state and what it has said, for a failure to show."""

@@ -15,7 +15,9 @@ at import, before any fixture exists, installs it in a
 What it replaces is `oci_iam`'s own name `time`, not the `time` module: the
 waits are the only thing in that module that reads a clock, and everything
 else a suite runs -- a subprocess's poll loop, the per-case bound itself --
-keeps the real one.
+keeps the real one. `SimulatedClock` stands the same way for the `time` of the
+SDK's own waiter, `oci.waiter`, which reads the date where `oci_iam` reads
+`monotonic`.
 """
 
 # The SDK ships no stubs; the same waiver `oci_iam.py` itself carries.
@@ -45,6 +47,9 @@ class SimulatedClock:
     slept: list[float] = field(default_factory=list[float])
 
     def monotonic(self) -> float:
+        return self.now
+
+    def time(self) -> float:
         return self.now
 
     def sleep(self, interval: float) -> None:
