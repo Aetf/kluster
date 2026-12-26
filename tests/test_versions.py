@@ -546,6 +546,7 @@ SCHEMES = {
     'docker.io/library/redis': Scheme(('7.4.1', '7.4.2'), ('7.4.2-alpine',)),
     'docker.io/oliver006/redis_exporter': Scheme(('v1.96.0', 'v1.97.0'), ('v1.97.0-alpine',)),
     'ghcr.io/jellyfin/jellyfin': Scheme(('10.10.7', '10.11.0')),
+    'docker.io/guovern/iptv-api': Scheme(('3.0.0', '3.1.0'), ('2.0.0-beta7', '1.6.2-lite', 'latest')),
     'docker.io/shokoanime/server': Scheme(('v5.2.5', 'v5.3.0')),
     'docker.io/alpine/k8s': Scheme(('1.36.6', '1.37.0')),
     'quay.io/backube/volsync': Scheme(('0.15.0', '0.16.0'), ('0.16.0-rc.1', 'release-0.16', 'latest')),

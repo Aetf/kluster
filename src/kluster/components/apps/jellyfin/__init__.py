@@ -126,6 +126,9 @@ container with the ownership and mode it has on the node, where udev gives
 every render node mode 0666 (systemd's `50-udev-default.rules`), so the
 pod's user opens it.
 
+**Its live TV comes from a pod of its own beside it** (`iptv`), in the same
+namespace, which the server reads a channel list and a guide from.
+
 The image is `jellyfin/jellyfin`, pinned as `versions:image-jellyfin`, and
 the init containers run the same image. Its image config names no user, so
 the pod states one, as the namespace's `restricted` level requires.
@@ -140,6 +143,8 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps.jellyfin import iptv as iptv_app
+from kluster.components.apps.jellyfin.iptv import Iptv
 from kluster.components.apps.pod import pod
 from kluster.components.apps.storage import (
     Claim,
@@ -346,12 +351,12 @@ def _discovery(exposure: Exposure) -> Port:
 
 
 class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
-    """The media server: its namespace, its claims, its network configuration, its Deployment, and its exposure.
+    """The media server: its namespace, its claims, its network configuration, its Deployment, its exposure, and the source of its live TV.
 
     `exposure` is its row of the census, its interface's route and its
     discovery port; `client` its row of the single sign-on census, and `issuer`
     the portal's issuer, whose name its pod reaches at the issuer's addresses.
-    `image` is the server's pin, `writer_key` the namespace's sealed writer key
+    `image` is the server's pin, `iptv_image` its live TV source's, `writer_key` the namespace's sealed writer key
     as the program read it, and `fronts` what the program read for `expose`.
     The providers arrive in `opts`: the Kubernetes provider for the cluster's
     objects and the Cloudflare one for its records.
@@ -365,6 +370,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
     gpu: GpuRequest
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
+    iptv: Iptv
 
     def __init__(
         self,
@@ -374,6 +380,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         client: Client,
         issuer: Issuer,
         image: ImagePin,
+        iptv_image: ImagePin,
         writer_key: Ciphertext,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
@@ -444,6 +451,13 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             backend=Backend(service=self.service.metadata.name, port=HTTP_PORT),
             selector=LABELS,
             fronts=fronts,
+            opts=self.child_opts(),
+        )
+        self.iptv = Iptv(
+            f'{name}-{iptv_app.NAME}',
+            namespace=self.namespace,
+            namespace_name=NAME,
+            image=iptv_image,
             opts=self.child_opts(),
         )
 

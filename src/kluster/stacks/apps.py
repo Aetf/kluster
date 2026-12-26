@@ -394,6 +394,7 @@ async def main() -> None:
             client=conventions.sso.client_of(JELLYFIN),
             issuer=issuer,
             image=versions.image['jellyfin'],
+            iptv_image=versions.image['iptv'],
             writer_key=_writer_key(jellyfin.NAME, sealed),
             fronts=fronts,
             opts=opts,

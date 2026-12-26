@@ -252,6 +252,8 @@ config:
   # immich's database, on the `vchord` operand built in `docker/`.
   versions:image-immich-database: ghcr.io/aetf/vchord-cnpg:15.14-1-0.3.0@sha256:3ed50520295aa9d47a3d008cc4015cfc99ed0fd5a7168c881957f2d3610ee4ee
   versions:image-jellyfin: ghcr.io/jellyfin/jellyfin:10.11.4@sha256:37f2625f5d5d70c5b1ceb57f4d8f2a7ff666ea723fb96b468275bbafbde2c06c
+  # The source of jellyfin's live TV.
+  versions:image-iptv: docker.io/guovern/iptv-api:3.1.0@sha256:f1ddb8285f22c0bde82b3562c49836f5f481ccf6498075265c797dcdaaac1866
   versions:image-shoko: docker.io/shokoanime/server:v5.3.0@sha256:1e7304146c1a8a24345a0be55896fae5d2b12515960564ae8afbb9345131b70a
 
   # The restore drill every database shape carries (rfc-008 §4.3), in the

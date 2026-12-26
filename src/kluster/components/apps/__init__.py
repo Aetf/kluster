@@ -11,9 +11,11 @@ imported from that module.
 **Where an application's pods may run is the scheduler's**, within the
 constraints a fact about nodes or the component's own declaration forces
 (declarative/workloads.md §1, `kluster.lib.k8s.Constraints`). A component
-derives them here, from what it declares and never by naming a site
-(`declared_constraints`), and every pod it renders states them, its
-database's included. A claim's movers state none: they follow the workload's
+derives them here, from what it declares (`declared_constraints`), and every
+pod it renders states them, its database's included. It names a site itself in
+one case: a pod whose work is right only over the uplink of a workload held
+there states that as its reason (`kluster.lib.k8s.at_home`), and a test holds
+the pod to that workload's site. A claim's movers state none: they follow the workload's
 pod or the claim (`components.apps.storage`). The home site is derived from:
 
 -   **the requirement that it keeps working while the uplink is down**

@@ -28,6 +28,7 @@ ROUTE = Route('jf-tube', internet=PROXIED, media=REWRITE)
 DISCOVERY = Port('jf-find', 7359, conventions.Transports.UDP, media=Heard())
 
 IMAGE = ImagePin('registry.example.invalid/jellyfin', 'v9.9.9', f'sha256:{"1" * 64}')
+IPTV_IMAGE = ImagePin('registry.example.invalid/iptv-api', '9.9.8', f'sha256:{"2" * 64}')
 
 
 def writer_key(namespace: str) -> Ciphertext:
@@ -39,20 +40,20 @@ def writer_key(namespace: str) -> Ciphertext:
 
 
 def declared() -> Sequence[Component]:
-    """The server, for the run that declares every application component (`test_apps_placement.py`).
+    """The server and its live TV source beside it, for the run that declares every application component (`test_apps_placement.py`).
 
     Handed the census's client, at its host and held as `TUBE` is, and the
     portal's issuer, so the run reads it as a client of the portal it declares.
     """
     tube = sso_portal.client('jellyfin')
-    return (
-        Jellyfin(
-            'jellyfin',
-            exposure=Exposure(routes=(Held(replace(ROUTE, host=tube.host)),), ports=(DISCOVERY,)),
-            client=tube,
-            issuer=sso_portal.ISSUER,
-            image=IMAGE,
-            writer_key=writer_key(jellyfin_app.NAME),
-            fronts=FRONTS,
-        ),
+    server = Jellyfin(
+        'jellyfin',
+        exposure=Exposure(routes=(Held(replace(ROUTE, host=tube.host)),), ports=(DISCOVERY,)),
+        client=tube,
+        issuer=sso_portal.ISSUER,
+        image=IMAGE,
+        iptv_image=IPTV_IMAGE,
+        writer_key=writer_key(jellyfin_app.NAME),
+        fronts=FRONTS,
     )
+    return (server, server.iptv)

@@ -1,0 +1,17 @@
+# Sound with no picture.
+/audio/
+_audio.
+# What a redirect of HTTP cannot lead a player to.
+rtmp://
+rtsp://
+# A test card, listed as CCTV-13 and CCTV-14.
+event.pull.hebtv.com/jishi/
+# A recorded gala, listed as CCTV-2.
+p2.bdstatic.com/rtmp.liveshow
+# A Vietnamese station, listed as Hunan's.
+antvlive.ab5c6921.cdnviet.com
+# Shaanxi's, listed as Shanxi's.
+gitv_live/G_SHANXI-HQ/
+# Dragon's and Hubei's, listed as Dongnan's and Hebei's.
+:9901/tsfile/live/0137_1.m3u8
+:9901/tsfile/live/0117_1.m3u8

@@ -559,6 +559,7 @@ APPS_WORKLOAD_PINS = (
     'immich-redis',
     'immich-redis-exporter',
     'jellyfin',
+    'iptv',
     'shoko',
 )
 

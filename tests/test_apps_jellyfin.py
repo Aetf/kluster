@@ -52,7 +52,7 @@ import process_sessions
 import pulumi
 import pytest
 import pytest_asyncio
-from apps_jellyfin import DISCOVERY, IMAGE, ROUTE, writer_key
+from apps_jellyfin import DISCOVERY, IMAGE, IPTV_IMAGE, ROUTE, writer_key
 from exposure_fronts import FRONTS
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
@@ -153,6 +153,7 @@ async def declared() -> Recorder:
             client=CLIENT,
             issuer=ISSUER,
             image=IMAGE,
+            iptv_image=IPTV_IMAGE,
             writer_key=writer_key(jellyfin_app.NAME),
             fronts=FRONTS,
         )
@@ -163,9 +164,13 @@ def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
     return [it.inputs for it in monitor.of_type(typ) if it.inputs['metadata'].get('namespace') == jellyfin_app.NAME]
 
 
+def named(monitor: Recorder, typ: str, name: str) -> dict[str, Any]:
+    (found,) = [it for it in in_namespace(monitor, typ) if it['metadata'].get('name') == name]
+    return found
+
+
 def pod_of(monitor: Recorder) -> dict[str, Any]:
-    (deployment,) = in_namespace(monitor, DEPLOYMENT)
-    return deployment['spec']['template']
+    return named(monitor, DEPLOYMENT, jellyfin_app.NAME)['spec']['template']
 
 
 def container(pod: dict[str, Any], name: str) -> dict[str, Any]:
@@ -204,15 +209,14 @@ def nas_volume(monitor: Recorder, claim_name: str) -> dict[str, Any]:
 
 
 def interface_service(monitor: Recorder) -> dict[str, Any]:
-    (service,) = [it for it in in_namespace(monitor, SERVICE) if it['spec'].get('type') != 'LoadBalancer']
-    return service
+    return named(monitor, SERVICE, jellyfin_app.NAME)
 
 
 def network_init(pod: dict[str, Any]) -> dict[str, Any]:
     """The init container that mounts the ConfigMap.
 
     The ConfigMap is autonamed, a name the mock never computes, so the volume
-    is held to being the namespace's one ConfigMap.
+    is held to being the one ConfigMap that holds the file it is mounted for.
     """
     (init,) = [
         it
@@ -223,9 +227,10 @@ def network_init(pod: dict[str, Any]) -> dict[str, Any]:
 
 
 def rendered_files(monitor: Recorder) -> dict[str, str]:
-    """The files the ConfigMap holds, by name."""
-    (config_map,) = in_namespace(monitor, CONFIG_MAP)
-    return dict(config_map['data'])
+    """The files of the ConfigMap that holds the one the init container merges from, by name."""
+    *_, source = network_init(pod_of(monitor))['command']
+    (files,) = [it['data'] for it in in_namespace(monitor, CONFIG_MAP) if PurePosixPath(source).name in it['data']]
+    return dict(files)
 
 
 def rendered_network(monitor: Recorder) -> str:
@@ -313,9 +318,7 @@ def test_the_pod_is_handed_no_variable_under_the_servers_prefix_but_its_own(decl
 
 def test_the_server_never_runs_beside_itself(declared: Recorder) -> None:
     """Its database is one process's, so a rollout stops the old pod before it starts the new one."""
-    (deployment,) = in_namespace(declared, DEPLOYMENT)
-
-    assert deployment['spec']['strategy']['type'] == 'Recreate'
+    assert named(declared, DEPLOYMENT, jellyfin_app.NAME)['spec']['strategy']['type'] == 'Recreate'
 
 
 def test_the_server_is_given_one_gpu(declared: Recorder) -> None:
@@ -964,6 +967,7 @@ def declare_jellyfin(**changed: Any) -> None:
         'client': CLIENT,
         'issuer': ISSUER,
         'image': IMAGE,
+        'iptv_image': IPTV_IMAGE,
         'writer_key': writer_key(jellyfin_app.NAME),
         'fronts': FRONTS,
     } | changed
