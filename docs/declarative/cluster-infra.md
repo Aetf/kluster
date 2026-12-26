@@ -19,25 +19,33 @@ that speaks the k8s API, consumed by `apps`.
     `physical`'s state, since a StackReference elides a secret across
     `physical`'s passphrase ([credentials.md](../credentials.md) §3); and,
     by StackReference, the outputs of the stacks below it that its
-    components consume. Today every one is `physical`'s, asked for by its
-    name in `conventions.PHYSICAL_OUTPUTS`, and they are of two kinds.
-    The addresses the pools are made of: for the `internet` pool, each
-    cloud node's primary private IPv4 (`node_private_ips`), each node's
-    GUA (`node_guas`) and the balancer's public IPv4 and IPv6
-    (`cluster_endpoint`, `cluster_endpoint_v6`), and for the worker's
-    own pool, the worker's GUA (`worker_gua`), each read so that
-    anything but an address of its family stops the run naming the
-    output (`kluster.lib.stack_addresses`). And the OCID of each cloud
-    node's volume (`volume_ids`) and of its primary VNIC (`vnic_ids`),
-    which the pull of OCI's volume and VNIC series names its series by
-    (§1 item 6), read so that anything but a map from each node's
-    volumes to an OCID each, or from each node to an OCID, stops the run
-    (`kluster.lib.stack_volumes`, `kluster.lib.stack_vnics`).
-    A stack holding no
-    copy of the kubeconfig, or a blank one, stops at the read and names
-    that command (`kluster.lib.k8s.kubeconfig_from`). The program builds
-    one Kubernetes provider from it and disables the package's default
-    provider in its stack file (rfc-007 §3.1).
+    components consume. Today they are `physical`'s, asked for by name in
+    `conventions.PHYSICAL_OUTPUTS`, and the zones' identifiers, `dns`'s,
+    which are read where Grafana's roll publishes a name (§3).
+    `physical`'s are:
+
+    -   The addresses the pools are made of: for the `internet` pool, each
+        cloud node's primary private IPv4 (`node_private_ips`), each node's
+        GUA (`node_guas`) and the balancer's public IPv4 and IPv6
+        (`cluster_endpoint`, `cluster_endpoint_v6`), and for the worker's
+        own pool, the worker's GUA (`worker_gua`). Each is read so that
+        anything but an address of its family stops the run naming the
+        output (`kluster.lib.stack_addresses`).
+    -   The site's delegated prefix (`delegated_prefix`), which the
+        baseline policy denies every pod (§2), read so that anything but an
+        IPv6 network with its length stops the run the same way.
+    -   The OCID of each cloud node's volume (`volume_ids`) and of its
+        primary VNIC (`vnic_ids`), which the pull of OCI's volume and VNIC
+        series names its series by (§1 item 6), read so that anything but a
+        map from each node's volumes to an OCID each, or from each node to
+        an OCID, stops the run (`kluster.lib.stack_volumes`,
+        `kluster.lib.stack_vnics`).
+
+    A stack holding no copy of the kubeconfig, or a blank one, stops at
+    the read and names the command that copies it
+    (`kluster.lib.k8s.kubeconfig_from`). The program builds one Kubernetes
+    provider from it and disables the package's default provider in its
+    stack file (rfc-007 §3.1).
 -   **Names: explicit for shared singletons, outputs for the dynamic.**
     Cross-stack-referenced singletons (StorageClasses, Gateways, pools,
     shared Secret names) get explicit `metadata.name`s with autonaming
@@ -1716,14 +1724,44 @@ All decided behavior from architecture.md §3, expressed as config:
     to. A deny rule alone switches every pod it selects to default-deny
     egress, so the baseline sets `enableDefaultDeny` false in both
     directions and leaves default-deny to the per-namespace policies
-    (rfc-007 §4.5). The baseline holds the metadata range and nothing
-    else. **Blocking an application's pods from the home and the
+    (rfc-007 §4.5).
+
+    The baseline also denies **the site's delegated prefix**, which
+    `physical` reads off the gateway on every run and exports as
+    `delegated_prefix` (physical/gateway.md §4.2). Every machine of the
+    home holds a global IPv6 address in it, which is neither private space
+    nor a node's, and the homelab host's leg on the cluster VLAN holds one
+    that the worker reaches on its own link, where no gateway policy sees
+    the packet. **A deny that no namespace can need an exception to is the
+    baseline's, and a deny a namespace may carve is the application
+    base's**: no reach names an address in the prefix, since a reach is
+    private space (`kluster.lib.k8s.Reach`), and the platform's pods call
+    the home at its private addresses. A workload that dials whatever
+    address a peer announces, as syncthing does, does not reach a device
+    at home by its global address: the device opens the connection, toward
+    the workload's own front, and a reply is no new egress. The deny names
+    the prefix the last `physical` run read, so a prefix the ISP has moved
+    is open to a pod on the worker until `k8s-base` is applied behind that
+    run (physical/gateway.md §3).
+
+    **The worker's own address is in the prefix and takes no exception.**
+    A pod still reaches what a Service holds there, on its own node: that
+    node's Envoy takes a connection to `wan-gw` ahead of the pod's policy,
+    and holds the policy against the backend it picks (workloads.md §1),
+    and one to a `SiteForward` port is judged by the pod that serves it.
+    Any other port there is a node's listener, which an application's pod
+    is denied whichever way Cilium holds the address: by the block's rule
+    for a node's listeners (below) where it is the node's, and by this
+    deny where it is not.
+
+    **Blocking an application's pods from the home and the
     management plane is the application base's**: `application_namespace`
     (`kluster.lib.k8s`; workloads.md §1) declares in every application
     namespace a second policy, `egress-block`, of deny rules alone and
-    with default-deny off in both directions, so a pod's egress stays open
-    except toward three things. **Private space outside the cluster** is
-    every RFC 1918 address and every unique-local IPv6 address
+    with default-deny off in both directions, so the block leaves a pod's
+    egress open except toward three things. **Private space outside the
+    cluster** is every RFC 1918 address and every unique-local IPv6
+    address
     (`fc00::/7`) outside the pod, Service and `lan` pool ranges: the site
     networks, the cluster VLAN's residents that are not nodes, the
     overlay, the cloud network's residents that are not nodes, and the
@@ -1750,12 +1788,10 @@ All decided behavior from architecture.md §3, expressed as config:
     another node's management port leaves its node to a node address,
     rides KubeSpan and enters on `kubespan`, which the ingress chain
     accepts ahead of every rule, so each service's own authentication is
-    all that stands in its way. A home machine's global IPv6 address
-    stands outside the block too, and a pod on the worker reaches it
-    through the gateway's allow from the cluster zone (physical/gateway.md
-    §4.2 rule 3): it is out of the delegated prefix, which the ISP assigns
-    and rotates and which only the `physical` run reads, off the gateway,
-    and the block names no part of it.
+    all that stands in its way. A home machine's global IPv6 address is
+    the baseline's to deny (above), not the block's: a pod in a namespace
+    this stack declares is held from it as an application's is, and a pod
+    on the host network is held by neither.
 
 ## 3. What this stack deliberately does not do
 

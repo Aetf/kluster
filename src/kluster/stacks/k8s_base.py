@@ -53,10 +53,12 @@ ones (rfc-007 §4.4,
 `kluster.components.cilium.internet_pool_members`), and for the worker's own
 pool, the worker's GUA beside its IPv4, which is a convention (rfc-008 §4.1);
 each is read so that anything but an address stops the run
-(`kluster.lib.stack_addresses`). The OCIDs of the cloud nodes' volumes and of
-their primary VNICs cross the same way, which the pull of OCI's volume and
-VNIC series names its series by; they are read so that anything but a map of
-OCIDs stops the run (`kluster.lib.stack_volumes`, `kluster.lib.stack_vnics`). The age recipients the etcd snapshots are
+(`kluster.lib.stack_addresses`). The site's delegated IPv6 prefix, which
+Cilium's baseline denies every pod, crosses the same way, read so that
+anything but an IPv6 network stops the run. The OCIDs of the cloud nodes'
+volumes and of their primary VNICs cross the same way, which the pull of
+OCI's volume and VNIC series names its series by; they are read so that
+anything but a map of OCIDs stops the run (`kluster.lib.stack_volumes`, `kluster.lib.stack_vnics`). The age recipients the etcd snapshots are
 encrypted to are the backup window's, read from the committed file as the
 state backend's dumps are (`kluster.lib.state_backend.committed.window_recipients`),
 and after them the restore-verify's committed recipient
@@ -213,6 +215,7 @@ async def main() -> None:
         gateway_api_definitions=gateway_api_definitions,
         internet_pool=internet_pool,
         worker_gua=worker_gua,
+        delegated_prefix=stack_addresses.network(physical, conventions.PHYSICAL_OUTPUTS.delegated_prefix, 6),
         exposures=tuple(conventions.routes.EXPOSURES.values()),
         opts=opts,
     )

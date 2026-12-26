@@ -4029,7 +4029,10 @@ unless the entry says otherwise.
         has renumbered every network; the pinhole, the `worker_gua`
         export, the `AAAA` of the home site's front, the worker's pool and
         the peer Service still name the old address, and inbound IPv6 to
-        the worker is down until they move. Dispatch the deploy chain and
+        the worker is down until they move. The cluster's baseline still
+        denies the old prefix, so the home's new global addresses are open
+        to a pod on the worker until `up-k8s-base` has run
+        (declarative/cluster-infra.md §2). Dispatch the deploy chain and
         approve `up-physical`; the chain's `up-dns`, `up-k8s-base` and
         `up-apps` follow in the same run. From a workstation it is an `up`
         of `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
@@ -4726,9 +4729,11 @@ milliseconds and equal on every line read. The read is a workaround
 layer that comes out whole once a controller field carries the held
 prefix with its length (declarative/physical.md §6). What leaves it is
 the prefix, the /64s the site's networks hold, and the /64 each declared
-network holds, which is the line for its bridge (§1). From the cluster
-network's /64 the run derives the worker's GUA: that /64 with the EUI-64
-of the worker's MAC. A lease with no line for a declared network's
+network holds, which is the line for its bridge (§1). The stack exports
+the prefix as `delegated_prefix`, which the cluster's baseline denies
+every pod (declarative/cluster-infra.md §2). From the cluster network's
+/64 the run derives the worker's GUA: that /64 with the EUI-64 of the
+worker's MAC. A lease with no line for a declared network's
 bridge refuses the run, naming the bridge and the network.
 
 **What the controller takes, refuses or predefines is a reading of one
@@ -5143,13 +5148,12 @@ leg itself, and the controller stores the shape with the flag off (read
     overlay, and a component opens an address and a port there by
     declaring it as its namespace's reach
     (declarative/workloads.md §1, cluster-infra.md §2). Narrowing it
-    here would move that decision behind a gateway credential. One
-    destination stays open: a home machine's global IPv6 address, out
-    of the delegated prefix the ISP assigns and rotates, which a pod on
-    the worker reaches over this allow on any port. The `physical` run
-    reads that prefix, but the application base's egress block is
-    declared in `k8s-base` and names no part of it. A pod on a cloud
-    node reaches the same address only as the internet does.
+    here would move that decision behind a gateway credential. This allow
+    admits a home machine's global IPv6 address as it admits its private
+    ones. What holds a pod from that address is the cluster's baseline,
+    which denies every pod the delegated prefix this run exports
+    (cluster-infra.md §2). A node, and a pod on the host network, reach
+    it over this allow, as they reach the home's private addresses.
 4.  **Internal → cluster zone: return traffic, then the IoT VLAN
     dropped, then allow.** The allow gives the trusted VLANs the reach
     they have to every host of the Internal zone — debugging straight

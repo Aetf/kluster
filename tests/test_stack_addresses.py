@@ -1,10 +1,11 @@
-"""Addresses read across a StackReference: each thing it can hand back in place of one is refused by name.
+"""Addresses and networks read across a StackReference: each thing it can hand back in place of one is refused by name.
 
 What a StackReference reads back in place of an output's value
 (`kluster.lib.stack_outputs`), and the ordinary mistakes besides, a string
 that is not an address and an address of the other family, for each shape of
-output the module reads. A mapping is refused as `UnusableAddressOutput` and
-an address, whose read only a declaration makes, as a `ValueError`. The
+output the module reads. A mapping is refused as `UnusableAddressOutput`, and
+an address and a network, whose reads only a declaration makes, as a
+`ValueError`. The
 message names the output, the family read from it and the entry at fault, and
 never quotes what it found: the string values below carry a marker the message
 must not contain.
@@ -24,6 +25,7 @@ from kluster.lib.stack_addresses import (
     UnusableAddressOutput,
     address,
     addresses_by_name,
+    network,
     usable_address,
     usable_addresses,
 )
@@ -57,6 +59,19 @@ NOT_A_MAPPING: dict[str, tuple[object, str | None]] = {
     'key-not-a-string': ({1: '192.0.2.1'}, None),
     # The fault is found wherever it is, not only in the first entry.
     'second-entry-at-fault': ({'node-a': '192.0.2.1', 'node-b': ''}, 'node-b'),
+}
+
+#: What can stand in for one IPv6 network.
+NOT_A_NETWORK: dict[str, object] = {
+    'absent': None,
+    'unknown': UNKNOWN,
+    'elided-secret': {},
+    'empty': '',
+    'an-address': '2001:db8::1',
+    'wrong-family': '192.0.2.0/24',
+    'not-a-network': f'{MARKER}/60',
+    # A network has no bit set past its length: this is a host and its length.
+    'a-host-in-its-network': '2001:db8::1/60',
 }
 
 
@@ -154,3 +169,28 @@ async def test_a_published_mapping_reads_through_unchanged() -> None:
     nodes = {'node-a': '192.0.2.1'}
 
     assert await read(nodes, preview=False, mapping=True) == nodes
+
+
+@pytest.mark.parametrize('found', NOT_A_NETWORK)
+@pytest.mark.asyncio
+async def test_anything_but_a_network_is_refused_at_the_read_naming_the_output(found: str) -> None:
+    """Read in an update, but for the unknown, which only a preview reads back and a plain `apply` would skip."""
+    value = NOT_A_NETWORK[found]
+
+    with pytest.raises(ValueError) as refused:
+        _ = await read_through(
+            lambda reference: network(reference, 'the_output', 6), {'the_output': value}, preview=value is UNKNOWN
+        )
+
+    message = str(refused.value)
+    assert "'the_output'" in message
+    assert not (isinstance(value, str) and value and value in message)
+
+
+@pytest.mark.asyncio
+async def test_a_network_of_its_family_reads_through_with_its_length() -> None:
+    read_back = await read_through(
+        lambda reference: network(reference, 'the_output', 6), {'the_output': '2001:db8:70::/60'}, preview=False
+    )
+
+    assert read_back == '2001:db8:70::/60'

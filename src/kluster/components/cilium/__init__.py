@@ -319,7 +319,9 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
 
     `exposures` is the exposure census, which the Gateways' listeners derive
     from (`Gateways`). `worker_gua` is the worker's GUA, which its own pool
-    holds beside its IPv4.
+    holds beside its IPv4. `delegated_prefix` is the site's delegated IPv6
+    prefix with the length the ISP delegates, which the baseline denies every
+    pod (cluster-infra.md §2).
     """
 
     def __init__(
@@ -330,6 +332,7 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         gateway_api_definitions: pulumi.Input[str],
         internet_pool: InternetPoolMembers,
         worker_gua: pulumi.Input[str],
+        delegated_prefix: pulumi.Input[str],
         exposures: Sequence[Exposure],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -452,7 +455,8 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
             spec=crds.cilium.v2.CiliumClusterwideNetworkPolicySpecArgs(
                 description=(
                     "Deny every pod the cloud metadata service's range, which serves each cloud node its machine "
-                    'configuration, except the address Talos answers DNS on.'
+                    "configuration, except the address Talos answers DNS on; and the site's delegated IPv6 prefix, "
+                    'which holds the global address of every machine at home.'
                 ),
                 # Every pod; a node's own endpoint is selected by a node
                 # selector, which this leaves out.
@@ -462,7 +466,12 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
                         to_cidr_set=[
                             crds.cilium.v2.CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetArgs(
                                 cidr=str(METADATA_RANGE), except_=[str(HOST_DNS_ADDRESS)]
-                            )
+                            ),
+                            # The worker's own address is in it and takes no
+                            # exception (cluster-infra.md §2).
+                            crds.cilium.v2.CiliumClusterwideNetworkPolicySpecEgressDenyToCIDRSetArgs(
+                                cidr=delegated_prefix
+                            ),
                         ]
                     )
                 ],

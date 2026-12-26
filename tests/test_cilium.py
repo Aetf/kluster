@@ -96,10 +96,10 @@ TALOS_GUIDE_GATEWAY_API = {'enabled': True, 'enableAlpn': True, 'enableAppProtoc
 #: KubePrism, the node-local API server front Talos runs on every node.
 KUBEPRISM = ('localhost', 7445)
 
-#: The cloud's metadata range, and the one address in it Talos answers pods'
-#: DNS on (Talos host DNS).
-METADATA_RANGE = '169.254.0.0/16'
-TALOS_HOST_DNS = '169.254.116.108/32'
+#: Where the cloud's metadata service answers, and the one address in its range
+#: Talos answers pods' DNS on (Talos host DNS).
+METADATA_SERVICE = '169.254.169.254'
+TALOS_HOST_DNS = '169.254.116.108'
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
@@ -423,12 +423,42 @@ def test_the_worker_pool_is_the_workers_two_addresses_and_selects_its_own_servic
 # -- The baseline policy -------------------------------------------------------
 
 
-def test_the_baseline_denies_the_metadata_range_but_the_host_dns_address(applied: Run) -> None:
-    """Every pod is denied the range the metadata service answers in, except the address it resolves names through."""
+def _denies(rule: dict[str, Any], address: str) -> bool:
+    """Whether an egress deny rule by address alone holds `address`, on every port."""
+    assert set(rule) == {'toCIDRSet'}, 'the rule names something but addresses'
+    dialed = ipaddress.ip_address(address)
+    return any(
+        dialed in ipaddress.ip_network(entry['cidr'])
+        and not any(dialed in ipaddress.ip_network(held) for held in entry.get('except', ()))
+        for entry in rule['toCIDRSet']
+    )
+
+
+@pytest.mark.parametrize(
+    ('address', 'denied'),
+    [
+        (METADATA_SERVICE, True),
+        (TALOS_HOST_DNS, False),
+        # `physical` published 2001:db8:70::/60: a machine beside the worker,
+        # one on another of the prefix's networks, and an address past its end.
+        ('2001:db8:70::1', True),
+        ('2001:db8:70:f::1', True),
+        ('2001:db8:70:10::1', False),
+    ],
+    ids=['metadata-service', 'host-dns', 'home-beside-the-worker', 'home-on-another-network', 'past-the-home'],
+)
+def test_the_baseline_denies_every_pod_the_metadata_service_and_the_home(
+    applied: Run, address: str, denied: bool
+) -> None:
+    """Every pod is denied the metadata service's range but the address it resolves names through, and the whole delegated prefix.
+
+    The prefix is the one `physical` published. The worker's address says
+    which /64 the worker is on, and the home's other networks are past it.
+    """
     spec = applied.inputs(CLUSTERWIDE_POLICY, 'cilium-baseline')['spec']
 
     assert spec['endpointSelector'] == {}
-    assert spec['egressDeny'] == [{'toCIDRSet': [{'cidr': METADATA_RANGE, 'except': [TALOS_HOST_DNS]}]}]
+    assert any(_denies(rule, address) for rule in spec['egressDeny']) is denied
 
 
 def test_the_baseline_switches_default_deny_off_in_both_directions(applied: Run) -> None:

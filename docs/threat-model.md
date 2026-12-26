@@ -1012,10 +1012,12 @@ ruling, and it answers to anyone on the internet (§2.8). The repository
 is public, so the logs of its runs are. A run of `physical` prints both
 as stack outputs, `delegated_prefix` and `worker_gua`, and a run that
 reads a new prefix off the gateway prints the old and the new in its
-diff. Whoever reads the log learns which prefix the home's networks are
-numbered from, and the worker's address on it. That fails the second
-clause: the prefix is no credential and opens nothing, and no control
-here rests on being unknown (§1). The control is the gateway's firewall.
+diff. A run of `k8s-base` that changes the baseline prints the prefix in
+its diff too, and so does the preview of a pull request that does. Whoever
+reads the log learns which prefix the home's networks are numbered from,
+and the worker's address on it. That fails the second clause: the prefix
+is no credential and opens nothing, and no control here rests on being
+unknown (§1). The control is the gateway's firewall.
 A connection the internet opens toward a home network meets a drop
 there, in IPv6 as in IPv4: the end of the controller's predefined
 policies, which admit replies alone. That is read off the rules the
@@ -1037,6 +1039,54 @@ read would reach them as a sealed copy, renewed by hand each time the
 prefix moves. The read of the prefix, its refusals, some of which quote
 the lease, and what `physical` declares on the gateway from it, the
 worker's pinhole among it, would have to be masked as well.
+
+**That a prefix the ISP has just moved is open to a pod on the worker is
+accepted** by the operator's ruling on the third clause. The actor is code
+the installation runs and did not write (§2.5), reached from the internet
+(§2.8). The cluster's baseline denies every pod the home's delegated
+prefix as the last run of `physical` read it
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §2). Once
+the ISP moves the prefix, the home's machines hold addresses the baseline
+does not name, and a compromised pod on the worker reaches them on any
+port until the deploy chain has applied `physical` and then `k8s-base`.
+The gateway's daily check reports the move (physical/gateway.md §1.6), and
+the operator approves the deploy. No pod can bring a move about. Closing
+the window would take a deploy that runs on a reading with nobody's
+approval, or a policy on the gateway that admits the cluster VLAN, in
+IPv6, to the home's unique-local addresses alone. That policy would leave
+open the homelab host's leg on the cluster VLAN, which the worker reaches
+on its own link, and the gateway itself.
+
+**That a pod on the worker reaches the gateway's own listeners at its WAN
+address is accepted** by the operator's ruling on the third clause, and it
+answers to the same actor. The application base denies a pod the gateway's
+private addresses, and the baseline its addresses in the delegated prefix.
+The WAN address is in neither, and the controller's predefined policy
+admits the cluster VLAN to every service the gateway answers on
+(physical/gateway.md §4.1). Most of them ask for a sign-in before they
+act, or end the connection. What the others give a pod, by their sockets
+and one small request to each on 2026-12-23, the last item by its sockets
+alone:
+
+-   the resolver answers any query, by no policy of the cluster's, the
+    site's own names included;
+-   the ports a UniFi device announces itself to take the announcement,
+    and nothing is adopted without the operator;
+-   the speed tests let it load the gateway;
+-   the guest portal shows the page a guest has not signed in on;
+-   the system log takes lines it forges, and device discovery, multicast
+    DNS and DHCP take its packets.
+
+None of them was seen to change the gateway or to hand out a secret. The
+port-mapping daemon, which would open a port to the internet, is no part
+of this acceptance. The server LAN's bridge is its one listening
+interface: it answered the server LAN, and took nothing from the worker at
+the WAN address, read over IPv4 on 2026-12-23 and over IPv6 on 2026-12-26.
+
+Closing this would take a rule that names the WAN address, which the ISP
+assigns and no run reads, so it would go stale unseen; or a policy of this
+repository's own on the pair from the cluster VLAN to the gateway, which
+the worker's BGP session rests on.
 
 **That a public name states the worker's global address is accepted** by
 the operator's ruling, and it answers to anyone on the internet (§2.8).

@@ -1,4 +1,4 @@
-"""Addresses read out of another stack's outputs, refused unless they are addresses.
+"""Addresses and networks read out of another stack's outputs, refused unless they are what the reader asked for.
 
 A program that hands an address output to a resource reads it through here,
 and anything a `StackReference` hands back in place of an address
@@ -7,11 +7,15 @@ but an address of the family it needs, stops the run at the read, naming the
 output and what it held and never the value itself. The check runs unknowns
 included, so a preview refuses what an update would.
 
-Two shapes of output are read: one address (`address`), and a mapping from a
-name the producer chose -- a node's -- to one address each
-(`addresses_by_name`). The second refuses an empty mapping too, since an
-elided secret reads back as one and no reader of a set of node addresses wants
-none.
+These shapes of output are read:
+
+-   one address (`address`);
+-   a mapping from a name the producer chose -- a node's -- to one address
+    each (`addresses_by_name`). An empty mapping is refused too, since an
+    elided secret reads back as one and no reader of a set of node addresses
+    wants none;
+-   one network with its prefix length (`network`). An address is refused,
+    since it says nothing of the length.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ __all__ = (
     'UnusableAddressOutput',
     'address',
     'addresses_by_name',
+    'network',
     'usable_address',
     'usable_addresses',
 )
@@ -53,6 +58,11 @@ def address(reference: pulumi.StackReference, output: str, family: Family) -> pu
 def addresses_by_name(reference: pulumi.StackReference, output: str, family: Family) -> pulumi.Output[dict[str, str]]:
     """The output `output` of the referenced stack, refused unless it maps names to IPv`family` addresses."""
     return stack_outputs.read(reference, output, lambda value: usable_addresses(output, family, value))
+
+
+def network(reference: pulumi.StackReference, output: str, family: Family) -> pulumi.Output[str]:
+    """The output `output` of the referenced stack, refused unless it is an IPv`family` network with its prefix length."""
+    return stack_outputs.read(reference, output, lambda value: _usable_network(output, family, value))
 
 
 def usable_address(output: str, family: Family, value: object) -> str:
@@ -82,6 +92,17 @@ def usable_addresses(output: str, family: Family, value: object) -> dict[str, st
     )
 
 
+def _usable_network(output: str, family: Family, value: object) -> str:
+    """`value` if it is an IPv`family` network with its prefix length, else a `ValueError` saying what it is -- never the value itself."""
+    said = _not_a_network(family, value)
+    if said is None:
+        return cast('str', value)
+    raise ValueError(
+        f'the {output!r} output is {said}; an IPv{family} network is read from it, and nothing is declared with '
+        'what it holds'
+    )
+
+
 def _not_addresses(family: Family, value: object) -> str | None:
     """What `value` is, if it does not map names to IPv`family` addresses; `None` if it does."""
     said = stack_outputs.not_a_mapping(value)
@@ -107,3 +128,19 @@ def _not_an_address(family: Family, value: object) -> str | None:
     except ValueError:
         return 'a string that is not an address'
     return None if parsed.version == family else f'an IPv{parsed.version} address'
+
+
+def _not_a_network(family: Family, value: object) -> str | None:
+    """What `value` is, if it is not an IPv`family` network with its prefix length; `None` if it is one."""
+    said = stack_outputs.not_a_string(value)
+    if said is not None:
+        return said
+    text = cast('str', value)
+    # `ipaddress` reads a bare address as a network of that one address.
+    if '/' not in text:
+        return 'a string with no prefix length'
+    try:
+        parsed = ipaddress.ip_network(text)
+    except ValueError:
+        return 'a string that is not a network'
+    return None if parsed.version == family else f'an IPv{parsed.version} network'
