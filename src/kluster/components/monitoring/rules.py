@@ -134,7 +134,10 @@ watch instead (`IMPORTED`). `up`, which vmagent writes for every target, adds
 no job where the selector names none, and an expression that reads no job
 beside it is refused. A recording rule no alert reads adds no job.
 `ScraperDown` is the one alert for every job at once, when no target reports
-at all, and while it holds the per-job alerts hold back (operations.md §6.4).
+at all. The per-job alerts hold back then, and whenever no target on any cloud
+node answers (`CLOUD_NODES_UNREAD`). That is `CloudNodesUnreachable`, `urgent`,
+where the home has the internet, and nothing where it has none, since the
+home's uplink is all that is lost then (operations.md §6.4 and §3).
 
 **Every alert reads kube-state-metrics' series over a range**, so a restart
 of it, which leaves a gap in every one of them, changes no alert's verdict:
@@ -268,16 +271,20 @@ __all__ = (
     'CLAIM_FILLING_SHARE',
     'CLAIM_UNREAD',
     'CLASS_LABEL',
+    'CLOUD_NODES_UNREACHABLE',
+    'CLOUD_NODES_UNREAD',
     'COUNT',
     'DRIVER_REQUESTS',
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
     'HEARTBEAT_TIMER',
+    'HOME_ONLINE_WINDOW',
     'HOST_FAULT_WINDOW',
     'HOST_MEMORY_WINDOW',
     'HOST_RULES',
     'IMPORTED',
     'ISSUE_LEG_CHECK_IN',
+    'ISSUE_LEG_REPEAT',
     'ISSUE_LEG_WINDOW',
     'KIND_LABEL',
     'KUBECONFIG_COPY',
@@ -332,17 +339,23 @@ __all__ = (
 #: The label an alert's tier travels under, and the receiver's routing key.
 TIER_LABEL = 'tier'
 
-#: How often alertmanager repeats each check-in: the cluster's to Home
-#: Assistant, whose timer it restarts, and the issue leg's to the issue
-#: receiver, which rewrites its standing issue.
+#: How often alertmanager repeats the cluster's check-in to Home Assistant,
+#: whose timer it restarts.
 HEARTBEAT_REPEAT = dt.timedelta(minutes=10)
 
+#: How often alertmanager repeats the issue leg's check-in to the issue
+#: receiver, which rewrites its standing issue. Shorter than the cluster's,
+#: since each write is also the reading that the home has the internet, which
+#: `CloudNodesUnreachable` looks for within less than its own wait
+#: (`HOME_ONLINE_WINDOW`).
+ISSUE_LEG_REPEAT = dt.timedelta(minutes=5)
+
 #: How long the issue receiver may complete no write before the issue leg
-#: reads as stopped, and the cluster's check-in stops with it: three of the
+#: reads as stopped, and the cluster's check-in stops with it: several of the
 #: issue leg's check-ins, each of which is a write. A longer window rides out
 #: more of GitHub's own incidents without a push, and reports a dead leg later
 #: (operations.md §4).
-ISSUE_LEG_WINDOW = 3 * HEARTBEAT_REPEAT
+ISSUE_LEG_WINDOW = dt.timedelta(minutes=30)
 
 #: The receiver's count of its writes at GitHub, one series per API and status,
 #: whose `api="issues"` series rises once for each issue it wrote and on no
@@ -609,9 +622,12 @@ def counted(counter: str, window: dt.timedelta, *, up: str) -> str:
     return f'((increase({counter}[{over}]) > 0) unless ({unread} == {last_read}))'
 
 
+#: The issue receiver's count of the writes GitHub answered.
+_ISSUE_LEG_COUNT = f'{_ISSUE_WRITES}{{{JOB_LABEL}="{issues.JOB}", api="issues"}}'
+
 #: The issue receiver's writes within `ISSUE_LEG_WINDOW`.
 _ISSUE_LEG_WRITES = counted(
-    f'{_ISSUE_WRITES}{{{JOB_LABEL}="{issues.JOB}", api="issues"}}',
+    _ISSUE_LEG_COUNT,
     ISSUE_LEG_WINDOW,
     up=f'up{{{JOB_LABEL}="{issues.JOB}"}}',
 )
@@ -639,7 +655,7 @@ HEARTBEAT = AlertRule(
 )
 
 #: The issue leg's check-in: a rule that always fires, which alertmanager
-#: repeats to the issue receiver alone every `HEARTBEAT_REPEAT`. Each repeat is
+#: repeats to the issue receiver alone every `ISSUE_LEG_REPEAT`. Each repeat is
 #: a search and a rewrite of one standing issue in the ops repository, made
 #: with the alerts App's token on the path every alert issue takes, so the
 #: receiver's count of the writes it completed rises with each one while the
@@ -2253,6 +2269,59 @@ SCRAPER_DOWN = AlertRule(
     pending=TARGET_DOWN_PENDING,
 )
 
+#: The targets that say whether vmagent reaches a cloud node: `up` of three
+#: jobs, each with a target on every node there, so no fault of one exporter
+#: reads as a node out of reach. Each writes the `node` its target runs on.
+_CLOUD_TARGETS = (
+    f'up{{{JOB_LABEL}=~"{ETCD_JOB}|{KUBELET_JOB}|{NODE_EXPORTER_JOB}", node=~"{"|".join(conventions.CLOUD_NODES)}"}}'
+)
+
+#: No target on any cloud node answers vmagent, which scrapes from the home
+#: site: every cloud node is cut off from the home, or down, or the home has no
+#: internet. `absent` is the same after vmagent restarts meanwhile: service
+#: discovery asks the API server, and then lists no cloud target. It holds
+#: with no `up` at all too, which is `ScraperDown`.
+CLOUD_NODES_UNREAD = f'max({_CLOUD_TARGETS}) == 0 or absent({_CLOUD_TARGETS})'
+
+#: How far back the home's last answer from the internet is looked for. Longer
+#: than two writes of the issue leg lie apart, which is `ISSUE_LEG_REPEAT`,
+#: alertmanager's group interval, a scrape and a second attempt, so the reading
+#: stands without a break while the home has the internet. Shorter than
+#: `CloudNodesUnreachable` waits, so the last write before an outage does not
+#: carry the alert through its wait.
+HOME_ONLINE_WINDOW = dt.timedelta(minutes=8)
+
+#: The home has the internet: GitHub answered a write of the issue receiver,
+#: which is held at the home site (`issues.CONSTRAINTS`) and reaches GitHub
+#: over the home's uplink, neither through a cloud node nor over KubeSpan. No
+#: such write, or no series, reads as no internet, so an incident of GitHub's
+#: keeps the alert silent too, and so does a restart of vmagent inside the cut,
+#: which then lists no receiver. What pushes then is the cluster's check-in
+#: (`HEARTBEAT`).
+_HOME_ONLINE = f'sum(increase({_ISSUE_LEG_COUNT}[{conventions.duration(HOME_ONLINE_WINDOW)}])) > 0'
+
+#: For ten minutes the home has had the internet and no target on any cloud
+#: node has answered: what is cut is the way between the home and the cloud
+#: nodes, or the nodes are down. No other `urgent` alert is sure to report it,
+#: since each that reads a cloud node reads it through a scrape that fails with
+#: the rest.
+#:
+#: Both stand through the whole wait. So an outage of the whole home raises
+#: nothing, however long it is, and neither do the minutes after it in which
+#: KubeSpan comes back.
+CLOUD_NODES_UNREACHABLE = AlertRule(
+    alert='CloudNodesUnreachable',
+    expr=f'({CLOUD_NODES_UNREAD}) and on() ({_HOME_ONLINE})',
+    tier=Tier.URGENT,
+    subject=None,
+    title='家里连不上云端节点',
+    meaning='家里能上网，但到所有云端节点的内部连接断了：从外面打不开家里的应用，要登录的应用也拒绝外面的人；看云端节点的告警不会响。',
+    first_step='在家里的网络上看工作节点到云端节点的 KubeSpan 连接。',
+    reading=None,
+    playbook=Citation('docs/operations.md', '3'),
+    pending=dt.timedelta(minutes=10),
+)
+
 
 def target_down(job: str) -> AlertRule:
     """The job's targets report nothing: one whose scrape fails, or none listed at all, while some target reports.
@@ -2261,8 +2330,13 @@ def target_down(job: str) -> AlertRule:
     it for a target that leaves service discovery, marking the series stale
     at once (`lib/promscrape/scrapework.go` L333-356 at VictoriaMetrics
     v1.150.0), so the first is `up == 0` and the second `absent`, and either
-    alone misses the other. Neither holds while `ScraperDown` does: every job
-    reports nothing then, and that one alert says so.
+    alone misses the other. Neither is raised while no target on any cloud
+    node answers (`CLOUD_NODES_UNREAD`), when every job with a target there
+    fails, or every job at all: `CloudNodesUnreachable` or `ScraperDown` says
+    so for all of them, and an outage of the whole home is raised by nothing.
+    A fault of the job's own that begins meanwhile is reported once the condition ends, and an alert that
+    already fires resolves with the condition's first evaluation, however short
+    it stands, and fires again `TARGET_DOWN_PENDING` after it.
 
     It is one alert per job, labeled with the job alone, which is its
     identity (operations.md §6.4): the failing branch takes the lowest `up`
@@ -2273,7 +2347,7 @@ def target_down(job: str) -> AlertRule:
     selector = f'up{{{JOB_LABEL}="{job}"}}'
     return AlertRule(
         alert='ScrapeTargetDown',
-        expr=f'(min by ({JOB_LABEL}) ({selector}) == 0 or absent({selector})) unless on() ({SCRAPER_DOWN.expr})',
+        expr=f'(min by ({JOB_LABEL}) ({selector}) == 0 or absent({selector})) unless on() ({CLOUD_NODES_UNREAD})',
         tier=Tier.ROUTINE,
         subject=f'{{{{ $labels.{JOB_LABEL} }}}}',
         title='没有上报监控数据',
@@ -2363,11 +2437,13 @@ def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = Ma
 
 
 def scrape_targets(groups: Sequence[RuleGroup], jobs: Sequence[ScrapeJob]) -> RuleGroup:
-    """The scrape-target family over `groups`: `ScraperDown`, and an alert for each job some alert of them reads."""
+    """The scrape-target family over `groups`: `ScraperDown`, `CloudNodesUnreachable`, and an alert for each job some alert of them reads."""
     records = recorded(groups)
     alerts = [rule for group in groups for rule in group.rules if isinstance(rule, AlertRule)]
     read = {job for rule in alerts for job in inputs(rule.expr, jobs, records)}
-    return RuleGroup('scrape-targets', (SCRAPER_DOWN, *(target_down(job) for job in sorted(read))))
+    return RuleGroup(
+        'scrape-targets', (SCRAPER_DOWN, CLOUD_NODES_UNREACHABLE, *(target_down(job) for job in sorted(read)))
+    )
 
 
 def rule_groups(jobs: Sequence[ScrapeJob]) -> tuple[RuleGroup, ...]:

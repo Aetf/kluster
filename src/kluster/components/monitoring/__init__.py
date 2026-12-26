@@ -12,7 +12,10 @@ Assistant's own address, which no cloud node has a route to (rfc-008 §4.1,
 operations.md §4; `ALERTMANAGER_CONSTRAINTS`), and vmagent scrapes the homelab
 host at its leg on the cluster VLAN, which none has either (`homelab_host`),
 and etcd on every control plane, whose own listener a scraper there would not
-reach (`etcd_scrape_spec`; `VMAGENT_CONSTRAINTS`). Every other pod is free
+reach (`etcd_scrape_spec`; `VMAGENT_CONSTRAINTS`). The issue receiver is held
+there by alertmanager, so that a cut between the home and the cloud nodes
+leaves alertmanager a receiver it reaches (`issues.CONSTRAINTS`). Every other
+pod is free
 (`UNCONSTRAINED`) but the stores and the metrics stores' backup jobs, which the
 stores' claims keep to their nodes (`stores`, `logs`), and the node exporter and
 the log agents, which run on every node they serve, at the class per-node agents
@@ -216,7 +219,7 @@ its count of the writes it completed. Beside it in its pod, the commenter
 run in the `github-sdk` image under the same key, takes alertmanager's posts
 first, relays each to the receiver, and comments once on the issue of each
 recurrence; a check-in is never commented. The rules are `rules.rule_groups`,
-among them the two check-ins, each repeated on a short interval, the
+among them the two check-ins, each repeated on a short interval of its own, the
 cluster's to Home Assistant, which holds only while that count rises, and
 the issue leg's to the issue receiver, and
 the scrape-target family over every job the other alerts read, which reads
@@ -363,7 +366,7 @@ GRAFANA_ADMIN_USER = 'admin'
 
 #: How often alertmanager may send a new notification for the check-in's group,
 #: which bounds how late a repeat is: at most one interval after
-#: `rules.HEARTBEAT_REPEAT` has passed.
+#: its repeat interval has passed.
 HEARTBEAT_GROUP_INTERVAL = dt.timedelta(minutes=1)
 
 #: How often vmalert evaluates every rule. Stated rather than left to the
@@ -1630,8 +1633,8 @@ def webhook_url(webhook_id: str) -> str:
     )
 
 
-def _check_in(alert: rules.AlertRule) -> dict[str, object]:
-    """A check-in's repeat: sent at once and repeated well inside what reads it.
+def _check_in(alert: rules.AlertRule, repeat: dt.timedelta) -> dict[str, object]:
+    """A check-in's repeat: sent at once and repeated every `repeat`, well inside what reads it.
 
     alertmanager sends a repeat on the first group interval after the repeat
     interval has passed.
@@ -1639,7 +1642,7 @@ def _check_in(alert: rules.AlertRule) -> dict[str, object]:
     return {
         'group_wait': '0s',
         'group_interval': conventions.duration(HEARTBEAT_GROUP_INTERVAL),
-        'repeat_interval': conventions.duration(rules.HEARTBEAT_REPEAT),
+        'repeat_interval': conventions.duration(repeat),
         'matchers': [f'alertname="{alert.alert}"'],
     }
 
@@ -1653,8 +1656,8 @@ def receiver_spec() -> dict[str, object]:
     1.  The cluster's check-in goes to Home Assistant, whose timer it
         restarts, on a short repeat.
     2.  An `urgent` alert goes to Home Assistant, which pushes it.
-    3.  The issue leg's check-in goes to the issue receiver, on the same
-        short repeat, which rewrites its standing issue each time.
+    3.  The issue leg's check-in goes to the issue receiver, on a shorter
+        repeat, which rewrites its standing issue each time.
     4.  Every other alert goes to the issue receiver, one notification per
         alert, grouped by every label, so each alert is one issue. This is the
         issue leg, and also the top route's own receiver, so an alert of a
@@ -1689,13 +1692,13 @@ def receiver_spec() -> dict[str, object]:
             'receiver': ISSUE_RECEIVER,
             'group_by': ['...'],
             'routes': [
-                {'receiver': RECEIVER, 'group_by': by_name, **_check_in(rules.HEARTBEAT)},
+                {'receiver': RECEIVER, 'group_by': by_name, **_check_in(rules.HEARTBEAT, rules.HEARTBEAT_REPEAT)},
                 {
                     'receiver': RECEIVER,
                     'group_by': by_name,
                     'matchers': [f'{rules.TIER_LABEL}="{Tier.URGENT.value}"'],
                 },
-                {'receiver': ISSUE_RECEIVER, **_check_in(rules.ISSUE_LEG_CHECK_IN)},
+                {'receiver': ISSUE_RECEIVER, **_check_in(rules.ISSUE_LEG_CHECK_IN, rules.ISSUE_LEG_REPEAT)},
                 # The issue leg.
                 {'receiver': ISSUE_RECEIVER},
             ],

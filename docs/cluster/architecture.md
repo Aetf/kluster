@@ -925,6 +925,9 @@ written by the chain, in the words of a push (operations.md §4).
 rule records as its tier where it is declared
 (`kluster.components.monitoring.rules`, for the cluster's), so that is
 where the tier's members are read. Today they are `NodeNotReady`;
+`CloudNodesUnreachable`, which speaks where the alerts that read the
+cloud nodes cannot, since none of those nodes answers a home that has the
+internet;
 `EtcdNoLeader` where etcd's members show its quorum lost, which is
 `routine` for a member without a leader while the quorum holds;
 `EtcdNoWrites`; `EtcdStoreFilling` past half of etcd's quota, which is
@@ -972,7 +975,7 @@ beside the `urgent` tier's. The issue leg's, `IssueLegCheckIn`, goes to
 the issue receiver alone and rewrites one standing issue in the ops
 repo, so the receiver's count of the writes it completed rises while
 the leg writes. **The issue leg has stopped when the receiver has
-completed no write for 30 minutes**, three of its check-ins, and
+completed no write for 30 minutes**, several of its check-ins, and
 `ClusterCheckIn` holds only while the leg has not stopped
 (`rules.ISSUE_LEG_WINDOW` in `kluster.components.monitoring`): a
 cluster that stops delivering on either leg stops checking in.
@@ -1063,6 +1066,22 @@ producers' shapes:
     `ALERTS` series keep it, and the missed check-in says when to look.
     **When it fires**, the response is its entry in operations.md §4,
     `AlertNotificationsFailing`.
+-   **An outage of the whole home raises no alert, and this is wanted.**
+    Nothing in the cluster is to be repaired for it, and the push from Home
+    Assistant and the issue both leave by the uplink that is gone. An alert about the cloud nodes has a
+    meaning only while the home itself has the internet. vmagent, at the
+    home site, reads an outage as it reads a cut between the home and the
+    cloud, so `CloudNodesUnreachable` holds only while GitHub also answers
+    the issue receiver, which reaches it over the home's uplink, and the
+    alerts for each scrape job hold back in both. So nothing about the
+    cloud nodes waits at alertmanager to be sent once the home is back.
+    What can follow an outage is `AlertNotificationsFailing`, one issue,
+    for the posts that the issue receiver could not write meanwhile, and
+    any alert whose own fault outlasts it. An outage longer than the issue
+    leg's window ends the cluster's check-in too, whose push is lost with
+    the uplink. The gateway keeps the record of
+    the outage (physical/gateway.md §3, "The uplink's own record of a
+    window").
 
 Costs and facts on record:
 

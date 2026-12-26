@@ -198,12 +198,17 @@ classes its objects fall into (§1.2):
     with metrics-server beside it, both in the one monitoring component
     (`components/monitoring`). **The scheduler places it** within one
     stated constraint, the home site for a fact about nodes
-    (declarative/workloads.md §1), which two pods state: alertmanager
+    (declarative/workloads.md §1), which three pods state: alertmanager
     posts to Home Assistant at Home Assistant's own address, and vmagent
     scrapes the homelab host at its leg on the cluster VLAN (below),
     neither of which a cloud node reaches
     ([rfc-008](../rfc/rfc-008-workload-migration.md) §4.1). vmagent
-    states it for its scrape of etcd too (below). Each store,
+    states it for its scrape of etcd too (below). The issue
+    receiver states it by alertmanager, whose posts it takes, and because
+    its writes to GitHub, over the home's uplink, are the reading of
+    `CloudNodesUnreachable` (operations.md §3) that the home has the
+    internet.
+    Each store,
     the two of metrics and the one of logs, is kept
     by its claim to the node the claim binds on, and runs at the held
     priority (item 11), and a metrics store's backup job, which mounts
@@ -219,7 +224,7 @@ classes its objects fall into (§1.2):
     request and a limit of CPU and of memory from
     `components/monitoring/memory.py`, a standing container's from the
     table there and a job's or a restore's beside it, since the scheduler
-    may place every pod but alertmanager's and vmagent's on a cloud node;
+    may place every pod but those three on a cloud node;
     how the figures are sized is nodes.md §4.4. Grafana stays within the plan by
     reading its data sources, the two stores, from its own chart's
     configuration when it starts, which rolls it when they change,
@@ -746,9 +751,12 @@ classes its objects fall into (§1.2):
     family** (operations.md §6.4): a job that reports nothing leaves
     each alert that reads it evaluating over no series, silent rather
     than firing. `ScrapeTargetDown` fires for the job when a target of
-    it fails its scrape or no target of it is listed, and `ScraperDown`
-    when no target of any job reports, which holds the per-job alerts
-    back. The set of jobs is derived from the alerts: the metric names
+    it fails its scrape or no target of it is listed, but holds back while
+    no target on any cloud node answers, from the moment that begins. One
+    alert stands for all the jobs then: `ScraperDown`, when no target of
+    any job reports, or `CloudNodesUnreachable`, `urgent`, when the home
+    has the internet. An outage of the whole home, which is neither, raises
+    nothing (cluster/architecture.md §4.3). The set of jobs is derived from the alerts: the metric names
     each expression selects, a recorded series read through the
     recording rule that writes it, each read from the job its selector
     names or from every scrape job that exports it, and a name no
@@ -774,8 +782,8 @@ classes its objects fall into (§1.2):
     the receiver reads it through the operator's `url_secret`, so the
     whole URL appears in no rendered configuration (rfc-007 §7.3). The
     other is **the issue receiver**, `alertmanager-to-github`, a
-    Deployment and a Service of the component's own, a free pod at
-    `restricted`, which opens or rewrites each alert's one issue in the
+    Deployment and a Service of the component's own, held at the home site
+    and run at `restricted`, which opens or rewrites each alert's one issue in the
     ops repository as the alerts App's installation. The App's key is a
     sealed value too (`conventions.sealed`'s `github-alerts-key` row), the
     one GitHub credential the cluster holds, which the receiver reads

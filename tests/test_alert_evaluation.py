@@ -71,7 +71,13 @@ from kluster import conventions
 from kluster.components.apps import authelia, exim, hath
 from kluster.components.apps.database import drill_job
 from kluster.components.cilium import worker_gua_sync
-from kluster.components.monitoring import EVALUATION_INTERVAL, backup_sizes, homelab_host, issues
+from kluster.components.monitoring import (
+    EVALUATION_INTERVAL,
+    HEARTBEAT_GROUP_INTERVAL,
+    backup_sizes,
+    homelab_host,
+    issues,
+)
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
     BACKUP_SIZE_GROUP,
@@ -86,12 +92,14 @@ from kluster.components.monitoring.rules import (
     CLAIM_FILES,
     CLAIM_UNREAD,
     CLASS_LABEL,
+    CLOUD_NODES_UNREACHABLE,
     DRIVER_REQUESTS,
     HEARTBEAT,
-    HEARTBEAT_REPEAT,
+    HOME_ONLINE_WINDOW,
     HOST_FAULT_WINDOW,
     HOST_MEMORY_WINDOW,
     ISSUE_LEG_CHECK_IN,
+    ISSUE_LEG_REPEAT,
     ISSUE_LEG_WINDOW,
     KIND_LABEL,
     KUBECONFIG_COPY,
@@ -191,6 +199,10 @@ STALE = 'stale'
 
 #: The scrape-target family's per-job alert, by name.
 TARGET_DOWN = target_down('a-job').alert
+
+#: The jobs whose targets on the cloud nodes say whether vmagent reaches them
+#: (`CLOUD_NODES_UNREACHABLE`).
+CLOUD_JOBS = (ETCD_JOB, KUBELET_JOB, NODE_EXPORTER_JOB)
 
 #: The labels every series kube-state-metrics publishes carries beside its own.
 KSM = {JOB_LABEL: KUBE_STATE_METRICS_JOB, 'instance': '10.0.0.1:8080'}
@@ -561,7 +573,7 @@ def alert_channel(group: Group) -> Iterator[Case]:
     alertmanager leaves its count under a new `instance`, beside the old.
     The issue leg's check-in fires always. The cluster's fires while the
     issue receiver's count of its writes rose within `ISSUE_LEG_WINDOW`, one
-    write a `HEARTBEAT_REPEAT` as the issue leg's check-in makes them: it
+    write an `ISSUE_LEG_REPEAT` as the issue leg's check-in makes them: it
     stops a window after the last write, fires again at the next, and reads
     the count across a restart of the receiver as one.
     """
@@ -605,11 +617,11 @@ def alert_channel(group: Group) -> Iterator[Case]:
     )
     leg = ISSUE_LEG_WINDOW
     long = 4 * leg
-    every = [HEARTBEAT_REPEAT * step for step in range(1, long // HEARTBEAT_REPEAT + 1)]
+    every = [ISSUE_LEG_REPEAT * step for step in range(1, long // ISSUE_LEG_REPEAT + 1)]
     yield Case(
         'the issue leg writes at every check-in',
         [series(ISSUE_WRITES, ISSUE_WRITES_LABELS, _writes(every), long)],
-        [Check(time, HEARTBEAT.alert, [check_in]) for time in (HEARTBEAT_REPEAT + MARGIN, leg, 2 * leg, long - MARGIN)],
+        [Check(time, HEARTBEAT.alert, [check_in]) for time in (ISSUE_LEG_REPEAT + MARGIN, leg, 2 * leg, long - MARGIN)],
     )
     last = leg
     resumes = last + 2 * leg
@@ -623,7 +635,7 @@ def alert_channel(group: Group) -> Iterator[Case]:
             Check(resumes + MARGIN, HEARTBEAT.alert, [check_in]),
         ],
     )
-    restarts = last + HEARTBEAT_REPEAT // 2
+    restarts = last + ISSUE_LEG_REPEAT // 2
     moved = {**ISSUE_WRITES_LABELS, 'instance': '10.0.0.6:8080'}
     yield Case(
         'the issue receiver restarts, its count starting over under a new instance',
@@ -638,10 +650,10 @@ def alert_channel(group: Group) -> Iterator[Case]:
             for time in (restarts - MARGIN, restarts + MARGIN, 2 * leg, long - MARGIN)
         ],
     )
-    unread = last + leg + HEARTBEAT_REPEAT
-    read_again = unread + leg + HEARTBEAT_REPEAT
-    written = read_again + HEARTBEAT_REPEAT
-    end = written + HEARTBEAT_REPEAT
+    unread = last + leg + ISSUE_LEG_REPEAT
+    read_again = unread + leg + ISSUE_LEG_REPEAT
+    written = read_again + ISSUE_LEG_REPEAT
+    end = written + ISSUE_LEG_REPEAT
     receiver = {key: ISSUE_WRITES_LABELS[key] for key in (JOB_LABEL, 'instance')}
     yield Case(
         'the issue leg stops writing before the scrapes of the receiver fail for a while, and writes again after',
@@ -653,8 +665,8 @@ def alert_channel(group: Group) -> Iterator[Case]:
                 {
                     **_writes([t for t in every if t <= last]),
                     unread: STALE,
-                    read_again: last // HEARTBEAT_REPEAT,
-                    written: last // HEARTBEAT_REPEAT + 1,
+                    read_again: last // ISSUE_LEG_REPEAT,
+                    written: last // ISSUE_LEG_REPEAT + 1,
                 },
                 end,
             ),
@@ -3464,12 +3476,13 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
 
 
 def scrape_targets(group: Group) -> Iterator[Case]:
-    """Each watched job's scrape failing, leaving discovery and never reporting; vmagent stopping; and restarts.
+    """Each watched job's scrape failing, leaving discovery and never reporting; vmagent stopping; restarts; and the cloud nodes cut off.
 
     The jobs are the ones the declared family watches, read off its rules, and
-    each has a target of its own. The cases that need one job of them take the
-    first. Both alerts are timed by `TARGET_DOWN_PENDING`, which each rule
-    of the family is declared to wait out. A job is one alert carrying the job
+    each has a target of its own, on a cloud node for each of `CLOUD_JOBS`.
+    The cases that need one job of them take the first. `ScraperDown` and the
+    per-job alerts are timed by `TARGET_DOWN_PENDING`, which each is declared
+    to wait out. A job is one alert carrying the job
     alone, however many of its targets fail and whichever way.
     """
     scraper = group.rule(SCRAPER_DOWN.alert)
@@ -3481,7 +3494,8 @@ def scrape_targets(group: Group) -> Iterator[Case]:
     stops = _minutes(10)
 
     def up(job: str, points: Mapping[dt.timedelta, Point], instance: str | None = None) -> Series:
-        return series('up', {JOB_LABEL: job, 'instance': instance or instances[job]}, points, until)
+        node = {'node': conventions.CLOUD_NODES[0]} if job in CLOUD_JOBS else {}
+        return series('up', {JOB_LABEL: job, 'instance': instance or instances[job], **node}, points, until)
 
     def healthy(*skip: str) -> list[Series]:
         return [up(job, {start: 1}) for job in jobs if job not in skip]
@@ -3493,10 +3507,14 @@ def scrape_targets(group: Group) -> Iterator[Case]:
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, TARGET_DOWN) for time in at]
 
+    in_reach = Check(until - MARGIN, CLOUD_NODES_UNREACHABLE.alert)
+    # The home on the internet until every scrape stops.
+    written = series(ISSUE_WRITES, ISSUE_WRITES_LABELS, {**_writes([stops / 2, stops - MARGIN]), stops: None}, until)
+
     yield Case(
         'every target reports',
         healthy(),
-        [*quiet(stops, until - MARGIN), Check(until - MARGIN, scraper['alert'])],
+        [*quiet(stops, until - MARGIN), Check(until - MARGIN, scraper['alert']), in_reach],
     )
     for job in jobs:
         yield Case(
@@ -3506,6 +3524,7 @@ def scrape_targets(group: Group) -> Iterator[Case]:
                 *quiet(stops + pending - MARGIN),
                 down(job, at=stops + pending + MARGIN),
                 Check(stops + pending + MARGIN, scraper['alert']),
+                in_reach,
             ],
         )
         yield Case(
@@ -3536,21 +3555,26 @@ def scrape_targets(group: Group) -> Iterator[Case]:
     )
     yield Case(
         "vmagent stops: every target's series ends with no marker, within one scrape of one another",
-        [up(job, {start: 1, stops + SCRAPE_INTERVAL * (index % 2): None}) for index, job in enumerate(jobs)],
+        [
+            *(up(job, {start: 1, stops + SCRAPE_INTERVAL * (index % 2): None}) for index, job in enumerate(jobs)),
+            written,
+        ],
         [
             *quiet(*(stops + _minutes(m) for m in (4, 5, 6, 7, 10, 15, 20))),
             Check(stops + step + pending - 2 * MARGIN, scraper['alert']),
             Check(stops + step + pending + 2 * MARGIN, scraper['alert'], [Alert(scraper)]),
             Check(until - MARGIN, scraper['alert'], [Alert(scraper)]),
+            in_reach,
         ],
     )
     yield Case(
         'every target leaves service discovery at once',
-        [up(job, {start: 1, stops: STALE}) for job in jobs],
+        [*(up(job, {start: 1, stops: STALE}) for job in jobs), written],
         [
             *quiet(*(stops + _minutes(m) for m in (1, 4, 6, 10))),
             Check(stops + pending - MARGIN, scraper['alert']),
             Check(stops + pending + MARGIN, scraper['alert'], [Alert(scraper)]),
+            in_reach,
         ],
     )
     yield Case(
@@ -3577,6 +3601,134 @@ def scrape_targets(group: Group) -> Iterator[Case]:
         f"{first}: the target's scrape fails for less than the pending",
         [*healthy(first), up(first, {start: 1, stops: 0, stops + pending - MARGIN: 1})],
         quiet(*(stops + _minutes(m) for m in (2, 4, 5, 6, 10))),
+    )
+    yield from _cloud_nodes_cut_off(group, jobs)
+
+
+def _cloud_nodes_cut_off(group: Group, jobs: Sequence[str]) -> Iterator[Case]:
+    """Every cloud node out of vmagent's reach, with the home on the internet and without it, one of them alone, and all for less than the alert waits.
+
+    Every watched job has a target on each cloud node and one at home, which
+    answers throughout, so a job's own alert is due in each case but for what
+    holds it back. The home is on the internet while the issue receiver writes,
+    and its writes lie as far apart as they come: the check-in's repeat, the
+    group interval after it, and a minute for a second attempt.
+    """
+    cut_off = group.rule(CLOUD_NODES_UNREACHABLE.alert)
+    alert = cut_off['alert']
+    pending = _pending(cut_off)
+    start = dt.timedelta(0)
+    cut = _minutes(14)
+    until = cut + _minutes(80)
+    apart = ISSUE_LEG_REPEAT + HEARTBEAT_GROUP_INTERVAL + _minutes(1)
+
+    def targets(cloud: Mapping[str, Mapping[dt.timedelta, Point]]) -> list[Series]:
+        nodes = {**{node: {start: 1} for node in conventions.ALL_NODES}, **cloud}
+        return [
+            series('up', {JOB_LABEL: job, 'instance': f'{node}:{job}', 'node': node}, points, until)
+            for node, points in nodes.items()
+            for job in jobs
+        ]
+
+    def every(points: Mapping[dt.timedelta, Point]) -> list[Series]:
+        return targets(dict.fromkeys(conventions.CLOUD_NODES, points))
+
+    def online(*spells: tuple[dt.timedelta, dt.timedelta], ends: Mapping[dt.timedelta, Point] | None = None) -> Series:
+        """The receiver's count, with a write at the start of each spell and every `apart` after it, to the spell's end.
+
+        `ends` is where the series itself ends, if it does.
+        """
+        at = [begins + apart * n for begins, last in spells for n in range((last - begins) // apart + 1)]
+        points: dict[dt.timedelta, Point] = {**_writes([time + SCRAPE_INTERVAL for time in at]), **(ends or {})}
+        return series(ISSUE_WRITES, ISSUE_WRITES_LABELS, points, until)
+
+    def minutes(begins: dt.timedelta, ends: dt.timedelta) -> list[dt.timedelta]:
+        return [begins + _minutes(m) for m in range((ends - begins) // _minutes(1) + 1)]
+
+    def held_back(begins: dt.timedelta) -> list[Check]:
+        return [Check(time, TARGET_DOWN) for time in minutes(begins, until)]
+
+    def silent(begins: dt.timedelta, ends: dt.timedelta) -> list[Check]:
+        return [Check(time, alert) for time in minutes(begins, ends)]
+
+    def firing(begins: dt.timedelta, ends: dt.timedelta) -> list[Check]:
+        return [Check(time, alert, [Alert(cut_off)]) for time in minutes(begins, ends)]
+
+    always = online((start, until))
+    back = cut + _minutes(40)
+    yield Case(
+        'every cloud node is cut off, and back',
+        [*every({start: 1, cut: 0, back: 1}), always],
+        [
+            *held_back(cut),
+            *silent(cut, cut + pending - MARGIN),
+            *firing(cut + pending + MARGIN, back - MARGIN),
+            Check(back + MARGIN, alert),
+        ],
+    )
+    unlisted = cut + pending + _minutes(5)
+    yield Case(
+        'every cloud node is cut off, and vmagent, restarted, finds no target but the homelab host',
+        [
+            *targets(
+                {
+                    **{node: {start: 1, cut: 0, unlisted: STALE} for node in conventions.CLOUD_NODES},
+                    conventions.HOMELAB_NODE: {start: 1, unlisted: STALE},
+                }
+            ),
+            series('up', {JOB_LABEL: homelab_host.JOB, 'instance': 'the-host:9100'}, {start: 1}, until),
+            online((start, unlisted), ends={unlisted: STALE}),
+        ],
+        [
+            *held_back(cut),
+            Check(cut + pending - MARGIN, alert),
+            *firing(cut + pending + MARGIN, unlisted - MARGIN),
+            *silent(unlisted + HOME_ONLINE_WINDOW + 2 * MARGIN, until),
+        ],
+    )
+    yield Case(
+        'one cloud node is cut off',
+        [*targets({conventions.CLOUD_NODES[0]: {start: 1, cut: 0}}), always],
+        [
+            Check(until - MARGIN, alert),
+            Check(
+                cut + TARGET_DOWN_PENDING + MARGIN,
+                TARGET_DOWN,
+                [Alert(group.rule(TARGET_DOWN, **{JOB_LABEL: job}), {JOB_LABEL: job}, job) for job in jobs],
+            ),
+        ],
+    )
+    short = cut + TARGET_DOWN_PENDING + MARGIN
+    yield Case(
+        'every cloud node is cut off for less than the alert waits',
+        [*every({start: 1, cut: 0, short: 1}), always],
+        [*held_back(cut), *silent(cut, cut + pending + MARGIN)],
+    )
+    returns = cut + _minutes(40)
+    yield Case(
+        'the whole home is offline from the moment of a write on, and KubeSpan is back some minutes after the internet',
+        [*every({start: 1, cut: 0, returns + _minutes(6): 1}), online((start, cut), (returns, until))],
+        [*held_back(cut), *silent(cut, until)],
+    )
+    yield Case(
+        'the whole home is offline, and the cloud nodes stay cut off once it has the internet again',
+        [*every({start: 1, cut: 0}), online((start, cut), (returns, until))],
+        [
+            *held_back(cut),
+            *silent(cut, returns + pending - MARGIN),
+            *firing(returns + pending + 2 * MARGIN, until - MARGIN),
+        ],
+    )
+    stops, resumes = cut + _minutes(21), cut + _minutes(45)
+    yield Case(
+        'every cloud node is cut off, and GitHub answers no write for a while',
+        [*every({start: 1, cut: 0}), online((start, stops), (resumes, until))],
+        [
+            *held_back(cut),
+            *firing(cut + pending + MARGIN, stops + HOME_ONLINE_WINDOW - MARGIN),
+            *silent(stops + HOME_ONLINE_WINDOW + 2 * MARGIN, resumes + pending - MARGIN),
+            *firing(resumes + pending + 2 * MARGIN, until - MARGIN),
+        ],
     )
 
 
@@ -4710,9 +4862,8 @@ def _application_targets(group: Group) -> Iterator[Case]:
     """The application's job reporting, its target's scrape failing, and no target of it ever reporting.
 
     The job is the one the group's `ScrapeTargetDown` watches, read off the
-    declared rule. Another job's target reports throughout, as some target of
-    the cluster's does: with no `up` at all, `ScraperDown` holds, and the
-    alert holds back for it.
+    declared rule. A cloud node's kubelet reports throughout, since the alert
+    holds back while no target of a cloud node answers.
     """
     rule = group.rule(TARGET_DOWN)
     job = rule['labels'][JOB_LABEL]
@@ -4721,7 +4872,12 @@ def _application_targets(group: Group) -> Iterator[Case]:
     until = _minutes(20)
     start = dt.timedelta(0)
     stops = _minutes(5)
-    elsewhere = series('up', {JOB_LABEL: 'another-job', 'instance': '10.0.0.2:8080'}, {start: 1}, until)
+    elsewhere = series(
+        'up',
+        {JOB_LABEL: KUBELET_JOB, 'instance': '10.0.0.2:10250', 'node': conventions.CLOUD_NODES[0]},
+        {start: 1},
+        until,
+    )
 
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, TARGET_DOWN) for time in at]

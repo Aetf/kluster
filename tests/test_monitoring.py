@@ -81,6 +81,7 @@ from kluster.components.monitoring import (
 )
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
+    CLOUD_NODES_UNREAD,
     HEARTBEAT,
     HEARTBEAT_TIMER,
     ISSUE_LEG_CHECK_IN,
@@ -1765,7 +1766,7 @@ def test_every_reading_has_a_panel_computing_it_and_an_earlier_period_from_the_h
 
 # -- The scrape-target family -------------------------------------------------------
 
-#: The scrape-target family's two alerts, by name.
+#: The scrape-target family's alert on a job, by name.
 TARGET_DOWN = target_down('a-job').alert
 
 
@@ -1774,7 +1775,7 @@ def _scrape_jobs() -> tuple[ScrapeJob, ...]:
 
 
 def _family(declared: Sequence[Mapping[str, Any]]) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
-    """The declared rules split in two: the scrape-target family's, and every other."""
+    """The declared rules split in two: `ScraperDown` and the scrape-target family's alert on each job, and every other."""
     family = {SCRAPER_DOWN.alert, TARGET_DOWN}
     return [rule for rule in declared if rule['alert'] in family], [
         rule for rule in declared if rule['alert'] not in family
@@ -1935,7 +1936,9 @@ def test_every_job_an_alerting_rule_reads_has_a_target_alert_and_no_other_job_ha
     assert sorted(watched) == sorted(read)
     for rule in watching:
         if rule['alert'] == TARGET_DOWN:
-            named = {selector.jobs for selector in selectors(rule['expr']) if selector.jobs is not None}
+            # The condition that holds every target alert back alike reads jobs of its own, which this alert does not watch.
+            own = rule['expr'].replace(CLOUD_NODES_UNREAD, 'vector(0)')
+            named = {selector.jobs for selector in selectors(own) if selector.jobs is not None}
             assert named == {frozenset({rule['labels'][JOB_LABEL]})}, rule['expr']
 
 

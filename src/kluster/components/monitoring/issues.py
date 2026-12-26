@@ -63,8 +63,11 @@ an error; on a rewrite it carries the search's status rather than the
 write's. vmagent scrapes it on the receiver's own port under `JOB`
 (`SCRAPE_ENDPOINT`).
 
-It is a free pod: it reaches alertmanager's posts as a Service and GitHub over
-the cluster's egress, from any node. It runs at `restricted`: the receiver as
+It is held at the home site (`CONSTRAINTS`), where alertmanager is: its posts
+reach the receiver while the home is cut off from the cloud nodes, and since
+the receiver reaches GitHub over the home's own uplink, a write that GitHub
+answered is the reading that the home has the internet
+(`rules.HOME_ONLINE_WINDOW`). It runs at `restricted`: the receiver as
 its image's own user, which is no root, and the commenter as
 `COMMENTER_USER`, since its image's user is root.
 """
@@ -81,7 +84,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.monitoring import memory
 from kluster.lib import templates
-from kluster.lib.k8s import UNCONSTRAINED, restricted_container, restricted_pod
+from kluster.lib.k8s import at_home, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 
 __all__ = (
@@ -90,6 +93,7 @@ __all__ = (
     'BODY_TEMPLATE',
     'COMMENTER_PORT_NAME',
     'COMMENTER_USER',
+    'CONSTRAINTS',
     'JOB',
     'KEY_VARIABLE',
     'LABELS',
@@ -126,6 +130,15 @@ RECEIVER_PORT_NAME = 'receiver'
 
 #: The job its series carry, stated by the scrape's relabeling (`SCRAPE_ENDPOINT`).
 JOB = NAME
+
+#: The receiver's constraints: the home site, by either of two requirements.
+CONSTRAINTS = at_home(
+    'takes the posts of alertmanager, which is held at the home site (`ALERTMANAGER_CONSTRAINTS`), '
+    'and has to be reached by it while the home is cut off from the cloud nodes',
+) & at_home(
+    "reaches GitHub over the home's uplink, so that its writes say whether the home has the internet "
+    '(`rules.HOME_ONLINE_WINDOW`)',
+)
 
 #: The variable the receiver reads the App's private key from.
 KEY_VARIABLE = 'ATG_GITHUB_APP_PRIVATE_KEY'
@@ -281,7 +294,7 @@ def pod_spec(
     return k8s.core.v1.PodSpecArgs(
         automount_service_account_token=False,
         enable_service_links=False,
-        **UNCONSTRAINED.pod_fields(),
+        **CONSTRAINTS.pod_fields(),
         security_context=restricted_pod(),
         containers=[
             k8s.core.v1.ContainerArgs(

@@ -16,7 +16,7 @@ job's container is no row: its resources are declared here beside the rows
 `SNAPSHOT_STEP`, and `VMRESTORE` for the restore that runs ahead of each
 store).
 Every container carries a request and a limit of both, since the scheduler
-may place any of these pods on a cloud node (workloads.md §1), each built as
+may place most of these pods on a cloud node (workloads.md §1), each built as
 `kluster.lib.k8s.Resources` on the basis it rests on. How the figures are
 sized, and the memory monitoring is planned to take at the home site, are
 nodes.md §4.4.
