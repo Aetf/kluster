@@ -70,8 +70,8 @@ BETWEEN = dt.datetime(2026, 12, 13, 18, 30, 0, tzinfo=dt.UTC)
 STARTS_AT = '2026-12-14T02:50:13.123456789Z'
 START = dt.datetime(2026, 12, 14, 2, 50, 13, tzinfo=dt.UTC)
 
-SUMMARY = 'hath/hath-0/hath: restarting'
-READING = '3 restarts in 2 h'
+SUMMARY = 'hath/hath-0/hath 容器反复重启'
+READING = '2 小时内重启 3 次'
 
 
 def payload(
@@ -92,6 +92,8 @@ def payload(
     }
     annotations = {
         'summary': SUMMARY,
+        'meaning': '这个容器 2 小时内重启了不止一次，它的服务时有时无。',
+        'first_step': '看 pod 的事件和上一次运行的日志。',
         'reading': READING,
         'playbook': 'docs/operations.md §13.1',
         'playbook_url': 'https://example.invalid/docs/operations.md#131',
@@ -127,11 +129,13 @@ def rendered(post: dict[str, Any]) -> str:
     start = dt.datetime.fromisoformat(alert['startsAt'])
     labels = ''.join(f'- `{name}`: `{value}`\n' for name, value in sorted(post['commonLabels'].items()))
     return (
-        f'{annotations["summary"]} · {annotations["reading"]}\n\n'
-        f'Started at {start:%Y-%m-%d %H:%M} UTC.\n\n'
-        f'Playbook: [{annotations["playbook"]}]({annotations["playbook_url"]})\n\n'
+        f'**{annotations["summary"]}**\n\n'
+        f'{annotations["meaning"]}\n\n'
+        f'**先做**：{annotations["first_step"]}\n\n'
+        f'{annotations["reading"]} · 开始于 {start:%Y-%m-%d %H:%M} UTC · '
+        f'[处理步骤 §13.1]({annotations["playbook_url"]})\n\n'
         f'{commenter.firing_marker(start)}\n\n'
-        f'Labels:\n\n{labels}'
+        f'标签：\n\n{labels}'
         f'\n<!-- (UNIQUE ALERT ID, DO NOT MODIFY: {commenter.alert_id(post["groupLabels"])} ) -->\n'
     )
 
@@ -263,7 +267,7 @@ def github(app_key: rsa.RSAPrivateKey) -> Generator[tuple[GitHub, str]]:
                 'number': issue.number,
                 'url': url,
                 'comments_url': f'{url}/comments',
-                'title': f'{SUMMARY} (ContainerRestartLoop)',
+                'title': f'{SUMMARY}（ContainerRestartLoop）',
                 'state': 'open',
                 'body': issue.body,
                 'comments': len(issue.comments),
@@ -449,8 +453,8 @@ def test_a_recurrence_is_relayed_and_commented_once_with_the_head_of_the_body(
     The receiver is posted what alertmanager posted, at the same path and
     query and as the same type, which is not the one the commenter assumes
     of a post that names none. The comment is the body the receiver wrote up
-    to and including the firing's marker: the summary and the reading, the
-    start and the playbook, without the receiver's hash line.
+    to and including the firing's marker, so what the alert says and its
+    playbook, without the receiver's hash line.
     """
     held, _ = github
     issue = _opened_earlier(held)
@@ -464,7 +468,8 @@ def test_a_recurrence_is_relayed_and_commented_once_with_the_head_of_the_body(
     (comment,) = issue.comments
     marker = commenter.firing_marker(START)
     assert issue.body.startswith(comment)
-    assert comment.startswith(f'{SUMMARY} · {READING}')
+    assert SUMMARY in comment
+    assert READING in comment
     assert comment.endswith(marker)
     assert commenter.alert_id(firing['groupLabels']) not in comment
 

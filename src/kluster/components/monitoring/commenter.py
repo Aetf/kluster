@@ -45,7 +45,7 @@ logs what came of it, naming the alert, its start and the issue.
 the second, in UTC, which the issue's body template renders as a hidden line
 after the playbook (`firing_marker`); a repeat of one firing carries the same
 start. The comment is the body up to and including that line, so it carries
-the summary, the reading, the start and the playbook, and ends before the
+what the alert says, its start and its playbook, and ends before the
 receiver's hash line, the hidden line holding the hash.
 
 **Posts are served one at a time**, so a check never races the comment of
