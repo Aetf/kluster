@@ -1049,11 +1049,6 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     -   **No standby**: a second instance would share the first's site,
         node and disk, so durability is the archive, and the drill is
         what proves it.
-    -   **A migrated database** lands from the legacy store it is
-        handed (`LegacyStore`), through the legacy credential ported as
-        it is, and archives to the databases' bucket from then on. The
-        legacy store is its origin until its cut, which waits for a base
-        backup of its own, and its own archive after it.
     -   **The drill**: a CronJob beside each database recovers a
         throwaway cluster from the newest base backup in the archive
         and the WAL after it, checks that it left recovery and holds

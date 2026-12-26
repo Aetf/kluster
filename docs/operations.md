@@ -6208,7 +6208,9 @@ With the setup above:
     archive as its origin (declarative/workloads.md §4), and `make-again`
     runs from a checkout at that merge, once its chain has ended. Where it
     holds none, there is nothing of its own to recover, and the database
-    lands again as it first did (cluster/storage.md §5).
+    lands again from nothing, with `Empty` as its origin
+    (declarative/workloads.md §4), once what its path still lists is hidden
+    (cluster/storage.md §5).
 
     **A database that still answers** is made again to take it off a node
     that is to go, or to a claim of another class. Deleting the `Cluster`

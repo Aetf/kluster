@@ -503,14 +503,11 @@ per-app number:
         on: a recovery of what the archive it writes holds, which
         alone skips barman's check that the path is empty. What is read
         after such a recovery, before the application is let back, is in
-        cluster/storage.md §5. A land takes
-        one of the other two and keeps the check: `Empty`, with the
-        application's SQL, for a database that starts from nothing; and
-        `LegacyStore` for a migrated one until its cut, which names the
-        legacy `gs://` store, the legacy server name, and the legacy
-        credential's data key and ciphertext, ported as it is. The operator
-        reads it only as it makes the database, so a change of it leaves a
-        running one as it is (cluster/storage.md §5).
+        cluster/storage.md §5. A land takes `Empty`, which starts from
+        nothing, with the application's SQL, and keeps the check. The
+        operator reads the origin only as it makes the database, so a
+        change of it leaves a running one as it is (cluster/storage.md
+        §5).
     -   **A database names the architecture its data directory is
         written on, for its life. It moves to another only by a logical
         copy into a database landed there.** PostgreSQL restores

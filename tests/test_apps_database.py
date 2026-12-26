@@ -51,7 +51,6 @@ from kluster.components.apps.database import (
     DRILL_POLICY,
     Drill,
     Empty,
-    LegacyStore,
     OwnArchive,
     database,
     drill_admission,
@@ -101,14 +100,6 @@ RESOURCES = Resources(Memory(request=256, limit=512), Cpu(request=100, limit=100
 #: The application's constraints, which its database is handed.
 CONSTRAINTS = at_home('mounts something only the home site reaches')
 
-#: The legacy store a migrated database recovers from, as the land hands it.
-LEGACY = LegacyStore(
-    destination_path='gs://legacy-photos-backup',
-    server_name='photos-db-1a2b3c',
-    key='gcs_credentials',
-    ciphertext='AgB-ported-photos',
-)
-
 
 def writer_key_data(namespace: str) -> dict[str, str]:
     """The ciphertext a namespace's writer key holds, naming the namespace."""
@@ -143,7 +134,7 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """An empty database, a migrated one, one of its own archive, a free one, two in one namespace, and the drills' policy."""
+    """An empty database, one of its own archive, a free one, two in one namespace, and the drills' policy."""
     monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         declare(
@@ -153,7 +144,6 @@ async def declared() -> Recorder:
             parameters={'cron.database_name': 'app'},
             origin=Empty(application_sql=('CREATE EXTENSION pg_cron;',)),
         )
-        declare('photos', 'photos', origin=LEGACY)
         declare('standing', 'standing', origin=OwnArchive())
         declare('free', 'free', constraints=UNCONSTRAINED, architecture='arm64')
         declare('pair-a', 'pair', 'alpha')
@@ -264,38 +254,13 @@ def test_a_class_that_keeps_nothing_has_no_window() -> None:
 # -- The bootstrap ----------------------------------------------------------------------
 
 
-def test_a_migrated_database_recovers_from_the_store_it_is_handed_and_archives_to_the_bucket(
-    declared: Recorder,
-) -> None:
-    """The legacy store is read once, through its ported credential, and nothing is written back to it."""
-    cluster = the_one(declared, CLUSTER, namespace='photos')
-    recovery = cluster['spec']['bootstrap']['recovery']
-    (source,) = (it for it in cluster['spec']['externalClusters'] if it['name'] == recovery['source'])
-    legacy = the_one(declared, OBJECT_STORE, source['plugin']['parameters']['barmanObjectName'], namespace='photos')
-    credential = legacy['spec']['configuration']['googleCredentials']['applicationCredentials']
-    sealed = the_one(declared, SEALED_SECRET, credential['name'], namespace='photos')
-    written = archive_path(declared, 'photos', archiver(cluster))
-
-    assert 'initdb' not in cluster['spec']['bootstrap']
-    assert legacy['spec']['configuration']['destinationPath'] == LEGACY.destination_path
-    assert source['plugin']['parameters']['serverName'] == LEGACY.server_name
-    assert sealed['spec']['encryptedData'] == {LEGACY.key: LEGACY.ciphertext}
-    assert credential['key'] == LEGACY.key
-    assert recovery['database'] == recovery['owner'] == 'app'
-    assert written.startswith(
-        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.repo_path(conventions.BackupFamily.BARMAN, "photos")}'
-    )
-    assert not written.startswith(LEGACY.destination_path)
-
-
-def test_a_database_that_migrates_nothing_is_initialized_with_its_sql(declared: Recorder) -> None:
+def test_a_database_that_lands_is_initialized_with_its_sql(declared: Recorder) -> None:
     cluster = the_one(declared, CLUSTER, namespace='ledger')
     initdb = cluster['spec']['bootstrap']['initdb']
 
     assert 'externalClusters' not in cluster['spec']
     assert initdb['database'] == initdb['owner'] == 'app'
     assert initdb['postInitApplicationSQL'] == ['CREATE EXTENSION pg_cron;']
-    assert in_namespace(declared, OBJECT_STORE, 'ledger') == [the_one(declared, OBJECT_STORE, namespace='ledger')]
 
 
 #: The annotation under which barman archives into a path that lists an
@@ -323,10 +288,9 @@ def test_a_database_of_its_own_archive_recovers_from_where_it_archives_and_skips
     assert skips_the_check(cluster)
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
-def test_a_database_that_lands_keeps_the_check_for_an_empty_archive(declared: Recorder, namespace: str) -> None:
+def test_a_database_that_lands_keeps_the_check_for_an_empty_archive(declared: Recorder) -> None:
     """An archive already at its path is another database's, which a land would write its own history into."""
-    assert not skips_the_check(the_one(declared, CLUSTER, namespace=namespace))
+    assert not skips_the_check(the_one(declared, CLUSTER, namespace='ledger'))
 
 
 def instance_pod(spec: Mapping[str, Any]) -> dict[str, Any]:
@@ -398,7 +362,7 @@ def test_the_drills_pod_states_its_applications_constraints_and_no_hold(declared
     assert CONSTRAINTS.pod_fields_json().items() <= spec.items()
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
 def test_a_database_and_its_drill_hold_one_instance_with_no_disruption_budget(
     declared: Recorder, namespace: str
 ) -> None:
@@ -408,7 +372,7 @@ def test_a_database_and_its_drill_hold_one_instance_with_no_disruption_budget(
         assert spec['enablePDB'] is False
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
 def test_every_store_holds_the_plugins_sidecar_to_a_cpu_limit(declared: Recorder, namespace: str) -> None:
     """The sidecar runs in every instance and every recovery, on a cloud node beside etcd too."""
     stores = in_namespace(declared, OBJECT_STORE, namespace)
@@ -438,7 +402,7 @@ def _api_denied(monitor: Recorder, namespace: str, labels: Mapping[str, str]) ->
     return False
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
 def test_the_instances_and_the_drills_pods_reach_the_api_in_a_namespace_declaring_its_clients(
     declared: Recorder, namespace: str
 ) -> None:
@@ -452,7 +416,7 @@ def test_the_instances_and_the_drills_pods_reach_the_api_in_a_namespace_declarin
         assert not _api_denied(declared, namespace, labels), labels
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
 def test_the_operator_reaches_every_instance_on_the_status_port_alone(declared: Recorder, namespace: str) -> None:
     """The namespace's default-deny admits no other namespace, and the operator reads each instance's status."""
     instances = the_one(declared, CLUSTER, namespace=namespace)['spec']['inheritedMetadata']['labels']
@@ -477,7 +441,7 @@ def test_the_operator_reaches_every_instance_on_the_status_port_alone(declared: 
 # -- The drill ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos', 'standing'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
 def test_the_drill_recovers_the_databases_instance_from_its_archive_and_archives_nowhere(
     declared: Recorder, namespace: str
 ) -> None:
@@ -551,7 +515,7 @@ def _threshold(expr: str) -> dt.timedelta:
     return dt.timedelta(**{unit: int(found[1])})
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
 def test_the_drills_rules_watch_the_cronjob_declared_beside_them(declared: Recorder, namespace: str) -> None:
     """A drill that stops running or fails raises an alert, held to the CronJob declared beside it.
 
@@ -577,7 +541,7 @@ def test_the_drills_rules_watch_the_cronjob_declared_beside_them(declared: Recor
         assert selector in rule['expr'], rule['expr']
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+@pytest.mark.parametrize('namespace', ['ledger', 'standing'])
 def test_the_drill_runs_as_its_job_of_the_scheduled_job_family(declared: Recorder, namespace: str) -> None:
     """The job the family's rules read is the CronJob declared: its name, its deadline, its starting deadline."""
     row = drill_job(namespace, the_one(declared, CLUSTER, namespace=namespace)['metadata']['name'])
@@ -646,11 +610,6 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
 def test_what_a_database_cannot_be_is_refused_before_anything_is_declared(overrides: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         _refused(**overrides)
-
-
-def test_a_legacy_store_its_google_credential_cannot_read_is_refused() -> None:
-    with pytest.raises(ValueError):
-        _ = LegacyStore(destination_path='s3://elsewhere', server_name='a', key='k', ciphertext='v')
 
 
 def test_a_database_handed_another_row_than_its_namespaces_barman_writer_key_is_refused() -> None:

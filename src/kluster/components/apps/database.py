@@ -34,19 +34,17 @@ a `Database`, how the application reaches it, and emits:
     than the class allows raises `BackupStale`. The plugin's
     sidecar in each instance and each recovery is held to
     `SIDECAR_RESOURCES`, and tries a request the bucket does not answer again
-    (`_STORE_RETRIES`). **The server name is the database's name**, at every
-    origin.
+    (`_STORE_RETRIES`). **The server name is the database's name.**
 -   **Its bootstrap, by its origin** (`Origin`): what the database starts
-    from each time its `Cluster` is made. `Empty` is a land from nothing;
-    `LegacyStore` a migrated database's land, a recovery from the legacy
-    store with its ported credential; `OwnArchive` a recovery from the
-    archive above, the form a database stands in from its first completed
-    base backup on. CloudNativePG reads the bootstrap only as it makes the
-    database, so a changed origin leaves a running one as it is. barman
-    archives a new cluster only into a server's path that lists no archive:
-    both origins of a land keep that check, so a land retried after a revert
-    archives there once its rollback has hidden the first land's (rfc-008
-    §3.6, cluster/storage.md §5), and `OwnArchive` alone skips it.
+    from each time its `Cluster` is made. `Empty` is a land, which starts
+    from nothing; `OwnArchive` a recovery from the archive above, the form a
+    database stands in from its first completed base backup on. CloudNativePG
+    reads the bootstrap only as it makes the database, so a changed origin
+    leaves a running one as it is. barman archives a new cluster only into a
+    server's path that lists no archive: a land keeps that check, so one
+    retried after a revert archives there once its rollback has hidden the
+    first land's (rfc-008 §3.6, cluster/storage.md §5), and `OwnArchive`
+    skips it.
 -   **Its restore drill**: a CronJob that recovers a throwaway cluster from
     the newest backup in the bucket, checks that it has left recovery and
     that its rows and extensions are there, and deletes it, monthly
@@ -143,7 +141,6 @@ __all__ = (
     'Database',
     'Drill',
     'Empty',
-    'LegacyStore',
     'Origin',
     'OwnArchive',
     'barman_schedule',
@@ -269,8 +266,6 @@ _TOLERATED: Mapping[str, tuple[str, ...]] = {'annotations': (_LAST_APPLIED,)}
 
 #: The name a cluster that recovers from the database's own archive gives it.
 _ARCHIVE_SOURCE = 'backup'
-#: The name a migrated database gives the store it recovers from.
-_LEGACY_SOURCE = 'legacy'
 
 #: The key the bucket's Secret carries beside the writer key's halves: the
 #: account's region, which the archiver signs its requests for.
@@ -351,14 +346,12 @@ SIDECAR_RESOURCES = Resources(
 #:     reads the body itself, outside the client's tries, and asks for it
 #:     once, so that ends a recovery early at any number of tries. Reading how
 #:     far each recovery came stands for it (operations.md §3.8).
-#: -   **What else it reaches**: barman's every call to a store in S3, the
+#: -   **What else it reaches**: barman's every call to the store, the
 #:     uploads of WAL and of base backups among them. While the store is
 #:     away, a failed upload is reported that much later, and a stop of the
 #:     instance spends on its last segments the minute `pg_ctl` waits. The
 #:     data directory is shut down by then, and what was not archived waits
-#:     in it for the next start. A store in Google's cloud is asked by
-#:     another client, which reads neither variable and tries again for
-#:     about two minutes by itself.
+#:     in it for the next start.
 #:
 #: The layer is this constant, the `env` of `_sidecar` with the clause in its
 #: docstring, the two constants below, the clause on the sidecar in this
@@ -430,35 +423,6 @@ class Empty:
 
 
 @dataclass(frozen=True, kw_only=True)
-class LegacyStore:
-    """A migrated database's land: it recovers from the store its legacy cluster archives to, until its cut.
-
-    The legacy databases archive to Google Cloud Storage, one bucket each, so
-    the store is a `gs://` path and its credential a Google service account's
-    key, the legacy Secret's ciphertext ported as it is. Made again once it
-    has an archive of its own, the database refuses to start rather than go
-    back to the legacy store's last day: the recovery runs barman's check for
-    an empty archive first.
-    """
-
-    destination_path: str
-    """The store's path, `gs://<bucket>`."""
-    server_name: str
-    """The legacy cluster's server name in the store: its `Cluster`'s name."""
-    key: str
-    """The data key the legacy Secret holds the service account's key under."""
-    ciphertext: pulumi.Input[str]
-    """The ported ciphertext of that key."""
-
-    def __post_init__(self) -> None:
-        if not self.destination_path.startswith('gs://'):
-            raise ValueError(
-                f'the legacy store of {self.server_name!r} is read with a Google credential, which reads a `gs://` store, '
-                f'not {self.destination_path!r}'
-            )
-
-
-@dataclass(frozen=True, kw_only=True)
 class OwnArchive:
     """A database that recovers from the archive it writes: the standing form, from its first completed base backup on.
 
@@ -471,7 +435,7 @@ class OwnArchive:
 
 
 #: What a database starts from each time its `Cluster` is made.
-type Origin = Empty | LegacyStore | OwnArchive
+type Origin = Empty | OwnArchive
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -583,7 +547,7 @@ def database(
 
     credential = _credential(resource_name, name, namespace=namespace, writer_key=writer_key, opts=opts)
     store = _store(resource_name, name, retention, namespace=namespace, opts=opts)
-    start = _start(resource_name, name, origin, dbname=dbname, namespace=namespace, opts=opts)
+    start = _start(name, origin, dbname=dbname)
     # The instance's claim keeps it to the node it is bound on; the drill's
     # recovered instance has a fresh claim each run, which keeps it nowhere.
     held = instance.constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL)
@@ -621,7 +585,7 @@ def database(
             ),
             postgresql=_postgresql(instance),
             bootstrap=start.bootstrap,
-            external_clusters=None if start.source is None else [_as_given(start.source)],
+            external_clusters=start.external_clusters,
             plugins=[
                 crds.postgresql.v1.ClusterSpecPluginsArgs(
                     name=PLUGIN,
@@ -634,7 +598,7 @@ def database(
             opts,
             # Protected, as every data-bearing resource is (storage.md §3.3):
             # its claim goes with it, under a class that reclaims `Delete`.
-            pulumi.ResourceOptions(protect=True, depends_on=[credential, store, *start.behind]),
+            pulumi.ResourceOptions(protect=True, depends_on=[credential, store]),
         ),
     )
     _ = crds.postgresql.v1.ScheduledBackup(
@@ -720,29 +684,13 @@ class _Start:
     """What a database's origin gives its `Cluster`."""
 
     bootstrap: crds.postgresql.v1.ClusterSpecBootstrapArgs
-    source: Mapping[str, Any] | None = None
-    """The external cluster the bootstrap recovers from (`_external`)."""
+    external_clusters: Sequence[Any] | None = None
+    """What the bootstrap recovers from (`_own_archive`)."""
     annotations: Mapping[str, str] | None = None
-    behind: Sequence[pulumi.Resource] = ()
-    """What the origin declares beside the `Cluster`, which waits for it."""
 
 
-def _start(
-    resource_name: str,
-    name: str,
-    origin: Origin,
-    *,
-    dbname: str,
-    namespace: str,
-    opts: pulumi.ResourceOptions | None,
-) -> _Start:
+def _start(name: str, origin: Origin, *, dbname: str) -> _Start:
     b = crds.postgresql.v1
-
-    def recovery(source: str) -> crds.postgresql.v1.ClusterSpecBootstrapArgs:
-        return b.ClusterSpecBootstrapArgs(
-            recovery=b.ClusterSpecBootstrapRecoveryArgs(source=source, database=dbname, owner=dbname)
-        )
-
     match origin:
         case Empty():
             return _Start(
@@ -754,17 +702,12 @@ def _start(
                     )
                 )
             )
-        case LegacyStore():
-            store = f'{name}-recovery'
-            return _Start(
-                bootstrap=recovery(_LEGACY_SOURCE),
-                source=_external(_LEGACY_SOURCE, store, origin.server_name),
-                behind=_legacy_store(resource_name, store, origin, namespace=namespace, opts=opts),
-            )
         case OwnArchive():
             return _Start(
-                bootstrap=recovery(_ARCHIVE_SOURCE),
-                source=_own_archive(name),
+                bootstrap=b.ClusterSpecBootstrapArgs(
+                    recovery=b.ClusterSpecBootstrapRecoveryArgs(source=_ARCHIVE_SOURCE, database=dbname, owner=dbname)
+                ),
+                external_clusters=[_as_given(_own_archive(name))],
                 # "the operator disables the check that ensures that the WAL
                 # archive is empty before writing data" (CloudNativePG's
                 # `docs/src/labels_annotations.md`, at v1.30.0). The archive
@@ -776,14 +719,12 @@ def _start(
             )
 
 
-def _external(source: str, store: str, server: str) -> dict[str, Any]:
-    """A store a cluster recovers from, through the plugin, by its `ObjectStore` and the server name in it, as JSON."""
-    return {'name': source, 'plugin': {'name': PLUGIN, 'parameters': {'barmanObjectName': store, 'serverName': server}}}
-
-
 def _own_archive(name: str) -> dict[str, Any]:
-    """The database's own archive, as a cluster recovers from it: the database made again, and its drill's."""
-    return _external(_ARCHIVE_SOURCE, _store_name(name), name)
+    """The database's own archive, read through the plugin, as a cluster recovers from it: the database made again, and its drill's."""
+    return {
+        'name': _ARCHIVE_SOURCE,
+        'plugin': {'name': PLUGIN, 'parameters': {'barmanObjectName': _store_name(name), 'serverName': name}},
+    }
 
 
 def _store_name(name: str) -> str:
@@ -883,42 +824,6 @@ def _store(
         ),
         opts=opts,
     )
-
-
-def _legacy_store(
-    resource_name: str,
-    store: str,
-    legacy: LegacyStore,
-    *,
-    namespace: str,
-    opts: pulumi.ResourceOptions | None,
-) -> tuple[crds.bitnami.v1alpha1.SealedSecret, crds.barmancloud.v1.ObjectStore]:
-    """The legacy store, under the name `store`, and its ported credential, which opens under any name in the namespace."""
-    b = crds.barmancloud.v1
-    credential = sealed_secret(
-        f'{resource_name}-recovery',
-        name=store,
-        namespace=namespace,
-        encrypted_data={legacy.key: legacy.ciphertext},
-        opts=opts,
-    )
-    source = b.ObjectStore(
-        f'{resource_name}-recovery',
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=store, namespace=namespace),
-        spec=b.ObjectStoreSpecArgs(
-            configuration=b.ObjectStoreSpecConfigurationArgs(
-                destination_path=legacy.destination_path,
-                google_credentials=b.ObjectStoreSpecConfigurationGoogleCredentialsArgs(
-                    application_credentials=_secret_ref(
-                        b.ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgs, store, legacy.key
-                    )
-                ),
-            ),
-            instance_sidecar_configuration=_sidecar(),
-        ),
-        opts=opts,
-    )
-    return credential, source
 
 
 def _operator_reach(
