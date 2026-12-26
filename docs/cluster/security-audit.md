@@ -304,8 +304,8 @@ host stack to the node's Envoy and cross the firewall. *Amended
 2026-10-01* (rfc-007 §4.3): machine config therefore opens to anywhere
 each of the Gateways' ports, derived from `conventions.GATEWAY_PORTS`
 rather than listed, and opens the metrics ports
-a pod scrapes on the host network to the kubelet's sources and nothing
-wider (physical.md §2). `tests/test_talos_config.py`
+a pod scrapes on its own node's host network to the kubelet's sources and
+nothing wider (physical.md §2). `tests/test_talos_config.py`
 holds every node shape to the default-deny document, and holds the
 openings whose sources reach beyond the cluster's ranges, the link and
 the worker's BGP peer to exactly the management ports over TCP, the

@@ -198,7 +198,8 @@ classes its objects fall into (§1.2):
     posts to Home Assistant at Home Assistant's own address, and vmagent
     scrapes the homelab host at its leg on the cluster VLAN (below),
     neither of which a cloud node reaches
-    ([rfc-008](../rfc/rfc-008-workload-migration.md) §4.1). Each store,
+    ([rfc-008](../rfc/rfc-008-workload-migration.md) §4.1). vmagent
+    states it for its scrape of etcd too (below). Each store,
     the two of metrics and the one of logs, is kept
     by its claim to the node the claim binds on, and runs at the held
     priority (item 11), and a metrics store's backup job, which mounts
@@ -655,10 +656,10 @@ classes its objects fall into (§1.2):
     its metrics listener (`ETCD_METRICS_PORT`) on every control plane,
     by a node scrape the component declares, which drops etcd's
     gRPC-server and debugging families. vmagent's request, from the
-    home site it is held at, reaches each listener over KubeSpan, which the node firewall
-    accepts ahead of every rule; a scraper on a control plane would reach
-    its own node's too, from its pod address, which the firewall admits
-    to that port alone ([physical.md](physical.md) §2). **The homelab
+    home site it is held at, reaches each listener over KubeSpan, which
+    the node firewall accepts ahead of every rule. No node opens the
+    port, so a scraper on a control plane would not reach the listener of
+    its own node ([physical.md](physical.md) §2). **The homelab
     host is scraped** by a static scrape of the node exporter it runs at
     its leg on the cluster VLAN, which keeps the series the host's rules
     read and no other

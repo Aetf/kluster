@@ -1384,6 +1384,16 @@ The chart's defaults switched off here:
     the listener needs an opening of that class, for a scraper on its
     own node, is settled with it. All of it lands with the first rule
     that needs them.
+
+    > **Updated:** 2026-12-26. etcd's job is declared, and its listener
+    > takes no opening. vmagent is held at the home site, so its scrape
+    > of every control plane rides KubeSpan, which the node firewall
+    > accepts ahead of every rule. Of the header's two lines of
+    > 2026-11-20, the second, by which a control plane opens the listener
+    > to the pod ranges and vmagent is a free pod, no longer stands
+    > ([declarative/physical.md](../declarative/physical.md) §2,
+    > [declarative/cluster-infra.md](../declarative/cluster-infra.md)
+    > §1).
 *   **The operator's pre-delete cleanup**, a Job with its own account
     and permissions that deletes the operator's objects before an
     uninstall. It is a Helm hook, which `helm.v4.Chart` drops, and the

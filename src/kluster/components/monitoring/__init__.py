@@ -10,15 +10,16 @@ constraint, the home site for a fact about nodes the scheduler cannot see
 (`kluster.lib.k8s.Constraints`): alertmanager posts to Home Assistant at Home
 Assistant's own address, which no cloud node has a route to (rfc-008 §4.1,
 operations.md §4; `ALERTMANAGER_CONSTRAINTS`), and vmagent scrapes the homelab
-host at its leg on the cluster VLAN, which none has either (`homelab_host`;
-`VMAGENT_CONSTRAINTS`). Every other pod is free (`UNCONSTRAINED`) but the
-stores and the metrics stores' backup jobs, which the stores' claims keep to
-their nodes (`stores`, `logs`), and the node exporter and the log agents, which
-run on every node they serve, at the class per-node agents run at
-(`conventions.NODE_AGENT_PRIORITY_CLASS`), so no free pod placed on their node
-first can leave them pending. Held at home, vmagent reads no cloud node while
-the home site is down or cut off, so their series for that time are lost rather
-than queued.
+host at its leg on the cluster VLAN, which none has either (`homelab_host`),
+and etcd on every control plane, whose own listener a scraper there would not
+reach (`etcd_scrape_spec`; `VMAGENT_CONSTRAINTS`). Every other pod is free
+(`UNCONSTRAINED`) but the stores and the metrics stores' backup jobs, which the
+stores' claims keep to their nodes (`stores`, `logs`), and the node exporter and
+the log agents, which run on every node they serve, at the class per-node agents
+run at (`conventions.NODE_AGENT_PRIORITY_CLASS`), so no free pod placed on their
+node first can leave them pending. Held at home, vmagent reads no cloud node
+while the home site is down or cut off, so their series for that time are lost
+rather than queued.
 
 **Grafana is reached through the routes of its roll of route rows**, at the
 name they give it, and signs in through the portal with the client it is
@@ -562,11 +563,13 @@ ALERTMANAGER_CONSTRAINTS = at_home(
     'posts to Home Assistant at its home address (`conventions.HOME_ASSISTANT`), which no cloud node reaches',
 )
 
-#: vmagent's constraints: the home site, since it scrapes the homelab host at
-#: the host's leg on the cluster VLAN, which no cloud node has a route to
-#: either. Every other target answers it from any node.
+#: vmagent's constraints: the home site, by either of two of its targets
+#: alone, so that a change to one leaves vmagent held by the other.
 VMAGENT_CONSTRAINTS = at_home(
     'scrapes the homelab host at its leg on the cluster VLAN (`conventions.HOMELAB_HOST_LEG_IPV4`), which no cloud node reaches',
+) & at_home(
+    "scrapes etcd at each control plane's internal address, where the node firewall drops a call from that node's own pods, "
+    'and every cloud node is a control plane',
 )
 
 
@@ -1564,9 +1567,10 @@ def etcd_scrape_spec() -> dict[str, object]:
     matches the value, which an absent label, read as empty, does too.
     vmagent is held at the home site (`VMAGENT_CONSTRAINTS`), where no
     control plane is, so its request reaches each listener over KubeSpan,
-    which the node firewall accepts ahead of every rule. Whichever node a
-    scraper runs on, a control plane included, the listener answers it
-    (`components.talos.CONTROL_PLANE_OPENINGS`).
+    which the node firewall accepts ahead of every rule. A scraper on a
+    control plane would not reach its own node's listener: that call arrives
+    from its pod address on the pod's device, and no opening names the port
+    (declarative/physical.md §2).
     """
     return {
         'selector': {'matchExpressions': [{'key': conventions.CONTROL_PLANE_LABEL, 'operator': 'Exists'}]},

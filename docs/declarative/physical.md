@@ -749,7 +749,7 @@ machine_secrets
     Service ports item below). The
     kubelet 10250/tcp is open to the cluster's own ranges alone (the VCN,
     the cluster VLAN and both pod ranges), and so is every other host
-    port a pod calls (the next item). The
+    port a pod calls on its own node (the next item). The
     DHCPv6 client 546/udp is open to link-local sources alone: a cloud
     node's IPv6 address is leased over DHCPv6, and the server's Reply
     comes from its own address rather than the multicast group the
@@ -779,26 +779,28 @@ machine_secrets
     the backend's address rather than the one it dialed, unless the
     caller's end is an address no node holds. That decides what a node
     reaches at the balancer's two fronts (architecture.md §3.2 item 3).
-    **etcd's metrics listener opens on a control plane to the pod
-    ranges alone**. It has two readers. The API server's node proxy makes
-    a call between node addresses that rides KubeSpan to another control
-    plane and enters on `lo` at its own, and the chain accepts `lo` ahead
-    of every rule too. vmagent, the monitoring stack's scraper, is held
-    at the home site (`components.monitoring`), where no control plane is:
-    its scrape leaves its node masqueraded to that node's address, rides
-    KubeSpan and enters on `kubespan`. The opening admits a scraper on a control plane, whose
-    scrape of its own node's listener arrives on its pod's device with a
-    pod-range source. The listener binds every address, because both
-    readers dial the node's internal address, and with no rule admitting
-    any other source it answers nothing from outside the cluster. A
-    worker runs no etcd and opens none of it. Inside the cluster more
-    than its readers reach it: every KubeSpan peer, the homelab worker's
-    host among them; any pod on another node, whose call is masqueraded
-    to its node's address and rides KubeSpan; and any pod on the control
-    plane itself, through the opening, or by calling a host address
-    inside the pod range, which the ingress chain admits on any port, as
-    it does all traffic between the pod and service ranges. **That reach
-    is accepted** under threat-model.md §4, on its second clause: the
+    **etcd's metrics listener takes no opening.** It has two readers. The
+    API server's node proxy makes a call between node addresses that
+    rides KubeSpan to another control plane and enters on `lo` at its
+    own, and the chain accepts `lo` ahead of every rule too. vmagent, the
+    monitoring stack's scraper, is held at the home site
+    (`components.monitoring`), where no control plane is: its scrape
+    leaves its node masqueraded to that node's address, rides KubeSpan
+    and enters on `kubespan`. A scraper on a control plane would not
+    reach the listener of its own node, since that call arrives on its
+    pod's device with a pod-range source, which no rule admits to this
+    port. That is a second reason vmagent is held at home, beside its
+    scrape of the homelab host (cluster-infra.md §1, item 6). The
+    listener binds every address, because both readers dial the node's
+    internal address, and with no rule naming its port it answers nothing
+    from outside the cluster. A worker runs no etcd. Inside the cluster
+    more than its readers reach it: every KubeSpan peer, the homelab
+    worker's host among them; any pod on another node, whose call is
+    masqueraded to its node's address and rides KubeSpan; and any pod on
+    the control plane itself, by calling a host address inside the pod
+    range, which the ingress chain admits on any port, as it does all
+    traffic between the pod and service ranges. **That reach is
+    accepted** under threat-model.md §4, on its second clause: the
     listener serves counters, histograms and health, never a key or a
     value, the class of host metrics rfc-007 §4.3 already lets a pod read
     at 9100 and 9962–9965.
@@ -808,9 +810,9 @@ machine_secrets
     addresses, so that call leaves its node masqueraded to a node
     address. On the pod's own node the call arrives on the pod's device
     with a pod-range source, which no interface rule accepts. So **a host
-    port a pod calls is opened from the cluster's own ranges and from
-    nothing else**, the kubelet's sources applied to
-    every such port. Those ports are the metrics endpoints the scraper, a
+    port a pod calls on its own node is opened from the cluster's own
+    ranges and from nothing else**, the kubelet's sources applied to every
+    such port. Those ports are the metrics endpoints the scraper, a
     pod, reads off processes on the host network: Cilium's agent 9962,
     operator 9963 and Envoy 9964, Hubble's metrics server 9965, and the
     node exporter's 9100 (rfc-007 §4.3). Every other port Cilium listens

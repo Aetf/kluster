@@ -222,16 +222,18 @@ BGP_PORT = 179
 #: node is exposed to whether or not it is written down.
 ANYWHERE: tuple[str, ...] = ('0.0.0.0/0', '::/0')
 
-#: The cluster's pod ranges, both families.
-POD_RANGES: tuple[str, ...] = (str(conventions.POD_CIDR_V4), str(conventions.POD_CIDR_V6))
-
 #: The cluster's own ranges: the cloud nodes' network, the homelab worker's
 #: VLAN, and both pod ranges, the sources a call to a node's host network
 #: carries from inside the cluster when it does not ride KubeSpan
 #: (declarative/physical.md §2).
-CLUSTER_RANGES: tuple[str, ...] = (
-    *(str(network) for network in (conventions.VCN_CIDR, conventions.CLUSTER_VLAN.v4)),
-    *POD_RANGES,
+CLUSTER_RANGES: tuple[str, ...] = tuple(
+    str(network)
+    for network in (
+        conventions.VCN_CIDR,
+        conventions.CLUSTER_VLAN.v4,
+        conventions.POD_CIDR_V4,
+        conventions.POD_CIDR_V6,
+    )
 )
 
 #: The cluster's service subnets, IPv4 first (architecture.md §1.3).
@@ -269,9 +271,10 @@ class Opening:
         }
 
 
-#: The host ports a pod calls besides the kubelet's: the metrics endpoints of
-#: processes on the host network, Cilium's agent (9962), operator (9963) and
-#: Envoy (9964), Hubble's metrics server (9965), and the node exporter (9100).
+#: The host ports a pod calls on its own node besides the kubelet's: the
+#: metrics endpoints of processes on the host network, Cilium's agent (9962),
+#: operator (9963) and Envoy (9964), Hubble's metrics server (9965), and the
+#: node exporter (9100).
 #: Each is the default of a pinned release (Cilium v1.20.4 `values.yaml`
 #: L1501, L2661, L3077, L3405, and the port table of `system_requirements.rst`
 #: L437–457; `prometheus-node-exporter` 4.55.1 `values.yaml` L131, L382), not
@@ -296,14 +299,6 @@ HOST_OPENINGS: tuple[Opening, ...] = (
 #: The ports `HOST_OPENINGS` opens, whatever the protocol or the sources.
 HOST_PORTS: tuple[int, ...] = tuple(opening.port for opening in HOST_OPENINGS)
 
-#: What a control plane opens beside `HOST_OPENINGS`: etcd's metrics listener
-#: (`conventions.ETCD_METRICS_PORT`), to the pod ranges alone, which admits a
-#: pod's call to its own node; a call from another node arrives over KubeSpan,
-#: and one from the node itself on `lo`. The reach this leaves inside the
-#: cluster is accepted under threat-model.md §4 (declarative/physical.md §2).
-#: A worker runs no etcd, and opens none of it.
-CONTROL_PLANE_OPENINGS: tuple[Opening, ...] = (Opening(conventions.ETCD_METRICS_PORT, 'tcp', POD_RANGES),)
-
 
 def etcd_metrics_url() -> str:
     """Where a control plane's etcd serves its metrics: every address of the node, both families.
@@ -311,8 +306,8 @@ def etcd_metrics_url() -> str:
     On `tcp` an unspecified host is one dual-stack socket, so `0.0.0.0`
     answers on every IPv4 and IPv6 address alike. The listener binds every
     address because it is dialed at the node's internal address and the patch
-    is every control plane's; `CONTROL_PLANE_OPENINGS` keeps it inside the
-    cluster (declarative/physical.md §2).
+    is every control plane's; no opening names the port, so the firewall's
+    default action keeps it inside the cluster (declarative/physical.md §2).
     """
     return f'http://{IPv4Address(0)}:{conventions.ETCD_METRICS_PORT}'
 
@@ -873,10 +868,7 @@ def patches(
         documents.append(thin_pool_volume_document(pool))
         if pool.ephemeral_gib is not None:
             documents.append(ephemeral_volume_document(pool.ephemeral_gib))
-    extra = [
-        *(CONTROL_PLANE_OPENINGS if role == 'controlplane' else ()),
-        *((Opening(BGP_PORT, 'tcp', (bgp_peer,)),) if bgp_peer is not None else ()),
-    ]
+    extra = [Opening(BGP_PORT, 'tcp', (bgp_peer,))] if bgp_peer is not None else []
     documents += ingress_firewall_documents(extra)
     return [json.dumps(document) for document in documents]
 

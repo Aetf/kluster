@@ -687,9 +687,10 @@ belongs to — this section holds the cluster-level statements).
     §2). It polices the host netstack
     alone: the management ports, KubeSpan and the Gateways' listener
     ports are open to the internet, the kubelet and the metrics ports a
-    pod scrapes to the cluster's own ranges, the DHCPv6 client to the
-    link, and nothing else. A raw TCP/UDP Service's traffic is answered
-    by the BPF datapath in front of it, so those ports never enter
+    pod scrapes on its own node to the cluster's own ranges, the DHCPv6
+    client to the link, and nothing else. A raw TCP/UDP Service's
+    traffic is answered by the BPF datapath in front of it, so those
+    ports never enter
     machine config, while a Gateway listener's traffic goes up the host
     stack to Envoy and crosses the firewall, so machine config opens
     each of the Gateways' ports, derived from `conventions.GATEWAY_PORTS`

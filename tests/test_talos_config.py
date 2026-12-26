@@ -11,7 +11,7 @@ import re
 import string
 import tomllib
 from collections.abc import Sequence
-from ipaddress import IPv4Address, IPv4Interface, IPv4Network, IPv6Address, IPv6Network, ip_address, ip_network
+from ipaddress import IPv4Interface, IPv4Network, IPv6Network, ip_address, ip_network
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -556,7 +556,7 @@ def test_a_worker_carries_no_control_plane_configuration() -> None:
 
 def test_ingress_enumerates_host_ports_only() -> None:
     opened = {port for port, _, _ in openings()}
-    assert opened == {opening.port for opening in (*talos.HOST_OPENINGS, *talos.CONTROL_PLANE_OPENINGS)}
+    assert opened == set(talos.HOST_PORTS)
     # Among them the two the balancer forwards, from the same structure: an
     # opening the firewall lost would leave a listener forwarding to a port
     # the nodes drop.
@@ -575,11 +575,12 @@ INTERNET = {'0.0.0.0/0', '::/0'}
 #: cross it to reach Envoy on the host (rfc-007 §4.3).
 RAW_PORTS = {row.port for row in conventions.routes.ports()}
 
-#: The host ports a pod calls besides the kubelet's, each a metrics endpoint
-#: on the host network: Cilium's agent, operator and Envoy and Hubble's
-#: metrics server at the pinned Cilium chart's defaults, and the node exporter
-#: in the pinned monitoring chart. Facts about the pinned releases, so the test
-#: states them rather than reading them back out of the module under test.
+#: The host ports a pod calls on its own node besides the kubelet's, each a
+#: metrics endpoint on the host network: Cilium's agent, operator and Envoy and
+#: Hubble's metrics server at the pinned Cilium chart's defaults, and the node
+#: exporter in the pinned monitoring chart. Facts about the pinned releases, so
+#: the test states them rather than reading them back out of the module under
+#: test.
 POD_REACHED = (9962, 9963, 9964, 9965, 9100)
 
 #: KubeSpan's WireGuard listen port. Talos fixes it and offers no knob, and
@@ -686,14 +687,14 @@ def test_the_kubelet_answers_the_cluster_alone(shape: str) -> None:
 
 @pytest.mark.parametrize('shape', list(SHAPES))
 def test_every_port_a_pod_calls_answers_whom_the_kubelet_answers(shape: str) -> None:
-    """A host port a pod reaches is opened from the cluster's own ranges and nothing else (rfc-007 §4.3).
+    """A host port a pod reaches on its own node is opened from the cluster's own ranges and nothing else (rfc-007 §4.3).
 
     The scraper is a pod. Its call to another node is masqueraded to a node
     address and enters on `kubespan`, ahead of every rule, but its call to
     its own node arrives on the pod's device from the pod's address, which
     is why the kubelet's opening names the pod ranges. Every other port a pod
-    calls takes exactly the kubelet's sources, so none of them is wider and
-    none leaves a pod out.
+    calls there takes exactly the kubelet's sources, so none of them is wider
+    and none leaves a pod out.
     """
     opened = openings(**SHAPES[shape])
     (kubelet,) = [sources for port, _, sources in opened if port == KUBELET_PORT]
@@ -701,55 +702,6 @@ def test_every_port_a_pod_calls_answers_whom_the_kubelet_answers(shape: str) -> 
         assert [(protocol, sources) for port, protocol, sources in opened if port == reached] == [('tcp', kubelet)], (
             reached
         )
-
-
-def admitted(port: int, protocol: str, address: IPv4Address | IPv6Address, **kwargs: Any) -> bool:
-    """Whether a node's rendered firewall admits a connection from `address` to `port`: some opening's source holds it."""
-    return any(
-        address in ip_network(source)
-        for opened, opened_protocol, sources in openings(**kwargs)
-        if (opened, opened_protocol) == (port, protocol)
-        for source in sources
-        if ip_network(source).version == address.version
-    )
-
-
-#: A pod's address in each family, from the pod ranges' own declaration.
-POD_ADDRESSES = (conventions.POD_CIDR_V4[10], conventions.POD_CIDR_V6[10])
-
-#: Addresses of the cluster outside both pod ranges: a cloud node's, the
-#: homelab worker's, and an internet host's of each family.
-NOT_POD_ADDRESSES = (
-    conventions.VCN_CIDR[10],
-    conventions.CLUSTER_VLAN.v4[10],
-    ip_address('203.0.113.7'),
-    ip_address('2001:db8::7'),
-)
-
-
-@pytest.mark.parametrize('shape', [shape for shape, arguments in SHAPES.items() if arguments.get('role') != 'worker'])
-def test_a_pod_on_a_control_plane_reaches_its_nodes_etcd_metrics_and_nothing_else_does_through_the_rules(
-    shape: str,
-) -> None:
-    """A scraper running on a control plane calls its own node's listener from its pod address (physical.md §2).
-
-    That call arrives on the pod's device, not on `kubespan`, so only an
-    opening admits it. The opening names the pod ranges and no other source:
-    a node's own network reaches the listener over KubeSpan, which the chain
-    accepts ahead of every rule, and nothing outside the cluster reaches it.
-    """
-    port = conventions.ETCD_METRICS_PORT
-
-    for address in POD_ADDRESSES:
-        assert admitted(port, 'tcp', address, **SHAPES[shape]), address
-    for address in NOT_POD_ADDRESSES:
-        assert not admitted(port, 'tcp', address, **SHAPES[shape]), address
-
-
-def test_a_worker_runs_no_etcd_and_opens_nothing_to_its_metrics_port() -> None:
-    port = conventions.ETCD_METRICS_PORT
-
-    assert not [opened for opened, _, _ in openings(**SHAPES['homelab-worker']) if opened == port]
 
 
 @pytest.mark.parametrize('shape', list(SHAPES))
