@@ -798,6 +798,22 @@
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<patch>\\d+)-(?<compatibility>\\d+\\.\\d+\\.\\d+)$',
     },
     {
+      // The images whose tag ends in a flavour, which every release of the
+      // line repeats: the OpenVINO build of immich's machine-learning service
+      // (`v3.3.3-openvino`), and the `pg_cron` operand on CloudNativePG's
+      // `standard` image of Debian trixie (`17.10-standard-trixie`). Docker
+      // versioning offers only a tag with the same suffix, so each pin stays
+      // on its flavour, and is moved to another by hand. It is what renovate
+      // reads an image by anyway, and is stated here because a suffix that
+      // moves between releases would sit still under it without a word
+      // (framework/pulumi.md §3.2).
+      matchDepNames: [
+        'ghcr.io/immich-app/immich-machine-learning',
+        'ghcr.io/aetf/pgcron-cnpg',
+      ],
+      versioning: 'docker',
+    },
+    {
       // The patches of emailproxy, golinks, seedwatch, the OCI SDK, GitHub
       // SDK and MCP server runtimes, syncthing, TopoLVM and the `vchord`
       // operand, re-enabled: a release on emailproxy's calendar within a
@@ -1967,10 +1983,15 @@
       // upstream's release tag, so its bumps are majors, minors or patches as
       // that upstream numbers them, and a patch reaches a pull request only
       // where a package rule re-enables it (local-path-provisioner's and the
-      // application images' whose line moves by patches, above). A tag that
-      // carries a revision beside its version takes a regex versioning from a
-      // package rule, since docker versioning would hold the revision fixed,
-      // and so does one that ends in a commit's hash.
+      // application images' whose line moves by patches, above).
+      //
+      // A tag with a suffix takes its versioning from a package rule that
+      // names its dependency (framework/pulumi.md §3.2), and a test holds
+      // every such pin to one. Docker versioning holds what follows the first
+      // hyphen fixed, so a suffix that moves from one release to the next, a
+      // packaging revision or a commit's hash, takes a `regex:` versioning
+      // that reads past it. A flavour, which has to stay as it is, takes
+      // `docker`, stated.
       customType: 'regex',
       managerFilePatterns: [
         '/^Pulumi\\.yaml$/',

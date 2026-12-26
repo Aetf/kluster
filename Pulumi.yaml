@@ -173,11 +173,11 @@ config:
   # nodes of that architecture: by `on_architecture`, by the home site, or by
   # a device only that architecture offers.
   #
-  # Renovate reads each the way it reads every image pin here. A tagging scheme
-  # its default reading would never move -- a release line that moves by
-  # patches alone, a tag carrying a packaging revision beside the upstream
-  # version, or one dated by a commit -- has a rule in `renovate.json5` naming
-  # the dependency.
+  # Renovate reads each the way it reads every image pin here. A release line
+  # that moves by patches alone, which it would never move by default, has a
+  # rule in `renovate.json5` naming the dependency, and so has every tag with a
+  # suffix, whose rule says how the suffix is read: a packaging revision, a
+  # commit's hash, or a flavour that stays (docs/framework/pulumi.md §3.2).
   #
   # An image built in `docker/`, here or above, is pinned by its version's tag,
   # its conf's `TAG` alone, which follows the recipe `main` holds

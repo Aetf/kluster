@@ -460,6 +460,20 @@ Renovate tracks every kind but the Kubernetes release, which moves by
 hand: within a minor in the Talos pull request it belongs to, and onto
 another minor in a pull request of its own (operations.md §1).
 
+**An image tag with a suffix takes its versioning from a package rule in
+`renovate.json5` that names its dependency.** Renovate's `docker`
+versioning, which an image is read by where no rule says otherwise, takes
+what follows the first hyphen for a flavor and offers only a tag that
+repeats it. So a suffix that moves between releases, such as a packaging
+revision or a commit's hash, holds its pin on one release for good, and
+renovate reports nothing: the pin looks like one on the newest release.
+Which of the two a suffix is, only its publisher's tags say, so whoever pins
+the image reads them and writes the answer in the rule: a `regex:`
+versioning that reads past the part that moves, or `versioning: 'docker'`
+for a flavor to hold. A test refuses a pin with a suffix and no such rule,
+and any pin whose tag is no release under its versioning. It reads no
+registry, so a rule that says the wrong one of the two passes it.
+
 **Resource definitions a program installs, and their project publishes
 only in its source tree, are kept in this repository and have no pin of
 their own.** `update_crds` writes them into `packages/crds/` as that

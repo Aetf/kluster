@@ -1,8 +1,8 @@
 """`renovate_config.py` reads `renovate.json5` as renovate parses it, and its match patterns as renovate reads them.
 
 Renovate's reading of a pattern is `lib/util/string-match.ts`, cited here at
-renovate 44.249.1
-(https://github.com/renovatebot/renovate/blob/44.249.1/lib/util/string-match.ts):
+renovate 45.47.1
+(https://github.com/renovatebot/renovate/blob/45.47.1/lib/util/string-match.ts):
 
 -   `isRegexMatch` (lines 73-80) takes a pattern as a regex when it opens
     with `/` or `!/` and closes with `/` or `/i`; `parseRegexMatch` (82-92)
@@ -21,10 +21,18 @@ as its value, the string renovate reads once the file is parsed.
 
 A custom manager's reading of a file is
 `lib/modules/manager/custom/regex/strategies.ts` and `utils.ts` beside it,
-at renovate 45.39.1
-(https://github.com/renovatebot/renovate/tree/45.39.1/lib/modules/manager/custom/regex).
+at renovate 45.47.1
+(https://github.com/renovatebot/renovate/tree/45.47.1/lib/modules/manager/custom/regex).
 It is held the other way about: a manager the reading does not hold fails it,
 since a pin read that renovate does not read is one that never moves.
+
+A versioning's reading of a tag is `lib/modules/versioning/docker/index.ts`
+and `lib/modules/versioning/regex/index.ts`, at renovate 45.47.1
+(https://github.com/renovatebot/renovate/tree/45.47.1/lib/modules/versioning).
+Most tags the docker cases read are from its `index.spec.ts` and `readme.md`
+there, with the answers those give. The rest, a leading `v`, a longer suffix,
+another number of parts and a prerelease's suffix, follow `_parse` and
+`isCompatible` of its `index.ts`.
 """
 
 from __future__ import annotations
@@ -34,16 +42,21 @@ import re
 import pytest
 from renovate_config import (
     Json5Object,
+    Pin,
+    Version,
     allowed_versions,
+    as_version,
     effective,
     enabled,
     matches,
+    merged,
     next_line,
     pins_read,
     provably_matches,
     reaches,
     reads,
     renovate_config,
+    versioning,
 )
 
 
@@ -328,3 +341,122 @@ def test_a_manager_that_only_might_read_a_file_fails_the_reading() -> None:
     assert not reads(TOOLS, 'docs/tools.txt')
     with pytest.raises(AssertionError):
         _ = reads({**TOOLS, 'managerFilePatterns': ['tools.*']}, 'tools.txt')
+
+
+def test_a_merged_value_is_the_deciding_rules_or_the_top_levels_and_never_a_rules_that_might_not_apply() -> None:
+    presents = {'matchDepNames': ('talosctl',)}
+    config: Json5Object = {
+        'rebaseWhen': 'conflicted',
+        'packageRules': [
+            {'matchDepNames': ['kubectl'], 'rebaseWhen': 'never'},
+            {'matchDepNames': ['talosctl', 'kubectl'], 'groupSlug': 'tools'},
+        ],
+    }
+    assert merged(config, presents, 'rebaseWhen') == 'conflicted'
+    assert merged(config, presents, 'groupSlug') == 'tools'
+    assert merged(config, presents, 'schedule') is None
+    config['packageRules'].append({'matchDepNames': ['talos*'], 'groupSlug': 'talos'})
+    with pytest.raises(AssertionError):
+        _ = merged(config, presents, 'groupSlug')
+
+
+def test_a_merged_value_an_update_types_object_sets_is_that_types_and_unread_where_the_type_is_not_known() -> None:
+    """The object is merged after the rules, which are then applied again over it, so a rule still wins."""
+    config: Json5Object = {
+        'schedule': ['* * * * *'],
+        'digest': {'schedule': ['* 0-3 1 * *']},
+        'packageRules': [{'matchDepNames': ['kubectl'], 'schedule': ['* 0-3 2 * *']}],
+    }
+    assert merged(config, {'matchDepNames': ('talosctl',), 'matchUpdateTypes': ('digest',)}, 'schedule') == [
+        '* 0-3 1 * *'
+    ]
+    assert merged(config, {'matchDepNames': ('talosctl',), 'matchUpdateTypes': ('minor',)}, 'schedule') == ['* * * * *']
+    assert merged(config, {'matchDepNames': ('kubectl',), 'matchUpdateTypes': ('digest',)}, 'schedule') == [
+        '* 0-3 2 * *'
+    ]
+    with pytest.raises(AssertionError):
+        _ = merged(config, {'matchDepNames': ('talosctl',)}, 'schedule')
+
+
+@pytest.mark.parametrize(
+    ('datasource', 'managers', 'rules', 'expected'),
+    [
+        ('docker', None, None, 'docker'),
+        ('docker', 'loose', None, 'loose'),
+        ('docker', 'loose', 'semver', 'semver'),
+        ('pypi', None, 'semver', 'semver'),
+    ],
+    ids=['the-data-sources', 'the-managers', 'a-rules', 'a-rules-over-a-default-not-read'],
+)
+def test_a_pins_versioning_is_a_rules_before_its_managers_before_its_data_sources(
+    datasource: str, managers: str | None, rules: str | None, expected: str
+) -> None:
+    pin = Pin('', datasource, 'tool', 'tool', '1.0', None, None, managers, None)
+    naming = [] if rules is None else [{'matchDepNames': ['tool'], 'versioning': rules}]
+    assert versioning({'packageRules': naming}, pin, 'tools.txt') == expected
+
+
+def test_a_default_versioning_the_reading_does_not_hold_fails() -> None:
+    pin = Pin('', 'pypi', 'tool', 'tool', '1.0', None, None, None, None)
+    with pytest.raises(AssertionError):
+        _ = versioning({'packageRules': []}, pin, 'tools.txt')
+
+
+@pytest.mark.parametrize(
+    ('tag', 'expected'),
+    [
+        ('1.2.3', True),
+        ('18.04', True),
+        ('3', True),
+        ('v1.2.3', True),
+        ('12.15.0-alpine', True),
+        ('foo', False),
+        ('0a1b2c3', False),
+        ('0a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d', False),
+        ('123098140293', True),
+        ('01aecc#v2.1.0', False),
+    ],
+)
+def test_docker_versioning_reads_a_version_where_renovate_does(tag: str, expected: bool) -> None:
+    assert (as_version('docker', tag) is not None) == expected
+
+
+@pytest.mark.parametrize(
+    ('tag', 'replaces'),
+    [
+        ('12.16.0-alpine', True),
+        ('v12.16.0-alpine', True),
+        ('12.16.0', False),
+        ('12.16.0-stretch', False),
+        ('12.16.0-alpine-slim', False),
+        ('12.16-alpine', False),
+    ],
+)
+def test_docker_versioning_holds_the_suffix_and_the_number_of_parts(tag: str, replaces: bool) -> None:
+    pinned, other = as_version('docker', '12.15.0-alpine'), as_version('docker', tag)
+    assert pinned is not None
+    assert other is not None
+    assert (other.compatibility == pinned.compatibility) == replaces
+
+
+def test_docker_versioning_reads_letters_after_the_numbers_as_a_prerelease() -> None:
+    read = [as_version('docker', tag) for tag in ('3.7.0b1', '3.7.0b1-alpine', '3.7.0-b1')]
+    assert [version is not None and version.prerelease for version in read] == [True, True, False]
+
+
+def test_a_regex_versioning_searches_for_its_pattern_and_holds_its_compatibility() -> None:
+    pattern = r'regex:(?<major>\d+)\.(?<minor>\d+)(?<prerelease>rc\d+)?-(?<compatibility>\w+)$'
+    assert as_version(pattern, 'release-1.2-noble') == Version(prerelease=False, compatibility=('noble',))
+    assert as_version(pattern, '1.3rc1-noble') == Version(prerelease=True, compatibility=('noble',))
+    assert as_version(pattern, '1.2-noble-slim') is None
+
+
+@pytest.mark.parametrize(
+    'named',
+    ['loose', r'regex:^(?<release>\d+)$', r'regex:^(?!2)(?<major>\d+)$'],
+    ids=['loose', 'no-part', 're2-refuses'],
+)
+def test_a_versioning_the_reading_does_not_hold_fails(named: str) -> None:
+    """Renovate refuses a pattern that captures no part of a release, and with it the configuration."""
+    with pytest.raises(AssertionError):
+        _ = as_version(named, '1')

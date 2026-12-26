@@ -29,7 +29,7 @@ import pytest_asyncio
 import yaml
 from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
 from mock_monitor import Recorder, declaring, run_with
-from renovate_config import renovate_config
+from renovate_config import enabled, looked_up, pins_off, renovate_config
 
 from kluster import conventions
 from kluster.components import talos
@@ -282,27 +282,18 @@ def test_the_account_is_granted_the_releases_permissions(
     assert bound['subjects'] == [{'kind': 'ServiceAccount', 'name': account['name'], 'namespace': account['namespace']}]
 
 
-def test_the_provisioners_patches_are_named_by_a_rule_of_its_own() -> None:
-    """Every provisioner release is `v0.0.N`, a patch to docker versioning, and one rule names the provisioner alone.
+def test_renovate_keeps_a_patch_of_the_provisioner() -> None:
+    """Every provisioner release is `v0.0.N`, a patch to docker versioning, so with patches dropped the pin never moves.
 
-    The rule names the pin's repository, matches patch updates and nothing
-    else, and names no other dependency: an image whose releases are patches
-    is named by a rule of its own, and a pin no such rule names keeps its
-    patches folded into its minors. That renovate reads the pin as a
-    dependency of that name is
-    `test_versions.py::test_renovate_reads_every_image_pin_whole`, and whether
-    it proposes the next release, which turns on how it merges that rule with
-    the global `patch` object, is
-    `test_versions.py::test_renovate_offers_the_next_release_of_every_image_pin`.
+    A patch of an image is dropped by default, and renovate says nothing of
+    one it dropped.
     """
-    pin = Versions(read_project(ROOT / 'Pulumi.yaml')).image['local-path-provisioner']
-    rules = [rule for rule in renovate_config()['packageRules'] if pin.repository in rule.get('matchDepNames', [])]
+    config = renovate_config()
+    repository = Versions(read_project(ROOT / 'Pulumi.yaml')).image['local-path-provisioner'].repository
+    (pin,) = [pin for pin in pins_off(config, 'Pulumi.yaml') if pin.name == repository]
 
-    assert re.fullmatch(r'v0\.0\.\d+', pin.tag)
-    assert len(rules) == 1
-    (rule,) = rules
-    assert rule['matchDepNames'] == [pin.repository]
-    assert rule.get('matchUpdateTypes') == ['patch']
+    assert re.fullmatch(r'v0\.0\.\d+', pin.value or '')
+    assert enabled(config, {**looked_up(pin, 'Pulumi.yaml'), 'matchUpdateTypes': ('patch',)})
 
 
 # -- reloader -----------------------------------------------------------------

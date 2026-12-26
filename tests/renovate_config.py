@@ -19,6 +19,13 @@ closed. A pattern whose answer it cannot settle is taken as matching, so a
 rule is cleared only by a matcher that provably misses, and a reading that
 says no rule after another can reach an update holds in renovate too.
 `tests/test_renovate_config.py` holds `matches` to renovate's own rules.
+Where what is wanted is the key's value, `merged` reads it, and fails on a
+rule that only might match.
+
+What renovate can move a pin to starts from its versioning: `versioning` is
+the one it looks the pin up under, and `as_version` how that one reads a
+tag. No suite reads a registry, and how renovate orders the releases it
+finds there is renovate's own to hold.
 
 Whether renovate keeps an update at all is `enabled`, which reads the
 matching rules and the top-level object named for the update's type the
@@ -191,6 +198,34 @@ def effective(config: Json5Object, presents: Presents, key: str) -> Json5Object 
     return setting[-1] if setting else None
 
 
+#: The update types a top-level object can be named for, as `major: { ... }`
+#: is (renovate 45.47.1, `UpdateTypesOptions` of `lib/config/types.ts`), but
+#: for lock file maintenance, which is no update of a pin.
+_UPDATE_TYPES = ('major', 'minor', 'patch', 'pin', 'digest', 'pinDigest', 'rollback', 'replacement')
+
+
+def merged(config: Json5Object, presents: Presents, key: str) -> object:
+    """The value of `key` renovate holds for an update once it has merged what sets it; `None` where nothing does.
+
+    A rule's value wins over that of the object named for the update's type,
+    and that one over the top level's, in the order `enabled` gives. The
+    rule has to be one that matches for certain (`provably_matches`), since
+    one that might not would leave the value another's. Where `presents`
+    names no update type, a value that an object of one sets fails the
+    reading, because whether it holds turns on the type.
+    """
+    rule = effective(config, presents, key)
+    if rule is not None:
+        assert provably_matches(rule, presents), f'whether this rule applies is not read here:\n{rule}'
+        return rule[key]
+    types = presents.get('matchUpdateTypes', _UPDATE_TYPES)
+    of_its_type = [config[named][key] for named in types if key in config.get(named, {})]
+    if not of_its_type:
+        return config.get(key)
+    assert len(types) == 1, f'{key} is set for one type of update, and which type this is is not known here'
+    return of_its_type[0]
+
+
 def provably_matches(rule: Json5Object, presents: Presents) -> bool:
     """Whether a rule matches an update presenting these values, as far as this reading can prove it.
 
@@ -301,7 +336,7 @@ def pins_read(manager: Json5Object, text: str) -> list[Pin]:
     """The pins a custom manager reads off `text`, in the order it reads them.
 
     Renovate's `regex` manager
-    (https://github.com/renovatebot/renovate/tree/45.39.1/lib/modules/manager/custom/regex):
+    (https://github.com/renovatebot/renovate/tree/45.47.1/lib/modules/manager/custom/regex):
     a field is the manager's template for it, or else the group of that name,
     where it captured anything; and a match with no name, no data source, or
     neither a version nor a digest is dropped without a word, as it is here.
@@ -374,6 +409,87 @@ def pins_off(config: Json5Object, path: str) -> list[Pin]:
     return [pin for manager in config['customManagers'] if reads(manager, path) for pin in pins_read(manager, text)]
 
 
+def looked_up(pin: Pin, path: str) -> Presents:
+    """What a pin of the file at `path` presents to a rule's matchers when renovate looks it up.
+
+    The type of an update is not known until the lookup has found one, so it
+    is not among them.
+    """
+    return {
+        'matchDepNames': (pin.name,),
+        'matchPackageNames': (pin.package,),
+        'matchManagers': ('custom.regex',),
+        'matchFileNames': (path,),
+        'matchDatasources': (pin.datasource,),
+    }
+
+
+def versioning(config: Json5Object, pin: Pin, path: str) -> str:
+    """The versioning renovate looks a pin of the file at `path` up under.
+
+    A package rule's wins over the one its manager gives the pin, and where
+    neither gives one it is the data source's default (renovate 45.47.1,
+    `lib/workers/repository/process/fetch.ts`). Of those defaults the docker
+    data source's alone is read here.
+    """
+    presents = looked_up(pin, path)
+    if effective(config, presents, 'versioning') is None and pin.versioning is not None:
+        return pin.versioning
+    named = merged(config, presents, 'versioning')
+    if named is None:
+        assert pin.datasource == 'docker', f'the default versioning of {pin.datasource} is not read here'
+        return 'docker'
+    assert isinstance(named, str), f'versioning is set to {named!r}, which renovate does not read'
+    return named
+
+
+@dataclass(frozen=True)
+class Version:
+    """A tag a versioning reads as a version, by what bears on which others may take its place."""
+
+    prerelease: bool
+    """Whether it is one, which renovate does not offer in place of a release."""
+
+    compatibility: tuple[object, ...]
+    """What another version has to share with it to replace it, or to be replaced by it."""
+
+
+#: The two patterns docker versioning reads a tag by: a commit's hash, which
+#: is no version unless it is all digits, and what stands before the first
+#: hyphen of any other tag.
+_COMMIT_HASH = re.compile(r'[a-f0-9]{7,40}')
+_DOCKER_VERSION = re.compile(r'(?P<release>\d+(?:\.\d+)*)(?P<prerelease>\w*)', re.ASCII)
+
+
+def as_version(versioning: str, tag: str) -> Version | None:
+    """`tag` as renovate reads it under `versioning`, or `None` where that reads no version in it.
+
+    Two versionings are read, and any other fails. `docker` holds fixed what
+    follows the first hyphen, and the number of parts the release has.
+    `regex:` searches for its pattern, and holds fixed what the pattern
+    captures as `compatibility`. (Renovate 45.47.1,
+    `lib/modules/versioning/docker/index.ts` and `regex/index.ts` beside it.)
+    """
+    if versioning == 'docker':
+        if _COMMIT_HASH.fullmatch(tag) and not tag.isdecimal():
+            return None
+        numbers, _, suffix = re.sub(r'^[vV]', '', tag).partition('-')
+        read = _DOCKER_VERSION.fullmatch(numbers)
+        if read is None:
+            return None
+        return Version(bool(read['prerelease']), (suffix, read['release'].count('.')))
+    kind, _, pattern = versioning.partition(':')
+    assert kind == 'regex', f'{versioning} is no versioning this reading holds'
+    assert not _UNSETTLED_REGEX.search(pattern), f'{pattern} is no regex this reading holds'
+    compiled = as_python_spells_it(pattern)
+    assert compiled.groupindex.keys() & {'major', 'minor', 'patch'}, f'{pattern} captures no part of a release'
+    found = compiled.search(tag)
+    if found is None:
+        return None
+    captured = found.groupdict()
+    return Version(bool(captured.get('prerelease')), (captured.get('compatibility'),))
+
+
 def _enabled(setting: Json5Object) -> bool | None:
     """The `enabled` a rule or a top-level object sets; `None` where it sets none."""
     value = setting.get('enabled')
@@ -387,7 +503,7 @@ def enabled(config: Json5Object, presents: Presents) -> bool:
     Renovate merges the package rules, then the top-level object named for
     the update's type -- `patch: { enabled: false }` -- and then the package
     rules again, and drops an update whose `enabled` ends up `false`
-    (renovate 44.249.1, `lib/workers/repository/updates/flatten.ts`). So
+    (renovate 45.47.1, `lib/workers/repository/updates/flatten.ts`). So
     the last matching rule that sets `enabled` decides, wherever it sits
     among the rules; where none sets it, the object for the update's type
     does, and where that sets nothing, the update is enabled. `presents`

@@ -86,7 +86,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import process_sessions
 import pytest
-from renovate_config import Json5Object, as_python_spells_it, renovate_config
+from renovate_config import looked_up, merged, pins_off, renovate_config
 from scratch_projects import scratch_project
 from workflow_files import (
     GITHUB,
@@ -124,14 +124,6 @@ HOSTED_JOB_LIMIT_MINUTES = 360
 #: manager in `renovate.json5`: the github-actions manager reads only a label
 #: written in `runs-on:` itself.
 RUNNERS = 'github-runners'
-
-
-def _manager_feeding(datasource: str) -> Json5Object:
-    """The one custom manager in `renovate.json5` that feeds `datasource`."""
-    (manager,) = [
-        manager for manager in renovate_config()['customManagers'] if manager.get('datasourceTemplate') == datasource
-    ]
-    return manager
 
 
 def _step_running_jobs() -> dict[str, dict[str, object]]:
@@ -236,13 +228,10 @@ def test_renovate_reads_every_runner_label_a_matrix_names() -> None:
     so a label reached through `${{ matrix... }}` would stay on its release
     while every other job moved. The custom manager in `renovate.json5` reads
     the `runner:` key those labels are written under; every label a matrix
-    feeds has to be one its pattern captures, in the file it is written in.
+    feeds has to be one it reads, in the file it is written in.
     Renovate reads its configuration from the default branch, so nothing on a
     pull request would go red for a label it missed.
     """
-    (match_string,) = _manager_feeding(RUNNERS)['matchStrings']
-    pattern = as_python_spells_it(match_string)
-
     fed: dict[str, list[str]] = {}
     for where, job in _step_running_jobs().items():
         labels, from_matrix = _runner_labels(job, where)
@@ -252,9 +241,9 @@ def test_renovate_reads_every_runner_label_a_matrix_names() -> None:
 
     missed: list[str] = []
     for name, labels in sorted(fed.items()):
-        text = (GITHUB / name).read_text()
-        captured = {f'{found["depName"]}-{found["currentValue"]}' for found in pattern.finditer(text)}
-        missed.extend(f'{name}: {label}' for label in labels if label not in captured)
+        pins = pins_off(renovate_config(), str((GITHUB / name).relative_to(ROOT)))
+        read = {f'{pin.name}-{pin.value}' for pin in pins if pin.datasource == RUNNERS}
+        missed.extend(f'{name}: {label}' for label in labels if label not in read)
     assert missed == [], f'renovate reads no matrix-fed label here: {missed}'
 
 
@@ -283,11 +272,11 @@ def test_renovate_keeps_every_bump_of_the_packages_block_up_to_date() -> None:
     `main` takes no branch behind it, and `noop-automerge.yml` brings none up
     to date, so a bump it admits has to be one renovate rebases on every
     advance of `main`, which `renovate.json5` asks for on the rule that groups
-    the bump. The managers are found by reading the block with each one's
-    pattern, so an SDK read by a manager of its own is held here too. A bump
-    that moves a requirement of `pyproject.toml` beside the block waits for a
-    reader, and is left out. Nothing on a pull request goes red for a bump
-    that is missed: it falls behind and waits, with nobody told.
+    the bump. The pins are whatever its managers read in the block, so an SDK
+    read by a manager of its own is held here too. A bump that moves a
+    requirement of `pyproject.toml` beside the block waits for a reader, and
+    is left out. Nothing on a pull request goes red for a bump that is
+    missed: it falls behind and waits, with nobody told.
     """
     config = renovate_config()
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']
@@ -297,24 +286,16 @@ def test_renovate_keeps_every_bump_of_the_packages_block_up_to_date() -> None:
     assert block is not None, f'{noop_automerge.RECIPE} holds no `{noop_automerge.BLOCK}:`'
 
     moving = [
-        manager
-        for manager in config['customManagers']
-        if any(as_python_spells_it(pattern).search(block[0]) for pattern in manager['matchStrings'])
-        and manager.get('depNameTemplate') not in required
+        pin for pin in pins_off(config, noop_automerge.RECIPE) if pin.text in block[0] and pin.name not in required
     ]
-    assert moving, 'no manager moves the block alone'
+    assert moving, 'renovate moves nothing of the block alone'
 
-    kept = [rule for rule in config['packageRules'] if rule.get('rebaseWhen') == 'behind-base-branch']
     dropped = [
-        manager['matchStrings']
-        for manager in moving
-        if not any(
-            rule.get('matchDepNames') == [manager.get('depNameTemplate')]
-            or rule.get('matchDatasources') == [manager['datasourceTemplate']]
-            for rule in kept
-        )
+        pin.name
+        for pin in moving
+        if merged(config, looked_up(pin, noop_automerge.RECIPE), 'rebaseWhen') != 'behind-base-branch'
     ]
-    assert dropped == [], f'renovate leaves the bumps these patterns read behind `main`: {dropped}'
+    assert dropped == [], f'renovate leaves the bumps of these behind `main`: {dropped}'
 
 
 #: How an action from outside this repository is referenced (framework/ci.md
@@ -523,17 +504,12 @@ def test_renovate_reads_the_zerotier_release_for_the_suite_the_action_installs_f
     go red for a pattern that stopped matching.
     """
     env, run = _zerotier_install()
-    manager = _manager_feeding(ZEROTIER_DATASOURCE)
+    read = pins_off(renovate_config(), str(ZEROTIER.relative_to(ROOT)))
+    (pin,) = [pin for pin in read if pin.datasource == ZEROTIER_DATASOURCE]
+    assert pin.value == env['ZEROTIER_VERSION']
 
-    (match_string,) = manager['matchStrings']
-    (files,) = manager['managerFilePatterns']
-    assert re.fullmatch(files.removeprefix('/').removesuffix('/'), str(ZEROTIER.relative_to(ROOT)))
-    found = as_python_spells_it(match_string).search(ZEROTIER.read_text())
-    assert found is not None
-    assert found['currentValue'] == env['ZEROTIER_VERSION']
-
-    registry: str = manager['registryUrlTemplate']
-    url = urlsplit(registry)
+    assert pin.registry is not None
+    url = urlsplit(pin.registry)
     suite = env['ZEROTIER_SUITE']
     assert parse_qs(url.query)['suite'] == [suite]
     # The apt source the script writes: the repository, then its suite.

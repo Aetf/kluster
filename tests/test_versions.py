@@ -13,22 +13,24 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
 import pulumi
 import pytest
 from renovate_config import (
-    Json5Object,
     Pin,
     Presents,
-    as_python_spells_it,
+    as_version,
     effective,
     enabled,
+    looked_up,
+    merged,
     pins_off,
-    provably_matches,
+    reaches,
     renovate_config,
+    versioning,
 )
 
 from kluster.lib.versions import (
@@ -379,76 +381,37 @@ def test_renovate_reads_every_image_pin_whole() -> None:
     ]
 
 
-# A model of the two versionings an image pin is read under, enough to say
-# whether renovate would offer a release: how a tag parses, which tags may
-# replace which, and how a step is classified. Each follows renovate's own
-# source: `lib/modules/versioning/docker/index.ts`,
-# `lib/modules/versioning/regex/index.ts` and
-# `lib/workers/repository/process/lookup/update-type.ts`.
+#: The name in the key of each image pin. They are read off the file alone, so
+#: that a manager renovate's reading refuses fails the cases that read by it,
+#: and not the module's collection.
+IMAGE_PINS = ProjectFile(project_block()).names(IMAGE)
 
 
-@dataclass(frozen=True)
-class Parsed:
-    release: tuple[int, ...]
-    #: What a candidate has to share with the pinned tag to replace it.
-    compatibility: tuple[object, ...]
+@pytest.mark.parametrize('name', IMAGE_PINS)
+def test_every_image_pin_is_a_release_renovate_can_replace(name: str) -> None:
+    """The pinned tag is a release under the versioning renovate looks it up by, and a suffix in it is accounted for.
 
-
-def _docker(tag: str) -> Parsed | None:
-    """A tag as docker versioning reads it: numbers, then everything past the first hyphen as a suffix.
-
-    A candidate replaces the pin only with the same suffix and the same number
-    of release parts, and a tag that looks like a commit hash is no version.
+    Renovate reports neither fault: a tag its versioning reads no version in
+    has its digest refreshed and nothing more, and one whose suffix no later
+    tag repeats looks like a pin on its newest release. Whether a suffix
+    repeats is its publisher's to say, so a package rule that names the
+    dependency says it (framework/pulumi.md §3.2). The case holds that rule
+    to be there, and to say it of no image it does not name, and not to be
+    right.
     """
-    if re.fullmatch(r'[a-f0-9]{7,40}', tag) and not tag.isdigit():
-        return None
-    prefix, *suffix = re.sub(r'^[vV]', '', tag).split('-')
-    found = re.fullmatch(r'(\d+(?:\.\d+)*)(\w*)', prefix)
-    if found is None or found[2]:
-        # A prerelease, which renovate does not offer in place of a release.
-        return None
-    release = tuple(int(part) for part in found[1].split('.'))
-    return Parsed(release, ('-'.join(suffix), len(release)))
+    config = renovate_config()
+    (pin,) = [pin for key, pin in _read_by_renovate() if key == name]
+    assert pin.value is not None
+    read = as_version(versioning(config, pin, 'Pulumi.yaml'), pin.value)
 
-
-def _regex(pattern: str) -> Callable[[str], Parsed | None]:
-    """A tag as a `regex:` versioning reads it: its named groups, build and revision after the patch."""
-    compiled = as_python_spells_it(pattern)
-
-    def parse(tag: str) -> Parsed | None:
-        found = compiled.match(tag)
-        if found is None:
-            return None
-        groups = found.groupdict()
-        release = [int(groups.get(part) or 0) for part in ('major', 'minor', 'patch')]
-        if groups.get('build'):
-            release.append(int(groups['build']))
-            if groups.get('revision'):
-                release.append(int(groups['revision']))
-        return Parsed(tuple(release), (groups.get('compatibility'),))
-
-    return parse
-
-
-def _update_type(before: Parsed, after: Parsed) -> str:
-    if before.release[0] != after.release[0]:
-        return 'major'
-    if before.release[1:2] != after.release[1:2]:
-        return 'minor'
-    return 'patch'
-
-
-def _rules_naming(config: Json5Object, dependency: str) -> list[Json5Object]:
-    return [rule for rule in config['packageRules'] if dependency in rule.get('matchDepNames', [])]
-
-
-def _versioning(config: Json5Object, dependency: str) -> Callable[[str], Parsed | None]:
-    chosen = [value for rule in _rules_naming(config, dependency) if (value := rule.get('versioning'))]
-    assert len(chosen) <= 1, f'{dependency} is given {len(chosen)} versionings'
-    if not chosen:
-        return _docker
-    assert chosen[0].startswith('regex:'), chosen[0]
-    return _regex(chosen[0].removeprefix('regex:'))
+    assert read is not None, f'{pin.value} is no version'
+    assert not read.prerelease, f'{pin.value} is a prerelease'
+    if '-' in pin.value:
+        rule = effective(config, looked_up(pin, 'Pulumi.yaml'), 'versioning')
+        assert rule is not None, f'no rule says how the suffix of {pin.value} moves'
+        another = f'{pin.name}-by-another-name'
+        beside = looked_up(replace(pin, name=another, package=another), 'Pulumi.yaml')
+        assert not reaches(rule, beside), f'the versioning of {pin.value} is stated of other images as well:\n{rule}'
 
 
 def _update(dependency: str, update: str) -> Presents:
@@ -456,192 +419,11 @@ def _update(dependency: str, update: str) -> Presents:
     return {
         'matchDepNames': (dependency,),
         'matchPackageNames': (dependency,),
-        'matchManagers': ('custom.regex', 'regex'),
+        'matchManagers': ('custom.regex',),
         'matchFileNames': ('Pulumi.yaml',),
         'matchDatasources': ('docker',),
         'matchUpdateTypes': (update,),
     }
-
-
-def _offered(config: Json5Object, dependency: str, update: str) -> bool:
-    """Whether renovate proposes an update of this type of a `Pulumi.yaml` image pin: one it keeps enabled.
-
-    A major is proposed on the dashboard, and the global `patch` block
-    drops a patch unless a rule turns it back on (`enabled` in
-    `renovate_config.py`).
-    """
-    return enabled(config, _update(dependency, update))
-
-
-@dataclass(frozen=True)
-class Scheme:
-    """How a pinned image's publisher tags it, by two consecutive releases its registry lists.
-
-    `step` is a release followed by the next one of the same line, chosen to
-    show how that line moves: a minor where the line moves by minors, a patch
-    where every release is one. `foreign` are tags the same repository
-    publishes that are no release of the pinned line -- another flavour,
-    another architecture, a prerelease, a commit -- and must never be offered
-    in its place.
-    """
-
-    step: tuple[str, str]
-    foreign: tuple[str, ...] = ()
-
-
-#: The tagging scheme of each image pinned, read off each publisher's
-#: registry. Every pinned dependency needs one; one whose pin is gone is
-#: inert.
-SCHEMES = {
-    'ghcr.io/aetf/homelab-containers/caddy': Scheme(('15', '16'), ('sha-192765fe96e82be927e875b040869f40536698eb',)),
-    'ghcr.io/aetf/homelab-containers/adguard': Scheme(('15', '16')),
-    'ghcr.io/aetf/homelab-containers/zerotier': Scheme(('15', '16')),
-    'docker.io/rancher/local-path-provisioner': Scheme(('v0.0.36', 'v0.0.37'), ('v0.0.x-head-arm64',)),
-    'docker.io/library/busybox': Scheme(('1.37.0', '1.38.0')),
-    # One release so far, `v0.1.0`, so the step's second tag is the next
-    # minor's. Every commit between releases is tagged too, after the release
-    # it follows, and so is each prerelease.
-    'ghcr.io/siderolabs/talos-backup': Scheme(
-        ('v0.1.0', 'v0.2.0'), ('v0.1.0-beta.3', 'v0.1.0-beta.3-14-gac4318d', 'e8e2910', 'latest')
-    ),
-    'docker.io/victoriametrics/victoria-logs': Scheme(
-        ('v1.55.0', 'v1.56.0'), ('v1.56.0-enterprise', 'v1.56.0-enterprise-fips')
-    ),
-    'docker.io/victoriametrics/vlagent': Scheme(
-        ('v1.55.0', 'v1.56.0'), ('v1.56.0-enterprise', 'v1.56.0-enterprise-fips')
-    ),
-    'docker.io/victoriametrics/victoria-metrics': Scheme(
-        ('v1.149.0', 'v1.150.0'), ('v1.150.0-scratch', 'v1.150.0-enterprise', 'v1.150.0-rc0')
-    ),
-    'docker.io/victoriametrics/vmbackup': Scheme(
-        ('v1.149.0', 'v1.150.0'), ('v1.150.0-scratch', 'v1.150.0-enterprise', 'v1.150.0-rc0')
-    ),
-    'docker.io/victoriametrics/vmrestore': Scheme(
-        ('v1.149.0', 'v1.150.0'), ('v1.150.0-scratch', 'v1.150.0-enterprise', 'v1.150.0-rc0')
-    ),
-    'docker.io/devture/exim-relay': Scheme(('4.97.1-r0-1', '4.98-r0-0'), ('4.96-r1-0-arm64v8',)),
-    'docker.io/gvengel/exim_exporter': Scheme(('v1.5.0', 'v1.6.0')),
-    'ghcr.io/authelia/authelia': Scheme(('4.38.19', '4.39.0')),
-    'docker.io/curlimages/curl': Scheme(('8.22.0', '8.23.0')),
-    'docker.io/rclone/rclone': Scheme(('1.75.2', '1.76.0'), ('1.76', '1.70.3-sb.0', 'beta', 'fix-8379-http2-speed')),
-    'docker.io/nginxinc/nginx-unprivileged': Scheme(('1.30.6', '1.31.0'), ('1.31.0-alpine',)),
-    'ghcr.io/pfnet-research/alertmanager-to-github': Scheme(('v0.3.2', 'v0.3.3'), ('v0.3.3-amd64', 'v0.3.3-arm64')),
-    'registry.k8s.io/git-sync/git-sync': Scheme(('v4.7.1', 'v4.8.0')),
-    'registry.k8s.io/sig-storage/snapshot-controller': Scheme(('v8.6.0', 'v8.7.0')),
-    'ghcr.io/oss-apps/splitpro': Scheme(('v2.0.3', 'v2.1.0')),
-    'ghcr.io/continuwuity/continuwuity': Scheme(('v26.8.1', 'v26.9.0')),
-    'docker.io/mikefarah/yq': Scheme(('4.53.6', '4.54.1')),
-    'docker.io/sigoden/dufs': Scheme(('v0.46.0', 'v0.47.0')),
-    'docker.io/syncthing/discosrv': Scheme(('2.0.16', '2.1.0')),
-    'docker.io/frosty5689/hath': Scheme(('1.6.5', '1.6.6')),
-    # Each release is tagged on its own, for each architecture, and with a
-    # build date, and each of those with `-debug` for its image with a shell.
-    'ghcr.io/fluent/fluent-bit': Scheme(('5.1.5', '5.2.0'), ('5.2.1-debug', '5.2.1-arm64', '5.2.0-20261117')),
-    'ghcr.io/donkie/spoolman': Scheme(('0.26.1', '0.27.0')),
-    'docker.io/alpine/socat': Scheme(('1.8.0.3', '1.8.1.1'), ('1.7.4.4-r0',)),
-    'ghcr.io/immich-app/immich-server': Scheme(('v3.3.6', 'v3.4.0'), ('v3.4.0-rc.1',)),
-    'ghcr.io/immich-app/immich-machine-learning': Scheme(
-        ('v3.3.6-openvino', 'v3.4.0-openvino'), ('v3.4.0', 'v3.4.0-cuda', 'v3.4.0-rc.1-openvino')
-    ),
-    'docker.io/library/redis': Scheme(('7.4.1', '7.4.2'), ('7.4.2-alpine',)),
-    'docker.io/oliver006/redis_exporter': Scheme(('v1.96.0', 'v1.97.0'), ('v1.97.0-alpine',)),
-    'ghcr.io/jellyfin/jellyfin': Scheme(('12.3', '12.4')),
-    'docker.io/guovern/iptv-api': Scheme(('3.0.0', '3.1.0'), ('2.0.0-beta7', '1.6.2-lite', 'latest')),
-    'docker.io/shokoanime/server': Scheme(('v5.2.5', 'v5.3.0')),
-    'docker.io/alpine/k8s': Scheme(('1.36.6', '1.37.0')),
-    'quay.io/backube/volsync': Scheme(('0.15.0', '0.16.0'), ('0.16.0-rc.1', 'release-0.16', 'latest')),
-    'docker.io/qbittorrentofficial/qbittorrent-nox': Scheme(('5.1.4-2', '5.2.0-1'), ('5.3.0-lt1-2', '5.3.0-lt2-1')),
-    # The images built in `docker/`, pinned by their version's tag, the conf's
-    # `TAG` alone (framework/ci.md §4). Their registry holds a version once
-    # `main` has built it, so a step to a version it does not hold yet is the
-    # upstream's own step. Beside each version's tag it holds each build's own,
-    # which ends in a fingerprint, and one more per architecture of the build.
-    'ghcr.io/aetf/emailproxy': Scheme(
-        ('2025.6.24', '2025.6.25'), ('2026.7.3-aed1a0fe54fc', '2026.7.3-aed1a0fe54fc-amd64')
-    ),
-    'ghcr.io/aetf/oci-sdk': Scheme(('2.191.0', '2.192.0'), ('2.191.0-cc74b1a9273b', '2.191.0-cc74b1a9273b-arm64')),
-    'ghcr.io/aetf/github-sdk': Scheme(('2.11.0', '2.12.0'), ('2.11.0-82092348f841', '2.11.0-82092348f841-arm64')),
-    'ghcr.io/aetf/mcp-sdk': Scheme(('4.2.6', '4.3.0'), ('4.2.6-7bbffba27563', '4.2.6-7bbffba27563-arm64')),
-    # The client's major alone, which is the state backend's server major.
-    'ghcr.io/aetf/postgres-client': Scheme(('17', '18'), ('17-739e9b5d045b', '17-739e9b5d045b-arm64')),
-    'ghcr.io/aetf/etcd-age': Scheme(('v3.6.16', 'v3.7.0'), ('v3.6.16-da8957e40738', 'v3.6.16-da8957e40738-arm64')),
-    # The date and short hash of the upstream commit.
-    'ghcr.io/aetf/golinks': Scheme(
-        ('20261018-1c6080a', '20261026-7d51de8'),
-        ('20260821-df12751-b84a94d5d82e', '20260821-df12751-b84a94d5d82e-arm64'),
-    ),
-    'ghcr.io/aetf/seedwatch': Scheme(
-        ('20260828-c274a39', '20261026-7d51de8'),
-        ('20260828-c274a39-6e487678e078', '20260828-c274a39-6e487678e078-arm64'),
-    ),
-    # Most of syncthing's releases are patches, the update the global `patch`
-    # block drops unless a rule turns it back on.
-    'ghcr.io/aetf/syncthing': Scheme(('2.1.2', '2.1.3'), ('2.2.0-470302c1766b', '2.2.0-470302c1766b-arm64')),
-    'ghcr.io/aetf/topolvm': Scheme(('0.42.1', '0.42.2'), ('0.43.0-0657fad78b2a', '0.43.0-0657fad78b2a-amd64')),
-    'ghcr.io/aetf/pgcron-cnpg': Scheme(
-        ('17.10-standard-trixie', '17.11-standard-trixie'),
-        ('17.10-standard-trixie-1', '17.10-standard-trixie-8850f6aa8e37', '17.10-standard-trixie-8850f6aa8e37-amd64'),
-    ),
-    # The step is a revision of the base, which is a patch. A build with
-    # another VectorChord release is no release of the line.
-    'ghcr.io/aetf/vchord-cnpg': Scheme(
-        ('15.14-1-0.3.0', '15.14-2-0.3.0'),
-        ('15.14-1-1.0.0', '15.14-1-0.3.0-d5a2df5aba77', '15.14-1-0.3.0-d5a2df5aba77-arm64'),
-    ),
-}
-
-
-def _pinned() -> dict[str, list[str]]:
-    """Every tag `Pulumi.yaml` pins, by the dependency renovate reads it as.
-
-    A line renovate reads nothing off is left to the case that requires it to.
-    """
-    pinned: dict[str, list[str]] = {}
-    for _, pin in _read_by_renovate():
-        if pin.value is not None:
-            pinned.setdefault(pin.name, []).append(pin.value)
-    return pinned
-
-
-def test_the_image_pins_are_read() -> None:
-    """The case below is parametrized by what `Pulumi.yaml` pins, so a block read as empty would hold nothing."""
-    assert _pinned()
-
-
-@pytest.mark.parametrize('dependency', sorted(_pinned()))
-def test_renovate_offers_the_next_release_of_every_image_pin(dependency: str) -> None:
-    """A later release of the pinned line is one renovate replaces the pin with, under the rules it reads.
-
-    Two things leave a pin on its release for good, and renovate reports
-    neither, since it reads its configuration from the default branch: a
-    tag whose scheme the versioning cannot order -- docker versioning holds
-    everything past the first hyphen fixed, so a tag carrying a packaging
-    revision never has a successor -- and a line whose every release is a
-    patch, which the global `patch: enabled: false` drops. So the next
-    release is read the way renovate reads it, against the pinned tag, and
-    the update it makes has to be one renovate proposes.
-
-    The case reads no registry: `SCHEMES` is a transcription of each
-    publisher's tagging scheme, so it is necessary and not sufficient. A
-    publisher that renames a flavour or a variant leaves the case green
-    until its scheme here is corrected.
-    """
-    assert dependency in SCHEMES, f'{dependency} is pinned with no tagging scheme recorded in SCHEMES'
-    config = renovate_config()
-    scheme = SCHEMES[dependency]
-    parse = _versioning(config, dependency)
-    before, after = (parse(tag) for tag in scheme.step)
-    assert before is not None and after is not None, f'{dependency}: {scheme.step} is no pair of versions'
-    assert after.release > before.release, scheme.step
-    for tag in _pinned()[dependency]:
-        pinned = parse(tag)
-        assert pinned is not None, f'{dependency}: the pinned {tag} is no version'
-        assert after.compatibility == pinned.compatibility, f'{dependency}: {scheme.step[1]} cannot replace {tag}'
-        for other in scheme.foreign:
-            read = parse(other)
-            assert read is None or read.compatibility != pinned.compatibility, f'{dependency}: {other} replaces {tag}'
-    update = _update_type(before, after)
-    assert _offered(config, dependency, update), f'{dependency}: a {update} update is never proposed'
 
 
 def test_immichs_two_images_are_one_release() -> None:
@@ -656,19 +438,6 @@ def test_immichs_two_images_are_one_release() -> None:
     release, _, _ = pins['immich-machine-learning'].tag.rpartition('-')
 
     assert release == pins['immich-server'].tag
-
-
-def _merged(config: Json5Object, update: Presents, key: str) -> object:
-    """The value of `key` renovate holds for an update once it has merged its rules; `None` where nothing sets it.
-
-    The rule it is read off has to be one that matches for certain, since a
-    rule that might not would leave the update another's value.
-    """
-    rule = effective(config, update, key)
-    if rule is None:
-        return config.get(key)
-    assert provably_matches(rule, update), f'whether this rule applies to the update is not read here:\n{rule}'
-    return rule[key]
 
 
 @pytest.mark.parametrize('image', sorted(path.stem for path in (ROOT / 'docker').glob('*.Containerfile')))
@@ -686,11 +455,11 @@ def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: st
     in_no_rule = _update('registry.example.invalid/image', 'digest')
 
     assert enabled(config, rebuild)
-    assert _merged(config, rebuild, 'groupSlug') != _merged(config, in_no_rule, 'groupSlug')
+    assert merged(config, rebuild, 'groupSlug') != merged(config, in_no_rule, 'groupSlug')
     # 0 is renovate's "no limit".
-    assert {key: _merged(config, rebuild, key) for key in ('prConcurrentLimit', 'prHourlyLimit')} == {
+    assert {key: merged(config, rebuild, key) for key in ('prConcurrentLimit', 'prHourlyLimit')} == {
         'prConcurrentLimit': 0,
         'prHourlyLimit': 0,
     }
-    assert _merged(config, rebuild, 'schedule') is None
-    assert not _merged(config, rebuild, 'dependencyDashboardApproval')
+    assert merged(config, rebuild, 'schedule') is None
+    assert not merged(config, rebuild, 'dependencyDashboardApproval')

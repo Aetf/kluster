@@ -46,11 +46,12 @@ import pytest
 import yaml
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-from renovate_config import Json5Object, Pin, allowed_versions, as_python_spells_it, pins_off, renovate_config
+from renovate_config import Json5Object, Pin, allowed_versions, as_version, pins_off, renovate_config, versioning
 from workflow_files import Condition, mapping, read_workflow, workflow_on
 
 from kluster.lib import Refused
 from kluster.lib.state_backend import settings
+from kluster.lib.versions import IMAGE, Versions, read_project
 from kluster.scripts import images
 
 ROOT = Path(__file__).parent.parent
@@ -919,16 +920,45 @@ def test_a_reference_pin_names_a_versioning_its_tag_reads_under(image: str) -> N
     Its tag is not a version by itself (`pg15-v0.3.0-amd64`), so under the
     default versioning renovate would refresh the digest and never offer a
     release: the pin would sit on its release without a word. The hint's
-    regex versioning is what reads one, and it has to match the tag it sits
-    above.
+    regex versioning is what reads one, and it has to find a version in the
+    tag it sits above.
     """
+    config = renovate_config()
     for pin in _read_by_renovate(image):
         if f'{pin.value}@{pin.digest}' not in pin.text:
             continue
         assert pin.value is not None
-        versioning = pin.versioning or ''
-        assert versioning.startswith('regex:'), f'{pin.value} names no regex versioning'
-        assert as_python_spells_it(versioning.removeprefix('regex:')).fullmatch(pin.value), versioning
+        scheme = versioning(config, pin, f'docker/{image}.conf')
+        assert as_version(scheme, pin.value) is not None, f'{pin.value} is no version under {scheme}'
+
+
+@pytest.mark.parametrize('image', _images())
+def test_renovate_offers_a_self_built_image_by_its_versions_tag_and_no_other(image: str) -> None:
+    """The tag `main` gives an image's version is a release to renovate, and a build's own tags never replace it.
+
+    A conf moves to a new version before the pin does, so the pin's own tag
+    being a release does not say that the next one is. And a pin of a build's
+    own tag, or of one architecture's, would never see the version rebuilt,
+    so no pin is written that way either.
+    """
+    conf = _run_conf(ROOT, image)
+    (name, tag), (_, build) = (ref.rsplit(':', 1) for ref in (conf.version_ref, conf.ref))
+    project = read_project(ROOT / 'Pulumi.yaml')
+    pinned = [pin for key in project.names(IMAGE) if (pin := Versions(project).image[key]).repository == name]
+    if not pinned:
+        pytest.skip(f'Pulumi.yaml pins no {name}')
+    of_a_build = re.compile(rf'-[0-9a-f]{{12}}(?:-(?:{"|".join(_architectures())}))?$')
+    assert [pin.tag for pin in pinned if of_a_build.search(pin.tag)] == [], f'{name} is pinned at the tag of a build'
+
+    config = renovate_config()
+    (scheme,) = {versioning(config, pin, 'Pulumi.yaml') for pin in pins_off(config, 'Pulumi.yaml') if pin.name == name}
+
+    version = as_version(scheme, tag)
+    assert version is not None, f'{tag} is no version under {scheme}'
+    assert not version.prerelease, f'{tag} is a prerelease under {scheme}'
+    for own in [build, *(f'{build}-{arch}' for arch in _architectures())]:
+        read = as_version(scheme, own)
+        assert read is None or read.compatibility != version.compatibility, f'{own} replaces {tag} under {scheme}'
 
 
 # --------------------------------------------------------------------------

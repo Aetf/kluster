@@ -2292,13 +2292,15 @@ refreshes the base images each month.
 A new version is read off the tag. The `docker` versioning renovate
 applies by default reads what follows the first dash as a suffix, and
 offers only a tag that repeats it, so it never offers a build's own tag.
-An image whose `TAG` holds something there that changes from one version
-to the next has a versioning in `renovate.json5`: today `golinks` and
-`seedwatch`, for the hash of the commit, and `vchord-cnpg`, for the
-revision of its base. The `standard-trixie` of `pgcron-cnpg` stays the
-same, so it needs none. Two commits of one day compare equal under the
-first, so whoever moves a conf from one to the other moves the pin as
-well.
+An image whose `TAG` has a suffix of its own has a rule in
+`renovate.json5` that states its versioning
+([pulumi.md](pulumi.md) §3.2). Where the suffix changes from one version
+to the next, that is a `regex:` one: today for `golinks` and `seedwatch`,
+whose suffix is the hash of the commit, and for `vchord-cnpg`, whose
+suffix begins with the revision of its base. The `standard-trixie` of
+`pgcron-cnpg` stays the same, so its rule states `docker`. Two commits of
+one day compare equal under the versioning of the first two, so whoever
+moves a conf from one to the other moves the pin as well.
 
 **An image that runs this repository's Python carries the interpreter
 line `.python-version` names, and a release of each package it installs
