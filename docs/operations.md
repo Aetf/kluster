@@ -2121,7 +2121,10 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
     worker that does not answer is step 4 first.
 3.  **The node's own state.** `tal -n <address> get machinestatus`
     names its stage: `booting` or `rebooting` is a reboot under way,
-    and the alert resolves once the kubelet posts again.
+    and the alert resolves once the kubelet posts again. A control plane
+    that is back, rebooted below or come back by itself, has the
+    configuration it booted on read, by the line at the end of step 2 of
+    `NodeBooted`, which can miss the boot that needs it.
     `tal -n <address> services` lists each service and its health, and
     a `kubelet` that is not running is read in
     `tal -n <address> logs kubelet`. A node that runs every service and
@@ -2149,9 +2152,6 @@ and `rollback` wipes nothing. One that §2.1 sends here goes on below.
         among them. A node that stays there was not cured, and Talos
         reboots it by itself after 70 minutes (`BootTimeout`, Talos
         v1.13.9).
-    -   A control plane that is back has the configuration it booted on
-        read, by the line at the end of step 2 of `NodeBooted`, which can
-        miss the boot that needs it.
     -   A node that the reboot does not cure has its EPHEMERAL made again
         in place, by §3.1. A disk that hangs again is one that fails, and
         its node is given up there.
@@ -2563,8 +2563,9 @@ With the setup above:
         tolerates no further loss, the next one being §3.6; the front door
         is on two nodes; and what only the lost node held is gone until it
         is made again: its claims of `local`, which `make-again` (§3.8)
-        can make on the nodes left once the `Node` is deleted, and, with
-        the dedicated VIP's node, hath, which waits for the node.
+        can make on the nodes left once the `Node` is deleted and ahead of
+        the refresh below, and, with the dedicated VIP's node, hath, which
+        waits for the node.
     -   **The re-created node joins by itself** from its `user_data`,
         the cluster being live, and one whose etcd service is `Failed`
         on the join timeout joins after its next boot
