@@ -1717,11 +1717,21 @@ from the B2 seed and deleted after the download, listed the prefix and
 downloaded its newest object, `pulumi-state/20261121T023112Z.dump.age`,
 which the box serving the state had uploaded that night. The escrowed
 backup identity in the kit opened it whole, and `pg_restore --list` read
-its entries. None of the three ran the `oci` commands that steps 3 and 10
-give or either download that step 1 gives, took step 5's refusal readings
-(`kluster-ops#937`), or made the drill key's `--identity-file` restore,
-which is the form of the §7.3 workflow; together they cover the rest of the
-steps by hand.
+its entries. The rehearsal of 2026-12-25 (`kluster-ops#1201`), ahead of
+that day's replacement, ran whole on a dump of 385 MB from step 1's
+`state-backend dump` and a scratch box of the release 45.20261201.3.2.
+First boot took 2 minutes 25 seconds, and `available` read 462 and
+481 before the restore. Both of step 5's readings were the refusal it
+gives, with the heading alone from the `stack ls` between them. The restore
+took under 90 seconds, and `state-backend census` counted the rows. A
+script on the workstation launched the box, read its console history and
+terminated it, over OCI's API.
+
+None of these ran the `oci` commands that steps 3 and 10 give, in Cloud
+Shell or elsewhere, opened the console page that step 4 reads, made either
+download that step 1 gives, or made the drill key's `--identity-file`
+restore, which is the form of the §7.3 workflow; together they cover the
+rest of the steps by hand.
 
 **The rehearsal comes before a replacement rather than during it**: a
 replacement whose own restore fails, or that took no dump of its own, leaves a
@@ -1854,16 +1864,32 @@ failure is cheap:
     name is not the appliance's**: the box the stack declares is
     `state-backend-vm`, and a second one under that name is a box an
     operator reading the console cannot tell from the appliance.
-4.  **Open the tunnel**: `ssh -L 5432:127.0.0.1:5432 core@<scratch
-    address>` with the operator key. The workstation's public key has to
-    be in `src/kluster/lib/state_backend/machine/operator-keys.txt`, which is the file
-    the render put on the box (§1). **This login is trust-on-first-use,
-    on purpose.** The pin of §1 is the appliance's committed host key,
-    and this box carries a key its render drew, so nothing pins it; what rides inside the tunnel is
-    libpq under `verify-full` against the escrowed CA, which an
-    interposer does not reach. The tunnel is transport here, not
-    trust. Where 5432 is taken locally, forward
-    another port and rewrite it in the bundle's `backend-url` below.
+4.  **Read the box's host key off its serial console, then open one
+    connection with the tunnel on it.** The key is not the pin of §1,
+    which is the appliance's: this box carries one its render drew. The
+    console history, captured on the instance's page in OCI, holds it
+    once the box has booted, in a line `SSH host key: SHA256:… (ED25519)`.
+    Where the line is not there yet, capture again. Then, with the
+    operator key:
+
+    ```sh
+    ssh -M -S <scratch>/ssh.sock -L 5432:127.0.0.1:5432 core@<scratch address>
+    ```
+
+    `ssh` prints the fingerprint it was given and asks. **The answer is
+    `yes` only where that fingerprint is the console's.** The
+    workstation's public key has to be in
+    `src/kluster/lib/state_backend/machine/operator-keys.txt`, which is
+    the file the render put on the box (§1). Where 5432 is taken locally,
+    forward another port and rewrite it in the bundle's `backend-url`
+    below.
+
+    **Every other login goes over that connection**: `ssh -S
+    <scratch>/ssh.sock core@<scratch address>`. The gateway's intrusion
+    prevention takes repeated new connections to port 22 for a scan and
+    drops them, until five minutes after the last. So a login that hangs
+    is not tried again within them, and the console, not `ssh`, says
+    whether the box is up.
 
     **In the first login, read the release and the memory**, once
     `systemctl is-active pgstate.service` answers `active`.
@@ -1974,9 +2000,9 @@ failure is cheap:
            order by table_name"
 
     **The assertion is the counts, and it has to be, because
-    `pg_restore --list` does not detect truncation**: a 145 MB
-    custom-format archive cut to 5 000 bytes still lists every table and
-    exits 0, since the table of contents sits at the archive's head.
+    `pg_restore --list` does not detect truncation**: a
+    custom-format archive cut to its first 5 000 bytes still lists every
+    table and exits 0, since the table of contents sits at the archive's head.
     What the listing does catch is a file that is not an archive, and
     what the stack count beside it catches is an archive whose restore
     brings nothing back (§5).
@@ -1998,8 +2024,12 @@ failure is cheap:
     the backend answers a listing; this proves an operator's own client
     opens a stack in it.
 9.  **Record the elapsed time** — the download, the restore, and the
-    wall clock across the whole sequence. That is what lets the bring-up
-    runbook price the recovery path instead of assuming it.
+    wall clock across the whole sequence — and the dump's size, which the
+    first two grow with. That is what lets the bring-up runbook price the
+    recovery path instead of assuming it. The size follows what was
+    written to the state in the last two days (`settings.EXPIRY_AGE`), and
+    ran from 85 MB to 390 MB within one week, so a time read against one
+    dump does not bound the next.
 10. **Destroy the scratch box, the key and the copies.** Close the
     tunnel. In Cloud Shell, with `region` and `id` set again where the
     session is another, `id` to the OCID that step 3 printed:
@@ -2301,8 +2331,18 @@ names what moved, and only the hook on the box then stops its delete.
 
 `up --force` is one run: it dumps the old box, deletes it, launches the
 new one, points the reserved address at it, waits up to 15 minutes for it
-to answer, and restores the dump into it. 5432 is down from the delete to
-the restore.
+to answer, and restores the dump into it.
+
+**The backend is away from the delete to the end of the restore.** For the
+first part of that, 5432 is closed: the new box launches and boots, which
+does not depend on the state. The second part is the restore, which grows
+with the dump. On 2026-12-25, with a dump of 390 MB, 5432 was closed for
+four and a half minutes and the restore took under two. The run took about
+twelve in all, two of them the dump, over which the old box still served.
+**The bound on the first part is the 15 minutes above**, which the run waits
+once the new box is launched, and then gives up. A run that gives up, or
+fails otherwise past the delete, leaves the backend away until somebody has
+gone through "After step 4" below.
 
 **Nothing else writes the backend while it runs.** The old box serves
 until its delete, so what another stack's run writes to its state after
@@ -2431,11 +2471,22 @@ again after it.
 CA, and the one that comes only leaves of the new one, so no one client
 bundle carries the run. The outgoing bundle is named for the dump, and the
 slot holds the new one, for the restore and for every reading after it.
-**This order is proven by its first run, which has not been made.** Between
-steps 3 and 4 above:
+**Done on 2026-12-25** (`kluster-ops#1201`), whole and in this order. Step 4
+exited `0`, so that run proves none of the passages for another exit.
+Between steps 3 and 4 above:
 
-1.  Copy the slot to a private directory outside the checkout, called
-    `<dir>` below:
+1.  See that the slot's URL names no file:
+
+        grep -oE 'ssl(rootcert|cert|key)=' .credentials/state-backend/backend-url
+
+    Where that prints anything, the URL carries the absolute paths of the
+    slot's own files, and a copy of the bundle goes on reading them: once
+    item 3 has written the new certificates into the slot, the copy is no
+    old bundle. Then write the slot again first, by the two commands of
+    item 3, which issue under the CA in use as long as item 2 has not run.
+
+    With nothing printed, copy the slot to a private directory outside the
+    checkout, called `<dir>` below:
 
         install -d -m 700 <dir>
         cp -a .credentials/state-backend <dir>/bundle-old
@@ -2483,9 +2534,12 @@ prints the list of step 1, the clients follow, in this order:
         PGSSLKEY=<dir>/bundle-old/client.key \
             "$(mise which psql)" "$(cat .credentials/state-backend/backend-url)" -At -c 'select 1'
 
-    It has held where the error ends in `tlsv1 alert unknown ca`. One that
-    prints `1` reached a box that still admits the old CA. Then remove
-    `<dir>`.
+    It has held where the box refuses the leaf, with an error that ends in
+    `tlsv1 alert unknown ca` or in `tlsv1 alert decrypt error`. The first
+    is for a leaf that names its issuer's key, the second for an older one
+    that names only the issuer, since the new CA has the old one's name.
+    One that prints `1` reached a box that still admits the old CA. Then
+    remove `<dir>`.
 
 **Giving up a new CA** is possible while the old box stands, and undoes
 item 2 as well. Before its pull request has merged, close that, and `mise x
