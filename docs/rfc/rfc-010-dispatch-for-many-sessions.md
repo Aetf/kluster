@@ -793,6 +793,11 @@ the workstation, of every pull request from elsewhere. The clearance check
 of rfc-005 §5.2 does not close it where a lander clears on the record's
 word, so that check's design has to say what a lander reads first.
 
+> **Updated:** 2026-12-26. The clearance check is not built, so no design of
+> it will say what a lander reads first. The operator accepted both the gap
+> the check was to close and this residual
+> ([threat-model.md](../threat-model.md) §3.2).
+
 **The operator's quoted word** can be forged, as today, and that is accepted
 (threat-model.md §2.3). A second session now acts on it, which is why the
 word licenses only what the record names.

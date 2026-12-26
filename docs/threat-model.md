@@ -439,17 +439,16 @@ cluster, as those of the alerts App and the trigger App are as well, is
 read by any run that opens the cluster, which an unmerged ref's previews
 do (§3.1). Such a run reads the sealing key too, so it reads a sealed key
 from the push of the commit that holds the ciphertext, on any branch,
-before anything in the cluster does. A key held only on the workstation
-and where `main`'s own code runs is read by no run of an unmerged ref.
+before anything in the cluster does.
 
-On `kluster` the dispatch App's token carries Contents write. Today that
-merges a pull request whose required checks are green and that changes
-no workflow file; under the clearance check (§3.2) it merges only a head
-that carries the clearance. Either way it pushes to every unprotected branch,
-a Renovate branch among them, and the regeneration workflow holds that
-token while it installs the branch it regenerates and runs the gate's
-static checks on it, and not its test suite (§3.2). `kluster` is the one
-repository that App is installed on (cluster/architecture.md §4.3).
+On `kluster` the dispatch App's token carries Contents write. That merges
+a pull request whose required checks are green and that changes no
+workflow file, which is accepted (§3.2). It also pushes to every
+unprotected branch, a Renovate branch among them, and the regeneration
+workflow holds that token while it installs the branch it regenerates and
+runs the gate's static checks on it, and not its test suite (§3.2).
+`kluster` is the one repository that App is installed on
+(cluster/architecture.md §4.3).
 The alerts App's token reads and writes the operations repository's
 issues, their comments and their labels, and nothing
 else; what it reaches is accepted (§4).
@@ -655,16 +654,19 @@ notes. The vendor itself is a platform (§2.6).
 
 ## 3. What is defended
 
--   **The merge boundary**, in two halves, both required:
+-   **The merge boundary**, in two halves:
     -   *an unmerged ref runs with no credential but those of the stacks a
         pull request previews* (§3.1);
     -   *a ref reaches `main` only at a head that the operator or the
-        unattended route has passed, enforced by the forge rather than by
-        the protocol* (§3.2).
+        unattended route has passed*: the forge holds that the required
+        checks are green, and the dispatch protocol alone holds the rest
+        (§3.2).
 
     The boundary exists to hold every actor other than the operator that
     can push a branch or hold a token: whatever reads the dispatch App's
     key, and a poisoned release riding a pin, Renovate's bumps included.
+    What the second half leaves to an actor whose token merges is accepted
+    (§3.2).
 -   **The network boundary.** Every service reachable from the internet or
     from the IoT VLAN authenticates before it acts, or is contained, and
     every one runs a release that is kept current.
@@ -696,8 +698,8 @@ window alone.
 The first half of the merge boundary holds: for the operator stacks'
 credentials outright, and for `physical`'s on the assumption that the
 earlier generation of the stack passphrase, which their ciphertexts in
-git history are under, has not leaked (§3.1). The forge does not enforce
-the second half today (§3.2).
+git history are under, has not leaked (§3.1). Of the second half the forge
+enforces the required checks alone, and that is accepted (§3.2).
 The workstation is outside the boundary by construction (§3.3).
 
 ### 3.1 The first half: what an unmerged ref's runs hold
@@ -760,15 +762,15 @@ by that stack's next `up`. `up-physical-state` can make no resource step
 
 ### 3.2 The second half: who can merge
 
-**The forge does not enforce it today.** `main` requires `checks` and
-`changes` on an up-to-date branch, for administrators too, and sets no
-review, no restriction on who updates it, and no ruleset
-(framework/github.md §3). Merging a pull request needs only Contents
-write, and a pull request that changes a workflow file needs the
-`workflows` permission as well, which Renovate holds and neither a
-workflow's token nor the dispatch App does. So any token that carries
-Contents write merges a pull request once its required checks are green,
-within that limit:
+**The forge does not enforce who merges, and that is accepted.** `main`
+requires `checks` and `changes` on an up-to-date branch, for
+administrators too, and sets no review, no restriction on who updates it,
+and no ruleset (framework/github.md §3). Merging a pull request needs
+only Contents write, and a pull request that changes a workflow file
+needs the `workflows` permission as well, which Renovate holds and
+neither a workflow's token nor the dispatch App does. So any token that
+carries Contents write merges a pull request once its required checks are
+green, within that limit:
 
 -   **the operator's account, and every session acting as it**: a pull
     request lands through `dispatch merge` by the protocol's rule
@@ -793,15 +795,47 @@ within that limit:
     requests, not itself.
 
 Renovate's App holds the same and is trusted (§2.4); the configuration on
-`kluster`'s `main` leaves merging to CI (`renovate.json5`). Worded:
+`kluster`'s `main` leaves merging to CI (`renovate.json5`). **Accepted**,
+by the operator's ruling on the third clause of §4, worded:
 
 > Any token with Contents write merges a pull request whose required
 > checks are green and, unless it also holds the `workflows` permission,
 > that changes no workflow file: the account and every session acting as
 > it, the dispatch App, whose token a poisoned release holds while the
 > regeneration workflow runs it, and a workflow token that carries
-> Contents write while a branch's code runs. The second half of the merge
-> boundary is held by the dispatch protocol alone.
+> Contents write while a branch's code runs. Beyond the required checks,
+> the second half of the merge boundary is held by the dispatch protocol
+> alone.
+
+What bounds it, for a token that is not the account's:
+
+-   the required checks, on a branch that holds the tip of `main`. They
+    run the head's own code, so they stop a change that is broken and not
+    one written to pass them;
+-   a token without the `workflows` permission merges no change to a
+    workflow file;
+-   a resource step of `physical` waits for its approval. What merges runs
+    with the credentials of `physical` in the plan all the same, and `dns`,
+    `k8s-base` and `apps` apply it with nobody asked;
+-   ahead of the merge, a poisoned release is held by its pin and its age
+    (§2.5).
+
+**None of these holds a session**, which acts as the account: a workflow
+it pushes can post both required checks on any head
+([rfc-005](rfc/rfc-005-threat-model.md) §5.2), it changes workflow files,
+and the approval is the account's to give. What holds a session is its
+instructions and the harness's permission rules (§2.3).
+
+Closing it takes a required check that `main` accepts from one App alone,
+whose key no unmerged ref's run reads. That is an App made in the
+console, its key in the register and in an Environment of its own, the
+unattended route's merge moved into a job of `main`'s, and one step more
+in every merge. What it would hold out is little: a poisoned release that
+outlasted its age, which §2.5 accepts already, and a session off the
+workstation. A session on the workstation would hold that App's key as it
+holds the account. The unattended route's own residual, below, would stay
+as it is. [rfc-005](rfc/rfc-005-threat-model.md) §5.2 weighs the check
+with the other options.
 
 **Two routes merge with nobody present, and both stay**: the
 dispatcher's `dispatch merge`, which waits for the required checks itself
@@ -832,19 +866,10 @@ is that a session need not break its instructions to have a change land. The
 operator's word in a record can be forged as it can be anywhere (§2.3), and
 it licenses the previews that the record names and nothing else.
 
-**What closes this half, once it is built, is the clearance check of
-rfc-005 §5.2**, whose design is Aetf/kluster-ops#488's: one more status
-check `main` requires, accepted from one App alone, whose token writes
-checks and commit statuses and nothing else and whose key is held only
-on the workstation and where `main`'s own code runs, so no run of an
-unmerged ref reads it (§2.7). Nothing, the account included, then merges
-a head that neither the dispatcher nor the unattended route has cleared.
-The `github` stack declares what `main` requires, and it declares no such
-check, so the residual above stands whole. Under the check, the
-dispatch App and a workflow token each still merge, but only a cleared
-head, and the unattended route's residual stays:
+**The unattended route has a residual of its own**, accepted with the
+route:
 
-> The unattended route clears, with nobody reading it, every head its
+> The unattended route merges, with nobody reading it, every head its
 > admission takes, so whatever can push such a head reaches `main` by
 > it: the account and every session acting as it, and whatever reads the
 > dispatch App's key.

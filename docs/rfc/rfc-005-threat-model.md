@@ -39,6 +39,12 @@
     framework/dispatch.md §2 rule 8, which lands with that check's
     design; until it is built threat-model.md §3.2 records the second
     half of the merge boundary as unenforced.
+
+    > **Updated:** 2026-12-26. The clearance check is not built, nor is §12's
+    > row on rule 8. The operator accepted the gap that the check was to
+    > close, and [threat-model.md](../threat-model.md) §3.2 says what it is
+    > and what bounds it.
+
 *   **Created:** 2026-09-27
 *   **Updated:** 2026-10-08. The status's cost of §5.1's partition: the
     move off the stack passphrase is finished once that passphrase has
@@ -114,6 +120,10 @@
         beside it, and the recorded hashes the model still asks for are the
         issue §9.3 files. This document says what each has to achieve
         under the model, and nothing about how.
+
+        > **Updated:** 2026-12-26. The option that §5.2's ruling picked is not
+        > built, so no design of it lands in those documents.
+
     *   **What each credential reaches**:
         [credentials.md](../credentials.md), which the model cites rather
         than restates.
@@ -191,6 +201,9 @@ less to change now than after the first `up`.
 | The IoT VLAN reaches the cluster's pool through an enumerated allow (cluster/security-audit.md, M2) | The control on the IoT devices (§4.10) |
 | Backups kept off the cloud tenancy, retained against deletion by the keys that write them ([cluster/storage.md](../cluster/storage.md) §4 and §5) | The recovery half of the model (§5) |
 | A release age on every route CI executes, uv's `exclude-newer` holding its own resolutions to the same age, and the reason for both (the comment on `minimumReleaseAge` in `renovate.json5`) | A control on §4.6's actor; what it leaves unaged is §9.3's |
+
+> **Updated:** 2026-12-26. The unattended route is kept with no clearance
+> check before it (§5.2).
 
 ## 3. The stance
 
@@ -474,6 +487,11 @@ not have, against hosts whose software the operator chose.
     dispatch App's key, and a poisoned release riding a pin, Renovate's
     bumps included. Which of them each half holds, today and under each
     option, is §5.1's and §5.2's.
+
+    > **Updated:** 2026-12-26. Of the second half the forge enforces the
+    > required checks alone, and the dispatch protocol holds the rest, which
+    > the operator accepted (§5.2).
+
 -   **The network boundary.** Every service reachable from the internet or
     from the IoT VLAN authenticates before it acts, or is contained, and
     every one runs a release that is kept current.
@@ -669,6 +687,10 @@ required checks are green, within that limit:
     pull request that changes a workflow file, so such a branch merges
     other pull requests, not itself.
 
+    > **Updated:** 2026-12-26. The clearance check is not built, so `prove`
+    > keeps Contents write, and the instance is part of what
+    > [threat-model.md](../threat-model.md) §3.2 accepts.
+
 Renovate's App holds the same and is trusted (§4.5); the configuration on
 `kluster`'s `main` leaves merging to CI (`renovate.json5`).
 
@@ -774,6 +796,13 @@ The options:
 
     *It leaves* two residuals, worded below: the cloud sessions', and the
     unattended route's own.
+
+    > **Updated:** 2026-12-26. This option is not built. The operator accepted
+    > the gap instead, as option 6 words it: for the cost above, closing it
+    > fails the test's third clause (§6).
+    > [threat-model.md](../threat-model.md) §3.2 holds the residual and what
+    > bounds it.
+
 2.  **A ruleset that restricts updates, with the repository-admin role
     and an App the unattended route merges with on its bypass list.** The
     route's merge through the API takes the bypass. The dispatcher's merge
@@ -847,6 +876,11 @@ only under a later push by one of those. Under §5.1's recommended option
 the route keeps its proof. Narrowing the admission, to Renovate's own pull
 requests or to heads on which Renovate or the regeneration made every
 commit, is the route's design, weighed by the test (§6).
+
+> **Updated:** 2026-12-26. With no clearance check, a cloud session merges
+> what the accepted residual of option 6 says, and the unattended route
+> merges a head where the text above has it clear one.
+> [threat-model.md](../threat-model.md) §3.2 words both residuals.
 
 ### 5.3 The workstation: code a session runs
 
@@ -1384,6 +1418,10 @@ its cost is already paid:
 | [framework/dispatch.md](../framework/dispatch.md) §2, rule 8 | Under §5.2's recommended option, the rule that the dispatcher clears only the head it compared and then pushed. It lands with the clearance check's own design (§13), not with slice 2 |
 | [The RFC index](README.md) | This document's row: written by this pull request, updated at acceptance and again at implementation |
 
+> **Updated:** 2026-12-26. The rule for
+> [framework/dispatch.md](../framework/dispatch.md) §2, rule 8, does not land,
+> because the clearance check is not built (§5.2).
+
 ## 13. How we get there
 
 1.  **rfc-005 slice 1: the ledger.** No pull request. Every finding of §9
@@ -1400,6 +1438,10 @@ its cost is already paid:
     which decides whether the unattended route it moves still has a proof
     (§5.1). *Done* when each finding of §9 carries its disposition and
     each of those issues exists.
+
+    > **Updated:** 2026-12-26. Nothing is built from the issue on the second
+    > half of the merge boundary, because the operator accepted the gap (§5.2).
+
 2.  **rfc-005 slice 2: the page and its pointers.** One docs pull request.
     Owned paths:
     -   `docs/threat-model.md` (new);
@@ -1442,6 +1484,10 @@ its cost is already paid:
     `main`'s protection. Settled on first contact: a cloud session asked to
     merge a throwaway pull request of its own, and to change the
     protection of a throwaway branch.
+
+    > **Updated:** 2026-12-26. With no clearance check, the merge endpoint
+    > decides, and §4.4's merge is accepted (§5.2).
+
 -   **Whether the clearance check behaves as §5.2 records.** What GitHub
     documents about it is cited there; what is not yet observed is the
     check on `main`. Settled on first contact by that check's design, on
@@ -1459,6 +1505,10 @@ its cost is already paid:
     Whether the source can be named before the clearance App has posted a
     check, which a ruleset's source must have done, decides the order of
     the first apply.
+
+    > **Updated:** 2026-12-26. The question is closed unanswered: the check is
+    > not built (§5.2).
+
 -   **The pull-request partition.** §5.1 recommends `physical` under a
     passphrase of its own, behind the Environments only `main` reaches,
     which keeps previews on pull requests and the unattended route's proof.
