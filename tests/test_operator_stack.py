@@ -2903,7 +2903,7 @@ def _planned(*events: dict[str, Any], expiry: dt.datetime = LATER) -> str:
 class Backend:
     """The estate's backend as the gate asks it: the stacks it serves, or no answer at all."""
 
-    stacks: list[str] = field(default_factory=lambda: ['organization/kluster-py/physical'])
+    stacks: list[str] = field(default_factory=lambda: sorted(appliance.kept()))
     answers: bool = True
     asked: int = 0
 
@@ -3338,6 +3338,20 @@ def test_an_up_whose_restore_hook_failed_exits_3_over_an_empty_backend(repositor
     assert _appliance(repository, fake, Backend(stacks=[])).up(yes=True, force=True) == driver.RESTORE_OWED
 
 
+def test_an_up_over_a_backend_that_lacks_one_stack_exits_3_and_names_it(
+    repository: Repository, caplog: pytest.LogCaptureFixture
+) -> None:
+    # An `up` that itself succeeded: the backend served a stack, so the
+    # readiness hook found nothing to refuse.
+    fake = FakePulumi(printed=_planned(*_replacement(), *_address('ocid1.privateip.box')))
+    lacking, *others = sorted(appliance.kept())
+
+    assert _appliance(repository, fake, Backend(stacks=others)).up(yes=True, force=True) == driver.RESTORE_OWED
+
+    (owed,) = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert lacking in owed
+
+
 def test_the_callers_permission_never_reaches_a_run(repository: Repository) -> None:
     # A shell that exported the permission grants nothing: not to the preview,
     # not to an `up` with no `--force`, not to a passed-through `up`, which the
@@ -3403,8 +3417,8 @@ def test_the_gate_reads_a_silent_backend_apart_from_a_missing_bundle(
     monkeypatch.setattr(state, 'stacks', unanswered)
     assert gate.backend() is appliance.Backend.SILENT
     monkeypatch.setattr(state, 'stacks', _served([]))
-    assert gate.backend() is appliance.Backend.EMPTY
-    monkeypatch.setattr(state, 'stacks', _served(['organization/kluster-py/physical']))
+    assert gate.backend() is appliance.Backend.LACKING
+    monkeypatch.setattr(state, 'stacks', _served(sorted(appliance.kept())))
     assert gate.backend() is appliance.Backend.SERVING
 
 

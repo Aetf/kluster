@@ -17,7 +17,7 @@ directory of its own (`manual_run.helm_homes`). A `pulumi` query that fails,
 or a backend that does not answer one in time, is a refusal. Exit codes are `driver`'s: `plan` answers 0 when nothing is planned
 and 1 when something is, and 2 is a refusal or a failed check. The
 `state-backend` stack's `plan` and `up` answer 3 while the estate's backend
-serves no stack and 4 while it does not answer, and its `up` holds a
+lacks a stack it keeps and 4 while it does not answer, and its `up` holds a
 replacement of the box for `--force` (`appliance`), whose dump connects with
 the bundle `--dump-bundle` names where the slot's no longer opens the outgoing
 box.
@@ -54,9 +54,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             f'exit status: {driver.NOTHING_PLANNED} nothing planned, or applied; {driver.PLANNED} something '
             f'planned and not applied; {driver.FAILED} a refusal or a failed check. The {appliance.STACK} stack '
-            f"answers {driver.RESTORE_OWED} while the estate's backend serves no stack -- a restore owed, or a "
-            f'site before its first stack init -- and {driver.BACKEND_SILENT} while it does not answer. A stack '
-            f'whose state is committed answers {driver.NOT_LANDED} where a command wrote its checkpoint and the '
+            f"answers {driver.RESTORE_OWED} while the estate's backend lacks a stack it keeps, which the run names "
+            f'-- a restore owed, or a stack before its first stack init -- and {driver.BACKEND_SILENT} while it '
+            f'does not answer. A stack whose state is committed answers {driver.NOT_LANDED} where a command wrote its checkpoint and the '
             f'checkpoint did not land, in place of any status but {driver.RESTORE_OWED} (a failed check lands '
             'nothing): `land` finishes the landing.'
         ),

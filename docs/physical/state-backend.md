@@ -238,9 +238,19 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     owed is the backend itself**, not a workstation file: after every
     `plan` and every `up` the driver asks the estate's backend which
     stacks it serves, over the `operator` client bundle, and answers 3
-    while it answers and serves none, and 4 while it does not answer —
-    naming the address it dialed — so a second workstation reads what
-    the first left behind.
+    while it answers and lacks a stack that it keeps, naming each, and 4
+    while it does not answer — naming the address it dialed — so a
+    second workstation reads what the first left behind.
+-   **The stacks it keeps are the census of stacks**
+    (`conventions.STACK_NAMES`), less the ones whose state is committed
+    (`conventions.OPERATOR_STACKS`). A stack that was never made is
+    therefore missing too: from a site's first launch until the last of
+    them has had its `pulumi stack init`, and again from the merge that
+    adds a stack until its own, every `plan` and `up` exits 3 and names
+    what is still to be made. That holds nothing up, since the backend is
+    read after the run has applied what it was to apply, but whether the
+    run itself failed is then in its output alone. A stack that is in the
+    backend and not in the census is named too, and changes no status.
 -   **A create beside a held address is refused, `--force` or not.**
     A run whose refreshed state holds no instance, while the reserved
     address is assigned to something, would launch a second box beside
@@ -1446,13 +1456,13 @@ file `state-backend dump` would have written.
 
 **A replacement that ends without its restore is finished by
 `state-backend restore`.** Every playbook below that replaces the box
-can end with the backend empty: the restore failed, the run was killed
-between the terminate and the restore, or the run took no dump of its
-own. After each of those `operator-stack state-backend plan` exits 3 once
-the new box answers, unless a `deploy` run that was applying a stack when
-the old box went wrote into the new one first (§7.5, "Replacing the
-box"), and the recovery is the same for each. One that ends
-with no box answering comes to it by §7.5, "Replacing the box":
+can end with the restore owed: it failed, the run was killed between the
+terminate and the restore, or the run took no dump of its own. After each
+of those `operator-stack state-backend plan` exits 3 once the new box
+answers. Where it says that the backend serves no stack, the
+recovery is the same for each. Where the backend lacks some of its stacks
+and serves others, "A backend that lacks a stack" of §7.5 comes first. One
+that ends with no box answering comes to it by §7.5, "Replacing the box":
 
 -   `state-backend restore <file>` of the dump the replacement took —
     the encrypted file the run named as its dump or, where its output is
@@ -2130,17 +2140,17 @@ The statuses are an interface, so a script can branch on them
 
 | Exit | What happened | What to do |
 | --- | --- | --- |
-| `0` | Nothing planned, or what was planned applied, and the backend serves its stacks. | Where the run wrote a checkpoint, review and merge the pull request it names. |
-| other | `pulumi up` itself failed, and the backend serves its stacks: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
+| `0` | Nothing planned, or what was planned applied, and the backend serves every stack that it keeps (§1). | Where the run wrote a checkpoint, review and merge the pull request it names. |
+| other | `pulumi up` itself failed, and the backend serves every stack that it keeps: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
 | `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. No `up` is run for a plan that deletes the image the box was launched from ("Replacing the box" below), nor for an `update` of `state-backend-fcos-<release>` alone ("Rotating a provider's credential" below). |
 | `2` | A refusal, a failed preview or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, under `--force` or `--replace` a `deploy` run that is not over or a forge that does not say ("Replacing the box"), no `operator` bundle in its slot, a create beside a held address (§1), a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. Where the preview failed, the cause is in the messages above the refusal: a provider that refuses its credential is "Rotating a provider's credential" below. |
-| `3` | The estate's backend answers and serves no stack: a box owed a restore, or a site before its first `pulumi stack init`. | `state-backend restore <file>` of the dump the replacement took or of the newest nightly one, whichever carries the later time in its name; a new site needs only its first `stack init`. |
+| `3` | The estate's backend answers and lacks a stack that it keeps, which the run names: a box owed a restore, or a stack before its first `pulumi stack init`. | Where it serves no stack, `state-backend restore <file>` of the dump the replacement took or of the newest nightly one, whichever carries the later time in its name. Where it serves others, "A backend that lacks a stack" below. One that was never made needs only its first `stack init`. |
 | `4` | The estate's backend does not answer at the address the run names, or its certificate is of another CA than the slot's bundle. | After an `up --force` or an `up --replace` that did not exit `0`, "Replacing the box" below, by its three readings, whatever the message. Otherwise, where the message says `certificate signed by unknown authority`, a box answers, and the slot's bundle is of another CA: write it again, by item 3 of "Under a new CA" below. With any other message, `state-backend ssh` reaches the box for diagnosis (§6), and one that cannot be made to answer is "Losing it". |
 | `5` | The run wrote its checkpoint and the checks passed, and the checkpoint did not land: the commit, the push or the pull request failed. | Read the refusal: `operator-stack state-backend land --issue N` where it names it; a branch another run holds takes the reconcile it names. |
 
 `3` reads the backend itself rather than a record on one workstation,
 so every workstation reads it the same way, and over a backend that
-serves no stack it is the answer whatever else the run did, a failed
+lacks a stack it is the answer whatever else the run did, a failed
 `pulumi up` included: only `2` keeps its own answer, a checkpoint that
 must not be pushed. `4` likewise stands in for `0` and `1`, the `1` of a
 failed `pulumi up` included, and for no other status of `pulumi`'s. `5` stands in for every status but
@@ -2433,9 +2443,9 @@ From the primary checkout on `main`, with the kit at hand, since
     state-backend up --issue N`, without `--force`, applies nothing,
     exits 1 and names each digest and input that moved. One that the
     merged changes do not explain is a reason to stop. Then keep, outside
-    the terminal, what these two print: the list of stacks, which every
-    later reading is compared with, and the OCID of the old box, which
-    alone tells it from a new one.
+    the terminal, what these two print: the list of stacks, for the
+    resource count of each, and the OCID of the old box, which alone
+    tells it from a new one.
 
         mise x -- pulumi stack ls --all
         mise x -- jq -r '.checkpoint.latest.resources[] | select(.urn | endswith("::state-backend-vm")) | .id' checkpoints/.pulumi/stacks/kluster-py/state-backend.json
@@ -2474,10 +2484,12 @@ From the primary checkout on `main`, with the kit at hand, since
     deleted before the run prints **`this run's dump is <file>, read
     whole; the old box is deleted next`**. The file is in the root of
     the checkout.
-5.  **On exit 0**, compare what `mise x -- pulumi stack ls --all` prints
-    with the list of step 1. With every one there, review and merge the
-    checkpoint's pull request, and go on at "Once the backend serves its
-    stacks" below.
+5.  **On exit 0** the backend serves every stack that it keeps. Compare
+    the resource counts that `mise x -- pulumi stack ls --all` prints with
+    those of step 1: one that differs is of a stack that a run has written
+    since, and that run is found before the merge. Then review and merge
+    the checkpoint's pull request, and go on at "Once the backend serves
+    its stacks" below.
 
 **The way back** before step 4 is a revert of what moved the box, and of
 the Fedora CoreOS pin with it where that moved too, as above. Under a new
@@ -2533,8 +2545,8 @@ Between steps 3 and 4 above:
     bundle is not that box's.
 
 Step 4 is then `operator-stack state-backend up --force --issue N
---dump-bundle <dir>/bundle-old`. Once `mise x -- pulumi stack ls --all`
-prints the list of step 1, the clients follow, in this order:
+--dump-bundle <dir>/bundle-old`. Once the backend serves its stacks, the
+clients follow, in this order:
 
 1.  `credentials derived sync --only state-backend-certificates` gives CI
     its bundle. It comes before the workflows of step 2 are enabled, since
@@ -2592,8 +2604,8 @@ terminated:
     `state-backend-*.dump.age` in the root of the checkout whose name
     carries a later time than the one step 4 printed. With none that new,
     the run took no dump and did not delete the old box. The file is kept
-    until every stack of the list is served again, and a nightly object
-    has been written after that. No later dump takes its place.
+    until the backend serves its stacks again, and a nightly object has
+    been written after that. No later dump takes its place.
 3.  **What answers**: `operator-stack state-backend plan`, which writes
     nothing. A `2`, of `up` too, is a refusal, answered by what it names.
     Under a new CA, **where the old box still stands**, the old bundle goes
@@ -2603,11 +2615,6 @@ terminated:
         rm -rf .credentials/state-backend
         cp -a <dir>/bundle-old .credentials/state-backend
 
-**Any `0` in what follows, and a `1` of `plan`,** says that the backend
-serves a stack, and not each. What it serves is compared with the list of
-step 1 before a merge goes on. With one missing, none does: "A backend
-that lacks a stack" below.
-
 **Where the old box still stands**, terminate nothing. What `plan`
 answered says how to go on:
 
@@ -2615,6 +2622,8 @@ answered says how to go on:
     the checkpoint's pull request where it opened one, and begin again
     at step 1 where the box is still to be replaced. Where it is not, the
     way back above is taken, and "Giving up a new CA" with it.
+-   **It exits 3**: the old box serves and lacks a stack: "A backend that
+    lacks a stack" below.
 -   **It exits 4**: where the message says `certificate signed by unknown
     authority`, the box answers, and the slot holds a bundle that is not
     its own: the old one goes back, as in the third reading, and `plan` is
@@ -2640,9 +2649,11 @@ does not hold the new bundle, item 3 of "Under a new CA" writes it before
     did not reach, the delete of the old image or of the old dump key
     among it. Where it exits 1, holding the box for `--force`, `main` has
     moved the box since, and that is a replacement of its own.
--   **It exits 3**: the new box answers and is empty.
-    `state-backend restore <file>` ends by naming the stacks it brought
-    back. Go on as after a `0`. One that fails is read below.
+-   **It exits 3**: the new box answers, and the restore is owed. Where it
+    serves no stack, `state-backend restore <file>` brings them back. Run
+    `plan` again, and go on by what it exits with. A restore that fails is
+    read below. Where it serves some, "A backend that lacks a stack" below
+    comes first.
 -   **It exits 4**: no new box answers. Where the message says
     `certificate signed by unknown authority`, one does, and the slot's
     bundle is not of its CA: write it again, by item 3 of "Under a new
@@ -2673,10 +2684,9 @@ does not hold the new bundle, item 3 of "Under a new CA" writes it before
 **A restore that fails** has printed the step it stopped at last:
 
 -   **`[1/5]`**: nothing was restored. With `already serves N stack(s)`,
-    compare them with the list. Every one there means that an earlier
-    try went in, and the restore is done. Where one is not, see "A
-    backend that lacks a stack" below. Any other line says what is wrong,
-    most likely the path.
+    run `plan`. A `0` or a `1` means that an earlier try went in, and the
+    restore is done. On a `3`, see "A backend that lacks a stack" below.
+    Any other line says what is wrong, most likely the path.
 -   **`[2/5]`**: run it again with the same file first. Where it says
     that the kit did not open, or could not be read, the dump is not at
     fault: check the password, and then take another copy of the kit. The
@@ -2699,8 +2709,8 @@ does not hold the new bundle, item 3 of "Under a new CA" writes it before
 **Giving up the new box**, one that is dead or that refuses the file each
 time, starts by hand:
 
-1.  **See that it holds nothing.** `plan` exits 3 or 4, and the file is at
-    hand.
+1.  **See that it holds nothing.** `plan` exits 4, or it exits 3 and says
+    that the backend serves no stack. The file is at hand.
 2.  **Terminate it.** Merge the checkpoint's pull request, and run the
     `jq` command of step 1 again, on the `main` that holds it. Where it
     prints the OCID that step 1 kept, terminate nothing: that is the old
@@ -2738,25 +2748,29 @@ is going, by the command of [framework/ci.md](../framework/ci.md) §3.3,
 
     mise x -- gh run cancel <number> --force --repo Aetf/kluster
 
-**A backend that lacks a stack** of the list says how it came to:
+**A backend that lacks a stack** and serves others makes `up` and `plan`
+exit 3 and name both. They say how it came to:
 
 -   **It serves one stack alone**: a `deploy` run was applying that one
     when the old box went. The next paragraph has it.
 -   **An older dump was restored**, which did not hold the stack yet.
     With no merge gone on since, `state-backend restore <file> --force`
     puts the file in the place of all the backend holds.
+-   **What it lacks was never made**, and the list of step 1 lacks it too.
+    No restore is owed, so go on as after a `0`. The run answers 3 until
+    the stack's first `pulumi stack init`.
 
 **An `up-…` job that was going when the old box went** still holds its
 stack's state, and its `pulumi` can write that into the new box, even
 after the cancel, while the run already reads as over. The new box then
-serves that one stack, so `up --force` and `plan` can exit 0 with the
-restore still owed. For such a run:
+serves that one stack, and `up --force` and `plan` exit 3 and name the
+others. For such a run:
 
 1.  After the cancel, wait the hour that framework/ci.md §3.3 has. Then,
     where no new box answers, run the `up --force`.
-2.  Once the new box answers, read what it serves, with `mise x --
-    pulumi stack ls`. Where it is that stack alone, keep it first, since
-    the restore replaces all the box holds: `mise x uv -- uv run ci-stack
+2.  Once the new box answers, `plan` says what it serves. Where it is
+    that stack alone, keep it first, since the restore replaces all the
+    box holds: `mise x uv -- uv run ci-stack
     <stack> stack export --file ".claude/<stack>-late.json"`. Then
     `state-backend restore <file> --force`, and put it back: `mise x uv
     -- uv run ci-stack <stack> stack import --file
@@ -3027,7 +3041,7 @@ lists. This prints the instance that a commit records:
     An id that only the side left out prints is a leftover, once the
     console shows that nothing uses it, and is deleted by hand. **The box
     that only the side left out records is terminated**, its boot volume
-    with it, once the backend serves every stack of the list ("Replacing
-    the box", step 1) and its OCID is not the one the address serves. Left
-    running with stacks of its own, it goes on writing nightly dumps, and
+    with it, once `plan` exits 0 or 1, which says that the backend serves
+    every stack that it keeps, and where its OCID is not the one the
+    address serves. Left running with stacks of its own, it goes on writing nightly dumps, and
     the newest nightly object can then be one of a state that has stopped.

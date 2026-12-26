@@ -26,9 +26,9 @@ certificate's expiry:
     margin (`renewal`).
 
 And one thing is read off the estate's backend after every run, which is the
-record of a restore owed: a backend that answers and holds no stack is a box
-owed a restore or a site before its first `stack init`, and one that does not
-answer is neither (`Gate.backend`).
+record of a restore owed: a backend that answers and lacks a stack it keeps
+(`kept`) is a box owed a restore or a stack before its first `stack init`, and
+one that does not answer is neither (`Gate.backend`).
 """
 
 from __future__ import annotations
@@ -121,10 +121,10 @@ class Silent(RuntimeError):
 class Backend(enum.Enum):
     """What the estate's backend answers after a run."""
 
-    #: It serves at least one stack.
+    #: It serves every stack it keeps.
     SERVING = 'serving'
-    #: It answers and serves none: a box owed a restore, or a site before its first `stack init`.
-    EMPTY = 'empty'
+    #: It answers and lacks one or more: a box owed a restore, or a stack before its first `stack init`.
+    LACKING = 'lacking'
     #: It does not answer.
     SILENT = 'silent'
 
@@ -334,6 +334,19 @@ def renewal(preview: Preview, now: dt.datetime) -> str | None:
     )
 
 
+def kept() -> set[str]:
+    """The stacks whose state the estate's backend keeps: the census, less the stacks whose state is committed.
+
+    A stack that was never made is one of them, since the census names it as
+    soon as a program declares it.
+    """
+    return {
+        stack
+        for stack in conventions.STACK_NAMES
+        if stack_environment.home(stack) is not conventions.StateHome.COMMITTED
+    }
+
+
 def _served(bundle_dir: Path) -> list[str]:
     """The stacks the estate's backend serves, over the `operator` client bundle in `bundle_dir`."""
     target = state.connection(bundle_dir)
@@ -347,8 +360,8 @@ def _served(bundle_dir: Path) -> list[str]:
 class Gate:
     """The gate, with the two things it asks the world: the estate's backend, and the time."""
 
-    #: The stacks the estate's backend serves; raises `Silent` where it does
-    #: not answer.
+    #: The stacks the estate's backend serves, each of this project by its
+    #: bare name; raises `Silent` where it does not answer.
     served: Callable[[], list[str]]
     now: Callable[[], dt.datetime] = field(default=lambda: dt.datetime.now(dt.UTC))
     #: Refuses, as `table.StateError`, a checkout with no way to ask the
@@ -400,7 +413,11 @@ class Gate:
             log.warning('%s', due)
 
     def backend(self) -> Backend:
-        """What the estate's backend answers, said in the terms the operator acts on."""
+        """What the estate's backend answers, said in the terms the operator acts on.
+
+        Each stack it lacks is named. So is each it serves that the census
+        does not name, which changes no answer.
+        """
         log.info("asking the estate's backend which stacks it serves")
         try:
             held = self.served()
@@ -411,12 +428,26 @@ class Gate:
                 exc,
             )
             return Backend.SILENT
-        if held:
-            log.info("the estate's backend serves %d stack(s)", len(held))
+        if unknown := sorted(set(held) - kept()):
+            log.warning("the estate's backend serves %s, which the census of stacks does not name", ', '.join(unknown))
+        lacks = ', '.join(sorted(kept() - set(held)))
+        if not lacks:
+            log.info("the estate's backend serves every stack it keeps: %s", ', '.join(sorted(kept())))
             return Backend.SERVING
-        log.warning(
-            "the estate's backend answers and serves no stack: a box owed a restore -- `state-backend restore "
-            '<file>` with the dump its replacement took or the newest nightly one, whichever carries the later time '
-            'in its name -- or a site before its first `pulumi stack init`, which needs nothing more'
-        )
-        return Backend.EMPTY
+        if held:
+            log.warning(
+                "the estate's backend answers and lacks %s, and serves %s: a restore owed, or a stack before its first "
+                '`pulumi stack init`. A restore replaces what the backend serves, so read "A backend that lacks a '
+                'stack" in docs/physical/state-backend.md §7.5 first',
+                lacks,
+                ', '.join(held),
+            )
+        else:
+            log.warning(
+                "the estate's backend answers and serves no stack, and lacks %s: a box owed a restore -- "
+                '`state-backend restore <file>` with the dump its replacement took or the newest nightly one, '
+                'whichever carries the later time in its name -- or a site before its first `pulumi stack init`, '
+                'which needs nothing more',
+                lacks,
+            )
+        return Backend.LACKING

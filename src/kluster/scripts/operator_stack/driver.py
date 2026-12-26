@@ -78,9 +78,9 @@ PLANNED = 1
 #: checks: nothing the operator can push as it stands.
 FAILED = 2
 #: A gated stack's answers after the run, whatever it planned or applied: the
-#: estate's backend answers and serves no stack -- a box owed a restore, or a
-#: site before its first `stack init` -- or it does not answer at all
-#: (`appliance.Gate.backend`).
+#: estate's backend answers and lacks a stack it keeps -- a box owed a
+#: restore, or a stack before its first `stack init` -- or it does not answer
+#: at all (`appliance.Gate.backend`).
 RESTORE_OWED = 3
 BACKEND_SILENT = 4
 #: A committed stack's answer, in place of any status but 3, when a command
@@ -328,9 +328,9 @@ class Run:
     def plan(self) -> int:
         """Preview with a refresh, and without one where that plans no step; 0 when nothing is planned, 1 when something is.
 
-        A gated stack answers 3 or 4 instead where the estate's backend serves
-        no stack or does not answer (`_settle`). A committed stack's landing
-        that stands is named, and refuses nothing: `plan` writes nothing.
+        A gated stack answers 3 or 4 instead where the estate's backend lacks
+        a stack it keeps or does not answer (`_settle`). A committed stack's
+        landing that stands is named, and refuses nothing: `plan` writes nothing.
         """
         self._require_current(writes=False)
         if self.gate is not None:
@@ -592,7 +592,7 @@ class Run:
         if self.gate is None or code == FAILED:
             return code
         match self.gate.backend():
-            case appliance.Backend.EMPTY:
+            case appliance.Backend.LACKING:
                 return RESTORE_OWED
             case appliance.Backend.SILENT:
                 return BACKEND_SILENT if code in (NOTHING_PLANNED, PLANNED) else code

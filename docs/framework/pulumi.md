@@ -760,8 +760,9 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     refused either way, and so is a run that would replace a resource
     the program imports by id, which the engine would fail part way; and
     after every `plan` and `up` the driver reads the estate's backend,
-    answering 3 while it serves no stack, in place of any status but 2,
-    and 4 while it does not answer, in place of 0 or 1.
+    answering 3 while it lacks a stack that it keeps, which the run
+    names, in place of any status but 2, and 4 while it does not answer,
+    in place of 0 or 1.
 
 **A stack whose state is committed** has its backend in `checkpoints/`
 at the checkout's root, which the driver creates when it is missing,
