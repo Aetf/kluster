@@ -83,7 +83,6 @@ import struct
 import subprocess as sp
 import sys
 import tarfile
-import time
 import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, closing, contextmanager, suppress
@@ -97,6 +96,7 @@ import held_ports
 import process_sessions
 import psutil
 import pytest
+import waiting
 from pod_containers import joining
 from root_credentials import fake
 from scratch_projects import cli_directories, made, write_project
@@ -194,10 +194,6 @@ STACK = 'roles'
 
 #: The status coreutils `timeout` exits with when its command ran out of time.
 TIMED_OUT = 124
-
-#: How often `_until` reads the state it waits on. Nothing is decided by it:
-#: the condition decides, and `COMMAND_TIMEOUT` is the stop-loss.
-POLL_INTERVAL = 0.1
 
 
 pytestmark = [
@@ -1052,20 +1048,21 @@ def test_a_box_left_without_its_teardown_goes_with_its_volume(ignition: dict[str
         pooled = _volume_mounts(box.pooler)
 
         _ = _podman('kill', '--signal', 'KILL', box.name)
-        _ = _until(
-            lambda: _exists('container', box.name),
-            lambda there: not there,
-            'the Postgres container removed while its pooler runs',
+        _ = waiting.until(
+            lambda: not _exists('container', box.name),
+            'the Postgres container is removed while its pooler runs',
+            within=COMMAND_TIMEOUT,
         )
         kept = [volume for volume in volumes if _exists('volume', volume)]
         _ = _podman('kill', '--signal', 'KILL', *(name for name in left.containers if name != box.name))
-        remaining = _until(
+        remaining = waiting.until(
             lambda: [
                 *(container for container in left.containers if _exists('container', container)),
                 *(volume for volume in volumes if _exists('volume', volume)),
             ],
-            lambda remaining: not remaining,
-            'every container and volume of the box gone',
+            'every container and volume of the box is gone',
+            within=COMMAND_TIMEOUT,
+            holds=lambda remaining: not remaining,
         )
     finally:
         # A stop-loss for a case that fails before its containers end; on
@@ -2331,28 +2328,6 @@ def test_the_census_reads_in_a_session_that_cannot_write(
     assert box.local(f'DROP TABLE {after}') == 'DROP TABLE'
 
 
-def _until(
-    read: Callable[[], object], done: Callable[[Any], bool], what: str, explain: Callable[[], str] | None = None
-) -> Any:
-    """Read until `done` holds of what was read, and return it; fail naming `what` at the stop-loss.
-
-    The condition is the judgement. The bound, `COMMAND_TIMEOUT`, only ends a
-    wait whose condition never comes, and the failure then carries what
-    `explain` reads at that moment, as a note.
-    """
-    deadline = time.monotonic() + COMMAND_TIMEOUT
-    while True:
-        found = read()
-        if done(found):
-            return found
-        if time.monotonic() > deadline:
-            failure = AssertionError(f'{what} never happened; last read: {found!r}')
-            if explain is not None:
-                failure.add_note(explain())
-            raise failure
-        time.sleep(POLL_INTERVAL)
-
-
 def _client_backends(box: Box, state_: str | None = None) -> int:
     """How many server processes serve a client role, in `state_` if one is named."""
     where = f" AND state = '{state_}'" if state_ else ''
@@ -2459,11 +2434,12 @@ def _hold(stack: ExitStack, box: Box, targets: list[table.Connection]) -> list[p
     holders = [_session(stack, target) for target in targets]
     for holder in holders:
         _say(holder, 'BEGIN; SELECT 1;')
-    _ = _until(
+    _ = waiting.until(
         lambda: _client_backends(box, 'idle in transaction'),
-        lambda held: held == len(holders),
-        f'{len(holders)} transactions held',
-        partial(_cap_view, box, holders),
+        f'{len(holders)} transactions are held',
+        within=COMMAND_TIMEOUT,
+        holds=lambda held: held == len(holders),
+        explain=partial(_cap_view, box, holders),
     )
     return holders
 
@@ -2497,11 +2473,12 @@ def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
                 text=True,
             )
         )
-        _ = _until(
+        _ = waiting.until(
             lambda: _waiting(box),
-            lambda waiting: waiting == 1,
-            'a client waiting in the pooler',
-            partial(_cap_view, box, [*holders, waiter]),
+            'a client waits in the pooler',
+            within=COMMAND_TIMEOUT,
+            holds=lambda clients_waiting: clients_waiting == 1,
+            explain=partial(_cap_view, box, [*holders, waiter]),
         )
         assert waiter.returncode is None
         assert _client_backends(box) == cap
@@ -2533,19 +2510,21 @@ def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
         holders = _hold(stack, box, [ci] * cap)
         for holder in holders:
             _say(holder, 'COMMIT;')
-        _ = _until(
+        _ = waiting.until(
             lambda: _client_backends(box, 'idle'),
-            lambda idle: idle == cap,
-            'the idle server processes',
-            partial(_cap_view, box, holders),
+            "the cap's worth of server processes is idle",
+            within=COMMAND_TIMEOUT,
+            holds=lambda idle: idle == cap,
+            explain=partial(_cap_view, box, holders),
         )
 
     assert _psql(operator, 'SELECT current_user') == 'state_owner'
-    _ = _until(
+    _ = waiting.until(
         lambda: _client_backends(box),
-        lambda serving: serving == cap,
-        'the server processes of both roles at the cap',
-        partial(_cap_view, box, []),
+        'the server processes of both roles are at the cap',
+        within=COMMAND_TIMEOUT,
+        holds=lambda serving: serving == cap,
+        explain=partial(_cap_view, box, []),
     )
 
 
@@ -3124,25 +3103,27 @@ def test_remove_the_in_namespace_client_once_pasta_forwards_the_data_a_reset_fol
         paused = True
         try:
             raw.sendall(held)
-            queued = _until(
+            queued = waiting.until(
                 lambda: _namespace_sockets(box),
-                lambda found: any(
+                "the held bytes are in the pooler's receive queue",
+                within=COMMAND_TIMEOUT,
+                holds=lambda found: any(
                     end.local == settings.PORT and end.state == ESTABLISHED and end.unread == len(held) for end in found
                 ),
-                "the held bytes in the pooler's receive queue",
             )
             (pooled,) = [end for end in queued if end.local == settings.PORT and end.state == ESTABLISHED]
             with _stopped(pasta):
                 _ = _podman('unpause', box.pooler)
                 paused = False
-                left = _until(
+                left = waiting.until(
                     lambda: [
                         end
                         for end in _namespace_sockets(box)
                         if {end.local, end.remote} == {settings.PORT, pooled.remote}
                     ],
-                    lambda ends: all(end.state != ESTABLISHED for end in ends),
-                    'both ends of the connection out of the established state',
+                    'both ends of the connection are out of the established state',
+                    within=COMMAND_TIMEOUT,
+                    holds=lambda ends: all(end.state != ESTABLISHED for end in ends),
                 )
         finally:
             if paused:
@@ -3179,7 +3160,8 @@ def test_the_certificate_check_reads_the_pooler_certificate_with_no_credential(b
     path = tmp_path / monitored.SETTINGS_FILE
     path.write_text(json.dumps(json.loads(monitored.settings()) | {'address': ADDRESS, 'port': box.port}))
 
-    verdicts = check.certificate(check.Settings.read(path), now=dt.datetime.now(dt.UTC))
+    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: the box's certificate is issued on the real one
+    verdicts = check.certificate(check.Settings.read(path), now=now)
 
     assert [verdict.passed for verdict in verdicts] == [True], [str(verdict) for verdict in verdicts]
 

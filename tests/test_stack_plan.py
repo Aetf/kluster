@@ -41,6 +41,7 @@ from types import SimpleNamespace
 import pinned_tools
 import process_sessions
 import pytest
+import waiting
 from memory_forge import Remote, repositories, run
 
 from kluster.lib import Refused, bundle, stack_environment, workstation
@@ -571,9 +572,10 @@ def _asked(scenario: Path, nth: int) -> Path:
 
 def _until(condition: Callable[[], bool], failure: str) -> Iterator[None]:
     """Yield until `condition` holds, and fail with `failure` at the stop-loss."""
-    stop_loss = time.monotonic() + WAIT
+    # The wait of the code under test paces these looks, which `waiting.until` would do itself.
+    stop_loss = time.monotonic() + WAIT  # noqa: TID251 -- hang guard: the deadline of a poll
     while not condition():
-        assert time.monotonic() < stop_loss, failure
+        assert time.monotonic() < stop_loss, failure  # noqa: TID251 -- hang guard: the deadline of a poll
         yield
 
 
@@ -582,8 +584,7 @@ def _written(path: Path) -> Iterator[None]:
 
 
 def _wait_for(path: Path) -> None:
-    for _ in _written(path):
-        time.sleep(0.05)
+    _ = waiting.until(path.exists, f'the stand-in writes {path.name}', within=WAIT)
 
 
 def _hung(scenario: Path) -> Hung:

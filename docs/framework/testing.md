@@ -1607,7 +1607,9 @@ fix, and the diff is the only artifact that disagrees.
     -   **A wait on something real waits for its condition, not for a
         duration**: a process the case started prints a line, writes a file,
         answers on its port, exits. The case blocks on the event where there
-        is one, and polls where there is not. The pause between two polls
+        is one, and polls where there is not, through `until` in
+        `tests/waiting.py`: it reads until the condition holds, and fails
+        naming the condition at its stop-loss. The pause between two polls
         changes how soon the case goes on, never what it finds.
     -   **A timeline a third party's engine steps is stepped at the coarsest
         step every instant of the case falls on.** `vmalert-tool` evaluates
@@ -1629,9 +1631,9 @@ fix, and the diff is the only artifact that disagrees.
         against something that never answers, or fires it as it fires any
         other deadline, and does not wait for it.
     -   **A hang guard on the event loop** is bounded in turns of the loop --
-        `asyncio.sleep(0)` yields exactly once, whatever the machine is doing
-        -- or left to the bounds the gate already runs under (item 3).
-        Never `asyncio.wait_for(…, seconds)`: a guard in turns fails as "not
+        `turn` in `tests/waiting.py` yields exactly once, whatever the
+        machine is doing -- or left to the bounds the gate already runs under
+        (item 3). Never `asyncio.wait_for(…, seconds)`: a guard in turns fails as "not
         settled after N idle iterations", which no stall of any length can
         produce, and one in seconds fails as whatever the deadline cut off.
         A turn bound is sound only for a path the loop alone advances. Under
@@ -1651,6 +1653,38 @@ fix, and the diff is the only artifact that disagrees.
         `Popen.wait`, a thread's wait on an event, the deadline of a poll --
         and it fails naming what it waited for, which is a failure with a
         name.
+
+    **Ruff refuses a sleep, or a read of the clock or the date, under
+    `tests/` that does not say why at the call**: `# noqa: TID251 --
+    <reason>`, by the rule and in the form that hold a process started
+    outside its helper (§1.2). The reason says which of the above admits the
+    use, or that the reading is only printed. A use that nothing admits is
+    mended instead. `tests/ruff.toml` lists the names, each of which sleeps
+    or reads at every call: those of `time`, the `now`, `utcnow` and `today`
+    of `datetime`, and `asyncio.sleep`. A way the list does not name is under
+    the rule all the same, and the change that first uses it adds it.
+
+    What ruff does not reach, review holds to the rule:
+
+    -   **A banned name imported by member**, which is reported at the import
+        and not at its uses. So it is imported by its module, and review
+        refuses a `noqa: TID251` on an import line, as in §1.2.
+    -   **A method of a value**, which no import resolves: the `time` of an
+        event loop, or the `now` of a class derived from `datetime`.
+    -   **A function that reads the clock only where it is given no time**,
+        `time.gmtime`, `time.localtime` or `time.strftime`.
+    -   **A reader of this repository's own that a case calls**, as a
+        function that returns the date or fills it in where it is handed
+        none. The case passes a date of its own.
+    -   **A time the file system stamps**, which a case can wait out by
+        writing until it moves. The case moves it instead, through
+        `tests/file_system_clock.py`.
+    -   **A wait for time under another name**: a bounded wait on an event
+        that nothing sets or on a process that is not to end, or a `select`
+        over nothing.
+    -   **A program written as text**, a shell's or a stand-in's, and the
+        code under test, whose own waits and reads a case meets by running
+        it.
 
 ## 8. Engine Tests
 

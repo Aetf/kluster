@@ -26,7 +26,6 @@ import sqlite3
 import stat
 import subprocess
 import tarfile
-import time
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Generator, Iterator, Mapping
@@ -40,6 +39,7 @@ import process_sessions
 import pulumi
 import pytest
 import pytest_asyncio
+import waiting
 from apps_syncthing import (
     DAV,
     DISCOVERY,
@@ -760,18 +760,18 @@ class Start:
         self._log = log
 
     def until(self, reached: Callable[[], bool]) -> None:
-        """Wait until `reached`, and fail with the container's log where it ends first or takes past `READY_TIMEOUT`.
+        """Wait until `reached`, and fail with the container's log where it ends first or takes past `READY_TIMEOUT`."""
 
-        Each look is a command run in a container, which paces them.
-        """
-        limit = time.monotonic() + READY_TIMEOUT
-        while not reached():
-            try:
-                status = self._command.wait(timeout=0)
-            except subprocess.TimeoutExpired:
-                assert time.monotonic() < limit, f'not reached in {READY_TIMEOUT} s:\n{self._log.read_text()}'
-            else:
-                pytest.fail(f'the container ended first, with status {status}:\n{self._log.read_text()}')
+        def look() -> bool:
+            if reached():
+                return True
+            status = self._command.poll()
+            assert status is None, f'the container ended first, with status {status}:\n{self._log.read_text()}'
+            return False
+
+        _ = waiting.until(
+            look, 'the start reaches what the case waits for', within=READY_TIMEOUT, explain=self._log.read_text
+        )
 
     def stop(self) -> int:
         """Stop the container as the kubelet does, SIGTERM and SIGKILL once its time is up, and return its status."""

@@ -24,13 +24,13 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import tomllib
 from pathlib import Path
 
 import ltex_checker
 import pinned_tools
 import process_sessions
+import waiting
 
 ROOT = Path(__file__).parent.parent
 REPRODUCER = Path(__file__).parent / 'data' / 'ltex-lone-dollar.txt'
@@ -39,10 +39,6 @@ REPRODUCER = Path(__file__).parent / 'data' / 'ltex-lone-dollar.txt'
 #: workstation the overflow is thrown about 4 s in, and the check under the
 #: larger stack finishes in about 7 s.
 STOP_LOSS = ltex_checker.STOP_LOSS
-
-#: How often the first case looks at the server's exception log, as the
-#: bound of each wait on the checker: the overflow has no other outward sign.
-LOOK = 0.5
 
 #: `ltex-cli-plus`'s exits: no finding, and findings. Either is a verdict.
 VERDICTS = (0, 3)
@@ -76,24 +72,26 @@ def test_the_pinned_checker_still_overflows_on_a_lone_dollar_with_the_default_st
     # overflow is the server's, and nothing the client prints shows it.
     environment = _environment(f'-Xlog:exceptions=info:file={logs}/exceptions-%p.log')
 
-    exited: int | None = None
     with process_sessions.started(
         argv, env=environment, stdout=process_sessions.DEVNULL, stderr=process_sessions.DEVNULL
     ) as command:
-        for _ in range(int(STOP_LOSS / LOOK)):
-            if _overflowed(logs):
-                break
-            try:
-                exited = command.wait(timeout=LOOK)
-                break
-            except subprocess.TimeoutExpired:
-                continue
+        # The overflow has no other outward sign than the server's log. A
+        # checker that has exited writes no more of it, so its status is read
+        # first.
+        def look() -> tuple[int | None, bool]:
+            return command.poll(), _overflowed(logs)
 
-    assert exited is None, (
+        exited, overflowed = waiting.until(
+            look,
+            'the checker overflows its stack or exits',
+            within=STOP_LOSS,
+            holds=lambda seen: seen != (None, False),
+        )
+
+    assert overflowed, (
         f'the pinned ltex-cli-plus checked {REPRODUCER.name} on the default stack and exited {exited}: '
         'the overflow is fixed upstream, so remove JAVA_OPTS from mise.toml and this file'
     )
-    assert _overflowed(logs), f'neither an overflow nor an exit within {STOP_LOSS}s'
 
 
 def test_the_stack_mise_gives_the_checker_clears_the_overflow(tmp_path: Path) -> None:

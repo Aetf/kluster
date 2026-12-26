@@ -2391,11 +2391,11 @@ def _drained(reader: int, command: process_sessions.Command) -> bytes:
     session.
     """
     read = b''
-    deadline = time.monotonic() + ENGINE_COMMAND_TIMEOUT
+    deadline = time.monotonic() + ENGINE_COMMAND_TIMEOUT  # noqa: TID251 -- hang guard: the bound of a read that blocks on the event
     with selectors.DefaultSelector() as selector:
         _ = selector.register(reader, selectors.EVENT_READ)
         while True:
-            left = deadline - time.monotonic()
+            left = deadline - time.monotonic()  # noqa: TID251 -- hang guard: the bound of a read that blocks on the event
             if left <= 0 or not selector.select(timeout=left):
                 raise sp.TimeoutExpired(command.args, ENGINE_COMMAND_TIMEOUT, output=read)
             try:
@@ -2502,11 +2502,11 @@ def _read_until(reader: int, wanted: Callable[[bytes], bool], awaited: str, comm
     whole read, as in `_drained`.
     """
     read = b''
-    deadline = time.monotonic() + ENGINE_COMMAND_TIMEOUT
+    deadline = time.monotonic() + ENGINE_COMMAND_TIMEOUT  # noqa: TID251 -- hang guard: the bound of a read that blocks on the event
     with selectors.DefaultSelector() as selector:
         _ = selector.register(reader, selectors.EVENT_READ)
         while not any(wanted(line) for line in read.split(b'\n')[:-1]):
-            left = deadline - time.monotonic()
+            left = deadline - time.monotonic()  # noqa: TID251 -- hang guard: the bound of a read that blocks on the event
             if left <= 0 or not selector.select(timeout=left):
                 expired = sp.TimeoutExpired(command.args, ENGINE_COMMAND_TIMEOUT, output=read)
                 expired.add_note(f'waiting for {awaited}')
@@ -3060,7 +3060,7 @@ class ListedGh(landing.Gh):
     def _json(self, args: Sequence[str]) -> Any:
         (page,) = re.findall(r'[?&]page=(\d+)', args[-1])
         listed = self.pages[int(page) - 1] if int(page) <= len(self.pages) else []
-        now = dt.datetime.now(dt.UTC)
+        now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: `landing.Gh` reads the real one, days from every edge here
         return {
             'workflow_runs': [
                 {

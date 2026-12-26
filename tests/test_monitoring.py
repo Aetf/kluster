@@ -45,6 +45,7 @@ import pytest
 import pytest_asyncio
 import query_points
 import s3_server
+import waiting
 import yaml
 from client_kubeconfig import KUBECONFIG, NOT_AFTER
 from fences import prose
@@ -3408,7 +3409,8 @@ def test_the_history_store_is_not_backed_up_where_its_record_does_not_clear_it(
 
 def _months_back(days: float) -> str:
     """The month `days` before now, as the store names its data's directory."""
-    return (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).strftime('%Y_%m')
+    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: the store and the backup's script read the real one
+    return (now - dt.timedelta(days=days)).strftime('%Y_%m')
 
 
 @pytest.mark.parametrize('lost', ['of a month its retention deletes', 'of a month it keeps'])
@@ -3670,35 +3672,32 @@ def test_the_pinned_vmbackup_has_no_password_flag_for_the_snapshot_key(
 def _listening(pid: int) -> int:
     """The port the process `pid` listens at once it does, within `STORE_TIMEOUT`."""
     process = psutil.Process(pid)
-    deadline = time.monotonic() + STORE_TIMEOUT
-    while time.monotonic() < deadline:
-        ports = [held.laddr.port for held in process.net_connections(kind='tcp') if held.status == psutil.CONN_LISTEN]
-        if ports:
-            return ports[0]
-        time.sleep(0.05)
-    raise AssertionError(f'the store did not listen within {STORE_TIMEOUT:g}s')
+
+    def ports() -> list[int]:
+        return [held.laddr.port for held in process.net_connections(kind='tcp') if held.status == psutil.CONN_LISTEN]
+
+    return waiting.until(ports, 'the store listens', within=STORE_TIMEOUT)[0]
 
 
 def _healthy(port: int) -> None:
     """Return once the store at `port` answers `/health` with `OK`, within `STORE_TIMEOUT`, or fail naming its last answer."""
-    deadline = time.monotonic() + STORE_TIMEOUT
-    last: object = None
-    while time.monotonic() < deadline:
+
+    def health() -> tuple[int, bytes] | OSError:
         connection = http.client.HTTPConnection('127.0.0.1', port, timeout=STORE_TIMEOUT)
         try:
             connection.request('GET', '/health')
             response = connection.getresponse()
-            body = response.read()
-            if response.status == http.HTTPStatus.OK and body == b'OK':
-                return
-            last = (response.status, body)
+            return response.status, response.read()
         except OSError as error:
-            last = error
+            return error
         finally:
             connection.close()
-        time.sleep(0.05)
-    raise AssertionError(
-        f'the store did not answer /health with OK within {STORE_TIMEOUT:g}s; its last answer: {last!r}'
+
+    _ = waiting.until(
+        health,
+        'the store answers /health with OK',
+        within=STORE_TIMEOUT,
+        holds=lambda answer: answer == (http.HTTPStatus.OK, b'OK'),
     )
 
 
@@ -3797,7 +3796,8 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
     retention is then taken out of its data, and the backup refuses.
     """
     pod = _backup_pod(applied, 'history', tmp_path, stand)
-    now, edge = time.time(), conventions.HISTORY_RETENTION.days
+    now = time.time()  # noqa: TID251 -- the date: the store's retention reads the real one
+    edge = conventions.HISTORY_RETENTION.days
     ages = [edge + 400, edge + 90, *(edge + 0.01 + it / 1000 for it in range(5)), edge - 0.5, edge - 40, 365, 1]
     kept = [it for it in ages if it < edge]
     samples = '\n'.join(f'node_load1{{age="{age}"}} 1 {int((now - age * 86400) * 1000)}' for age in ages)
@@ -3815,10 +3815,13 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
     with _keeping(store_binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
         pod.store = f'http://127.0.0.1:{port}'
         assert _post(port, '/internal/force_merge', {})[0] == http.HTTPStatus.OK
-        deadline = time.monotonic() + STORE_TIMEOUT
-        while _rows(port) > len(kept) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert _rows(port) == len(kept)
+        rows = waiting.until(
+            lambda: _rows(port),
+            'the store holds no row older than its retention',
+            within=STORE_TIMEOUT,
+            holds=lambda rows: rows <= len(kept),
+        )
+        assert rows == len(kept)
         assert pod.succeeded(), pod.output
     second = (pod.held(_record(pod)) or b'').decode().splitlines()
 
@@ -3907,7 +3910,7 @@ def _every_place_taken(port: int) -> Generator[None]:
     name is repeated beside each of its samples is more than the sockets
     between the two hold.
     """
-    now = int(time.time()) - 3600
+    now = int(time.time()) - 3600  # noqa: TID251 -- the date: the store's retention reads the real one
     label = 'x' * 4000
     _imported(port, ''.join(f'filler{{of="{label}"}} 1 {(now + at) * 1000}\n' for at in range(3000)), now)
     query = urlencode({'match[]': 'filler', 'max_rows_per_line': 1, 'start': now - 1})
@@ -3917,10 +3920,12 @@ def _every_place_taken(port: int) -> Generator[None]:
             unread.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             unread.connect(('127.0.0.1', port))
             unread.sendall(f'GET /api/v1/export?{query} HTTP/1.1\r\nHost: store\r\n\r\n'.encode())
-        deadline = time.monotonic() + STORE_TIMEOUT
-        while _sample(_got(port, '/metrics'), 'vm_concurrent_select_current') < memory.RECENT_QUERIES_AT_ONCE:
-            assert time.monotonic() < deadline, f'the exports did not take every place within {STORE_TIMEOUT:g}s'
-            time.sleep(0.05)
+        _ = waiting.until(
+            lambda: _sample(_got(port, '/metrics'), 'vm_concurrent_select_current'),
+            'the exports take every place',
+            within=STORE_TIMEOUT,
+            holds=lambda taken: taken >= memory.RECENT_QUERIES_AT_ONCE,
+        )
         yield
 
 
@@ -3958,7 +3963,7 @@ def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it
         '-loggerLevel=ERROR',
     ]
     unheard = process_sessions.DEVNULL
-    now = time.time()
+    now = time.time()  # noqa: TID251 -- the date: vmalert and the store read the real one
     with process_sessions.started(serving, stdout=unheard, stderr=unheard) as running:
         port = _listening(running.pid)
         _healthy(port)
@@ -3978,14 +3983,14 @@ def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it
             process_sessions.started(evaluating, stdout=unheard, stderr=unheard) as evaluator,
         ):
             published = _listening(evaluator.pid)
-            deadline = time.monotonic() + STORE_TIMEOUT
-            while True:
-                counts = _vmalerts_counts(_got(published, '/metrics'))
-                counted = {name for name in failing if any(f'"{name}"' in it and counts[it] > 0 for it in counts)}
-                if counted == set(failing):
-                    break
-                assert time.monotonic() < deadline, f'vmalert counted {counted} alone within {STORE_TIMEOUT:g}s'
-                time.sleep(0.05)
+            counts = waiting.until(
+                lambda: _vmalerts_counts(_got(published, '/metrics')),
+                f'vmalert counts a refusal of each of {failing}',
+                within=STORE_TIMEOUT,
+                holds=lambda counts: all(
+                    any(f'"{name}"' in it and counts[it] > 0 for it in counts) for name in failing
+                ),
+            )
             states = json.loads(_got(published, '/api/v1/rules'))['data']['groups'][0]['rules']
         minutes = int(MANY_RULES_SPAN / dt.timedelta(minutes=1))
         for minute in range(minutes + 1):

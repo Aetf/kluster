@@ -15,6 +15,7 @@ from typing import Any, assert_type, cast
 import pulumi
 import pytest
 import pytest_asyncio
+import waiting
 from mock_monitor import Recorder, run_with, the_run_failed_with
 from pulumi.output import Unknown
 
@@ -22,7 +23,7 @@ import putils
 from putils import Component, async_output, resolve
 
 #: How many turns of the event loop a case gives an input to settle before
-#: calling it hung. A turn is one `asyncio.sleep(0)`, which the loop counts
+#: calling it hung. A turn is one `waiting.turn`, which the loop counts
 #: and the wall clock does not; the bound is an order of magnitude above what
 #: the real path spends, so only a path that never settles reaches it.
 IDLE_TURNS = 100
@@ -195,7 +196,7 @@ async def test_a_dependency_resolved_inside_a_gathered_task_is_still_carried(moc
     async def prepare():
         results = await asyncio.gather(
             resolve_one(vpc.id),
-            asyncio.sleep(0),
+            waiting.turn(),
         )
         return f'subnet-for-{results[0]}'
 
@@ -316,14 +317,14 @@ async def test_an_upstream_failure_fails_the_input_rather_than_hanging_it(mocks:
         return await resolve(bad)
 
     out = async_output(consume)
-    # Each `sleep(0)` yields exactly once, so a stalled machine spends the same
+    # Each `waiting.turn` yields exactly once, so a stalled machine spends the same
     # number of turns as an idle one, and a hang reports as a hang rather than
     # as whatever a wall-clock deadline happened to cut off.
     settled = asyncio.ensure_future(out.future())
     for _ in range(IDLE_TURNS):
         if settled.done():
             break
-        await asyncio.sleep(0)
+        await waiting.turn()
     if not settled.done():
         _ = settled.cancel()
         pytest.fail(f'the input did not settle after {IDLE_TURNS} idle iterations of the event loop')

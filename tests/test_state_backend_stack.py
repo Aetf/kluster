@@ -1831,7 +1831,7 @@ def test_the_wait_takes_a_certificate_that_chains_to_the_ca_and_names_the_addres
 def _without_authority_key_identifier(authority: pki.Authority, address: str) -> pki.Credential:
     """A server certificate the CA signed, for `address`, as `pki` issued them before it named the CA's key."""
     key = ec.generate_private_key(pki.CURVE)
-    now = dt.datetime.now(dt.UTC)
+    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: the TLS handshake holds the certificate to the real one
     cert = (
         x509.CertificateBuilder()
         .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, address)]))

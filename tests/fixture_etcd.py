@@ -20,7 +20,6 @@ from __future__ import annotations
 import http.client
 import shutil
 import subprocess
-import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -28,6 +27,7 @@ from pathlib import Path
 
 import held_ports
 import process_sessions
+import waiting
 
 #: The address the ports are held on, and the member listens on.
 HOST = '127.0.0.1'
@@ -37,8 +37,6 @@ HOST = '127.0.0.1'
 COMMAND_TIMEOUT = 15
 #: How long the member may take to answer healthy: a stop-loss.
 START_TIMEOUT = 20.0
-#: How long the wait gives the member to end before it asks for its health again.
-POLL_INTERVAL = 0.1
 
 #: How many of the last lines `etcd` printed a failed wait carries.
 OUTPUT_LINES = 20
@@ -70,25 +68,18 @@ def _healthy(port: int) -> bool:
         connection.close()
 
 
-def _exit_status(etcd: process_sessions.Command) -> int | None:
-    """The status `etcd` ended with, waited on for `POLL_INTERVAL`; `None` where it is still running."""
-    try:
-        return etcd.wait(timeout=POLL_INTERVAL)
-    except subprocess.TimeoutExpired:
-        return None
-
-
 def _wait_healthy(etcd: process_sessions.Command, port: int, log: Path) -> None:
     """Until `etcd` answers healthy on `port`; fails with the end of `log` once it has ended, or at `START_TIMEOUT`."""
 
     def printed() -> str:
         return '\n'.join(log.read_text(errors='replace').splitlines()[-OUTPUT_LINES:])
 
-    bound = time.monotonic() + START_TIMEOUT
-    while not _healthy(port):
-        status = _exit_status(etcd)
+    def answered() -> bool:
+        status = etcd.poll()
         assert status is None, f'the fixture etcd ended with status {status} before it answered healthy:\n{printed()}'
-        assert time.monotonic() < bound, f'the fixture etcd did not answer healthy in {START_TIMEOUT} s:\n{printed()}'
+        return _healthy(port)
+
+    _ = waiting.until(answered, 'the fixture etcd answers healthy', within=START_TIMEOUT, explain=printed)
 
 
 @contextmanager

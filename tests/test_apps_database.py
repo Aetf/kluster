@@ -33,8 +33,9 @@ import pinned_image
 import process_sessions
 import pytest
 import pytest_asyncio
+import waiting
 import yaml
-from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, typed, until
+from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, READY_TIMEOUT, ApiServer, typed
 from mock_monitor import Autonaming, Recorder, declaring, run_with
 from node_selection import matches
 from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT
@@ -1005,7 +1006,11 @@ def apiserver(declared: Recorder, tmp_path_factory: pytest.TempPathFactory) -> I
         # The server takes in a policy behind its informers, so the first
         # requests can come before it judges; this is the first it refuses.
         stray = renamed(drill_manifest(declared, 'ledger'), 'ledger-stray')
-        until(lambda: refused(running.created(stray, drill_account(declared, 'ledger'))), 'the policy did not judge')
+        _ = waiting.until(
+            lambda: refused(running.created(stray, drill_account(declared, 'ledger'))),
+            'the policy judges',
+            within=READY_TIMEOUT,
+        )
         yield running
 
 

@@ -24,7 +24,6 @@ import re
 import tarfile
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, cast, override
 
@@ -33,6 +32,7 @@ import pulumi.dynamic as dynamic
 import pytest
 import pytest_asyncio
 import requests
+from file_system_clock import FileSystemClock
 from mock_monitor import Recorder, declaring, decline_every_invoke, run_with, the_run_failed_with
 from pulumi.runtime import rpc
 
@@ -725,26 +725,15 @@ def warnings_of(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return warned
 
 
-@dataclass
-class FileSystemClock:
-    """The clock a file system stamps a status change from, which moves only as the case moves it."""
-
-    #: In whole seconds, so that every field a status gives the time in tells two moments apart.
-    now: int = 0
-    #: The last status change of each file, by its number.
-    changed: dict[int, int] = field(default_factory=dict[int, int])
-
-
 @pytest.fixture
 def file_system_clock(monkeypatch: pytest.MonkeyPatch) -> FileSystemClock:
     """The provider's files on a file system whose status-change times are the case's to move.
 
     A replacement is created in a later run than its original, whose write is
     then behind the file system's clock, so a case that stands for the later
-    run moves the clock. The kernel sets a status-change time and lets nobody
-    else set one, so the stand-in is the provider's own `Path`: a `chmod`
-    through it marks the file at `now`, and a `stat` reads that mark in place
-    of the kernel's.
+    run moves the clock. The stand-in is the provider's own `Path`: a `chmod`
+    through it marks the file on the clock, and a `stat` reads that mark in
+    place of the kernel's.
     """
     clock = FileSystemClock()
 
@@ -752,16 +741,11 @@ def file_system_clock(monkeypatch: pytest.MonkeyPatch) -> FileSystemClock:
         @override
         def chmod(self, mode: int, *, follow_symlinks: bool = True) -> None:
             super().chmod(mode, follow_symlinks=follow_symlinks)
-            clock.changed[super().stat().st_ino] = clock.now
+            clock.mark(super().stat())
 
         @override
         def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
-            status = super().stat(follow_symlinks=follow_symlinks)
-            changed = clock.changed.get(status.st_ino, 0)
-            # The last item of the ten is the status-change time as well.
-            return os.stat_result(
-                (*tuple(status)[:9], changed), {'st_ctime': float(changed), 'st_ctime_ns': changed * 10**9}
-            )
+            return clock.read(super().stat(follow_symlinks=follow_symlinks))
 
     monkeypatch.setattr(talos_factory, 'Path', Stamped)
     return clock
@@ -927,11 +911,11 @@ def test_packaging_one_disk_image_twice_gives_one_archive(tmp_path: Path, monkey
     _ = disk.write_bytes(PAYLOAD)
     first, second = tmp_path / 'first.oci', tmp_path / 'second.oci'
 
+    monkeypatch.setattr(time, 'time', lambda: 1_700_000_000.0)
     oci_objects.package(disk, MEMBER, METADATA, first)
     disk.chmod(0o600)
     os.utime(disk, (1, 1))
-    later = time.time() + 86_400
-    monkeypatch.setattr(time, 'time', lambda: later)
+    monkeypatch.setattr(time, 'time', lambda: 1_700_086_400.0)
     oci_objects.package(disk, MEMBER, METADATA, second)
 
     assert first.read_bytes() == second.read_bytes()

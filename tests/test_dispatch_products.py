@@ -57,7 +57,8 @@ def _index(directory: Path) -> Generator[str]:
             archive.writestr(f'{info}/METADATA', f'Metadata-Version: 2.1\nName: probe\nVersion: {version}\n')
             archive.writestr(f'{info}/WHEEL', 'Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
             archive.writestr(f'{info}/RECORD', '')
-        uploaded = (datetime.now(UTC) - age).strftime('%Y-%m-%dT%H:%M:%SZ')
+        now = datetime.now(UTC)  # noqa: TID251 -- the date: `uv` reads the real one for a release's age
+        uploaded = (now - age).strftime('%Y-%m-%dT%H:%M:%SZ')
         files.append({'filename': wheel, 'url': f'/{wheel}', 'hashes': {}, 'upload-time': uploaded})
     simple = {'meta': {'api-version': '1.1'}, 'name': 'probe', 'versions': list(UPLOADED), 'files': files}
     _ = (directory / 'probe' / 'index.html').write_text(json.dumps(simple))

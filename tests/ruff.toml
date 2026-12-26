@@ -1,7 +1,9 @@
-# The test suite's lint configuration: the root one, plus the rule that a
+# The test suite's lint configuration: the root one, plus the rules that a
 # process a case starts goes through `process_sessions`
-# (docs/framework/testing.md §1.2). A call that starts one any other way
-# carries `# noqa: TID251 -- <reason>` at the call.
+# (docs/framework/testing.md §1.2), and that a case neither sleeps nor reads
+# the real clock or date (§7, item 5). A call that starts a process any other
+# way, or that sleeps or reads the clock, carries
+# `# noqa: TID251 -- <reason>` at the call.
 extend = "../pyproject.toml"
 # Resolved against this directory, as the root's default is against the root,
 # so `kluster` stays first-party and the suite's own modules stay where the
@@ -61,6 +63,29 @@ extend-select = ["TID251"]
 "concurrent.futures.ProcessPoolExecutor".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
 "concurrent.futures.process.ProcessPoolExecutor".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
 "psutil.Popen".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+
+# The ways to sleep, or to read the clock or the date, that this list holds,
+# each a name whose every call does so. What escapes it is held by review
+# (testing.md §7, item 5).
+"time.sleep".msg = "wait for a condition, through `waiting.until` (framework/testing.md §7, item 5)"
+"time.time".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.time_ns".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.monotonic".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.monotonic_ns".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.perf_counter".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.perf_counter_ns".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.process_time".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.process_time_ns".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.thread_time".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.thread_time_ns".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.clock_gettime".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"time.clock_gettime_ns".msg = "a case reads no real clock: wait through `waiting.until`, or say at the line what admits the read (framework/testing.md §7, item 5)"
+"datetime.datetime.now".msg = "pass the date, or say at the line who reads the real one (framework/testing.md §7, item 5)"
+"datetime.datetime.utcnow".msg = "pass the date, or say at the line who reads the real one (framework/testing.md §7, item 5)"
+"datetime.datetime.today".msg = "pass the date, or say at the line who reads the real one (framework/testing.md §7, item 5)"
+"datetime.date.today".msg = "pass the date, or say at the line who reads the real one (framework/testing.md §7, item 5)"
+"asyncio.sleep".msg = "a turn of the event loop is `waiting.turn`, and a wait is for a condition (framework/testing.md §7, item 5)"
+"asyncio.tasks.sleep".msg = "a turn of the event loop is `waiting.turn`, and a wait is for a condition (framework/testing.md §7, item 5)"
 
 # The root's entries, which this table replaces rather than extends: a module
 # whose names `kluster.conventions` re-exports is never imported by path, or

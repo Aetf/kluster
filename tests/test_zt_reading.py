@@ -14,13 +14,13 @@ import re
 import signal
 import subprocess
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 import process_sessions
 import pytest
+import waiting
 from peer_listings import PEER_PORTS, PEERS, addresses, peer, zerotier_stand_ins
 
 from kluster import conventions
@@ -205,10 +205,7 @@ def test_a_reading_ended_by_the_steps_timeout_prints_what_it_had(tmp_path: Path,
     argv = [sys.executable, '-I', '-S', str(READING), *(reading if command == 'reading' else ['again', str(kept)])]
     environment = {'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'}
     with process_sessions.started(argv, env=environment, stdout=subprocess.PIPE, text=True) as process:
-        give_up = time.monotonic() + 20
-        while not asked.exists():
-            assert time.monotonic() < give_up, 'the reading never asked for the network listing'
-            time.sleep(0.05)
+        _ = waiting.until(asked.exists, 'the reading asks for the network listing', within=20)
         os.kill(process.pid, signal.SIGTERM)
         stdout, _ = process.communicate(timeout=20)
 

@@ -145,6 +145,10 @@ class Command:
     def returncode(self) -> int | None:
         return self._popen.returncode
 
+    def poll(self) -> int | None:
+        """The leader's exit status, or `None` while it runs; it waits for nothing."""
+        return self._popen.poll()
+
     def wait(self, *, timeout: float) -> int:
         """The leader's exit status, or `TimeoutExpired` naming the command once `timeout` passes."""
         return self._popen.wait(timeout=timeout)

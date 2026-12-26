@@ -13,11 +13,9 @@ import socket
 import sys
 import threading
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from subprocess import TimeoutExpired
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -25,6 +23,7 @@ import apps_jellyfin
 import pulumi
 import pytest
 import pytest_asyncio
+import waiting
 from held_ports import held
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Autonaming, Recorder, declaring, run_with
@@ -37,6 +36,9 @@ from kluster.components.apps import jellyfin
 from kluster.components.apps.jellyfin import iptv
 
 SERVICE = 'kubernetes:core/v1:Service'
+
+#: How long the pod's own program may take to answer once it is started: a stop-loss.
+START_TIMEOUT = 30
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
@@ -149,9 +151,13 @@ def serving(declared: Recorder, tmp_path: Path) -> Generator[Serving]:
         running = Serving(port, tmp_path / mount_path(container, 'output').removeprefix('/'))
         command = [moved(it, port) for it in container['command']]
         with started(command, env={'PATH': os.environ['PATH']}) as program:
-            while not running.listens():
-                with suppress(TimeoutExpired):
-                    pytest.fail(f'the program ended with status {program.wait(timeout=0.05)}')
+
+            def listens() -> bool:
+                status = program.poll()
+                assert status is None, f'the program ended with status {status}'
+                return running.listens()
+
+            _ = waiting.until(listens, 'the program listens', within=START_TIMEOUT)
             yield running
 
 

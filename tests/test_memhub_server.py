@@ -49,14 +49,15 @@ class Issuer:
 
     def token(self, changed: Mapping[str, object] | None = None, *, typ: str = 'at+jwt') -> str:
         """An access token as Authelia issues one, with the claims in `changed` in place of its own, `None` leaving one out."""
+        now = int(time.time())  # noqa: TID251 -- the date: `fastmcp` holds a token to the real one
         claims = {
             'iss': self.address,
             'aud': [AUDIENCE],
             'client_id': CONNECTOR,
             'sub': 'a-person',
             'scp': ['openid', 'offline_access'],
-            'iat': int(time.time()),
-            'exp': int(time.time()) + 600,
+            'iat': now,
+            'exp': now + 600,
             **(changed or {}),
         }
         present = {name: value for name, value in claims.items() if value is not None}
@@ -136,7 +137,7 @@ def told(result: dict[str, Any]) -> str:
         {'aud': None},
         {'iss': 'https://another.example.org'},
         {'iss': None},
-        {'exp': int(time.time()) - 60},
+        {'exp': 1},
         {'exp': None},
         {'client_id': None},
         {'client_id': ''},

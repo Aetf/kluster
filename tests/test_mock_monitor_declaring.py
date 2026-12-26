@@ -16,6 +16,7 @@ import asyncio
 
 import pulumi
 import pytest
+import waiting
 from mock_monitor import Recorder, declaring, run_with
 
 THING = 'test:index:Thing'
@@ -91,7 +92,7 @@ async def test_a_failure_a_normal_exit_meets_is_raised_once_everything_the_block
 
     async def settles_later() -> None:
         for _ in range(SLOWER_TURNS):
-            await asyncio.sleep(0)
+            await waiting.turn()
 
     started: list[asyncio.Task[None]] = []
     with pytest.raises(DrainFailure):
@@ -121,7 +122,7 @@ async def test_of_two_failures_a_normal_exit_meets_the_first_to_happen_is_raised
     async def in_order(second: asyncio.Task[None]) -> None:
         second_may_fail.set()
         while not second.done():
-            await asyncio.sleep(0)
+            await waiting.turn()
         first_may_fail.set()
 
     started: list[asyncio.Task[None]] = []

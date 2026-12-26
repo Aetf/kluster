@@ -262,7 +262,7 @@ def _fetched(image: ImagePin, wait: Callable[[float], None]) -> str:
     reference = source(image)
     if _local(reference):
         return f'{image} is already local'
-    started = time.monotonic()
+    started = time.monotonic()  # noqa: TID251 -- how long the pull took, printed and judged by nothing
     for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
         print(f'pulling {image}', flush=True)
         try:
@@ -280,10 +280,15 @@ def _fetched(image: ImagePin, wait: Callable[[float], None]) -> str:
     size = process_sessions.run(
         ['podman', 'image', 'inspect', '--format', '{{.Size}}', reference], timeout=COMMAND_TIMEOUT, check=True
     )
-    return f'pulled {image}: {int(size.stdout) / 1e6:.0f} MB on disk, in {time.monotonic() - started:.1f} s'
+    took = time.monotonic() - started  # noqa: TID251 -- how long the pull took, printed and judged by nothing
+    return f'pulled {image}: {int(size.stdout) / 1e6:.0f} MB on disk, in {took:.1f} s'
 
 
-def pull_images(images: Iterable[ImagePin], *, wait: Callable[[float], None] = time.sleep) -> int:
+def pull_images(
+    images: Iterable[ImagePin],
+    *,
+    wait: Callable[[float], None] = time.sleep,  # noqa: TID251 -- the real default of a wait a case replaces
+) -> int:
     """Pulls each of `images` that is not local, `PULLS_AT_ONCE` at a time, and returns the exit status: 1 where any failed.
 
     Each pull takes `LARGE_PULL_TIMEOUT`, whatever its size, since the step

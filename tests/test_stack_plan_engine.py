@@ -55,13 +55,12 @@ import shutil
 import signal
 import subprocess as sp
 import sys
-import time
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import process_sessions
 import pytest
+import waiting
 from scratch_projects import scratch_project
 
 from kluster.scripts.stack_plan import cli
@@ -529,14 +528,6 @@ Stand('waits', {'value': 'as it was'})
 ACKNOWLEDGED = 'send SIGTERM again'
 
 
-def _wait_until(condition: Callable[[], bool], failure: Callable[[], str]) -> None:
-    """Poll until `condition` holds, and fail with `failure` at the stop-loss."""
-    stop_loss = time.monotonic() + COMMAND_TIMEOUT
-    while not condition():
-        assert time.monotonic() < stop_loss, failure()
-        time.sleep(0.1)
-
-
 def test_a_run_asked_twice_to_stop_leaves_no_process_behind(tmp_path: Path) -> None:
     """The run waits on a provider call, so it ends only on a second asking, and stops its plugins as it does.
 
@@ -548,26 +539,30 @@ def test_a_run_asked_twice_to_stop_leaves_no_process_behind(tmp_path: Path) -> N
     initialized = engine.pulumi('stack', 'init', STACK)
     assert initialized.returncode == 0, initialized.stderr
     engine.up()
-    waiting, printed = tmp_path / 'waiting', tmp_path / 'printed'
+    asked, printed = tmp_path / 'asked', tmp_path / 'printed'
     with printed.open('w') as output:
         # `process_sessions.members` reads the session from the leader's own
         # `Popen`, and `process_sessions.end` ends the session after the case.
         run = sp.Popen(  # noqa: TID251 -- the case reads the session once its leader has died
             ['pulumi', 'preview', '--stack', STACK, '--diff', '--expect-no-changes'],
             cwd=engine.project,
-            env=engine.env | {'PROBE_WAITING': str(waiting)},
+            env=engine.env | {'PROBE_WAITING': str(asked)},
             stdin=sp.DEVNULL,
             stdout=output,
             stderr=sp.STDOUT,
             start_new_session=True,
         )
     try:
-        _wait_until(waiting.exists, lambda: f'the preview never reached the provider call: {printed.read_text()}')
+        _ = waiting.until(
+            asked.exists, 'the preview reaches the provider call', within=COMMAND_TIMEOUT, explain=printed.read_text
+        )
 
         os.killpg(run.pid, signal.SIGTERM)
-        _wait_until(
-            lambda: ACKNOWLEDGED in printed.read_text(),
-            lambda: f'`pulumi` never printed {ACKNOWLEDGED!r} on the first asking: {printed.read_text()}',
+        _ = waiting.until(
+            printed.read_text,
+            f'`pulumi` prints {ACKNOWLEDGED!r} on the first asking',
+            within=COMMAND_TIMEOUT,
+            holds=lambda said: ACKNOWLEDGED in said,
         )
         os.killpg(run.pid, signal.SIGTERM)
 

@@ -19,6 +19,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
+from file_system_clock import FileSystemClock
 
 from kluster.components.apps.memhub import store
 from kluster.components.apps.memhub.store import INDEX_FILE, Document, Refused, Store, Unavailable
@@ -847,17 +848,27 @@ def test_a_note_replaced_or_taken_away_by_another_program_is_seen_at_the_next_ca
     assert [each.path for each in notes.index(ROOM).notes] == ['a.md']
 
 
-def test_a_note_written_in_place_is_seen_by_its_change_time_alone(root: Path, notes: Store) -> None:
-    """The writes go on until the filesystem stamps one with another change time, since two within one tick of its clock carry the same."""
+def test_a_note_written_in_place_is_seen_by_its_change_time_alone(
+    root: Path, notes: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write falls in a later tick of the filesystem's clock than the reading before it, which the case moves itself."""
+    clock = FileSystemClock()
+    version = store._version  # pyright: ignore[reportPrivateUsage]
+
+    def stamped(status: os.stat_result) -> object:
+        return version(clock.read(status))
+
+    monkeypatch.setattr(store, '_version', stamped)
     path = root / 'a.md'
     path.write_text(note(body='needle'))
     assert len(notes.search('needle').hits) == 1
 
     before = path.stat()
-    while path.stat().st_ctime_ns == before.st_ctime_ns:
-        path.write_text(note(body='thread'))
-        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    path.write_text(note(body='thread'))
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = path.stat()
+    clock.now += 1
+    clock.mark(after)
     assert (after.st_size, after.st_mtime_ns, after.st_ino) == (before.st_size, before.st_mtime_ns, before.st_ino)
 
     assert notes.search('needle').hits == []

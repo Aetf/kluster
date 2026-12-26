@@ -57,6 +57,7 @@ import psutil
 import pytest
 import pytest_asyncio
 import query_points
+import waiting
 from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 
 from kluster import conventions
@@ -102,7 +103,7 @@ PENDING_INDEX = 'vm_pending_rows{type="indexdb"}'
 NODES = (cluster.Node('cp1', '10.0.0.11'), cluster.Node('cp2', '10.0.0.12'), cluster.Node('cp3', '10.0.0.13'))
 
 #: Where the recording starts: two hours back, on a minute, inside the store's retention.
-T0 = (int(time.time()) // 60) * 60 - 2 * 3600
+T0 = (int(time.time()) // 60) * 60 - 2 * 3600  # noqa: TID251 -- the date: the store's retention reads the real one
 #: How long a recording runs.
 SPAN = dt.timedelta(minutes=40)
 #: When the readings of a recorded period are read: inside the recording, before any scrape.
@@ -357,16 +358,18 @@ class Store:
 
     def indexed(self) -> None:
         """Every series the store was written made searchable by the store's own flusher, within `STORE_TIMEOUT`."""
-        deadline = time.monotonic() + STORE_TIMEOUT
-        while True:
+
+        def unflushed() -> float:
             metrics = self.request('GET', '/metrics').decode().splitlines()
             (pending,) = [float(line.rsplit(' ', 1)[1]) for line in metrics if line.startswith(f'{PENDING_INDEX} ')]
-            if pending == 0:
-                return
-            assert time.monotonic() < deadline, (
-                f'the store held {pending:g} index entries unflushed after {STORE_TIMEOUT:g}s'
-            )
-            time.sleep(0.05)
+            return pending
+
+        _ = waiting.until(
+            unflushed,
+            'the store holds no index entry unflushed',
+            within=STORE_TIMEOUT,
+            holds=lambda pending: pending == 0,
+        )
 
     def query(self, expr: str, at: float) -> list[dict[str, Any]]:
         answer = json.loads(self.request('GET', '/api/v1/query?' + urllib.parse.urlencode({'query': expr, 'time': at})))
@@ -392,13 +395,11 @@ class Store:
 def _listening(pid: int) -> int:
     """The port the process `pid` listens at once it does, within `STORE_TIMEOUT`."""
     process = psutil.Process(pid)
-    deadline = time.monotonic() + STORE_TIMEOUT
-    while time.monotonic() < deadline:
-        ports = [held.laddr.port for held in process.net_connections(kind='tcp') if held.status == psutil.CONN_LISTEN]
-        if ports:
-            return ports[0]
-        time.sleep(0.05)
-    raise AssertionError(f'the store did not listen within {STORE_TIMEOUT:g}s')
+
+    def ports() -> list[int]:
+        return [held.laddr.port for held in process.net_connections(kind='tcp') if held.status == psutil.CONN_LISTEN]
+
+    return waiting.until(ports, 'the store listens', within=STORE_TIMEOUT)[0]
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
@@ -428,15 +429,20 @@ def history_store(binary: Path, data: Path, flags: Sequence[str] = ()) -> Genera
     ]
     with process_sessions.started(argv, stdout=process_sessions.DEVNULL, stderr=process_sessions.DEVNULL) as running:
         served = Store(_listening(running.pid))
-        deadline = time.monotonic() + STORE_TIMEOUT
-        while True:
+
+        def health() -> tuple[int, bytes] | OSError:
             try:
-                if served.request('GET', '/health') == b'OK':
-                    break
-            except (OSError, AssertionError):
-                if time.monotonic() > deadline:
-                    raise
-            time.sleep(0.05)
+                status, answer, _ = served.answer('GET', '/health')
+            except OSError as error:
+                return error
+            return status, answer
+
+        _ = waiting.until(
+            health,
+            'the store answers /health with OK',
+            within=STORE_TIMEOUT,
+            holds=lambda answer: answer == (http.HTTPStatus.OK, b'OK'),
+        )
         yield served
 
 
@@ -1163,7 +1169,7 @@ def test_with_every_pod_scheduled_the_reading_is_one_series_of_0(scheduling: Sto
 # budget of that shape (`_budgeted`).
 
 #: Where the scene starts: twelve hours back, on an hour, inside the store's retention.
-G0 = (int(time.time()) // 3600) * 3600 - 12 * 3600
+G0 = (int(time.time()) // 3600) * 3600 - 12 * 3600  # noqa: TID251 -- the date: the store's retention reads the real one
 
 #: The scene's times, in minutes from `G0`: the baseline, the wave's window and
 #: the peak it excludes, which leave two stretches, of 165 and 125 minutes, each
@@ -1988,7 +1994,7 @@ def test_the_recent_store_refuses_a_query_past_its_bound_naming_the_flag(binary:
     pinned = Versions(read_project(Path(__file__).resolve().parents[1] / 'Pulumi.yaml')).chart[STACK_CHART]
     values = cast('Mapping[str, Any]', stack_values(STACK_RELEASE, pinned, restore=[]))
     flags = [f'-{flag}={value}' for flag, value in values['vmsingle']['spec']['extraArgs'].items()]
-    now = int(time.time())
+    now = int(time.time())  # noqa: TID251 -- the date: the store's retention reads the real one
 
     def asked(span: dt.timedelta) -> tuple[int, dict[str, Any]]:
         query = {'query': 'wide', 'start': now - span.total_seconds(), 'end': now, 'step': 30}
@@ -2028,7 +2034,7 @@ def test_a_selector_is_counted_at_no_fewer_points_than_the_store_counts(
     Asked as vmalert asks, at an instant between two steps, where the store
     moves both ends of a subquery out and so counts the most.
     """
-    at = int(time.time()) // 30 * 30 - 60 + 7
+    at = int(time.time()) // 30 * 30 - 60 + 7  # noqa: TID251 -- the date: the store's retention reads the real one
     with history_store(binary, tmp_path / 'counting', ['-search.maxMemoryPerQuery=1']) as served:
         lines = [f'x{{n="{number}"}} 1 {(at - 5) * 1000}\n' for number in range(3)]
         _ = served.request('POST', '/api/v1/import/prometheus', ''.join(lines).encode())

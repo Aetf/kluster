@@ -112,7 +112,7 @@ def key_pair(tmp_path_factory: pytest.TempPathFactory) -> KeyPair:
     """An RSA key and a self-signed certificate over it, the shape the controller generates for itself."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'sealed-secret')])
-    now = dt.datetime.now(dt.UTC)
+    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: `kubeseal` holds the certificate to the real one
     certificate = (
         x509.CertificateBuilder()
         .subject_name(name)

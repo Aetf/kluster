@@ -534,11 +534,10 @@ def _reports(command: process_sessions.Command, report: Path, count: int, *, tim
         with selectors.DefaultSelector() as selector:
             _ = selector.register(reader, selectors.EVENT_READ)
             _ = selector.register(output, selectors.EVENT_READ)
-            deadline = time.monotonic() + timeout
+            deadline = time.monotonic() + timeout  # noqa: TID251 -- hang guard: the bound of a read that blocks on the event
             while len(lines) < count:
-                ready: list[tuple[selectors.SelectorKey, int]] = selector.select(
-                    timeout=max(0.0, deadline - time.monotonic())
-                )
+                left = deadline - time.monotonic()  # noqa: TID251 -- hang guard: the bound of a read that blocks on the event
+                ready: list[tuple[selectors.SelectorKey, int]] = selector.select(timeout=max(0.0, left))
                 if not ready:
                     raise sp.TimeoutExpired(command.args, timeout, output=said)
                 for key, _events in ready:

@@ -58,6 +58,7 @@ from contextlib import AbstractContextManager, asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
+import waiting
 from pulumi import runtime
 from pulumi.runtime import mocks, settings
 from pulumi.runtime.proto import callback_pb2, resource_pb2
@@ -916,7 +917,7 @@ async def _turned() -> None:
     it, which nothing else would start. It orders two events on a path only
     the loop advances, and waits on no clock (framework/testing.md §7).
     """
-    await asyncio.sleep(0)
+    await waiting.turn()
 
 
 async def _settled(run: _Run) -> list[BaseException]:

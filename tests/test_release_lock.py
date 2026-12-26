@@ -33,6 +33,7 @@ from pathlib import Path
 import held_ports
 import process_sessions
 import pytest
+import waiting
 from scratch_projects import scratch_project
 
 from kluster.lib import bundle, stack_environment
@@ -53,9 +54,6 @@ COMMAND_TIMEOUT = 60
 CASE_TIMEOUT = 240
 #: How long the module's container may run: the run's outer bound.
 CONTAINER_TIMEOUT = 3600
-#: How often the start reads whether the server answers. The answer decides;
-#: `COMMAND_TIMEOUT` is the stop-loss.
-POLL_INTERVAL = 0.2
 
 #: The label the module's container carries, and so the census of what a run
 #: has left: `podman ps --all --filter label=kluster-test=<module>`.
@@ -161,10 +159,7 @@ def box() -> Iterator[Box]:
         found = Box(name=name, port=port)
         # The entrypoint's initialization runs a server that listens on its
         # socket alone, so an answer over TCP is the serving one.
-        stop_loss = time.monotonic() + COMMAND_TIMEOUT
-        while not _answers(found):
-            assert time.monotonic() < stop_loss, f'{name} did not answer within {COMMAND_TIMEOUT}s'
-            time.sleep(POLL_INTERVAL)
+        _ = waiting.until(lambda: _answers(found), f'{name} answers', within=COMMAND_TIMEOUT)
         _ = found.sql(f'CREATE ROLE {WRITER} LOGIN; GRANT CREATE ON SCHEMA public TO {WRITER}')
         yield found
 
@@ -206,7 +201,7 @@ def _leave_lock(box: Box, root: Path) -> Left:
         [pulumi, 'stack', 'init', stack], cwd=project, env=env, timeout=COMMAND_TIMEOUT, check=True
     )
     _ = box.sql(f'REVOKE DELETE ON {table.STATE_TABLE} FROM {WRITER}')
-    started = int(time.time())
+    started = int(time.time())  # noqa: TID251 -- the date: `pulumi` stamps its lock from the real one
     with process_sessions.started(
         [pulumi, 'up', '--yes', '--skip-preview', '--stack', stack],
         cwd=project,
@@ -383,7 +378,7 @@ def test_a_backend_that_never_answers_fails_once_the_wait_is_spent(tmp_path: Pat
         status = locks.release(
             target,
             stack='any',
-            start=locks.Start(pid=1, at=dt.datetime.now(dt.UTC)),
+            start=locks.Start(pid=1, at=dt.datetime(2026, 1, 1, tzinfo=dt.UTC)),
             hostname=socket.gethostname(),
             wait=60,
             clock=clock,

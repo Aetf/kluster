@@ -59,9 +59,8 @@ from __future__ import annotations
 
 import json
 import subprocess
-import time
 import uuid
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +70,7 @@ import held_ports
 import pinned_image
 import pinned_tools
 import process_sessions
+import waiting
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 from pod_containers import joining
@@ -142,14 +142,6 @@ _CLIENT_KUBECONFIG = 'kubeconfig'
 
 def podman(*args: str) -> str:
     return process_sessions.run(['podman', *args], text=True, timeout=COMMAND_TIMEOUT, check=True).stdout
-
-
-def until(probe: Callable[[], bool], what: str) -> None:
-    """Return once `probe` holds, within `READY_TIMEOUT`, a stop-loss."""
-    bound = time.monotonic() + READY_TIMEOUT
-    while not probe():
-        assert time.monotonic() < bound, f'{what} within {READY_TIMEOUT}s'
-        time.sleep(0.2)
 
 
 def typed(api_version: str, kind: str, inputs: Mapping[str, Any]) -> dict[str, Any]:
@@ -256,7 +248,7 @@ class ApiServer:
                 if (condition['type'], condition['status']) == ('Established', 'True')
             }
 
-        until(established, f'the server did not establish {", ".join(sorted(names))}')
+        _ = waiting.until(established, f'the server establishes {", ".join(sorted(names))}', within=READY_TIMEOUT)
 
     def written(
         self, verb: str, document: Mapping[str, Any], user: str | None = None
@@ -352,7 +344,11 @@ def running(label: str, files: Path, *, controllers: tuple[str, ...] = ()) -> Ge
             _ = podman('cp', str(files / name), f'{server}:/{name}')
         _ = podman('start', server)
         apiserver = ApiServer(kubectl, home, label, etcd, kubeconfig)
-        until(lambda: apiserver.kubectl('get', '--raw', '/readyz').returncode == 0, 'the API server did not answer')
+        _ = waiting.until(
+            lambda: apiserver.kubectl('get', '--raw', '/readyz').returncode == 0,
+            'the API server answers',
+            within=READY_TIMEOUT,
+        )
         if not controllers:
             yield apiserver
             return

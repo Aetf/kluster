@@ -413,7 +413,7 @@ def verify_fixture(
 
 
 def _now() -> dt.datetime:
-    return dt.datetime.now(dt.UTC)
+    return dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: the script's `date` reads the real one
 
 
 def _ok(run: subprocess.CompletedProcess[str], name: str) -> None:

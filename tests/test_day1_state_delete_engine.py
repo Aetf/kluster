@@ -23,6 +23,7 @@ The project's program writes a file if anything runs it.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import shutil
 from collections.abc import Callable, Mapping, Sequence
@@ -60,6 +61,9 @@ pytestmark = [
     ),
     pytest.mark.timeout(CASE_TIMEOUT),
 ]
+
+#: When step 0 of the rebuild is recorded as passed: any date, which nothing compares.
+PASSED_AT = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 
 #: What the project's program writes, for a case to read that nothing ran it.
 RAN = 'the-program-ran'
@@ -181,8 +185,8 @@ class Estate:
             (readings.OUTSIDE, readings.outside(export, scope.SCOPE)),
         ):
             kept.keep_baseline(kind.name, kind.keep(cast('Any', reading)))
-        kept.started('0', record.now())
-        kept.ended('0', Verdict.PASS, record.now())
+        kept.started('0', PASSED_AT)
+        kept.ended('0', Verdict.PASS, PASSED_AT)
 
     def __call__(
         self, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode, stdin: str | None = None

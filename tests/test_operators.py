@@ -34,8 +34,9 @@ import pinned_image
 import pulumi
 import pytest
 import pytest_asyncio
+import waiting
 import yaml
-from control_plane import CASE_TIMEOUT, ApiServer, running, typed, until
+from control_plane import CASE_TIMEOUT, READY_TIMEOUT, ApiServer, running, typed
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
@@ -482,9 +483,10 @@ def plugin(applied: Run, tmp_path_factory: pytest.TempPathFactory) -> Iterator[P
         name = operators_daemonset(applied.values(INTEL_GPU)['name'])
         # The server takes in a policy behind its informers, so the first
         # writes can come before it applies; this is the first it mutates.
-        until(
+        _ = waiting.until(
             lambda: priority_class(written(apiserver, 'create', daemonset(name, namespace))) is not None,
-            'the policy was not applied',
+            'the server applies the policy',
+            within=READY_TIMEOUT,
         )
         yield Plugin(apiserver, name, namespace)
 
@@ -686,9 +688,10 @@ def movers(applied: Run, tmp_path_factory: pytest.TempPathFactory) -> Iterator[A
         _ = apiserver.must('create', '-f', '-', document=policy_documents(applied, VOLSYNC_OPERATOR))
         # The server takes in a policy behind its informers, so the first
         # writes can come before it applies; this is the first it mutates.
-        until(
+        _ = waiting.until(
             lambda: priority_class(written(apiserver, 'create', job('backup', 'media', MADE_BY_VOLSYNC))) is not None,
-            'the policy was not applied',
+            'the server applies the policy',
+            within=READY_TIMEOUT,
         )
         yield apiserver
 
@@ -758,6 +761,10 @@ def test_a_movers_job_the_policy_fails_on_is_admitted_as_volsync_wrote_it(applie
     evaluated = job('backup', 'media', label)
     evaluated['metadata']['annotations'] = {'class': conventions.HELD_PRIORITY_CLASS}
     _ = movers.must('create', '-f', '-', document=(policy, binding))
-    until(lambda: priority_class(written(movers, 'create', evaluated)) is not None, 'the policy was not applied')
+    _ = waiting.until(
+        lambda: priority_class(written(movers, 'create', evaluated)) is not None,
+        'the server applies the policy',
+        within=READY_TIMEOUT,
+    )
 
     assert priority_class(written(movers, 'create', job('backup', 'media', label))) is None

@@ -27,7 +27,6 @@ import re
 import shutil
 import signal
 import sys
-import time
 import tomllib
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -38,6 +37,7 @@ import image_busybox
 import process_sessions
 import pytest
 import pytest_asyncio
+import waiting
 from committed_stack_files import StackFiles
 from engine_urns import engine_urns
 from mock_monitor import declaring
@@ -1547,7 +1547,7 @@ def test_a_holder_gives_its_value_to_each_that_asks_until_it_is_ended(held: tupl
 
     kept.Holder().end(directory, identity)
 
-    assert _ended(identity)
+    _wait_ended(identity)
     with pytest.raises(kept.NotKept):
         _ = kept.Holder().ask(directory, identity)
 
@@ -1573,7 +1573,7 @@ def test_a_holder_that_is_frozen_is_given_up_on(
     held: tuple[Path, kept.Identity], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     directory, identity = held
-    monkeypatch.setattr(holder, 'EXCHANGE_SECONDS', 0.2)
+    monkeypatch.setattr(holder, 'EXCHANGE_SECONDS', 0)
     os.kill(identity[0], signal.SIGSTOP)
     try:
         with pytest.raises(kept.NotKept):
@@ -1587,13 +1587,10 @@ def test_a_restore_is_refused_a_generation_the_run_did_not_open() -> None:
         _ = kept.Generations({2: GENERATION_1}).numbered([1, 2])
 
 
-def _ended(identity: kept.Identity) -> bool:
-    deadline = time.monotonic() + 6 * holder.LOOK_SECONDS
-    while time.monotonic() < deadline:
-        if tools.started_at(identity[0]) != identity[1]:
-            return True
-        time.sleep(0.1)
-    return False
+def _wait_ended(identity: kept.Identity) -> None:
+    _ = waiting.until(
+        lambda: tools.started_at(identity[0]) != identity[1], 'the holder ends', within=6 * holder.LOOK_SECONDS
+    )
 
 
 def test_a_holder_ends_with_the_record_of_its_run(held: tuple[Path, kept.Identity]) -> None:
@@ -1601,13 +1598,13 @@ def test_a_holder_ends_with_the_record_of_its_run(held: tuple[Path, kept.Identit
 
     shutil.rmtree(directory)
 
-    assert _ended(identity)
+    _wait_ended(identity)
 
 
 def test_a_holder_ends_once_its_time_is_over(tmp_path: Path) -> None:
     identity = kept.Holder().start(tmp_path, VALUE, lasts=dt.timedelta(seconds=2))
     try:
-        assert _ended(identity)
+        _wait_ended(identity)
         assert not (tmp_path / holder.SOCKET).exists()
     finally:
         _ = tools.stop_left(*identity)
@@ -4218,7 +4215,7 @@ def test_a_controller_serving_another_certificate_than_the_committed_one_stops_t
 ) -> None:
     if step == steps.STEP_9:
         _step_9_estate(drill)
-    drill.stand.answer('kubeseal', reply=done(sealing.draw_key()))
+    drill.stand.answer('kubeseal', reply=done(sealing.draw_key(now=drill.now)))
 
     assert drill.run(step) == cli.STOPPED
 

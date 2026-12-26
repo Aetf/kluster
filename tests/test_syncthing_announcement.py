@@ -51,8 +51,9 @@ import process_sessions
 import pulumi
 import pytest
 import pytest_asyncio
+import waiting
 from apps_syncthing import DISCOVERY, PEER, declared
-from control_plane import COMMAND_TIMEOUT, READY_TIMEOUT, podman, until
+from control_plane import COMMAND_TIMEOUT, READY_TIMEOUT, podman
 from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
@@ -115,22 +116,19 @@ def ran(container: Attached, *argv: str) -> bytes | None:
 
 
 def answered(container: Attached, argv: tuple[str, ...], what: str) -> bytes:
-    """What `argv` prints inside the container once it succeeds, within the stop-loss, whose miss is `what`.
+    """What `argv` prints inside the container once it succeeds, within the stop-loss; `what` says that as a clause.
 
     A container that has ended ends the wait.
     """
-    found: list[bytes] = []
 
-    def probe() -> bool:
+    def read() -> bytes | None:
         printed = ran(container, *argv)
-        if printed is not None:
-            found.append(printed)
-            return True
-        assert container.ended is None, f'{what}: its container ended'
-        return False
+        assert printed is not None or container.ended is None, f'the container ended before {what}'
+        return printed
 
-    until(probe, what)
-    return found[0]
+    printed = waiting.until(read, what, within=READY_TIMEOUT, holds=lambda printed: printed is not None)
+    assert printed is not None
+    return printed
 
 
 def curl(url: str) -> tuple[str, ...]:
@@ -184,7 +182,7 @@ def test_the_discovery_server_records_each_name_the_instance_announces_and_never
         with attached(server, tmp_path) as serving:
             # An announcement that finds no server is made again only five minutes later.
             ping = ('wget', '-q', '-O', '-', '--no-check-certificate', f'{at}/ping')
-            _ = answered(serving, ping, 'the discovery server did not answer')
+            _ = answered(serving, ping, 'the discovery server answers')
             # The hosts file podman would write stands over the one the case lays in.
             _ = podman(
                 'create', f'--name={instance}', *common, *joining(server), '--no-hosts',
@@ -198,20 +196,18 @@ def test_the_discovery_server_records_each_name_the_instance_announces_and_never
                 check=True,
             )
             with attached(instance, tmp_path) as announcing:
-                device = json.loads(answered(announcing, status, 'the instance did not answer'))['myID']
+                device = json.loads(answered(announcing, status, 'the instance answers'))['myID']
                 try:
                     recorded = answered(
                         announcing,
                         curl(f'{at}/?device={device}'),
-                        'the server recorded no announcement of the instance',
+                        'the server records an announcement of the instance',
                     )
                 except AssertionError as missed:
                     said = json.loads(ran(announcing, *status) or b'{}')
                     missed.add_note(f"the instance's discoveryStatus: {said.get('discoveryStatus')}")
                     raise
-                listeners = json.loads(answered(announcing, status, 'the instance did not answer'))[
-                    'connectionServiceStatus'
-                ]
+                listeners = json.loads(answered(announcing, status, 'the instance answers'))['connectionServiceStatus']
 
     assert unbound <= set(json.loads(recorded)['addresses']), (
         f'the instance reports of its listeners at the names: { {it: listeners.get(it) for it in sorted(unbound)} }'

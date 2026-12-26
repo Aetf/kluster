@@ -528,7 +528,8 @@ def dumps_fixture(applied: Run, image: Image, tmp_path: Path, server: s3_server.
 
 
 def _now() -> dt.datetime:
-    return dt.datetime.now(UTC).replace(microsecond=0)
+    now = dt.datetime.now(UTC)  # noqa: TID251 -- the date: the script's `date` reads the real one
+    return now.replace(microsecond=0)
 
 
 def _dump(taken: dt.datetime) -> str:
@@ -576,9 +577,9 @@ def test_a_dump_younger_than_the_age_passes_naming_it_and_its_age(dumps: Dumps) 
     _ = dumps.put(_dump(taken - dt.timedelta(days=2)))
     newest = dumps.put(_dump(taken))
 
-    before = dt.datetime.now(UTC)
+    before = dt.datetime.now(UTC)  # noqa: TID251 -- the date: the script's `date` reads the real one
     run = dumps.run()
-    after = dt.datetime.now(UTC)
+    after = dt.datetime.now(UTC)  # noqa: TID251 -- the date: the script's `date` reads the real one
 
     (verdict,) = _verdicts(run)
     assert verdict.playbook is None

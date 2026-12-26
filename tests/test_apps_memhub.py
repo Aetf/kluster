@@ -16,14 +16,13 @@ import re
 import socket
 import sys
 from collections.abc import Generator
-from contextlib import suppress
 from dataclasses import dataclass
-from subprocess import TimeoutExpired
 from urllib.parse import urlsplit
 
 import pulumi
 import pytest
 import pytest_asyncio
+import waiting
 from apps_memhub import IMAGE, NOTES, PORTAL, memhub
 from held_ports import held
 from k8s_base_installation import VERSIONS_CONFIG
@@ -42,6 +41,9 @@ from kluster.conventions.sso import Issuer
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 SERVICE = 'kubernetes:core/v1:Service'
+
+#: How long the pod's own program may take to answer once it is started: a stop-loss.
+START_TIMEOUT = 30
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 
@@ -256,9 +258,13 @@ def running(declared: Recorder, port: int, tmp_path_factory: pytest.TempPathFact
         cwd=base / container['workingDir'].removeprefix('/'),
         env={'PATH': os.environ['PATH']},
     ) as program:
-        while not running.answers():
-            with suppress(TimeoutExpired):
-                pytest.fail(f'the program ended with status {program.wait(timeout=0.05)}')
+
+        def answers() -> bool:
+            status = program.poll()
+            assert status is None, f'the program ended with status {status}'
+            return running.answers()
+
+        _ = waiting.until(answers, 'the program answers', within=START_TIMEOUT)
         yield running
 
 
