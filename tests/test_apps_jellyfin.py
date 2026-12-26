@@ -328,11 +328,6 @@ def test_the_server_is_given_one_gpu(declared: Recorder) -> None:
     assert int(resources['limits'][GPU_RESOURCE]) == 1
 
 
-def test_the_pod_runs_at_the_held_priority(declared: Recorder) -> None:
-    """Its claim and the GPU it requests each keep it to one node, so it outranks free pods there."""
-    assert pod_of(declared)['spec']['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
-
-
 # -- the exposure ------------------------------------------------------------------
 
 

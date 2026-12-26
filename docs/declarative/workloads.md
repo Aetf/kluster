@@ -275,8 +275,8 @@ in `kluster.components.apps.pod`, and the class is a name:
     are what the component declares (§1, "Placement") and nothing of what
     the pod mounts, and `volumes` are what it mounts by name: a claim as
     its call returned it, a `ConfigMap`, or Kubernetes' own source for a
-    Secret, an empty directory or an ephemeral volume. A claim's name does
-    not type-check. The call adds:
+    Secret, an empty directory, an ephemeral volume or chosen keys of a
+    `ConfigMap`. A claim's name does not type-check. The call adds:
     -   each claim's volume and its hold, and for a read-only NAS claim,
         the read-only flag on the volume and on every mount of it in
         `containers` and `init_containers`;
@@ -295,10 +295,17 @@ in `kluster.components.apps.pod`, and the class is a name:
     mount that sets `read_only` beside one, and any deferred mount input it
     cannot read at declaration time. The other fields of the pod's
     spec that it takes are passed on under the names `PodSpecArgs` gives
-    them. A pod that mounts a backed claim is written by this call and no
-    other way, which a test over every application component holds by the
-    claim's label. One that mounts any other claim and is written by hand
-    states the same from what the claim records.
+    them.
+
+    **New rule:** a pod that mounts a claim is written by this call, so
+    what the claim asks of the pod cannot be left out of it. Ruff refuses
+    `PersistentVolumeClaimVolumeSourceArgs`, which mounts a claim by its
+    name, but on a line that gives its reason (`pyproject.toml`): the
+    call's own, and the backup of a monitoring store, whose claim an
+    operator makes, so that no object here stands for it. The lint follows
+    a file's imports, so a use of the class through a variable that holds
+    its module (`core = k8s.core.v1`) is held by review. A plain
+    dictionary in its place does not type-check.
 
 **A pod writes to the NAS as the export's anonymous user.** The export
 squashes every client, so every NFS write arrives as one user, whatever

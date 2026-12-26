@@ -58,6 +58,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import identity_stripped
+from kluster.components.apps.pod import Mounted, pod
 from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.components.cilium.gateways import apex_listener
 from kluster.conventions.routes import Apex, Exposure, Held, Passthrough, PortRedirect, Route
@@ -424,47 +425,27 @@ def _sync(source: GitSource, *, name: str, once: bool) -> k8s.core.v1.ContainerA
     )
 
 
-def _documents(config_map: pulumi.Input[str], documents: Mapping[str, str]) -> k8s.core.v1.VolumeArgs:
-    """The volume of the apex's documents: each from the ConfigMap `config_map`, at its path under the volume."""
-    return k8s.core.v1.VolumeArgs(
-        name='documents',
-        config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(
-            name=config_map,
-            items=[k8s.core.v1.KeyToPathArgs(key=_document_key(path), path=path.lstrip('/')) for path in documents],
-        ),
+def _documents(
+    config_map: k8s.core.v1.ConfigMap, documents: Mapping[str, str]
+) -> k8s.core.v1.ConfigMapVolumeSourceArgs:
+    """What the volume of the apex's documents holds: each from `config_map`, at its path under the volume."""
+    return k8s.core.v1.ConfigMapVolumeSourceArgs(
+        name=config_map.metadata.name,
+        items=[k8s.core.v1.KeyToPathArgs(key=_document_key(path), path=path.lstrip('/')) for path in documents],
     )
 
 
-def _pod(
-    name: str,
-    source: Source,
-    *,
-    image: ImagePin,
-    config: pulumi.Input[str],
-    content: k8s.core.v1.VolumeArgs,
-    documents: k8s.core.v1.VolumeArgs | None,
-    constraints: Constraints,
-) -> k8s.core.v1.PodSpecArgs:
-    """The pod, under `constraints`: the server reading `content`, and for a git source the sync before it and beside it.
-
-    `config` is the name of the ConfigMap holding the server's configuration,
-    and `documents` the apex's documents (`_documents`), where it serves any.
-    """
+def _server(image: ImagePin, *, content: k8s.core.v1.VolumeMountArgs, documents: bool) -> k8s.core.v1.ContainerArgs:
+    """The server, reading its configuration and `content`, and `documents` where the apex serves any."""
     probe = k8s.core.v1.HTTPGetActionArgs(path=HEALTH, port='http')
     mounts = [
         k8s.core.v1.VolumeMountArgs(name='config', mount_path=_SERVER_CONF_DIR, read_only=True),
         k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_SERVER_TMP),
-        k8s.core.v1.VolumeMountArgs(name='content', mount_path=CONTENT, read_only=True),
-    ]
-    volumes = [
-        k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
-        k8s.core.v1.VolumeArgs(name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()),
         content,
     ]
-    if documents is not None:
+    if documents:
         mounts.append(k8s.core.v1.VolumeMountArgs(name='documents', mount_path=DOCUMENTS, read_only=True))
-        volumes.append(documents)
-    server = k8s.core.v1.ContainerArgs(
+    return k8s.core.v1.ContainerArgs(
         name='server',
         image=str(image),
         ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
@@ -512,40 +493,79 @@ def _pod(
         security_context=restricted_container(user=SERVER_USER),
         volume_mounts=mounts,
     )
-    match source:
-        case GitSource():
-            volumes.append(k8s.core.v1.VolumeArgs(name='sync-home', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()))
-            return k8s.core.v1.PodSpecArgs(
-                automount_service_account_token=False,
-                enable_service_links=False,
-                **constraints.pod_fields(),
-                topology_spread_constraints=[
-                    k8s.core.v1.TopologySpreadConstraintArgs(
-                        max_skew=1,
-                        topology_key=_NODE_TOPOLOGY,
-                        when_unsatisfiable='DoNotSchedule',
-                        label_selector=k8s.meta.v1.LabelSelectorArgs(match_labels=_labels(name)),
-                        # Spread within one rollout's pods, so the old ones
-                        # leaving does not skew where the new ones go.
-                        match_label_keys=['pod-template-hash'],
-                    )
-                ],
-                # Each container names its user.
-                security_context=restricted_pod(),
-                init_containers=[_sync(source, name='first-sync', once=True)],
-                containers=[server, _sync(source, name='sync', once=False)],
-                volumes=volumes,
-            )
-        case NasSource():
-            return k8s.core.v1.PodSpecArgs(
-                automount_service_account_token=False,
-                enable_service_links=False,
-                **constraints.pod_fields(),
-                # Each container names its user.
-                security_context=restricted_pod(),
-                containers=[server],
-                volumes=volumes,
-            )
+
+
+def _git_pod(
+    name: str,
+    source: GitSource,
+    *,
+    image: ImagePin,
+    config: k8s.core.v1.ConfigMap,
+    documents: k8s.core.v1.ConfigMapVolumeSourceArgs | None,
+    constraints: Constraints,
+) -> k8s.core.v1.PodTemplateSpecArgs:
+    """The pod of a git source, which mounts no claim: the server, and the sync before it and beside it."""
+    # The sync writes the directory, and the server only reads it.
+    content = k8s.core.v1.VolumeMountArgs(name='content', mount_path=CONTENT, read_only=True)
+    server = _server(image, content=content, documents=documents is not None)
+    volumes = [
+        k8s.core.v1.VolumeArgs(
+            name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config.metadata.name)
+        ),
+        k8s.core.v1.VolumeArgs(name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()),
+        k8s.core.v1.VolumeArgs(name='content', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()),
+        *([k8s.core.v1.VolumeArgs(name='documents', config_map=documents)] if documents is not None else []),
+        k8s.core.v1.VolumeArgs(name='sync-home', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()),
+    ]
+    return k8s.core.v1.PodTemplateSpecArgs(
+        metadata=k8s.meta.v1.ObjectMetaArgs(labels=_labels(name)),
+        spec=k8s.core.v1.PodSpecArgs(
+            automount_service_account_token=False,
+            enable_service_links=False,
+            **constraints.pod_fields(),
+            topology_spread_constraints=[
+                k8s.core.v1.TopologySpreadConstraintArgs(
+                    max_skew=1,
+                    topology_key=_NODE_TOPOLOGY,
+                    when_unsatisfiable='DoNotSchedule',
+                    label_selector=k8s.meta.v1.LabelSelectorArgs(match_labels=_labels(name)),
+                    # Spread within one rollout's pods, so the old ones
+                    # leaving does not skew where the new ones go.
+                    match_label_keys=['pod-template-hash'],
+                )
+            ],
+            # Each container names its user.
+            security_context=restricted_pod(),
+            init_containers=[_sync(source, name='first-sync', once=True)],
+            containers=[server, _sync(source, name='sync', once=False)],
+            volumes=volumes,
+        ),
+    )
+
+
+def _nas_pod(
+    name: str,
+    claim: NasClaim,
+    *,
+    image: ImagePin,
+    config: k8s.core.v1.ConfigMap,
+    documents: k8s.core.v1.ConfigMapVolumeSourceArgs | None,
+    constraints: Constraints,
+) -> k8s.core.v1.PodTemplateSpecArgs:
+    """The pod of a NAS source: the server alone, which names its user, over the read-only claim `claim`."""
+    server = _server(
+        image,
+        content=k8s.core.v1.VolumeMountArgs(name='content', mount_path=CONTENT),
+        documents=documents is not None,
+    )
+    volumes: dict[str, Mounted] = {
+        'config': config,
+        'tmp': k8s.core.v1.EmptyDirVolumeSourceArgs(),
+        'content': claim,
+    }
+    if documents is not None:
+        volumes['documents'] = documents
+    return pod(constraints, labels=_labels(name), enable_service_links=False, containers=[server], volumes=volumes)
 
 
 def _labels(name: str) -> dict[str, str]:
@@ -618,28 +638,25 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
             if documents
             else None
         )
-        self.nas = (
-            nas_claim(
-                f'{name}-content',
-                'content',
-                source.path,
-                namespace=name,
-                read_only=True,
-                opts=self.child_opts(depends_on=[self.namespace.namespace]),
-            )
-            if isinstance(source, NasSource)
-            else None
-        )
-        content = (
-            k8s.core.v1.VolumeArgs(
-                name='content',
-                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                    claim_name=self.nas.claim.metadata.name, read_only=True
-                ),
-            )
-            if self.nas is not None
-            else k8s.core.v1.VolumeArgs(name='content', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs())
-        )
+        mounted = _documents(self.documents, documents) if self.documents is not None else None
+        match source:
+            case GitSource():
+                self.nas = None
+                template = _git_pod(
+                    name, source, image=image, config=self.config, documents=mounted, constraints=self.constraints
+                )
+            case NasSource():
+                self.nas = nas_claim(
+                    f'{name}-content',
+                    'content',
+                    source.path,
+                    namespace=name,
+                    read_only=True,
+                    opts=self.child_opts(depends_on=[self.namespace.namespace]),
+                )
+                template = _nas_pod(
+                    name, self.nas, image=image, config=self.config, documents=mounted, constraints=self.constraints
+                )
         labels = _labels(name)
         self.deployment = k8s.apps.v1.Deployment(
             name,
@@ -647,20 +664,7 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=GIT_REPLICAS if isinstance(source, GitSource) else 1,
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=labels),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=labels),
-                    spec=_pod(
-                        name,
-                        source,
-                        image=image,
-                        config=self.config.metadata.name,
-                        content=content,
-                        documents=(
-                            _documents(self.documents.metadata.name, documents) if self.documents is not None else None
-                        ),
-                        constraints=self.constraints if self.nas is None else self.constraints & self.nas.constraints,
-                    ),
-                ),
+                template=template,
             ),
             opts=self.child_opts(),
         )

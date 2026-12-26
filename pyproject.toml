@@ -345,7 +345,8 @@ banned-from = ["kluster.lib.state_backend.table", "kluster.lib.workstation"]
 # A module whose names `kluster.conventions` re-exports is never imported by
 # path, or read through, outside the package: a re-exported name has the one
 # spelling `conventions.X` (`src/kluster/conventions/__init__.py`).
-# `tests/ruff.toml` repeats these entries, since its table replaces this one.
+# `tests/ruff.toml` repeats the entries of these modules, since its table
+# replaces this one.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "kluster.conventions.backup".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
 "kluster.conventions.cloud".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
@@ -356,6 +357,12 @@ banned-from = ["kluster.lib.state_backend.table", "kluster.lib.workstation"]
 "kluster.conventions.outputs".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
 "kluster.conventions.providers".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
 "kluster.conventions.site".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+# A pod that mounts a claim is written by `kluster.components.apps.pod.pod`,
+# which takes the claim and adds what the claim asks of the pod
+# (declarative/workloads.md §2). A volume over a claim's name leaves that out.
+# The suite declares no pod of the program's, so `tests/ruff.toml` leaves this
+# entry out.
+"pulumi_kubernetes.core.v1.PersistentVolumeClaimVolumeSourceArgs".msg = "hand the claim to `pod` (kluster.components.apps.pod), which writes its volume and what it asks of the pod"
 
 ##
 ## Type checker
