@@ -606,9 +606,15 @@ per-app number:
         workflow's `publish` job commits the `public/` its `build` job
         generated to a **built branch**, `master`, the repo's original
         GitHub-Pages shape, with plain `git`, so no dependency of the
-        site runs in the job that holds the token it pushes with. The
-        branch's history only grows, one commit per publish, pushed
-        without force, and the blog repo's ruleset on `master` refuses a
+        site runs in the job that holds the token it pushes with. **A
+        source commit builds to one tree, byte for byte, on every run**:
+        what a build writes comes from the commit, and never from the
+        clock, a random draw, an answer from the network or the order in
+        which files load. A source of a difference between two builds is
+        mended in the site's repository or in the package that brings it.
+        So the branch's history grows with the site's content alone, one
+        commit per publish that changes the site. It is pushed without
+        force, and the blog repo's ruleset on `master` refuses a
         deletion and a non-fast-forward push from any pusher, so the
         revert that is its rollback has a parent to return to. The
         cluster side adds a **git-sync sidecar** pulling that branch into
