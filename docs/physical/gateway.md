@@ -3966,6 +3966,30 @@ unless the entry says otherwise.
     `/etc/debian_version`, `dash`, `/bin/sh` or `systemd` against
     `DEVICE_BASE` (§1.6). The finding says what the device reads; what
     depends on it moves first, by hand:
+    -   **Another Debian release** can bring another zstd, whose release
+        `mise.toml`'s `conda:zstd` pin follows, so that the suite runs
+        `gateway-health` with the zstd the device has. Read the
+        device's:
+
+            ssh gw 'zstd --version'
+
+        It prints one line with the release in it after a `v`, such as
+        `v1.5.7` for 1.5.7. Where that is the pin's `version`, nothing
+        moves. Otherwise, from the root of a checkout, set the pin's
+        `version` to it, and the release and the Debian release that
+        the comment above the pin names. Where the pin's major or minor
+        moved, set `allowedVersions` in the `conda:zstd` rule of
+        `renovate.json5` to the new line. Then `mise lock conda:zstd`
+        moves the pin's entry in `mise.lock`, and the three files land
+        in one pull request. `tests/test_conda_pins.py` fails where the
+        bound and the pin disagree.
+
+        Where `mise lock` fails to solve the release, the channel has no
+        build of it, whatever cutoff the message names.
+        `mise ls-remote conda:zstd` lists the releases it has. The pin
+        then takes the last of them before the device's, so that the
+        suite runs no option the device lacks, and its comment says
+        which release the device runs.
     -   **Another `dash` package**, a revision within the release or
         another Debian release's, moves `mise.toml`'s `http:dash` pin to
         that package, at the version the finding quotes

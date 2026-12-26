@@ -8,9 +8,8 @@ or its lookup finds nothing and the pin never moves. The package a pin
 installs is the name after `conda:`, or for a pin by a short name, the one
 mise's own registry resolves the name to.
 
-A pin held to a line -- the local gawk, which follows the appliance's --
-carries an `allowedVersions` on its rule, and the bound admits the pinned
-release and not the next line's first.
+A pin held to a line carries an `allowedVersions` on its rule, and the bound
+admits the pinned release and not the next line's first.
 """
 
 from __future__ import annotations
@@ -76,7 +75,7 @@ def test_a_conda_pins_bound_admits_its_release_and_not_the_next_line() -> None:
         if (bound := allowed_versions(_rule_for(key))) is not None
     }
 
-    # Not vacuous: one pin holds a line today, gawk's.
+    # Not vacuous: mise.toml pins conda packages that hold a line.
     assert bounded
     for key, (version, bound) in bounded.items():
         assert bound.search(version), f'{key}: the bound {bound.pattern} refuses the pinned {version}'

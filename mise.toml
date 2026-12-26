@@ -114,13 +114,26 @@ postgres = { version = "17.12", channel = "conda-forge" }
 # its package list (`rpmostree.rpmdb.pkglist` in the build's
 # `commitmeta.json`) and move the pin to that line.
 "conda:gawk" = { version = "5.4.1", channel = "conda-forge" }
+# The zstd `gateway-health` reads the gateway's rotated kernel log with, so the
+# suite judges the script by what the device's release answers, for a file cut
+# short or in a form it does not know as for one it reads, and reads files that
+# release compressed. The gateway runs 1.5.7, the release Debian 13 ships,
+# which is the gateway's base (docs/physical/gateway.md §1). zstd publishes no
+# Linux binary, so it comes from the `conda-forge` channel like the Postgres
+# client. The pin follows the gateway's release rather than zstd's newest,
+# under which the suite could pass on an option or an answer the device does
+# not have. A Debian release stays on its zstd release, so another Debian
+# release on the gateway re-checks this pin: `gateway-health` reports one, and
+# its playbook, "The device's base moved" (docs/physical/gateway.md §3), reads
+# the device's zstd and moves the pin.
+"conda:zstd" = { version = "1.5.7", channel = "conda-forge" }
 # The `xsltproc` the libvirt provider runs on the machine running the
 # `physical` stack, to apply every `xml.xslt` a declaration hands it
 # (framework/pulumi.md §3.2): every libvirt resource the homelab host declares
 # through a stylesheet, from `components/homelab/templates/`. The stack runs
 # under `mise x`, so the provider finds this one on `PATH`. libxslt publishes
 # source alone, so it comes from the `conda-forge` channel like the Postgres
-# client and gawk.
+# client.
 "conda:libxslt" = { version = "1.1.45", channel = "conda-forge" }
 # jq is what the workflow steps the suite runs as they are written call
 # beside that awk, and what the runbooks filter a JSON reading with, reaching
@@ -177,8 +190,7 @@ jq = "1.8.2"
 # `http:dash` pin's `postinstall` above, and nothing else: libarchive reads
 # both the package's `ar` container and the compressed `tar` inside it. It is
 # part of that pin's layer and goes with it. libarchive publishes source alone,
-# so it comes from the `conda-forge` channel like the Postgres client, gawk and
-# libxslt.
+# so it comes from the `conda-forge` channel like the Postgres client.
 "conda:libarchive" = { version = "3.8.11", channel = "conda-forge" }
 
 # jj is the version control a workstation runs, and the operator-stack driver

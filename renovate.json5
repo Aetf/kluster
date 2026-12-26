@@ -1195,6 +1195,27 @@
       ],
     },
     {
+      // The local zstd's lookup, for the reason the client's rule above gives:
+      // the mise manager hands the conda datasource the bare name, `zstd`,
+      // which api.anaconda.org does not answer, so the name is the channel's
+      // here, `conda-forge/zstd`, the channel `mise.toml` writes.
+      //
+      // The pin holds the gateway's zstd line (its comment in `mise.toml`),
+      // and conda-forge has later ones, so the line bounds what renovate may
+      // offer. Within the line every release is a patch, which the global
+      // `patch: enabled: false` drops, so nothing here moves the pin: another
+      // Debian release on the gateway does, with this bound, by the playbook
+      // "The device's base moved" (docs/physical/gateway.md §3).
+      matchDatasources: [
+        'conda',
+      ],
+      matchDepNames: [
+        'conda:zstd',
+      ],
+      overridePackageName: 'conda-forge/zstd',
+      allowedVersions: '/^1\\.5\\./',
+    },
+    {
       // The local xsltproc's lookup, for the reason the client's rule above
       // gives: the mise manager hands the conda datasource the bare name,
       // `libxslt`, which api.anaconda.org does not answer, so the name is the

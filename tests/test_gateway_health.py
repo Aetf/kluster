@@ -24,8 +24,8 @@ lease, the kernel's log, and the console's record of its last check for a
 release with the installed release beside it. `date` is the host's, except that the time it
 gives for now is the one a case sets, so a case's window is fixed against the
 recorded log it reads. `zstd`, which reads the kernel's log and writes a
-rotated file as the device's rotation does, is the one `mise.lock` holds
-(`_zstd`).
+rotated file as the device's rotation does, is the one `mise.toml` pins, at
+the release the gateway runs.
 
 What it reads it reads against the declaration, so the wiring of the
 declaration into the program -- which machines, which units -- is
@@ -36,7 +36,6 @@ monitor; here the program is rendered from the same declarations directly.
 from __future__ import annotations
 
 import bz2
-import functools
 import json
 import os
 import re
@@ -403,22 +402,6 @@ def _stub(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-@functools.cache
-def _zstd() -> str:
-    """The `zstd` among the conda packages `mise.toml`'s `postgres` pin installs, which `mise.lock` holds by sum.
-
-    mise puts only the pinned package's own commands on `PATH`, so this one is
-    named by its place in the install.
-    """
-    prefix = process_sessions.run(
-        [pinned_tools.located('mise'), 'where', 'postgres'], text=True, check=True, timeout=60
-    ).stdout.strip()
-    zstd = Path(prefix) / 'bin' / 'zstd'
-    if not zstd.is_file():
-        pytest.fail(f'{zstd} is not there: the postgres pin no longer brings zstd, so mise.toml has to pin it itself')
-    return str(zstd)
-
-
 def _systemd_release(*, terminate_signals_nspawn: bool) -> int:
     """A systemd release on the given side of the one `machinectl terminate` changes at, next to it."""
     return gateway.SYSTEMD_TERMINATE_RELEASE - (0 if terminate_signals_nspawn else 1)
@@ -628,7 +611,7 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
     )
     # The device's `zstd`, as a program of its own rather than a link, so that
     # a case that takes it away writes over nothing outside the device.
-    _stub(tools / 'zstd', f'exec {_zstd()} "$@"\n')
+    _stub(tools / 'zstd', f'exec {pinned_tools.located("zstd")} "$@"\n')
     _ = device.now.write_text(f'{int(MORNING.timestamp())}\n')
     _ = device.kernel_log.write_text(CLEAN)
     _ = device.firmware_record.write_text(FIRMWARE_RECORD)
@@ -1808,7 +1791,7 @@ def _rotate(device: _Device, suffix: str, log: str, *, written: datetime, kept: 
     """
     whole = log.encode()
     if suffix.endswith('.zst'):
-        whole = process_sessions.run([_zstd()], input=whole, timeout=30, check=True).stdout
+        whole = process_sessions.run([pinned_tools.located('zstd')], input=whole, timeout=30, check=True).stdout
     _write_rotated(device, suffix, whole[: int(len(whole) * kept)], written=written)
 
 
