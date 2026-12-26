@@ -16,6 +16,10 @@ visible in a rendered resource. So the suite asserts them directly:
 -   the replies to what the cluster opens pass the drops of the way back, and
     what the IoT VLAN opens does not: both are read off the declared policies
     in rank, as the pair evaluates them;
+-   the home opens nothing to an overlay address, and answers what a member
+    opened into it;
+-   a policy is made after the one ranked ahead of it, so no apply leaves a
+    drop or a refusal in force without the allow in front of it;
 -   the pool is named through address groups and never as a literal;
 -   no policy hands a subnet to a field that takes single addresses: the
     provider refuses it at preview, which no mock does;
@@ -54,6 +58,7 @@ import inspect
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Interface, IPv6Address, ip_address, ip_network
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
 
@@ -612,6 +617,9 @@ class Packet:
     #: Whether connection tracking holds it as part of a connection the other
     #: side opened. Anything else is a new connection or an invalid packet.
     answers: bool
+    #: The address group that holds its destination, for a case about one part
+    #: of the far zone; `None` for a case about the whole of it.
+    destination: str | None = None
 
 
 def _sources(inputs: Mapping[str, Any]) -> set[str]:
@@ -623,9 +631,11 @@ def _sources(inputs: Mapping[str, Any]) -> set[str]:
 def _matches(inputs: Mapping[str, Any], packet: Packet) -> bool:
     """Whether a policy applies to a packet.
 
-    A drop narrowed on its far side counts as covering the whole zone and an
-    allow narrowed there counts as covering nothing, so that a narrow row
-    never reads as a safe one. The tests below ask about the whole zone.
+    For a packet to the whole far zone, a drop narrowed there counts as
+    covering the zone and an allow narrowed there as covering nothing, so that
+    a narrow row never reads as a safe one. For a packet to one address group,
+    a policy narrowed to anything else does not apply. An allow narrowed by
+    protocol or port covers nothing, whichever packet it is asked about.
     """
     if inputs['ipVersion'] not in ('BOTH', packet.family):
         return False
@@ -634,7 +644,13 @@ def _matches(inputs: Mapping[str, Any], packet: Packet) -> bool:
     if (named := _sources(inputs)) and packet.source not in named:
         return False
     far_side = inputs['destination']
-    return inputs['action'] == 'BLOCK' or not any(far_side.get(key) for key in ('ipGroupId', 'ips', 'port'))
+    if inputs['action'] == 'ALLOW' and (inputs['protocol'] != 'all' or far_side.get('port')):
+        return False
+    if not any(far_side.get(key) for key in ('ipGroupId', 'ips', 'port')):
+        return True
+    if packet.destination is not None:
+        return far_side.get('ipGroupId') == packet.destination
+    return inputs['action'] != 'ALLOW'
 
 
 def _verdict(ranked: Sequence[Mapping[str, Any]], packet: Packet) -> str | None:
@@ -759,6 +775,55 @@ async def test_home_assistant_reaches_the_whole_pool_ahead_of_the_iot_drops(mock
         assert not _sources(inputs)
         assert inputs['destination'].get('ipGroupId') == f'{NAME}-{pool}_id'
         assert not inputs['destination'].get('port')
+
+
+@pytest.mark.asyncio
+async def test_the_home_opens_nothing_to_an_overlay_address_and_answers_what_a_member_opened(
+    mocks: Controller,
+) -> None:
+    """A new connection is refused and not dropped, a reply passes, and nothing else on the pair is touched.
+
+    A reply is what carries the overlay's tunnel and the runs that dial the
+    resolvers, and a refusal ranked ahead of it would end both. The pair also
+    carries the home's own way to the internet.
+    """
+    async with declaring():
+        firewall = build()
+
+    group = firewall.groups['overlay-v4']
+    await _holds_its_own_family(group)
+    members = [ip_network(member) for member in await group.members.future() or []]
+    for entry in conventions.overlay.ROSTER:
+        assert any(entry.address in member for member in members), entry.name
+
+    ranked = _ranked(mocks)[zone_id(unifi.ZONE_INTERNAL), zone_id(unifi.ZONE_EXTERNAL)]
+    overlay = f'{NAME}-overlay-v4_id'
+    for source in (None, IOT):
+        opened = Packet(family='IPV4', source=source, answers=False, destination=overlay)
+        reply = Packet(family='IPV4', source=source, answers=True, destination=overlay)
+        assert _verdict(ranked, opened) == 'REJECT', source
+        assert _verdict(ranked, reply) == 'ALLOW', source
+        for answers in (False, True):
+            elsewhere = Packet(family='IPV4', source=source, answers=answers, destination='the internet')
+            assert _verdict(ranked, elsewhere) is None, elsewhere
+
+
+@pytest.mark.asyncio
+async def test_each_policy_waits_for_the_one_ranked_ahead_of_it(mocks: Controller) -> None:
+    """The controller ranks a new policy last, so until the order is written a pair's rank is the order they were made in.
+
+    A drop or a refusal made first answers for the allow in front of it, and
+    stays in force alone where the controller then refuses that allow.
+    """
+    async with declaring():
+        firewall = build()
+
+    pairs = [row for row in unifi.CENSUS if isinstance(row, unifi.Pair)]
+    assert any(len(pair.policies) > 1 for pair in pairs), 'no pair of the census ranks one policy behind another'
+    for pair in pairs:
+        for ahead, behind in pairwise(pair.policies):
+            waits = mocks.depends_on(f'{NAME}-{behind.key}', POLICY)
+            assert await firewall.policies[ahead.key].urn.future() in waits, behind.key
 
 
 def test_a_policy_naming_one_family_is_of_that_family_alone() -> None:

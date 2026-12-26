@@ -1620,7 +1620,11 @@ policies with their address groups, Home Assistant's allow to the
 whole pool ahead of the IoT VLAN's drop among them (architecture.md
 §3.4 — the v4 group and the ULA group are separate objects, UniFi
 address groups being single-family; Home Assistant's allow names its
-address as a literal in each family), the **zone-matrix policies of the new
+address as a literal in each family), on the same pair the **refusal of
+a home device at an overlay address**, IPv4 alone, toward a group that
+holds the overlay's subnet, with a return-only allow ahead of it for the
+replies to what a member opens (physical/gateway.md §4.2 rule 9), the
+**zone-matrix policies of the new
 zone** — cluster→Internal and Internal→cluster, with the IoT VLAN
 dropped ahead of the latter as a single-family pair and a return-only
 allow ahead of that drop, so a reply to what a node opens passes it,

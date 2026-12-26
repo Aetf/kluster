@@ -1937,10 +1937,11 @@ network this program has just made starts with it off, whatever it held
 for another.
 
 **What the gateway does with the tunnel's traffic.** It forwards it:
-`zt*` interfaces match no zone, so overlay-forwarded traffic rides
-FORWARD's default `ACCEPT` in both directions (§4.1), to the internet
-and to every home subnet, and the Central flow rules are its only
-policing layer (§2.3). **The tunnel reaches the home subnets, and that
+`zt*` interfaces match no zone, so what a member sends rides FORWARD's
+default `ACCEPT` (§4.1), to the internet and to every home subnet, and
+the Central flow rules are its only policing layer (§2.3). The replies
+meet the zone policy of the side they enter from, which admits them
+(§4.1). **The tunnel reaches the home subnets, and that
 is intended**: it is the escape hatch's general form, what reaches a
 raw port, a passthrough row, a device's own page and the home
 resolvers. A personal member is trusted at the network layer
@@ -1958,6 +1959,17 @@ half a flow. Every other flow the gateway forwards enters and leaves by
 the same pair of interfaces in both directions, and arrives on the
 overlay interface from an overlay source, which a strict reverse-path
 check passes.
+
+**From home, another machine's overlay address is reached by a member
+alone.** A member sends to it over its own overlay interface. A home
+machine that is not on the overlay sends to its default gateway, which
+refuses the connection at once (§4.2 rule 9). Forwarded, it would stall
+where the member has a leg on the client's own network: the member
+answers over that leg, and the gateway again sees half a flow. From
+another home network the answer comes back through the gateway and the
+connection stands, as `haos` answered a machine of the server LAN (read
+2026-12-26). The refusal ends that too. The gateway's own overlay
+address answers from home, member or not.
 
 **The tunnel's limits**:
 
@@ -2212,9 +2224,11 @@ discovers other overlay members, not LAN devices. If that is ever wanted,
 the shape is an mDNS reflector on the UDM spanning `zt*` and the
 VLANs — deliberately not designed in.
 
-These Central rules are the **only policing layer** for overlay-forwarded
-traffic — the UBIOS firewall does not classify `zt*` interfaces and
-forwards them on default ACCEPT (architecture.md §5.3).
+These Central rules are the **only policing layer** for what a member
+sends — the UBIOS firewall does not classify `zt*` interfaces and
+forwards what enters on them on default ACCEPT (architecture.md §5.3).
+What the gateway forwards to a member meets the zone policy of the side
+it enters from (§4.1).
 
 ### 2.4 Verification
 
@@ -4580,11 +4594,14 @@ dropped, that is read off the rules, and none was tried from outside.
         member opened into the home: **the source zone's pair toward
         External**, by the destination-set classification the pool's
         traffic takes. From the LAN zone that is the LAN→WAN chain,
-        which ends on an unconditional ACCEPT. Ahead of it stand an
-        `INVALID` drop and the census's rows on that pair, §4.2 rule 1,
-        which name the pool and not the overlay. From the cluster zone
-        it is §4.2 rule 2's allow, unconditional and first in its chain.
-        Both chains were read in both families on 2026-12-24.
+        which ends on an unconditional ACCEPT, with an `INVALID` drop
+        ahead of it. The census's rows on that pair come first, and
+        §4.2 rule 9 is the one about the overlay: it admits the reply
+        and refuses the new connection. From the cluster zone it is
+        §4.2 rule 2's allow, unconditional and first in its chain. Both
+        chains were read in both families on 2026-12-24. A packet to the
+        gateway's own overlay address is delivered and not forwarded, so
+        it meets the source zone's pair toward Gateway instead.
 -   **UBIOS masquerades by outgoing interface** (read 2026-12-24,
     `iptables -t nat -S`): `UBIOS_POSTROUTING_USER_HOOK` holds, for each
     WAN interface, `-o eth8 -m set ! --match-set UBIOS_ALL_ADDRv4_eth8
@@ -4812,7 +4829,14 @@ same treatment as §4.3 phase 2.
 Then the rules. Every zone pair that carries a policy also carries a
 **`ZonePolicyOrder`**: a policy whose position is whatever creation
 happened to produce is a policy the design does not own, and on a pair
-holding both a drop and an allow the position *is* the rule.
+holding both a drop and an allow the position *is* the rule. **A pair's
+policies are also made in that order**, each waiting for the one ahead
+of it. The controller ranks a new policy behind the pair's other custom
+ones (read on Internal → External on 2026-11-05, Aetf/kluster-ops#709),
+so until the order is written a pair's rank is the order its policies
+were made in, and a run that stops in between has made no drop or
+refusal without the allow in front of it. That is not read again after a
+release: the order that follows writes the rank, whatever it was.
 
 **A census pair holds no custom policy but the census's, and one found
 there is drift.** The pair belongs to the census whole, so a rule wanted
@@ -4985,7 +5009,9 @@ is none of the network's. So the drops come from two kinds of source.
     writes each policy whole, `enabled` included, which turns them on.
 
 The pool is no network object and never will be (§4.1), so a group pair
-holds its IPv4 subnet and its ULA /64. A zone policy's `ips` field holds
+holds its IPv4 subnet and its ULA /64. Neither is the overlay's subnet,
+which is one group, of IPv4, since the overlay assigns no IPv6 address
+(§2.2). A zone policy's `ips` field holds
 no subnet: it holds single addresses, and the pinned provider validates
 each entry as one IPv4 or IPv6 address and refuses a CIDR at preview, as
 the controller's own field specification, which the provider's client
@@ -4999,8 +5025,8 @@ policy's own.
 Gateway the controller's own policy is that leg.** An allow sets
 `auto_allow_return_traffic`, which has the controller add a
 `<name> (Return)` allow on the reverse pair, unless it goes to External
-or Gateway, or is a return leg itself. An allow to External — rule 1's
-and rule 2's — sets nothing. The controller gives every other zone
+or Gateway, or is a return leg itself. An allow to External — rule 1's,
+rule 2's and rule 9's — sets nothing. The controller gives every other zone
 a predefined `External → <zone>` policy, `Allow Return Traffic`, which
 admits related and established traffic only, and it refuses the flag on
 every pair whose destination is External — `Firewall policy create
@@ -5029,9 +5055,9 @@ program neither declares nor reads them and a refresh compares only
 what is declared. An absence would surface as dropped replies — the
 nodes cut off from their off-site control plane, the home from the
 internet, the gateway's overlay member from its peers — and not as a
-diff. A return-only allow (rule 4) sets nothing either: it is a return
-leg itself, and the controller stores the shape with the flag off (read
-2026-11-05, Aetf/kluster-ops#714). The rule is `return_flag` in
+diff. A return-only allow (rules 4 and 9) sets nothing either: it is a
+return leg itself, and the controller stores the shape with the flag off
+(read on rule 4's pair on 2026-11-05, Aetf/kluster-ops#714). The rule is `return_flag` in
 `components/gateway/unifi.py`.
 
 1.  **IoT → `lan` pool: default drop with two enumerated allows**
@@ -5401,6 +5427,47 @@ leg itself, and the controller stores the shape with the flag off (read
     host's, with the same takeover of the known client and the same
     destroy that leaves it in force, and the console shows it as `ups`.
     Home Assistant's reservation is the console's and no row (rule 1).
+9.  **Home → an overlay address: return traffic, then a refusal**, IPv4
+    alone, on rule 1's pair and behind its rows. A home device that is
+    not on the overlay is refused at once, so a client that holds a
+    second address for the machine goes on to it. Were the connection
+    forwarded, it would complete its handshake and stall wherever the
+    member has a leg on the client's own network (§2.2), and the client
+    would have nothing to act on.
+
+    **What it closes** is the way through the gateway from every network
+    of the Internal zone to another machine's overlay address. Two of
+    those paths work without the rule, since the replies come back
+    through the gateway: to `haos` from a network other than its own,
+    and to a member away that holds the tunnel. No path of the design
+    runs either way. A member reaches another over its own overlay
+    interface, and the gateway forwards nothing of it. The gateway's own
+    overlay address is on the pair toward Gateway (§4.1), and answers
+    from home. The cluster zone's pair is rule 2's, which this leaves as
+    it is.
+
+    **The first row is a return-only allow**, for rule 4's reason: a
+    refusal of new connections alone would be planned again on every run
+    at the pinned provider, so the refusal matches every state and the
+    replies pass ahead of it. They are what the home answers to a device
+    on the tunnel, and what the resolvers answer to a run of `dns`
+    (§2.2).
+
+    **A packet that connection tracking holds invalid is refused too**,
+    where the pair's predefined policy drops it. The manual of
+    `iptables` advises the drop, since the answer to a late duplicate
+    can end the connection it belongs to. Here that is a connection
+    through the tunnel, which is sized for one person's temporary use
+    (§2.2). Once the provider reads a state list back, the refusal
+    states new connections alone, and the first row goes.
+
+    **Were the refusal in force without the allow ahead of it**, a device
+    on the tunnel would lose the home networks and the resolvers, and a
+    run of `dns` its replies. The gateway's own overlay address, and what
+    goes from member to member, do not pass this pair. So `physical` is
+    run again, which dials only those and writes the order. A person away
+    closes the tunnel, whose resolver is dark with the rest, and pauses
+    the refusal in the console at `https://10.144.1.1`.
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

@@ -545,8 +545,9 @@ Grouped by who controls their software:
     on it. What the gateway forwards to a member's address meets the zone
     policy of the side it comes from: from the internet, replies are
     admitted and a connection the internet opens is dropped; from the
-    home, the allow from the source zone toward the internet admits it
-    ([physical/gateway.md](physical/gateway.md) §2.2, §4.1, which names
+    home, replies are admitted and a connection a home device opens is
+    refused; from the cluster VLAN, the allow toward the internet admits
+    it ([physical/gateway.md](physical/gateway.md) §2.2, §4.1, which names
     the reading behind each direction and says that no drop was tried
     from outside). Nothing is published on the overlay for them.
 -   **IoT devices**, on the IoT VLAN, whose firmware the operator does not
