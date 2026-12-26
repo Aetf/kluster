@@ -1,11 +1,11 @@
-"""`dispatch-hook`: the Claude Code hooks that hold a session to the dispatch protocol.
+"""`dispatch-hook`: the Claude Code hooks that refuse sooner what the dispatch protocol refuses.
 
     dispatch-hook agent | handback | pr-create | builder-bash | session-start
 
 Each subcommand is the command of one hook entry: `.claude/settings.json`
 holds the first three and `session-start`, the builder's agent definition
-(`.claude/agents/kluster-builder.md`) holds `builder-bash`. Which call each
-one holds, and what it refuses, is dispatch.md §2.2.
+(`.claude/agents/kluster-builder.md`) holds `builder-bash`. Which rule each
+one is of, and what holds that rule where no hook runs, is dispatch.md §2.2.
 
 A `PreToolUse` hook reads the event Claude Code writes on standard input: the
 tool's `tool_input`, and, inside a subagent, its `agent_type` (the Claude
@@ -401,7 +401,7 @@ def agent(event: Event, forge: Forge, agents: Collection[str]) -> Deny | None:
     return Deny(f'This `{kind}` is spawned under no dispatch: {held}') if isinstance(held, str) else None
 
 
-#: What a report that stops to ask opens its first line with (dispatch.md §2.2).
+#: What a report that stops to ask opens its first line with (dispatch.md §4).
 STOPPED = 'Stopped:'
 _STOPPED = re.compile(rf'\A\s*{re.escape(STOPPED)}')
 #: A pull request of the code repository, by URL.

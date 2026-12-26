@@ -3,16 +3,16 @@
 How work moves through this repository. The first page is the path of one
 issue, and whoever has one issue needs no more. What follows the page is for
 a session that keeps several dispatches, and for whoever a refusal sends
-there: what a brief, a workspace and each role hold in full (§1.1 to §1.3),
-how sessions stay out of each other's way and what each command does (§2),
+there: what a brief and a workspace hold in full, and who does what (§1.1 to
+§1.3), how sessions stay out of each other's way and what each command does (§2),
 review (§3), and where the state of the work is kept (§4).
 
 ## 1. One issue, from filing to landed
 
-An agent that was given a builder's brief takes steps 4 and 5, and then
-reports (§4). A reviewer's work is §3. Everybody else begins at the top.
-Commands run from the root of the checkout, and those of steps 4 and 5 in
-the workspace that step 4 makes.
+An agent that was given a brief begins with [roles.md](roles.md), which sends
+whoever opens a pull request back here for steps 4 and 5. Everybody else
+begins at the top. Commands run from the root of the checkout, and those of
+steps 4 and 5 in the workspace that step 4 makes.
 
 1.  **Begin at `main`**, since a checkout that is behind goes by older rules.
 
@@ -241,8 +241,8 @@ of §3, or the file whole where it goes into none. Item 4's repair stops
 at the section: prose the change falsifies elsewhere in a file the brief
 owns in sections is outside the brief, and the agent stops and reports.
 
-**A pull request's description has a form**, which a hook checks
-before `gh pr create` runs (§2.2). Its ledger line is
+**A pull request's description has a form**, without which it does not
+enter the queue (§2.1). Its ledger line is
 `Closes Aetf/kluster-ops#<issue>` where the front matter's `closes` is
 true, and `Refs Aetf/kluster-ops#<issue>` where it is false (§4), with
 the issue then named by no keyword GitHub closes it by, in any of the
@@ -462,7 +462,7 @@ No workspace outlives the dispatch that created it:
     the command, and goes on to the workspace.
 -   An agent that **stops** to ask, for a path outside its brief or a
     ruling, has not finished: it leaves the workspace standing, with
-    whatever it holds, and its report opens with `Stopped:` (§2.2). The
+    whatever it holds, and its report opens with `Stopped:` (§4). The
     dispatcher's answer resumes it there, or ends the dispatch, and the
     workspace then goes by one of the cases above.
 -   A reviewer's throwaway workspace is deleted when the review is
@@ -494,8 +494,8 @@ than the head it was built on. Workspaces share a single store, so the
 builder rebases onto the `main` the fetch already brought in, still
 without fetching itself. The hazard that a fetch abandons commits whose
 bookmark the forge has deleted is answered by whoever fetches (below), and
-is no general caution against fetching. A hook of the builder's agent
-definition refuses a builder's fetch (§2.2).
+is no general caution against fetching. No command sees that it is a
+builder who fetches, so the rule is the builder's to keep (§2.2).
 
 **A workspace goes stale when another workspace rewrites the commits it
 is sitting on**, which a dispatcher's `jj git fetch` does routinely
@@ -649,9 +649,11 @@ says that both pull requests merged.
 **Work that can run in parallel runs as one agent per issue**, each in a
 workspace of its own and each opening its own pull request, since `main` is
 protected and everything lands through one ([github.md](github.md) §3).
-Who may do what is protocol rather than habit. Which model a role runs
-on is deliberately absent: that lives in the agent definitions under
-`.claude/agents/`, and changes far more often than this document.
+Who may do what is protocol rather than habit. What an agent that was given
+a brief has to know and to keep is [roles.md](roles.md). Which model a role
+runs on is deliberately absent: that lives in a harness's own files for its
+agents, Claude Code's under `.claude/agents/`, and changes far more often
+than this document.
 
 -   **Dispatcher** — the session the operator starts. It commissions
     the work, commissions the review (§3), queues and lands (§2 rule 4),
@@ -668,8 +670,7 @@ on is deliberately absent: that lives in the agent definitions under
     request's review (§3). It never merges, and it writes to the
     repository only where the deliverable is a document.
 -   **Builder** — implementation. One issue, one workspace, one pull
-    request, an explicit brief, and only the paths that brief names. One
-    that finishes early reports, and picks up no more work.
+    request, an explicit brief, and only the paths that brief names.
 
 A dispatcher that finds itself designing has skipped a dispatch.
 
@@ -1187,8 +1188,7 @@ that did is finished by any session:
     ended one whose record says it opened it.
 
     A design's pull request merges at the head its report names in full,
-    read after the push as §4 gives it for a builder's, and no hook holds
-    a design's report to that (§2.2).
+    read after the push as §4 gives it for a builder's.
 
     **A bump lands with no dispatch.** It is a pull request that Renovate
     opened, by the login of its author, and that no live dispatch names.
@@ -1604,10 +1604,8 @@ settings page, "Settings in cloud sessions"), or one that started before
 its checkout held the hook. One that holds claims gives the name their
 records carry, and so stays their holder. The name is a dispatcher
 session's, not a role's: every agent the session spawns carries the same
-one, so it does not keep a builder from claiming, and what does is the
-hook of the builder's agent definition, which refuses `claim`,
-`abandon`, `merge` and `hold` from a builder (§2.2). A forked session has a name of its own,
-and so has a session on a workstation after `/clear`, which takes the
+one, so no command can tell a builder's claim from its dispatcher's (§2.2).
+A forked session has a name of its own, and so has a session on a workstation after `/clear`, which takes the
 claims of the one before it over as another session's (above).
 
 **The dispatch record is a dispatch's evidence**: a comment on the
@@ -1661,73 +1659,53 @@ claims of that issue and every claim of a serialized file (§2 rule 3),
 but no other. The record sits in the private repository because a brief
 may name what a public pull request must not.
 
-### 2.2 The hooks
+### 2.2 What holds a rule
 
-Claude Code holds a session to this protocol from what `.claude/`
-tracks: hooks and deny rules in `settings.json`, and the builder's
-agent definition. Each hook but the one that names the session runs
-`dispatch-hook <name>` (`src/kluster/scripts/dispatch/hooks.py`) in the
-checkout the session runs in, under `mise x uv -- uv run`, and reads the event Claude Code
-writes on its standard input (the Claude Code documentation's hooks
-reference, "Hook input and output"). A refusal reaches the agent as
-the reason its call did not run, naming what to fix. A call no hook
-refuses goes on to the session's permissions: no hook allows anything.
+**A rule of this protocol is held by a command or by `main`'s protection,
+and `dispatch audit` finds what went past them.** So it holds whatever
+harness a session or an agent works in. A harness may refuse sooner, and is
+never the only guard. **What no command sees is for the role to keep**, and
+the table says so where that is all there is.
 
--   **A spawn** of an agent this repository defines under
-    `.claude/agents/` goes ahead only when its prompt names one brief by
-    absolute path, and the issue that brief names carries a live
-    dispatch whose records include one for the brief's sha256. A brief
-    edited after its claim is claimed again. An agent of any other type is not
-    held.
--   **`gh pr create` on this repository** goes ahead only with `--repo`,
-    `--head`, and a `--body` or an absolute `--body-file`, since the
-    hook cannot tell which directory the command runs in. The branch is
-    named by live dispatches of a single issue, whose latest speaks for
-    the rest, and the description takes the form of
-    §1.1. The hook runs on the commands Claude Code's `if` filter on
-    `Bash(gh pr create *)` matches. The reference says that filter can
-    miss ("How `if` patterns match Bash commands"), so the hook holds
-    the command as agents run it, and not a pull request opened any
-    other way.
--   **A builder's report**, its `SubagentHandback`, goes back only under
-    a live dispatch's record of the brief it names (§4). A report whose first
-    line opens `Stopped:` stops to ask, for a path outside the brief or
-    a ruling, and goes back on that alone, its workspace standing with
-    whatever it holds, pushed or not. Otherwise, with a pull request,
-    the report gives the pull request's head on the forge in full, that
-    head is the parent of the workspace's working-copy commit, and the
-    pull request changes something against its base; with none, the work
-    is finished and the workspace the brief names no longer stands
-    (§1.2). Claude Code hands a refused report back to the builder up to
-    three times and then ends the builder with no report delivered
-    (hooks reference, under `PreToolUse`, on `ask` decisions in auto
-    mode), so a builder fixes what the first refusal names rather than
-    resending, and a dispatcher whose builder ended that way resumes it
-    with `SendMessage`, quoting what the refusal said.
--   **A builder's command** that fetches, with `jj git fetch`,
-    `git fetch` or `git pull`, that puts a bookmark elsewhere by hand, with
-    `jj bookmark set` or `jj bookmark move`, or that runs `dispatch claim`,
-    `abandon`, `merge` or `hold`, is refused by the hook of the builder's agent
-    definition, which runs only in that agent (§1.2, §1.3). The
-    definition also withholds the `Agent` tool, so a builder spawns
-    nothing.
--   **`gh issue create` and `gh pr merge`** are denied by permission
-    rules, to every session and agent alike, so a task is filed with
-    `dispatch file` (§4) and a pull request lands through
-    `dispatch merge` (§2.1). The rules hold a command the Bash tool
-    runs, and not the `gh` that `dispatch` itself runs.
--   **A session's name** is written at its start, and again when it is
-    resumed, cleared or compacted: the hook exports `DISPATCH_SESSION`
-    into every command the session runs after it, through the file
-    `CLAUDE_ENV_FILE` names (hooks reference, "Persist environment
-    variables"). In a cloud session the name is
-    `CLAUDE_CODE_REMOTE_SESSION_ID`, the id its transcript's address
-    has, so it outlives the container; anywhere else it is
-    `CLAUDE_CODE_SESSION_ID`. The hook refuses nothing. Where it did not
-    run, the commands that ask for the name refuse (§2.1).
--   **A session's start** carries what `dispatch status` says into its
-    context. One that cannot run says so there, and the session starts
-    regardless.
+| The rule | What holds it in any harness | What Claude Code refuses sooner |
+| --- | --- | --- |
+| A task is filed with its labels (§4) | `dispatch file` refuses one without, and the audit names an open issue that lacks one | `gh issue create` |
+| A pull request lands from the queue (§2.1) | `main` takes only a commit whose required checks passed, and the audit names a pull request that merged past the queue: no ready record and `end` record say that a landing took it | `gh pr merge` |
+| An agent works under one brief, claimed as it reads (§1.1) | A pull request of no live dispatch, a change outside the paths of the claim, and a head that no dispatched review read are refused, by `dispatch gates` or as the pull request is queued. **The dispatcher keeps the rest**: it claims before it starts an agent, claims an edited brief again, and names one brief to the agent, by its absolute path | An agent that is started otherwise |
+| A pull request's description has its form (§1.1) | The queue refuses it otherwise | `gh pr create` |
+| A builder's report names the head that is on the forge, with the work in it (§4) | `dispatch push` refuses work that is still in `@`, and prints the head it has read back; the queue takes that head alone, in full. **The builder keeps the rest**: it commits nothing after its last push | A report that names another |
+| A workspace ends with its dispatch (§1.2) | **The agent keeps it** until its pull request has merged. Then the merge removes it, and the audit names one that is left | A finished report with no pull request, while its workspace stands, or one with a pull request, once the workspace is gone |
+| A builder does not fetch, puts no bookmark elsewhere by hand, starts no agent, and runs none of `dispatch claim`, `abandon`, `merge` and `hold` (§1.2, §1.3) | **The builder keeps it**, by [roles.md](roles.md) §2. Nothing here sees a fetch, and `dispatch` cannot tell the builder from its dispatcher, whose name it carries (§2.1) | Each of these |
+| A report names its brief, and one that stops to ask opens with `Stopped:` (§4) | **The agent keeps it** | A builder's report without either |
+| A session has a name of its own, and begins with `dispatch status` (§2.1) | The commands that write in its name refuse without it. **The session keeps the rest**: the same name for as long as it holds a claim, and the beginning | Nothing: one hook sets the name, and another prints the status |
+
+**Under Claude Code** the last column is what `.claude/` tracks: the deny
+rules and the hooks of `settings.json`, and the hook of the builder's agent
+definition, which also withholds the `Agent` tool. Each hook but the one that
+sets the name runs `dispatch-hook <name>`
+(`src/kluster/scripts/dispatch/hooks.py`) in the checkout that the session
+runs in. Its refusal reaches the agent as the reason its call did not run and
+names what to fix, and a call that it lets through is still the permissions'
+to allow. What the table leaves out:
+
+-   **An agent that this repository does not define** under
+    `.claude/agents/` is started freely.
+-   **`gh pr create` takes** `--repo`, `--head`, and a `--body` or an
+    absolute `--body-file`, since the hook cannot tell which directory the
+    command runs in. The filter that starts the hook, `Bash(gh pr create *)`,
+    can miss a command (the documentation's hooks reference, "How `if`
+    patterns match Bash commands").
+-   **A builder whose report is refused** fixes what the refusal names and
+    reports again. Claude Code hands a report back three times and then ends
+    the builder with none delivered (hooks reference, under `PreToolUse`, on
+    `ask` decisions in auto mode). Its dispatcher then resumes it with
+    `SendMessage`, quoting the refusal.
+-   **The session's name** is `CLAUDE_CODE_REMOTE_SESSION_ID` in a cloud
+    session, the id in its transcript's address, which outlives the
+    container, and `CLAUDE_CODE_SESSION_ID` anywhere else. The hook writes it
+    as `DISPATCH_SESSION` to the file that `CLAUDE_ENV_FILE` names (hooks
+    reference, "Persist environment variables"), at the session's start and
+    whenever it is resumed, cleared or compacted.
 
 **Every hook fails closed.** Each entry carries `onFailure: block`, so
 a hook that cannot start, exits with anything but 0 or 2, or times out
@@ -1769,8 +1747,8 @@ code the way a stranger will. That holds for a change the session built
 itself (§1.3), whose reasoning is then the session's own: its reviewer
 starts from a prompt alone, and an agent that inherits the session's
 conversation, as a fork of it does, is no reviewer. The review's brief
-gives the path of the one the change was built from, since the prompt of
-a spawn names one brief alone (§2.2). The dispatcher runs the review
+gives the path of the one the change was built from, since the reviewer
+is started with one brief alone (§2.2). The dispatcher runs the review
 when the builder reports, never while the builder is still working, and
 merges only when it comes back clean or its findings are fixed.
 
@@ -1925,10 +1903,10 @@ workspace at once, and leaves the workspaces sitting on them stale
 (§1.2). Having a workspace of one's own confers no isolation. Two rules
 carry the read-only rule into practice:
 
-1.  **The reviewer runs no repo-mutating `jj` command at all**, and
-    works in a workspace of its own so that its checkout does not fight
-    a builder writing in that same tree. Reading — `jj log`, `jj diff`,
-    `jj show` — is the whole of a reviewer's vocabulary.
+1.  **The reviewer runs no `jj` command that rewrites a commit or moves a
+    bookmark**, and works in a workspace of its own, which it makes,
+    restores and removes ([roles.md](roles.md) §3), so that its checkout
+    does not fight a builder writing in that same tree.
 2.  **A fold is described, not rehearsed.** Ask which commits combine
     and why. A trial fold is not private: it moves the branch itself,
     which is why it belongs to the builder, or once the review has closed
@@ -1945,8 +1923,7 @@ merge can report once:
     `decision/*` label (§4.1), and issues that wait for a step only the
     operator can take, such as an approval, carry `operator/action`.
     `dispatch file` is how a task is filed, and it refuses one that lacks
-    either of the first two (§2.1); `gh issue create` is denied to every
-    session here (§2.2).
+    either of the first two (§2.1).
 -   **A milestone is a goal of any project, and none is special.**
     Several may be open at once, and an issue is on one where that goal
     takes it, and on none otherwise. Its title is for whoever reads it,
@@ -2040,8 +2017,7 @@ merge can report once:
     URL and the brief by absolute path, as the builder's prompt did,
     and a report with no pull request names the brief too, opening its
     first line with `Stopped:` where it stops to ask rather than
-    finishes: a hook checks the report against them before it reaches
-    the dispatcher (§2.2).
+    finishes.
 -   **A probe of an address bypasses any HTTP proxy, and a failed
     probe is recorded with the client's error text.** A probe — an HTTP
     request, a TLS handshake, a connection to a port — is taken with no
