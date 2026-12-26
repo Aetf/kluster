@@ -118,6 +118,40 @@ young release by name: a pull request adds
 `uv lock --upgrade-package <package>==<release>`. The entry goes once the
 release is a week old, since it keeps every later one out.
 
+**The dependency dashboard is read once a month, by whoever reviews the
+pull request of the self-built images' bases**, whose review says what the
+reading found. [The page](https://github.com/Aetf/kluster/issues/300) is
+the one place that lists every failed lookup and every update that waits.
+Everything above its list of detected dependencies is read, other than the
+pull requests it lists as "Open":
+
+-   **A lookup that failed**, which a warning below the lists of updates
+    names, and "Repository Problems" at the top repeats. Tick the box at
+    the foot of the page that runs renovate again, and read the page after
+    that run. Most failures are a registry that did not answer, and are
+    gone by then. A pin whose lookup still fails is offered nothing, and is
+    an issue in `kluster-ops`. `Could not determine new digest for update`
+    about `fedora-coreos` is no fault (`renovate.json5`, the data source
+    `fedora-coreos-stable`).
+-   **An update that waits for a tick**, under "Pending Approval", or
+    under "Pending Status Checks" where its source reports no publication
+    time. Tick it if it is to be taken now, and leave it if it waits for
+    another change. One that is not to be offered at all is bounded in
+    `renovate.json5`, with its reason (`allowedVersions`).
+-   **A security fix that uv refuses**, under "Other Branches". One refused
+    for its age opens by itself once it is a week old, and the paragraph
+    above says how it is admitted sooner. One that another package's
+    requirement excludes stays there, and is an issue in `kluster-ops`.
+-   **A blocked branch.** One under "PR Edited (Blocked)" is left alone: it
+    holds a commit that is not renovate's, which a tick drops. One under
+    "PR Closed (Blocked)" had its pull request closed unmerged. Tick it if
+    the reason for that is gone.
+
+What stands under "Awaiting Schedule" opens in its own window, and any
+other release under "Pending Status Checks" waits out its week, so neither
+needs a tick. Anything else that still stands on the page after that run is
+an issue in `kluster-ops`.
+
 **A pin that records its bytes holds them; one that names a version
 does not.** A release asset uploaded again under its version moves
 under a pin written as a version alone, so wherever the tool can record

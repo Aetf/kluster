@@ -1288,6 +1288,10 @@
       // first of the month (the `schedule:monthly` preset's window): one pull
       // request here, and one that moves the pins, by the rule below, rather
       // than one of each per upstream rebuild.
+      //
+      // The pull request is offered every month and lands on a review, so its
+      // note asks the reviewer for the month's reading of the dependency
+      // dashboard, which nothing else asks for.
       matchFileNames: [
         'docker/**',
       ],
@@ -1298,6 +1302,9 @@
       groupSlug: 'image-bases',
       schedule: [
         '* 0-3 1 * *',
+      ],
+      prBodyNotes: [
+        'This pull request opens once a month, and the reading of the dependency dashboard goes with its review: docs/operations.md §1 says what to read there and what to do about it.',
       ],
     },
     {
@@ -1409,7 +1416,7 @@
       // release with two patches, and only the conf's version moves on its
       // own, so the pull request says what else to read at the new release.
       // A digest refresh of the same release, in the monthly group, is not
-      // one and carries no note.
+      // one and does not carry this note.
       matchFileNames: [
         'docker/topolvm.conf',
       ],
