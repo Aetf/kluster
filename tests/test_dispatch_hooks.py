@@ -26,8 +26,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
-from memory_forge import MemoryForge
+from memory_forge import MemoryForge, repositories
+from memory_forge import run as run_cmd
 
+from kluster.lib import workstation
 from kluster.scripts.dispatch import brief, claim, hooks, serialized
 from kluster.scripts.dispatch.forge import ForgeError, PullRequest
 from kluster.scripts.dispatch.products import Products
@@ -588,3 +590,34 @@ def test_a_session_starts_when_the_status_cannot_be_read(
     monkeypatch.setattr(forge, 'issues', unreachable)
     assert _session_start(monkeypatch, forge, repository) == hooks.RAN
     assert 'could not run' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('kind', ['jj', 'git'])
+def test_a_session_starts_with_a_stale_checkout_warning_when_behind(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    forge: MemoryForge,
+    repository: Repository,
+    kind: str,
+) -> None:
+    repos = tmp_path / 'repos'
+    repos.mkdir()
+    remote, checkout = repositories(repos, monkeypatch)
+    plain = repos / 'plain'
+    _ = run_cmd(tmp_path, 'git', 'clone', '-q', str(remote.bare), str(plain))
+    base = remote.ref('main')
+    tip = remote.commit('main', 'ahead.txt', 'ahead\n')
+    root = checkout if kind == 'jj' else plain
+    monkeypatch.setattr(workstation, 'repo_root', lambda: root)
+
+    forge.main_head = tip
+    assert _session_start(monkeypatch, forge, repository) == hooks.RAN
+    lines = capsys.readouterr().out.splitlines()
+    assert tip[:12] in lines[1]
+    assert ('`jj git fetch && jj rebase -b @ -d main`' in lines[1]) is (kind == 'jj')
+    assert 'fetch' in lines[1]
+
+    forge.main_head = base
+    assert _session_start(monkeypatch, forge, repository) == hooks.RAN
+    assert base[:12] not in capsys.readouterr().out

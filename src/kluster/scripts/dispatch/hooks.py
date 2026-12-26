@@ -615,13 +615,21 @@ def _session() -> str | None:
     return os.environ.get('CLAUDE_CODE_REMOTE_SESSION_ID') or os.environ.get('CLAUDE_CODE_SESSION_ID') or None
 
 
-def session_start(forge: StatusForge, session: str | None, repository: Repository, built: Products) -> str:
+def session_start(
+    forge: StatusForge,
+    session: str | None,
+    repository: Repository,
+    built: Products,
+    contains: Callable[[str], bool] | None = None,
+    *,
+    jj: bool = True,
+) -> str:
     """The context a session starts with: what `dispatch status` says to it, or why that could not run."""
     # Here, since it loads the model gates, and `builder-bash` runs ahead of each of a builder's commands.
     from .status import status
 
     try:
-        said = str(status(forge, session, Wait().now(), repository.workspaces, built))
+        said = str(status(forge, session, Wait().now(), repository.workspaces, built, contains, jj=jj))
     except Exception as exc:  # noqa: BLE001 -- it only informs; a session starts whatever it hit
         said = f'It could not run: {type(exc).__name__}: {exc}'
     return f'`dispatch status` at session start (dispatch.md §1 is the path of one issue):\n{said}'
@@ -652,7 +660,18 @@ def main(argv: list[str] | None = None) -> int:
     root = workstation.repo_root()
     try:
         if args.hook == SESSION_START:
-            print(session_start(Gh(once=True), _session(), Jj(root), Products()))
+            from . import status
+
+            print(
+                session_start(
+                    Gh(once=True),
+                    _session(),
+                    Jj(root),
+                    Products(),
+                    lambda commit: status.contains(root, commit),
+                    jj=(root / '.jj').exists(),
+                )
+            )
             return RAN
         decision = _PRE_TOOL_USE[args.hook](Event.read(sys.stdin.read()), root)
     except Exception as exc:  # noqa: BLE001 -- a hook fails closed: whatever it hit refuses the call

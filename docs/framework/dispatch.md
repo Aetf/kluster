@@ -874,12 +874,16 @@ that did is finished by any session:
     close-out that is owed, what a pull request in the queue waits for, a
     queue that nobody lands, a claim that another session may take, and what
     this machine has of no live dispatch, a workspace or a directory (§1.2).
+    Where this checkout does not contain `main` on the forge, checked
+    with no write and no snapshot, a line ahead of both says so and names
+    how to bring it up to date (§1).
     Each line names the command, or the person, that it waits for, or the
     section that has it. It writes nothing, and goes by the rules of the
     commands it names. **A session begins with it**, whatever its harness,
     and runs it again whenever it does not know what comes next. It asks the
-    forge for each thing once: the records of every claimed issue, some
-    listings, and a little more for each dispatch that the session holds.
+    forge for each thing once: where `main` stands, the records of every
+    claimed issue, some listings, and a little more for each dispatch that
+    the session holds.
 -   **`dispatch file`** files a task, and refuses one that lacks an
     `area/*` label or a `kind/*` label (§4). `--milestone '<title>'` puts
     it on that milestone, which has to be open, and without it the task is
@@ -1596,7 +1600,7 @@ that did is finished by any session:
 dispatcher by `DISPATCH_SESSION`, a text of letters, digits, `-` and `_` that no other
 session has and that stays the same for as long as the session holds a
 claim, and refuse without it. `dispatch status` goes by it too, and says
-without it only what nobody does. Under Claude Code a hook sets it (§2.2).
+without it nothing of what this session holds. Under Claude Code a hook sets it (§2.2).
 A session no such hook ran in sets it itself, in front of the command:
 one in another harness, one in a cloud session with several
 repositories, which reads no repository's hooks (the documentation's

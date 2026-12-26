@@ -131,6 +131,8 @@ class MemoryForge:
     #: How long after an issue was filed the listing by label lacks it, in seconds, and when each was filed.
     late: float = 0
     filed: dict[int, datetime] = field(default_factory=dict[int, datetime])
+    #: Where `main` stands on the forge; empty where a case does not care.
+    main_head: str = ''
     #: Called after each write to an issue, with what it was: the command that made it dying there, say.
     after_write: Callable[[str], object] | None = None
 
@@ -271,6 +273,9 @@ class MemoryForge:
         if number not in self.requests:
             raise Gone('Not Found (HTTP 404)')
         return self.requests[number]
+
+    def main(self) -> str:
+        return self.main_head
 
     def updates(self, branch: str = MAIN) -> list[Update]:
         return list(self.moves.get(branch, []))

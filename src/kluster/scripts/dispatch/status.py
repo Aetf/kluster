@@ -5,24 +5,28 @@ what holds a pull request in the queue, whether a claim may be ended and what
 a deploy waits for are asked of the modules whose commands go by the answer.
 So what is said here is what those would do now.
 
-**Every line names the command or the person that it waits for.** What a
-session holds stands in the first part alone, so the second is what no session
-may be at: a held pull request, a queue nobody lands, a close-out that is owed,
-an issue that holds `main`, a deploy that failed or that waits at the approval,
-a claim that may be taken, and what this machine has left of no live dispatch.
+**Every line names the command or the person that it waits for.** Where this
+checkout does not contain `main` on the forge, a line ahead of both says so and
+names how to bring it up to date. What a session holds stands in the first part
+alone, so the second is what no session may be at: a held pull request, a queue
+nobody lands, a close-out that is owed, an issue that holds `main`, a deploy
+that failed or that waits at the approval, a claim that may be taken, and what
+this machine has left of no live dispatch.
 """
 
 from __future__ import annotations
 
 import logging
+import subprocess as sp
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Protocol
 
 from . import audit, claim, deploy, holds, ledger, merge, ready, record, signs
 from .brief import Role
-from .forge import CODE, LEDGER, MERGED, ForgeError, Gone, Issue, PullRequest, Wait
+from .forge import CODE, LEDGER, MERGED, ForgeError, Gone, Issue, PullRequest, Wait, run_local
 from .holds import Holds, Waiting
 from .prcheck import PullUnreadable, dispatched
 from .products import Products
@@ -34,9 +38,14 @@ log = logging.getLogger(__name__)
 #: that a landing waits for one run.
 UNTENDED = timedelta(seconds=Wait().round)
 
+#: How long one local `jj` or `git` call may take: a read of the store, never a snapshot or network call.
+_LOCAL_TIMEOUT = 60
+
 
 class StatusForge(signs.SignsForge, deploy.RunsForge, Protocol):
     """The forge, as much of it as this reads."""
+
+    def main(self) -> str: ...
 
 
 @dataclass(frozen=True)
@@ -47,15 +56,18 @@ class Status:
     session: str | None
     held: tuple[str, ...]
     nobodys: tuple[str, ...]
+    #: Warning when this checkout does not contain `main` on the forge; None when up to date or unchecked.
+    stale: str | None = None
 
     def __str__(self) -> str:
         whose = f'Session {self.session}' if self.session is not None else 'A session with no name'
         if not self.held and not self.nobodys:
-            return f'{whose} holds nothing, and nothing waits for anybody.'
-        lines = [f'{whose} holds:' if self.held else f'{whose} holds nothing.', *(f'- {line}' for line in self.held)]
-        if self.nobodys:
-            lines += ['These wait, perhaps with nobody at them:', *(f'- {line}' for line in self.nobodys)]
-        return '\n'.join(lines)
+            body = [f'{whose} holds nothing, and nothing waits for anybody.']
+        else:
+            body = [f'{whose} holds:' if self.held else f'{whose} holds nothing.', *(f'- {line}' for line in self.held)]
+            if self.nobodys:
+                body += ['These wait, perhaps with nobody at them:', *(f'- {line}' for line in self.nobodys)]
+        return '\n'.join([self.stale, *body] if self.stale is not None else body)
 
 
 def _at(moment: datetime | None) -> str:
@@ -315,13 +327,95 @@ def _left(claims: ledger.Claims, workspaces: Callable[[], Sequence[str]], built:
         )
 
 
+# -- local checkout -----------------------------------------------------------
+
+
+def _is_ancestor(command: Sequence[str], root: Path) -> bool:
+    """Whether a `git merge-base --is-ancestor` invocation reports ancestry.
+
+    Exit 0 means ancestor; 1 (not an ancestor) and 128 (commit absent from the
+    local object store) both mean not contained. Any other exit, or a process
+    that does not start or finish in time, raises `ForgeError`.
+    """
+    try:
+        done = sp.run(list(command), cwd=root, capture_output=True, text=True, timeout=_LOCAL_TIMEOUT, check=False)
+    except (OSError, sp.TimeoutExpired) as exc:
+        raise ForgeError(f'`{" ".join(command)}` did not run: {exc}') from exc
+    if done.returncode == 0:
+        return True
+    if done.returncode in (1, 128):
+        return False
+    raise ForgeError(f'`{" ".join(command)}` failed: {done.stderr.strip() or done.returncode}')
+
+
+def contains(root: Path, commit: str) -> bool:
+    """Whether the checkout at `root` contains `commit`, without snapshotting or writing.
+
+    Reads `@-` through `jj --ignore-working-copy` where `.jj` exists, and `HEAD`
+    through `git` otherwise. Raises `ForgeError` where `root` is neither or the
+    tool cannot run.
+    """
+    if (root / '.jj').exists():
+        parents = run_local(
+            ['jj', '--ignore-working-copy', 'log', '-r', '@-', '--no-graph', '-T', 'commit_id ++ "\\n"'],
+            root,
+            timeout=_LOCAL_TIMEOUT,
+        ).split()
+        if commit in parents:
+            return True
+        if not parents:
+            return False
+        store = run_local(['jj', '--ignore-working-copy', 'git', 'root'], root, timeout=_LOCAL_TIMEOUT).strip()
+        return any(
+            _is_ancestor(['git', '--git-dir', store, 'merge-base', '--is-ancestor', commit, parent], root)
+            for parent in parents
+        )
+    head = run_local(['git', 'rev-parse', '--verify', 'HEAD'], root, timeout=_LOCAL_TIMEOUT).strip()
+    if head == commit:
+        return True
+    return _is_ancestor(['git', 'merge-base', '--is-ancestor', commit, head], root)
+
+
+def _stale(forge: StatusForge, contains_: Callable[[str], bool] | None, *, jj: bool) -> str | None:
+    """Warning when this checkout is behind `main` on the forge; None when up to date, unchecked, or unreadable."""
+    if contains_ is None:
+        return None
+    log.info('reading `main` on the forge')
+    remote_main = forge.main()
+    if not remote_main:
+        return None
+    try:
+        up_to_date = contains_(remote_main)
+    except ForgeError as exc:
+        log.warning('not saying whether this checkout is behind `main`: %s', exc)
+        return None
+    if up_to_date:
+        return None
+    how = (
+        '`jj git fetch && jj rebase -b @ -d main`'
+        if jj
+        else 'fetch and update to `main` before running dispatch commands'
+    )
+    return f'This checkout is behind `main` ({remote_main[:12]}): {how} (dispatch.md §1)'
+
+
 def status(
-    forge: StatusForge, session: str | None, now: datetime, workspaces: Callable[[], Sequence[str]], built: Products
+    forge: StatusForge,
+    session: str | None,
+    now: datetime,
+    workspaces: Callable[[], Sequence[str]],
+    built: Products,
+    contains: Callable[[str], bool] | None = None,
+    *,
+    jj: bool = True,
 ) -> Status:
     """What `session` holds, each dispatch a line, and what nobody does.
 
-    `workspaces` lists this machine's `jj` workspaces, and `built` is where its dispatches' directories are.
+    `workspaces` lists this machine's `jj` workspaces, `built` is where its
+    dispatches' directories are, and `contains`, where given, says whether this
+    checkout contains a commit of `CODE`.
     """
+    stale = _stale(forge, contains, jj=jj)
     log.info('reading the claims')
     # A closed issue may carry a live dispatch: a merge by hand closes it, and leaves the claim.
     claims = ledger.claims(forge, closed=True)
@@ -356,4 +450,4 @@ def status(
     log.info('reading when the holder of each other claim gave a sign last')
     nobodys += _claims(forge, claims, session, now)
     nobodys += _left(claims, workspaces, built)
-    return Status(session, tuple(held), tuple(nobodys))
+    return Status(session, tuple(held), tuple(nobodys), stale)

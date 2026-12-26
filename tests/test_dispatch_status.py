@@ -18,12 +18,14 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from memory_forge import MemoryForge
+from memory_forge import MemoryForge, repositories
+from memory_forge import run as run_cmd
 
+from kluster.lib import workstation
 from kluster.scripts.dispatch import brief, claim, cli, forge, holds, ready, signs
 from kluster.scripts.dispatch.forge import CODE, LEDGER, MAIN, QUEUE, Bucket, Deploy, Gh, PullRequest, Update
 from kluster.scripts.dispatch.products import Products
-from kluster.scripts.dispatch.status import UNTENDED, Status, status
+from kluster.scripts.dispatch.status import UNTENDED, Status, contains, status
 
 MINE, THEIRS = 'session-a', 'session-b'
 LABELS = ('area/ops', 'kind/task')
@@ -89,13 +91,19 @@ def on() -> MemoryForge:
 
 
 def _status(
-    on: MemoryForge, session: str | None = MINE, workspaces: Sequence[str] = (), built: Products = NOWHERE
+    on: MemoryForge,
+    session: str | None = MINE,
+    workspaces: Sequence[str] = (),
+    built: Products = NOWHERE,
+    contains_: Callable[[str], bool] | None = None,
+    *,
+    jj: bool = True,
 ) -> Status:
     def written(what: str) -> None:
         raise AssertionError(f'`status` wrote to the forge: {what}')
 
     on.after_write = written
-    said = status(on, session, on.clock.now, lambda: workspaces, built)
+    said = status(on, session, on.clock.now, lambda: workspaces, built, contains_, jj=jj)
     on.after_write = None
     return said
 
@@ -424,6 +432,114 @@ def test_a_checkout_that_is_no_jj_repository_is_still_told_what_the_session_hold
     assert status(on, MINE, on.clock.now, workspaces, NOWHERE) == _status(on)
 
 
+# -- stale checkout -----------------------------------------------------------
+
+
+def test_a_checkout_behind_main_warns_on_its_first_line(on: MemoryForge) -> None:
+    on.main_head = HEAD
+
+    held = _status(on, MINE, contains_=lambda _: False, jj=True)
+    empty = _status(on, THEIRS, contains_=lambda _: False, jj=True)
+    plain_git = _status(on, THEIRS, contains_=lambda _: False, jj=False)
+    current = _status(on, MINE, contains_=lambda _: True, jj=True)
+
+    assert held.stale is not None
+    assert HEAD[:12] in held.stale
+    assert '`jj git fetch && jj rebase -b @ -d main`' in held.stale
+    assert str(held).splitlines()[0] == held.stale
+
+    assert empty.stale == held.stale
+    assert str(empty).splitlines() == [empty.stale, f'Session {THEIRS} holds nothing, and nothing waits for anybody.']
+
+    assert plain_git.stale is not None
+    assert HEAD[:12] in plain_git.stale
+    assert '`jj ' not in plain_git.stale
+    assert 'fetch' in plain_git.stale and '`main`' in plain_git.stale
+    assert str(plain_git).splitlines()[0] == plain_git.stale
+
+    assert current.stale is None
+
+
+def test_an_unreadable_checkout_skips_the_stale_warning_without_failing(on: MemoryForge) -> None:
+    on.main_head = HEAD
+
+    def unreadable(_commit: str) -> bool:
+        raise forge.ForgeError('`git rev-parse --verify HEAD` failed: not a git repository')
+
+    assert _status(on, MINE, contains_=unreadable) == _status(on)
+
+
+def test_contains_reports_ancestry_in_a_git_checkout_and_refuses_outside_a_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remote, _ = repositories(tmp_path, monkeypatch)
+    repo = remote.other
+    base = remote.ref('main')
+
+    assert contains(repo, base) is True
+
+    _ = run_cmd(repo, 'git', 'checkout', '-q', '-b', 'sibling')
+    _ = (repo / 'sibling.txt').write_text('sibling\n')
+    _ = run_cmd(repo, 'git', 'add', '--', 'sibling.txt')
+    _ = run_cmd(repo, 'git', 'commit', '-q', '-m', 'sibling')
+    sibling = run_cmd(repo, 'git', 'rev-parse', 'HEAD').strip()
+
+    _ = run_cmd(repo, 'git', 'checkout', '-q', 'main')
+    _ = (repo / 'local.txt').write_text('local\n')
+    _ = run_cmd(repo, 'git', 'add', '--', 'local.txt')
+    _ = run_cmd(repo, 'git', 'commit', '-q', '-m', 'local')
+    head = run_cmd(repo, 'git', 'rev-parse', 'HEAD').strip()
+
+    assert contains(repo, head) is True
+    assert contains(repo, base) is True
+    assert contains(repo, sibling) is False
+    assert contains(repo, '0' * 40) is False
+
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    with pytest.raises(forge.ForgeError):
+        _ = contains(outside, base)
+
+
+def test_contains_reads_a_jj_checkout_without_snapshotting_the_working_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remote, checkout = repositories(tmp_path, monkeypatch)
+    base = remote.ref('main')
+    ahead = remote.commit('main', 'remote.txt', 'ahead\n')
+
+    assert contains(checkout, base) is True
+
+    _ = (checkout / 'local.txt').write_text('local\n')
+    _ = run_cmd(checkout, 'jj', 'commit', '-m', 'local')
+    local_head = run_cmd(
+        checkout, 'jj', '--ignore-working-copy', 'log', '-r', '@-', '--no-graph', '-T', 'commit_id'
+    ).strip()
+
+    _ = run_cmd(checkout, 'jj', 'new', base)
+    _ = (checkout / 'side.txt').write_text('side\n')
+    _ = run_cmd(checkout, 'jj', 'commit', '-m', 'side')
+    sibling = run_cmd(
+        checkout, 'jj', '--ignore-working-copy', 'log', '-r', '@-', '--no-graph', '-T', 'commit_id'
+    ).strip()
+    _ = run_cmd(checkout, 'jj', 'new', local_head)
+
+    _ = (checkout / 'unsnapshotted.txt').write_text('dirty\n')
+    assert (
+        run_cmd(checkout, 'jj', '--ignore-working-copy', 'log', '-r', '@', '--no-graph', '-T', 'empty').strip()
+        == 'true'
+    )
+
+    assert contains(checkout, local_head) is True
+    assert contains(checkout, base) is True
+    assert contains(checkout, sibling) is False
+    assert contains(checkout, ahead) is False
+    assert (
+        run_cmd(checkout, 'jj', '--ignore-working-copy', 'log', '-r', '@', '--no-graph', '-T', 'empty').strip()
+        == 'true'
+    )
+
+
 # -- the command --------------------------------------------------------------
 
 
@@ -456,3 +572,21 @@ def test_a_reading_command_asks_for_each_thing_once(monkeypatch: pytest.MonkeyPa
 
     assert (gh.main(), gh.main()) == ('tip', 'tip')
     assert len(asked) == 1
+
+
+def test_dispatch_status_cli_warns_when_the_checkout_is_behind_main(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    remote, checkout = repositories(tmp_path, monkeypatch)
+    tip = remote.commit('main', 'ahead.txt', 'ahead\n')
+    on = MemoryForge(main_head=tip)
+    monkeypatch.setenv(cli.SESSION, MINE)
+    monkeypatch.setattr(cli, 'Gh', lambda *, once=False: on)
+    monkeypatch.setattr(workstation, 'repo_root', lambda: checkout)
+    monkeypatch.setattr(cli.products, 'Products', lambda: NOWHERE)
+
+    assert cli.main(['status']) == cli.DONE
+
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert tip[:12] in first_line
+    assert '`jj git fetch && jj rebase -b @ -d main`' in first_line

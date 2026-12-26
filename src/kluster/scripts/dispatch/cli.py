@@ -21,7 +21,7 @@ Run from the dispatcher's checkout, `push` from the workspace its work is in,
 under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on `PATH`.
 `claim`, `abandon`, `merge`, `hold`, `say` and `listen` name the dispatcher by
 `DISPATCH_SESSION`, which the session sets to a text of its own, and refuse
-without it, while `status` says then only what nobody does. Every command that
+without it, while `status` says then nothing of what the session holds. Every command that
 asks a model gate (`gates/`) asks with the key the register files for them, and
 nothing else here reads it: today `gates` and `gates calibrate`, and `claim`,
 which asks about the brief. docs/framework/dispatch.md is the protocol.
@@ -57,12 +57,12 @@ from . import (
     push,
     record,
     serialized,
+    status,
     train,
 )
 from .forge import CODE, LEDGER, ForgeError, Gh, Wait
 from .gates import appeal, calibrate, calibration, cases, comment, gate, harvest, model, run
 from .gates.forge import GateGh
-from .status import status
 
 log = logging.getLogger(__name__)
 
@@ -95,8 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
         'status',
         help='say what this session holds and the next command of each, and what nobody does',
         description=(
-            'Say where each dispatch of this session stands, with the next command, and then what waits for anybody. '
-            'It writes nothing (dispatch.md §1).'
+            'Warn when this checkout is behind main, say where each dispatch of this session stands, with the next '
+            'command, and then what waits for anybody. It writes nothing (dispatch.md §1).'
         ),
     )
     filing_ = commands.add_parser(
@@ -439,8 +439,19 @@ def _run(args: argparse.Namespace) -> int:
         named = session if SESSION_NAME.fullmatch(session) is not None else None
         if named is None:
             log.warning('%s is %r, which names no session, so nothing is said of what this one holds', SESSION, session)
-        here = hooks.Jj(workstation.repo_root()).workspaces
-        print(status(Gh(once=True), named, Wait().now(), here, products.Products()))
+        root = workstation.repo_root()
+        here = hooks.Jj(root).workspaces
+        print(
+            status.status(
+                Gh(once=True),
+                named,
+                Wait().now(),
+                here,
+                products.Products(),
+                lambda commit: status.contains(root, commit),
+                jj=(root / '.jj').exists(),
+            )
+        )
         return DONE
     if SESSION_NAME.fullmatch(session) is None:
         log.error(
