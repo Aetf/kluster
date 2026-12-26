@@ -27,7 +27,8 @@ from kluster import conventions
 from kluster.components.dns.base import overlay_label
 from kluster.components.dns.resolver import ResolverConfiguration
 from kluster.components.dns.rewrites import overlay_rewrites, user_rules
-from kluster.providers import adguard, configured
+from kluster.providers import adguard
+from kluster.providers.adguard import configuration
 
 LB_ADDRESS = '203.0.113.10'
 LB_ADDRESS_V6 = '2001:db8::10'
@@ -37,7 +38,11 @@ API_TOKEN = 'a-zones-token'
 ZONE = 'cloudflare:index/zone:Zone'
 DNSSEC = 'cloudflare:index/zoneDnssec:ZoneDnssec'
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
+CLOUDFLARE_PROVIDER = 'pulumi:providers:cloudflare'
 RESOLVER_CONFIGURATION = ResolverConfiguration.__pulumi_type__
+
+#: The provider every zone is declared through, by its logical name.
+ZONES_PROVIDER = f'{conventions.CLUSTER_NAME}-cloudflare'
 
 
 def _dynamic_type(cls: type[Any]) -> str:
@@ -219,10 +224,6 @@ def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_it
         assert addresses == (balancer if zone in APEX.zones else set()), zone
 
 
-def overlay_record(stack: AppliedPhysical, zone: str, member: str) -> dict[str, Any]:
-    return records_of(stack, zone)[f'{zone}-{overlay_label(member)}.{conventions.OVERLAY_LABEL}-a']
-
-
 def test_the_overlay_block_is_the_roster_and_reaches_across_no_reference(stack: AppliedPhysical) -> None:
     """Names and addresses alike come from the roster, which is code.
 
@@ -231,18 +232,14 @@ def test_the_overlay_block_is_the_roster_and_reaches_across_no_reference(stack: 
     block is known while previewing, and a `physical` that has never run costs
     it nothing.
     """
-    member = 'Aetf-Arch-Homelab'
-
+    prefix, suffix = f'{conventions.ZONE_PRIMARY}-', f'.{conventions.OVERLAY_LABEL}-a'
     published = {
-        name.removeprefix(f'{conventions.ZONE_PRIMARY}-').removesuffix(f'.{conventions.OVERLAY_LABEL}-a')
-        for name in records_of(stack, conventions.ZONE_PRIMARY)
-        if name.endswith(f'.{conventions.OVERLAY_LABEL}-a')
+        name.removeprefix(prefix).removesuffix(suffix): record['content']
+        for name, record in records_of(stack, conventions.ZONE_PRIMARY).items()
+        if name.endswith(suffix)
     }
 
-    assert published == {overlay_label(entry.name) for entry in conventions.overlay.ROSTER}
-    assert overlay_record(stack, conventions.ZONE_PRIMARY, member)['content'] == str(
-        conventions.overlay.member(member).address
-    )
+    assert published == {overlay_label(entry.name): str(entry.address) for entry in conventions.overlay.ROSTER}
 
 
 def test_the_overlay_block_is_declared_in_the_primary_zone_alone(stack: AppliedPhysical) -> None:
@@ -400,11 +397,14 @@ def test_no_resource_declares_a_credential_or_a_stamp(stack: AppliedPhysical) ->
 
     The login is the provider's, read in `configure`; the two stamps are added
     by `check` in the plugin's process. A resource that carried either would
-    put it in state on both instances.
+    put it in state on both instances. So a resource declares where its
+    instance is, the sections a converge writes and the provider the SDK
+    pickles, and nothing under any other name.
     """
+    where = {configuration.INSTANCE, configuration.ENDPOINT, configuration.SETUP_ENDPOINT, configuration.LISTEN}
     for resolver in conventions.gateway.RESOLVERS:
         inputs = resource(stack, resolver)
-        assert not {'username', 'password', configured.SESSION, configured.PROVIDER_VERSION} & set(inputs)
+        assert set(inputs) - where - {'__provider'} == set(configuration.PROPERTIES)
 
 
 def test_the_rule_list_is_rendered_from_the_censuses(stack: AppliedPhysical) -> None:
@@ -552,13 +552,11 @@ def test_every_zone_and_record_is_signed_by_one_explicit_provider(stack: Applied
     owns. Every record and every DNSSEC state below inherits it through its
     zone, and none of them names it.
     """
-    zone_provider = f'{conventions.CLUSTER_NAME}-cloudflare'
-
     signed = [d for d in stack.declared if d.typ.startswith('cloudflare:index/')]
 
     assert signed, 'the program declared no Cloudflare resources at all'
     for declaration in signed:
-        assert zone_provider in declaration.provider, f'{declaration.name} is not signed by the zones provider'
+        assert ZONES_PROVIDER in declaration.provider, f'{declaration.name} is not signed by the zones provider'
 
 
 def test_the_zones_token_is_read_where_that_provider_is_built(stack: AppliedPhysical) -> None:
@@ -569,7 +567,7 @@ def test_the_zones_token_is_read_where_that_provider_is_built(stack: AppliedPhys
     ambient configuration this repository has removed everywhere else, and an
     unqualified key cannot be mistaken for one.
     """
-    built = stack.of_type('pulumi:providers:cloudflare')[0].inputs
+    built = stack.inputs_of(ZONES_PROVIDER, CLOUDFLARE_PROVIDER)
     assert built['apiToken']['value'] == API_TOKEN
     assert ':' not in conventions.CLOUDFLARE_API_TOKEN
 

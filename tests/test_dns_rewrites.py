@@ -48,8 +48,6 @@ from kluster.conventions.routes import (
 )
 from kluster.providers.adguard import Client
 
-ROUTE = Exposure(routes=(Route(host='photos', internet=PROXIED, lan=REWRITE, zones=('ucw.phd',)),))
-
 #: The two VIPs, written out: what a home client is answered with is the
 #: thing under test, so it is stated rather than read back from the pool.
 LAN_VIP = ('192.168.71.1', 'fd1a:665f:8bcb:71::1')
@@ -297,6 +295,11 @@ def test_each_shape_is_rewritten_at_the_vip_of_the_gateway_it_sets() -> None:
     port's VIP host is rewritten in the primary. A row on
     `internet` alone, an apex, a heard side and a held row publish none, and
     neither does a VIP host that a held row stands on.
+
+    Each name is answered with both families of its VIP. AdGuard answers the
+    other family of a rewritten name with an empty response rather than
+    forwarding it, so a v4-only rewrite would leave the name with no IPv6
+    address for a home client.
     """
     census = [
         Exposure(routes=(Route('www', internet=PROXIED),)),
@@ -370,22 +373,6 @@ def test_rows_that_share_a_host_publish_one_rewrite() -> None:
         Rewrite(domain='syncapi.unlimited-code.works', answer=conventions.LAN_POOL.default_vip.v4),
         Rewrite(domain='syncapi.unlimited-code.works', answer=conventions.LAN_POOL.default_vip.v6),
     )
-
-
-def test_both_families_are_rewritten() -> None:
-    """A home client asking for AAAA gets the VIP's ULA, not an empty answer.
-
-    AdGuard answers the other family of a rewritten name with an empty
-    response rather than forwarding it, so a v4-only rewrite leaves the name
-    with no IPv6 address for a home client.
-    """
-    entries = rewrites([ROUTE])
-
-    assert {entry.answer for entry in entries} == {
-        conventions.LAN_POOL.default_vip.v4,
-        conventions.LAN_POOL.default_vip.v6,
-    }
-    assert {entry.record_type for entry in entries} == {'A', 'AAAA'}
 
 
 @pytest.mark.parametrize('held', [False, True], ids=['cut', 'held'])
