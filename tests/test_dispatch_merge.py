@@ -77,7 +77,8 @@ class World:
         asked = Asked.of(PULL, self.reviewed, remains=remains, operator_word=word, past=past)
         repository = repository or Jj(self.checkout)
         merge.queue(self.forge, repository, asked, session)
-        out = train.land(self.forge, repository, session, pull=PULL, wait=self.forge.clock.wait(), built=self.built)
+        wait = self.forge.clock.wait()
+        out = train.land(self.forge, repository, session, pull=PULL, wait=wait, built=self.built, rules={})
         if PULL in out:
             raise LeftOut(out[PULL])
         return self.forge.pull_request(PULL)
@@ -1099,7 +1100,8 @@ def test_a_close_out_that_dies_after_any_write_is_finished_by_another_session_wi
         # What a dispatch has on disk is named for removal once it has ended, and not as its issue closes.
         assert any(WORKSPACE in f.about for f in found) == (not world.dispatches())
         try:
-            _ = train.land(world.forge, elsewhere, ELSEWHERE, wait=world.forge.clock.wait(), built=built_there)
+            wait = world.forge.clock.wait()
+            _ = train.land(world.forge, elsewhere, ELSEWHERE, wait=wait, built=built_there, rules={})
         except Died:
             continue
         break

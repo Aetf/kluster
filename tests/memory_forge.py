@@ -746,7 +746,9 @@ class World:
         """Land the queue, and stay for the member `asked`; why each member that did not land did not, by its name."""
         pull = self.members[asked].number if asked is not None else None
         checkout = repository or Jj(self.checkout)
-        out = train.land(self.forge, checkout, session, pull=pull, wait=self.forge.clock.wait(), built=self.built)
+        wait = self.forge.clock.wait()
+        # Its `main` holds none of the modules a landing judges by.
+        out = train.land(self.forge, checkout, session, pull=pull, wait=wait, built=self.built, rules={})
         return {name: out[member.number] for name, member in self.members.items() if member.number in out}
 
     def elsewhere(self, name: str = 'elsewhere') -> Path:

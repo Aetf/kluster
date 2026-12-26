@@ -13,6 +13,7 @@ commits are by the accounts a case names. What one pull request does alone is
 from __future__ import annotations
 
 import logging
+import shutil
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -299,11 +300,11 @@ def _land_by(world: World, rules: Mapping[str, str]) -> dict[int, str]:
     return train.land(world.forge, checkout, SESSION, wait=wait, built=world.built, rules=rules)
 
 
-def _rule(world: World, text: str, name: str = 'train.py') -> dict[str, str]:
+def _rule(world: World, text: str) -> dict[str, str]:
     """`main` gets a module of the lander that reads `text`; the rules it has then."""
     remote = world.forge.remote
     assert remote is not None
-    path = f'{merge.PACKAGE}/{name}'
+    path = f'{merge.PACKAGE}/train.py'
     (remote.other / path).parent.mkdir(parents=True, exist_ok=True)
     moved = remote.commit('main', path, text)
     checkout = Jj(world.checkout)
@@ -375,9 +376,16 @@ def test_a_command_run_from_a_checkout_behind_main_takes_nothing_out_and_its_las
 
 
 def test_a_lander_goes_on_while_main_has_the_rules_it_loaded_whatever_else_moved(world: World) -> None:
-    for module in Path(merge.__file__).parent.glob('*.py'):
-        _ = _rule(world, module.read_text(), module.name)
-    _ = _rule(world, 'the gates are asked by no landing\n', 'gates/gate.py')
+    remote, here = world.forge.remote, Path(merge.__file__).parents[4]
+    assert remote is not None
+    _ = shutil.copytree(
+        here / merge.PACKAGE, remote.other / merge.PACKAGE, ignore=shutil.ignore_patterns('__pycache__')
+    )
+    for path in merge.BESIDE:
+        (remote.other / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = shutil.copyfile(here / path, remote.other / path)
+    _ = run(remote.other, 'git', 'add', '-A')
+    _ = remote.commit('main', 'src/kluster/main.py', 'no landing judges by this\n')
     world.add(A)
     _ran(world)
     world.queue(A)

@@ -81,9 +81,10 @@ _SHA = re.compile(r'(?<![0-9a-f])[0-9a-f]{12,40}(?![0-9a-f])')
 REMAINS = 'What remains:'
 #: The file a landing locks (`Jj.alone`), in a directory where neither `jj` nor `git` tracks anything.
 LOCK = 'kluster-dispatch-merge.lock'
-#: Where the rules of a landing are in the repository: the modules right in this package. No package below it holds
-#: one, since a landing asks no model gate.
+#: Where the rules of a landing are in the repository: this package with all below it, and beside it what names the
+#: labels, the account and the marker by which a hold, a bump and the alert of a failed deploy are told on the forge.
 PACKAGE = 'src/kluster/scripts/dispatch'
+BESIDE = ('src/kluster/conventions/forge.py', 'src/kluster/scripts/alert.py')
 #: A commit's id and its change id, in `git log --format=raw`, whose message lines alone are indented.
 _COMMIT = re.compile(r'^commit ([0-9a-f]{40})', re.M)
 _CHANGE = re.compile(r'^change-id (\S+)', re.M)
@@ -104,13 +105,15 @@ AS_GIT_SHIPS = tuple(
 
 
 def rules() -> dict[str, str]:
-    """The rules this process judges by: git's id of each module in this package, by its file's name, as it is on disk.
+    """The rules this process judges by: git's id of each module of `PACKAGE` and `BESIDE`, by its path, as on disk.
 
     Read as a command starts, they are what it loaded. Later the checkout may
     have been moved under it.
     """
-    read = {module.name: module.read_bytes() for module in Path(__file__).parent.glob('*.py')}
-    return {name: hashlib.sha1(b'blob %d\0' % len(text) + text).hexdigest() for name, text in read.items()}
+    root = Path(__file__).parents[4]
+    modules = [*(root / PACKAGE).rglob('*.py'), *(root / path for path in BESIDE)]
+    read = {str(module.relative_to(root)): module.read_bytes() for module in modules}
+    return {path: hashlib.sha1(b'blob %d\0' % len(text) + text).hexdigest() for path, text in read.items()}
 
 
 class StackUntold(Exception):
@@ -341,9 +344,10 @@ class Jj:
         return self._run('log', '-r', f'{MAIN}@origin', '--no-graph', '-T', 'commit_id').strip()
 
     def rules(self, commit: str) -> dict[str, str]:
-        listed = self._git('ls-tree', '--full-tree', '--format=%(objectname) %(path)', commit, f'{PACKAGE}/')
+        shape = '--format=%(objectname) %(path)'
+        listed = self._git('ls-tree', '-r', '--full-tree', shape, commit, PACKAGE, *BESIDE)
         held = (line.split(' ', 1) for line in listed.splitlines())
-        return {Path(path).name: blob for blob, path in held if path.endswith('.py')}
+        return {path: blob for blob, path in held if path.endswith('.py')}
 
     def contains(self, commit: str, ancestor: str) -> bool:
         return self._git('merge-base', ancestor, commit, answers=(0, 1)).strip() == ancestor

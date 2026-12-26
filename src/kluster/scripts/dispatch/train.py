@@ -219,8 +219,8 @@ class _Lander:
     session: str
     wait: Wait
     built: products.Products
-    #: The rules this run judges by (`merge.rules`); None compares them with nothing.
-    rules: Mapping[str, str] | None = None
+    #: The rules this run judges by (`merge.rules`).
+    rules: Mapping[str, str]
     #: Whether the queue has been read.
     read: bool = False
     #: The commit of `main` this round builds on.
@@ -362,13 +362,11 @@ class _Lander:
 
     def _same_rules(self) -> None:
         """Raise `Stopped` where `main`, as it was last fetched, has other rules than this run judges by."""
-        if self.rules is None:
-            return
         there = self.repository.rules(self.main)
         differ = sorted(name for name in {*there, *self.rules} if there.get(name) != self.rules.get(name))
         if differ:
             raise Stopped(
-                f'`main` has another `dispatch` than this landing runs ({", ".join(differ)}), so it judges nothing '
+                f'`main` has other rules than this landing runs ({", ".join(differ)}), so it judges nothing '
                 'more, and what waits is still queued. Bring this checkout to `main` (dispatch.md §2 rule 5), and '
                 'start `dispatch merge --land` again'
             )
@@ -791,7 +789,7 @@ def land(
     pull: int | None = None,
     wait: Wait | None = None,
     built: products.Products,
-    rules: Mapping[str, str] | None = None,
+    rules: Mapping[str, str],
 ) -> dict[int, str]:
     """Land what is in the queue, close out what of it has merged, and follow the deploy; what did not land, with why.
 
@@ -803,12 +801,11 @@ def land(
     One landing moves the queue at a time on a machine, and none holds
     another off while it waits for a deploy. `built` is where a close-out
     finds the directory of each dispatch it ends. `rules` are those this
-    process judges by (`merge.rules`), read as it started; with none given,
-    it does not ask whether `main` has others. Raises `Stopped` where `main`
-    has others while a pull request waits, where a call goes on failing, and,
-    with everything else done, where the queue holds what this could not move
-    for another reason than a hold, a close-out is owed, or the deploy did not
-    succeed.
+    process judges by (`merge.rules`), read as it started. Raises `Stopped`
+    where `main` has others while a pull request waits, where a call goes on
+    failing, and, with everything else done, where the queue holds what this
+    could not move for another reason than a hold, a close-out is owed, or the
+    deploy did not succeed.
     """
     wait = wait or Wait()
     chain = Chain(forge, repository, wait)

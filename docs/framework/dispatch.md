@@ -1285,23 +1285,24 @@ starts afresh:
 
     **A landing judges by the rules `main` has, or stops.** A process goes
     on by the code it started with, whatever has landed since, and a
-    checkout may be behind. So a landing compares the modules of
-    `src/kluster/scripts/dispatch/`, as it loaded them, with those of the
-    `main` it has just fetched. It does so each time it reads the members,
-    before it leaves one out, and again right before `main` moves. Where
-    they differ, it judges nothing more. What waits stays queued, a train
-    stands as it was pushed, and the command exits non-zero. Its last line
-    says to bring the checkout to `main` (rule 5) and to start the landing
-    again, which also follows a deploy that this one left.
+    checkout may be behind. So a landing compares what it judges by, as it
+    loaded it, with the `main` it has just fetched: the modules of
+    `src/kluster/scripts/dispatch/`, and the two beside it that name what a
+    hold, a bump and a failed deploy are told by (`merge.BESIDE`). It does
+    so each time it reads the members, before it leaves one out, and again
+    right before `main` moves. Where they differ, it judges nothing more.
+    What waits stays queued, a train stands as it was pushed, and the
+    command exits non-zero. Its last line says to bring the checkout to
+    `main` (rule 5) and to start the landing again, which also follows a
+    deploy that this one left.
 
-    Nothing else that moved ends a landing. The model gates below that
-    directory judge nothing here. What a landing takes from the rest of
-    the tree is the names of things on the forge, which are right when the
-    forge has them and not when `main` does, and the pins of the tools it
-    runs. Queueing compares nothing, since the landing makes its checks
-    again. Closing out compares nothing either, as what it ends has landed.
-    A train lands in one move, so a member above one that changes the rules
-    lands by those `main` had before it.
+    Nothing else that moved ends a landing. Queueing compares nothing, since
+    the landing makes its checks again, but for one: what a branch is built
+    on is found as it is queued, by the rules of the checkout that queues
+    it, and the landing takes it from the ready record. Closing out compares
+    nothing either, as what it ends has landed. A train lands in one move,
+    so a member above one that changes the rules lands by those `main` had
+    before it.
 
     A checkout that is ahead of `main` stops as one behind it does. So a
     defect of the lander that keeps its own repair from landing is one for
