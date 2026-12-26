@@ -7328,6 +7328,56 @@ contract the issues and the Home Assistant side are built against:
     先做：看登录服务是否在运行、日志里报什么错。
     5 分钟内 12 次错误 · 14:05 开始 · GateCheckErrors
     ```
+-   **What a deploy that waits for its reviewer changes.** Where the
+    preview of `physical` plans a resource step, whose apply waits for
+    the reviewer (ci.md §3), `stack-plan` writes the digest of the plan as
+    one annotation of the job `plan-physical`, titled `the physical plan`.
+    A public repository's annotations are read with no permission beyond
+    it, at `repos/Aetf/kluster/check-runs/<job>/annotations`. The digest
+    stands in a push of the form above where an alert has its subjects and
+    its meaning. The push adds the lines after them. It says in this order:
+
+    -   how many resources the plan changes by each operation, with
+        `被删除或替换的资源，里面的数据可能会丢` on the next line where
+        it deletes or replaces one;
+    -   each of those resources, by its type and name, a line for each
+        operation on each type: deletes, then replacements, then the
+        rest;
+    -   after `这次推送：`, what the push that started the run carries,
+        each pull request by its number and the title of its last
+        commit; past the fifth, by the number alone. The plan is against the state, so what it
+        changes can be an earlier push's: one whose run a newer push
+        replaced, or whose approval was refused.
+
+    It holds no value of a property and no address, since the annotation
+    is as public as the run. It is plain text, and each title in it is its
+    author's. A phone reads a push's message as HTML, so what pushes the
+    digest escapes it first. It is at most 1000 characters
+    (`kluster.scripts.stack_plan.digest`): a longer one leaves resources
+    out from the end of the list, so updates go first and deletes last,
+    and one line counts them. So it never reaches the 4096 characters at
+    which the runner cuts an annotation, and it fits a push, which is at
+    most 4096 bytes whole. The run's log has the whole plan.
+
+    **The digest is of the stack, and not of all that an approval does.**
+    Where Kubernetes is behind its pin (§2.9), the same approval first
+    upgrades it, and the digest does not say so: a bump of
+    `versions:kubernetes` reads as updates of `ConfigurationApply`. A push
+    that carries the digest names the upgrade beside it, from the run's job
+    `kubernetes-issue`, which is skipped where none is due.
+
+    A digest that could not be written fails nothing, and the run waits as
+    it would have; a push that finds none says to read the run. A run that
+    waits for Kubernetes alone has none, since its plan changes no resource.
+
+    ```text
+    节点和网关要改：替换 1 个、更新 2 个
+    被删除或替换的资源，里面的数据可能会丢
+    替换 Instance：kluster-cp2
+    更新 ConfigurationApply：kluster-cp1-config、kluster-cp2-config
+    这次推送：
+    #1612 physical: kluster-cp2 boots from a larger volume
+    ```
 -   **alertmanager's post to the issue receiver.** The issue receiver,
     `alertmanager-to-github` (`kluster.components.monitoring.issues`),
     runs in `monitoring` and writes the ops repo's issues as the alerts

@@ -46,7 +46,7 @@ def refused(plan: str) -> list[str]:
         operations = cast('dict[str, object]', resource).get('steps') if isinstance(resource, dict) else None
         if not isinstance(operations, list) or not operations:
             raise Refused(f'the saved plan does not say what it allows {urn}')
-        if _default_provider(urn):
+        if default_provider(urn):
             continue
         found += [
             f'{operation} {urn}' + (' (a left-over old copy)' if operation == pulumi_engine.OLD_COPY_DELETE else '')
@@ -56,7 +56,7 @@ def refused(plan: str) -> list[str]:
     return found
 
 
-def _default_provider(urn: str) -> bool:
+def default_provider(urn: str) -> bool:
     """The engine's own reading, by type and name (`IsDefaultProvider`, sdk/go/common/providers/reference.go)."""
     *_, types, name = urn.split('::', 3)
     return types.startswith('pulumi:providers:') and name.startswith('default')

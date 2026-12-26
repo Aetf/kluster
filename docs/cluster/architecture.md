@@ -879,6 +879,11 @@ delivery.** The payload convention carries it, as
 -   **`heartbeat`**: nothing, since it is a check-in. Neither a push
     nor an issue.
 
+Rule (2026-12-24): **a deploy that waits for its reviewer is no alert.**
+Nothing is wrong, so it has no tier, no playbook and no alert's issue. It
+is asked for on the ledger (ci.md §3). What the waiting plan changes is
+written by the chain, in the words of a push (operations.md §4).
+
 **An alert is `urgent` only by the operator's ruling**, which each
 rule records as its tier where it is declared
 (`kluster.components.monitoring.rules`, for the cluster's), so that is
