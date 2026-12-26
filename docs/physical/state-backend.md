@@ -1013,17 +1013,18 @@ added to a list is part of the list's refreshed state (rfc-006 §4.1).
     dump of the same form through the stack's delete hook (§1).
 -   **Retention, explicit: STANDARD class — daily, kept 30 days —
     enforced by a B2 lifecycle rule on the prefix** (storage.md §4),
-    not by the uploader. The `state-backend` stack declares the bucket
-    with the rule, protected, and the rule converges in place in both
-    directions: a rule changed by hand is a difference the next `plan`
-    names and the next `up` puts back, with the box left serving. That
-    keeps
-    the box's key free of delete/prune capability (the H4
-    discipline), and it is what gives retired encryption keys a
-    definite end of life (below). The state table's own retention rule
-    (§2) expires a row only once two dump periods have passed since it
-    was written, so a row a prune takes is in the dumps for those 30
-    days.
+    not by the uploader. The same rule cancels an upload in parts that is
+    still unfinished a day after it started: its parts are in no listing
+    of objects, and are stored and paid for until something cancels it.
+    The `state-backend` stack declares the bucket with the rule,
+    protected, and the rule converges in place in both directions: a rule
+    changed by hand is a difference the next `plan` names and the next
+    `up` puts back, with the box left serving. That keeps the box's key
+    free of delete/prune capability (the H4 discipline), and it is what
+    gives retired encryption keys a definite end of life (below). The
+    state table's own retention rule (§2) expires a row only once two dump
+    periods have passed since it was written, so a row a prune takes is in
+    the dumps for those 30 days.
 -   **Stale means one and a half periods.** The rule is
     `conventions.backup.max_age`, one function for every scheduled
     backup: a run that is merely late is inside the age, a run that was

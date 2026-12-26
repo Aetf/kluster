@@ -80,6 +80,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
 from kluster import conventions
+from kluster.components.backup import UNFINISHED_UPLOAD_DAYS
 from kluster.components.state_backend.hooks import Replacement
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import committed, render, settings
@@ -445,6 +446,10 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
                     file_name_prefix=f'{settings.B2_PREFIX}/',
                     days_from_uploading_to_hiding=settings.B2_RETENTION_DAYS,
                     days_from_hiding_to_deleting=1,
+                    # A dump of some size goes up in parts. Those that a killed run
+                    # leaves are found by a listing alone, which the box's key may not
+                    # make, so they are the bucket's to end.
+                    days_from_starting_to_canceling_unfinished_large_files=UNFINISHED_UPLOAD_DAYS,
                 )
             ],
             # A bucket's name is unique across all of B2, which refuses a

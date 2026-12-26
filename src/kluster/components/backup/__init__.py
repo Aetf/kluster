@@ -112,7 +112,8 @@ READER_CAPABILITIES: tuple[str, ...] = ('listFiles', 'readFiles')
 
 #: Unfinished large files are the invisible half of an object-storage bill: a
 #: multipart upload killed mid-flight bills for its parts forever and appears
-#: in no listing. A day is far longer than any mover's retry window.
+#: in no listing of files. A day, the least B2 takes, is far longer than any
+#: uploader's retry window.
 UNFINISHED_UPLOAD_DAYS = 1
 
 
