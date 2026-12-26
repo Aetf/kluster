@@ -392,7 +392,7 @@ class Gh(dispatch_forge.Gh):
         # over the time a run can last, and filtered here. It is not narrowed
         # by date either: GitHub lists a thousand runs of a narrowed listing
         # at most, and every run of this one, newest first.
-        since = dt.datetime.now(dt.UTC) - RUN_LIFE
+        since = self.wait.now() - RUN_LIFE
         runs: dict[int, dict[str, Any]] = {}
         for page in itertools.count(1):
             listing = f'repos/{dispatch_forge.CODE}/actions/workflows/{DEPLOY}/runs?per_page=100&page={page}'
