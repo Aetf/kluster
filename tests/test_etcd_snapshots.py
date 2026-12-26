@@ -16,7 +16,7 @@ import process_sessions
 import pulumi
 import pytest
 import pytest_asyncio
-from k8s_base_installation import Run, applied
+from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 from k8s_quantity import MIB, quantity
 
 from kluster import conventions
@@ -30,7 +30,7 @@ from kluster.components.backup.etcd import (
     TALOS_SERVICE_ACCOUNT_API_VERSION,
     EtcdSnapshots,
 )
-from kluster.conventions.schedule import ETCD_SNAPSHOT
+from kluster.conventions.schedule import ETCD_RESTORE_VERIFY, ETCD_SNAPSHOT, ScheduledJob
 from kluster.lib import etcd_backup
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, Ciphertext, PodSecurity
 from kluster.lib.state_backend import committed, settings
@@ -45,9 +45,8 @@ TALOS_SERVICE_ACCOUNT_TYPE = f'kubernetes:{TALOS_SERVICE_ACCOUNT_API_VERSION}:{T
 #: own, and its restore-verify's.
 COMPONENTS = ('kluster:backup:EtcdSnapshots', 'kluster:backup:EtcdRestoreVerify')
 
-#: The pin of the image whose `age` the restore-verify decrypts with, and where
-#: the image keeps it (`docker/etcd-age.Containerfile`).
-AGE_PIN = 'etcd-verify'
+#: Where the restore-verify's image keeps the `age` it decrypts with
+#: (`docker/etcd-age.Containerfile`).
 AGE_BINARY = '/usr/local/bin/age'
 #: The bound on one `age` run, which encrypts or decrypts a line.
 AGE_TIMEOUT = 15
@@ -77,8 +76,8 @@ def _named(run: Run, typ: str, name: str) -> list[dict[str, Any]]:
     return [it.inputs for it in run.monitor.of_type(typ) if it.inputs.get('metadata', {}).get('name') == name]
 
 
-def _pod(run: Run) -> dict[str, Any]:
-    (cronjob,) = _named(run, CRONJOB, ETCD_SNAPSHOT.cronjob)
+def _pod(run: Run, job: ScheduledJob = ETCD_SNAPSHOT) -> dict[str, Any]:
+    (cronjob,) = _named(run, CRONJOB, job.cronjob)
     return cronjob['spec']['jobTemplate']['spec']['template']['spec']
 
 
@@ -273,7 +272,9 @@ def test_a_snapshot_encrypted_as_declared_opens_with_the_identity_whose_recipien
     """
     run, identity = drilled
     cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    tool = str(image_busybox.copied(image_busybox.pinned(AGE_PIN), AGE_BINARY, cache))
+    (verify,) = _pod(run, ETCD_RESTORE_VERIFY)['containers']
+    pin = image_busybox.pinned(image_busybox.pins_of(VERSIONS_CONFIG)[verify['image']])
+    tool = str(image_busybox.copied(pin, AGE_BINARY, cache))
     recipients = _environment(run)['AGE_X25519_PUBLIC_KEY'].split(',')
     plain, sealed_file, key = tmp_path / 'snapshot.db', tmp_path / 'snapshot.db.age', tmp_path / 'identity'
     _ = plain.write_bytes(b'a snapshot of the keyspace')

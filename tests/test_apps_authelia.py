@@ -51,12 +51,16 @@ import pytest
 import pytest_asyncio
 import yaml
 from apps_authelia import (
+    CANARY_IMAGE,
     CONFIG_DATA,
     CONNECTOR_DATA,
     EXPOSURE,
     GATED,
+    IMAGE,
+    REDIS_IMAGE,
     SECRETS_DATA,
     STORAGE_KEY_DATA,
+    TARGET_IMAGE,
     WRITER_KEY_DATA,
     declare,
 )
@@ -966,22 +970,32 @@ class Placed:
     mode: int = 0o644
 
 
+#: The pin each image the portal is declared with stands for.
+PINS = {
+    str(IMAGE): 'authelia',
+    str(REDIS_IMAGE): 'authelia-redis',
+    str(CANARY_IMAGE): 'auth-canary',
+    str(TARGET_IMAGE): 'auth-canary-target',
+}
+
+
 @dataclass(frozen=True)
 class AsPod:
-    """Who a container runs as: the user and group a pod's `securityContext` states."""
+    """What a container here takes from a pod's one container: the pin its `image` stands for, and the user and group the pod's `securityContext` states."""
 
+    pin: str
     user: int
     group: int
 
     @classmethod
     def of(cls, pod: Mapping[str, Any]) -> AsPod:
+        (container,) = pod['spec']['containers']
         context = pod['spec']['securityContext']
-        return cls(int(context['runAsUser']), int(context['runAsGroup']))
+        return cls(PINS[container['image']], int(context['runAsUser']), int(context['runAsGroup']))
 
 
 def _create(
     name: str,
-    image: str,
     who: AsPod,
     argv: Sequence[str],
     files: Mapping[str, Placed],
@@ -990,7 +1004,7 @@ def _create(
     tmpfs: tuple[str, ...] = ('/tmp',),
     network: Sequence[str] = ALONE,
 ) -> None:
-    """A container of the pinned `image` running `argv`, created as `who` with every capability dropped on a read-only root, its files laid in.
+    """A container running `argv`, created as `who`, from its pinned image, with every capability dropped on a read-only root, its files laid in.
 
     `argv` takes the place of the image's entrypoint and command, as a pod's
     container's command and args do. The files are laid in before the start,
@@ -1021,7 +1035,7 @@ def _create(
             *(f'--tmpfs={path}:mode=1777' for path in tmpfs),
             *(f'--env={key}={value}' for key, value in (env or {}).items()),
             f'--entrypoint={json.dumps(argv[:1])}',
-            pulled(pinned(image)),
+            pulled(pinned(who.pin)),
             *argv[1:],
         ],
         timeout=COMMAND_TIMEOUT,
@@ -1041,7 +1055,6 @@ def _name(role: str) -> str:
 
 
 def run_pinned(
-    image: str,
     who: AsPod,
     script: str,
     files: Mapping[str, Placed],
@@ -1049,11 +1062,11 @@ def run_pinned(
     tmpfs: tuple[str, ...] = ('/tmp',),
     timeout: float = COMMAND_TIMEOUT,
 ) -> subprocess.CompletedProcess[bytes]:
-    """`script` in a container of the pinned `image`, run as `who` on a read-only root and ended by `timeout`."""
+    """`script` in a container run as `who`, from its pinned image, on a read-only root and ended by `timeout`."""
     require_podman('the configuration and the canary are run by the pinned images')
-    name = _name(image)
+    name = _name(who.pin)
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _create(name, image, who, ('sh', '-c', script), files, env=env, tmpfs=tmpfs)
+        _create(name, who, ('sh', '-c', script), files, env=env, tmpfs=tmpfs)
         return process_sessions.run(['podman', 'start', '--attach', name], timeout=timeout)
 
 
@@ -1105,7 +1118,6 @@ def case_timeout(scenarios: int) -> int:
 
 
 def in_turn(
-    image: str,
     who: AsPod,
     scenarios: Mapping[str, Scenario],
     files: Mapping[str, Placed],
@@ -1115,7 +1127,7 @@ def in_turn(
     layout: str = ':',
     directories: tuple[str, ...] = (),
 ) -> Runs:
-    """Each of `scenarios` run in turn in one container of the pinned `image`, each finding what it would find in a container to itself.
+    """Each of `scenarios` run in turn in one container run as `who`, each finding what it would find in a container to itself.
 
     `setup` runs once. Ahead of each scenario every process an earlier one
     left is killed, the scratch filesystems and `directories`, all the
@@ -1138,7 +1150,6 @@ def in_turn(
             f'echo "$status" "$(base64 -w 0 {said})" {shlex.quote(name)}',
         ]
     ran = run_pinned(
-        image,
         who,
         '\n'.join(steps),
         files,
@@ -1304,7 +1315,6 @@ def asked(portal: Recorder) -> Runs:
     users = users_file(portal)
     directory = users.rsplit('/', 1)[0]
     return in_turn(
-        'authelia',
         AsPod.of(pod_of(portal)),
         questions(users),
         {CONFIGURATION: Placed(raw_configuration(portal).encode())},
@@ -1484,7 +1494,6 @@ def served(portal: Recorder, tmp_path_factory: pytest.TempPathFactory) -> dict[s
     with process_sessions.removing(client, server, redis, timeout=COMMAND_TIMEOUT):
         _create(
             redis,
-            'authelia-redis',
             AsPod.of(pod_of(portal, 'authelia-redis')),
             [_kubelet_expanded(it, variables) for it in (*declared['command'], *declared['args'])],
             {},
@@ -1497,7 +1506,6 @@ def served(portal: Recorder, tmp_path_factory: pytest.TempPathFactory) -> dict[s
             assert running.returncode == 0, running.stderr.decode()
             _create(
                 server,
-                'authelia',
                 AsPod.of(pod_of(portal)),
                 (
                     'sh',
@@ -1514,7 +1522,6 @@ def served(portal: Recorder, tmp_path_factory: pytest.TempPathFactory) -> dict[s
             )
             _create(
                 client,
-                'auth-canary',
                 AsPod.of(canary_pod(portal)),
                 ('sh', '-c', _client_script()),
                 {},
@@ -1614,7 +1621,6 @@ def canary_runs(portal: Recorder) -> Runs:
     volume = volume_at(pod, container, script_path)
     script = config_map(portal, volume['configMap']['name'])['data'][script_path.rsplit('/', 1)[1]]
     return in_turn(
-        'auth-canary',
         AsPod.of(pod),
         {
             name: Scenario(container['command'], env={'FAKE_ANSWER': answer, 'FAKE_STATUS': str(status)})
@@ -1662,16 +1668,12 @@ def test_the_canary_fails_when_nothing_answers(canary_runs: Runs) -> None:
     assert 'auth-canary: FAILED — no answer' in out
 
 
-@pytest.mark.parametrize(
-    'image, pod, user', [('authelia-redis', 'authelia-redis', 'redis'), ('auth-canary', None, 'curl_user')]
-)
-def test_a_pod_runs_as_the_user_its_pinned_image_creates(
-    portal: Recorder, image: str, pod: str | None, user: str
-) -> None:
+@pytest.mark.parametrize('pod, user', [('authelia-redis', 'redis'), (None, 'curl_user')])
+def test_a_pod_runs_as_the_user_its_pinned_image_creates(portal: Recorder, pod: str | None, user: str) -> None:
     """The numbers a pod states are the ones the image's own user has, which owns what the image wrote for it."""
     who = AsPod.of(pod_of(portal, pod) if pod else canary_pod(portal))
 
-    done = run_pinned(image, who, f'id -u {user} && id -g {user}', {})
+    done = run_pinned(who, f'id -u {user} && id -g {user}', {})
 
     assert done.returncode == 0, done.stderr.decode()
     assert done.stdout.decode().split() == [str(who.user), str(who.group)]

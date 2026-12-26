@@ -3,10 +3,11 @@
 The rendered command runs here as the container runs it. For a connection, its
 `/bin/sh` and its `nc` are read out of the pinned image (`image_busybox`); for
 the portal's document it runs in a container of that image, whose `curl` links
-libraries of the image's own. Its `sleep` is the case's own, which makes the
-need ready, so a run goes from a need that is not ready to one that is with no
-time passing. The order is read off the registrations of a run against mocks,
-as the engine is given them.
+libraries of the image's own. The image is the one the container names, by the
+pin it is configured with (`image_busybox.pins_of`). Its `sleep` is the case's
+own, which makes the need ready, so a run goes from a need that is not ready
+to one that is with no time passing. The order is read off the registrations
+of a run against mocks, as the engine is given them.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from kluster.components.apps.database import Database
 from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.startup import Need, Store, starts_after
 from kluster.conventions.sso import Issuer
+from kluster.lib.versions import ImagePin
 
 #: The `sleep` between two attempts: it opens the port, whose bound socket is
 #: the command's standard input, and returns at once.
@@ -42,15 +44,14 @@ socket.socket(fileno=0).listen()
 """
 
 
-@pytest.fixture(name='path')
-def path_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path) -> Path:
-    """The image's applets, `sleep` replaced by `SLEEP`."""
-    files = image_busybox.extracted(
-        image_busybox.pinned('start-wait'), image_busybox.cache_directory(request.config, tmp_path_factory)
-    )
-    into = tmp_path / 'bin'
-    into.mkdir()
-    applets = image_busybox.applets(files, into)
+def image_of(wait: k8s.core.v1.ContainerArgs) -> ImagePin:
+    """The pin of the image `wait` runs in."""
+    return pinned(image_busybox.pins_of(VERSIONS_CONFIG)[cast('str', wait.image)])
+
+
+def path_of(wait: k8s.core.v1.ContainerArgs, cache: Path, into: Path) -> Path:
+    """The applets of the image `wait` runs in, laid out under `into`, `sleep` replaced by `SLEEP`."""
+    applets = image_busybox.applets(image_busybox.extracted(image_of(wait), cache), into)
     _ = (applets / 'sleep').write_text(SLEEP)
     return applets
 
@@ -65,10 +66,13 @@ def bound_fixture() -> Iterator[socket.socket]:
 
 @pytest.mark.timeout(PULL_TIMEOUT + 6 * COMMAND_TIMEOUT)
 @pytest.mark.asyncio
-async def test_a_wait_ends_once_its_need_takes_a_connection(path: Path, bound: socket.socket) -> None:
+async def test_a_wait_ends_once_its_need_takes_a_connection(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path, bound: socket.socket
+) -> None:
     host, port = cast('tuple[str, int]', bound.getsockname())
     pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     (wait,) = starts_after(Database(host=host, port=port, owner_secret='unread'))
+    path = path_of(wait, image_busybox.cache_directory(request.config, tmp_path_factory), tmp_path)
     shell, *arguments = cast('list[str]', wait.command)
 
     with bound.makefile('rb') as stdin:
@@ -133,7 +137,7 @@ async def test_a_wait_for_the_portal_outlasts_an_error_and_ends_at_the_document(
                 f'--name={name}',
                 '--network=none',
                 '--entrypoint=/bin/sh',
-                pulled(pinned('start-wait')),
+                pulled(image_of(wait)),
                 '-c',
                 BESIDE_THE_PORTAL,
                 'sh',

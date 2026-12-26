@@ -346,6 +346,14 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 #: Why these cases need podman.
 WHY = 'the server is run from the image it is pinned to, beside the database image it is pinned with'
 
+#: The pin each image the server is declared with stands for, so each container
+#: here runs the image of the pin its declaration names.
+PINS = {
+    str(IMAGE): 'splitpro',
+    str(DATABASE_IMAGE): 'splitpro-database',
+    str(DRILL_IMAGE): 'database-restore-drill',
+}
+
 #: The stop-loss on each wait for a container to start answering: the stand-in
 #: database's listener, and the server's first answer after its migrations.
 READY_TIMEOUT = 60
@@ -539,12 +547,12 @@ class Running:
 def running(declared: Recorder) -> Generator[Running]:
     """The pinned server, run as the pod runs it beside a database of the pinned database image."""
     require_podman(WHY)
-    server_image = pulled(pinned('splitpro'))
-    database_image = pulled(pinned('splitpro-database'))
     run = uuid.uuid4().hex[:12]
     stand_in, server = (f'kluster-test-splitpro-{role}-{run}' for role in ('database', 'server'))
     owner, name = owner_and_database(declared)
     pod = pod_of(declared)
+    server_image = pulled(pinned(PINS[container_of(pod)['image']]))
+    database_image = pulled(pinned(PINS[database(declared)['spec']['imageName']]))
 
     def sql(statement: str, *, as_owner: bool = False) -> str:
         """`statement`'s rows in the application's database, as the superuser or, over TCP, as the owner."""
