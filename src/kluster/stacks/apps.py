@@ -201,11 +201,7 @@ SEEDWATCH_POLICY = Policy(
     managed_categories=('动漫', '剧场版', '剧集', '电影'),
     grace_hours=24,
     interval_minutes=60,
-    # A pass tags no torrent and deletes none, and reports what it would. It
-    # is held on until the operator has compared the first report here with the
-    # legacy unit's, read before it stopped, the categories and the link counts
-    # included (cluster/migration.md §2, Wave D).
-    dry_run=True,
+    dry_run=False,
     default_ratio=4.0,
     trackers={'m-team.cc': Tracker(ratio=4.0), 'byr.pt': Tracker(ratio=1.0)},
 )
