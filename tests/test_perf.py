@@ -754,19 +754,38 @@ def test_a_read_that_hangs_costs_its_own_rounds_and_every_other_keeps_its_cadenc
     assert _since_t0(read, 'cp3', NODE_EXPORTER_JOB) == {15.0}
 
 
-def test_a_read_slower_than_a_round_in_real_time_changes_no_round_of_a_recording(tmp_path: Path) -> None:
-    """A stand-in read that stalls past the round's real 5 s: the rounds are the stand-ins' clock's, every one whole."""
+def test_a_round_ends_by_the_wait_it_is_given_and_by_no_real_second(tmp_path: Path) -> None:
+    """A source that answers only once the round waits by the `settle` it was given: every round is whole.
 
-    class Stalling(StandIns):
+    The rounds are no real time apart, so one that waited by the real clock
+    would end before that source answered, and lose its samples.
+    """
+    clock, waited_for = Clock(), threading.Event()
+    end = T0 + 30
+
+    class Late(StandIns):
         def get(self, path: str) -> bytes:
-            if path == cluster.etcd_metrics('cp1') and self._seconds() == 10:
-                time.sleep(record.INTERVAL.total_seconds() + 0.5)  # the stall the case is about, not a wait on anything
+            assert waited_for.wait(timeout=STORE_TIMEOUT), 'the round never waited by the `settle` it was given'
             return super().get(path)
 
+    def settle(reads: Collection[Future[Any]], timeout: float) -> None:
+        waited_for.set()
+        _every_read(reads, timeout)
+        waited_for.clear()
+
+    def wait(_seconds: float) -> bool:
+        clock.now += record.INTERVAL.total_seconds()
+        return clock.now > end
+
+    late = recorder(Late(clock))
+    late.settle = settle
     path = tmp_path / 'recording'
-    rounds = recording(path, dt.timedelta(seconds=30), Stalling(Clock()))
+    with record.appending(path) as out:
+        rounds = record.record(late, out, wait=wait, interval=dt.timedelta(0)).rounds
     read = [recorded for _, recorded in recorded_lines(path)]
-    assert _since_t0(read, 'cp1', ETCD_JOB) == {5.0 * index for index in range(rounds)}
+    rounds_at = {record.INTERVAL.total_seconds() * index for index in range(rounds)}
+    for node in NODES:
+        assert _since_t0(read, node.name, ETCD_JOB) == rounds_at
 
 
 def test_a_line_cut_off_by_a_killed_recorder_is_skipped_and_dropped_before_the_next_round(

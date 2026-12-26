@@ -24,8 +24,9 @@ import re
 import tarfile
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any, cast
+from typing import IO, Any, cast, override
 
 import pulumi
 import pulumi.dynamic as dynamic
@@ -724,25 +725,50 @@ def warnings_of(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return warned
 
 
-def until_the_clock_passes(path: Path) -> None:
-    """Return once the file system stamps a status change later than `path`'s last one.
+@dataclass
+class FileSystemClock:
+    """The clock a file system stamps a status change from, which moves only as the case moves it."""
+
+    #: In whole seconds, so that every field a status gives the time in tells two moments apart.
+    now: int = 0
+    #: The last status change of each file, by its number.
+    changed: dict[int, int] = field(default_factory=dict[int, int])
+
+
+@pytest.fixture
+def file_system_clock(monkeypatch: pytest.MonkeyPatch) -> FileSystemClock:
+    """The provider's files on a file system whose status-change times are the case's to move.
 
     A replacement is created in a later run than its original, whose write is
-    then behind the file system's clock. Two creates back to back are not: a
-    file system that stamps from a coarse clock gives both one status-change
-    time. So a case that stands for the later run waits for the clock to pass
-    the original's write, on a file of its own beside it, rather than
-    inheriting a fine-grained clock from the kernel.
+    then behind the file system's clock, so a case that stands for the later
+    run moves the clock. The kernel sets a status-change time and lets nobody
+    else set one, so the stand-in is the provider's own `Path`: a `chmod`
+    through it marks the file at `now`, and a `stat` reads that mark in place
+    of the kernel's.
     """
-    stamped = path.stat().st_ctime_ns
-    probe = path.with_name(f'{path.name}.clock')
-    probe.touch()
-    while probe.stat().st_ctime_ns <= stamped:
-        probe.chmod(0o644)
+    clock = FileSystemClock()
+
+    class Stamped(Path):
+        @override
+        def chmod(self, mode: int, *, follow_symlinks: bool = True) -> None:
+            super().chmod(mode, follow_symlinks=follow_symlinks)
+            clock.changed[super().stat().st_ino] = clock.now
+
+        @override
+        def stat(self, *, follow_symlinks: bool = True) -> os.stat_result:
+            status = super().stat(follow_symlinks=follow_symlinks)
+            changed = clock.changed.get(status.st_ino, 0)
+            # The last item of the ten is the status-change time as well.
+            return os.stat_result(
+                (*tuple(status)[:9], changed), {'st_ctime': float(changed), 'st_ctime_ns': changed * 10**9}
+            )
+
+    monkeypatch.setattr(talos_factory, 'Path', Stamped)
+    return clock
 
 
 def test_a_replacement_that_reuses_the_file_keeps_it_when_the_original_is_deleted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_system_clock: FileSystemClock
 ) -> None:
     """A create-first replacement of the same artifact, as a targeted `--replace` makes, leaves the file.
 
@@ -758,7 +784,7 @@ def test_a_replacement_that_reuses_the_file_keeps_it_when_the_original_is_delete
     provider = talos_factory.FactoryImageProvider()
     declared = props('https://factory.invalid/a.raw.xz', path)
     original = provider.create(declared)
-    until_the_clock_passes(path)
+    file_system_clock.now += 1
     replacement = provider.create(declared)
     assert len(requested) == 1, 'the replacement reuses the file rather than fetching it again'
 
@@ -771,7 +797,9 @@ def test_a_replacement_that_reuses_the_file_keeps_it_when_the_original_is_delete
     assert not path.exists()
 
 
-def test_a_refresh_keeps_the_identity_its_create_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_refresh_keeps_the_identity_its_create_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_system_clock: FileSystemClock
+) -> None:
     """A refresh reads an original awaiting its delete too, and must not hand it the replacement's write."""
     _ = serve(monkeypatch, lzma.compress(PAYLOAD))
     _ = warnings_of(monkeypatch)
@@ -779,7 +807,7 @@ def test_a_refresh_keeps_the_identity_its_create_recorded(tmp_path: Path, monkey
     provider = talos_factory.FactoryImageProvider()
     declared = props('https://factory.invalid/a.raw.xz', path)
     original = provider.create(declared)
-    until_the_clock_passes(path)
+    file_system_clock.now += 1
     _ = provider.create(declared)
 
     refreshed = provider.read(str(original.id), original.outs or {})

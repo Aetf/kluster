@@ -734,18 +734,15 @@ def test_everything_else_pulumi_prints_is_printed_as_it_is(
     assert capfd.readouterr().err.startswith(said)
 
 
-#: A program of one custom resource, whose create waits a second, in a
-#: component. Its provider is dynamic, so the engine fetches nothing for it.
+#: A program of one custom resource, in a component. Its provider is dynamic,
+#: so the engine fetches nothing for it.
 PROGRAM = """\
-import time
-
 import pulumi
 from pulumi.dynamic import CreateResult, Resource, ResourceProvider
 
 
 class Provider(ResourceProvider):
     def create(self, props):
-        time.sleep(1)
         return CreateResult(id_='stand-in', outs=dict(props))
 
 
@@ -754,7 +751,7 @@ class Stand(Resource):
 
 
 part = pulumi.ComponentResource('probe:index:Part', 'part')
-Stand(Provider(), 'slow-stand', {}, pulumi.ResourceOptions(parent=part))
+Stand(Provider(), 'stand', {}, pulumi.ResourceOptions(parent=part))
 """
 
 #: `stack-up`, its release answered with success: the case's backend is a
@@ -863,12 +860,12 @@ def test_the_pinned_pulumi_writes_the_events_the_timing_reads(tmp_path: Path) ->
     output = run(sys.executable, '-c', RELEASED, '--stack', STACK, '--yes', '--diff')
 
     _, _, timed = output.partition('::group::')
-    (row,) = [line.split() for line in timed.splitlines() if line.endswith(' slow-stand')]
+    (row,) = [line.split() for line in timed.splitlines() if line.endswith(' stand')]
     _, took, operation, *_ = row
     assert operation == 'create'
-    assert int(took) >= 1
+    assert took.isdigit(), 'the event that ends the step was not read'
     assert not [line for line in timed.splitlines() if line.endswith(' part')]
-    assert 'slow-stand' in summary.read_text()
+    assert 'stand' in {name for table in _tables(summary.read_text()) for _, _, name in table}
 
     _ = (scratch.directory / '__main__.py').write_text(
         PROGRAM + ''.join(f'pulumi.log.error({message!r}, part)\n' for message in (LOGGED, RETURNED, LISTED))

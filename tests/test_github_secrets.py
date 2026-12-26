@@ -16,7 +16,6 @@ that blocks does it in the shell's own open of a FIFO.
 
 from __future__ import annotations
 
-import errno
 import os
 import re
 import stat
@@ -25,6 +24,7 @@ from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+import psutil
 import pytest
 from credentials_command_tree import Leaf, named_leaves
 from fake_gh import RecordedGh
@@ -290,41 +290,30 @@ def test_a_refusal_says_where_an_operator_would_fix_it(
     assert named_leaves(str(refused.value)) == commands
 
 
-def _read_by_anyone(fifo: Path) -> bool:
-    """Whether any process holds `fifo` open for reading, or waits in its open to.
-
-    A writer's non-blocking open of a FIFO with no reader is refused with
-    ENXIO (fifo(7)). Where there is one, the open succeeds and is closed at
-    once, and the reader, with no writer left, meets EOF and ends.
-    """
-    try:
-        writer = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
-    except OSError as refused:
-        if refused.errno == errno.ENXIO:
-            return False
-        raise
-    os.close(writer)
-    return True
-
-
 def test_a_gh_that_never_finishes_is_refused_at_its_own_bound_and_leaves_nothing_running(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """At a bound of zero the refusal waits for nothing, and the planted `gh`, which never ends by itself, is gone with it.
+
+    It is looked for as a child of this process, which it is until it is
+    reaped, however far its script had got.
+    """
     _plant(tmp_path, STALLING_GH, monkeypatch)
+    monkeypatch.setattr(github_secrets, 'TIMEOUT', 0)
     stall = tmp_path / 'stall'
     os.mkfifo(stall)
     monkeypatch.setenv('STALL', str(stall))
+    here = psutil.Process()
+    before = here.children()
 
     with pytest.raises(SlotRefused) as refused:
         _ = github_secrets.run_gh(['secret', 'list', '--repo', REPOSITORY], token='the-admin-token', stdin=None)
 
+    left = [child for child in here.children() if child not in before]
+    for child in left:
+        child.kill()
+    assert not left, 'the planted `gh` was left running, or was not reaped'
     timed_out = refused.value.__cause__
     assert isinstance(timed_out, subprocess.TimeoutExpired)
     assert timed_out.cmd == [PLANTED, 'secret', 'list', '--repo', REPOSITORY]
-    # The bound that fired is below the one the case runs under, which is
-    # what let the case end here, naming the command, at all.
-    assert timed_out.timeout < float(str(request.config.getini('timeout')))
-    # `run_gh` killed and reaped the planted `gh` before it raised. What the
-    # stall was blocked on is the FIFO, so a process the script had started
-    # to block for it would be holding it still.
-    assert not _read_by_anyone(stall)
+    assert timed_out.timeout == github_secrets.TIMEOUT

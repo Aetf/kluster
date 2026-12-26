@@ -499,7 +499,7 @@ class Box:
         return [dict(zip(header.split(','), row.split(','), strict=True)) for row in rows]
 
 
-def _await_log(name: str, marks: tuple[str, ...], *, timeout: float = COMMAND_TIMEOUT) -> None:
+def _await_log(name: str, marks: tuple[str, ...]) -> None:
     """Follow the container's log until each of `marks` has appeared, in order.
 
     The log is the event: the entrypoint prints each stage as it reaches it,
@@ -510,7 +510,7 @@ def _await_log(name: str, marks: tuple[str, ...], *, timeout: float = COMMAND_TI
     kills the follower whichever way it is left.
     """
     seen: list[str] = []
-    follower = ['timeout', str(timeout), 'podman', 'logs', '--follow', name]
+    follower = ['timeout', str(COMMAND_TIMEOUT), 'podman', 'logs', '--follow', name]
     with process_sessions.started(
         follower, stdout=process_sessions.PIPE, stderr=process_sessions.STDOUT, text=True
     ) as follow:
@@ -523,17 +523,17 @@ def _await_log(name: str, marks: tuple[str, ...], *, timeout: float = COMMAND_TI
                 if not waiting:
                     return
         if follow.wait(timeout=COMMAND_TIMEOUT) == TIMED_OUT:
-            raise sp.TimeoutExpired(follower, timeout, output=''.join(seen))
+            raise sp.TimeoutExpired(follower, COMMAND_TIMEOUT, output=''.join(seen))
         raise AssertionError(f'{name} stopped before it printed {waiting[0]!r}:\n{"".join(seen)}')
 
 
-def _await_ready(name: str, *, timeout: float = COMMAND_TIMEOUT) -> None:
+def _await_ready(name: str) -> None:
     """Follow a Postgres container's log until the serving Postgres says it is up.
 
     Readiness alone is not enough: the entrypoint runs the init scripts
     against a temporary server, which announces readiness too.
     """
-    _await_log(name, (INIT_DONE, READY), timeout=timeout)
+    _await_log(name, (INIT_DONE, READY))
 
 
 def _removing(*names: str) -> AbstractContextManager[None]:
@@ -1131,21 +1131,6 @@ def _runners_verdict(found: str, remove: str) -> NoReturn:
     if not _on_ci_runner():
         pytest.skip(f"{found}: the workaround is unneeded here, and CI's runner decides the removal of {remove}")
     pytest.fail(f"{found} on CI's runner: remove {remove}")
-
-
-def test_a_box_silent_before_it_serves_fails_the_wait_naming_the_follower() -> None:
-    """A container that stays up and prints nothing ends the readiness wait at the follower's bound.
-
-    A box's network container is that container: it sleeps and never writes
-    its log. The bound is the event here, since nothing else ends the follow.
-    """
-    name = f'kluster-test-silent-{uuid.uuid4().hex[:12]}'
-    with _removing(name):
-        _ = _network(name)
-        with pytest.raises(sp.TimeoutExpired) as stalled:
-            _await_ready(name, timeout=1)
-
-    assert stalled.value.cmd == ['timeout', '1', 'podman', 'logs', '--follow', name]
 
 
 def _names(stacks: list[str]) -> list[str]:

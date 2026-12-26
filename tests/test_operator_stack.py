@@ -2480,10 +2480,11 @@ with installed(MemoryKeyring()):
     sys.exit(run.up(yes=True) if {how!r} == 'up' else run.plan())
 """
 
-#: How often the driver in those cases says what is in flight: often, so the
-#: line the case waits for comes soon after the step is held. A display rate,
-#: which nothing asserts on.
-PROGRESS_INTERVAL = 1.0
+#: The driver's pause between two readings of the engine's events in those
+#: cases: how soon the line the case waits for comes after the step is held,
+#: and nothing it finds. Not zero, at which `Popen.communicate` raises before
+#: it reads, so the driver would never read the plan `pulumi` prints.
+PROGRESS_INTERVAL = 0.05
 
 
 def _read_until(reader: int, wanted: Callable[[bytes], bool], awaited: str, command: process_sessions.Command) -> bytes:

@@ -350,55 +350,50 @@ CHILD_LIFETIME = 300
 #: standard output's buffer still held and raises `RuntimeError: reentrant
 #: call`.
 CHILD_ANSWERING_SIGINT = f"""\
-import signal, sys, time
+import signal, sys
 at_start = 'default' if signal.getsignal(signal.SIGINT) is signal.default_int_handler else 'ignored'
 signal.pthread_sigmask(signal.SIG_BLOCK, {{signal.SIGINT}})
 print('started with SIGINT', at_start, flush=True)
 if signal.sigtimedwait({{signal.SIGINT}}, {CHILD_LIFETIME}) is None:
     sys.exit(4)
-time.sleep(1)
 print('finished', flush=True)
 sys.exit(3)
 """
 
-#: A tool that starts that child through `started_leaving_sigint` and waits
-#: on it, then says what the child exited with and whether its own
-#: disposition of SIGINT is back, and exits as the child did.
-WAITING = f"""\
-import os, signal, sys
-from pathlib import Path
-from kluster.scripts import manual_run
-argv = [sys.executable, '-I', '-c', {CHILD_ANSWERING_SIGINT!r}]
-with manual_run.started_leaving_sigint(argv, cwd=Path.cwd(), env=os.environ) as child:
-    code = child.wait()
-print('waited for exit', code, flush=True)
-back = signal.getsignal(signal.SIGINT) is signal.default_int_handler
-print('SIGINT restored' if back else 'SIGINT left ignored', flush=True)
-sys.exit(code)
-"""
-
-#: How long the case waits on the tool once it has sent ^C: a stop-loss below
-#: the case bound, which nothing asserts on.
-SIGINT_WAIT = 30
-
 
 def test_a_sigint_while_a_child_runs_is_the_childs_to_answer(tmp_path: Path) -> None:
-    # The terminal sends ^C to the whole foreground process group; the tool
-    # lets the child finish answering it, and exits as the child does. The
-    # tool leads a POSIX session of its own, and the child runs in its
-    # process group, so `killpg` on the session's id is that ^C.
-    with process_sessions.started(
-        [sys.executable, '-c', WAITING], cwd=tmp_path, env=dict(os.environ), stdout=process_sessions.PIPE, text=True
-    ) as running:
-        assert running.stdout is not None
-        # An event: the child's own line. It meets EOF instead if the tool
-        # ends before starting it, and the case fails here by name.
-        assert running.stdout.readline() == 'started with SIGINT default\n', 'the child did not start at the default'
-        os.killpg(running.pid, signal.SIGINT)
-        code = running.wait(timeout=SIGINT_WAIT)
-        answered = running.stdout.read().splitlines()
+    """The terminal's ^C reaches this process and the child: the child finishes answering it, and this process takes none.
 
-    assert answered[:1] == ['finished'], 'the child was killed before it finished answering ^C'
-    assert answered[1:2] == ['waited for exit 3'], 'the tool did not wait for the child to answer ^C'
-    assert answered[2:] == ['SIGINT restored'], "the tool's own disposition of SIGINT was not restored"
-    assert code == 3
+    A signal this process raises has been handled, or ignored, when the call
+    returns. So a `started_leaving_sigint` that left the ^C to the caller as
+    well is caught there, with no wait for it to land.
+    """
+    taken: list[int] = []
+
+    def caller(number: int, _frame: object) -> None:
+        taken.append(number)
+
+    previous = signal.signal(signal.SIGINT, caller)
+    try:
+        with manual_run.started_leaving_sigint(
+            [sys.executable, '-I', '-c', CHILD_ANSWERING_SIGINT], cwd=tmp_path, env=os.environ, stdout=sp.PIPE
+        ) as child:
+            try:
+                assert child.stdout is not None
+                # An event: the child's own line, or EOF if it ends before it.
+                assert child.stdout.readline() == 'started with SIGINT default\n'
+                child.send_signal(signal.SIGINT)
+                signal.raise_signal(signal.SIGINT)
+                answered = child.stdout.read()
+            except BaseException:
+                # Leaving the block waits for the child, with no bound.
+                child.kill()
+                raise
+        after = signal.getsignal(signal.SIGINT)
+    finally:
+        _ = signal.signal(signal.SIGINT, previous)
+
+    assert taken == [], "the ^C was the caller's to answer as well"
+    assert answered == 'finished\n', 'the child was ended before it finished answering ^C'
+    assert child.returncode == 3, 'leaving the block did not wait for the child'
+    assert after is caller, "the caller's own disposition of SIGINT was not restored"

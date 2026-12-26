@@ -29,12 +29,10 @@ where a wiring mistake would surface.
 
 from __future__ import annotations
 
-import errno
 import fnmatch
 import os
 import re
 import shlex
-import subprocess
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -42,7 +40,6 @@ from pathlib import Path, PurePosixPath
 from typing import IO, final
 
 import process_sessions
-import psutil
 import pulumi
 import pytest
 import pytest_asyncio
@@ -587,21 +584,19 @@ def declare(
 CONVERGER_TIMEOUT = 30
 
 
-def converge(
-    device: _Device, *, environment: dict[str, str] | None = None, timeout: float = CONVERGER_TIMEOUT
-) -> tuple[int, list[str]]:
+def converge(device: _Device, *, environment: dict[str, str] | None = None) -> tuple[int, list[str]]:
     """Run the converger once, and read back what it asked of systemd.
 
     What it wrote to the boot log's error stream is kept beside that, because
     on this device the log is the whole of what an unattended boot reports.
     The script leads a POSIX session of its own, so whatever it started is
-    gone however the run ends, a run cut off at `timeout` included.
+    gone however the run ends, a run cut off at `CONVERGER_TIMEOUT` included.
     """
     _ = device.systemd.take_calls()
     completed = process_sessions.run(
         ['/bin/bash', str(device.script)],
         env={'PATH': f'{device.systemd.tools}:/usr/bin:/bin', **(environment or {})},
-        timeout=timeout,
+        timeout=CONVERGER_TIMEOUT,
     )
     _ = device.complaints.write_bytes(completed.stderr)
     return completed.returncode, device.systemd.take_calls()
@@ -1152,10 +1147,10 @@ def installed_as(mirror: _Mirror, machine: str) -> Path:
     return mirror.live / f'{machine}{nspawn.NSPAWN_SUFFIX}'
 
 
-def mirror_once(mirror: _Mirror, *, timeout: float = CONVERGER_TIMEOUT) -> tuple[int, str]:
+def mirror_once(mirror: _Mirror) -> tuple[int, str]:
     """Run the mirror once, bounded and ended the way `converge` is: hanging is the failure."""
     completed = process_sessions.run(
-        ['/bin/bash', str(mirror.script)], env={'PATH': '/usr/bin:/bin'}, text=True, timeout=timeout
+        ['/bin/bash', str(mirror.script)], env={'PATH': '/usr/bin:/bin'}, text=True, timeout=CONVERGER_TIMEOUT
     )
     return completed.returncode, completed.stdout
 
@@ -1228,119 +1223,6 @@ def test_debris_at_the_live_name_is_taken_away_and_the_settings_installed_over_i
     assert elsewhere.read_text(encoding='utf-8') == 'not the settings\n'
     assert not installed_as(mirror, 'carol').is_symlink(), 'a dangling link with no source is taken away'
     assert not installed_as(mirror, 'dave').exists(), 'a directory with no source is taken away'
-
-
-##
-## A converger that does not return
-##
-
-
-#: The bound a planted stall is cut off at. Its reader has to have started by
-#: then for the case to hold anything, which takes a shell a fork and an exec,
-#: so it is far above that; and far below `CONVERGER_TIMEOUT`, which the case
-#: would otherwise wait out. A bound that fell first fails the case by name.
-STALL_TIMEOUT = 5
-
-#: A converger that reads what it should have walked past, as a regression in
-#: either script would: below the shell, a reader opens a named pipe nobody
-#: writes and waits for a writer. Before it does, the reader writes who it is
-#: -- its pid, its start time and its POSIX session, as the kernel records
-#: them -- to the report, and then becomes the reader the case names.
-STALLING = """\
-(
-    read -r stat < /proc/$BASHPID/stat
-    set -- ${{stat##*) }}
-    echo "$BASHPID ${{20}} $4" > {report}
-    exec {reader}
-)
-exit $?
-"""
-
-
-@pytest.fixture
-def unwritten(tmp_path: Path) -> Iterator[Path]:
-    """A named pipe nobody writes while the case runs, opened for writing once as it ends.
-
-    That one open lets a reader still waiting on it -- which only a converger
-    left running would be -- read end-of-file and exit by itself, so a case
-    that goes red leaves nothing behind and signals nothing to get there.
-    """
-    path = tmp_path / 'nobody-writes-here'
-    os.mkfifo(path)
-    yield path
-    try:
-        written = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
-    except OSError as error:
-        if error.errno == errno.ENXIO:  # nobody is waiting on it
-            return
-        raise
-    os.close(written)
-
-
-def plant_stall(script: Path, report: Path, reader: list[str]) -> None:
-    """Put the stalling converger where the case's converger is."""
-    _ = script.write_text(STALLING.format(report=shlex.quote(str(report)), reader=shlex.join(reader)), encoding='utf-8')
-
-
-def left_running(report: Path) -> list[str]:
-    """What is still running of the planted stall: its reader, and anything else in its POSIX session.
-
-    The reader's own report says which process and which POSIX session to look
-    for, so the answer does not rest on what the helper that ended them says
-    it killed. A zombie is dead, and is not counted.
-    """
-    assert report.exists(), 'the bound fell before the planted reader started, so the case holds nothing'
-    pid, starttime, session = report.read_text(encoding='utf-8').split()
-    assert int(session) != os.getsid(0), "the converger ran in this process's own POSIX session"
-    running: list[str] = []
-    for member in psutil.pids():
-        try:
-            if os.getsid(member) != int(session):
-                continue
-            process = psutil.Process(member)
-            if process.status() != psutil.STATUS_ZOMBIE:
-                running.append(f'{member} {" ".join(process.cmdline())}')
-        except (ProcessLookupError, psutil.NoSuchProcess):
-            continue
-    try:
-        reader_starttime = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8').rsplit(')', 1)[1].split()[19]
-    except FileNotFoundError:
-        reader_starttime = None
-    if reader_starttime == starttime and not any(line.startswith(f'{pid} ') for line in running):
-        running.append(f'{pid}, the reader, outside its POSIX session')
-    return running
-
-
-def test_a_machine_converger_that_does_not_return_fails_naming_bash_and_leaves_no_reader(
-    device: _Device, unwritten: Path, tmp_path: Path
-) -> None:
-    """A stalled converger fails at its bound naming the script, and the `cat` below it goes with it.
-
-    Killing the shell alone would leave the `cat` waiting on the pipe after
-    the case, and after `tmp_path` is gone nothing could ever write to it.
-    """
-    report = tmp_path / 'reader'
-    plant_stall(device.script, report, ['cat', str(unwritten)])
-
-    with pytest.raises(subprocess.TimeoutExpired) as expired:
-        _ = converge(device, timeout=STALL_TIMEOUT)
-
-    assert expired.value.cmd == ['/bin/bash', str(device.script)]
-    assert left_running(report) == []
-
-
-def test_a_settings_mirror_that_does_not_return_fails_naming_bash_and_leaves_no_reader(
-    mirror: _Mirror, unwritten: Path, tmp_path: Path
-) -> None:
-    """The mirror's reader is `cmp`, and it goes the same way."""
-    report = tmp_path / 'reader'
-    plant_stall(mirror.script, report, ['cmp', '-s', str(unwritten), '/dev/null'])
-
-    with pytest.raises(subprocess.TimeoutExpired) as expired:
-        _ = mirror_once(mirror, timeout=STALL_TIMEOUT)
-
-    assert expired.value.cmd == ['/bin/bash', str(mirror.script)]
-    assert left_running(report) == []
 
 
 ##

@@ -27,6 +27,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import select
 import selectors
 import shutil
 import signal
@@ -47,8 +48,8 @@ from scratch_projects import scratch_project
 
 TESTS = Path(__file__).parent
 
-#: How long a planted leader that ends by itself may take to end: a
-#: stop-loss, which nothing asserts on.
+#: How long a planted process that is ending may take to end: a stop-loss,
+#: which nothing asserts on.
 WAIT = 30
 
 #: The planted child: it says who it is, then blocks opening a FIFO that
@@ -328,7 +329,9 @@ def test_a_member_this_process_may_not_signal_does_not_stop_the_round(
     # The leader is the first member a scan meets, its pid being the lowest:
     # refused, it must not keep the kill from the rest, and the end names it.
     # The child dies all the same, and stays a zombie for as long as its
-    # parent, the refused leader, lives to not reap it.
+    # parent, the refused leader, lives to not reap it. So the end finds a
+    # member still there however long it waits, and waits for nothing here.
+    # The child's death is read off its pidfd, which a zombie's is readable at.
     send = psutil.Process.send_signal
     refused: list[int] = []
 
@@ -339,21 +342,22 @@ def test_a_member_this_process_may_not_signal_does_not_stop_the_round(
         send(process, sig)
 
     monkeypatch.setattr(psutil.Process, 'send_signal', refusing)
-    monkeypatch.setattr(process_sessions, 'KILL_TIMEOUT', 1)
+    monkeypatch.setattr(process_sessions, 'KILL_TIMEOUT', 0)
     leader = -1
-    child: psutil.Process | None = None
+    child: int | None = None
     with (
         pytest.raises(process_sessions.SessionSurvived) as survived,
         process_sessions.started(_leader(fifo, 'block'), stdout=process_sessions.PIPE, text=True) as command,
     ):
         leader = command.pid
-        child = planted.pin(_report(command))
+        child = os.pidfd_open(planted.pin(_report(command)).pid)
 
     assert refused, 'the leader was never signalled, so the case held nothing'
     assert f'POSIX session {leader}' in str(survived.value)
     assert child is not None
-    with suppress(psutil.NoSuchProcess):
-        assert child.status() == psutil.STATUS_ZOMBIE, 'the member after the refused one was never killed'
+    died, _, _ = select.select([child], [], [], WAIT)
+    os.close(child)
+    assert died, 'the member after the refused one was never killed'
 
 
 def test_an_interruption_inside_the_end_is_finished_by_the_second(
