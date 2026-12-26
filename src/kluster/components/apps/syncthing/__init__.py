@@ -84,9 +84,11 @@ itself with syncthing's status for a failure is followed by one start without
 the flag and, once that one's API answers, another with it. syncthing ends a
 start that carries the flag where its index lists a folder with no database,
 and a start without it gives the folder one, or takes the folder off the list
-where the configuration does not hold it. A paused folder is given none, so
-there every start ends with syncthing's status until a person sets the
-folder's `paused` to `false` in the home's `config.xml`.
+where the configuration does not hold it. It gives none to a paused folder,
+nor to one whose `blockIndexing` is off and of which the index holds no entry,
+so there every start ends with syncthing's status until a person sets the
+folder's `paused` to `false`, or its `blockIndexing` to `true`, in the home's
+`config.xml` (operations.md §13.1).
 
 Each start logs a line of the script's first, which says whether it keeps the
 index IDs or drops them. One that drops them also logs syncthing's

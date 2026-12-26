@@ -36,6 +36,18 @@ then the key set the document names, and exits when either fails
 So a pod that starts during a portal outage waits, and keeps the homeserver
 and its federation down until the portal answers.
 
+**Its first start on a restored claim does nothing about its peers.** The
+server keeps one count in its database (`src/service/globals/data.rs`
+upstream, at v26.9.1): a client's sync token is a value of it, and so is the
+ID of each message to a device of another server. A restored server counts on
+from its copy's value. So a client that is ahead of it is never sent what the
+server wrote before the client came back, and the to-device messages among
+that, room keys included, are deleted unsent; and another server drops a
+message to a device whose ID it had from the lost server, for as long as it
+remembers that ID, a week for a Synapse. continuwuity has no command that
+sets the count. A device whose session was renewed since the copy is signed
+out besides. What a user then does is operations.md §3.8.
+
 The image is built from scratch and names no user, so the pod states a
 numeric one, as `restricted` requires (rfc-008 §10.2). It writes nothing
 outside its claim, so its root filesystem is read-only. It sends no mail.

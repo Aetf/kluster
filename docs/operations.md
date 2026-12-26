@@ -866,6 +866,12 @@ branch on `main`, which drops every commit renovate did not write.
     copies the entries, that constraint is removed with its statements:
     this paragraph, that comment's paragraph on it, and the sentence on
     the filter in the component's docstring.
+
+    It reads as well that `startup`, in upstream's
+    `lib/syncthing/syncthing.go`, still drops the index IDs ahead of setting
+    its API up. The instance's start script takes an answer of the API as
+    the sign that the drop is done, and no test holds that order (the
+    component's docstring).
 -   **§2.7 A change a node takes only when it boots.** Trigger: a change
     to `cluster.etcd` in the control planes' patch
     (`components.talos.control_plane_patch`) that `physical` has
@@ -5142,7 +5148,8 @@ With the setup above:
         it, or came back short and was accepted there by name; and
         `make-again` ended with nothing left to do. After an actual loss
         `make-again` alone is held, and the close names the rest as not
-        judged.
+        judged. The peers of syncthing and matrix are then ahead of the
+        copies, which §3.8 answers.
     8.  **The cluster serves**: the certificates, the addresses, the
         routes and the first runs hold as above, and an `urgent` alert
         reaches the phone.
@@ -6101,6 +6108,12 @@ With the setup above:
     reads `Bound` as before, so a lost disk is §3.2's, and what it held is
     given up there first.
 
+    **Where the claim of syncthing or of matrix was made again**, here or by
+    a rebuild (§3.5), its passage below is read next: its peers are ahead of
+    the copy, and neither application reports that as a failure. After a
+    deliberate rebuild none is ahead, since its last copies are of stopped
+    applications, and matrix's users have nothing to do.
+
     A claim of `local` that nothing mounts, its workload being at zero for
     another reason, is made and not filled, and is named as unfinished.
 
@@ -6169,6 +6182,53 @@ With the setup above:
     same two commands take a claim back to an older copy, behind the merge
     that names it, and make a claim again on another node, from its newest
     copy. §12.2 reads where a claim that stays `Pending` stands.
+
+    **syncthing is read once its claim is made again.** Its devices
+    remember how far they have read its index, and the restored one is
+    behind that. So the first start drops the index IDs, and says so:
+
+        kub -n syncthing logs deploy/syncthing -c syncthing | grep 'index I'
+
+    -   **`… this start drops the index IDs`**, and last `the index IDs are
+        dropped, and … the next start keeps them`: each device exchanges its
+        whole index with the instance when it next connects. What is left is
+        to add again, in the interface, a device or a folder added since the
+        copy. A container that ends at each start is §13.1's.
+    -   **`… this start keeps the index IDs`** is right at every later start.
+        At the first one on an older index it is not: that home came back
+        another way than by its claim made again, such as a snapshot of the
+        volume put back. Devices then miss files, and show themselves in
+        sync. This has the next start drop the IDs:
+
+            kub -n syncthing exec deploy/syncthing -c syncthing -- rm /var/syncthing/config/index-ids.dropped
+            kub -n syncthing rollout restart deploy/syncthing
+
+    **matrix's users are told what to do once its claim is made again.**
+    The server does nothing about their clients, and logs nothing of it
+    (`kluster.components.apps.matrix`). In this order, by the names of
+    Element Web 1.12.38:
+
+    1.  **A device used since the copy is signed out**, with `Device
+        removed`. Its user signs in again and chooses `Use recovery key`.
+        The old device is removed where Settings, Devices still lists it,
+        by `Manage this device` and then `Remove this device`. Encrypted
+        messages from between the copy and the loss stay unreadable, unless
+        another device holds their keys.
+    2.  **A device still signed in** takes Settings, Help & About, `Clear
+        cache and reload`, which brings the messages and invitations it
+        missed, and not the keys the server deleted. Element X does so by
+        itself.
+    3.  **Where somebody on another server, or on a device of step 2, cannot
+        read what a user of ours sends**, that user sends `/discardsession`
+        in the room and writes again, as often as it takes. For people on a
+        Synapse server it passes by itself within a week.
+    4.  **Where somebody who signed in again cannot read what a user who
+        stayed signed in sends**, and that user has done step 2, the reader
+        signs out and in once more, and the sender writes again.
+
+    Step 1 has a recovery key to use only where the user turned on `Allow
+    key storage` under Settings, Encryption, and kept what `Get recovery
+    key` gave. Whoever starts using Matrix does that first.
 
     **Has anything written to the database since the short recovery began
     its timeline that is worth keeping?** After a loss nothing has, the
@@ -6462,6 +6522,8 @@ With the setup above:
     **Not established, and read by the first run that meets it:**
 
     -   `make-again`'s preview of `apps` with a node gone;
+    -   syncthing's first start on a home VolSync restored, and what Element
+        shows after a restore, which was read in its source;
     -   whether an apply of `apps` leaves a held source held, which the read
         above settles;
     -   the clone of a held source deleted, and the first copy after the
@@ -11927,6 +11989,27 @@ leaves the 2 hours, the pod gone or not.
    (`journalctl --user -u check-gateway.service`). "The WAN port lost
    carrier" in [physical/gateway.md](physical/gateway.md) §3 is that
    finding's entry.
+
+   **syncthing's container** starts by a script, which repairs an index
+   that lists a folder with no database by one start without the drop of
+   the index IDs (`kluster.components.apps.syncthing`). Where `Failed to
+   drop index IDs (error="no such folder" …)` stands both ahead of its
+   line `syncthing ended before its API answered: …` and after it, each
+   start ends so until a person acts: the folder is paused, or has
+   `blockIndexing` off, and is given no database at a start. No line names
+   it, so every such folder is turned on, in a copy of the pod that sleeps.
+   The third command prints which they are, to be written down:
+
+       mise x -- kubectl -n syncthing debug <pod> --copy-to=home --container=syncthing --profile=restricted -- sleep 900
+       mise x -- kubectl -n syncthing wait pod/home --for=condition=Ready --timeout=2m
+       mise x -- kubectl -n syncthing exec home -c syncthing -- sed -nE '/<folder id="[^"]/,/<\/folder>/{/<folder id=|<(paused|blockIndexing)>/p}' /var/syncthing/config/config.xml
+       mise x -- kubectl -n syncthing exec home -c syncthing -- sed -i '/<folder id="[^"]/,/<\/folder>/{s|<paused>true<|<paused>false<|;s|<blockIndexing>false<|<blockIndexing>true<|}' /var/syncthing/config/config.xml
+       mise x -- kubectl -n syncthing delete pod home
+       mise x -- kubectl -n syncthing rollout restart deploy/syncthing
+
+   An unpaused folder syncs from that start on. Once the log holds `the
+   index IDs are dropped, and … the next start keeps them`, each folder has
+   its database, and those written down are set back in the interface.
 4. **`Completed`: the process exited with status 0, and its pod
    restarts it.** A process that leaves the foreground, or one that runs
    once, in a pod whose restart policy is `Always`.
