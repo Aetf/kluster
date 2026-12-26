@@ -676,9 +676,9 @@ def test_a_rebuild_of_a_self_built_image_is_proposed_of_its_own_accord(image: st
 
     What else would hold it back, none of which renovate reports as a fault:
     the group every image pin is in unless a rule takes it out, whose pull
-    request waits on each of its members; the limits on how many pull
-    requests are open or opened in an hour, which are the defaults where no
-    rule lifts them; a window; and an approval on the dashboard.
+    request waits on each of its members; a limit on how many pull requests
+    are open or opened in an hour, which renovate sets by default; a window;
+    and an approval on the dashboard.
     """
     config = renovate_config()
     rebuild = _update(f'ghcr.io/aetf/{image}', 'digest')

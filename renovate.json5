@@ -17,12 +17,23 @@
   },
   patch: {
     // Patch-only PRs add noise without adding information: the minor groups
-    // below carry them along.
+    // below carry them along. A security fix is let through all the same
+    // (`vulnerabilityAlerts` below).
     enabled: false,
   },
+  // No limit on how many pull requests are open, nor on how many open in an
+  // hour; renovate's defaults set both. Some pull requests here wait for
+  // months by decision, and each counts against the first limit, so under one
+  // they shut out what arrives behind them. Lock file maintenance is one such
+  // arrival, which can merge with nobody there; so is a month's refresh, whose
+  // window is open one night. What bounds the number is the grouping under
+  // `packageRules`, and the majors that wait on the dashboard.
+  prConcurrentLimit: 0,
+  prHourlyLimit: 0,
   // The release age. A route waits a week after a release is published
-  // when CI executes that release with credentials in reach; a route whose
-  // artifact the cluster only pulls does not wait. A poisoned release -- a
+  // when CI executes that release with credentials in reach, unless it is a
+  // security fix (`vulnerabilityAlerts` below); a route whose artifact the
+  // cluster only pulls does not wait. A poisoned release -- a
   // publisher's account or pipeline taken over -- is usually found and
   // yanked within days, and one yanked inside the week never runs in a job
   // holding this repository's tokens or a stack's secrets. The age is the
@@ -163,11 +174,26 @@
   // to, and a branch a person has committed to is left alone until the rebase
   // box in its pull request is ticked.
   rebaseWhen: 'conflicted',
-  // A security fix whose release the requirement already admits moves
-  // `uv.lock` alone (`rangeStrategy: update-lockfile`, renovate's default
-  // here), so noop-automerge can take it. The value reaches every security
-  // fix, one that edits another file among them.
+  // A security fix: the lowest release that GitHub's alert on a package names
+  // as fixed. This block is applied over every rule that matches the package,
+  // and renovate's defaults for it take off the group, the window, the
+  // approval and the release age, so each fix is a pull request of its own.
+  // `enabled` takes off the global `patch: enabled: false` as well, which
+  // would drop a fix that is a patch release without a word.
+  //
+  // A fix whose release the requirement already admits moves `uv.lock` alone
+  // (`rangeStrategy: update-lockfile`, the default here), as does one of a
+  // package only the lock names, so noop-automerge can take it. `rebaseWhen`
+  // reaches every fix, one that edits another file among them.
+  //
+  // uv still holds a fix back where it refuses the release: one younger than
+  // the week of `exclude-newer` in `pyproject.toml`, or one that another
+  // locked package excludes. The week stands for a security fix too, because
+  // age is what holds a poisoned release, which no reader sees in a lock diff
+  // (docs/threat-model.md §2.5). docs/operations.md §1 says what opens
+  // meanwhile and how the operator admits a release by name.
   vulnerabilityAlerts: {
+    enabled: true,
     rebaseWhen: 'behind-base-branch',
   },
   // Merging is the CI's job, not renovate's: noop-automerge merges a PR whose
@@ -922,10 +948,6 @@
       // as well as by name: a pin of one of them in another file is not the
       // box's, and on this branch it would bring a window of its own. A test
       // holds such a pin off both of the appliance's branches.
-      //
-      // Neither limit on pull requests holds this one back: the window is
-      // open one night a month, and the merge replaces no box, which a
-      // person's run does.
       matchFileNames: [
         'src/kluster/lib/state_backend/settings.py',
       ],
@@ -939,8 +961,6 @@
       ],
       groupName: 'state-backend image refreshes',
       groupSlug: 'state-backend-refreshes',
-      prConcurrentLimit: 0,
-      prHourlyLimit: 0,
       schedule: [
         '* 0-3 1 * *',
       ],
@@ -1248,9 +1268,6 @@
       // first of the month (the `schedule:monthly` preset's window): one pull
       // request here, and one that moves the pins, by the rule below, rather
       // than one of each per upstream rebuild.
-      //
-      // Neither limit on pull requests holds this one back: the bases'
-      // security fixes arrive in it, and the window is open one night a month.
       matchFileNames: [
         'docker/**',
       ],
@@ -1259,8 +1276,6 @@
       ],
       groupName: 'self-built image bases',
       groupSlug: 'image-bases',
-      prConcurrentLimit: 0,
-      prHourlyLimit: 0,
       schedule: [
         '* 0-3 1 * *',
       ],
@@ -1271,9 +1286,8 @@
       // at the build of the recipe `main` holds (framework/ci.md §4), so a
       // rebuild under an unchanged version is a digest that moves under an
       // unchanged tag. The rebuilds travel together, out of the in-cluster
-      // group, whose pull request waits on every chart and image in it, and
-      // neither limit on pull requests holds theirs back: nothing else says
-      // that a pin is behind its recipe.
+      // group, whose pull request waits on every chart and image in it:
+      // nothing else says that a pin is behind its recipe.
       //
       // The images are matched by where they are published, right under the
       // namespace, so an image added to `docker/` is one of them, and the
@@ -1284,8 +1298,7 @@
       // *after* the in-cluster rule, which matches the same pins by file and
       // data source, so its group wins, and *before* TopoLVM's rule below,
       // whose group keeps a rebuild of TopoLVM's image, a roll of the driver
-      // on every node with a thin pool. That rule sets no limit, so this one's
-      // hold there too. A test holds it.
+      // on every node with a thin pool. A test holds it.
       matchFileNames: [
         'Pulumi.yaml',
       ],
@@ -1297,8 +1310,6 @@
       ],
       groupName: 'self-built image rebuilds',
       groupSlug: 'self-built-image-rebuilds',
-      prConcurrentLimit: 0,
-      prHourlyLimit: 0,
       prBodyNotes: [
         'A digest of `ghcr.io/aetf/<image>` that moves under an unchanged tag is a rebuild of that image: what changed is in the history of `docker/<image>.*` on `main`. The merge restarts what runs it, which the previews name.',
         'A move of `ghcr.io/aetf/syncthing` is followed two hours after the apply by the lookup of docs/operations.md §2.6.',

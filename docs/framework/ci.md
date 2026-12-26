@@ -2271,11 +2271,11 @@ moves, and what a pod runs does not until the pin does. So a rebuild
 under an unchanged version is a digest that moves under an unchanged
 tag, and renovate proposes it as it does any image's. A rule in
 `renovate.json5` puts the rebuilds of this repository's pins in one
-group, `self-built image rebuilds`, and lifts renovate's limits on open
-pull requests for it, since nothing else says that a pin is behind its
-recipe. The rebuild of `topolvm` stays in that image's own group, with
-its chart, under the same lifted limits. The group that refreshes the
-base images each month, which starts most rebuilds, has them lifted too.
+group, `self-built image rebuilds`, apart from the charts and images
+whose pull request would hold them back, since nothing else says that a
+pin is behind its recipe. The rebuild of `topolvm` stays in that image's
+own group, with its chart. Most rebuilds start from the group that
+refreshes the base images each month.
 
 A new version is read off the tag. The `docker` versioning renovate
 applies by default reads what follows the first dash as a suffix, and
