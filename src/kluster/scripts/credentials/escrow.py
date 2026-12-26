@@ -271,9 +271,8 @@ class Console:
 
     Not a seed: it mints nothing, so the kit would gain a row it cannot rotate
     (`entries.py`). Not minted here either — what this side does is take the
-    value the console produced and escrow it, which is also the whole of a
-    rotation: create another one there, `record` it here, delete the
-    superseded one on the same page.
+    value the console produced and escrow it. A rotation is the same again,
+    and the superseded one is deleted in that console once nothing reads it.
 
     The steps live on the row for the reason §2's do: a runbook is a second
     place for them to be wrong.
@@ -438,10 +437,13 @@ def backup_labels() -> tuple[str, ...]:
 _APP_KEY_CONSOLE = """github.com/settings/apps → the "kluster {name}" App → Private keys →
   Generate a private key. The PEM downloads once and is shown never again;
   GitHub publishes no API that creates one, so nothing here can mint it and
-  nothing here can mint its successor. Rotation is this same visit: generate
-  another, record it, push it to every repository secret its row has
+  nothing here can mint its successor.
+  A rotation starts with this same visit: generate another, record it and
+  land what `record` wrote, push it to every repository secret its row has
   (`credentials derived sync --only github-{name}-key`), and only then
-  delete the superseded key on the same page.
+  delete the superseded key on the same page. Where `record` sealed the key
+  into a stack file, that file's deploy passes before the deletion, since
+  the cluster holds the old key until then.
 {app}"""
 
 

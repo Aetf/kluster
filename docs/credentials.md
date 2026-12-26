@@ -1234,7 +1234,8 @@ half of the first.** Each is made again in the same console — a new
 UniFi key on the admin's page, a new Central token, a new personal
 access token on the tokens page — `credentials derived <row> record`
 delivers it, the stack file is committed, and the superseded credential
-is deleted in the same visit — at Central, with every other token on the
+is deleted last, once nothing dials with it (§4, "A superseded
+credential") — at Central, with every other token on the
 account that nothing is meant to hold, since any token could have added
 one (the row's Scope, above). What the command does is the delivery and
 its proof: it encrypts the value into the stack's committed
@@ -1340,9 +1341,9 @@ and renovate's bump of `Pulumi.yaml`'s `packages:` block with the
 and only behind a zero-diff preview; every other path waits on that
 route for a human (cluster/architecture.md §4.3, ci.md §3). Rotating one
 is another key on that page, recorded here as the label's next
-generation, `sync --only` for that row, and the superseded key deleted
-on the page in the same visit; the trigger App's is sealed as well
-(below). The client id the JWT is issued under
+generation, `sync --only` for that row, and, for the dispatch App's, the
+superseded key deleted on the page in the same visit. The trigger App's
+is sealed as well, and takes the alerts App's steps (below). The client id the JWT is issued under
 is not a row here at all: it identifies the App instead of
 authenticating as it, and the App's page shows it for as long as the
 App exists, so it is a public fact of the installation recorded in the
@@ -1387,8 +1388,9 @@ installation by. The forge declares the client id as the `kluster`
 variable `ALERTS_APP_CLIENT_ID`, which `alert.yml` hands to the
 minting action beside the key.
 Rotating it is another key on the App's page, this `record` again, the
-stack file committed, `sync --only github-alerts-key`, and the
-superseded key deleted on the page.
+stack file landed and its deploy passed, which hands the cluster the new
+key, `sync --only github-alerts-key`, and the superseded key deleted on
+the page.
 
 **The trigger App's key is sealed to the cluster too, and nothing there
 reads it yet.** Its row has the same `record` and `seal` as the alerts
@@ -1475,9 +1477,9 @@ name.
 | `credentials derived etcd-drill-age-identity generate` | At the sitting of §4.1 stage 11. Holds `k8s-base` to exist, then draws a fresh age identity (§3) and seals it with `kubeseal` strict for the Secret the etcd restore-verify reads in the etcd backup's namespace, writing the ciphertext in the clear at `sealedSecrets.etcd-drill` in `k8s-base`'s config and reading it back; only then does it write the public half to `src/kluster/conventions/etcd-drill-recipient.txt`. The stack file and that file are then committed together. The private half exists in the process, on `kubeseal`'s standard input and as ciphertext the cluster alone opens. The stack passphrase comes from its workstation slot, and nothing is read from the kit. Re-running it is the rotation: the private half cannot be read back, so each run draws a fresh identity over both halves. Drawing needs `age-keygen` on `PATH`. |
 | `credentials derived drill-age-identity generate [--rotate]` | After `derived github-admin record`, whose token it pushes as, and before the rebuild drill first runs. Draws a fresh age identity and pushes its private half into the ops repository's `drill` Environment as `DRILL_AGE_IDENTITY`; once the listing shows the push landed, it writes the public half to `src/kluster/lib/state_backend/machine/drill-recipient.txt`, a file to commit. The private half never touches a disk. A recipient already on file refuses a second run, the file being the one durable trace of a key in service; `--rotate` draws the successor over both. A run without `--rotate` reads a recipient on file the way `derived check` reads `escrow/RECIPIENTS` — it must be a recipient the pinned `age` parses, and a line holding a private key is refused before `age` sees it, its content never printed — and it must be a native `age1…` one besides; a refusal names `--rotate`. `--rotate` asks only whether the file is there, so it also replaces a file that check refuses, which is the repair for a hand edit or a truncated write. So drawing needs `age-keygen` on `PATH`, and a run without `--rotate` over a recipient on file needs `age` beside it. The appliance encrypts to a new recipient only after `operator-stack state-backend up --force --issue N`, which dumps the box, replaces it and restores into the new one (§3). |
 | `credentials derived drill-credentials mint [--only <half>]` | After the state backend exists — its bucket is what confines the B2 key, and the key is proven by listing the dump prefix as itself — and beside the drill age identity, which the same Environment holds. Mints the rebuild drill's two provider keys (§3) and pushes their five carriers into the ops repository's `drill` Environment as the GitHub admin token, each verified through the listing before the key it supersedes is retired. The OCI half creates the `drill` compartment where the tenancy has none and prints the `OCID` to record in `conventions` and commit; it takes no `--compartment`, because the drill compartment is a recorded name in the recorded tenancy and the mint is held to it. Re-running it rotates both keys; `--only oci` or `--only b2` rotates one. |
-| `credentials derived unifi record` | After the `physical` stack exists (§4.1 stage 6), and after the controller has minted a key for its dedicated local admin — which the command prints the steps for. Takes the key without echoing it, into the `physical` stack's config; the stack file is then committed. The controller's address is not recorded beside it, being the overlay address `conventions` assigns. Re-running it is how a replaced key is delivered. |
+| `credentials derived unifi record` | After the `physical` stack exists (§4.1 stage 6), and after the controller has minted a key for its dedicated local admin — which the command prints the steps for. Takes the key without echoing it, into the `physical` stack's config; the stack file is then committed. The controller's address is not recorded beside it, being the overlay address `conventions` assigns. Re-running it is how a replaced key is delivered, and the superseded one is deleted last ("A superseded credential", below). |
 | `credentials derived adguard record` | The same shape for the admin login both AdGuard instances answer to, into the `dns` stack's config, except that no console makes it: the operator draws it — a username with no colon in it and a password of at least eight characters, the command printing `openssl rand -base64 24` as the step — and hands it in. The stack makes it each instance's account through the instance's first-run setup, and configures both with it. Rotating it is this command, then a reset of each instance in turn in the passes physical/gateway.md §3 gives, with no `up` recording the new login before the last of them. |
-| `credentials derived zerotier record` | The same again, for the ZeroTier Central API token, into the `physical` stack's config — which network of that account is this installation's overlay is not recorded beside the token, being the one the stack makes, whose id it exports as `overlay_network_id`. Every Central token, made in its web console or through its token API, carries the whole account (§3). A token created in that console and re-recorded here is the whole of a rotation; the superseded token, and every other token there that nothing is meant to hold, is deleted in the same console. |
+| `credentials derived zerotier record` | The same again, for the ZeroTier Central API token, into the `physical` stack's config — which network of that account is this installation's overlay is not recorded beside the token, being the one the stack makes, whose id it exports as `overlay_network_id`. Every Central token, made in its web console or through its token API, carries the whole account (§3). A rotation is a token created in that console and re-recorded here, and the superseded token deleted there last ("A superseded credential", below), with every other token there that nothing is meant to hold. |
 | `credentials derived bgp record` | The same shape for the BGP session password, into the `physical` stack's config, except that no console makes it: the operator draws it — the command prints `openssl rand -base64 24` as the step — and hands it in. The stack writes it into the site's BGP configuration on the gateway's controller. The worker's end of the session, Cilium's BGPv2 `authSecretRef`, is the same value sealed into `k8s-base`'s configuration: this command seals it in the same run, before it writes either stack, so a seal that is refused, or a `k8s-base` stack that does not exist, leaves both as they were. Both stack files are then committed. Rotating it is a fresh draw and this command again, then both ends re-applied, the session being down from the first apply to the second. |
 | `credentials derived bgp seal` | To seal again the password `physical`'s configuration holds, which `record` would replace with a fresh draw. Reads the password back out of `physical`'s config, seals it with `kubeseal` strict for the Secret Cilium reads, and writes the ciphertext in the clear at `sealedSecrets.bgp-password.password` in `k8s-base`'s config, reading it back; the stack file is then committed. Every run writes fresh ciphertext. |
 | `credentials derived alert-webhook record` | After the operator has made alertmanager's intake automation in Home Assistant — which the command prints the steps for. Takes the webhook id without echoing it, and refuses a value not shaped as one, a whole URL among them; seals it with `kubeseal` strict for the Secret alertmanager's receiver reads, to which the SealedSecret adds the URL built from the id, and writes the ciphertext in the clear at `sealedSecrets.alert-webhook.id` in `k8s-base`'s config, reading it back; the stack file is then committed. No stack holds the id as a secret: its one consumer is in the cluster. A new webhook id and this command again is the rotation. |
@@ -1594,6 +1596,26 @@ retirement goes through — the state §4.3 describes. So it points at
 console refuses too: an operator whose console deletes the strays by
 hand has cleared the symptom and will strand another key on the next
 rotation.
+
+**A superseded credential is deleted once nothing dials with it**, which
+is later than the `record` that delivers its successor. A stack's state
+records the credential of each provider, and a refresh dials with the
+recorded one (framework/ci.md §3, framework/pulumi.md §5.3 E13), unless
+it runs the program, as the refreshes of `physical` in CI do. Those, and
+each run of the deploy chain, dial with the one in the stack file that
+`main` holds. So a credential that a person deletes in a console is
+rotated in this order:
+
+1.  Make the new one, and `record` it.
+2.  Land the stack file, and let the deploy run: the stack's `up` writes
+    the new one into its state.
+3.  See a refresh pass on it. The drift run refreshes every stack CI
+    deploys: `mise x -- gh workflow run drift.yml --repo Aetf/kluster`.
+4.  Delete the superseded one.
+
+A `mint` retires the predecessor itself, in the run that writes the new
+one, so its stack file is landed right after it. Until that deploy's `up`,
+a run from `main` and a refresh are refused at that provider.
 
 **An operator stack's state records the credential too**, in the entry of
 the provider that uses it, and every `plan` and `up` of the
@@ -2586,7 +2608,7 @@ the history having disclosed each. A §3 row whose Slot is a Pulumi
 config secret there is issued again and delivered by its own command: a
 minted row by re-running its `mint`, which retires its predecessor; a
 console-made row by a new value, its `record`, and the superseded one
-deleted in that console; the BGP password by a fresh draw, its `record`
+deleted in that console in the order of §4, "A superseded credential"; the BGP password by a fresh draw, its `record`
 and both ends re-applied; the SSH identities by a new pair (§3). Where
 the leaked one is the operator passphrase, the provider credentials among
 them have the step of §4, "An operator stack's state", and GitHub's

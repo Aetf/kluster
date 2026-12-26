@@ -29,9 +29,11 @@ None of them is a seed: a seed is a credential that mints narrower ones
 (`entries.py`), and each of these mints nothing, or, for the Central token,
 only tokens as broad as itself, which it can mint as well. Losing one costs a
 console visit — or, for the two the operator draws, a fresh draw — and a
-re-run of its `record` command, which is also the whole of its rotation, apart
-from the AdGuard login's: an instance holds the account its first-run setup
-made, so rotating that login also takes a reset of each instance.
+re-run of its `record` command. A rotation is the same, and a superseded one
+made in a console is then deleted there, in the order of credentials.md §4, "A
+superseded credential". The AdGuard login's is another: an instance holds the
+account its first-run setup made, so rotating that login takes a reset of each
+instance.
 
 **A row here is a provider credential like any other**, and lives where every
 other provider credential of this installation lives: the committed
@@ -282,9 +284,11 @@ DEVICES: dict[str, Device] = {
                 '  role: give that admin Full Management on the Network application\n'
                 '  and no access to any other application. The key carries exactly\n'
                 '  that, and no smaller key exists to ask for.\n'
-                '  Then open that account → Create API Key. The key is shown once,\n'
-                '  and re-running this command with a fresh one is the whole of a\n'
-                '  rotation — delete the superseded key on the same page.\n'
+                '  Then open that account → Create API Key. The key is shown once.\n'
+                '  To rotate, re-run this command with a fresh one, and delete the\n'
+                '  superseded key on the same page only once the stack file has\n'
+                '  landed, its deploy has run and a refresh has passed\n'
+                '  (credentials.md §4, "A superseded credential").\n'
                 f'  The controller answers over ZeroTier at https://{conventions.overlay.UDM},\n'
                 '  which the stack derives from that same constant — the address is\n'
                 '  not recorded here, so there is no second copy of it to disagree\n'
@@ -327,7 +331,9 @@ DEVICES: dict[str, Device] = {
             console=(
                 'my.zerotier.com → Account → API Access Tokens → New Token, named\n'
                 '  for this overlay. To rotate, re-run this command with a new token\n'
-                '  made there, then delete on the same page the superseded token and\n'
+                '  made there. Only once the stack file has landed, its deploy has\n'
+                '  run and a refresh has passed (credentials.md §4, "A superseded\n'
+                '  credential"), delete on the same page the superseded token and\n'
                 '  every other token there that nothing is meant to hold.\n'
                 "  Every Central token, made in that console or through Central's\n"
                 '  token API, carries the whole account — the network, its members,\n'
