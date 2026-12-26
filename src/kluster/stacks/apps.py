@@ -36,7 +36,8 @@ which serves from the cluster (rfc-008 §5.4). Of Wave B, every
 application is wired but Grafana, which `k8s-base` declares (rfc-008 §5.5): a
 relay for each row of the census that names a device (`DEVICES`); the doors;
 and the three with a store of their own, golinks, emailproxy and spoolman. Of
-Wave C, immich, jellyfin and shoko are wired (rfc-008 §5.6). Of no wave are
+Wave C, immich, jellyfin and shoko are wired (rfc-008 §5.6), and of Wave D
+qbittorrent, with seedwatch in its namespace (rfc-008 §5.7). Of no wave are
 two the legacy cluster does not run. The memory service signs nobody in, and
 takes a call that carries a token of the portal's, whose issuer it is handed
 with the pods that serve it. The library shares the media on the NAS with
@@ -95,6 +96,7 @@ from kluster.components.apps import (
     library,
     matrix,
     memhub,
+    qbittorrent,
     shoko,
     splitpro,
     spoolman,
@@ -113,6 +115,8 @@ from kluster.components.apps.jellyfin import Jellyfin
 from kluster.components.apps.library import Library
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.memhub import Memhub
+from kluster.components.apps.qbittorrent import Qbittorrent
+from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
 from kluster.components.apps.shoko import Shoko
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.spoolman import Spoolman
@@ -144,6 +148,8 @@ SPOOLMAN = 'spoolman'
 IMMICH = 'immich'
 JELLYFIN = 'jellyfin'
 SHOKO = 'shoko'
+QBITTORRENT = 'qbittorrent'
+SEEDWATCH = 'seedwatch'
 MEMHUB = 'memhub'
 LIBRARY = 'library'
 
@@ -174,6 +180,9 @@ NAMESPACES: Mapping[str, str] = {
     IMMICH: immich.NAMESPACE,
     JELLYFIN: jellyfin.NAME,
     SHOKO: shoko.NAME,
+    QBITTORRENT: qbittorrent.NAME,
+    # The torrent server's component declares it, in that server's namespace.
+    SEEDWATCH: qbittorrent.NAME,
     MEMHUB: memhub.NAME,
     LIBRARY: library.NAME,
 }
@@ -183,6 +192,23 @@ NAMESPACES: Mapping[str, str] = {
 #: (rfc-008 §5.3). A device ID is the hash of the device's certificate, an
 #: identifier and no secret.
 RETIRED_DEVICES = ('D7JNTDE-HPOQNUH-E6634MO-L6CIYFS-KT2DK4C-FD7XA3M-S575FBE-H7RKYQT',)
+
+#: What seedwatch manages, and when a torrent is done seeding, as the operator
+#: sets it: the categories the server's completion hook links into the media
+#: library, for which alone a lost link says that nothing holds the file any
+#: more.
+SEEDWATCH_POLICY = Policy(
+    managed_categories=('动漫', '剧场版', '剧集', '电影'),
+    grace_hours=24,
+    interval_minutes=60,
+    # A pass tags no torrent and deletes none, and reports what it would. It
+    # is held on until the operator has compared the first report here with the
+    # legacy unit's, read before it stopped, the categories and the link counts
+    # included (cluster/migration.md §2, Wave D).
+    dry_run=True,
+    default_ratio=4.0,
+    trackers={'m-team.cc': Tracker(ratio=4.0), 'byr.pt': Tracker(ratio=1.0)},
+)
 
 #: The GPU canary's name.
 GPU_CANARY = 'gpu-canary'
@@ -404,6 +430,18 @@ async def main() -> None:
             exposure=exposures[SHOKO],
             image=versions.image['shoko'],
             writer_key=_writer_key(shoko.NAME, sealed),
+            fronts=fronts,
+            opts=opts,
+        ),
+        Qbittorrent(
+            QBITTORRENT,
+            exposure=exposures[QBITTORRENT],
+            seedwatch_exposure=exposures[SEEDWATCH],
+            policy=SEEDWATCH_POLICY,
+            image=versions.image['qbittorrent'],
+            seedwatch_image=versions.image['seedwatch'],
+            api_key=sealed_ciphertext(conventions.sealed.QBITTORRENT_API_KEY, sealed),
+            writer_key=_writer_key(qbittorrent.NAME, sealed),
             fronts=fronts,
             opts=opts,
         ),

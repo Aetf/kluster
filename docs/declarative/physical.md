@@ -1644,7 +1644,7 @@ census's one row through the site's forward
 worker's GUA as the run derives it from the prefix it read
 (physical/gateway.md §4.2) — and its v4 peer-port
 forward to `192.168.70.10` (**the only port forward the census
-declares**; no management inbound is declared), declared only once
+declares**; no management inbound is declared), declared because
 `qbittorrentOnWorker` says qbittorrent runs on the worker, the
 **site's UPnP settings**, an adopted controller object of which the
 census owns that block alone, with the cluster network's opt-in
@@ -1984,7 +1984,7 @@ flips the rules to the device-files provider's `UnifiFirewallPolicy`
 fallback (architecture.md §5.1). The same probe checks the legacy port-forward
 endpoint still accepting writes on a zone-firewall controller, which
 the window itself never exercises: the one declared forward is first
-written in Wave D, once qbittorrent runs on the worker
+written by the apply that sets `qbittorrentOnWorker`
 ([physical/gateway.md](../physical/gateway.md) §4.2). The probe runs
 on scratch objects, on any day before the window
 ([physical/gateway-cutover.md](../physical/gateway-cutover.md) §3).
