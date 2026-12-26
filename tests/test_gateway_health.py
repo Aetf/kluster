@@ -1565,7 +1565,13 @@ def _site_blocks(caddyfile: str) -> set[str]:
     return set(re.findall(r'^\*\.(\S+) \{$', caddyfile, re.MULTILINE))
 
 
-@pytest.mark.parametrize('legacy', [conventions.gateway.LEGACY_VHOSTS, ()], ids=['legacy-census', 'no-legacy'])
+#: One row under the retiring zone, for the site block and the certificate it brings.
+LEGACY_ROW = conventions.gateway.LegacyVhost(
+    label='row', upstream=conventions.gateway.PlainUpstream(host='192.0.2.10', port=8096)
+)
+
+
+@pytest.mark.parametrize('legacy', [(LEGACY_ROW,), ()], ids=['one-row', 'no-legacy'])
 def test_the_certificate_list_is_one_name_per_site_block_at_the_proxys_address(
     tmp_path: Path, legacy: tuple[conventions.gateway.LegacyVhost, ...]
 ) -> None:
@@ -1573,7 +1579,7 @@ def test_the_certificate_list_is_one_name_per_site_block_at_the_proxys_address(
 
     Each line is the proxy's address and one name, because the site blocks
     refuse a name they do not serve: the probe goes to the address with the
-    name as its SNI. Once the legacy census is empty its block is not rendered,
+    name as its SNI. With no row in the legacy census its block is not rendered,
     and the list is the primary zone's alone.
     """
     device = _device(tmp_path, legacy=legacy)

@@ -1280,39 +1280,35 @@ reviewer (credentials.md §3).
 
 ### 1.5 The legacy vhosts, and how they leave
 
-The reverse proxy's configuration carries a second site block, for the
-retiring `lan.ucw.phd` zone, holding a name for each row of the legacy
-census beyond the names of §1 — today the torrent client and its
-reconciler, as units of the homelab host. Both applications run in the
-cluster, under names in the primary zone, and the units are stopped,
-kept as Wave D's way back (cluster/migration.md §2). So each legacy name
-resolves, the resolvers answering it from a rule of their own, and the
-proxy answers `502` for it, until the wave's cut deletes its row. The
-block stays until then because a unit started again is served by it.
+**No legacy vhost is left.** The proxy serves the names of §1 alone, on one
+wildcard certificate under the primary zone, and no application is behind
+it. The legacy census, `conventions.gateway.LEGACY_VHOSTS`, is empty.
 
-**The census is `conventions.gateway.LEGACY_VHOSTS`**, one row per
-name, carrying where the proxy sends it: a port on the homelab host, at
-the address its reservation holds (§4.2 rule 8), so serving a row
-resolves no name. **A row is deleted at its
-wave's cut, once its application answers at its name under the primary
-zone**, in a change of its own behind `physical`'s gate
-(cluster/migration.md §2). Wave D's cut deletes the last of them, so the
-census is empty from then, and an empty census renders no block at all
-(declarative/dns.md §4.3).
+A row of the census is one name under the retiring `lan.ucw.phd` zone and
+where the proxy sends it. A row brings the zone back whole: a second site
+block, the second wildcard certificate that block is served on, the
+certificate's line in `gateway-health --certificates` (§1.6), and the
+resolvers' rules for the name (declarative/dns.md §4.3). An empty census
+renders none of them. The census stays, with what renders from it, because
+the revert of Wave D's cut is a step of that wave's way back, and both go
+at the wave's retirement (cluster/migration.md §2).
 
-**The block is a second wildcard certificate**, on the same DNS-01
-challenge and the same device credential. The zone is a name inside
-`ucw.phd` rather than a zone of its own, so the challenge is written
-there and **the token the device answers challenges with is scoped to
-`ucw.phd` as well as to the primary zone**. The zones it is minted for
-are `credentials.derived.GATEWAY_ACME_ZONES`, held equal by a test to the
-zones the vhosts are in. When the census empties, the block goes, and
-those zones narrow to the primary alone; the token on the device keeps
-its reach until it is minted again, at the end of Wave D's soak, so that
-a revert of the cut inside the soak serves a block whose certificate the
-token can still renew. This block's challenge is checked the way §1
-describes, which is the same way the primary block's is: one rule for
-both zones.
+**The token on the device reaches one zone more than is declared for it,
+until it is minted again.** The retiring zone is a name inside `ucw.phd`
+rather than a zone of its own, so the challenge for its certificate is
+written there, and the token was minted for `ucw.phd` as well as for the
+primary zone. The zones a mint asks for are
+`credentials.derived.GATEWAY_ACME_ZONES`, held equal by a test to the
+zones the vhosts are in, which is the primary alone. **The token is minted
+again at the end of Wave D's soak, and not before**: until then, a revert
+of the cut serves its block on the certificate the proxy still keeps in
+its state directory, and the token can still renew it. A token that has to
+be minted sooner (§3) reaches the primary zone alone: a revert then still
+serves the block on the kept certificate, and the token is minted again
+from the reverted tree before that certificate is due for renewal. **No
+route takes the bare label `bt` before the soak ends either**: the
+resolvers' list refuses a name that two blocks answer
+(declarative/dns.md §3), so the revert would be refused.
 
 ### 1.6 Reading the device from the homelab host
 
@@ -5118,8 +5114,7 @@ leg itself, and the controller stores the shape with the flag off (read
     mapping goes to whatever address the host holds. Were a lease to
     move it, the old mapping would hold the port until it lapsed and the
     host's daemon would take the next port up, an endpoint no reader
-    names. The proxy's legacy vhosts dial that address too (§1.5), so
-    the reservation stays while the census has a row. The address is the
+    names. The address is the
     one the host's lease holds, so the reservation moves nothing. It takes over the client the controller
     already knows by the MAC. A destroy calls nothing on the controller
     (`skip_forget_on_destroy`): the client keeps its name, note and
@@ -5229,7 +5224,7 @@ The console's Detection Exclusions leave out what is ordinary here:
 | --- | --- | --- |
 | The server LAN, `Default` | towards it | Traffic to a device of this network raises no block, whichever network it comes from |
 | The IoT VLAN | towards it | The same, for this network |
-| The container VLAN, `Container` | both | The home resolvers are on it, and every device at home asks them in the clear. Until the legacy census empties, the reverse proxy also forwards its vhosts to the homelab host in the clear (§1.5). The query and the host's answer both come from an inspected network |
+| The container VLAN, `Container` | both | The home resolvers are on it, and every device at home asks them in the clear. The query comes from an inspected network |
 | The worker, `192.168.70.10` | both | The cluster's connections to devices at home leave masqueraded to this address ([declarative/workloads.md](../declarative/workloads.md) §4), so one block of it cuts a device's name off for everyone |
 
 The rows hold for IPv4. The detector suppresses no IPv6 address, so IPv6

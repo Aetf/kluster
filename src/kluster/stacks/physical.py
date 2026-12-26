@@ -666,9 +666,8 @@ def _gateway(config: pulumi.Config) -> Gateway:
             # cluster — and the cluster's issuer — is down.
             acme_token=config.require_secret(GATEWAY_ACME_TOKEN),
             # What it serves: the services whose interfaces it fronts, and the
-            # names it still answers for applications that have not migrated.
-            # The second census empties by the end of Wave D, and the block it
-            # renders goes with it (conventions.gateway.LEGACY_VHOSTS).
+            # names under the retiring LAN zone, whose census is empty
+            # (conventions.gateway.LEGACY_VHOSTS).
             vhosts=conventions.gateway.RESOLVERS,
             legacy=conventions.gateway.LEGACY_VHOSTS,
         ),

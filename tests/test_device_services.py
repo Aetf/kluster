@@ -422,13 +422,13 @@ def test_the_certificate_asked_for_is_the_wildcard_and_never_the_apex() -> None:
 
 
 ##
-## The legacy vhosts, until each application migrates
+## The legacy vhosts
 ##
 
 #: A census with a row on each branch the render takes for a legacy row: a plain
 #: upstream, a self-signed one, a self-signed one that names the client's `Host`,
-#: and a bare-name redirect on one row but not the others. Rows of its own
-#: rather than the stack's, which the waves empty one kind at a time.
+#: and a bare-name redirect on one row but not the others. Rows of its own,
+#: since the stack's census has none.
 CENSUS = (
     conventions.gateway.LegacyVhost(
         label='plain',
@@ -473,7 +473,7 @@ def test_the_legacy_block_is_its_own_certificate_and_refuses_the_rest() -> None:
     retiring zone that nothing here serves is refused rather than answered by
     the block that happened to match.
     """
-    rendered = container.caddyfile(caddy())
+    rendered = container.caddyfile(caddy(legacy=CENSUS))
 
     zone = conventions.gateway.ZONE_LEGACY
     tls = f'\ttls {{\n\t\tdns cloudflare {{file.{container.CADDY_TOKEN_PATH}}}\n\t}}\n'

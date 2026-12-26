@@ -11,9 +11,8 @@ from kluster.conventions.site import SERVER_LAN, SiteHost, eui64_link_local
 #: mapping lands on: the gateway's UPnP service maps a port to whatever
 #: address asks for it, so the controller's fixed-IP reservation for the MAC
 #: holds the IPv4 address, and no lease moves the mapping's endpoint. The
-#: proxy's legacy vhosts are dialed at that address too, so the reservation
-#: outlasts the mapping while their census has a row. The reservation is a row
-#: of the gateway's census (physical/gateway.md §4.2 rule 8). The host forms its ULA on the server LAN by EUI-64 of the same
+#: reservation is a row of the gateway's census (physical/gateway.md §4.2
+#: rule 8). The host forms its ULA on the server LAN by EUI-64 of the same
 #: MAC, which is what the type requires.
 HOMELAB_HOST = SiteHost(network=SERVER_LAN, v4=IPv4Address('192.168.80.238'), mac='50:eb:f6:b5:79:fd')
 
