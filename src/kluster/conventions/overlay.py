@@ -29,7 +29,7 @@ from kluster.conventions.gateway import RESOLVERS
 #: declaration names no network. A daemon that has already run does not follow
 #: a change: it stays on the network it joined, on the client's defaults since
 #: its settings file then names another network, and is moved by hand.
-NETWORK_ID = '83048a0632b6ba9b'
+NETWORK_ID = '82c1b62dabe98416'
 
 SUBNET = IPv4Network('10.144.0.0/16')
 
