@@ -3943,7 +3943,10 @@ With the setup above:
         each store comes back from the newest copy its schedule left: a
         claim from the last run of its class (cluster/storage.md §5), a
         database up to the last segment in its archive, and a metrics
-        store from its last backup. What was written since is lost;
+        store from its last backup. What was written since is lost, the
+        torrents' tags among it. seedwatch starts with the rest, and had
+        already reaped what that copy's tags let it reap, so the operator
+        puts the tags right at `bt` once the run is over (§3.8);
     -   what `apps` declares each store to start from, at step 0. A
         database whose declared origin is a land's bootstrap comes back
         as it landed, and a claim that names a restore point starts from
@@ -6038,8 +6041,10 @@ With the setup above:
 
     **After a loss**, the section of what was lost has deleted the
     objects, its replacement is `Ready`, and the chain it dispatched has
-    ended, since both write the state of `apps`. One command is left, which
-    the drill runs at the end of a rebuild (§3.5) as well:
+    ended, since both write the state of `apps`. Where the torrent
+    server's claim is gone, seedwatch is stopped first (below). Then one
+    command is left, which the drill runs at the end of a rebuild (§3.5) as
+    well:
 
         mise x uv -- uv run make-again
 
@@ -6148,6 +6153,20 @@ With the setup above:
     run deploy.yml --repo Aetf/kluster` then applies what merged
     meanwhile. A chain left disabled applies no merge, and nothing reports
     it.
+
+    **seedwatch is stopped before the torrent server's claim is made
+    again**, after a loss as for an older copy:
+
+        kub -n qbittorrent scale deployment/seedwatch --replicas=0
+
+    The torrents' tags go back to the copy with the claim: a `ToDelete`
+    taken off since is there again, and a `Keep` set since is gone.
+    seedwatch makes a pass as it starts, and a torrent it reaps loses its
+    files, wherever the server keeps them. So it gets its count back, by
+    the same command with `--replicas=1`, only once the operator has put
+    right at `bt` the tags changed after the time on the claim's line.
+    Where its own claim was lost as well, `make-again` names that one as
+    unfinished until then, and is run once more.
 
     **A claim whose application refuses its copy.** The judgment of a
     restored claim is the application's: it starts by itself once the
