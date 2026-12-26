@@ -1704,7 +1704,7 @@ the table says so where that is all there is.
 | The rule | What holds it in any harness | What Claude Code refuses sooner |
 | --- | --- | --- |
 | A task is filed with its labels (§4) | `dispatch file` refuses one without, and the audit names an open issue that lacks one | `gh issue create` |
-| A pull request lands from the queue (§2.1) | `main` takes only a commit whose required checks passed, and the audit names a pull request that merged past the queue: no ready record and `end` record say that a landing took it | `gh pr merge` |
+| A pull request lands from the queue (§2.1) | `main` takes only a commit whose required checks passed, and the audit names a pull request that merged past the queue: one that lacks an unanswered ready record or the `end` record that a landing leaves | `gh pr merge` |
 | An agent works under one brief, claimed as it reads (§1.1) | A pull request of no live dispatch, a change outside the paths of the claim, and a head that no dispatched review read are refused, by `dispatch gates` or as the pull request is queued. **The dispatcher keeps the rest**: it claims before it starts an agent, claims an edited brief again, and names one brief to the agent, by its absolute path | An agent that is started otherwise |
 | A pull request's description has its form (§1.1) | `dispatch pr`, `dispatch gates` and the queue refuse it otherwise | `gh pr create` |
 | The report of a builder, or of a design naming a `branch` or a `pr`, names the head that is on the forge, with the work in it (§4) | `dispatch push` refuses work that is still in `@`, and prints the head it has read back; the queue takes that head alone, in full. **The agent keeps the rest**: it commits nothing after its last push | A report that names another |

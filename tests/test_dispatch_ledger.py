@@ -218,6 +218,19 @@ def _abandoned(forge: MemoryForge) -> None:
     _ = claim.abandon(forge, 1, SESSION, None)
 
 
+def _left_out_and_abandoned(forge: MemoryForge) -> None:
+    forge.comment(1, ready.Ready(SESSION, 11, 'a' * 40).render())
+    forge.comment(1, ready.left_out(11, 'conflicts with main'))
+    _abandoned(forge)
+
+
+def _requeued_and_landed(forge: MemoryForge) -> None:
+    forge.comment(1, ready.Ready(SESSION, 11, 'a' * 40).render())
+    forge.comment(1, ready.left_out(11, 'conflicts with main'))
+    forge.comment(1, ready.Ready(SESSION, 11, 'a' * 40).render())
+    _abandoned(forge)
+
+
 def _queued_once(forge: MemoryForge) -> None:
     """It was queued and left out, and its review alone has ended."""
     forge.comment(1, ready.Ready(SESSION, 11, 'a' * 40).render())
@@ -241,7 +254,9 @@ def _queued(forge: MemoryForge) -> None:
         pytest.param(_queued_once, '--queue`', id='its dispatch is live, and its review has ended'),
         pytest.param(_label_off_by_hand, 'have it read', id='its claim label came off by hand'),
         pytest.param(_abandoned, 'have it read', id='its dispatch was abandoned'),
+        pytest.param(_left_out_and_abandoned, 'have it read', id='its dispatch was left out and abandoned'),
         pytest.param(_landed, None, id='a landing has ended its dispatch'),
+        pytest.param(_requeued_and_landed, None, id='it was left out and queued again before landing'),
         pytest.param(_renovates, None, id='a bump'),
         pytest.param(_queued, None, id='its close-out is owed'),
     ],

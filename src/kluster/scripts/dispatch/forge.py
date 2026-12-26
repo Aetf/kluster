@@ -943,7 +943,7 @@ class Gh:
                 by_renovate=raw['user']['login'] == conventions.forge.RENOVATE,
             )
             for raw in cast(list[dict[str, Any]], listed)
-            if raw.get('merged_at') is not None
+            if raw['merged_at'] is not None
         ]
 
     def cancel(self, run: int) -> None:

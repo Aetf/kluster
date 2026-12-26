@@ -1,16 +1,30 @@
 # RFC 010: The Dispatch Protocol for Any Number of Sessions
 
-*   **Status:** Accepted, 2026-12-24, promoted from a design of the same
-    day. The operator approved it and ruled on five of its decisions: a
-    session may build the one issue it drives (§3.2); a claim that has been
-    quiet for 24 hours may be taken without the operator's word (§5.3);
-    sessions land every session's pull requests while no workflow does
-    (§4.8); the operator's word on a red preview may be spent through
-    another session's landing (§4.7); and the residual of §9 is accepted. So
-    is what the design costs: the queue moves only while a session lands, a
-    blocked pull request waits without a limit (§4.5), an order between two
-    milestones holds only where its link was set, and the open issues of
-    `Parallel` end on no milestone (§3.3).
+*   **Status:** Implemented, 2026-12-26. Every slice of §12 is merged
+    (accepted 2026-12-24, promoted from a design of the same day: the
+    operator approved it and ruled on five of its decisions — a session
+    may build the one issue it drives (§3.2), a claim quiet for 24 hours
+    may be taken without the operator's word (§5.3), sessions land every
+    session's pull requests while no workflow does (§4.8), the operator's
+    word on a red preview may be spent through another session's landing
+    (§4.7), and the residual of §9 is accepted — together with its costs:
+    the queue moves only while a session lands, a blocked pull request
+    waits without a limit (§4.5), an order between two milestones holds
+    only where its link was set, and the open issues of `Parallel` end on
+    no milestone (§3.3)). The text below is kept as history, the accepted
+    proposal, rather than as reference. What the protocol *is* lives in
+    [framework/dispatch.md](../framework/dispatch.md) (the first page,
+    claims, the queue, the commands, what holds a rule, review rounds,
+    milestones and the channel),
+    [framework/roles.md](../framework/roles.md) (the role guide for any
+    harness), [framework/ci.md](../framework/ci.md) §3,
+    [framework/github.md](../framework/github.md) §3,
+    [framework/rfc.md](../framework/rfc.md),
+    [operations.md](../operations.md),
+    [threat-model.md](../threat-model.md) §2.3 and §3.2, `AGENTS.md` (with
+    `.claude/` for Claude Code), and `src/kluster/scripts/dispatch/`.
+    Where this text and those documents disagree, the live documents are
+    right.
 *   **Created:** 2026-12-24
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
@@ -693,6 +707,12 @@ a token for the forge. What follows from that:
     record. A harness may refuse earlier, and is never the only guard. What
     no command sees, such as a builder that fetches, is for the role to
     keep.
+
+    > **Updated:** 2026-12-26. `dispatch audit` requires an unanswered ready
+    > record beside the `end` record
+    > ([framework/dispatch.md](../framework/dispatch.md) §2.2), since
+    > `dispatch abandon` leaves an `end` record too and a pull request left
+    > out of the queue and then abandoned has its ready record answered.
 -   **The roles are a document of this repository**, `framework/roles.md`,
     with what a builder, a reviewer and an architect each has to know. A
     harness's own files for its agents name it, and add only what that
@@ -985,6 +1005,11 @@ since most of them change the same modules.
 
     > **Updated:** 2026-12-25. The builder's hook refuses `dispatch merge`
     > and `dispatch hold` from slice 5 on, as it does `claim` and `abandon`.
+
+    > **Updated:** 2026-12-26. The audit finding for a pull request merged
+    > past the queue requires an unanswered ready record beside the `end`
+    > record ([framework/dispatch.md](../framework/dispatch.md) §2.2), since
+    > `dispatch abandon` leaves an `end` record too.
 
 **The proof.** A session that is told of no other session files one issue,
 builds it, has it reviewed, queues it and ends, having read only the first

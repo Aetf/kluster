@@ -78,6 +78,7 @@ class _GitHub:
                     'user': ACCOUNT,
                     'head': {'sha': HEAD, 'ref': 'b-5-change'},
                     'labels': [],
+                    'merged_at': None,
                     'updated_at': '',
                 }
             ],
@@ -201,7 +202,12 @@ class _GitHub:
         if path == f'repos/{CODE}/pulls' and method == 'POST':
             pulls = cast(list[dict[str, Any]], self.answers[f'repos/{CODE}/pulls'])
             number = max((int(raw['number']) for raw in pulls), default=0) + 1
-            created = {'number': number, 'html_url': f'https://github.com/{CODE}/pull/{number}', **sent}
+            created = {
+                'number': number,
+                'html_url': f'https://github.com/{CODE}/pull/{number}',
+                'merged_at': None,
+                **sent,
+            }
             pulls.append(created)
             self.answers[f'repos/{CODE}/pulls/{number}'] = created
             return created
@@ -542,9 +548,23 @@ def test_a_label_is_read_past_a_page_of_later_events(github: _GitHub, gh: Gh) ->
 
 def test_open_pulls_read_branch_and_queued_from_their_listing_with_no_extra_requests(github: _GitHub, gh: Gh) -> None:
     github.answers[f'repos/{CODE}/pulls'] = [
-        {'number': 5, 'body': None, 'user': ACCOUNT, 'head': {'ref': 'b-5-queued'}, 'labels': [{'name': QUEUE}]},
-        {'number': 6, 'body': None, 'user': ACCOUNT, 'head': {'ref': 'b-6-other'}, 'labels': [{'name': 'other'}]},
-        {'number': 7, 'body': None, 'user': ACCOUNT, 'head': {'ref': 'b-7-plain'}},
+        {
+            'number': 5,
+            'body': None,
+            'user': ACCOUNT,
+            'head': {'ref': 'b-5-queued'},
+            'labels': [{'name': QUEUE}],
+            'merged_at': None,
+        },
+        {
+            'number': 6,
+            'body': None,
+            'user': ACCOUNT,
+            'head': {'ref': 'b-6-other'},
+            'labels': [{'name': 'other'}],
+            'merged_at': None,
+        },
+        {'number': 7, 'body': None, 'user': ACCOUNT, 'head': {'ref': 'b-7-plain'}, 'merged_at': None},
     ]
     github.answers |= {f'repos/{CODE}/pulls/{n}/files': [{'filename': f'f{n}.py'}] for n in (5, 6, 7)}
 
@@ -609,3 +629,51 @@ def test_pull_request_reads_queued_from_its_labels_with_no_extra_requests(github
 
     assert [(p.number, p.queued) for p in pulls] == [(10, True), (11, False), (12, False)]
     assert len(github.spent) == 1 + 2 * len(pulls)
+
+
+def test_merges_keeps_only_merged_closed_pulls(github: _GitHub, gh: Gh) -> None:
+    landed = 'b' * 40
+    github.answers[f'repos/{CODE}/pulls'] = [
+        {
+            'number': 10,
+            'body': f'Closes {LEDGER}#917',
+            'user': ACCOUNT,
+            'head': {'sha': HEAD, 'ref': 'b-10-merged'},
+            'merge_commit_sha': landed,
+            'merged_at': '2026-12-26T00:00:00Z',
+        },
+        {
+            'number': 11,
+            'body': None,
+            'user': ACCOUNT,
+            'head': {'sha': 'c' * 40, 'ref': 'b-11-closed'},
+            'merge_commit_sha': None,
+            'merged_at': None,
+        },
+    ]
+
+    assert gh.merges() == [
+        forge.Merge(
+            number=10,
+            body=f'Closes {LEDGER}#917',
+            branch='b-10-merged',
+            head=HEAD,
+            landed=landed,
+            by_renovate=False,
+        )
+    ]
+
+
+def test_merges_raises_when_a_listing_entry_omits_merged_at(github: _GitHub, gh: Gh) -> None:
+    github.answers[f'repos/{CODE}/pulls'] = [
+        {
+            'number': 10,
+            'body': None,
+            'user': ACCOUNT,
+            'head': {'sha': HEAD, 'ref': 'b-10-missing'},
+            'merge_commit_sha': 'b' * 40,
+        }
+    ]
+
+    with pytest.raises(KeyError, match='merged_at'):
+        _ = gh.merges()

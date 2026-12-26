@@ -45,7 +45,7 @@ class Anomaly(enum.StrEnum):
     #: once its close-out is done (dispatch.md §2.1).
     CLOSE_OUT_OWED = 'close-out-owed'
     #: A merged pull request whose dispatch no landing has ended, by an `end`
-    #: record beside a ready one (dispatch.md §2.2). A bump's merge ends nothing.
+    #: record beside an unanswered ready one (dispatch.md §2.2). A bump's merge ends nothing.
     MERGED_PAST_QUEUE = 'merged-past-queue'
     #: A live dispatch made on the operator's word, past a gate.
     OPERATOR_WORD = 'operator-word'
@@ -81,16 +81,22 @@ def _past_the_queue(forge: PullForge, pull: Merge, claimed: Collection[int]) -> 
     """What is left to do about `pull`, where no landing has ended the dispatch that opened it; None where one has.
 
     That one has left an `end` record of the dispatch, as an abandonment does
-    too, and a ready record of `pull`, as only the queue does. The records read
-    are those of the issues that its description names. `claimed` are the issues
-    that carry the claim label, by which a dispatch is live.
+    too, and an unanswered ready record of `pull`, as only a landing leaves
+    standing (a pull request left out of the queue and then abandoned has its
+    ready record answered). The records read are those of the issues that its
+    description names. `claimed` are the issues that carry the claim label, by
+    which a dispatch is live.
     """
     live, unread = False, list[str]()
     for number in sorted(ledger.references(pull.body)):
         try:
             comments = forge.comments(number)
             history = record.read(number, comments)
-            if openers(history.ended, pull) and ready.latest(number, comments, pull.number) is not None:
+            if (
+                openers(history.ended, pull)
+                and ready.latest(number, comments, pull.number) is not None
+                and not ready.answered(number, comments, pull.number)
+            ):
                 return None
         except (record.RecordUnreadable, Gone) as exc:
             unread.append(str(exc))
