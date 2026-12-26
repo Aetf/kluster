@@ -39,8 +39,8 @@ since a rule may declare none. After the playbook it renders the firing's
 marker, the start in UTC to the second inside an HTML comment, which the
 commenter keys a firing's comment by and copies the body up to
 (`commenter.firing_marker`). Neither reads a time of writing, nor the
-addresses alertmanager and vmalert give an alert, which are the
-cluster's own Services and open nowhere a reader is. The receiver
+address alertmanager gives itself, a Service of the cluster's, which opens
+nowhere a reader is. The receiver
 appends the hash under the body inside an HTML comment, which no
 rendered page shows, and the hash is of the label set alone
 (`ALERT_ID_TEMPLATE`), so no text either template renders can make a
