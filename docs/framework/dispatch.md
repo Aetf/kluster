@@ -1934,11 +1934,17 @@ machinery keeps it true — nothing is reported twice by hand that a
 merge can report once:
 
 -   **Every task is an ops issue** carrying an `area/*` label and a
-    `kind/*` label. Issues needing an operator ruling carry a
-    `decision/*` label (§4.1), and issues that wait for a step only the
-    operator can take, such as an approval, carry `operator/action`.
-    `dispatch file` is how a task is filed, and it refuses one that lacks
-    either of the first two (§2.1).
+    `kind/*` label; `dispatch file` is how a task is filed, and it refuses
+    one that lacks either (§2.1). Issues needing an operator ruling carry a
+    `decision/*` label (§4.1). An issue whose next step only the operator
+    can take and that is not a ruling — such as a run needing a credential
+    kit, a physical device in hand, or a manual approval — carries
+    `operator/action`. The dispatcher applies it at the hand-off — the same
+    moment `decision/pending` goes on for a ruling (§4.1) — or at filing
+    when the issue exists for that step alone, and takes it off once the
+    operator's comment says the step is done. For a deploy approval,
+    whoever sees the approved deploy end takes the label off (§2.1); for a
+    step reported through the dashboard, the relay takes it off (§4.1).
 -   **A milestone is a goal of any project, and none is special.**
     Several may be open at once, and an issue is on one where that goal
     takes it, and on none otherwise. Its title is for whoever reads it,
@@ -2086,6 +2092,19 @@ that case: filed as a task, claimed and dispatched like any other, and a
 decision issue from the moment its document is ready
 ([rfc.md](rfc.md) §3.3). Either way the label rides the issue, never a
 pull request in this repository.
+
+**A ruling relayed from the kluster dashboard is an accepted instruction
+form under §1.** The operator can act on a decision or `operator/action`
+issue from the kluster dashboard instead of commenting on the forge
+directly. The dashboard's keeper session relays the operator's words
+verbatim as a comment on the issue, ending with the exact line
+`Relayed verbatim from the kluster dashboard by its keeper session.`,
+and updates the `decision/*` label (`decision/lgtm` for an approval,
+`decision/responded` for a reply) — or removes `operator/action` when
+reporting an operator step done. A relayed comment counts as the
+operator's word only when the relayed text is verbatim, that exact relay
+line is present, and the relay comes from the dashboard alone — never
+invented or summarized by another session.
 
 ### 4.2 The board
 
