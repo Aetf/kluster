@@ -411,9 +411,8 @@ platform's values are [credentials.md](../credentials.md) §4.1, stages
     the gateway's roster entry, carrying the node id that container
     mints, and apply again, which authorizes the member at the address
     the routes already name as their next hop — they ride the overlay
-    network resource, which the first of those applies leaves to the
-    run that applies the rest of the stack (physical/gateway-cutover.md
-    §5); unset the knob and apply once more, which dials over the
+    network resource, which a run of its own makes ahead of those
+    applies; unset the knob and apply once more, which dials over the
     overlay and is thereby the verification. Step by step, and why each
     step is one: physical/gateway.md §2.5. The device ran the layout
     gw-config built until the first of those applies, which opened

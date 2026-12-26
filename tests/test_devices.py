@@ -204,8 +204,7 @@ def test_every_delivered_field_takes_the_encrypted_channel(typed: None) -> None:
     # Which channel each key takes is the assertion, not merely that the value
     # arrived: a value pushed in the clear and read as a secret agrees only by
     # way of an upstream defect. Every field on every row today is a
-    # credential -- the one identifier a row used to carry beside one, the
-    # overlay network's id, is a constant in `conventions` (rfc-002 §11).
+    # credential.
     assert set(runner.config) == {field.key for field in ZEROTIER.fields}
     assert runner.secrets == {field.key for field in ZEROTIER.fields if field.secret}
 

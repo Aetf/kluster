@@ -22,7 +22,7 @@ the other does not imply:
 
 The overlay's own configuration is not under here: it is the `Overlay`
 component's, and the two meet only in `conventions`, at the roster's address
-for the gateway and the network id its daemon joins (physical/gateway.md §2).
+for the gateway (physical/gateway.md §2).
 """
 
 from __future__ import annotations

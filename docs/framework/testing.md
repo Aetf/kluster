@@ -1727,10 +1727,9 @@ was asked nothing, with what the CLI printed. One that stalls is stopped at
 its bound, and the error names the `pulumi plugin install` command and that
 bound. A run with no `pulumi` on `PATH` skips the case, saying so.
 
-`tests/test_targeted_import_engine.py` holds every targeted `up` of the
-bring-up as its runbook writes it, wherever that is
-([physical/gateway-cutover.md](../physical/gateway-cutover.md),
-[physical/gateway.md](../physical/gateway.md) §2.5). Each such run is
+`tests/test_targeted_run_engine.py` holds every targeted `up` of the
+bring-up that writes to ZeroTier Central, as its runbook writes it
+([physical/gateway.md](../physical/gateway.md) §2.5). Each such run is
 made with its targets read from the runbook, over the state the runbook
 makes it on, and it has to pass, leave a checkpoint the next command
 loads, and write to Central — read off the stand-in provider's log —
@@ -1807,7 +1806,7 @@ the case it was started from and hands over to the pinned one. Today's
 are:
 
 -   the engine modules above, `tests/test_homelab_engine.py`,
-    `tests/test_targeted_import_engine.py`,
+    `tests/test_targeted_run_engine.py`,
     `tests/test_stack_plan_engine.py`,
     `tests/test_refresh_before_update_engine.py` and
     `tests/test_hubble_peer_layer.py`;

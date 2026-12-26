@@ -283,8 +283,9 @@ declarative/physical.md §4.
     placed before the daemon's first start and the daemon's own from
     then on. At start the daemon joins exactly the networks such files
     name, and nothing else in the image joins one; the id is
-    `conventions.overlay.NETWORK_ID`, the one the `Overlay` component
-    adopts the network by. The file is empty: the daemon asks its
+    `conventions.overlay.NETWORK_ID`, a copy of what `physical` exports
+    as `overlay_network_id`, kept for this file's name and the settings
+    file's below (§2.5). The file is empty: the daemon asks its
     controller for the configuration when what it finds there does not
     parse, and writes what it is sent into the same file, which is why
     that file is an initial state rather than a mounted one. Its
@@ -1821,9 +1822,8 @@ every pool sits inside the subnet, and an entry added inside a pool
 takes its address out of it. The pools govern only what is drawn after
 they are written: a member already holding an address keeps it, and no
 static assignment is checked against another member's, so an address
-placed while a live legacy job holds it — the gateway's at step 2, the
-rest at the converge, or any later entry — is shared until that job
-deletes its member.
+placed while a live legacy job holds it is shared until that job deletes
+its member.
 
 | Member | role tag | Notes |
 | --- | --- | --- |
@@ -1851,9 +1851,9 @@ stops is management from away, the runs of `physical` and `dns`, and
 the escape hatch.
 
 The route table is **`conventions.overlay.MANAGED_ROUTES`**, and it is
-everything the network carries: the network is adopted with its routes
-declared in full (§2.5), so a route the census lacks is a route the
-first converge deletes at Central. Each row is `{target, via}`:
+everything the network carries: the network's routes are declared in
+full, so a route the census lacks is a route the next update of the
+network deletes at Central. Each row is `{target, via}`:
 
 | Route | Target | Via |
 | --- | --- | --- |
@@ -1932,9 +1932,9 @@ intuitive answers are wrong:
 
 So **a member that has not opted in holds the subnet route alone**, at
 home or away, and its routing table is the one it would have with no
-tunnel declared. Each personal device's setting is read before the
-route is first written, because a device left opted in from earlier
-use takes it the moment Central holds it.
+tunnel declared. The setting is per network, so a device that joins a
+network this program has just made starts with it off, whatever it held
+for another.
 
 **What the gateway does with the tunnel's traffic.** It forwards it:
 `zt*` interfaces match no zone, so overlay-forwarded traffic rides
@@ -2222,12 +2222,10 @@ The items below are the census of what the overlay must be shown to
 do, and each is read in one or more of three places:
 
 -   **A scratch network, before the cutover window** (§2.4.1):
-    everything the rules engine decides. The window's targeted run
-    changes nothing at Central, and step 2's run adds only the
-    gateway's member, under Central's current program; the run with no
-    targets that opens step 3 writes the composed program,
-    and from then on every member is judged by it, the household's
-    devices among them (§2.5).
+    everything the rules engine decides. The network is made with the
+    composed program on it (§2.5), so every member that joins, the
+    household's devices among them, is judged by it from its first
+    frame.
 -   **The real gateway, after the ceremony's step 4 and before the `dns`
     stack's first `up`** (§2.4.2): what only the device's kernel and
     services show. It comes before the identity sync, which hands the
@@ -2366,9 +2364,8 @@ untouched, and the first-packet behavior of the device's daemon.
     written on the same one (`tests/test_overlay.py`), so an identity
     Central admits is an identity the program confines. The drift run of
     gateway-cutover.md §8.3 reads it live.
--   That Central holds that program: step 3's preview reading of
-    `flowRules` (§2.5), and the no-change follow-up of gateway-cutover.md
-    §5, step 5.
+-   That Central holds that program: the refreshed preview that follows
+    the run which makes the network (§2.5 step 1).
 -   The device's kernel and services: §2.4.2. A hosted runner's path:
     gateway-cutover.md §8.3.
 -   The other members' own clients. The program names no tag, so nothing
@@ -2391,11 +2388,11 @@ the ARP node-address drops. Each control is a rule program wrapping
 the composed one, so it goes through the component's render like the
 program itself.
 
-`Overlay` adopts a network rather than creating one, so the scratch
-network is created by hand in Central first, and its id is the probe's
-`networkId`: the probe's one hand step. While it stands it carries the
-component's name and description, the production network's own, which
-is why the teardown's last reading is by id.
+The probe creates the scratch network, as the stack creates the
+overlay's, and exports its id as `network_id`, which the stand-ins join by.
+While it stands it carries the component's name and description, the
+production network's own, which is why the teardown's last reading is by
+id.
 
 From the root of the checkout that holds `.credentials/`:
 
@@ -2480,16 +2477,10 @@ class Control:
         return text
 
 
-network_id = config.require('networkId')
-# The teardown destroys the network this run adopts; the production network is never that one.
-if network_id.lower() == overlay.NETWORK_ID:
-    raise ValueError(f'networkId {network_id} is the production network; the probe adopts a scratch one')
-
 rules = flow_rules(gateway_overlay_address=GATEWAY, homelab_overlay_address=HOMELAB, resolver_site_addresses=RESOLVERS)
 control = config.get('control')
 network = Overlay(
     NAME,
-    network_id=network_id,
     flow_rules=rules if control is None else Control(rules, control),
     roster=ROSTER,
     managed_routes=(overlay.ManagedRoute(SUBNET, None), overlay.ManagedRoute(LAN, GATEWAY)),
@@ -2497,10 +2488,10 @@ network = Overlay(
 )
 for member, identity in network.identities.items():
     pulumi.export(member, pulumi.Output.secret(identity.private_key))
+pulumi.export('network_id', network.network.network_id)
 EOF
 probe stack ls --all       # an empty table: the backend in hand is the probe's own
 probe stack init probe
-probe config set networkId <the scratch network's id>
 mise x uv -- uv run ci-stack physical config get zerotierApiToken | probe config set --secret zerotierApiToken
 ```
 
@@ -2509,17 +2500,19 @@ own passphrase, and it is the probe's one credential. The rest runs one
 line at a time, each reading the result of the one before:
 
 ```sh
-probe preview --diff       # the network row carries the composed program over 10.145. and 10.1.5.
+probe preview --diff       # a `+` on everything the program declares
 probe up
 probe preview --refresh --expect-no-changes
 ```
 
 The first preview plans the stack, the component and its provider, an
-identity and a member per stand-in, and the network as an import; its
-`flowRules` is the program over the scratch addresses. The refreshed
-preview exits zero: that is the update path of gateway-cutover.md §5,
-step 5, read before the window, so a `via` normalization or a dropped
-DNS block is fixed in the program before step 5 rather than after it.
+identity and a member per stand-in, and the network, whose `flowRules`
+is yet to be known, since the identities it names are minted by the same
+run. The refreshed preview exits zero: Central holds what the program
+declares, so a `via` it normalized is fixed in the program before the
+stack makes a network of its own. A `~` on the network whose only field
+is `dns` is the provider's, as §2.7 says: `probe up --refresh` writes the
+block, and the refreshed preview is taken again.
 
 **The stand-ins** are rootless containers on the workstation:
 
@@ -2577,7 +2570,7 @@ In the same shell, once `probe up` has passed:
 
 ```sh
 IMAGE=$(sed -n 's/^ *versions:image-gateway-zerotier: \(.*\):[^:@/]*\(@sha256:[0-9a-f]*\)$/\1\2/p' Pulumi.yaml)
-NETWORK=$(probe config get networkId)
+NETWORK=$(probe stack output network_id)
 on() { m=$1; shift; podman exec "kluster-probe-$m-tools" "$@"; }   # a command in a stand-in's namespace
 zt() { on "$1" ip -o -4 addr show to 10.145.0.0/16 | awk '{print $2; exit}'; }   # its ZeroTier interface, once
 serve() { podman exec -d "kluster-probe-$1-tools" nc -lk -p "$2" -e echo "kluster-probe-$1:$2"; }
@@ -2761,38 +2754,39 @@ done
 podman rm --force --volumes kluster-probe-resolver
 podman network rm kluster-probe-lan
 podman ps -a --filter name=kluster-probe    # nothing
-PRODUCTION=$(mise x uv -- uv run python -c 'from kluster.conventions import overlay; print(overlay.NETWORK_ID)')
-if ! state=$(probe stack export); then
+if ! exported=$(mise x uv -- uv run ci-stack physical stack output --json) ||
+    ! PRODUCTION=$(mise x -- jq -r '.overlay_network_id // ""' <<<"$exported"); then
+    echo 'the outputs of physical did not read: stop'
+elif ! state=$(probe stack export); then
     echo 'the probe state did not read: stop'
-elif grep -qi "$PRODUCTION" <<<"$state"; then
+elif [ -n "$PRODUCTION" ] && grep -qi "$PRODUCTION" <<<"$state"; then
     echo 'the probe state holds the production network: stop'
 else
     probe state unprotect --all && probe destroy --remove && rm -rf "$PROBE"
 fi
 ```
 
-**The production network is refused twice.** The program raises
-before it declares anything when `networkId` is
-`conventions.overlay.NETWORK_ID`, so no run adopts it; and the teardown
-lifts no protection and destroys nothing while the probe's state names
-that id,
-because `destroy` deletes whatever network the state holds, and a
-deleted production network is a new id every member re-joins by hand.
-A state that did not read stops it too: its empty answer names no id,
-which is the answer that would let the destroy go on.
-`rm -rf` runs only once `destroy` has succeeded or its leftovers are
-gone by hand in Central.
+**The production network is out of the probe's reach.** Every run writes
+to the network it created and takes over none that exists. The teardown
+reads it once more: it lifts no protection and destroys nothing while the
+probe's state names the id `physical` exports, because `destroy` deletes
+whatever network the state holds, and a deleted production network is a
+new id every member re-joins by hand. Outputs or a state that did not read
+stop it too. Outputs that read and hold no `overlay_network_id` are those
+of a stack that has made no network, so there is none for the probe's
+state to hold, and the teardown goes on. `rm -rf` runs only once
+`destroy` has succeeded or its leftovers are gone by hand in Central.
 
 `destroy` deletes the scratch network at Central, the component having
-adopted it, and its members with it. Its last reading is Central's
-network list: no network but `conventions.overlay.NETWORK_ID`, the
-production one, so nothing named for the cluster is left standing
-beside it. The directory goes in every case, since its configuration
-and state hold the Central token under a passphrase anyone can read
-above.
+created it, and its members with it. Its last reading is Central's
+network list: no network but the one `$PRODUCTION` names, or, where it
+names none, no network named for the cluster. The directory goes in every
+case, since its configuration and state hold the Central token under a
+passphrase anyone can read above.
 
 **The drill ran on 2026-11-05**, against scratch network
-`8286ac0e4782e48f`, from the homelab host
+`8286ac0e4782e48f`, which was made by hand and adopted by the probe, from
+the homelab host
 ([Aetf/kluster-ops#75](https://github.com/Aetf/kluster-ops/issues/75#issuecomment-6651864907)).
 The probe project planned and applied, and its refreshed preview then
 read `16 unchanged`. Every stand-in reported `ONLINE` on 1.16.2, the
@@ -2818,9 +2812,9 @@ its own.
 #### 2.4.2 The device's half: the real gateway, after step 4
 
 It runs after the ceremony's last step and before
-[gateway-cutover.md](gateway-cutover.md) §8.2. Step 2 of the ceremony
-reads one of the same things early, a door at the overlay address, as
-the stop condition for its own run (§2.5); that reading does not
+[gateway-cutover.md](gateway-cutover.md) §8.2. Step 3 of the ceremony
+reads one of the same things early, a door at the overlay address,
+before any other device joins (§2.5); that reading does not
 discharge this one, and the routed path, the ARP attribution and the
 controller door below are read here alone. The reader is an overlay
 member that is **not** a CI identity and not the homelab host, and
@@ -2908,66 +2902,71 @@ carries no gateway address in `conventions` — so the value is confirmed
 by reaching it before the window rather than derived here
 (gateway-cutover.md §3).
 
-The ceremony is four steps, and each of them applies. Step 1 is the
-window's targeted run and then the rest of the stack less the overlay's
-network and members, and neither writes to Central; step 2 creates the
-gateway's member and nothing else; step 3 converges the network; step
-4 applies over the overlay.
+The ceremony is four steps. Step 1 makes the overlay network and then
+delivers the gateway; step 2 records the gateway's entry; step 3 makes the
+members and whatever of the stack is still to apply; step 4 applies over
+the overlay. **The program creates the network, and Central gives it its
+id**, which is read from the stack once a run has made it
+(`overlay_network_id`).
 
-1.  **Set `gatewayBootstrapHost`, then `physical` up, the overlay's
-    network and members left out.** The push goes
-    over the LAN and delivers the services, the ZeroTier container included.
-    The device is already running the layout the retiring tracker
-    built, so this apply is preceded by a cutover window that moves the
-    live state under the declared paths — the procedure, its
-    verification and its rollback are
-    [gateway-cutover.md](gateway-cutover.md).
+1.  **Set `gatewayBootstrapHost`, make the network, and then push the
+    gateway.**
+
+    **The network is made first, by a run that targets it with what it
+    depends on.** The gateway's daemon is told which network to join by a
+    file named for the network's id, out of
+    `conventions.overlay.NETWORK_ID` (§1), so the id has to exist before
+    the gateway's files are pushed:
+
+    ```sh
+    mise x uv -- uv run ci-stack physical up \
+        -t 'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay::kluster' \
+        -t 'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay$zerotier:index/identity:Identity::*' \
+        -t 'urn:pulumi:physical::kluster-py::kluster:overlay:Overlay$zerotier:index/network:Network::kluster-network'
+    ```
+
+    The first target is the network's parent, and the second is every CI
+    identity, over whose node addresses the network's flow rules are
+    rendered (§2.3). The engine refuses a target that depends on a
+    resource outside the targets (framework/pulumi.md §1.4), and the
+    overlay's provider is targeted implicitly. The preview plans a `+` on
+    the component, on each `zerotier:index:Identity` and on
+    `zerotier:index:Network kluster-network`, and no other row but the
+    stack's and the providers' (`tests/test_targeted_run_engine.py`).
+    An identity's create generates a key pair on the workstation and
+    calls Central for nothing, and the identity is live only where a
+    daemon holds its secret (§2.6). The network's create sends the whole
+    declaration: its routes, its rules, its pools, its DNS block and
+    every IPv6 scheme off (§2.2, §2.7). The rules go in a request of their
+    own after the network's, so an `up` that failed at the network may have
+    left one at Central that no state holds: Central's network list is read
+    before the run is made again.
+
+    After the `up`, in this order:
+
+    -   The MTU is set at Central, by §2.8's request.
+    -   The same targets, previewed with `--refresh`, plan nothing:
+        Central holds what the program declares. A `~` whose only field
+        is `dns` is §2.7's.
+    -   `mise x uv -- uv run ci-stack physical stack output overlay_network_id`
+        prints the id, and a commit records it as
+        `conventions.overlay.NETWORK_ID`. The gateway's push waits until
+        the checkout that holds `.credentials/` is at that commit.
+
+    **Then the gateway is pushed**, over the LAN, which delivers the
+    services, the ZeroTier container included, and the daemon asks to
+    join the network at its first start. A device that already runs
+    another layout is pushed inside a cutover window that moves the live
+    state under the declared paths — the procedure, its verification and
+    its rollback are [gateway-cutover.md](gateway-cutover.md).
     **This is also the first apply of the whole stack, and the window
-    runs only the gateway's share of it**, with the overlay network's
-    adoption beside it: the cutover targets the gateway's own resources
-    and what the adoption depends on by URN. The rest of the stack
-    follows once the window has closed, with the overlay's network and
-    every member excluded until step 3 (gateway-cutover.md §4 step 3,
-    then §5 step 5). Why it is split that way is below. Step 2 needs
-    only the window's run; step 3 needs both, because its converge
-    follows step 5's first run.
-
-    What each of the two runs does to the overlay network:
-
-    **The window's targeted run adopts it and changes nothing at
-    Central.** The network is declared with `import_`, and the engine
-    performs an import before it asks whether a resource is targeted,
-    so a run whose targets leave the network out still reads it into
-    state at Central's current values. The import is then held to its
-    dependencies: every resource it depends on, its parent among them,
-    has to be in the run (framework/pulumi.md §1.4). The network's
-    parent is the `Overlay` component and its flow rules are rendered
-    over the CI identities (§2.3), so the window's targets carry the
-    component and the identities beside the gateway, and leave out the
-    network and every member (gateway-cutover.md §3). The pre-window
-    preview shows the adoption as its own rows, a `+` on the component,
-    a `+` on each `zerotier:index:Identity` and one `=` on
-    `zerotier:index:Network kluster-network`, beside the
-    gateway's own resources; with the stack and the providers, those
-    rows are all the preview plans outside the gateway. The identities
-    are minted in the window, locally: an identity's create generates a
-    key pair on the workstation and calls Central for nothing, and the
-    identity is live only where a daemon holds its secret (§2.6), which
-    no daemon does before gateway-cutover.md §8.3. Every roster member
-    stays out of the window; the overlay's provider does not —
-    providers are implicitly targeted, and the adoption's read goes
-    through it, which is why the window's run reaches Central at all
-    (gateway-cutover.md §3).
-    There is no import refusal to get past: the engine reads the live
-    resource into state and then plans an ordinary update from that
-    state to the declaration, so the declaration carries its full
-    inputs and ignores no field.
-
-    **The rest of the stack leaves it as the window adopted it.** That
-    run excludes the network by URN and its dependents with it, which
-    are the members; the component and the identities are already in
-    state. So it writes nothing to Central, and the network stays at
-    Central's values until step 3.
+    runs only the gateway's share of it**: the cutover targets the
+    gateway's own resources by URN, none of the overlay's among them
+    (gateway-cutover.md §4 step 3). Why it is split that way is below.
+    The rest of the stack is step 3's run. At the window of record the
+    network was older than the ceremony and the homelab host was on it,
+    so that part was applied ahead of step 3, with the members excluded
+    (gateway-cutover.md §5 step 5).
 
     **Before the rest of the stack is applied, the `physical` key's
     policy carries its tenancy grants.** That run creates the guardrails in the
@@ -2978,22 +2977,19 @@ gateway's member and nothing else; step 3 converges the network; step
     `mise x uv -- uv run credentials derived oci-physical mint` again,
     which also rotates the key into `Pulumi.physical.yaml`, committed as
     step 7 commits it.
-2.  **Record the gateway's entry, and create its member alone.** Read
-    the minted node id off the device — `zerotier-cli info` in that
-    container's mount namespace, entered as §1.6 enters it, which is
-    the reading gateway-cutover.md §5 takes:
-    `nsenter --target "$(machinectl show --property=Leader --value
-    zerotier)" --mount -- /usr/sbin/zerotier-cli info` — and add the
-    gateway's entry to
-    `conventions.overlay.ROSTER`, at `10.144.1.1` and with that id. It
-    is a commit rather than a configuration change: a node id is an
-    identity the device minted once and keeps.
+2.  **Record the gateway's entry.** Read the minted node id off the
+    device — `zerotier-cli info` in that container's mount namespace,
+    entered as §1.6 enters it, which is the reading gateway-cutover.md §5
+    takes: `nsenter --target "$(machinectl show --property=Leader --value
+    zerotier)" --mount -- /usr/sbin/zerotier-cli info` — and give that id
+    to the gateway's entry in `conventions.overlay.ROSTER`, at
+    `10.144.1.1`. It is a commit rather than a configuration change: a
+    node id is an identity the device minted once and keeps.
 
-    Once the entry is on `main` and the checkout that holds
-    `.credentials/` is at it, and while Central's member list shows no
-    member at `10.144.1.1` — a legacy CI job drawing it from Central's
-    current pools included — one run creates the gateway's member and
-    nothing else:
+    **On a replacement device (§3) the network and its members are in
+    state already**, and the new id is a replaced member. Once the entry
+    is on `main` and the checkout that holds `.credentials/` is at it,
+    one run replaces the gateway's member and nothing else:
 
     ```sh
     URN='urn:pulumi:physical::kluster-py::kluster:overlay:Overlay$zerotier:index/member:Member::kluster-member-udm'
@@ -3001,22 +2997,42 @@ gateway's member and nothing else; step 3 converges the network; step
     mise x uv -- uv run ci-stack physical up -t "$URN"
     ```
 
-    The member's dependencies are the adopted network, the `Overlay`
-    component and the overlay's provider, each in state since the
-    window, and a resource outside the targets that state already
-    records is stepped over with the outputs state holds
-    (framework/pulumi.md §1.4). So the member is created on the
-    network's id and the network is not updated: no route, rule, DNS
-    block or pool reaches Central (`tests/test_targeted_import_engine.py`).
-    The preview plans one `+`, on `zerotier:index:Member
-    kluster-member-udm`, and no other row but unchanged ones; on a
-    replacement device (§3) the one row replaces that member, a new
-    node id being a new member. **Stop** on a `~` anywhere, on a second
-    `+`, or on any error, the refusal `… depends on … which was was not
+    The member's dependencies are the network, the `Overlay` component
+    and the overlay's provider, and a resource outside the targets that
+    state already records is stepped over with the outputs state holds
+    (framework/pulumi.md §1.4). So the member is made on the network's
+    id and the network is not updated: no route, rule, DNS block or pool
+    reaches Central (`tests/test_targeted_run_engine.py`). The preview
+    plans one replacement, on `zerotier:index:Member kluster-member-udm`,
+    and no other row but unchanged ones. **Stop** on a row for anything
+    else, or on any error, the refusal `… depends on … which was was not
     specified in --target list` and `Target '…' could not be found in
-    the stack` among them.
+    the stack` among them. Then the gateway is read answering, as step 3
+    reads it.
+3.  **Make the members, knob still set.** The run with no targets
+    creates every member, and whatever else of the stack is still to
+    apply:
 
-    After the `up`, on the device, over the LAN:
+    ```sh
+    mise x uv -- uv run ci-stack physical preview
+    mise x uv -- uv run ci-stack physical up
+    ```
+
+    The preview plans a `+` for each roster entry, the gateway's
+    included, and **no row on `zerotier:index:Network kluster-network`**.
+    A `+` there means that step 1's network is not in this state, and a
+    `+-` is a network under a new id; the run is not made on either. A
+    member is a create even where Central already holds a record of the
+    device asking to join, because the provider writes it onto its node
+    id.
+
+    **The order that is kept is the order of the joins.** No device has
+    joined a network that did not exist before step 1, so its default
+    route and its flow rules arrive with no member to mislead. The
+    gateway joins first, since the default route goes via its address
+    and the rules confine the CI identities to it. It is read answering
+    before any other device joins, and before a CI identity is synced. On
+    the device, over the LAN:
 
     ```sh
     leader=$(machinectl show --property=Leader --value zerotier)
@@ -3026,113 +3042,15 @@ gateway's member and nothing else; step 3 converges the network; step
     The daemon is admitted at its next configuration request, so an
     `ACCESS_DENIED` is read again for a few minutes before it is a
     finding; one that persists is read against `zerotier-cli info`,
-    whose node id is the entry's or the entry is wrong. Then, from any
-    member, the homelab host included, `nc -w 5 10.144.1.1 22
-    </dev/null` prints the device's `SSH-2.0-` banner. **Stop** on a
-    missing banner: the gateway's member is a finding to close before
-    step 3, whose converge writes the default route via that address and
-    the flow rules that confine the CI identities to it. The stop has no
-    way back to walk, because nothing routes through the member until a
-    device opens the tunnel.
-3.  **Converge the network, knob still set.**
+    whose node id is the entry's or the entry is wrong. The homelab host
+    joins next, and from it `nc -w 5 10.144.1.1 22 </dev/null` prints the
+    device's `SSH-2.0-` banner. **Stop** on a missing banner: the
+    gateway's member is a finding to close before another device joins.
 
-    **The run with no targets converges the network, and is read before
-    it is run.** It runs once step 5's first run and step 2 of this
-    ceremony have passed, because it writes the default route whose next
-    hop step 2 creates and reads answering, and the flow rules that
-    confine the CI identities to that address. The order protects a
-    device that opts in and the CI identities, not the home: no route it
-    writes names a home prefix, and no member that has not opted in
-    installs anything new (§2.2). gateway-cutover.md §5 step 5 makes it
-    and reads it afterward. It plans one `~` update on the network, from
-    Central's values to the declaration, and one `+` create per roster
-    entry but the gateway's — a create, because a member is written onto its
-    node id whether Central already holds one or not, and needs no
-    adoption. **There is no row for `zerotier:index:Member
-    kluster-member-udm`.** Any row there, `+`, `~` or `+-`, and the run
-    is not made: a `+` means step 2 has not been made against this
-    state, and the others are a write to the gateway's admission beside
-    the flow rules that confine the CI identities to its address — a
-    replace deletes the member before it creates one.
-
-    **The pinned bridged provider plans no row there**, as read live on
-    2026-11-15: the converge's preview showed the network row, a `+`
-    for each roster entry but the gateway's, and no row for
-    `kluster-member-udm`
-    ([Aetf/kluster-ops#755](https://github.com/Aetf/kluster-ops/issues/755#issuecomment-6899332678)).
-    The member takes `networkId` from the network, which this run
-    updates, and the network's `networkId` is optional and computed in
-    the provider's schema; the provider at its pin (`sdks/zerotier`)
-    keeps that value at its prior one in the plan, so the member has no
-    diff. The stop rule stands whatever the provider does, because a
-    provider bump can change it: a `~` there whose only diff is
-    `networkId` turning unknown still stops the run, and is a finding
-    against this paragraph rather than against the state. A `~` there is
-    what the stand-in provider of `tests/test_targeted_import_engine.py`
-    plans, which is that stand-in's behavior and not the bridged
-    provider's. The update is applied only after the preview shows, on
-    the network row:
-
-    -   `routes`: the via-less `10.144.0.0/16` route on **both**
-        sides, and `0.0.0.0/0` added via `10.144.1.1`.
-        The diff is printed as a list and pairs rows by position, so
-        what is read is the set of targets and next hops, not the row
-        count.
-    -   `flowRules`: Central's current program on the left, the
-        composed program on the right.
-    -   `dns`: the block added.
-    -   `assignIpv6s`: `rfc4193` and `sixplane` from on to off, and
-        `zerotier` off on the right side. Central held both derived
-        IPv6 schemes on until the converge of 2026-11-15 (sources-of-truth.md
-        R7), and turning them off
-        is the single-family overlay of §2.2: each member drops the two
-        IPv6 addresses derived from the network id at its next
-        configuration refresh.
-    -   `assignmentPools`: Central's current pools on the left, which
-        no reading in sources-of-truth.md records, and on the right the
-        ranges §2.1 derives — every host address of `10.144.0.0/16`
-        less the roster's addresses and `10.144.1.1`. The provider
-        sends the declared list whole, so the right side replaces the
-        left rather than adding to it. Like `routes`, the diff pairs
-        rows by position, so what is read is the set of ranges: none
-        on the right holds a roster address or `10.144.1.1`.
-    -   `name`, `description`, `multicastLimit` and `enableBroadcast`
-        change only if Central's values differ from the declaration,
-        and then to the declared value.
-    -   **No `+-` or `--` row anywhere on the network, and no warning
-        containing `may not be replaced`.** A replace is what
-        re-issues the network id and makes every member re-join; the
-        engine refuses it while `import_` is declared, so the warning
-        is the stop, not the row. The network is protected besides
-        (`protect=True`): a second refusal of the replace, and the only
-        refusal of a delete — a `destroy` of this stack, or the
-        declaration removed — which outlives the `import_` declaration.
-
-    A `-` on the `10.144.0.0/16` route stops the run: every member
-    would lose its address at its next configuration refresh. A run
-    that wrote it anyway is repaired at Central by hand from the
-    workstation's own uplink, by setting the route table back to that
-    one route, from the root of the checkout that holds `.credentials/`:
-
-    ```sh
-    { printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
-        curl -sS -X POST -H @- -H 'Content-Type: application/json' \
-            -d '{"config":{"routes":[{"target":"10.144.0.0/16"}]}}' \
-            https://api.zerotier.com/api/v1/network/83048a0632b6ba9b |
-        mise x -- jq -c .config.routes                 # [{"target":"10.144.0.0/16","via":null}]
-    ```
-
-    The same request is the way back for the default route
-    (gateway-cutover.md §5 step 5), and until its cause is fixed every
-    `physical` run is made in step 5's first form, the network
-    excluded, since a run with no targets writes the route back. A via-less route whose target is anything
-    but `10.144.0.0/16` on the left side means the census's subnet
-    constant is wrong, not Central; the ceremony stops and the constant
-    is corrected.
-
-    The default route is written by this run. Each personal device's
-    setting is read before it (§2.2), because a device left opted in
-    takes the route the moment Central holds it.
+    **The worker VM waits for the homelab host.** Its libvirt session
+    dials the host at its overlay address, so on a network just made the
+    run fails there until the host has joined and answers, and the same
+    command is then run again.
 4.  **Unset the knob and apply once more.** Every client is back on the
     overlay address, so this run dials over the overlay — which is the
     verification rather than a formality: it rewrites the services through
@@ -3144,7 +3062,46 @@ verifications that need no network plugin, the `dns` stack's first
 `up`, CI's identities and the zones' DS records — is
 gateway-cutover.md §8.
 
-**Why the window carries only part of step 1.** This is the first
+**What `protect` holds, and what it does not.** The network is declared
+with `protect=True`, because a replaced network is a new id that every
+member has to join by hand. A replace the provider asks for is refused
+where the network is planned, ahead of every member's step, so nothing of
+the overlay is written (`unable to replace resource … as it is currently
+marked for protection`). A delete is refused at the network's own step,
+which the engine reaches after its dependents': a `destroy` of the stack, a
+run with the declaration removed, and a run with the network declared under
+another resource name each delete every member at Central first, the last
+creating a second network and the members on it as well, and only then
+refuse (`cannot be deleted because it is protected`). `protect` keeps the
+network and not its members. The preview of each of these runs fails with
+that refusal, so **no `physical` run is made past a failed preview**, and a
+plan that shows a `-` on the members, or a second `+` on a
+`zerotier:index:Network` beside `+-` on them, is not approved.
+
+**A plan that updates the network is read for its routes.** The diff is
+printed as a list and pairs rows by position, so what is read is the set
+of targets and next hops, not the row count. A `-` on the `10.144.0.0/16`
+route stops the run: every member would lose its address at its next
+configuration refresh. A run that wrote it anyway is repaired at Central
+by hand from the workstation's own uplink, by setting the route table back
+to that one route, from the root of the checkout that holds
+`.credentials/`:
+
+```sh
+N=$(mise x uv -- uv run ci-stack physical stack output overlay_network_id) && [ -n "$N" ] &&
+{ printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
+    curl -sS -X POST -H @- -H 'Content-Type: application/json' \
+        -d '{"config":{"routes":[{"target":"10.144.0.0/16"}]}}' \
+        "https://api.zerotier.com/api/v1/network/$N" |
+    mise x -- jq -c .config.routes                 # [{"target":"10.144.0.0/16","via":null}]
+```
+
+The same request takes the default route off
+(gateway-cutover.md §5 step 5), and until its cause is fixed every
+`physical` run is made in that step's first form, the network excluded,
+since a run with no targets writes the route back.
+
+**Why the window carries only the gateway's share.** This is the first
 apply of the whole stack, so the rest of it is also the first
 cloud network and image import, the load balancer, the A1 launches,
 the Talos bootstrap and the health gate that releases the kubeconfig,
@@ -3160,23 +3117,18 @@ update as the tens of minutes of container pulling the window is made
 of, and a red `pulumi up` says the update failed rather than which
 half of it converged.
 
-**Why the overlay's network and members wait for step 3, and the
-gateway's member has a run of its own.** The network's update writes the
-composed flow rules, which confine the CI identities to the gateway's
-overlay address among others, and step 1's run has no member to confine
-yet. The gateway's member is created alone in step 2, ahead of the
-network's update, because that update writes the default route via the
-member's address and the flow rules naming it: step 2's reading of the
-device answering there comes between the two writes, and a node id that
-is not the one the device holds is found by that reading with nothing
-else written to repair around it (gateway-cutover.md §6). One run leaves
-no point between the member's create and the network's update to read
-it at.
+**Why the network is made ahead of the gateway, and its members after
+it.** The gateway's files carry the network's id, and the gateway's
+member carries the node id that the daemon mints once those files have
+started it, so each waits for the other's half. On a replacement device
+the member is replaced by a run of its own, so that a node id that is not
+the one the device holds is found by reading the device, with nothing
+else written to repair around it (gateway-cutover.md §6).
 
 **The gateway converges independently, which is what makes the split
 safe.** `Gateway` is built from configuration and `conventions` alone
 and nothing downstream reads a handle to it, so no resource of it
-waits on anything the second run creates.
+waits on anything the rest of the stack creates.
 
 **What targeting does not remove.** The stack program still runs
 whole. The account's availability and fault domains are read off the
@@ -3202,11 +3154,9 @@ that starts from a gateway which is off the overlay (§3).
 
 Two things that are *not* part of the cycle:
 
--   **The default route is a net-new addition, and inert** — it appears
-    where none existed, and only a device that opens the tunnel installs
-    it (§2.2). No member loses a route, because the census also carries
-    the overlay's own, `10.144.0.0/16`, the one route Central held
-    before the converge.
+-   **The default route is inert** — the network carries it from the run
+    that makes it, and only a device that opens the tunnel installs it
+    (§2.2).
 -   **CI's per-run overlay join becomes load-bearing only after §2.4.1
     and §2.4.2 pass** — until the flow rules are verified,
     `physical` runs stay operator-local. What makes it load-bearing is
@@ -3386,13 +3336,16 @@ Every home name is served over TLS under the zone's certificate, which
 bounds what a forged answer achieves, and the combination is the
 misconfiguration the table above already names.
 
-**The block is not expected to drift.** The network is adopted, so the
-block takes the provider's update path, and a `plan-physical` after an
-up shows no `dns` diff. A `dns` diff on the plan right after an up is
-the symptom of the provider dropping DNS settings on *creation*
-(`zerotier/terraform-provider-zerotier#43`), a path an adopted network
-does not take; seeing it would mean the network was created rather than
-adopted.
+**The block may not survive the create that makes the network.**
+`zerotier/terraform-provider-zerotier#43`, open, reports it lost on the
+first apply and written by the second. Whether the pinned release still
+loses it is not established. So the block is read by the refreshed
+preview that follows the run which makes the network (§2.5 step 1): a `~`
+on `kluster-network` whose only field is `dns` is that loss, and one more
+apply with the same targets writes the block. That apply updates the
+network, so the MTU is read again after it (§2.8). An update writes the
+block with the rest of the declaration, so no other plan is expected to
+show a `dns` diff.
 
 ### 2.8 The MTU: declared here, held at Central by hand
 
@@ -3419,16 +3372,18 @@ each of them sends. The daemon's own setting, a path's `mtu` in
 **The program does not set it.** `zerotier.Network` has no argument for
 the MTU at the pinned release, so the value is set at Central by hand and
 the constant is its declaration: nothing in this repository reads the
-constant, and nothing compares it with what Central holds. A network
-created anew starts at 2800 and takes the request below before its
-members can rely on it.
+constant, and nothing compares it with what Central holds. The create
+sends no value for it either, so a network this program makes starts at
+Central's default, 2800, and takes the request below right after the run
+that makes it, before any device joins.
 
 **How it is read.** This request reads what Central holds, from the root
 of the checkout that holds `.credentials/`:
 
 ```sh
+N=$(mise x uv -- uv run ci-stack physical stack output overlay_network_id)
 { printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
-    curl -sS -H @- https://api.zerotier.com/api/v1/network/83048a0632b6ba9b |
+    curl -sS -H @- "https://api.zerotier.com/api/v1/network/$N" |
     mise x -- jq .config.mtu                       # 1280
 ```
 
@@ -3438,10 +3393,11 @@ of the checkout that holds `.credentials/`:
 **How it is set**, from the same place:
 
 ```sh
+N=$(mise x uv -- uv run ci-stack physical stack output overlay_network_id) && [ -n "$N" ] &&
 { printf 'Authorization: token '; mise x uv -- uv run ci-stack physical config get zerotierApiToken; } |
     curl -sS -X POST -H @- -H 'Content-Type: application/json' \
         -d '{"config":{"mtu":1280}}' \
-        https://api.zerotier.com/api/v1/network/83048a0632b6ba9b |
+        "https://api.zerotier.com/api/v1/network/$N" |
     mise x -- jq .config.mtu                       # 1280
 ```
 
@@ -3464,10 +3420,10 @@ readings proves it, 1280 being the pass:
 
 -   **On the scratch network of §2.4.1**, with production untouched: set
     the MTU to 1280 by the request that sets it, sent to the scratch
-    network's id. Change one declared field in the probe's program, such
-    as the domain of its DNS block, and run `probe up`, whose summary
-    shows the network updated. Then send the request that reads it to the
-    same id.
+    network's id, `probe stack output network_id`. Change one declared
+    field in the probe's program, such as the domain of its DNS block, and
+    run `probe up`, whose summary shows the network updated. Then send the
+    request that reads it to the same id.
 -   **On production**, after the first `physical` apply that updates
     `kluster-network`: the request that reads it, or `netconf=` on the
     next CI join.
@@ -3574,7 +3530,7 @@ down, or the gateway, fail the job at the join.
     (identity lives in `/data`, lost with the box); the entry, its
     address and the default route that names it stay. It is the §2.5 ceremony
     over again, bootstrap knob and all, since a replacement box is a
-    device with no identity and no services; the new node id is a new
+    device with no identity and no services; the new node id is a replaced
     member, created by step 2's targeted run. For the length of the
     replacement no member answers at `10.144.1.1`, so a device holding
     the tunnel has no network until its setting is off (personal

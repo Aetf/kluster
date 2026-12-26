@@ -36,6 +36,7 @@ from credentials_command_tree import named_leaves, quoted_commands
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from fake_gh import RecordedGh
+from slot_sources import INTO_THE_FORGE, AtHand
 
 from kluster import conventions
 from kluster.lib import bundle as bundle_files
@@ -1429,22 +1430,6 @@ def test_naming_a_manual_row_is_refused_by_pointing_at_the_command_that_takes_it
     assert named_leaves(str(refusal.value)) == [('derived', 'unifi', 'record')]
 
 
-def test_the_network_id_is_pushed_from_the_constant_that_decides_it() -> None:
-    gh = RecordedGh()
-
-    pushed = slots.sync(context(gh), only='zerotier-network')
-
-    # Not a credential, but a workflow input that has nowhere else to come from
-    # and can only be passed as a secret. Its value is the adopted network's
-    # identity, which is a constant rather than a configured one, so this row
-    # opens no stack at all.
-    sinks = slots.ROWS['zerotier-network'].sinks
-    assert pushed == [str(slot) for slot in sinks]
-    assert gh.values == {
-        (slot.repository, slot.environment, slot.name): conventions.overlay.NETWORK_ID for slot in sinks
-    }
-
-
 @pytest.mark.parametrize('name', ['oci-physical', 'unifi'], ids=['minted', 'manual'])
 def test_a_minted_or_manual_row_refuses_by_naming_the_command_that_delivers_it(name: str) -> None:
     # A minted credential is disclosed once, to the call that made it, and a
@@ -1535,11 +1520,11 @@ STATE_BACKEND_URL = 'postgres://192.0.2.10:5432/pulumi_state'
 #: pointed at a backend of its own and not at `STATE_BACKEND_URL`.
 COMMITTED_STACK = conventions.STACK_NAMES.state_backend
 COMMITTED_KEY = 'aCopiedKey'
-#: A row whose source is a constant, copied into the committed stack: a row
-#: delivered without any run against the state backend.
+#: A row copied into the committed stack: one delivered without any run
+#: against the state backend.
 INTO_THE_CHECKOUT = slots.Row(
-    register='a constant copied into a stack whose state is committed',
-    source=slots.Decided(where='tests', constant='a-committed-copy'),
+    register='a value copied into a stack whose state is committed',
+    source=AtHand('a-committed-copy'),
     targets=(slots.PulumiConfig(COMMITTED_STACK, COMMITTED_KEY),),
 )
 
@@ -1595,8 +1580,10 @@ def test_a_backend_that_does_not_answer_within_the_bound_is_waited_out_once_and_
     gh = RecordedGh()
     pulumi = Dropping(stacks=[COMMITTED_STACK])
     walked = {
-        name: slots.ROWS.get(name, INTO_THE_CHECKOUT)
-        for name in ('kubeconfig', 'into-the-checkout', 'zerotier-identity-dns', 'zerotier-network')
+        'kubeconfig': slots.ROWS['kubeconfig'],
+        'into-the-checkout': INTO_THE_CHECKOUT,
+        'zerotier-identity-dns': slots.ROWS['zerotier-identity-dns'],
+        'into-the-forge': INTO_THE_FORGE,
     }
 
     with pytest.raises(SlotRefused) as refused:
@@ -1606,9 +1593,7 @@ def test_a_backend_that_does_not_answer_within_the_bound_is_waited_out_once_and_
     assert 'kubeconfig' in str(refused.value)
     assert 'zerotier-identity-dns' in str(refused.value)
     assert pulumi.config == {(COMMITTED_STACK, COMMITTED_KEY): 'a-committed-copy'}
-    assert {(slot.repository, slot.environment, slot.name) for slot in slots.ROWS['zerotier-network'].sinks} == set(
-        gh.values
-    )
+    assert list(gh.values.values()) == ['a-pushed-copy']
 
 
 def test_a_copy_stopped_at_the_bound_refuses_its_row_and_the_walk_goes_on(caplog: pytest.LogCaptureFixture) -> None:

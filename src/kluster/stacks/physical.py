@@ -453,18 +453,17 @@ async def main() -> None:
     gateway = _gateway(config)
     overlay = Overlay(
         conventions.CLUSTER_NAME,
-        network_id=conventions.overlay.NETWORK_ID,
         roster=conventions.overlay.ROSTER,
         # The overlay's own subnet and the default route via the gateway's
         # member, which only a device that opens the tunnel installs: no
         # route names a home prefix, so a member that has not opted in takes
-        # nothing new. The run that writes the default route follows the one
-        # that creates the gateway's member alone, an order the ceremony
-        # keeps and no edge here can (physical/gateway.md §2.2, §2.5).
+        # nothing new. The gateway joins a new network ahead of every other
+        # member, an order the ceremony keeps and no edge here can
+        # (physical/gateway.md §2.2, §2.5).
         managed_routes=conventions.overlay.MANAGED_ROUTES,
         # The tunnel's resolver: the primary zone, answered by the same two
         # resolvers the flow rules below admit a run to, at the same
-        # container-VLAN addresses. Written by the same request as the routes
+        # container-VLAN addresses. Written by the same apply as the routes
         # and the rules, with the token the component already holds; no
         # member applies it until its own setting is on (physical/gateway.md
         # §2.7).
@@ -583,6 +582,9 @@ async def main() -> None:
     # does not follow fail here rather than quietly rename the contract.
     for member, output in outputs.ci_identity.items():
         pulumi.export(output, pulumi.Output.secret(overlay.identities[member].private_key))
+    # The network those identities join, as Central named it. No secret
+    # (`PHYSICAL_OUTPUTS.overlay_network_id`).
+    pulumi.export(outputs.overlay_network_id, overlay.network.network_id)
 
 
 def _volume_ids(

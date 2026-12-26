@@ -2032,9 +2032,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 -   **Two ways a row fills, and which one applies is a property of the
     credential.** *Synced* rows are copies of a value whose truth lives
     elsewhere, and `credentials derived sync` re-reads and re-pushes
-    them: the stack passphrase and `physical`'s out of the escrow, `ZEROTIER_IDENTITY`
-    out of the `physical` stack's state, and `ZEROTIER_NETWORK_ID` out of
-    the constant `conventions.overlay.NETWORK_ID`. Re-running such a
+    them: the stack passphrase and `physical`'s out of the escrow, and
+    `ZEROTIER_IDENTITY` and `ZEROTIER_NETWORK_ID` out of the `physical`
+    stack's state. Re-running such a
     push is a refill, never a rotation. The four `PULUMI_BACKEND_*`
     carriers are the exception: the leaf key of a client certificate is
     stored nowhere, so a push *issues* a fresh `ci` bundle under the

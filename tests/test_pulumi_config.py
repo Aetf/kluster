@@ -34,6 +34,7 @@ from fake_gh import RecordedGh
 from fake_pulumi import RecordedPulumi
 from memory_kit import MemoryKit
 from scratch_projects import cli_directories, made, scratch_project
+from slot_sources import INTO_THE_FORGE
 
 from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
@@ -570,15 +571,13 @@ def test_a_whole_map_sync_against_a_backend_that_does_not_answer_starts_one_run(
 ) -> None:
     """Every row that needs the backend is refused with the first refusal at the bound; the others are delivered.
 
-    The rows are the map's own: two read `physical`'s state and one copies it
-    into two stacks, all in the one backend, and the overlay network's id
-    needs no backend at all.
+    The rows that need it are the map's own: the identities read `physical`'s
+    state and the kubeconfig copies it into other stacks, all in the one
+    backend. The last has its value at hand and needs the forge alone.
     """
     gh = RecordedGh()
-    walked = {
-        name: slots.ROWS[name]
-        for name in ('zerotier-identity-physical', 'zerotier-identity-dns', 'kubeconfig', 'zerotier-network')
-    }
+    stopped = ('zerotier-identity-physical', 'zerotier-identity-dns', 'kubeconfig')
+    walked = {name: slots.ROWS[name] for name in stopped} | {'into-the-forge': INTO_THE_FORGE}
     context = slots.Context(
         open_forge=lambda: Forge(token='the-admin-token', run=gh),
         open_vault=_unopened,
@@ -590,14 +589,12 @@ def test_a_whole_map_sync_against_a_backend_that_does_not_answer_starts_one_run(
         _ = slots.sync(context, rows=walked)
 
     assert len(bounded.commands) == 1, bounded.commands
-    for name in ('zerotier-identity-physical', 'zerotier-identity-dns', 'kubeconfig'):
+    for name in stopped:
         assert name in str(refused.value)
-    assert 'zerotier-network' not in str(refused.value)
+    assert 'into-the-forge' not in str(refused.value)
     refusals = {record.getMessage().partition(': ')[2] for record in caplog.records if record.levelno == logging.ERROR}
     assert len(refusals) == 1 and '' not in refusals, refusals
-    assert {(slot.repository, slot.environment, slot.name) for slot in slots.ROWS['zerotier-network'].sinks} == set(
-        gh.values
-    )
+    assert list(gh.values.values()) == ['a-pushed-copy']
 
 
 @pytest.mark.usefixtures('bounded')
@@ -607,13 +604,13 @@ def test_a_sync_whose_forge_opens_after_its_backend_was_stopped_at_the_bound_sta
     """The admin token is read through the sync's own context: refused unstarted, in the first refusal's words.
 
     The context is the one `derived sync` opens (`cli._sync_context`), every
-    stack in the one backend that never answers. The rows are the map's own: a
-    state read copied into two stacks, and after it a row with a GitHub slot
-    whose value needs no backend, so the token's read is the only run it can
-    start. That row opens the forge and so reads the token out of the
-    `github` stack. Every start of the stand-in is counted, one layer below
-    the context's runner, so a read through a stack opened anywhere else is
-    counted too. Opening the forge is refused, and that refusal ends the walk.
+    stack in the one backend that never answers. The rows are a state read
+    copied into other stacks, and after it a row with a GitHub slot whose
+    value needs no backend, so the token's read is the only run it can start.
+    That row opens the forge and so reads the token out of the `github` stack.
+    Every start of the stand-in is counted, one layer below the context's
+    runner, so a read through a stack opened anywhere else is counted too.
+    Opening the forge is refused, and that refusal ends the walk.
     """
     starts: list[list[str]] = []
     start = pulumi_cli.run_pulumi
@@ -634,8 +631,8 @@ def test_a_sync_whose_forge_opens_after_its_backend_was_stopped_at_the_bound_sta
     )
     command.kit = MemoryKit()
     context = cli._sync_context(command)  # pyright: ignore[reportPrivateUsage]
-    walked = {name: slots.ROWS[name] for name in ('kubeconfig', 'zerotier-network')}
-    assert not walked['kubeconfig'].sinks and walked['zerotier-network'].sinks
+    walked = {'kubeconfig': slots.ROWS['kubeconfig'], 'into-the-forge': INTO_THE_FORGE}
+    assert not walked['kubeconfig'].sinks
 
     with caplog.at_level(logging.ERROR), pytest.raises(pulumi_config.BackendTimedOut) as refused:
         _ = slots.sync(context, rows=walked)

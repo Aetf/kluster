@@ -334,8 +334,8 @@ DEVICES: dict[str, Device] = {
                 '  its flow rules, and the minting of more tokens — so it is\n'
                 '  delivered straight into the one stack that uses it.\n'
                 "  Which of the account's networks is this site's overlay is not\n"
-                '  asked for: the id is an identity rather than a setting, so it is\n'
-                '  a constant in `conventions.overlay` (rfc-002 §11).'
+                '  asked for: the `physical` stack makes that network and exports\n'
+                '  its id as `overlay_network_id`.'
             ),
             fields=(Field('api-token', 'zerotierApiToken', 'the token the console showed once'),),
         ),

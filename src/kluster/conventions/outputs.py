@@ -115,6 +115,12 @@ class _PhysicalOutputs(Name):
     that a roster rename this table does not follow fails the run instead of
     quietly renaming the contract.
     """
+    overlay_network_id = 'overlay_network_id'
+    """The overlay network's id, as ZeroTier Central gave it to the network `physical` declares.
+
+    What a client joins by and what Central's API names the network by. It is
+    no secret: joining takes an authorized member, not knowledge of the id.
+    """
 
 
 PHYSICAL_OUTPUTS = _PhysicalOutputs

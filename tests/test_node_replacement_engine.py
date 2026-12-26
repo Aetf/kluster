@@ -23,8 +23,8 @@ stack `physical` -- and in its dependency shape:
     are.
 -   `TalosDay1`: one configuration apply per node, naming the node's private
     address and depending on every backend (`stacks/physical.py`).
--   `Gateway` and `Overlay`: a device file, and the overlay's network adopted
-    by id and protected with a member on it, as the window leaves them.
+-   `Gateway` and `Overlay`: a device file, and the overlay's network,
+    protected, with a member on it.
 
 The state is the one the failed first form leaves: everything but Talos day 1
 applied. The run is the runbook's run-1 block as written, under a `ci-stack`
@@ -141,9 +141,7 @@ class StandIn(Provider):
         log(f'read {kind(request.urn)} {request.resource_id}')
         if request.resource_id in GONE.read_text().split():
             return ReadResponse(resource_id=None)
-        props = request.properties or {'name': PropertyValue('adopted')}
-        inputs = request.inputs or {'name': PropertyValue('adopted')}
-        return ReadResponse(resource_id=request.resource_id, properties=props, inputs=inputs)
+        return ReadResponse(resource_id=request.resource_id, properties=request.properties, inputs=request.inputs)
 
     async def update(self, request):
         log(f'update {kind(request.urn)} {name(request.urn)}')
@@ -205,8 +203,8 @@ class Overlay(pulumi.ComponentResource):
         network = pulumi.CustomResource(
             'zerotier:index/network:Network',
             f'{name}-network',
-            {'name': 'adopted'},
-            pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(import_='feedc0de00000001', protect=True)),
+            {'name': 'kluster'},
+            pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(protect=True)),
         )
         pulumi.CustomResource('zerotier:index/member:Member', f'{name}-member-udm', {'network_id': network.id}, child)
         self.register_outputs({})
@@ -368,7 +366,7 @@ async def options() -> str:
 
 @pytest.fixture
 def tonight(tmp_path: Path, options: str) -> Engine:
-    """The stack the failed first form leaves: the fleet, the gateway and the adopted network, and no day 1."""
+    """The stack the failed first form leaves: the fleet, the gateway and the overlay network, and no day 1."""
     log_file = tmp_path / 'engine.log'
     gone = tmp_path / 'gone'
     _ = gone.write_text('')

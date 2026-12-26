@@ -289,10 +289,13 @@ integrity failure; it was already written, but is invalid`, naming the
 missing parent or dependency, and every later command that loads the
 stack refuses it, `preview`, `up` and `state delete` alike, until
 `pulumi state repair` removes the resource's references to what is
-missing. `tests/test_targeted_import_engine.py` holds the targeted `up`
-the gateway cutover runs, which selects them
-([physical/gateway-cutover.md](../physical/gateway-cutover.md) §4 step 3,
-[testing.md](testing.md) §8).
+missing. The site's gateway settings are such a resource, declared under
+the `Gateway` component
+([physical/gateway.md](../physical/gateway.md) §4.2 rule 8), and the
+gateway cutover's targets are that component's whole subtree, none of
+which depends on a resource outside it
+([physical/gateway-cutover.md](../physical/gateway-cutover.md) §4 step 3),
+as `tests/test_physical_stack.py` holds.
 
 ## 2. Integration with `putils`
 

@@ -7,8 +7,8 @@ the document, as `test_unifi_probe` reads the controller probe's, and run it
 under the mocks, so no network is touched. A change to the heredoc is a change
 to what they run. They hold what the drill's readings rest on:
 
--   the network is adopted by the id the probe is configured with, and the
-    production network's id appears nowhere in a run;
+-   the network is one the probe creates, and a run reads none that exists,
+    so it writes to no network but its own;
 -   the rules are `flow_rules`' own program: every address in them is a
     scratch one, and moved back to production's they are the program
     `flow_rules` composes from the production addresses -- this case's own
@@ -26,7 +26,8 @@ to what they run. They hold what the drill's readings rest on:
     the scratch subnet's hosts less every placed address and next hop;
 -   each control changes only the lines the document says it does, never a leg,
     and ZeroTier's compiler takes it;
--   every stand-in's identity is exported, as a secret, under its name.
+-   every stand-in's identity is exported, as a secret, under its name, and
+    the network's id beside them, which the stand-ins join by.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ DOCUMENT = Path(__file__).parent.parent / 'docs' / 'physical' / 'gateway.md'
 PROBE = Path('.claude') / 'overlay-probe'
 PROJECT = 'overlay-probe'
 
-#: What the operator sets as `networkId`: the scratch network's id, made up.
+#: The id Central gives the scratch network, made up.
 SCRATCH_NETWORK_ID = '0123456789abcdef'
 
 NETWORK = 'zerotier:index/network:Network'
@@ -126,7 +127,7 @@ def node_id(name: str) -> str:
 
 
 class Central(Recorder):
-    """What Central computes: each identity's node address and key, and the adopted network's id."""
+    """What Central computes: each identity's node address and key, and the network's id."""
 
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
         if args.typ == IDENTITY:
@@ -159,12 +160,11 @@ class Run:
         return str(self.network.inputs['flowRules'])
 
 
-async def run_probe(central: Central | None = None, **config: str) -> Run:
+async def run_probe(**config: str) -> Run:
     """The probe's program, run under the mocks with `config` beside the keys the document sets."""
-    central = await run_with(central or Central(), stack='probe', project=PROJECT)
+    central = await run_with(Central(), stack='probe', project=PROJECT)
     pulumi.runtime.set_all_config(
         {
-            f'{PROJECT}:networkId': SCRATCH_NETWORK_ID,
             f'{PROJECT}:zerotierApiToken': 'not-a-token',
             **{f'{PROJECT}:{key}': value for key, value in config.items()},
         },
@@ -218,20 +218,15 @@ def compile_rules(text: str, directory: Path) -> subprocess.CompletedProcess[str
     )
 
 
-def test_the_network_is_adopted_by_the_configured_id_and_the_production_id_is_in_no_request(
-    runs: dict[str, Run],
-) -> None:
-    """The probe adopts the network the operator made by hand; a slip to the production id would govern the home.
+def test_the_network_is_created_and_no_existing_one_is_read(runs: dict[str, Run]) -> None:
+    """The probe writes to a network of its own; adopting one could make it the home's.
 
-    `Overlay` adopts rather than creates, so the id is the whole of which
-    network the run writes routes, rules and members onto.
+    An `importId` is how a run takes over a network that exists, and its
+    routes, rules, pools and members would then be written onto it, and its
+    teardown would delete it.
     """
-    composed = runs['composed']
-
-    assert composed.central.options_of(composed.network.name, NETWORK).importId == SCRATCH_NETWORK_ID
     for name, run in runs.items():
-        assert conventions.overlay.NETWORK_ID not in str(run.central.requested), name
-        assert conventions.overlay.NETWORK_ID not in str([d.inputs for d in run.central.declared]), name
+        assert not run.central.options_of(run.network.name, NETWORK).importId, name
 
 
 def conventions_now() -> dict[str, dict[str, object]]:
@@ -255,23 +250,6 @@ async def test_the_probe_rebinds_no_convention(runs: dict[str, Run]) -> None:
     _ = await run_probe()
 
     assert conventions_now() == before
-
-
-@pytest.mark.asyncio(loop_scope='module')
-async def test_the_production_network_id_is_refused_before_anything_is_declared(runs: dict[str, Run]) -> None:
-    """An operator who pastes the production id gets a refusal, not an adoption the teardown would destroy.
-
-    The probe's `up` would write the scratch routes, rules and pools onto the
-    adopted network, and its teardown deletes the network it adopted, so the id
-    is refused in the program rather than left to a reading of the preview.
-    `runs` is taken so that this run comes after the module's own.
-    """
-    central = Central()
-
-    with pytest.raises(ValueError, match='production network'):
-        _ = await run_probe(central, networkId=conventions.overlay.NETWORK_ID.upper())
-
-    assert central.declared == []
 
 
 def test_the_rules_are_flow_rules_program_over_the_scratch_addresses(runs: dict[str, Run]) -> None:
@@ -405,8 +383,8 @@ def test_each_control_changes_only_the_drops_it_names_and_compiles(
 
 
 @pytest.mark.asyncio(loop_scope='module')
-async def test_every_stand_ins_identity_is_exported_as_a_secret(runs: dict[str, Run]) -> None:
-    """A stand-in installs its identity from the probe's state, and the export keeps it secret.
+async def test_what_a_stand_in_joins_with_is_exported_and_its_identity_is_a_secret(runs: dict[str, Run]) -> None:
+    """A stand-in takes its identity and the network's id from the probe's state, and the export keeps the first secret.
 
     A run's identity is what a holder joins with, so an export that lost its
     secret marking would print it in the probe's terminal and state in the
@@ -415,8 +393,10 @@ async def test_every_stand_ins_identity_is_exported_as_a_secret(runs: dict[str, 
     composed = runs['composed']
     minted = {node_id(identity.name): identity.name for identity in composed.central.of_type(IDENTITY)}
 
-    assert set(composed.exported) == set(composed.members)
-    for name, value in composed.exported.items():
+    exported = dict(composed.exported)
+    assert await cast('pulumi.Output[str]', exported.pop('network_id')).future() == SCRATCH_NETWORK_ID
+    assert set(exported) == set(composed.members)
+    for name, value in exported.items():
         output = cast('pulumi.Output[str]', value)
         assert await output.is_secret(), name
         assert await output.future() == f'{minted[composed.members[name]["memberId"]]}-secret', name

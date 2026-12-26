@@ -501,12 +501,19 @@ contents, so nothing is discovered mid-bootstrap:
 -   the overlay's **whitelist**: a member that serves from a home
     subnet accepts from the controller only the overlay's own prefix,
     `allowManaged=10.144.0.0/16` in
-    `/var/lib/zerotier-one/networks.d/<network id>.local.conf`, the id
-    being `conventions.overlay.NETWORK_ID`, and every other line of that
-    file kept (gateway.md §2.2). The change-set declares it as
+    `/var/lib/zerotier-one/networks.d/<network id>.local.conf`
+    (gateway.md §2.2). The change-set declares it as
     `etc/systemd/system/zerotier-one.service.d/kluster-allow-managed.conf`,
-    registered in the host's role script: an `ExecStartPre=` that puts
-    that line back into the file before every start of the service. The host sits on the server LAN and the
+    registered in the host's role script: an `ExecStartPre=` that, before
+    every start of the service, holds every network the daemon joins at
+    that start to the prefix. Those are the networks that have an
+    `<network id>.conf` in that directory. For each, it puts the line into
+    the network's `<network id>.local.conf`, keeping every other line, and
+    creates the file where there is none. So no id is written down, and a
+    network the host has never been on is held to the prefix from its first
+    start. The host joins one by an empty `<network id>.conf` placed while
+    the service is stopped, since a join through the client brings the
+    network up on its defaults. The host sits on the server LAN and the
     cluster VLAN and serves the other home subnets from them, and it is
     the way into the LAN while the gateway's ZeroTier machine is down
     (gateway.md §3), so its paths to the home stay on the LAN rather
@@ -526,8 +533,7 @@ contents, so nothing is discovered mid-bootstrap:
     host sets the network's options through the client. The list holds
     no IPv6 prefix, and the client holds assigned addresses to it as
     well as routes, so the host keeps no IPv6 address on the overlay,
-    and the converge takes the two the network derives from every member
-    anyway (gateway.md §2.2);
+    and the network assigns none anyway (gateway.md §2.2);
 -   the overlay daemon's **ports and its port mapping**: the daemon
     binds its primary port, 9993, and a third port,
     `conventions.overlay.HOMELAB_PORT`, 9994, which it asks the

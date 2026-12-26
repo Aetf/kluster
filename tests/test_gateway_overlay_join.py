@@ -1,12 +1,8 @@
-"""The gateway's overlay daemon joins the network the overlay component adopts.
+"""The gateway's overlay daemon joins the network `conventions` names, at its first start.
 
-The two halves are declared by two components that never see each other
-(rfc-002 §6): the overlay adopts the network and authorizes its members at
-Central, and the gateway delivers the daemon that has to ask to join it. The
-id reaches them by two routes: the overlay is handed it by the stack program,
-and the gateway reads it from `conventions` for itself, so the two can
-disagree. The case runs the program whole and reads both halves out of what it
-registered.
+The gateway delivers the daemon that has to ask to join the overlay, and names
+the network to it by a file. The case runs the program whole and reads, out of
+the files it registered, which networks a daemon started over them joins.
 
 What "joins" means is the daemon's own rule, stated here from its source rather
 than from this program's: at start, ZeroTierOne joins one network for every
@@ -31,9 +27,6 @@ from kluster.stacks import physical
 
 #: The daemon's join rule, as a path relative to its state directory.
 JOINED_AT_START = re.compile(r'networks\.d/([0-9a-f]{16})\.conf')
-
-#: The type the overlay network is registered under.
-NETWORK = 'zerotier:index/network:Network'
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
@@ -62,16 +55,14 @@ def joined_at_first_start(recorded: Installation) -> set[str]:
     return {joined[1] for path in placed if (joined := JOINED_AT_START.fullmatch(path))}
 
 
-def test_the_overlay_daemon_joins_the_network_the_overlay_adopts_at_its_first_start(recorded: Installation) -> None:
+def test_the_overlay_daemon_joins_the_network_conventions_names_at_its_first_start(recorded: Installation) -> None:
     """A daemon that joined nothing would mint a node id and never ask to be a member.
 
     The ceremony reads that node id and authorizes it at Central
     (physical/gateway.md §2.5), and authorization admits a member only once
-    the member has asked: without a network named in its state, the device
-    stays outside the overlay and every dial over it fails. The network asked
-    for has to be the one adopted, by its id, or the request goes to a network
-    whose members nobody here authorizes.
+    the member has asked. A file the daemon's rule does not match -- another
+    directory, another suffix, an id that is not sixteen hex digits -- names
+    no network to it, and the device stays outside the overlay with every
+    dial over it failing.
     """
-    (adopted,) = [request.importId for request in recorded.requested if request.type == NETWORK]
-
-    assert joined_at_first_start(recorded) == {adopted}
+    assert joined_at_first_start(recorded) == {conventions.overlay.NETWORK_ID}

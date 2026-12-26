@@ -2,7 +2,7 @@
 
 The design is physical/gateway.md §2: the component's boundary in its
 opening, the roster and the assignment pools in §2.1, the routes in §2.2,
-the flow rules in §2.3, the adoption in §2.5, the CI identities in §2.6,
+the flow rules in §2.3, the bring-up in §2.5, the CI identities in §2.6,
 the managed DNS in §2.7, and the MTU, which `Overlay` does not declare, in
 §2.8.
 
@@ -68,14 +68,13 @@ class RuleProgram(Protocol):
 class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
     """The overlay's configuration and its whole membership.
 
-    `network_id` is a plain value rather than an input because it is what the
-    network is adopted by, and an adoption cannot wait on a computation.
-    `flow_rules` is the rule program the network carries, rendered over the
-    node address of each member it names, which for a generated identity is
-    an output of the identity minted here; that substitution is all the
-    component does to it. `roster`, `managed_routes` and `dns` are the
-    censuses the component turns into resources (physical/gateway.md §2.1,
-    §2.2, §2.7).
+    The network is created by its declaration, and its id is Central's to
+    give: `network.network_id`, which each member takes. `flow_rules` is
+    the rule program the network carries, rendered over the node address of
+    each member it names, which for a generated identity is an output of the
+    identity minted here; that substitution is all the component does to it.
+    `roster`, `managed_routes` and `dns` are the censuses the component turns
+    into resources (physical/gateway.md §2.1, §2.2, §2.7).
 
     Raises:
         ValueError: `flow_rules` names a member `roster` does not carry, a
@@ -89,7 +88,6 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
         self,
         name: str,
         *,
-        network_id: str,
         flow_rules: RuleProgram,
         roster: Sequence[conventions.overlay.RosterEntry],
         managed_routes: Sequence[conventions.overlay.ManagedRoute],
@@ -140,13 +138,17 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
             flow_rules.render
         )
 
-        # Adopted by id and declared in full: every field below is what
-        # Central holds after the first run, and nothing is ignored. Protected,
-        # because a replaced network is a new id every member has to re-join;
-        # `protect` refuses the replace and the delete, and outlives the
-        # `import_` declaration (physical/gateway.md §2.5). The MTU is the one
-        # setting this repository decides that is not below: the pinned
-        # provider has no argument for it, and Central holds it by hand
+        # Declared in full: every field below is what Central holds after a
+        # run, and nothing is ignored. Protected, because a replaced network is
+        # a new id every member has to re-join. `protect` refuses a replace the
+        # provider asks for before the network or a member is written. It
+        # refuses a delete at the network's own step, after its members': a
+        # `destroy`, this declaration removed, and the network under another
+        # resource name each delete every member at Central first, and what
+        # stops such a run is its preview, which fails with the same refusal
+        # (physical/gateway.md §2.5). The MTU is the one setting this
+        # repository decides that is not below: the pinned provider has no
+        # argument for it, and Central holds it by hand
         # (`conventions.overlay.MTU`, physical/gateway.md §2.8).
         self.network = zerotier.Network(
             f'{name}-network',
@@ -174,7 +176,7 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
             # the network's single DNS setting, so a second would overwrite the
             # first rather than add a domain.
             dns=[zerotier.NetworkDnArgs(domain=dns.domain, servers=[str(server) for server in dns.servers])],
-            opts=pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(import_=network_id, protect=True)),
+            opts=pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(protect=True)),
         )
 
         self.members = {entry.name: self._declare(name, entry, child) for entry in roster}

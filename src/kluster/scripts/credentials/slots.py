@@ -16,12 +16,12 @@ they sit in and whether they name an Environment. The channels nothing here
 reads, only prints, are one dataclass, `Recorded`, under the term §3 names each
 by.
 
-**Every value comes from one of five places**, which is the row's source class.
-The derived, the state-read and the decided values can be obtained again from
-here, and `derived sync` copies those into their slots -- the GitHub secrets,
-the Pulumi config secrets, and the kubeconfig's workstation slot. A minted value
-is born into its slot, and a manual one is delivered when a person hands it
-over, so filling the slots of either is no business of that command:
+**Every value comes from one of four places**, which is the row's source class.
+The derived and the state-read values can be obtained again from here, and
+`derived sync` copies those into their slots -- the GitHub secrets, the Pulumi
+config secrets, and the kubeconfig's workstation slot. A minted value is born
+into its slot, and a manual one is delivered when a person hands it over, so
+filling the slots of either is no business of that command:
 
 -   **derived** -- obtainable again from the kit alone, with no provider
     involved. Most such rows are an escrow label (§2.2): the value is
@@ -50,7 +50,9 @@ over, so filling the slots of either is no business of that command:
     a config secret of their own because `physical` is encrypted under a
     passphrase they do not hold. The kubeconfig has a third, the workstation's
     `kubectl`, which reads a file rather than a stack, and takes its copy as
-    the one workstation slot outside `.credentials/`.
+    the one workstation slot outside `.credentials/`. One value read this way
+    is no credential: the overlay network's id, which a workflow can only take
+    as a secret.
 -   **manual** -- a value this system does not produce. Some are made by hand
     and delivered by a command of their own (`devices.py`) -- in the console
     that checks them for the UniFi key, the ZeroTier Central token, the GitHub
@@ -61,10 +63,6 @@ over, so filling the slots of either is no business of that command:
     identifier and secret), and some are installed by another tracker's
     automation entirely (the UDM and libvirt SSH identities, §3). Such a row
     records what takes the value from the person, and where it lands.
--   **decided** -- not a credential at all, but a constant this repository
-    holds in `conventions` that a continuous-integration job needs beside one.
-    There is one: the overlay network's id, which a workflow can only pass as a
-    secret (rfc-002 §11).
 
 **A target has to be an address, not an intention.** Where §3 names a channel
 that nothing has given a name yet -- an Environment secret no workflow reads, a
@@ -518,7 +516,7 @@ class Source(ABC):
     source is a `Source` rather than a union a caller has to take apart.
     """
 
-    #: One word for `derived ls`: derived, minted, state-read, manual, decided.
+    #: One word for `derived ls`: derived, minted, state-read, manual.
     kind: ClassVar[str]
 
     @abstractmethod
@@ -742,32 +740,6 @@ class StateRead(SingleValue):
                 f'again with no targets, then run this sync again'
             )
         return value
-
-
-@dataclass(frozen=True)
-class Decided(SingleValue):
-    """A constant this repository holds, copied into a slot that can only take a secret.
-
-    Not a credential and not a secret, which is why it is its own class rather
-    than a `Manual`, whose value a person hands over: this one is in
-    `conventions`, a checkout is the whole of what it takes to obtain it, and
-    nothing about it rotates. It exists for the one such value CI needs beside
-    a credential -- the overlay network's id, which a workflow input can only
-    be a secret.
-    """
-
-    kind: ClassVar[str] = 'decided'
-
-    #: Where the constant lives, spelled as a reader would import it.
-    where: str
-    constant: str
-
-    def describe(self) -> str:
-        return f'`{self.where}`, a decision of this repository'
-
-    def value(self, context: Context) -> str:
-        _ = context
-        return self.constant
 
 
 @dataclass(frozen=True)
@@ -1204,7 +1176,7 @@ ROWS: dict[str, Row] = {
         # Not a credential and not a secret: the workflows pass it beside the
         # identity, and a workflow input that is not a secret has nowhere else
         # to come from.
-        source=Decided('conventions.overlay.NETWORK_ID', conventions.overlay.NETWORK_ID),
+        source=StateRead(PHYSICAL_STACK, conventions.PHYSICAL_OUTPUTS.overlay_network_id),
         targets=_github('ZEROTIER_NETWORK_ID', ZEROTIER_PHYSICAL + ZEROTIER_DNS),
     ),
     'pulumi-passphrase': _escrowed(
@@ -1574,8 +1546,8 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
 
     **What this is for is a copy, not a delivery.** The source classes are set
     out in the module docstring; what decides whether a row belongs to this
-    walk is whether its value can be obtained again. A derived, a state-read
-    and a decided value can, so those rows are re-filled here. The *issued*
+    walk is whether its value can be obtained again. A derived and a
+    state-read value can, so those rows are re-filled here. The *issued*
     row obtains a fresh certificate under the same authority instead, which
     has the same effect: each run hands CI one it did not have before, and the
     one it replaces keeps working until it expires.
@@ -1697,7 +1669,6 @@ __all__ = (
     'ROWS',
     'TRIGGER_APP_KEY',
     'Context',
-    'Decided',
     'Derived',
     'Issued',
     'Manual',

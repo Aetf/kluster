@@ -78,9 +78,10 @@ of the NLB's public addresses (IPv4 and IPv6 — the cluster's front in
 `dns` carries an A and an AAAA), the
 dedicated VIP's reserved public address (`vip1`), the
 shared backup bucket's name and S3 endpoint, the backup keys (one application
-key per scope, `backup_keys`, §5), and each CI overlay member's join
+key per scope, `backup_keys`, §5), each CI overlay member's join
 credential (`ci_zerotier_identity_physical`,
-`ci_zerotier_identity_dns`).
+`ci_zerotier_identity_dns`), and the overlay network's id
+(`overlay_network_id`).
 
 **A run whose read of the delegated prefix refuses writes no output**:
 `worker_gua` and `delegated_prefix` stay at what the last completed

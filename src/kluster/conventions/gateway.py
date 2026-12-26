@@ -178,10 +178,10 @@ UNIFI_ZONE_CLUSTER = CLUSTER_NAME
 #: gave each (physical/gateway.md §4.2 rule 8). An adoption names its object
 #: by id, as a plain value when it is declared, and a lookup by id fails the
 #: preview by name where the site holds no such object, so the id is recorded
-#: here, as `conventions.overlay.NETWORK_ID` records the overlay's: it is what
-#: the object is, and another id is another object. A lookup by name would hold
-#: only where the name is stock, and no object here has such a name: a network's
-#: is the console's to edit, and the gateway settings have none.
+#: here: it is what the object is, and another id is another object. A lookup by
+#: name would hold only where the name is stock, and no object here has such a
+#: name: a network's is the console's to edit, and the gateway settings have
+#: none.
 #:
 #: Each id is the `id` column of the object's row in the controller's own
 #: database, `unifi-network`, which PostgreSQL serves on the device's port

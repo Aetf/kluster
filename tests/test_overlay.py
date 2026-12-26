@@ -43,8 +43,8 @@ ROOT = Path(__file__).parent.parent
 #: fixture's URNs are the ones a run of the real program records.
 PROJECT = re.findall(r'^name: (\S+)$', (ROOT / 'Pulumi.yaml').read_text(), re.MULTILINE)[0]
 
-#: The ceremony, whose step 2 creates the gateway's member by a run targeted at
-#: that member alone (physical/gateway.md §2.5).
+#: The ceremony, whose step 2 replaces the gateway's member, on a replacement
+#: device, by a run targeted at that member alone (physical/gateway.md §2.5).
 CEREMONY = ROOT / 'docs' / 'physical' / 'gateway.md'
 
 NETWORK = 'zerotier:index/network:Network'
@@ -99,7 +99,6 @@ async def stack() -> Central:
     async with declaring():
         _ = overlay_module.Overlay(
             NAME,
-            network_id=NETWORK_ID,
             flow_rules=RULES,
             roster=conventions.overlay.ROSTER,
             managed_routes=conventions.overlay.MANAGED_ROUTES,
@@ -261,21 +260,18 @@ def test_the_roster_stays_within_what_multicast_reaches() -> None:
 ##
 
 
-def test_the_network_is_adopted_by_the_id_it_was_handed_protected_and_wholly_declared(stack: Central) -> None:
-    """Three options on one registration, and each is a different outage.
+def test_the_network_is_protected_and_wholly_declared(stack: Central) -> None:
+    """Two options on one registration, and each is a different outage.
 
-    The network predates the program: without `import_` the first run creates
-    a second network nobody is a member of, and the roster's members are
-    upserted onto the wrong one. Without `protect` a replace -- a delete and a
-    create under a new id -- or a `destroy` of the stack takes the overlay
-    down with every member on it. And nothing is ignored, because an adopted
-    resource graduates to declared (style/pulumi.md) and no field the provider
-    takes belongs to another owner: an `ignore_changes` here would leave a
-    field Central holds that no declaration states.
+    Without `protect` a replace -- a delete and a create under a new id -- or
+    a `destroy` of the stack takes the network down, and with it the id every
+    member joined by.
+    And nothing is ignored, because no field the provider takes belongs to
+    another owner: an `ignore_changes` here would leave a field Central holds
+    that no declaration states.
     """
     request = stack.options_of(f'{NAME}-network', NETWORK)
 
-    assert request.importId == NETWORK_ID
     assert request.protect is True
     assert list(request.ignoreChanges) == []
 
@@ -305,10 +301,10 @@ def test_the_pinned_provider_has_no_argument_for_the_mtu() -> None:
 def test_the_network_carries_the_census_routes_and_stamps_no_via_of_its_own(stack: Central) -> None:
     """The route table is the census, target and via, and nothing the census lacks.
 
-    The network is adopted with its routes declared in full, so the list here
-    is what Central holds after the update -- a route added or a `via` stamped
-    by the component would be one the census never decided, and a route the
-    census carries but the component drops would be one the update deletes at
+    The network's routes are declared in full, so the list here is what
+    Central holds after the update -- a route added or a `via` stamped by the
+    component would be one the census never decided, and a route the census
+    carries but the component drops would be one the update deletes at
     Central. `via` is present exactly where the census names a member: the
     overlay's own route carries none, and a `via` written onto it would make
     every member's address depend on a next hop.
@@ -490,7 +486,6 @@ async def test_a_program_naming_a_member_the_roster_lacks_is_refused_before_anyt
         with pytest.raises(ValueError, match='nobody-at-all'):
             _ = overlay_module.Overlay(
                 'refused',
-                network_id=NETWORK_ID,
                 flow_rules=Program(members=('nobody-at-all',)),
                 roster=conventions.overlay.ROSTER,
                 managed_routes=conventions.overlay.MANAGED_ROUTES,
@@ -677,7 +672,6 @@ async def test_routes_giving_no_one_subnet_are_refused_before_anything_is_declar
         with pytest.raises(ValueError, match=re.escape(str([str(target) for target in via_less]))):
             _ = overlay_module.Overlay(
                 'unsubnetted',
-                network_id=NETWORK_ID,
                 flow_rules=RULES,
                 roster=conventions.overlay.ROSTER,
                 managed_routes=routes,
@@ -704,7 +698,6 @@ async def test_a_route_via_an_address_the_roster_does_not_place_is_refused_befor
         with pytest.raises(ValueError, match=re.escape(f'via {conventions.overlay.UDM}')):
             _ = overlay_module.Overlay(
                 'unrouted',
-                network_id=NETWORK_ID,
                 flow_rules=RULES,
                 roster=without,
                 managed_routes=conventions.overlay.MANAGED_ROUTES,
@@ -729,7 +722,6 @@ async def test_a_member_added_inside_a_pool_takes_its_address_out_of_the_pools(s
     async with declaring():
         _ = overlay_module.Overlay(
             'grown',
-            network_id=NETWORK_ID,
             flow_rules=RULES,
             roster=(*conventions.overlay.ROSTER, newcomer),
             managed_routes=conventions.overlay.MANAGED_ROUTES,
@@ -771,7 +763,6 @@ async def test_an_enrolled_member_carries_the_id_and_address_its_own_entry_holds
     async with declaring():
         _ = overlay_module.Overlay(
             'enrolled',
-            network_id=NETWORK_ID,
             flow_rules=RULES,
             roster=(*conventions.overlay.ROSTER, owned),
             managed_routes=conventions.overlay.MANAGED_ROUTES,
@@ -796,17 +787,16 @@ def gateway_member_target() -> str:
 
 
 def test_the_ceremonys_one_target_is_the_member_of_the_gateways_node(stack: Central) -> None:
-    """The run that creates the gateway's member names that member and nothing else.
+    """The run that replaces the gateway's member names that member and nothing else.
 
     A target the program does not declare is refused by the engine, which is
     safe: the run stops, and a stale URN fails before it writes anything. One
-    that names another member creates the wrong member, and it passes, so the
+    that names another member plans nothing on it, and it passes, so the
     reading that follows it would find nothing answering at the address the
     `physical` identity's legs and the default route name (physical/gateway.md
-    §2.5). So the
-    target the ceremony's command names is read here as a URN the overlay
-    declares, and that declaration is the member whose node id is the gateway
-    entry's.
+    §2.5). So the target the ceremony's command names is read here as a URN
+    the overlay declares, and that declaration is the member whose node id is
+    the gateway entry's.
     """
     urn = gateway_member_target()
     gateway = conventions.overlay.member(conventions.overlay.MEMBER_UDM)

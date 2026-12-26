@@ -393,29 +393,23 @@ def test_the_overlay_carries_rules_composed_from_the_roster_and_the_resolvers(ra
 
 
 def test_every_adoption_is_by_the_conventions_id_and_one_the_design_accounts_for(ran: Run) -> None:
-    """The program's imports are the overlay network and the site's gateway settings, by the ids `conventions` states.
+    """The program's one import is the site's gateway settings, by the id `conventions` states.
 
-    The overlay network predates the program, and every member is an upsert
-    on its node id that needs no adoption (physical/gateway.md §2.5). The
-    site's gateway settings are the controller's own, made with the site,
-    and the census owns their UPnP block (physical/gateway.md §4.2 rule 8).
-    An `importId` on anything else
-    would be a resource the first run reads from a provider instead of
-    creating, which is a shape no other declaration here has. The ids are the
-    conventions', not literals here: the stack hands on what `conventions`
-    says each object is.
+    The settings are the controller's own, made with the site, and the
+    census owns their UPnP block (physical/gateway.md §4.2 rule 8). An
+    `importId` on anything else would be a resource the first run reads from
+    a provider instead of creating, which is a shape no other declaration
+    here has. The id is the conventions', not a literal here: the stack
+    hands on what `conventions` says the object is.
     """
-    adopted = sorted((request.type, request.importId) for request in ran.recorded.requested if request.importId)
+    adopted = [(request.type, request.importId) for request in ran.recorded.requested if request.importId]
 
-    assert adopted == sorted(
-        [
-            ('zerotier:index/network:Network', conventions.overlay.NETWORK_ID),
-            (
-                'unifi:index/settingUsg:SettingUsg',
-                f'{conventions.gateway.UNIFI_SITE}:{conventions.gateway.UNIFI_SETTING_USG_ID}',
-            ),
-        ]
-    )
+    assert adopted == [
+        (
+            'unifi:index/settingUsg:SettingUsg',
+            f'{conventions.gateway.UNIFI_SITE}:{conventions.gateway.UNIFI_SETTING_USG_ID}',
+        )
+    ]
 
 
 #: The cutover runbook, whose window applies this stack under `--target`.
@@ -452,8 +446,8 @@ def _selects(target: str, urn: str) -> bool:
     return re.fullmatch(pattern, urn) is not None
 
 
-def test_the_windows_targets_take_the_gateway_and_what_the_runs_adoption_depends_on(ran: Run) -> None:
-    """The cutover's targets select the gateway's subtree and the adoption's dependencies, and nothing else.
+def test_the_windows_targets_take_the_gateway_and_nothing_else(ran: Run) -> None:
+    """The cutover's targets select the gateway's subtree, and nothing else.
 
     The window (physical/gateway-cutover.md §3 and §4 step 3) applies this
     stack for the first time under `--target`, and the URNs it names are
@@ -464,16 +458,12 @@ def test_the_windows_targets_take_the_gateway_and_what_the_runs_adoption_depends
     inside it have to name the same list, or the preview proves the wrong
     command.
 
-    A run restricted by `--target` imports a resource that declares
-    `import_` whether or not it is targeted, and then holds it to every
-    resource it depends on, its parent among them (framework/pulumi.md §1.4).
-    So the selection is exactly the `Gateway` component's subtree, what the
-    engine targets implicitly -- the stack and the providers -- and the
-    closure of every adoption the targets leave out. A dependency of the
-    adoption that the targets miss is the window's `up` failing on a
-    checkpoint it has already written; a target that takes more than this
-    takes an overlay member, which is an admission at Central, or the
-    network's converge, which belongs to the run with no targets.
+    So the selection is exactly the `Gateway` component's subtree and what
+    the engine targets implicitly, the stack and the providers, and nothing
+    selected depends on a resource outside it, which the engine would refuse
+    (framework/pulumi.md §1.4). A target that takes more takes the cloud
+    fleet's first apply into the window, or an overlay member, which is an
+    admission at Central.
 
     Every edge is read at the engine's URN, which the mock's does not carry:
     the mock qualifies a type by the immediate parent's type alone
@@ -507,18 +497,11 @@ def test_the_windows_targets_take_the_gateway_and_what_the_runs_adoption_depends
         return parent == gateway or (parent in registrations and below(parent))
 
     subtree = {gateway} | {urn for urn in registrations if below(urn)}
-    closure: set[str] = set()
-    pending = [edge for urn in registrations.keys() - selected if registrations[urn].importId for edge in edges(urn)]
-    while pending:
-        urn = pending.pop()
-        if urn not in closure:
-            closure.add(urn)
-            pending.extend(edges(urn) if urn in registrations else ())
 
     def named(urns: set[str]) -> list[str]:
         return sorted(engine.get(urn, urn) for urn in urns)
 
-    assert named(selected - implicit) == named((subtree | closure) - implicit)
+    assert named(selected - implicit) == named(subtree - implicit)
     unselected = {engine[urn]: named(edges(urn) - selected - implicit) for urn in selected}
     assert {urn: missing for urn, missing in unselected.items() if missing} == {}
 
@@ -1051,6 +1034,15 @@ async def test_the_ci_join_credentials_are_exported_under_the_names_the_slot_map
         identity = cast('pulumi.Output[str]', ran.exported[output])
         assert await identity.is_secret()
         assert await identity.future() == f'{conventions.CLUSTER_NAME}-identity-{member}-secret'
+
+
+@on_the_runs_loop
+async def test_the_overlays_network_id_is_exported_as_the_one_its_members_are_made_on(ran: Run) -> None:
+    """What CI joins by is the network the identities above are members of, by the id Central gave it."""
+    exported = cast('pulumi.Output[str]', ran.exported[conventions.PHYSICAL_OUTPUTS.overlay_network_id])
+    networks = {member.inputs['networkId'] for member in ran.recorded.of_type('zerotier:index/member:Member')}
+
+    assert networks == {await exported.future()}
 
 
 @on_the_runs_loop

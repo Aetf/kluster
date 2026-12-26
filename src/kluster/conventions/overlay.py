@@ -19,19 +19,16 @@ from typing import final
 from kluster.conventions.dns import ZONE_PRIMARY
 from kluster.conventions.gateway import RESOLVERS
 
-#: The network this program adopts, as ZeroTier Central minted it. An identity
-#: rather than a setting: it is what the network *is*, it is stable, and
-#: changing it means adopting a different network. It is not a secret either —
-#: joining takes an authorized member, not knowledge of the id — so the
-#: administration token beside it stays configuration and this does not
-#: (rfc-002 §11). The gateway's daemon is given it in two places
-#: (`OverlayDaemon` in `components/gateway/container.py`): as its initial
-#: state, the network it joins, placed only into a state directory that holds
-#: nothing; and as the name of the settings file it is given on every
-#: deployment. So a daemon that has already run does not follow a change: it
-#: stays on the network it joined, the settings it is given then name a
-#: network it is not a member of, so the one it is on runs on the daemon's
-#: defaults, and it is moved onto the new network by hand.
+#: A copy of the id `physical` exports as `overlay_network_id`, for the two
+#: file names of the gateway's daemon that carry it (`OverlayDaemon` in
+#: `components/gateway/container.py`): the initial state, which names the
+#: network a daemon that has never run joins, and the settings file it is given
+#: on every deployment. A commit records it once a run has made the network
+#: (physical/gateway.md §2.5 step 1). Nothing else reads it: a reader that
+#: needs the id takes the stack's output. It stands until the daemon's
+#: declaration names no network. A daemon that has already run does not follow
+#: a change: it stays on the network it joined, on the client's defaults since
+#: its settings file then names another network, and is moved by hand.
 NETWORK_ID = '83048a0632b6ba9b'
 
 SUBNET = IPv4Network('10.144.0.0/16')
@@ -381,9 +378,9 @@ class ManagedRoute:
     via: IPv4Address | None
 
 
-#: The whole route table the network carries, and the only one: the network is
-#: adopted with its routes declared in full, so what is absent here is deleted
-#: at Central. First the overlay's own subnet, with no `via`, which is what
+#: The whole route table the network carries, and the only one: the network's
+#: routes are declared in full, so what is absent here is deleted at Central.
+#: First the overlay's own subnet, with no `via`, which is what
 #: keeps every member addressed; then the default route via the gateway, which
 #: is the tunnel: a device that opens it sends everything outside its own
 #: connected subnets to the gateway and is a home client, at home or away.
