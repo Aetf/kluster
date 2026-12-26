@@ -219,6 +219,9 @@ still names what it named. Today:
     locks, `mise.lock` and `mise.ci.lock`, record for each one's artifact
     and for every package a `conda` tool's solve brings with it, which only
     the lock names. `mise.toml`'s `locked` makes both locks binding;
+-   the mise a session's container is made ready with, by the sha256 of its
+    release's archive, which `bin/prepare-container` records and checks
+    the download against before it unpacks it;
 -   every container image this repository writes a reference to, by the
     digest in it. Today these are the images the `versions:` block of
     `Pulumi.yaml` pins, whose parser refuses a reference without a digest:
