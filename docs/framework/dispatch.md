@@ -1130,24 +1130,31 @@ that did is finished by any session:
     neither the machine nor the harness to choose. A session that may not
     move `main`, or is about to end, says `--queue`, and is told when a
     session last moved `main`, which is the last moment at which one read
-    the queue. A landing takes a run of CI for each train, and then a
+    the queue; queueing also reports any open issue blocking the pull
+    request's own. A landing takes a run of CI for each train, and then a
     run of the deploy chain, so it runs where nothing bounds its life,
     detached from the session, and not as a harness's background task,
     whose time limit terminates it:
 
-        setsid nohup mise x uv -- uv run dispatch merge --land > <log> 2>&1 &
+        setsid nohup mise x uv -- uv run dispatch merge <pr> <head> --land > <log> 2>&1 &
 
-    `<log>` is a file under the `.claude/` of the checkout the command
-    runs in, not one in the dispatch's workspace or its directory, which
-    the close-out removes. The command's outcome is the end of `<log>`,
-    which the dispatcher reads again until the command has ended: nothing
-    tells the session that it did. Its last lines say of each pull request
-    that did not land why it was left out, or what it waits for. It exits
-    non-zero, and says why, where the pull request it was given did not
-    land, where `main` has other rules than the landing runs, where a run
-    that does not end, a record that does not read or a call that goes on
-    failing keeps one in the queue, where a close-out is still owed, and
-    where the deploy failed, waits for the operator or never started.
+    A session following its own pull request runs that form, since the end
+    of `dispatch merge --land` is the queue's: it stays until nothing
+    unheld remains and the last deploy has ended, moving on whenever
+    another session queues a pull request. `<log>` is a file under the
+    `.claude/` of the checkout the command runs in, not one in the
+    dispatch's workspace or its directory, which the close-out removes.
+    The command's outcome is the end of `<log>`, which the dispatcher
+    reads again until the command has ended: nothing tells the session
+    that it did. The log records each ended deploy with the pull requests
+    it carried and how it ended, and its last lines say of each pull
+    request that did not land why it was left out, or what it waits for.
+    It exits non-zero, and says why, where the pull request it was given
+    did not land, where `main` has other rules than the landing runs,
+    where a run that does not end, a record that does not read or a call
+    that goes on failing keeps one in the queue, where a close-out is
+    still owed, and where the deploy failed, waits for the operator or
+    never started.
 
     `fuser "$(jj git root)/kluster-dispatch-merge.lock"` names the
     processes of the landings on this machine that move the queue, or wait

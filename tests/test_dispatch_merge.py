@@ -8,6 +8,7 @@ claim` into the same forge. What several do in one queue is
 
 from __future__ import annotations
 
+import logging
 import re
 import shutil
 from collections.abc import Callable, Sequence
@@ -19,7 +20,21 @@ import pinned_tools
 import pytest
 from memory_forge import BODY, RUN, TAKES, Remote, RemoteForge, cloned, repositories, run
 
-from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, merge, prcheck, ready, record, signs, train
+from kluster.lib import workstation
+from kluster.scripts.dispatch import (
+    audit,
+    brief,
+    claim,
+    cli,
+    hooks,
+    ledger,
+    merge,
+    prcheck,
+    ready,
+    record,
+    signs,
+    train,
+)
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Comment, PullRequest
 from kluster.scripts.dispatch.merge import Asked, Jj, NoWord
@@ -1240,3 +1255,37 @@ def test_a_workspace_that_holds_what_has_not_landed_is_left_with_its_directory(
     # The edit is in the repository, whichever commit holds it.
     held = run(world.checkout, 'jj', 'log', '-r', 'files("unlanded.txt")', '--no-graph', '-T', '"held\\n"')
     assert held
+
+
+@pytest.mark.parametrize('case', ['open-blocker', 'closed-blocker', 'already-merged'])
+def test_queueing_via_cli_warns_only_on_open_blockers_of_an_open_pull_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: str
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reviewed)
+    blocker = OTHER + 1
+    world.forge.add(blocker, 'area/ops', 'kind/task', title='waiting on reading')
+    world.forge.link(blocker, ISSUE)
+    if case == 'closed-blocker':
+        world.forge.close(blocker, 'Done.')
+    elif case == 'already-merged':
+        world.forge.merge_by_hand(PULL)
+    monkeypatch.setattr(cli, 'Gh', lambda: world.forge)
+    monkeypatch.setattr(workstation, 'repo_root', lambda: world.checkout)
+    monkeypatch.setenv(cli.SESSION, SESSION)
+
+    with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.cli'):
+        code = cli.main(['merge', str(PULL), world.reviewed, '--queue'])
+
+    assert code == cli.DONE
+    assert PULL in world.forge.queue
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    if case == 'open-blocker':
+        assert len(warnings) == 1
+        assert f'#{PULL}' in warnings[0] and f'#{blocker}' in warnings[0] and f'#{ISSUE}' in warnings[0]
+        assert 'waiting on reading' in warnings[0]
+        assert 'waits for any session to land it' not in caplog.text
+        assert 'stays in the queue until its blockers are closed' in caplog.text
+    else:
+        assert not warnings
+        assert 'waits for any session to land it' in caplog.text

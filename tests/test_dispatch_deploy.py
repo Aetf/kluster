@@ -8,6 +8,7 @@ only where the first one does not hold the machine's lock.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -19,9 +20,9 @@ from memory_forge import SESSION, TAKES, World
 
 from kluster.scripts.dispatch import brief, claim, filing, holds, ledger
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.deploy import OPERATOR, Stopped
-from kluster.scripts.dispatch.forge import CODE, Bucket, Deploy, ForgeError, Issue
-from kluster.scripts.dispatch.merge import Asked, NoWord
+from kluster.scripts.dispatch.deploy import OPERATOR, Chain, Stopped
+from kluster.scripts.dispatch.forge import CODE, Bucket, Deploy, ForgeError, Issue, Merge
+from kluster.scripts.dispatch.merge import Asked, Jj, NoWord
 
 ELSEWHERE = 'session-of-another-machine'
 #: An issue of the ledger that is no member's.
@@ -562,3 +563,149 @@ def test_a_step_of_physical_is_queued_on_a_word_and_with_its_issue_left_open(wor
 
     assert Precondition.APPROVAL in {refusal.precondition for refusal in refused.value.refusals}
     assert not world.queued()
+
+
+def _deploy_logs(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """The deploy-completion log records emitted by `deploy`."""
+    return [
+        record
+        for record in caplog.records
+        if record.name == 'kluster.scripts.dispatch.deploy' and record.getMessage().startswith('deploy ')
+    ]
+
+
+def test_each_deploy_logs_its_url_conclusion_and_carried_pull_requests(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Single-PR and replaced deploys each log once with their own carried pull requests alone."""
+    for name in (A, B, C):
+        world.add(name)
+    _green(world, A, B, C)
+    world.forge.deploying = DEPLOYING
+
+    def lands(name: str) -> None:
+        world.queue(name)
+        world.forge.clock.in_pause = [_once_landed(world, name, _stop)]
+        with pytest.raises(_Killed):
+            _ = world.land(session=ELSEWHERE, asked=name)
+
+    lands(A)
+    world.queue(B)
+    world.forge.clock.in_pause = [_once_landed(world, B, lambda: lands(C))]
+
+    with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.deploy'):
+        assert not world.land(asked=B)
+
+    first, cancelled, replaced = world.forge.chain
+    assert [first.bucket, cancelled.bucket, replaced.bucket] == [Bucket.PASS, Bucket.CANCEL, Bucket.PASS]
+    records = _deploy_logs(caplog)
+    assert len(records) == 2 and [r.levelno for r in records] == [logging.INFO, logging.INFO]
+    first_msg, replaced_msg = records[0].getMessage(), records[1].getMessage()
+    pr_a, pr_b, pr_c = world.members[A].number, world.members[B].number, world.members[C].number
+    assert f'/actions/runs/{first.id}' in first_msg and 'succeeded' in first_msg
+    assert f'#{pr_a}' in first_msg and f'#{pr_b}' not in first_msg and f'#{pr_c}' not in first_msg
+    assert f'/actions/runs/{replaced.id}' in replaced_msg and 'succeeded' in replaced_msg
+    assert f'#{pr_b}' in replaced_msg and f'#{pr_c}' in replaced_msg and f'#{pr_a}' not in replaced_msg
+    assert f'/actions/runs/{cancelled.id}' not in caplog.text
+
+
+def test_queue_wide_landing_logs_back_to_back_trains_in_order(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """An earlier train's deploy that ends while the next train runs checks is still logged before the next."""
+    for name in (A, B):
+        world.add(name)
+    _green(world, A, B)
+    world.forge.link(world.members[A].issue, world.members[B].issue)
+    world.forge.deploying = TAKES // 2
+    world.queue(B, A)
+
+    with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.deploy'):
+        assert not world.land()
+
+    assert world.moves() == 2
+    first, second = world.forge.chain
+    assert [first.bucket, second.bucket] == [Bucket.PASS, Bucket.PASS]
+    records = _deploy_logs(caplog)
+    assert len(records) == 2 and [r.levelno for r in records] == [logging.INFO, logging.INFO]
+    first_msg, second_msg = records[0].getMessage(), records[1].getMessage()
+    pr_a, pr_b = world.members[A].number, world.members[B].number
+    assert f'/actions/runs/{first.id}' in first_msg and 'succeeded' in first_msg
+    assert f'#{pr_a}' in first_msg and f'#{pr_b}' not in first_msg
+    assert f'/actions/runs/{second.id}' in second_msg and 'succeeded' in second_msg
+    assert f'#{pr_b}' in second_msg and f'#{pr_a}' not in second_msg
+
+
+def test_a_failed_deploy_logs_its_carried_pull_requests_before_stopping(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    world.add(A)
+    _green(world, A)
+    world.queue(A)
+    world.forge.undeployable = {'a.txt'}
+
+    with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.deploy'), pytest.raises(Stopped):
+        _ = world.land(asked=A)
+
+    [failed] = world.forge.chain
+    records = _deploy_logs(caplog)
+    assert len(records) == 1 and records[0].levelno == logging.WARNING
+    message = records[0].getMessage()
+    assert f'/actions/runs/{failed.id}' in message and 'failed' in message and f'#{world.members[A].number}' in message
+
+
+def test_a_deploy_ending_during_rest_is_logged_once(world: World, caplog: pytest.LogCaptureFixture) -> None:
+    """A deploy started elsewhere that finishes while `rest` waits for a held change is logged once."""
+    world.add(A)
+    world.add(B, refs=READING)
+    _green(world, A, B)
+    world.forge.deploying = DEPLOYING
+    world.queue(A)
+    world.forge.clock.in_pause = [_once_landed(world, A, _stop)]
+    with pytest.raises(_Killed):
+        _ = world.land(session=ELSEWHERE, asked=A)
+    _ = _main_held(world)
+    world.queue(B)
+
+    with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.deploy'):
+        assert not world.land()
+
+    first, second = world.forge.chain
+    records = _deploy_logs(caplog)
+    assert len(records) == 2
+    assert (
+        f'/actions/runs/{first.id}' in records[0].getMessage()
+        and f'#{world.members[A].number}' in records[0].getMessage()
+    )
+    assert (
+        f'/actions/runs/{second.id}' in records[1].getMessage()
+        and f'#{world.members[B].number}' in records[1].getMessage()
+    )
+
+
+def test_a_deploy_carrying_no_listed_pull_requests_logs_cleanly_and_idle_follow_skips_merges(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert world.forge.remote is not None
+    commit = world.forge.remote.commit('main', 'direct.txt', 'direct\n')
+    run = Deploy(1, commit, Bucket.PASS, world.forge.clock.now)
+    monkeypatch.setattr(world.forge, 'chain_runs', lambda: [run])
+    merges_calls = 0
+    real_merges = world.forge.merges
+
+    def counting_merges() -> list[Merge]:
+        nonlocal merges_calls
+        merges_calls += 1
+        return real_merges()
+
+    monkeypatch.setattr(world.forge, 'merges', counting_merges)
+    chain = Chain(world.forge, Jj(world.checkout), world.forge.clock.wait())
+
+    with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.deploy'):
+        assert chain.follow(None) is False
+    assert merges_calls == 0 and not _deploy_logs(caplog)
+
+    with caplog.at_level(logging.INFO, logger='kluster.scripts.dispatch.deploy'):
+        assert chain.follow(commit) is False
+    records = _deploy_logs(caplog)
+    assert len(records) == 1 and records[0].levelno == logging.INFO
+    message = records[0].getMessage()
+    assert run.url in message and 'succeeded' in message and 'no listed pull requests' in message

@@ -813,15 +813,17 @@ def closing_as_described(pull: PullRequest, dispatch: Dispatched) -> Dispatched:
     return replace(dispatch, front=replace(dispatch.front, closes=closes))
 
 
-def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str) -> None:
+def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str) -> int | None:
     """Post the ready record of a pull request, and put it in the queue at `main`, the label last.
 
-    Raises `Refused` with every precondition its landing would fail by that
-    record, and nothing written. A record that says the same and that no
-    lander has answered since is not posted again. Of a pull request merged
-    already, what is queued is its close-out: by its ready record, whichever
-    session asks, or, where no holder of its dispatch posted one, by the one
-    that a holder's words here make. A merged bump has none, and is not queued.
+    Returns the ledger issue number of an open dispatched pull request, and
+    None for a bump or a pull request merged already. Raises `Refused` with
+    every precondition its landing would fail by that record, and nothing
+    written. A record that says the same and that no lander has answered since
+    is not posted again. Of a pull request merged already, what is queued is
+    its close-out: by its ready record, whichever session asks, or, where no
+    holder of its dispatch posted one, by the one that a holder's words here
+    make. A merged bump has none, and is not queued.
     """
     number = asked.number
     log.info('reading #%d', number)
@@ -831,7 +833,7 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
     if merged:
         if dispatch is None:
             log.info('#%d is merged, and a bump has no dispatch to end', number)
-            return
+            return None
         dispatch = closing_as_described(pull, dispatch)
     thread = Thread.of(pull, dispatch)
     comments = thread.comments(forge)
@@ -887,6 +889,7 @@ def queue(forge: MergeForge, repository: Repository, asked: Asked, session: str)
         thread.say(forge, stands.render())
     log.info('putting `%s` on #%d', QUEUE, number)
     forge.label_pull(number, QUEUE)
+    return dispatch.issue.number if dispatch is not None and not merged else None
 
 
 def _public(asked: Asked) -> list[Refusal]:

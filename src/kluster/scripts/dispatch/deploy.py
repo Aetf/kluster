@@ -23,6 +23,7 @@ import logging
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from functools import partial
 from itertools import takewhile
 from typing import Protocol
 
@@ -37,6 +38,13 @@ log = logging.getLogger(__name__)
 
 #: The label of an issue that waits for a step only the operator can take.
 OPERATOR = ledger.OPERATOR
+
+#: What a concluded deploy run is called in the landing's log, by its bucket.
+_OUTCOME = {
+    Bucket.PASS: 'succeeded',
+    Bucket.FAIL: 'failed',
+    Bucket.SKIPPING: 'skipped',
+}
 
 
 class Stopped(Exception):
@@ -85,6 +93,16 @@ class Chain:
     _held: dict[tuple[str, str], bool] = field(default_factory=dict[tuple[str, str], bool])
     #: The issue filed here for each opening, which the forge's listing may not hold yet.
     _filed: dict[str, int] = field(default_factory=dict[str, int])
+    #: The runs observed in `PENDING` during `follow` or `rest`.
+    _watching: set[int] = field(default_factory=set[int])
+    #: The runs whose completion has already been logged.
+    _logged: set[int] = field(default_factory=set[int])
+    #: Commits moved onto `main` whose deploys have not yet been logged.
+    _expected: list[str] = field(default_factory=list[str])
+
+    def expect(self, commit: str) -> None:
+        """Track `commit` so the deploy carrying it is logged when it ends."""
+        self._expected.append(commit)
 
     def alert(self) -> Issue | None:
         """The chain's open alert issue, until its newest run and the last to start have succeeded; closed then.
@@ -110,7 +128,11 @@ class Chain:
     def rest(self) -> None:
         """Wait until the chain is not `busy`. Raises `Stopped` where a run waits at the approval."""
         log.info('waiting for the deploy chain to end what it runs (usually ten minutes a run)')
-        while self.patient(self.busy):
+        while True:
+            runs = self.patient(self._runs)
+            self._report(runs)
+            if not any(run.bucket is Bucket.PENDING for run in runs):
+                return
             self._approved()
             self.wait.sleep(self.wait.poll)
 
@@ -127,15 +149,17 @@ class Chain:
             carrying = self._carrying(runs, commit) if commit is not None else runs[:1]
             done = next((run for run in carrying if run.bucket is Bucket.PASS), None)
             if done is not None:
-                if commit is not None or waited:
-                    log.info('deployed: %s', done.url)
+                self._report(runs, also=done if (commit is not None or waited) else None)
                 _ = self.patient(self.alert)
                 return waited
             pending = any(run.bucket is Bucket.PENDING for run in carrying)
             if commit is None and not (pending or waited):
+                self._report(runs)
                 return False
             if carrying and not pending:
+                self._report(runs, also=carrying[0])
                 raise Stopped(self._failed(carrying[0]))
+            self._report(runs)
             self._approved()
             if not carrying and self.wait.now() - since >= timedelta(seconds=self.wait.head):
                 raise Stopped(
@@ -150,6 +174,35 @@ class Chain:
                 )
             waited = True
             self.wait.sleep(self.wait.poll)
+
+    def _carried(self, run: Deploy, runs: Sequence[Deploy]) -> list[int]:
+        """The merged pull requests `run` carried that no earlier succeeded run deployed, sorted by number."""
+        before = max((r for r in runs if r.bucket is Bucket.PASS and r.id < run.id), key=lambda r: r.id, default=None)
+        return sorted(
+            merge.number
+            for merge in self.forge.merges()
+            if merge.landed
+            and self._holds(run.head, merge.landed)
+            and not (before is not None and self._holds(before.head, merge.landed))
+        )
+
+    def _report(self, runs: Sequence[Deploy], *, also: Deploy | None = None) -> None:
+        """Log each newly concluded run that this chain watched, was handed, or expects, in ascending id order."""
+        self._watching.update(r.id for r in runs if r.bucket is Bucket.PENDING)
+        for run in sorted(runs, key=lambda r: r.id):
+            outcome = _OUTCOME.get(run.bucket)
+            if outcome is None or run.id in self._logged:
+                continue
+            if not (run.id in self._watching or run is also or any(self._holds(run.head, c) for c in self._expected)):
+                continue
+            carried = self.patient(partial(self._carried, run, runs))
+            summary = f'carried {", ".join(f"#{n}" for n in carried)}' if carried else 'no listed pull requests'
+            if run.bucket is Bucket.PASS:
+                log.info('deploy %s: %s (%s)', outcome, run.url, summary)
+            else:
+                log.warning('deploy %s: %s (%s)', outcome, run.url, summary)
+            self._logged.add(run.id)
+            self._expected = [c for c in self._expected if not self._holds(run.head, c)]
 
     def _runs(self) -> list[Deploy]:
         """The runs that were not cancelled, the last to start first."""
@@ -217,13 +270,7 @@ class Chain:
         names a step of `physical`. Where none does, that is an issue filed
         here.
         """
-        before = next((r for r in self._runs() if r.bucket is Bucket.PASS and r.id < run.id), None)
-        carried = [
-            merge.number
-            for merge in self.forge.merges()
-            if self._holds(run.head, merge.landed)
-            and not (before is not None and self._holds(before.head, merge.landed))
-        ]
+        carried = self._carried(run, self._runs())
         opening = f'**The deploy waits for the approval of `physical`**: {run.url}'
         named: list[int] = []
         for number in carried:

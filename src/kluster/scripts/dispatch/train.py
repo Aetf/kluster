@@ -742,6 +742,7 @@ class _Lander:
                 raise
             log.info('main moved first: %s', exc)
             return
+        self.chain.expect(commit)
         self.landed |= {m.number: head for m, head in train.items()}
         self.moved = commit
 

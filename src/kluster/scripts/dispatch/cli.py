@@ -403,15 +403,31 @@ def asked(args: argparse.Namespace) -> merge.Asked | None:
 def _merge(forge: Gh, args: argparse.Namespace, session: str) -> int:
     rules = merge.rules()
     given, repository = asked(args), merge.Jj(workstation.repo_root())
-    if given is not None:
-        merge.queue(forge, repository, given, session)
+    issue = merge.queue(forge, repository, given, session) if given is not None else None
+    blockers = holds.blockers(forge, issue) if issue is not None else ()
+    for blocker in blockers:
+        log.warning(
+            '#%d is blocked by %s, which blocks #%d: it stays in the queue until that is closed',
+            args.pr,
+            blocker,
+            issue,
+        )
     if args.queue:
         landed = merge.last_landed(forge)
-        log.info(
-            '#%d waits for any session to land it with `dispatch merge --land`; a session last moved main %s',
-            args.pr,
-            f'at {landed:%Y-%m-%d %H:%M} UTC' if landed is not None else 'longer ago than the forge lists',
-        )
+        last = f'at {landed:%Y-%m-%d %H:%M} UTC' if landed is not None else 'longer ago than the forge lists'
+        if blockers:
+            log.info(
+                '#%d stays in the queue until its blockers are closed, then any session lands it with '
+                '`dispatch merge --land`; a session last moved main %s',
+                args.pr,
+                last,
+            )
+        else:
+            log.info(
+                '#%d waits for any session to land it with `dispatch merge --land`; a session last moved main %s',
+                args.pr,
+                last,
+            )
         return DONE
     out = train.land(forge, repository, session, pull=args.pr, built=products.Products(), rules=rules)
     return REFUSED if args.pr in out else DONE
