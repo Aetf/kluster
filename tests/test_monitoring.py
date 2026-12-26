@@ -2935,6 +2935,11 @@ with (Path(os.environ['FAKE_STATE']) / 'rclone.argv').open('a') as log:
 os.execv(os.environ['FAKE_RCLONE'], ['rclone', *sys.argv[1:]])
 """
 
+#: `sleep` as `backup-check.sh` calls it, ahead of reading the store again. A
+#: stand-in's data and the pinned store's rows stand before the script runs, so
+#: there is nothing that the pause is for.
+FAKE_SLEEP = ''
+
 #: The store's snapshot key as a backup pod's Secret volume holds it, and as
 #: the fake store takes it.
 SNAPSHOT_KEY = 'theStoresSnapshotKey0123456789'
@@ -3052,7 +3057,8 @@ class Pod:
     is not run. A container's `/bin/sh` and its `PATH`'s applets are the
     busybox of the pin its `image` is configured from, and `PATH` holds the
     fakes beside them alone, as the images hold no other tool, and `rclone`
-    in the bucket client's image. A container whose command names `/bin/sh`
+    in the bucket client's image. `sleep` is one of the fakes, and
+    returns at once. A container whose command names `/bin/sh`
     in an image whose busybox is not read is refused, naming the image.
 
     What a container reads from its environment is the declared value, with
@@ -3093,6 +3099,7 @@ class Pod:
             (self.fakes, 'vmrestore', FAKE_BINARY),
             (self.fakes, 'vmbackup', FAKE_BINARY),
             (self.fakes, 'curl', FAKE_STORE_CURL),
+            (self.fakes, 'sleep', FAKE_SLEEP),
             (self.rclone, 'rclone', RCLONE_SHIM),
         ):
             binary = directory / name
@@ -3407,10 +3414,21 @@ def test_the_history_store_is_not_backed_up_where_its_record_does_not_clear_it(
     assert pod.held(_record(pod)) == held
 
 
-def _months_back(days: float) -> str:
-    """The month `days` before now, as the store names its data's directory."""
-    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: the store and the backup's script read the real one
+def _month_of(now: dt.datetime, days: float) -> str:
+    """The month `days` before `now`, as the store names its data's directory."""
     return (now - dt.timedelta(days=days)).strftime('%Y_%m')
+
+
+def _edge_and_kept() -> tuple[str, str]:
+    """A month the history's retention has begun to delete, and one it keeps, for whenever in the case the backup's script reads the date.
+
+    The first began before the retention's edge as of now, so as of any later
+    date too. The second is the month of a day 40 days past that edge, which
+    no month is as long as, so the edge is in an earlier one for days yet.
+    """
+    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: the backup's script reads the real one
+    edge = conventions.HISTORY_RETENTION.days
+    return _month_of(now, edge), _month_of(now, edge - 40)
 
 
 @pytest.mark.parametrize('lost', ['of a month its retention deletes', 'of a month it keeps'])
@@ -3423,7 +3441,7 @@ def test_the_history_stores_backup_passes_the_rows_its_age_took_and_no_others(
     and its big ones.
     """
 
-    edge, kept = (_months_back(conventions.HISTORY_RETENTION.days - days) for days in (0, 40))
+    edge, kept = _edge_and_kept()
     aged = lost == 'of a month its retention deletes'
     pod = _backup_pod(applied, 'history', tmp_path, stand)
     _month(pod, edge, {'small': 10, 'big': 490 if aged else 990})
@@ -3441,7 +3459,7 @@ def test_the_history_store_is_not_backed_up_where_its_data_does_not_read(
     applied: Run, tmp_path: Path, stand: Stand, unread: str
 ) -> None:
     """A month kept has lost rows. The month being deleted, or every month, read as empty would leave the sums saying nothing is lost."""
-    edge, kept = (_months_back(conventions.HISTORY_RETENTION.days - days) for days in (0, 40))
+    edge, kept = _edge_and_kept()
     pod = _backup_pod(applied, 'history', tmp_path, stand)
     _metrics(pod, 99_000)
     _month(pod, edge, {'big': 1_000})
@@ -3796,11 +3814,13 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
     retention is then taken out of its data, and the backup refuses.
     """
     pod = _backup_pod(applied, 'history', tmp_path, stand)
-    now = time.time()  # noqa: TID251 -- the date: the store's retention reads the real one
+    now = dt.datetime.now(dt.UTC)  # noqa: TID251 -- the date: the store's retention reads the real one
     edge = conventions.HISTORY_RETENTION.days
     ages = [edge + 400, edge + 90, *(edge + 0.01 + it / 1000 for it in range(5)), edge - 0.5, edge - 40, 365, 1]
     kept = [it for it in ages if it < edge]
-    samples = '\n'.join(f'node_load1{{age="{age}"}} 1 {int((now - age * 86400) * 1000)}' for age in ages)
+    samples = '\n'.join(
+        f'node_load1{{age="{age}"}} 1 {int((now - dt.timedelta(days=age)).timestamp() * 1000)}' for age in ages
+    )
 
     with _keeping(store_binary, pod.data, '100y') as port:
         connection = http.client.HTTPConnection('127.0.0.1', port, timeout=STORE_TIMEOUT)
@@ -3826,7 +3846,7 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
     second = (pod.held(_record(pod)) or b'').decode().splitlines()
 
     for size in ('data/small', 'data/big', 'data/indexdb'):
-        shutil.rmtree(pod.data / size / _months_back(365))
+        shutil.rmtree(pod.data / size / _month_of(now, 365))
     with _keeping(store_binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
         pod.store = f'http://127.0.0.1:{port}'
         refused = not pod.succeeded()

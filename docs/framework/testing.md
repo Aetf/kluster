@@ -1617,10 +1617,20 @@ fix, and the diff is the only artifact that disagrees.
         the interval by what it reads (`tests/test_alert_evaluation.py`,
         `_clock`).
     -   **The date is an input.** Code of this repository that reads the date
-        takes it as a parameter, and a case passes one. Where the reader is
-        not ours to hand a date, a shell script's `date` or a third party's
-        check of a certificate, the fixture is stamped from the real date and
-        stands farther from every edge the case reads than the case's bound.
+        takes it as a parameter, and a case passes one wherever its outcome
+        reads it: a validity, an expiry, an age, a name with the date in it.
+        A case that asserts nothing the date decides may leave the parameter
+        out, as one does that issues a certificate and reads the names in it.
+        Where the reader is not ours to hand a date, a shell script's `date`
+        or a third party's check of a certificate, the fixture is stamped from
+        the real date, by the case or by the code's own default, once for all
+        that the case derives from it, and stands farther from every edge the
+        case reads than the case's bound.
+
+        What the repository commits with a validity of its own is held to the
+        same distance: the sealing certificate stands years from its end, so a
+        case may read it against the real date. Past that end the code refuses
+        to seal, for an operator as for a case.
     -   **The exception is a hang guard**: a bound the passing path never
         reaches, which ends a wait on something real that never came, and
         fails naming what it waited for. The run's bounds (§1), a case's
@@ -1675,7 +1685,7 @@ fix, and the diff is the only artifact that disagrees.
         `time.gmtime`, `time.localtime` or `time.strftime`.
     -   **A reader of this repository's own that a case calls**, as a
         function that returns the date or fills it in where it is handed
-        none. The case passes a date of its own.
+        none. The case passes a date of its own where its outcome reads one.
     -   **A time the file system stamps**, which a case can wait out by
         writing until it moves. The case moves it instead, through
         `tests/file_system_clock.py`.
