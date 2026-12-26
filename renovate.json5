@@ -564,14 +564,13 @@
       // immich's server and its machine-learning service, out of the
       // in-cluster group and into one of their own: they are one release, and
       // a test holds the two pins to it. The group's pull request is red while
-      // it moves one of them alone, or the two to different releases, and
-      // holds back no other pin meanwhile. Upstream can publish a release's
-      // server and not its OpenVINO flavour of the machine-learning image.
+      // it leaves the two at different releases, and holds back no other pin
+      // meanwhile. Upstream can publish a release's server and not its
+      // OpenVINO flavour of the machine-learning image.
       //
-      // `minimumGroupSize` is not set, because it does not stand in for that
-      // test: it counts the updates and does not compare their releases, and
-      // it is not read once the group's branch exists. It would also withhold
-      // a digest that moves for one of the two alone, which no test refuses.
+      // `minimumGroupSize` does not replace that test: it counts the group's
+      // updates and does not compare their releases, and it is not read once
+      // the group's branch exists.
       //
       // Position is load-bearing, as for the Cilium rule: this sits *after*
       // the in-cluster rule, which matches the same pins by file and data
@@ -1404,9 +1403,7 @@
       // goes alone: its pull request builds an image and deploys nothing.
       // The chart is offered before that image is published, so a test holds
       // the chart's `appVersion` to the image's release, and the pull request
-      // is red until both have moved. A `minimumGroupSize` of 2 would keep the
-      // chart from opening the branch alone, and would withhold a rebuild of
-      // the image too, an update that arrives alone.
+      // is red until both have moved.
       //
       // Position is load-bearing, as for the `jdx/mise-action` rule: this sits
       // *after* the in-cluster rule, which matches the same two pins by file
