@@ -1033,7 +1033,9 @@ added to a list is part of the list's refreshed state (rfc-006 §4.1).
     expression, and `settings.DUMP_MAX_AGE` is the rule's answer for
     it, which is the threshold the dump-age check of §6 reads. The
     daily retention classes carry the same answer in the alert rules'
-    syntax, and a test holds them equal.
+    syntax: `RetentionClass.max_age` is computed from the rule and is no
+    field a class could set, and the alert evaluation holds the rendered
+    alert to it.
 -   The box reports one thing about itself, and to one audience: a
     run of `state-dump.service` that fails leaves a notice under
     `/etc/motd.d/`, which Fedora CoreOS prints at an interactive ssh

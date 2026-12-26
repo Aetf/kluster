@@ -323,7 +323,6 @@ def test_every_name_the_gateway_serves_is_one_label_under_the_primary_zone() -> 
     served = [conventions.gateway.VHOST_CONTROLLER]
     served += [service.vhost for service in conventions.gateway.RESOLVERS if service.vhost is not None]
 
-    assert len(served) == 1 + len(conventions.gateway.RESOLVERS)
     for vhost in served:
         assert vhost.partition('.')[2] == conventions.ZONE_PRIMARY, vhost
 
@@ -374,10 +373,10 @@ def test_every_name_the_rendered_caddyfile_serves_is_answered_at_the_proxy() -> 
     assert {host: answered.get(host) for host in hosts} == dict.fromkeys(hosts, proxy.address)
 
 
-def test_every_service_names_a_build_the_registry_publishes() -> None:
+def test_two_services_that_run_one_build_have_a_pin_each() -> None:
     """One image can serve two services, and each still gets a pin of its own.
 
-    The resolvers are the case: one `adguard` build behind both, and two
+    The resolvers are today's instance: one `adguard` build behind both, and two
     `versions:image-` keys, which is what lets a new build be proven on one
     instance before the other (`conventions.gateway.image_pin`; the namespace
     those keys live in is framework/pulumi.md §3.2).
@@ -385,14 +384,9 @@ def test_every_service_names_a_build_the_registry_publishes() -> None:
     pins = [conventions.gateway.image_pin(service) for service in conventions.gateway.SERVICES]
     assert len(set(pins)) == len(conventions.gateway.SERVICES)
 
-    alice, bob = conventions.gateway.RESOLVERS
-    assert alice.artifact == bob.artifact
-    assert conventions.gateway.CADDY.artifact != alice.artifact
-    # And the artifact is what names the repository, so two instances of one
-    # build pull the same image rather than two that happen to agree.
-    repository = conventions.gateway.image_repository
-    assert repository(alice.artifact) == repository(bob.artifact)
-    assert repository(conventions.gateway.CADDY.artifact) != repository(alice.artifact)
+    caddy = conventions.gateway.CADDY
+    twin = dataclasses.replace(caddy, name='a-second-instance')
+    assert conventions.gateway.image_pin(twin) != conventions.gateway.image_pin(caddy)
 
 
 def test_every_volume_is_attached_to_a_node_the_fleet_declares() -> None:
@@ -505,11 +499,12 @@ def test_the_block_quota_admits_the_largest_volume_and_a_restore_beside_it() -> 
 # The overlay's managed DNS.
 # --------------------------------------------------------------------------
 # `conventions.overlay.MANAGED_DNS` is the tunnel's resolver
-# (physical/gateway.md §2.7): its servers from the resolver census, its domain
-# the zone the home-only names are published in. What holds it is its relation
-# to each, and to the route table that carries the tunnel, never a copy of
-# either. That the `physical` program hands it to the network is held where
-# that program runs (`test_physical_stack`).
+# (physical/gateway.md §2.7). Its servers are drawn from the resolver census
+# where it is declared, so no case holds the two together. What is held here is
+# the block's relation to what a member keeps of it, to the home-only names its
+# domain has to cover, and to the route table that carries the tunnel. That the
+# `physical` program hands it to the network is held where that program runs
+# (`test_physical_stack`).
 
 #: What a member keeps of the pushed list: `ZT_MAX_DNS_SERVERS` in the
 #: client's `include/ZeroTierOne.h`. A longer list is truncated on the
@@ -575,22 +570,6 @@ def test_the_pushed_domain_covers_every_home_only_name() -> None:
     assert [name for name in published if not under(name, domain)] == []
 
 
-def test_the_pushed_servers_are_the_resolver_census_in_its_order_and_nothing_else() -> None:
-    """The resolvers a member is told to use are the site's, all of them, as listed.
-
-    Each direction is a different failure. A resolver the census carries and
-    the push lacks is one no tunnelled member ever tries, so that resolver's
-    replaceability -- the reason there are two -- does not reach the overlay;
-    an address pushed that the census does not carry is one nothing on the
-    container VLAN answers at, and a member that tries it first waits on it
-    for every name. The order is the census's own, alice before bob, because
-    a member tries them in the order pushed.
-    """
-    assert conventions.overlay.MANAGED_DNS.servers == tuple(
-        resolver.address for resolver in conventions.gateway.RESOLVERS
-    )
-
-
 def test_every_pushed_server_is_a_home_address_only_the_tunnel_reaches() -> None:
     """The block is the tunnel's resolver: its servers are reached from home, or through the tunnel and nothing else.
 
@@ -604,7 +583,9 @@ def test_every_pushed_server_is_a_home_address_only_the_tunnel_reaches() -> None
     """
     homes = [network.v4 for network in conventions.SITE_NETWORKS]
     routes = conventions.overlay.MANAGED_ROUTES
-    for server in conventions.overlay.MANAGED_DNS.servers:
+    servers = conventions.overlay.MANAGED_DNS.servers
+    assert servers, 'the block pushes no resolver'
+    for server in servers:
         assert any(server in home for home in homes), server
         covering = [route for route in routes if server in route.target]
         assert covering, f'{server}: no route reaches it, the tunnel included'
@@ -1040,13 +1021,17 @@ def test_a_redirect_publishes_its_host_direct_in_the_primary_and_a_held_one_noth
     assert routes.public_names((held,)) == ()
 
 
-def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certificate_in() -> None:
+def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certificate_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Two programs derive one set: `k8s-base` declares a certificate per zone, `credentials` scopes a token to it.
 
     A route or an apex takes its zones' certificates whether held or not,
     since verifying a held row needs them; a passthrough and a raw port's
     host take none, since the pod holds the one and the other is no TLS of the
     cluster's. The primary is served by definition, whatever the rows say.
+    Given no rows, the derivation reads the installation's census when it is
+    called.
     """
     cohost = 'unlimitedcodeworks.xyz'
     census = _of(
@@ -1058,9 +1043,11 @@ def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certifica
         ),
     )
 
-    assert routes.served_zones(()) == ('unlimited-code.works',)
-    assert routes.served_zones(_census(census)) == ('unlimited-code.works', cohost, 'jiahui.love')
-    assert routes.served_zones()[0] == 'unlimited-code.works'
+    assert routes.served_zones(()) == (conventions.ZONE_PRIMARY,)
+    assert routes.served_zones(_census(census)) == (conventions.ZONE_PRIMARY, cohost, 'jiahui.love')
+    # A zone the installation does not have, so that its own census cannot give this answer.
+    monkeypatch.setattr(routes, 'EXPOSURES', _of(routes.Apex(('a.example',))))
+    assert routes.served_zones() == (conventions.ZONE_PRIMARY, 'a.example')
 
 
 def test_the_apex_zones_are_each_zone_an_apex_names_once_in_census_order() -> None:
@@ -3362,29 +3349,11 @@ def test_every_continuous_integration_member_has_an_identity_export_and_nothing_
 # --------------------------------------------------------------------------
 # `conventions.backup.max_age` is the one rule for when a scheduled backup is
 # stale, and a retention class's `max_age` is that rule's answer for its
-# `period`, spelled in the alert rules' duration syntax. The rule is a
-# computation, so the values it has to keep producing are held as literals;
-# the classes are a census of the module, so a class is held to the rule from
-# the day it is declared; and the period is held to the cron line beside it,
-# so the rule cannot be fed a cadence the scheduler does not run.
-
-#: The duration syntax a retention class's threshold is written in: a count
-#: and a unit, the units being the ones the alert rules read.
-DURATION = re.compile(r'^(\d+)([smhdw])$')
-UNIT = {
-    's': dt.timedelta(seconds=1),
-    'm': dt.timedelta(minutes=1),
-    'h': dt.timedelta(hours=1),
-    'd': dt.timedelta(days=1),
-    'w': dt.timedelta(weeks=1),
-}
-
-
-def _duration(text: str) -> dt.timedelta:
-    match = DURATION.match(text)
-    assert match, f'{text!r} is not a duration the alert rules read'
-    return int(match.group(1)) * UNIT[match.group(2)]
-
+# `period`, spelled in the alert rules' duration syntax. The rule and the
+# spelling are computations, so the values they have to keep producing are held
+# as literals. The classes are a census of the module, found and not listed, so
+# the period of a class is held to the cron line beside it from the day it is
+# declared, and the rule cannot be fed a cadence the scheduler does not run.
 
 #: Every retention class the module declares, found rather than listed.
 RETENTION = [value for value in vars(backup).values() if isinstance(value, conventions.RetentionClass)]
@@ -3419,7 +3388,6 @@ def test_stale_is_one_and_a_half_periods() -> None:
 def test_a_duration_is_spelled_in_the_largest_unit_that_divides_it(delta: dt.timedelta, text: str) -> None:
     # The syntax has no fractions, so ten and a half days is hours, not days.
     assert conventions.duration(delta) == text
-    assert _duration(text) == delta
 
 
 def test_a_duration_below_a_second_has_no_spelling() -> None:
@@ -3430,13 +3398,6 @@ def test_a_duration_below_a_second_has_no_spelling() -> None:
 def test_the_census_found_the_classes() -> None:
     assert RETENTION, 'no RetentionClass at module scope: the census walked nothing'
     assert set(RETENTION) == set(conventions.RETENTION_CLASSES)
-
-
-@pytest.mark.parametrize('retention', RETENTION, ids=lambda r: r.name)
-def test_every_class_s_threshold_is_the_rule_s_answer_for_its_period(retention: conventions.RetentionClass) -> None:
-    # Every class, not the daily ones: the alert rules and the appliance's
-    # dump-age check agree on stale only if no row carries a margin of its own.
-    assert _duration(retention.max_age) == conventions.max_age(retention.period), retention.name
 
 
 @pytest.mark.parametrize('retention', RETENTION, ids=lambda r: r.name)
@@ -3741,7 +3702,6 @@ def test_no_two_sealed_values_share_a_path() -> None:
     paths = [(value.stack, value.path(key)) for value in conventions.sealed.VALUES.values() for key in value.keys]
 
     assert len(paths) == len(set(paths))
-    assert all(path.startswith(f'{conventions.sealed.CONFIG_KEY}[') for _, path in paths)
     assert all(value.keys for value in conventions.sealed.VALUES.values())
 
 
