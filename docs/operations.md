@@ -10809,8 +10809,7 @@ what tells; jellyfin fails the playback. `vl` and `kub` are the
 functions of §8.7, and `<a>` and `<b>` the span's ends, in the form it
 gives them. Each reading prints counts or lines, and one that prints
 neither is no reading. The lines quoted are those of the pinned images,
-immich v3.3.3 and jellyfin 12.4, so a release of either that rewords
-one is read here first.
+so a release of immich or jellyfin that rewords one is read here first.
 
 **immich's transcodes**:
 

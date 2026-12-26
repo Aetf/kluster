@@ -1,7 +1,7 @@
 """jellyfin's live TV source, declared against mocks, and its `serve` container's own command run over the files the pod carries.
 
 The streams are answered by a server of the test's own on the loopback, and a
-pass is a file in the form iptv-api 3.1.0 writes at its end, which is a
+pass is a file in the form iptv-api writes at its end, which is a
 contract of iptv-api's, as are the names it reads its configuration under.
 """
 

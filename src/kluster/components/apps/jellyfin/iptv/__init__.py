@@ -13,24 +13,24 @@ pass, and keeps those, the fastest first. One pod runs it, in two containers tha
     paths.
 
 **A channel is at the same URL whatever the last pass found.** Jellyfin tells
-channels apart by the hash of their URLs (`M3uParser.GetChannelsAsync` at
-v10.11.4), and a refresh of its guide deletes the ones it no longer finds. A
-channel created in the refresh that deletes its predecessor, as a changed URL
-makes it, has none of what users marked on the old one. So the list names every
-channel declared, each at a URL of `serve`'s, which redirects to a stream when
-the channel is played. A refresh that finds the list unanswered deletes every
-channel; the next one that finds it brings them back, with what was marked on
-them.
+channels apart by the hash of their URLs (its `M3uParser`), and a refresh of
+its guide deletes the ones it no longer finds. A channel created in the refresh
+that deletes its predecessor, as a changed URL makes it, has none of what users
+marked on the old one. So the list names every channel declared, each at a URL
+of `serve`'s, which redirects to a stream when the channel is played. A refresh
+that finds the list unanswered deletes every channel; the next one that finds
+it brings them back, with what was marked on them.
 
 **Jellyfin's side is the dashboard's**, under Live TV, and stays in the
-server's own data: an M3U tuner at `http://iptv.jellyfin.svc:8080/channels.m3u`,
-and an XMLTV guide at `http://iptv.jellyfin.svc:8080/guide.xml`. The tuner
-carries a limit of simultaneous streams, whatever the number: with none, the
-server offers a client the channel's own URL to play directly, and that
-resolves inside the cluster alone. Its guide refresh is set to run every
-few hours: the guide reaches from one day to two past the pod's daily pass, by
-channel, and the server's default, once in 24 hours from its start, can leave a
-channel without programmes until it comes round.
+server's own data: an M3U tuner at
+`http://iptv.jellyfin.svc:8080/channels.m3u`, and an XMLTV guide at
+`http://iptv.jellyfin.svc:8080/guide.xml`. A channel's URL resolves inside the
+cluster alone, and no client is given it to play directly: the server offers
+that for no URL that ends as a playlist's does (its `M3UTunerHost`), as every
+channel's does. Its guide refresh is set to run every few hours: the guide
+reaches from one day to two past the pod's daily pass, by channel, and the
+server's default, once in 24 hours from its start, can leave a channel without
+programmes until it comes round.
 
 **What plays may be another channel than the one listed**, or a relay's own
 advertisements over it. iptv-api cannot tell, so a source found to play another

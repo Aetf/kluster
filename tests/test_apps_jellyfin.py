@@ -21,12 +21,12 @@ by its digest; and every container carrying `--rm`, a `--timeout` and the
 module's label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: the elements of
-Jellyfin's network configuration (`NetworkConfiguration.cs` at v10.11.4, and
-one of v10.8.13's that v10.11.4's no longer holds), the shape its serializer
-writes the file in and the byte order mark its migration writes ahead of it,
-the answers of its health check and the lines it logs its
-network settings with, the `X-Forwarded-For` header it judges a forwarded
-request by, an address of Cloudflare's edge, the environment its server reads its directories and
+Jellyfin's network configuration (its `NetworkConfiguration` class, and one
+that the class held once and no longer does), the shape its serializer writes
+the file in and the byte order mark its migration writes ahead of it, the
+answers of its health check and the lines it logs its network settings with,
+the `X-Forwarded-For` header it judges a forwarded request by, an address of
+Cloudflare's edge, the environment its server reads its directories and
 published address from, the font directory its image scans, Kubernetes' Pod
 Security label, and the Gateway API's spellings.
 """
@@ -111,7 +111,7 @@ ISSUER = Issuer('https://auth.example.invalid')
 FONTCONFIG_DIR = '/usr/local/share/fonts'
 
 #: Every element Jellyfin's network configuration holds, as its class names
-#: them (`MediaBrowser.Common/Net/NetworkConfiguration.cs` at v10.11.4).
+#: them (`MediaBrowser.Common/Net/NetworkConfiguration.cs`).
 NETWORK_ELEMENTS = frozenset(
     {
         'BaseUrl',
@@ -491,8 +491,7 @@ SERVER_CASE_TIMEOUT = LARGE_PULL_TIMEOUT + PULL_TIMEOUT + 5 * COMMAND_TIMEOUT + 
 #: it: every element the component owns but `AutoDiscovery` at a value of the
 #: host it came from, a remote allowlist written for that host's network among
 #: them; settings the component leaves to the dashboard, the local subnets
-#: among them; and an element of v10.8.13's class that v10.11.4's no longer
-#: holds.
+#: among them; and an element that its class held once and no longer does.
 KEPT = """<?xml version="1.0" encoding="utf-8"?>
 <NetworkConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <BaseUrl>/jf</BaseUrl>
