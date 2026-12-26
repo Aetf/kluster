@@ -2605,14 +2605,29 @@ def test_grafana_reads_the_history_store(applied: Run) -> None:
 #: stack chart's `appVersion` beside the bundle.
 APP_VERSIONS = ROOT / 'packages' / 'crds' / 'app-versions.json'
 
-#: The image pins the monitoring component runs at the stack chart's release,
-#: its `appVersion` (`Pulumi.yaml`): the test below holds each to it, and the
-#: grouping test holds each to the chart's group.
-AT_THE_CHARTS_RELEASE = ('metrics-history', 'metrics-backup', 'metrics-restore')
+#: Where each image keeps its one binary.
+VMBACKUP_BINARY = '/vmbackup-prod'
+VMRESTORE_BINARY = '/vmrestore-prod'
+STORE_BINARY = '/victoria-metrics-prod'
 
 
-@pytest.mark.parametrize('pin', AT_THE_CHARTS_RELEASE)
-def test_the_stores_images_are_the_release_the_chart_runs_the_recent_store_at(pin: str) -> None:
+def _at_the_charts_release(run: Run) -> set[ImagePin]:
+    """The pin of each image that runs at the stack chart's release, its `appVersion`, as the declarations name them.
+
+    They are the history store's, and those that each store's backup runs
+    `vmbackup` in and its restore `vmrestore`.
+    """
+    names = image_busybox.pins_of(VERSIONS_CONFIG)
+    pins = {image_busybox.history_store_pin(run.monitor, VERSIONS_CONFIG)}
+    for store, restore in _restores(run).items():
+        (job,) = _named(run, CRONJOB, schedule.METRICS_BACKUPS[store].cronjob)
+        for containers, binary in ((_pod_containers(job), VMBACKUP_BINARY), (restore, VMRESTORE_BINARY)):
+            (container,) = [it for it in containers if binary in it['command']]
+            pins.add(image_busybox.pinned(names[container['image']]))
+    return pins
+
+
+def test_the_stores_images_are_the_release_the_chart_runs_the_recent_store_at(applied: Run) -> None:
     """`vmbackup` and `vmrestore` read the parts the store writes, and the two stores are one release.
 
     A chart bump that moves the release is red here once `update_crds` has
@@ -2620,25 +2635,23 @@ def test_the_stores_images_are_the_release_the_chart_runs_the_recent_store_at(pi
     moves the chart and the three pins in one pull request, which is red here
     until a chart release records the images' release.
     """
-    from kluster.lib.versions import Versions, read_project
-
-    pinned = Versions(read_project(ROOT / 'Pulumi.yaml')).image[pin]
+    pins = _at_the_charts_release(applied)
     recorded = json.loads(APP_VERSIONS.read_text())['versions:chart-victoria-metrics-k8s-stack']['appVersion']
 
-    assert pinned.tag == recorded
+    assert {pin.tag for pin in pins} == {recorded}, sorted(map(str, pins))
 
 
-def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_their_own() -> None:
+def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_their_own(applied: Run) -> None:
     """The chart and every pin held to its release that a manager reads are one group, apart from every other, so a lagging chart holds back those pins alone.
 
-    The pins are the image pins `AT_THE_CHARTS_RELEASE` names and the
-    `vmutils` archive that puts `vmalert-tool` on the suite's path, which
-    `tests/test_alert_evaluation.py` holds to the chart's release. Apart,
-    each is red on its own and the chart red without them, so neither pull
-    request could pass. For each, presented as its manager extracts it, the
-    rule renovate takes its group from -- the last rule that sets one and can
-    match the update -- is the chart's, and no other rule names that group's
-    slug. The operator's pin in `tests/pinned_image.py`, which
+    The pins are those of `_at_the_charts_release` and the `vmutils` archive
+    that puts `vmalert-tool` on the suite's path, which
+    `tests/test_alert_evaluation.py` holds to the chart's release. Apart, each
+    is red on its own and the chart red without them, so neither pull request
+    could pass. For each, presented as its manager extracts it, the rule
+    renovate takes its group from -- the last rule that sets one and can match
+    the update -- is the chart's, and no other rule names that group's slug.
+    The operator's pin in `tests/pinned_image.py`, which
     `tests/test_operator_updates.py` holds to a release the chart installs, is
     read by no manager and moves by hand in the group's pull request. Renovate
     reads its configuration from the default branch, so nothing goes red there
@@ -2649,7 +2662,7 @@ def test_the_chart_and_the_pins_renovate_reads_at_its_release_are_a_group_of_the
     from kluster.lib.versions import OCI_SCHEME, Versions, read_project
 
     pinned = Versions(read_project(ROOT / 'Pulumi.yaml'))
-    images = sorted(pinned.image[name].repository for name in AT_THE_CHARTS_RELEASE)
+    images = sorted(pin.repository for pin in _at_the_charts_release(applied))
     tools: dict[str, Any] = tomllib.loads((ROOT / 'mise.toml').read_text())['tools']
     # The pin that puts `vmalert-tool` on the path: the subject of the test
     # holding it to the chart's release.
@@ -3616,9 +3629,18 @@ def test_the_snapshot_key_reaches_only_the_steps_that_call_the_store_and_only_as
 #: answer a call: a stop-loss.
 STORE_TIMEOUT = 30.0
 
-#: Where each image keeps its one binary.
-VMBACKUP_BINARY = '/vmbackup-prod'
-STORE_BINARY = '/victoria-metrics-prod'
+
+@pytest.fixture(scope='module', name='store_binary')
+def store_binary_fixture(
+    applied: Run, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """The store's binary, read out of the image the history store names.
+
+    It stands for the recent store too, which names no image, since its chart
+    does: the two are one release (`_at_the_charts_release`).
+    """
+    pin = image_busybox.history_store_pin(applied.monitor, VERSIONS_CONFIG)
+    return image_busybox.copied(pin, STORE_BINARY, image_busybox.cache_directory(request.config, tmp_path_factory))
 
 
 def _flags(help_text: str) -> dict[str, str]:
@@ -3634,8 +3656,9 @@ def _flags(help_text: str) -> dict[str, str]:
     return flags
 
 
+@pytest.mark.parametrize('store', list(schedule.METRICS_BACKUPS))
 def test_the_pinned_vmbackup_has_no_password_flag_for_the_snapshot_key(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+    applied: Run, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, store: str
 ) -> None:
     """No `-snapshot.*` flag reads its value from a file, as a password flag does, and a snapshot is backed up by name.
 
@@ -3646,8 +3669,11 @@ def test_the_pinned_vmbackup_has_no_password_flag_for_the_snapshot_key(
     for that remedy, not for the defect: a `vmbackup` that stops logging the
     key by redacting it leaves the case green.
     """
+    (job,) = _named(applied, CRONJOB, schedule.METRICS_BACKUPS[store].cronjob)
+    (container,) = [it for it in _pod_containers(job) if VMBACKUP_BINARY in it['command']]
+    pin = image_busybox.pins_of(VERSIONS_CONFIG)[container['image']]
     cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    binary = image_busybox.copied(image_busybox.pinned('metrics-backup'), VMBACKUP_BINARY, cache)
+    binary = image_busybox.copied(image_busybox.pinned(pin), VMBACKUP_BINARY, cache)
 
     run = process_sessions.run([str(binary), '-help'], text=True, timeout=STORE_TIMEOUT)
     flags = _flags(run.stdout)
@@ -3708,9 +3734,7 @@ def _post(port: int, path: str, fields: Mapping[str, str]) -> tuple[int, str]:
         connection.close()
 
 
-def test_the_pinned_store_takes_its_snapshot_key_from_a_posts_body(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path
-) -> None:
+def test_the_pinned_store_takes_its_snapshot_key_from_a_posts_body(store_binary: Path, tmp_path: Path) -> None:
     """`/snapshot/create` and `/snapshot/delete` take `authKey` from a url-encoded body, and answer as `FAKE_STORE_CURL` does.
 
     The store is the history store's own binary, which runs at the release
@@ -3719,13 +3743,11 @@ def test_the_pinned_store_takes_its_snapshot_key_from_a_posts_body(
     cluster's stores read theirs. A call with no key is refused, so it is
     the key in the body that the store takes.
     """
-    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    binary = image_busybox.copied(image_busybox.pinned('metrics-history'), STORE_BINARY, cache)
     key = tmp_path / 'snapshotAuthKey'
     key.write_text(SNAPSHOT_KEY)
     data = tmp_path / 'store'
     argv = [
-        str(binary),
+        str(store_binary),
         '-httpListenAddr=127.0.0.1:0',
         f'-storageDataPath={data}',
         f'-snapshotAuthKey=file://{key}',
@@ -3784,11 +3806,7 @@ def _rows(port: int) -> int:
 
 
 def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_still_refuses_a_lost_month(
-    applied: Run,
-    request: pytest.FixtureRequest,
-    tmp_path_factory: pytest.TempPathFactory,
-    tmp_path: Path,
-    stand: Stand,
+    applied: Run, store_binary: Path, tmp_path: Path, stand: Stand
 ) -> None:
     """The store deletes what is older than its retention as it merges, holds fewer rows than were recorded, and is backed up.
 
@@ -3797,26 +3815,23 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
     store's own passes over its parts take minutes to. A month inside the
     retention is then taken out of its data, and the backup refuses.
     """
-
-    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    binary = image_busybox.copied(image_busybox.pinned('metrics-history'), STORE_BINARY, cache)
     pod = _backup_pod(applied, 'history', tmp_path, stand)
     now, edge = time.time(), conventions.HISTORY_RETENTION.days
     ages = [edge + 400, edge + 90, *(edge + 0.01 + it / 1000 for it in range(5)), edge - 0.5, edge - 40, 365, 1]
     kept = [it for it in ages if it < edge]
     samples = '\n'.join(f'node_load1{{age="{age}"}} 1 {int((now - age * 86400) * 1000)}' for age in ages)
 
-    with _keeping(binary, pod.data, '100y') as port:
+    with _keeping(store_binary, pod.data, '100y') as port:
         connection = http.client.HTTPConnection('127.0.0.1', port, timeout=STORE_TIMEOUT)
         connection.request('POST', '/api/v1/import/prometheus', body=samples)
         assert connection.getresponse().status == http.HTTPStatus.NO_CONTENT
         connection.close()
-    with _keeping(binary, pod.data, '100y') as port:
+    with _keeping(store_binary, pod.data, '100y') as port:
         pod.store = f'http://127.0.0.1:{port}'
         assert pod.succeeded(), pod.output
     first = (pod.held(_record(pod)) or b'').decode().splitlines()
 
-    with _keeping(binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
+    with _keeping(store_binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
         pod.store = f'http://127.0.0.1:{port}'
         assert _post(port, '/internal/force_merge', {})[0] == http.HTTPStatus.OK
         deadline = time.monotonic() + STORE_TIMEOUT
@@ -3828,7 +3843,7 @@ def test_the_history_stores_backup_goes_on_once_the_pinned_store_deletes_and_sti
 
     for size in ('data/small', 'data/big', 'data/indexdb'):
         shutil.rmtree(pod.data / size / _months_back(365))
-    with _keeping(binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
+    with _keeping(store_binary, pod.data, _history(applied)['spec']['retentionPeriod']) as port:
         pod.store = f'http://127.0.0.1:{port}'
         refused = not pod.succeeded()
 
@@ -3935,8 +3950,7 @@ def _every_place_taken(port: int) -> Generator[None]:
 )
 def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it(
     applied: Run,
-    request: pytest.FixtureRequest,
-    tmp_path_factory: pytest.TempPathFactory,
+    store_binary: Path,
     tmp_path: Path,
     busy: bool,
     status: int,
@@ -3951,13 +3965,11 @@ def test_vmalert_counts_each_rule_the_recent_store_refuses_as_the_alert_reads_it
     growth of each minute of the longer span, and the store is asked the two
     expressions.
     """
-    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    store = image_busybox.copied(image_busybox.pinned('metrics-history'), STORE_BINARY, cache)
     vmalert = Path(pinned_tools.located('vmalert-tool')).resolve().with_name(VMALERT_BINARY)
     group = tmp_path / 'rules.yaml'
     group.write_text(yaml.safe_dump({'groups': [{'name': WATCHED_GROUP, 'rules': list(WATCHED_RULES)}]}))
     serving = [
-        str(store),
+        str(store_binary),
         '-httpListenAddr=127.0.0.1:0',
         f'-storageDataPath={tmp_path / "store"}',
         *(f'-{flag}={value}' for flag, value in _values(applied)['vmsingle']['spec']['extraArgs'].items()),

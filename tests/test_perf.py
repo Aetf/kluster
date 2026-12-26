@@ -7,12 +7,11 @@ clock is the stand-ins' clock, so a recording of most of an hour takes as
 long as its rounds do to run.
 
 **The import goes to a real store, through the real `kubectl`.** The store
-is the history store's own binary, read out of the image `Pulumi.yaml` pins
-for it (`versions:image-metrics-history`, `image_busybox.copied`) and run on
-the host on a port it picks itself, so no port is published. `kubectl`
-reaches it through a stand-in for the API server that serves the history
-store's service-proxy path, forwarding it to the store as the API server
-does, and vmagent's Service and metrics.
+is the history store's own binary, read out of the image its declaration
+names (`image_busybox.copied`) and run on the host on a port it picks itself,
+so no port is published. `kubectl` reaches it through a stand-in for the API
+server that serves the history store's service-proxy path, forwarding it to
+the store as the API server does, and vmagent's Service and metrics.
 
 What the import wrote is judged by the readings (`kluster.lib.monitoring.readings`),
 each evaluated by the store from its own expression. The readings a
@@ -56,7 +55,9 @@ import image_busybox
 import process_sessions
 import psutil
 import pytest
+import pytest_asyncio
 import query_points
+from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 
 from kluster import conventions
 from kluster.components.monitoring import memory, stack_values, stores
@@ -400,13 +401,22 @@ def _listening(pid: int) -> int:
     raise AssertionError(f'the store did not listen within {STORE_TIMEOUT:g}s')
 
 
+@pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
+async def applied_fixture() -> Run:
+    """The whole `k8s-base` program against a `physical` that has published every output."""
+    return await applied()
+
+
+@pytest.fixture(scope='module')
+def binary(applied: Run, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The store's binary, read out of the image the declared history store names."""
+    pin = image_busybox.history_store_pin(applied.monitor, VERSIONS_CONFIG)
+    return image_busybox.copied(pin, BINARY, image_busybox.cache_directory(request.config, tmp_path_factory))
+
+
 @contextlib.contextmanager
-def history_store(
-    config: pytest.Config, tmp_path_factory: pytest.TempPathFactory, data: Path, flags: Sequence[str] = ()
-) -> Generator[Store]:
+def history_store(binary: Path, data: Path, flags: Sequence[str] = ()) -> Generator[Store]:
     """A history store, empty, keeping its data under `data`, on a port it picked, run with `flags` besides its own; stopped when the block ends."""
-    cache = image_busybox.cache_directory(config, tmp_path_factory)
-    binary = image_busybox.copied(image_busybox.pinned('metrics-history'), BINARY, cache)
     argv = [
         str(binary),
         '-httpListenAddr=127.0.0.1:0',
@@ -431,9 +441,9 @@ def history_store(
 
 
 @pytest.fixture
-def store(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path) -> Iterator[Store]:
+def store(binary: Path, tmp_path: Path) -> Iterator[Store]:
     """A history store of the case's own."""
-    with history_store(request.config, tmp_path_factory, tmp_path / 'store') as served:
+    with history_store(binary, tmp_path / 'store') as served:
         yield served
 
 
@@ -959,14 +969,14 @@ class Seamed:
 
 
 @pytest.fixture(scope='module')
-def seamed(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Seamed]:
+def seamed(binary: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Seamed]:
     """One store for every case that reads it, each of which only reads.
 
     Both imports run here, before any case reads, so no case writes to what
     the others read, whichever worker and order the cases run in.
     """
     directory = tmp_path_factory.mktemp('seamed')
-    with history_store(request.config, tmp_path_factory, directory / 'store') as store, serving(store) as server:
+    with history_store(binary, directory / 'store') as store, serving(store) as server:
         api = kubectl(server, directory)
         _scraped(store, NODES[0])
         path = directory / 'recording'
@@ -1907,13 +1917,11 @@ UNSPLIT = 10**6
 
 
 @pytest.fixture
-def limited(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path
-) -> Iterator[ApiServer]:
+def limited(binary: Path, tmp_path: Path) -> Iterator[ApiServer]:
     """A stand-in API server in front of a history store of the case's own that lends a query `LIMITED_MEMORY` bytes."""
     flags = (f'-search.maxMemoryPerQuery={LIMITED_MEMORY}',)
     with (
-        history_store(request.config, tmp_path_factory, tmp_path / 'limited', flags) as served,
+        history_store(binary, tmp_path / 'limited', flags) as served,
         serving(served) as stand_in,
     ):
         yield stand_in
@@ -1969,9 +1977,7 @@ def test_a_query_the_store_refuses_is_refused_in_the_store_s_words(
 # -- What the recent store refuses ------------------------------------------------------
 
 
-def test_the_recent_store_refuses_a_query_past_its_bound_naming_the_flag(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path
-) -> None:
+def test_the_recent_store_refuses_a_query_past_its_bound_naming_the_flag(binary: Path, tmp_path: Path) -> None:
     """The release both metrics stores run, started with the arguments the program gives the recent one, as the operator spells them.
 
     A hundred series, asked for as a panel asks: an hour at the scrape
@@ -1989,7 +1995,7 @@ def test_the_recent_store_refuses_a_query_past_its_bound_naming_the_flag(
         status, answer, _ = served.answer('GET', '/api/v1/query_range?' + urllib.parse.urlencode(query))
         return status, json.loads(answer)
 
-    with history_store(request.config, tmp_path_factory, tmp_path / 'recent', flags) as served:
+    with history_store(binary, tmp_path / 'recent', flags) as served:
         lines = [f'wide{{pod="{number}"}} 1 {(now - 60) * 1000}\n' for number in range(100)]
         _ = served.request('POST', '/api/v1/import/prometheus', ''.join(lines).encode())
         served.flushed()
@@ -2015,7 +2021,7 @@ _COUNTED = re.compile(
     ids=['instant', 'subquery', 'subquery-in-a-subquery'],
 )
 def test_a_selector_is_counted_at_no_fewer_points_than_the_store_counts(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path, expr: str
+    binary: Path, tmp_path: Path, expr: str
 ) -> None:
     """By one point more at most, and at the bytes the store asks for them; a count below the store's would pass a rule it refuses.
 
@@ -2023,9 +2029,7 @@ def test_a_selector_is_counted_at_no_fewer_points_than_the_store_counts(
     moves both ends of a subquery out and so counts the most.
     """
     at = int(time.time()) // 30 * 30 - 60 + 7
-    with history_store(
-        request.config, tmp_path_factory, tmp_path / 'counting', ['-search.maxMemoryPerQuery=1']
-    ) as served:
+    with history_store(binary, tmp_path / 'counting', ['-search.maxMemoryPerQuery=1']) as served:
         lines = [f'x{{n="{number}"}} 1 {(at - 5) * 1000}\n' for number in range(3)]
         _ = served.request('POST', '/api/v1/import/prometheus', ''.join(lines).encode())
         served.flushed()

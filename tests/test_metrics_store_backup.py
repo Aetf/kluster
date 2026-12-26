@@ -3,9 +3,10 @@
 The program runs whole against mocks (`k8s_base_installation`), and what it
 declares is then run for real. The API server the cluster runs
 (`tests/control_plane.py`) judges each backup against the `restricted` level.
-The pinned store, `vmbackup` and `vmrestore` hold a restored store to be one
-its backup reads: each step runs in one container as the user its pod declares,
-over a claim's root as the kubelet gives it to the store's group.
+The pinned store, `vmbackup` and `vmrestore`, each out of the image its
+declaration names, hold a restored store to be one its backup reads: each step
+runs in one container as the user its pod declares, over a claim's root as the
+kubelet gives it to the store's group.
 
 What the pods' scripts do is held in `tests/test_monitoring.py`.
 """
@@ -26,11 +27,12 @@ import process_sessions
 import pytest
 import pytest_asyncio
 from control_plane import CASE_TIMEOUT, ApiServer, running, typed
-from k8s_base_installation import Run, applied
+from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 
 from kluster import conventions
 from kluster.components.monitoring import stores
 from kluster.conventions import schedule
+from kluster.lib.versions import ImagePin
 
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 VM_SINGLE = 'kubernetes:operator.victoriametrics.com/v1beta1:VMSingle'
@@ -131,7 +133,7 @@ AGAIN = 'fs:///again'
 
 @dataclass(frozen=True)
 class Machine:
-    """One container of the store's image, holding `vmbackup` and `vmrestore` beside it, whose directories are the volumes."""
+    """One container of the history store's image, holding a store's `vmbackup` and `vmrestore` beside it, whose directories are the volumes."""
 
     name: str
 
@@ -151,14 +153,27 @@ class Machine:
         return taken['snapshot']
 
 
+def pin_of(image: str) -> ImagePin:
+    """The pin the declared reference `image` is configured from."""
+    return pinned_image.pinned(image_busybox.pins_of(VERSIONS_CONFIG)[image])
+
+
 @pytest.fixture(name='machine')
-def machine_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Machine]:
+def machine_fixture(
+    applied: Run, store: str, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[Machine]:
+    """The machine for the case's `store`, whose backup and restore name the images of the two tools.
+
+    The store itself is the history's for either: the recent one names no
+    image, since its chart does, and the two are one release, which
+    `tests/test_monitoring.py` holds.
+    """
     pinned_image.require_podman("a restored store's files are read as the backup's user in the pinned images")
     cache = image_busybox.cache_directory(request.config, tmp_path_factory)
-    image = pinned_image.pulled(pinned_image.pinned('metrics-history'))
+    image = pinned_image.pulled(image_busybox.history_store_pin(applied.monitor, VERSIONS_CONFIG))
     binaries = {
-        VMBACKUP: image_busybox.copied(pinned_image.pinned('metrics-backup'), VMBACKUP, cache),
-        VMRESTORE: image_busybox.copied(pinned_image.pinned('metrics-restore'), VMRESTORE, cache),
+        VMBACKUP: image_busybox.copied(pin_of(vmbackup_container(applied, store)['image']), VMBACKUP, cache),
+        VMRESTORE: image_busybox.copied(pin_of(vmrestore_container(applied, store)['image']), VMRESTORE, cache),
     }
     name = f'kluster-test-restored-store-{uuid.uuid4().hex[:12]}'
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
@@ -245,7 +260,10 @@ def test_a_restored_store_is_one_its_backup_reads(applied: Run, machine: Machine
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
-def test_the_pinned_tools_still_panic_on_an_http_server_that_never_started(applied: Run, machine: Machine) -> None:
+@pytest.mark.parametrize('store', [conventions.HISTORY_STORE])
+def test_the_pinned_tools_still_panic_on_an_http_server_that_never_started(
+    applied: Run, machine: Machine, store: str
+) -> None:
     """Each binary, run as the cluster runs it, ends its copy with status 0, and given an address for its HTTP server it panics.
 
     The server reads its certificate before it registers, and here the
@@ -254,7 +272,6 @@ def test_the_pinned_tools_still_panic_on_an_http_server_that_never_started(appli
     waits on that FIFO too, and fails this case as the command's
     `TimeoutExpired`, which also says that the panic is gone.
     """
-    store = conventions.HISTORY_STORE
     snapshot = machine.snapshot(FIRST)
     _ = machine.must('mkfifo', '/certificate')
     unstarted = ('-tls', '-tlsCertFile=/certificate', '-tlsKeyFile=/certificate')

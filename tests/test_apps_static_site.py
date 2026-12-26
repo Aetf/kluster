@@ -362,6 +362,9 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 #: Why these cases need podman.
 WHY = 'the server and git-sync are run from the images they are pinned to'
 
+#: The pin each image the server is declared with stands for.
+PINS = {str(SERVER): 'static-site'}
+
 #: What the default branch holds and what the synced one holds, told apart.
 DEFAULT_PAGE = 'the default branch'
 BRANCH_PAGE = 'the built branch'
@@ -498,7 +501,7 @@ def test_the_pinned_server_answers_each_name_from_its_own_directory(doors: Recor
     content = mount_path(server, 'content')
     pages = {f'{content}/{directory}/index.html': name for name, directory in DIRECTORIES.items()}
     pages[f'{content}/{DIRECTORIES[DOORS_APEX]}/sub/index.html'] = 'below'
-    image = pulled(pinned('static-site'))
+    image = pulled(pinned(PINS[server['image']]))
     name = f'kluster-test-static-site-doors-{uuid.uuid4().hex[:12]}'
     sites = {f'http://{host}/': host for host in DIRECTORIES}
     stranger = 'http://elsewhere.example/'
@@ -542,7 +545,7 @@ def blog_server(blog: Recorder) -> Iterator[str]:
         f'{root}/clone/.git/config': '[core]',
         f'{root}/.github/index.html': 'beside it',
     }
-    image = pulled(pinned('static-site'))
+    image = pulled(pinned(PINS[server['image']]))
     name = f'kluster-test-static-site-blog-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):

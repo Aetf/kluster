@@ -92,9 +92,10 @@ WEEKDAY = conventions.RetentionClass(
 )
 
 OPERAND = ImagePin('registry.example.invalid/postgres', '17.9', f'sha256:{"a" * 64}')
-#: The pin the drill's image is configured from, whose `python3` runs its script.
-DRILL_PIN = 'database-restore-drill'
-DRILL_IMAGE = pinned_image.pinned(DRILL_PIN)
+#: The pin of the drill's image, whose `python3` runs its script.
+DRILL_IMAGE = pinned_image.pinned('database-restore-drill')
+#: The pin each image the drill is declared with stands for.
+PINS = {str(DRILL_IMAGE): 'database-restore-drill'}
 
 RESOURCES = Resources(Memory(request=256, limit=512), Cpu(request=100, limit=1000), Estimate("a test's figures"))
 #: The application's constraints, which its database is handed.
@@ -708,10 +709,11 @@ STOPPED_CASE_TIMEOUT = PULL_TIMEOUT + DRILL_TIMEOUT + 6 * COMMAND_TIMEOUT
 
 
 @pytest.fixture(scope='module', name='drill_image')
-def drill_image_fixture() -> str:
-    """The drill's image, pulled by its digest."""
+def drill_image_fixture(declared: Recorder) -> str:
+    """The image the declared drill's container names, pulled by its digest."""
     pinned_image.require_podman("the restore drill runs under its own image's `python3`")
-    return pinned_image.pulled(DRILL_IMAGE)
+    container = container_of(drill_pod(the_one(declared, CRONJOB, namespace='ledger')))
+    return pinned_image.pulled(pinned_image.pinned(PINS[container['image']]))
 
 
 #: What the fake writes ahead of each command line it logs, on the drill's own

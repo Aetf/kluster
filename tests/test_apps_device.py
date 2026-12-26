@@ -223,6 +223,9 @@ WHY = "the pinned relay is run against a device of the case's own"
 #: The label every container of this module carries (framework/testing.md §1.2).
 LABEL = f'kluster-test={Path(__file__).stem}'
 
+#: The pin each image the relay is declared with stands for.
+PINS = {str(IMAGE): 'device-relay'}
+
 #: The port the case's device listens on, on the container's loopback.
 DEVICE_PORT = 9443
 
@@ -306,9 +309,9 @@ def test_the_relay_answers_a_second_connection_while_a_first_is_held(plain: Decl
     would leave every other client of the name unanswered.
     """
     require_podman(WHY)
-    reference = pulled(pinned('device-relay'))
     pod = pod_of(plain.monitor)
     container = container_of(pod)
+    reference = pulled(pinned(PINS[container['image']]))
     listen, _ = container['args']
     (port,) = [int(it['containerPort']) for it in container['ports']]
     device = Device(IPv4Address('127.0.0.1'), DEVICE_PORT, self_signed=self_signed)

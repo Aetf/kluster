@@ -37,7 +37,8 @@ compares the two:
     a container's standard output ends early as it ends whole. A key's
     directory takes its name once every file is in it.
 -   A suite reads the pin it names. One that looks the pin up by a declared
-    container's `image` (`pins_of`) follows the container to another pin. One
+    container's `image` (`pins_of`), or by the history store's
+    (`history_store_pin`), follows the declaration to another pin. One
     that names its pin itself does not: its script goes on running under the
     files of the pin it names.
 
@@ -67,12 +68,14 @@ from pathlib import Path, PurePosixPath
 
 import process_sessions
 import pytest
+from mock_monitor import Recorder
 from pinned_image import COMMAND_TIMEOUT, pulled, require_podman
 
 # Reached through this module by the suites that read a pinned image's busybox.
 from pinned_image import pinned as pinned
 from pinned_image import source as source
 
+from kluster.components.monitoring.operator_objects import type_token
 from kluster.lib.versions import ImagePin
 
 #: Where an Alpine image keeps its busybox, which `/bin/sh` and every applet link to.
@@ -126,6 +129,17 @@ def pins_of(config: Mapping[str, str]) -> dict[str, str]:
         first = names.setdefault(reference, name)
         assert first == name, f'the image pins {first} and {name} are both configured as {reference}'
     return names
+
+
+def history_store_pin(monitor: Recorder, config: Mapping[str, str]) -> ImagePin:
+    """The pin of the image the history store a run declared names, the run's installation configured with `config`.
+
+    Its operator takes the image as two fields, the repository, and the tag
+    with the digest after it.
+    """
+    (store,) = monitor.of_type(type_token('VMSingle'))
+    image = store.inputs['spec']['image']
+    return pinned(pins_of(config)[f'{image["repository"]}:{image["tag"]}'])
 
 
 def _podman(*args: str) -> None:

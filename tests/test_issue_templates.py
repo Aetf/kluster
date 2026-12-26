@@ -26,8 +26,9 @@ Go's `json` escapes and a non-ASCII letter; and the body holds the firing's
 marker the commenter reads for the post's start, after everything a
 recurrence's comment copies.
 
-The receiver is the entrypoint of the image `Pulumi.yaml` pins, copied out of it
-by its digest as `image_busybox` has it, and run on the host from there. It
+The receiver is the entrypoint of the image its declared container names, by the
+pin it is configured with (`image_busybox.pins_of`), copied out of it by its
+digest as `image_busybox` has it, and run on the host from there. It
 is statically linked, so nothing of the host's is read in the image's place,
 and it is handed the image's time zone and nothing of the suite's environment
 (`receiver`, `render`). The cases run where podman is on `PATH`, as
@@ -55,11 +56,12 @@ import image_busybox
 import process_sessions
 import pytest
 import pytest_asyncio
-from k8s_base_installation import applied
+from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 from mock_monitor import Recorder
 from pinned_image import COMMAND_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
+from rendered_pods import container_of, pod_of
 
-from kluster.components.monitoring import commenter, issues
+from kluster.components.monitoring import commenter, issues, memory
 from kluster.components.monitoring.operator_objects import type_token
 
 VM_RULE = type_token('VMRule')
@@ -100,10 +102,16 @@ def _alert_rules(monitor: Recorder) -> list[dict[str, Any]]:
     ]
 
 
+@pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
+async def applied_fixture() -> Run:
+    """The whole `k8s-base` program against a `physical` that has published every output."""
+    return await applied()
+
+
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='kinds')
-async def kinds_fixture() -> list[dict[str, Any]]:
+async def kinds_fixture(applied: Run) -> list[dict[str, Any]]:
     """One alerting rule for each distinct set of annotation names the two programs' rules carry, the first by its alert's name."""
-    rules = [*_alert_rules((await applied()).monitor), *_alert_rules(await apps_program.declared())]
+    rules = [*_alert_rules(applied.monitor), *_alert_rules(await apps_program.declared())]
     kinds: dict[frozenset[str], dict[str, Any]] = {}
     for rule in sorted(rules, key=lambda rule: rule['alert']):
         _ = kinds.setdefault(frozenset(rule['annotations']), rule)
@@ -139,8 +147,8 @@ def payload(rule: Mapping[str, Any], status: str) -> dict[str, Any]:
 
 
 @pytest.fixture(scope='module')
-def receiver(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The binary the receiver's pinned image runs, on the host.
+def receiver(applied: Run, request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The receiver's binary, out of the image its declared container names, on the host.
 
     It is the image's entrypoint, which the pod runs too, since it states
     arguments alone; an entrypoint that carries arguments of its own is
@@ -148,7 +156,8 @@ def receiver(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
     host's libraries, or on none.
     """
     require_podman(WHY)
-    image = pinned(issues.NAME)
+    container = container_of(pod_of(applied.monitor, issues.NAME), memory.ISSUE_RECEIVER.name)
+    image = pinned(image_busybox.pins_of(VERSIONS_CONFIG)[container['image']])
     (entrypoint,) = json.loads(
         process_sessions.run(
             ['podman', 'image', 'inspect', '--format', '{{json .Config.Entrypoint}}', pulled(image)],

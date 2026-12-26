@@ -4,7 +4,7 @@ The rows here are the test's own, in zones no census row carries: an apex, and
 `game` and `games` in a second zone, as the doors' rows are shaped. So what is
 held is how the doors read the rows they are handed, never what the census
 happens to say. The pin is the test's own too, and the case that runs the
-server runs the pinned one.
+server runs the pinned one it stands for (`PINS`).
 
 Literals written here are the upstream projects' contracts (Kubernetes'
 volume fields, nginx's answers), and the legacy server's webroot: which
@@ -98,6 +98,9 @@ def test_the_content_is_the_nas_read_only_and_nothing_is_backed_up(declared: Rec
 #: has left: `podman ps --all --filter label=kluster-test=test_apps_doors`.
 LABEL = f'kluster-test={Path(__file__).stem}'
 
+#: The pin each image the server is declared with stands for.
+PINS = {str(SERVER): 'static-site'}
+
 
 def ask(name: str, host: str) -> tuple[int, str]:
     """The server's answer to `/` under `host`: its status and its body."""
@@ -120,7 +123,7 @@ def test_the_pinned_server_serves_each_name_the_page_the_legacy_server_did(decla
     server = container_of(pod)
     content = mount_path(server, 'content')
     pages = {f'{content}/{directory}/index.html': directory for directory in LEGACY_WEBROOT.values()}
-    image = pulled(pinned('static-site'))
+    image = pulled(pinned(PINS[server['image']]))
     name = f'kluster-test-doors-{uuid.uuid4().hex[:12]}'
 
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
