@@ -1367,6 +1367,11 @@ def _of_driver(metric: str, *matchers: str) -> str:
 #: request, the pool reads as not read until its next one (`counted`), which
 #: the alert's hold outlasts for a driver that lists.
 #:
+#: **The image's build holds the source this leans on**, the functions named in
+#: the first paragraph (`docker/topolvm.Containerfile`). It does not hold that
+#: nothing else patches: a release whose driver sends a `PATCH` on a clock
+#: leaves the alert blind under a green build.
+#:
 #: **It goes when** a TopoLVM release ends its process, or lists again, after a
 #: listing that failed. With it go:
 #:
@@ -1382,7 +1387,13 @@ def _of_driver(metric: str, *matchers: str) -> str:
 #: - in `tests/test_alert_evaluation.py`, the node `standing` and the driver's
 #:   requests in the case of `PoolMissing`, and the case of a gap in the
 #:   driver's scrapes (`_pools_unread`); and in `tests/test_monitoring.py`,
-#:   the sentence on the count in the docstring of the scrape's test.
+#:   the sentence on the count in the docstring of the scrape's test;
+#: - in `docker/topolvm.Containerfile`, the steps that hold the listing's
+#:   functions, those whose label names `_POOL_READ`, with their comments and
+#:   the paragraph of the header on them; what the note on that release in
+#:   `renovate.json5` says of them and of a `PATCH` they do not hold; and in
+#:   operations.md §1, the clause on such a `PATCH` in the row of the cluster
+#:   images.
 _POOL_READ = (
     f'sum by (node) ({counted(_of_driver(DRIVER_REQUESTS, 'method="PATCH"'), POOL_READ_WINDOW, up=_of_driver("up"))})'
 )
