@@ -1720,8 +1720,8 @@ backup identity in the kit opened it whole, and `pg_restore --list` read
 its entries. The rehearsal of 2026-12-25 (`kluster-ops#1201`), ahead of
 that day's replacement, ran whole on a dump of 385 MB from step 1's
 `state-backend dump` and a scratch box of the release 45.20261201.3.2.
-First boot took 2 minutes 25 seconds, and `available` read 462 and
-481 before the restore. Both of step 5's readings were the refusal it
+First boot took 2 minutes 25 seconds, and `available` read `462 MiB` and
+`481 MiB` before the restore. Both of step 5's readings were the refusal it
 gives, with the heading alone from the `stack ls` between them. The restore
 took under 90 seconds, and `state-backend census` counted the rows. A
 script on the workstation launched the box, read its console history and
@@ -1873,23 +1873,37 @@ failure is cheap:
     operator key:
 
     ```sh
-    ssh -M -S <scratch>/ssh.sock -L 5432:127.0.0.1:5432 core@<scratch address>
+    ssh -M -S <scratch>/ssh.sock -o UserKnownHostsFile=<scratch>/known_hosts \
+        -L 5432:127.0.0.1:5432 core@<scratch address>
     ```
 
     `ssh` prints the fingerprint it was given and asks. **The answer is
-    `yes` only where that fingerprint is the console's.** The
-    workstation's public key has to be in
+    the console's `SHA256:…`, pasted, and never `yes`**: `ssh` goes on
+    only where the two are the same. The file of known hosts is the
+    rehearsal's own, so no earlier box at that address stands in the way,
+    and this key does not stay in the operator's. The workstation's public key has to be in
     `src/kluster/lib/state_backend/machine/operator-keys.txt`, which is
     the file the render put on the box (§1). Where 5432 is taken locally,
     forward another port and rewrite it in the bundle's `backend-url`
     below.
 
-    **Every other login goes over that connection**: `ssh -S
-    <scratch>/ssh.sock core@<scratch address>`. The gateway's intrusion
-    prevention takes repeated new connections to port 22 for a scan and
-    drops them, until five minutes after the last. So a login that hangs
-    is not tried again within them, and the console, not `ssh`, says
-    whether the box is up.
+    **Leave that login open until step 10**: the tunnel and every other
+    login go over it. Each further login is
+
+    ```sh
+    ssh -S <scratch>/ssh.sock -o ProxyCommand=false core@<scratch address>
+    ```
+
+    The option holds it to the open connection. Where that one is gone,
+    the command fails and opens none of its own.
+
+    The gateway's intrusion prevention takes repeated new connections to
+    port 22 for a scan and drops them for five minutes, those of
+    `state-backend ssh` to the live box among them. **Where a login
+    hangs, wait five minutes before the next one.** The console says
+    meanwhile whether the box is up, and
+    [operations.md](../operations.md) §13.8 has how a block is read and
+    ended.
 
     **In the first login, read the release and the memory**, once
     `systemctl is-active pgstate.service` answers `active`.
@@ -2030,8 +2044,9 @@ failure is cheap:
     written to the state in the last two days (`settings.EXPIRY_AGE`), and
     ran from 85 MB to 390 MB within one week, so a time read against one
     dump does not bound the next.
-10. **Destroy the scratch box, the key and the copies.** Close the
-    tunnel. In Cloud Shell, with `region` and `id` set again where the
+10. **Destroy the scratch box, the key and the copies.** `ssh -S
+    <scratch>/ssh.sock -O exit core@<scratch address>` closes the
+    connection, and the tunnel with it. In Cloud Shell, with `region` and `id` set again where the
     session is another, `id` to the OCID that step 3 printed:
 
     ```sh
@@ -2336,11 +2351,13 @@ to answer, and restores the dump into it.
 **The backend is away from the delete to the end of the restore.** For the
 first part of that, 5432 is closed: the new box launches and boots, which
 does not depend on the state. The second part is the restore, which grows
-with the dump. On 2026-12-25, with a dump of 390 MB, 5432 was closed for
-four and a half minutes and the restore took under two. The run took about
-twelve in all, two of them the dump, over which the old box still served.
-**The bound on the first part is the 15 minutes above**, which the run waits
-once the new box is launched, and then gives up. A run that gives up, or
+with the dump. On 2026-12-25, with a dump of 390 MB, that was about six
+minutes: 5432 was closed for four and a half, and the restore took under
+two. The run took about twelve in all, two of them the dump, over which the
+old box still served. **The run bounds only the last of the first part**:
+once the new box is launched, it waits 15 minutes for it to answer, and then
+gives up. The delete and the launch before that took about two minutes on
+that day. A run that gives up, or
 fails otherwise past the delete, leaves the backend away until somebody has
 gone through "After step 4" below.
 
@@ -2471,7 +2488,10 @@ again after it.
 CA, and the one that comes only leaves of the new one, so no one client
 bundle carries the run. The outgoing bundle is named for the dump, and the
 slot holds the new one, for the restore and for every reading after it.
-**Done on 2026-12-25** (`kluster-ops#1201`), whole and in this order. Step 4
+**Done on 2026-12-25** (`kluster-ops#1201`), in this order but for two
+things. The check of item 1 was not made, and the copy's URL was mended by
+hand after item 3. And the upkeep's bundle was sealed and merged before the
+workflows were enabled, so that one `deploy` run took it along. Step 4
 exited `0`, so that run proves none of the passages for another exit.
 Between steps 3 and 4 above:
 
@@ -2648,7 +2668,8 @@ does not hold the new bundle, item 3 of "Under a new CA" writes it before
         pointed at it, which this run has now done. Restore the file.
     -   **It exits 4**, after another 15 minutes or at once: the new box
         does not answer, and `state-backend ssh` reads why. One that
-        cannot be made to answer is given up, as below.
+        hangs can be the gateway's block, as step 4 of §7.3.1 has it. A box
+        that cannot be made to answer is given up, as below.
 
 **A restore that fails** has printed the step it stopped at last:
 

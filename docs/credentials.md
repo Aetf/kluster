@@ -3054,7 +3054,7 @@ CA opens the new box ([physical/state-backend.md](physical/state-backend.md)
 again, and nothing else is owed. **The cut runs as one replacement, on two
 client bundles**, one of each CA:
 [physical/state-backend.md](physical/state-backend.md) §7.5, "Under a new CA".
-The order has run whole, and that passage records the run.
+The order has run, and that passage records the run.
 
 **The charts' anchors.** Each is issued and renewed with nobody acting.
 cert-manager's webhook CA overlaps in the webhooks' `caBundle`, to which
