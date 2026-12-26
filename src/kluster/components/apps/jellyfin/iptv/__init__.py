@@ -27,7 +27,10 @@ server's own data: an M3U tuner at `http://iptv.jellyfin.svc:8080/channels.m3u`,
 and an XMLTV guide at `http://iptv.jellyfin.svc:8080/guide.xml`. The tuner
 carries a limit of simultaneous streams, whatever the number: with none, the
 server offers a client the channel's own URL to play directly, and that
-resolves inside the cluster alone.
+resolves inside the cluster alone. Its guide refresh is set to run every
+few hours: the guide reaches from one day to two past the pod's daily pass, by
+channel, and the server's default, once in 24 hours from its start, can leave a
+channel without programmes until it comes round.
 
 **What plays may be another channel than the one listed.** iptv-api cannot
 tell, so a source found wrong goes into `config/blacklist.txt`, by a part of
@@ -131,7 +134,8 @@ _UPDATE_RESOURCES = Resources(
     Cpu(request=10, limit=1000),
     Estimate(
         'it has run on neither cluster. The same image and settings, run beside the cluster under 512 MiB and one core '
-        'for a pass over 411 streams: 107 MiB when it ended, 152 MiB at its peak, and 31 CPU-seconds over five minutes'
+        'for a pass over 398 streams: 107 MiB anonymous when it ended, 178 MiB at its peak, and 32 CPU-seconds over '
+        'five minutes'
     ),
 )
 _SERVE_RESOURCES = Resources(

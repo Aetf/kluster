@@ -6,8 +6,9 @@ rtmp://
 rtsp://
 # A test card, listed as CCTV-13 and CCTV-14.
 event.pull.hebtv.com/jishi/
-# A recorded gala, listed as CCTV-2.
+# Recorded galas, listed as CCTV-2 and Guangdong's.
 p2.bdstatic.com/rtmp.liveshow
+txmov2.a.kwimgs.com
 # A Vietnamese station, listed as Hunan's.
 antvlive.ab5c6921.cdnviet.com
 # Shaanxi's, listed as Shanxi's.
