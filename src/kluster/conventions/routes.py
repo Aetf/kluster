@@ -610,12 +610,18 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
             ),
             ports=(Port('stdiscosrv', 8443, Transports.TCP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
-        # The bulk-transfer peer port, through the site's forward and
-        # pinhole: inbound peer traffic lands where its outbound traffic
-        # leaves, the worker's own address.
+        # The torrent server's interface (rfc-008 §5.7), through the proxy
+        # behind the portal's session and at home on `lan`; it polls the
+        # server with short requests, and holds none open. And its peer port,
+        # through the site's forward and pinhole: inbound peer traffic lands
+        # where its outbound traffic leaves, the worker's own address.
         'qbittorrent': Exposure(
-            ports=(Port('qbittorrent-peer', 53363, Transports.TCP_AND_UDP, internet=SiteForward()),)
+            routes=(Route('bt', internet=PROXIED, lan=REWRITE, gate=Gate.SESSION),),
+            ports=(Port('qbittorrent-peer', 53363, Transports.TCP_AND_UDP, internet=SiteForward()),),
         ),
+        # seedwatch, the reaper beside that server, at home on `lan` alone,
+        # since its interface deletes torrents and asks for no sign-in.
+        'seedwatch': Exposure(routes=(Route('seedwatch', lan=REWRITE),)),
         # hath leaves and arrives on one address of its own.
         'hath': Exposure(ports=(Port('hath', 60011, Transports.TCP, internet=Dedicated()),)),
         # The portal, through the proxy and at home on `lan`

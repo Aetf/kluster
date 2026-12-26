@@ -1011,7 +1011,12 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > through the proxy, and `dns` rewrites `photos` to the `lan` VIP and
 > `tube` to the `media` VIP; and shoko, on `lan` alone, whose name `dns`
 > rewrites to the `lan` VIP and which publishes no record. Jellyfin's
-> discovery port is heard, so it has no name.
+> discovery port is heard, so it has no name. Of Wave D, it wires
+> qbittorrent and seedwatch. No legacy record holds qbittorrent's `bt`,
+> so it is not held: `apps` publishes its record, through the proxy, and
+> `dns` rewrites it to the `lan` VIP. Its peer port, at the worker's own
+> address, has no name. `seedwatch` is on `lan` alone, so `dns` rewrites
+> it there and nothing publishes a record.
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers

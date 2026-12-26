@@ -61,7 +61,7 @@ __all__ = ('Need', 'SignInPortal', 'Store', 'starts_after')
 
 @dataclass(frozen=True, kw_only=True)
 class Store:
-    """A store in the application's namespace: where its clients dial it, and what answers there."""
+    """Another server in the application's namespace, its store above all: where its clients dial it, and what answers there."""
 
     service: k8s.core.v1.Service
     workload: k8s.apps.v1.Deployment

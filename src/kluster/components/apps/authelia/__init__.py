@@ -402,6 +402,7 @@ ADMISSIONS: Mapping[str, Admission] = MappingProxyType(
         'sync': Admission(Group('users'), Factor.TWO),
         'dav': Admission(User('webdav'), Factor.ONE),
         'spool': Admission(Group('users'), Factor.ONE),
+        'bt': Admission(Group('users'), Factor.TWO),
         'library': Admission(Group('library-users'), Factor.ONE),
     }
 )

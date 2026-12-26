@@ -1283,11 +1283,12 @@ reviewer (credentials.md §3).
 The reverse proxy's configuration carries a second site block, for the
 retiring `lan.ucw.phd` zone, holding a name for each row of the legacy
 census beyond the names of §1 — today the torrent client and its
-reconciler. The applications behind them are still on the homelab host,
-and migrate in Wave D (cluster/migration.md §2). Without the block,
-every one of them goes on resolving — the resolvers answer each of
-these names from a rule of their own — and stops being served at the
-next apply rather than on the day its application moves.
+reconciler, as units of the homelab host. Both applications run in the
+cluster, under names in the primary zone, and the units are stopped,
+kept as Wave D's way back (cluster/migration.md §2). So each legacy name
+resolves, the resolvers answering it from a rule of their own, and the
+proxy answers `502` for it, until the wave's cut deletes its row. The
+block stays until then because a unit started again is served by it.
 
 **The census is `conventions.gateway.LEGACY_VHOSTS`**, one row per
 name, carrying where the proxy sends it: a port on the homelab host, at
@@ -4405,10 +4406,14 @@ dropped, that is read off the rules, and none was tried from outside.
     arrives from the WAN. `ip6tables` holds a `MINIUPNPD` chain hooked
     the same way, which holds the pinholes a server-LAN device asks
     for. Read on 2026-12-24, but for `ext_ifname` and the lease file,
-    read on 2026-11-26. No mapping and no forward names the legacy
-    qbittorrent's peer port at the WAN address, and the IPv6 chain holds
-    a pinhole for that port toward the homelab host, where that client
-    binds it (both read 2026-12-24).
+    read on 2026-11-26. On that first date the IPv6 chain held a pinhole
+    for qbittorrent's peer port toward the homelab host, which the legacy
+    client asks for while it runs there. The census's own (§4.2 rule 5)
+    names the worker, so the two stand side by side, and neither changes
+    what the other admits. The legacy one goes with that client's stop
+    (cluster/migration.md §2, Wave D): the client asks for it an hour at
+    a time and gives it back as it exits, so one it fails to give back
+    lapses.
 -   **From the cluster zone to the gateway itself, the zone policy
     admits every packet.** `INPUT` first passes every packet through two
     firmware chains that are no zone policy: `ALIEN`, which drops a
@@ -4949,19 +4954,16 @@ leg itself, and the controller stores the shape with the flag off (read
     the address plan states it, so the forward never waits on the worker
     booting.
 
-    **Declared only once qbittorrent runs on the worker**, which the
-    optional `qbittorrentOnWorker` key says. Until qbittorrent's own
-    migration wave the client is the legacy qbittorrent, which binds
-    the peer port on the homelab host, and nothing holds the port at
-    the WAN address: no lease and no forward names it (§4.1). So with
-    the key unset — every apply before that wave, the gateway cutover
-    window's included — no forward is declared. Once one is, a mapping
-    a server-LAN device asks for on the port stands beside it, since
-    the gateway's port-mapping daemon does not refuse a mapping on a
-    forward's port (rule 7), so which of the two answers the port is
-    the order of their chains, and nothing reports it. Moving the port
-    to the worker is a step of Wave D (cluster/migration.md §2): read
-    the console for what holds the port, clear it, set the key, apply.
+    **It is declared because qbittorrent runs on the worker**, which
+    the optional `qbittorrentOnWorker` key says, set in
+    `Pulumi.physical.yaml`. With the key unset, no forward is declared.
+    A mapping a server-LAN device asks for on the port stands beside
+    the forward, since the gateway's port-mapping daemon does not
+    refuse a mapping on a forward's port (rule 7), so which of the two
+    answers the port is the order of their chains, and nothing reports
+    it. The legacy qbittorrent asks for one from the homelab host while
+    it runs, so what holds the port is read, and cleared, before the
+    key is set (cluster/migration.md §2, Wave D).
 7.  **External → Gateway: ZeroTier's UDP to the gateway's overlay
     member**, both families, on `conventions.overlay.UDM_PORT` alone,
     the one port its daemon binds (§1), with no address on

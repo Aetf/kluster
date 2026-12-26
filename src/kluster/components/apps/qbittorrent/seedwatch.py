@@ -14,6 +14,10 @@ which the server answers without a sign-in
 (`kluster.components.apps.qbittorrent`). The namespace's default-deny admits
 its pods to the server's.
 
+**Its pod starts once the server is ready** (`starts_after`): its first pass
+runs as it starts, and one that meets no server is made again only after the
+policy's interval, with no report until then.
+
 **Nothing guards its interface but the network**, and the interface tags and
 deletes torrents and asks for no sign-in. A row whose `internet` side asks the
 portal for no gate is refused. Within the cluster nothing narrows it: every pod
@@ -54,6 +58,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.pod import pod
+from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.conventions.routes import Exposure, Route
 from kluster.lib.k8s import (
@@ -223,11 +228,11 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
     """seedwatch's claims, its policy, its Deployment and Service, and what its exposure derives, in qBittorrent's namespace.
 
     `namespace` is the namespace qBittorrent's component declared, and
-    `namespace_name` its name as declared; `server` the
-    URL of the server's API, its Service by name, and `api_key` the Secret's
-    key that holds the server's API key; `server_tree` where the server
-    keeps the export, so that the seeding tree is mounted at the path the server
-    reports its files under. `exposure` is its row of the census, one route;
+    `namespace_name` its name as declared; `server` the server, whose Service it
+    calls the API at by name and whose readiness its pod waits for, and
+    `api_key` the Secret's key that holds the server's API key; `server_tree`
+    where the server keeps the export, so that the seeding tree is mounted at
+    the path the server reports its files under. `exposure` is its row of the census, one route;
     `policy` the operator's; `image` its pin; `writer_key` the namespace's
     sealed writer key as the program read it; and `fronts` what the program
     read for `expose`.
@@ -245,7 +250,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
         *,
         namespace: ApplicationNamespace,
         namespace_name: str,
-        server: str,
+        server: Store,
         api_key: k8s.core.v1.SecretKeySelectorArgs,
         server_tree: str,
         exposure: Exposure,
@@ -329,19 +334,22 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
         self.register_outputs({})
 
     def _pod(
-        self, image: ImagePin, server: str, api_key: k8s.core.v1.SecretKeySelectorArgs
+        self, image: ImagePin, server: Store, api_key: k8s.core.v1.SecretKeySelectorArgs
     ) -> k8s.core.v1.PodTemplateSpecArgs:
         report = k8s.core.v1.HTTPGetActionArgs(path=_REPORT, port='http')
         return pod(
             self.constraints,
             labels=LABELS,
             enable_service_links=False,
+            init_containers=starts_after(server),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
                     image=str(image),
                     env=[
-                        k8s.core.v1.EnvVarArgs(name='QB_URL', value=server),
+                        k8s.core.v1.EnvVarArgs(
+                            name='QB_URL', value=pulumi.Output.format('http://{0}:{1}', server.host, server.port)
+                        ),
                         k8s.core.v1.EnvVarArgs(
                             name=API_KEY_VARIABLE, value_from=k8s.core.v1.EnvVarSourceArgs(secret_key_ref=api_key)
                         ),

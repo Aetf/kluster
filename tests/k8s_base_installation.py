@@ -241,6 +241,8 @@ VERSIONS_CONFIG = {
     'versions:image-jellyfin': f'registry.example.invalid/jellyfin:9.47.0@sha256:{"e" * 32}{"7" * 32}',
     'versions:image-iptv': f'registry.example.invalid/iptv-api:9.49.0@sha256:{"a" * 32}{"9" * 32}',
     'versions:image-shoko': f'registry.example.invalid/shoko:v9.48.0@sha256:{"f" * 32}{"8" * 32}',
+    'versions:image-qbittorrent': f'registry.example.invalid/qbittorrent-nox:9.53.0-1@sha256:{"b" * 32}{"8" * 32}',
+    'versions:image-seedwatch': f'registry.example.invalid/seedwatch:99@sha256:{"c" * 32}{"8" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',
