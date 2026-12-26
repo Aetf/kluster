@@ -4946,27 +4946,31 @@ is none of the network's. So the drops come from two kinds of source.
     beyond them**, the prefixes of `conventions.IOT_VLAN.routed_v6`.
     There is one, the Thread mesh's, whose sensors and plugs are IoT
     devices like the rest: a unique-local /64 pinned on the border
-    router that carries it, to which the gateway holds a static route.
-    The route is the console's and no row of the census. While that
-    border router is away the mesh numbers itself by another's prefix,
-    to which the gateway holds no route.
+    router that carries it. The gateway's static route to it is the
+    controller's own, made from the border routers it sees on the IoT
+    VLAN: its row has `managed_by` at `thread-route-manager`, and is the
+    only one of the controller's static routes (read 2026-12-26). So no
+    row of the census declares it. By that manager the route goes where
+    the mesh does, though no change of prefix has been seen. The drops
+    name the constant's prefix alone. So while that border router is
+    away, and the mesh numbers itself by another's prefix, its devices
+    pass the drops and are answered.
 -   **A packet from any other address passes the drops**, as it would
     pass any match by address. It opens no connection while the gateway
     holds no route onto the VLAN but the ones to the prefixes above,
-    since the reply then goes elsewhere. This counts the routes through
+    since the reply then goes elsewhere. This prints the routes through
     another router on the VLAN, IPv4 and then IPv6, whether static or
     taken from a router advertisement:
 
     ```sh
-    ssh gw 'for f in -4 -6; do ip $f route show table all dev br2 | grep -c " via "; done'
+    ssh gw 'for f in -4 -6; do ip $f route show table all dev br2 | grep " via "; done'
     ```
 
-    It prints `0` and `1`, the one being the mesh's (read 2026-12-25). A
-    higher count is a prefix whose devices reach the nodes and the pool.
-    Its route is removed, or the census drops the prefix too, which
-    `routed_v6` has it do in IPv6. The count does not say which prefix
-    the route is to, so whoever moves the mesh's route moves `routed_v6`
-    with it. Only a zone is matched by the interface a packet enters on,
+    It prints one line, to the prefix of `routed_v6`. Any other line, or
+    that one to another prefix, is a prefix whose devices reach the nodes
+    and the pool. A route that a person set is removed, and a prefix the
+    mesh keeps goes into `routed_v6`, which has the census drop it in
+    IPv6. Only a zone is matched by the interface a packet enters on,
     whatever its source, and the IoT VLAN shares the Internal zone
     (§4.3).
 -   **A policy sourced from a network is of one family**, and `Policy`

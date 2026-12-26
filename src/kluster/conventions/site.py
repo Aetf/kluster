@@ -151,9 +151,10 @@ SERVER_LAN = SiteNetwork(name='server', v4=IPv4Network('192.168.80.0/24'), vlan_
 #: Home Assistant and its devices — the LAN's least-trusted population. The
 #: sensors and plugs of the Thread mesh are among them, on a prefix of the
 #: mesh's own: a random unique-local /64 pinned in the configuration of the
-#: border router that carries it, which the gateway routes to that router. It
-#: follows neither the site's plan nor the uplink. Setting another on the border
-#: router moves this and the gateway's route with it.
+#: border router that carries it, to which the controller routes it by itself.
+#: It follows neither the site's plan nor the uplink. Whoever sets another on
+#: the border router sets it here too: the drops know the mesh by this alone
+#: (physical/gateway.md §4.2).
 IOT_VLAN = SiteNetwork(
     name='iot',
     v4=IPv4Network('192.168.90.0/24'),
