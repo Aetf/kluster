@@ -72,6 +72,10 @@ LABELS = ('area/ops-repo', 'kind/ops', CHANNEL)
 UNKNOWN = 'whose holder is unknown, since dispatch records do not read'
 #: An issue or a pull request, as `say` is given one.
 _PLACE = re.compile(rf'(?P<repository>{re.escape(LEDGER)}|{re.escape(CODE)})#(?P<number>\d+)')
+#: A design comment's first line (dispatch.md §4, roles.md §4): a heading whose text is `Design` and then `(`, `:` or
+#: a dash, or the end of the line, as `# Design: …`, `## Design`, `## Design (round 2)` or `## Design — …`;
+#: `## Design question` is none.
+DESIGN_HEADING = re.compile(r'\A#{1,6}[ \t]+Design[ \t]*(?:[(:\-–—]|$)', re.M)
 
 
 class ChannelForge(SignsForge, Protocol):
@@ -291,12 +295,17 @@ class _Before:
 
 
 def _its_agents(comment: Posted) -> bool:
-    """Whether a comment on a pull request is a review, or what `dispatch gates` found, by its first line.
+    """Whether a comment is what a holder's own agents write, by its first line.
 
-    Each is the work of the session that holds the pull request, or of an
-    agent of that session, and names no session.
+    On a pull request that is a review or what `dispatch gates` found; on a
+    ledger issue it is a design comment (`DESIGN_HEADING`). Each is the work
+    of the session that holds the pull request or issue, or of an agent of
+    that session, and names no session.
     """
-    return REVIEW_HEADING.match(comment.body.lstrip()) is not None or head_of(comment.body) is not None
+    first = comment.body.lstrip()
+    if comment.repository == CODE:
+        return REVIEW_HEADING.match(first) is not None or head_of(comment.body) is not None
+    return DESIGN_HEADING.match(first) is not None
 
 
 class _Concerns:
@@ -356,7 +365,7 @@ class _Concerns:
                 return None
             whom = {ALL: ' to every session', self._session: ' to this session'}.get(to or '', '')
             return Item(comment.at, f'{where}, the channel: {writer}{whom}', comment.url, _text(comment))
-        if comment.repository == CODE and comment.mine and by is None and _its_agents(comment):
+        if comment.mine and by is None and _its_agents(comment):
             return None
         held = (self._opened if comment.repository == CODE else self._held)(
             comment.number, Mark(comment.at, comment.id)

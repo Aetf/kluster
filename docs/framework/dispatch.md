@@ -1014,8 +1014,9 @@ that did is finished by any session:
 
     -   on the channel, a message to it or to `all`, or a comment that
         addresses nobody, as a person's does;
-    -   on an issue that it holds, any comment but its own, and any change
-        of a `decision/*` label;
+    -   on an issue that it holds, any comment that is neither its own nor
+        one that §4 has passed over, and any change of a `decision/*`
+        label;
     -   in the conversation of a pull request that its dispatch opened, or
         of a bump that it queued last, any comment that is neither its own
         nor one that §4 has passed over.
@@ -2008,12 +2009,16 @@ merge can report once:
     prints the account and the address and none of the text; on the channel
     it passes over it. It prints each line of a message behind `> `, so no
     line of one reads as another message or as the command's own.
--   **What a session's own agents write on its pull request is passed
-    over**: a comment that names no session and whose first line is that of
-    a review (§3) or of the findings `dispatch gates` posts. The agent
-    reports it by its harness anyway, and only the holder can claim a review
-    there (§2.1). Any other comment that names no session is told, since
-    that is how the operator writes.
+-   **What a session's own agents write on its pull request or its held
+    issue is passed over**: a comment that names no session and whose first
+    line is, on a pull request, that of a review (§3) or of the findings
+    `dispatch gates` posts, and on a held issue (the channel aside), a
+    heading whose text is `Design` and then `(`, `:` or a dash, or nothing
+    more (`# Design: …`, `## Design`, `## Design (round 2)`,
+    `## Design — …`; `## Design question` is none; [roles.md](roles.md) §4).
+    The agent reports it by its harness anyway, and only the holder can
+    claim a dispatch there (§2.1). Any other comment that names no session
+    is told, since that is how the operator writes.
 -   **What a message got wrong is corrected by another message**, beside
     the correction in place below: nobody hears an edit, and a session may
     have acted on the first text.

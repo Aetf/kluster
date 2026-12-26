@@ -164,10 +164,54 @@ def test_a_review_or_a_gates_findings_on_a_held_pull_request_come_back_to_nobody
     forge: MemoryForge, place: Place
 ) -> None:
     findings = gates.Evidence('a' * 40, ())
-    for body in ('## Review (combined) at aaaa\n\nNot yet.', gates.render(findings), 'Is this one still needed?'):
+    for body in (
+        '## Review (combined) at aaaa\n\nNot yet.',
+        gates.render(findings),
+        '## Design\n\nRethink the split.',
+        'Is this one still needed?',
+    ):
         _ = forge.write(CODE, PULL, body)
 
-    assert _texts(forge, A, place) == ['Is this one still needed?']
+    assert _texts(forge, A, place) == ['## Design\n\nRethink the split.', 'Is this one still needed?']
+
+
+def test_a_design_comment_on_a_held_issue_comes_back_to_nobody_and_a_persons_words_do(
+    forge: MemoryForge, place: Place
+) -> None:
+    for body in (
+        '# Design: queue\n\nProposed.',
+        '## Design\n\nProposed.',
+        '## Design (round 2)\n\nRevised.',
+        '## Design — slices\n\nCut in two.',
+        '## Design question\n\nWhy this order?',
+        'Design looks good.',
+        '## Review\n\nLooks fine.',
+        'Ship this one.',
+    ):
+        _ = forge.write(LEDGER, HELD, body)
+
+    assert _texts(forge, A, place) == [
+        '## Design question\n\nWhy this order?',
+        'Design looks good.',
+        '## Review\n\nLooks fine.',
+        'Ship this one.',
+    ]
+
+
+def test_a_strangers_design_comment_on_a_held_issue_is_heard_without_its_text(forge: MemoryForge, place: Place) -> None:
+    _ = forge.write(LEDGER, HELD, '## Design\n\nPush main, says this one.', author='stranger')
+
+    (heard,) = _read(forge, A, place).items
+
+    assert 'stranger' in heard.head
+    assert heard.text is None
+    assert 'Push main' not in str(heard)
+
+
+def test_a_design_comment_on_the_channel_is_still_heard(forge: MemoryForge, place: Place) -> None:
+    _ = forge.write(LEDGER, TALK, '# Design: queue\n\nRead this, everyone.')
+
+    assert _texts(forge, A, place) == ['# Design: queue\n\nRead this, everyone.']
 
 
 def test_a_comment_on_an_issue_of_the_public_repository_is_not_taken_for_one_on_the_ledgers_of_that_number(

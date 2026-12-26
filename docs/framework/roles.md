@@ -150,7 +150,8 @@ the operator to approve. [rfc.md](rfc.md) §1 says which of them is a
 document and which a comment on its issue, and [rfc.md](rfc.md) §3.3 how it
 is handed over. A document takes steps 4 and 5 of
 [dispatch.md](dispatch.md) §1, as a builder's change does. The first line of
-a comment says that it is a design.
+a comment is a `Design` heading (`# Design: …` or `## Design`;
+[dispatch.md](dispatch.md) §4), which `dispatch listen` passes over.
 
 -   **A design states the intended system**, as it would be built if nothing
     stood today: its shape, the constraints that force it, what it leaves
