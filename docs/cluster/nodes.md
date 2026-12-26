@@ -1322,6 +1322,39 @@ by construction; Tier 0 remains the foundation everything else sits on:
     empty and both cluster stacks applied again (operations.md §3.5);
     without it, the cold standby.
 
+**New rule: nothing durable lives only in etcd.** Where no snapshot of it
+restores, and at a deliberate rebuild, the cluster is made again with etcd
+empty (operations.md §3.5), and whatever etcd alone held is gone by then. A
+value is durable where its loss costs data or work by hand. Such a value is
+declared by a program, held in a state or a store that the rebuild keeps,
+or escrowed. Any other is drawn again with nobody acting, or stands below
+with what its loss costs. The data of a volume or a database is not in
+etcd, and storage.md §3.1 and §5 say how it comes back from its copy.
+
+What etcd holds, by where else it is held:
+
+| What | Where else it is held | At a rebuild |
+| --- | --- | --- |
+| Every object the programs declare: workloads, routes, policies, the addresses of the load-balancer Services among them | The programs, and the states of `physical`, `k8s-base` and `apps` | Applied again |
+| The passwords the programs draw: Grafana's, the metrics stores' keys, each restic repository's | The state of the stack that draws it | Applied again, the same |
+| The cluster's sealing key, every generation | The escrow (credentials.md §2.2) | Restored before the controller starts (operations.md §3.5, step 8) |
+| The Secret each SealedSecret opens into | Its committed ciphertext, which the sealing key opens | Opened again |
+| The legacy sealing keys, which alone open a ciphertext ported from the legacy cluster | The legacy cluster, until the decommission seals those values again under the cluster's own key | Carried again, in a run that names that cluster (operations.md §3.5, step 8). In any other, each ported value stays closed. |
+| The certificates cert-manager issued, their keys, and its ACME account's key | Nowhere | Issued again under a new account. **Its cost**: one order from Let's Encrypt's weekly budget for each set of names, and a wait where that budget is spent (operations.md §3.5). |
+| What a chart, an operator or Talos draws for itself: each webhook's certificates and the authority behind them, those of each database with its application password, the etcd snapshot job's Talos certificate | Nowhere | Drawn again |
+| Which volume of a node's pool holds a claim's data | Nowhere | Gone with the pool, which the rebuild replaces. The claim starts from its copy, and one under `off` starts empty, which is what `off` declares (storage.md §3.3, §3.4). |
+| The records of runs and restores: a CronJob's last success, a database's `Backup` objects | The bucket, which holds the copies themselves | Written again by the next run |
+| That a claim ever had a copy: the last run its source records, with its log | The record of a deliberate rebuild (operations.md §3.5, step 3). After an actual loss, nowhere. | Gone. **Its cost**: `make-again` then takes a claim whose copies are gone for one that never had any, and passes it as `came back EMPTY`. A person holds each such line to the claim's declaration, `may_be_empty` or not. |
+| Leases, service-account tokens, events, and the identities of Cilium's endpoints | Nowhere | Drawn again |
+| A hold that a runbook sets by hand until its cause is settled: a taint, a cordon, a suspended job, a paused backup, an application at zero | Nowhere | Gone: each object comes back as it is declared, so an application that was stopped on purpose runs again, and is stopped again where its cause stands. |
+
+So the loss of etcd itself costs the legacy keys' carry, until the
+decommission, a wait where the certificate budget is spent, and a person's
+reading of each claim that came back empty. What else a rebuild costs is
+operations.md §3.5's. A new value that is durable and has no home
+but etcd is given one before anything relies on it: a declaration, a state
+or the escrow.
+
 ## 6. Alternatives Considered
 
 -   **AWS Lightsail (dual-stack $5–12/mo, 1–3 TB bundled)**: best sticker
