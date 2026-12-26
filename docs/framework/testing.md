@@ -1617,10 +1617,26 @@ fix, and the diff is the only artifact that disagrees.
         the interval by what it reads (`tests/test_alert_evaluation.py`,
         `_clock`).
     -   **The date is an input.** Code of this repository that reads the date
-        takes it as a parameter, and a case passes one. Where the reader is
+        takes it as a parameter, or reads it by a name of its own module, and
+        a case hands it one wherever the date decides its outcome: a validity,
+        an expiry, an age, a name with the date in it. A case whose outcome
+        the date does not decide may leave the parameter out, as one does that
+        issues a certificate and reads the names in it. Where the reader is
         not ours to hand a date, a shell script's `date` or a third party's
-        check of a certificate, the fixture is stamped from the real date and
-        stands farther from every edge the case reads than the case's bound.
+        check of a certificate, the fixture is stamped from the real date, by
+        the case or by the code's own default, once for all that the case
+        derives from it, and stands farther from every edge the case reads
+        than the case's bound.
+
+        A certificate is read before its end, unless the case is about its
+        end. One that only this repository's reader checks is issued at the
+        date it is checked at. One that the repository commits brings its date
+        with it: `Sealer` holds a certificate to its end alone, and reads the
+        committed one, so `tests/sealing_clock.py` has the sealing commands
+        read a date inside the committed certificate's validity, for every
+        case of the session. One that a third party's tool checks as well is
+        stamped from the real date, which is later, so neither reader sees an
+        expired certificate.
     -   **The exception is a hang guard**: a bound the passing path never
         reaches, which ends a wait on something real that never came, and
         fails naming what it waited for. The run's bounds (§1), a case's
@@ -1675,7 +1691,7 @@ fix, and the diff is the only artifact that disagrees.
         `time.gmtime`, `time.localtime` or `time.strftime`.
     -   **A reader of this repository's own that a case calls**, as a
         function that returns the date or fills it in where it is handed
-        none. The case passes a date of its own.
+        none. The case passes a date of its own where its outcome reads one.
     -   **A time the file system stamps**, which a case can wait out by
         writing until it moves. The case moves it instead, through
         `tests/file_system_clock.py`.

@@ -41,11 +41,11 @@ from kluster.conventions.sso import Issuer
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 SERVICE = 'kubernetes:core/v1:Service'
+VOLUME = 'kubernetes:core/v1:PersistentVolume'
+CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 
 #: How long the pod's own program may take to answer once it is started: a stop-loss.
 START_TIMEOUT = 30
-VOLUME = 'kubernetes:core/v1:PersistentVolume'
-CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 
 
 async def _declared(exposure: Exposure = NOTES, issuer: Issuer = ISSUER) -> Recorder:

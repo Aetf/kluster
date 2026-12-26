@@ -39,8 +39,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
 
+import oci
 import pytest
 from credentials_command_tree import named_leaves
+from oci_clock import SimulatedClock
 
 from kluster import conventions
 from kluster.lib import stack_environment
@@ -306,11 +308,9 @@ def endpoint(fake: FakeOci) -> Iterator[str]:
 
 
 @pytest.fixture(autouse=True)
-def short_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every wait's stop-loss cut to seconds: a wait that would not end fails the case rather than the run."""
-    for bound in ('TERMINATE_SECONDS', 'SETTLE_SECONDS'):
-        monkeypatch.setattr(oci_recovery, bound, 10)
-    monkeypatch.setattr(oci_recovery, 'POLL_SECONDS', 1)
+def unhurried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SDK's waiter runs on a clock its own sleeps move, so a wait that would not end meets its declared bound at once."""
+    monkeypatch.setattr(oci.waiter, 'time', SimulatedClock())
 
 
 @dataclass

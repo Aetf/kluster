@@ -2390,10 +2390,7 @@ def _cap_view(box: Box, sessions: list[process_sessions.Command]) -> str:
     """
     lines: list[str] = []
     for session in sessions:
-        try:
-            status = f'exited {session.wait(timeout=0)}'
-        except sp.TimeoutExpired:
-            status = 'running'
+        status = 'running' if (exited := session.poll()) is None else f'exited {exited}'
         lines += [
             f'--- session {session.pid} {next(arg for arg in session.args if arg.startswith("--dbname="))}: {status}',
             f'stdout: {_unread(session.stdout)!r}',
