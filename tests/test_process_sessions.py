@@ -737,6 +737,22 @@ def test_a_container_given_the_log_file_as_an_option_and_its_value_reaches_podma
     assert status != 0
 
 
+@pytest.mark.parametrize('option', ['--network', '--net'])
+def test_a_container_that_joins_anothers_network_by_its_name_is_refused_before_podman_runs(option: str) -> None:
+    """A `podman create` armed for its teardown that would be a dependent of the container it names fails, naming the join by path.
+
+    One that reached podman would fail on the absent image, naming no refusal,
+    and create nothing.
+    """
+    name = f'kluster-test-joining-{uuid.uuid4().hex[:12]}'
+    armed = _named(CREATE, name)
+    with (
+        process_sessions.removing(name, timeout=PODMAN_TIMEOUT),
+        pytest.raises(AssertionError, match=r'pod_containers\.joining'),
+    ):
+        _ = _issue('run', [*armed[:-1], f'{option}=container:another', armed[-1]])
+
+
 @pytest.mark.usefixtures('podman')
 @pytest.mark.parametrize('entry', ['run', 'started'])
 def test_a_podman_option_ahead_of_the_verb_is_refused_before_podman_runs(entry: str) -> None:

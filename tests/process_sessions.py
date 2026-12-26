@@ -52,6 +52,13 @@ well a `podman run` or `podman create` that does not name that driver,
 that carries any `--log-opt`: a `path=` moves the file out of the
 container's storage, where its removal does not reach, and a size cap
 truncates it.
+
+**A container is created here joining no other's network by its name.**
+`--network container:<name>` makes the new container a dependent of `<name>`,
+which podman does not remove while the dependent exists, `<name>`'s own `--rm`
+included. So `started` refuses a `podman run` or `podman create` that carries
+it. A network namespace is joined by its path, with the options
+`pod_containers.joining` gives.
 """
 
 from __future__ import annotations
@@ -253,8 +260,9 @@ def started(
     runs to the end, and after an uninterrupted first it does nothing at all.
 
     A container `argv` would create that no armed teardown removes by name,
-    or whose output would not be kept in a file of its own, is refused before
-    anything starts (`_refuse_container`).
+    whose output would not be kept in a file of its own, or which would join
+    another's network by its name, is refused before anything starts
+    (`_refuse_container`).
     """
     _refuse_container(argv)
     popen = subprocess.Popen(  # noqa: TID251 -- the helper's own start
@@ -398,11 +406,13 @@ def removing(*names: str, timeout: float) -> Generator[None]:
 
 
 def _refuse_container(argv: Sequence[str]) -> None:
-    """Refuse a `podman run` or `podman create` that breaks either rule the module holds every container to.
+    """Refuse a `podman run` or `podman create` that breaks any rule the module holds every container to.
 
     The command names its container, and the `removing` block that removes
     that name is entered before the command runs. The command carries
-    `LOG_TO_FILE`, names no other log driver, and carries no `--log-opt`. A refusal is an
+    `LOG_TO_FILE`, names no other log driver, and carries no `--log-opt`. It
+    joins no container's network by that container's name, under `--network`
+    or under `--net`, podman's other name for the option. A refusal is an
     `AssertionError` raised before anything starts, so the refused command
     creates nothing.
 
@@ -433,6 +443,12 @@ def _refuse_container(argv: Sequence[str]) -> None:
             f'so that its output is kept whole in a file of its own, where no rate limit other containers share '
             f"can drop a line; a path= would move the file out of the container's storage, past its removal, "
             f'and a size cap would truncate it: {list(argv)}'
+        )
+    networks = [*_values(words, '--network'), *_values(words, '--net')]
+    if joined := [it for it in networks if it.startswith('container:')]:
+        raise AssertionError(
+            f'podman {words[0]} of {names} joins a network by {joined}, and podman does not remove a container while '
+            f'another depends on it: join it by its path, with the options `pod_containers.joining` gives: {list(argv)}'
         )
 
 

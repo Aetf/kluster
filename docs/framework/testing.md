@@ -545,12 +545,16 @@ name. A network namespace joined by its path, `--network ns:<path>`,
 records no dependency. So every case that shares a container's network joins
 it with the options `joining` in `tests/pod_containers.py` gives, once that
 container runs: each container's `--rm` then removes it whichever ends
-first, and a teardown may remove them in any order. What the two still
-share is the namespace alone, and not the hosts file and the resolver file,
-which a join by name takes from `<name>` unless `<name>` has
-`--network none`. `--volumes-from` records no dependency either: podman
-lists as one each container whose namespace a container joins and each it
-`--requires` (`Dependencies` in podman 6.2.0's `libpod/container.go`).
+first, and a teardown may remove them in any order. The check that refuses
+an unarmed container refuses a `podman run` or `podman create` that joins a
+network by a container's name, and its message names `joining`. It reads an
+option wherever it sits, so a `--network container:<name>` written after the
+image is refused too, though it is an argument of the container's own program.
+What the two containers still share is the namespace alone, and not the hosts
+file and the resolver file, which a join by name takes from `<name>` unless
+`<name>` has `--network none`. `--volumes-from` records no dependency either:
+podman lists as one each container whose namespace a container joins and each
+it `--requires` (`Dependencies` in podman 6.2.0's `libpod/container.go`).
 
 **A stream a case copies into a container, `podman cp -`, is read to its
 end from podman 6.0.0 on.** `tarfile` pads an archive with zeros to a whole
