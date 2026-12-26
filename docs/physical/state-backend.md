@@ -2490,9 +2490,8 @@ bundle carries the run. The outgoing bundle is named for the dump, and the
 slot holds the new one, for the restore and for every reading after it.
 **Done on 2026-12-25** (`kluster-ops#1201`), in this order but for two
 things. The check of item 1 was not made, and the copy's URL was mended by
-hand after item 3. And the upkeep's bundle was sealed and merged before the
-workflows were enabled, so that one `deploy` run took it along. Step 4
-exited `0`, so that run proves none of the passages for another exit.
+hand after item 3. And the upkeep's bundle was sealed before the workflows
+were enabled. Step 4 exited `0`, so that run proves none of the passages for another exit.
 Between steps 3 and 4 above:
 
 1.  See that the slot's URL names no file:
