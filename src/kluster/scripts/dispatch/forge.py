@@ -203,6 +203,8 @@ class Pull:
     files: frozenset[str]
     #: Whether a bot account opened it, which no session can be (dispatch.md §1).
     by_bot: bool
+    #: Whether the pull request carries `QUEUE`.
+    queued: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -761,6 +763,7 @@ class Gh:
                     str(changed['filename']) for changed in self._pages(f'repos/{CODE}/pulls/{raw["number"]}/files')
                 ),
                 by_bot=raw['user']['type'] == 'Bot',
+                queued=any(label['name'] == QUEUE for label in cast(list[dict[str, Any]], raw.get('labels', []))),
             )
             for raw in self._pages(f'repos/{CODE}/pulls?state=open')
         ]

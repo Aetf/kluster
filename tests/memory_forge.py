@@ -265,7 +265,7 @@ class MemoryForge:
         return found
 
     def pulls(self) -> list[Pull]:
-        return list(self.pulls_)
+        return [replace(p, queued=p.queued or p.number in self.queue) for p in self.pulls_]
 
     def pull_request(self, number: int) -> PullRequest:
         if number not in self.requests:

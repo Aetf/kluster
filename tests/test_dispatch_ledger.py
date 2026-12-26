@@ -489,7 +489,7 @@ def test_an_open_pull_request_is_compared_by_the_sections_its_dispatch_owns(
     )
     # `tests/test_new.py` is a file its dispatch does not own, so nothing but the file bounds the change to it.
     overlaps = _claimed(forge, _dispatch(23, owned, 'tests/'), 23).live.overlaps
-    assert [overlap for overlap in overlaps if '#924' in overlap] == ['tests/ owns tests/test_new.py, open in #924']
+    assert [overlap for overlap in overlaps if '#17' not in overlap] == ['tests/ owns tests/test_new.py, open in #924']
     assert any('#17' in overlap for overlap in overlaps) == noted
 
 
@@ -518,6 +518,77 @@ def test_a_claim_ends_with_abandon_and_frees_its_paths(forge: MemoryForge) -> No
     claim.abandon(forge, 17, SESSION, None)
     assert ledger.CLAIMED not in forge.issues_[17].labels
     assert _claimed(forge, _dispatch(23, 'tests/test_apps_placement.py', session=OTHER_SESSION), 23).live.overlaps == ()
+
+
+def test_amending_a_claim_keeps_each_owned_path_and_overlap_once(forge: MemoryForge) -> None:
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', 'tests/test_two.py'), 17)
+    live = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
+    assert live.owned == (OwnedPath.parse('tests/test_one.py'), OwnedPath.parse('tests/test_two.py'))
+    overlaps = _claimed(forge, _dispatch(23, 'tests/test_one.py', session=OTHER_SESSION), 23).live.overlaps
+    assert len(overlaps) == 1 and '#17' in overlaps[0]
+
+
+def test_multiple_live_dispatches_on_one_issue_report_a_shared_overlap_once(forge: MemoryForge) -> None:
+    forge.add(17, *LABELS)
+    forge.add(23, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', workspace='builder-17-a'), 17)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', workspace='builder-17-b'), 17)
+    overlaps = _claimed(forge, _dispatch(23, 'tests/test_one.py', session=OTHER_SESSION), 23).live.overlaps
+    assert len(overlaps) == 1 and '#17' in overlaps[0]
+
+
+def test_an_overlap_names_the_other_session_and_open_or_queued_pull_requests(forge: MemoryForge) -> None:
+    forge.add(17, *LABELS)
+    forge.add(18, *LABELS)
+    forge.add(23, *LABELS)
+    forge.add(24, *LABELS)
+    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
+    _ = _claimed(forge, _dispatch(18, 'tests/test_bare.py'), 18)
+    forge.pulls_.extend(
+        [
+            Pull(number=925, body='Closes Aetf/kluster-ops#17', files=frozenset({'tests/test_one.py'}), by_bot=False),
+            Pull(number=920, body='Closes Aetf/kluster-ops#17', files=frozenset({'tests/test_one.py'}), by_bot=False),
+            Pull(number=919, body='Closes Aetf/kluster-ops#17', files=frozenset({'tests/test_one.py'}), by_bot=True),
+        ]
+    )
+    forge.label_pull(920, QUEUE)
+
+    (other_note,) = _claimed(forge, _dispatch(23, 'tests/test_one.py', session=OTHER_SESSION), 23).live.overlaps
+    assert f'session {SESSION}' in other_note
+    assert 'open in #920, queued' in other_note
+    assert 'open in #925' in other_note and 'open in #925, queued' not in other_note
+    assert other_note.index('#920') < other_note.index('#925')
+    assert '#919' not in other_note
+
+    same = _claimed(forge, _dispatch(24, 'tests/test_one.py', 'tests/test_bare.py', session=SESSION), 24).live.overlaps
+    (same_with_prs,) = [note for note in same if '#17' in note]
+    (same_bare,) = [note for note in same if '#18' in note]
+    assert SESSION not in same_with_prs and 'open in #920, queued' in same_with_prs and 'open in #925' in same_with_prs
+    assert SESSION not in same_bare and '(' not in same_bare
+
+
+def test_a_queued_stranger_pull_request_is_marked_queued(forge: MemoryForge) -> None:
+    forge.add(23, *LABELS)
+    forge.pulls_.extend(
+        [
+            Pull(
+                number=930,
+                body='Closes Aetf/kluster-ops#99',
+                files=frozenset({'tests/test_queued.py'}),
+                by_bot=False,
+                queued=True,
+            ),
+            Pull(number=931, body='Closes Aetf/kluster-ops#99', files=frozenset({'tests/test_open.py'}), by_bot=False),
+        ]
+    )
+    overlaps = _claimed(forge, _dispatch(23, 'tests/test_queued.py', 'tests/test_open.py'), 23).live.overlaps
+    (queued_note,) = [note for note in overlaps if '#930' in note]
+    (open_note,) = [note for note in overlaps if '#931' in note]
+    assert queued_note.endswith(' (queued)')
+    assert 'queued' not in open_note
 
 
 @pytest.mark.parametrize(

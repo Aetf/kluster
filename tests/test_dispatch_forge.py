@@ -516,3 +516,17 @@ def test_a_label_is_read_past_a_page_of_later_events(github: _GitHub, gh: Gh) ->
 
     assert [change.number for change in gh.relabeled(since) if change.label == 'decision/lgtm'] == [ISSUE]
     assert not gh.relabeled(since + timedelta(seconds=1))
+
+
+def test_open_pulls_read_queued_from_their_listing_labels_with_no_extra_requests(github: _GitHub, gh: Gh) -> None:
+    github.answers[f'repos/{CODE}/pulls'] = [
+        {'number': 5, 'body': None, 'user': ACCOUNT, 'labels': [{'name': QUEUE}]},
+        {'number': 6, 'body': None, 'user': ACCOUNT, 'labels': [{'name': 'other'}]},
+        {'number': 7, 'body': None, 'user': ACCOUNT},
+    ]
+    github.answers |= {f'repos/{CODE}/pulls/{n}/files': [{'filename': f'f{n}.py'}] for n in (5, 6, 7)}
+
+    pulls = gh.pulls()
+
+    assert [(p.number, p.queued) for p in pulls] == [(5, True), (6, False), (7, False)]
+    assert len(github.spent) == 1 + len(pulls)

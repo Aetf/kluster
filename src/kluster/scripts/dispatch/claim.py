@@ -284,16 +284,26 @@ def _design(forge: Forge, issue: Issue) -> list[str]:
     return [why for design in designs for why in milestones.waits(forge, design)]
 
 
+def _overlap_detail(other: record.Dispatch, session: str, open_pulls: Sequence[Pull]) -> str:
+    """Holder session and open pull requests of an overlapping dispatch, parenthesized; empty where none apply."""
+    details = [
+        *([f'session {other.live.session}'] if other.live.session != session else ()),
+        *(f'open in #{p.number}, queued' if p.queued else f'open in #{p.number}' for p in open_pulls),
+    ]
+    return f' ({"; ".join(details)})' if details else ''
+
+
 def _overlaps(
     owned: Sequence[OwnedPath],
     issue: int,
+    session: str,
     claims: Collection[record.Dispatch],
     unknown: Collection[int],
     pulls: Collection[Pull],
     serialized: frozenset[str],
     text_of: Callable[[str], str | None],
 ) -> tuple[list[Refusal], list[str]]:
-    """The serialized files' refusals, and the overlaps with other claims and pull requests, which only note.
+    """The serialized files' refusals, and the deduplicated overlaps with other claims and pull requests, which only note.
 
     `claims` are the live dispatches of every claimed issue, and `unknown`
     the claimed issues whose paths cannot be read: a record that does not
@@ -302,7 +312,10 @@ def _overlaps(
     request holds no paths: it is a pin or a lock file moving, whose conflict
     the next rebase answers.
 
-    A file another pull request changes is noted where no live dispatch of an
+    Each live-dispatch overlap names the other holder's session where it
+    differs from `session`, and each open non-bot pull request whose
+    description references that issue, noting when queued. A file another pull
+    request changes is noted (marking when queued) where no live dispatch of an
     issue its description names owns some of it. Where one does, the file is
     read by what those dispatches own of it, which the comparison with the
     claims has judged. A pull request that changes the file outside them is
@@ -310,22 +323,25 @@ def _overlaps(
     documents whose sections are compared.
     """
     others = [c for c in claims if c.issue != issue]
-    strangers = [p for p in pulls if not p.by_bot and issue not in ledger.references(p.body)]
+    strangers = [(p, named) for p in pulls if not p.by_bot and issue not in (named := ledger.references(p.body))]
+    by_issue: dict[int, list[Pull]] = {}
+    for pull, named in sorted(strangers, key=lambda pair: pair[0].number):
+        for referenced in named:
+            by_issue.setdefault(referenced, []).append(pull)
     unread = sorted(n for n in unknown if n != issue)
     notes: list[str] = [f"#{n}'s paths are unknown" for n in unread] if owned else []
     for path in owned:
-        notes += [
-            f'{path} can touch what #{other.issue} owns as {theirs}'
-            for other in others
-            for theirs in other.owned
-            if path.overlaps(theirs, text_of)
-        ]
-        for pull in strangers:
-            named = ledger.references(pull.body)
+        for other in others:
+            detail = _overlap_detail(other, session, by_issue.get(other.issue, ()))
+            for theirs in other.owned:
+                if path.overlaps(theirs, text_of):
+                    notes.append(f'{path} can touch what #{other.issue} owns as {theirs}{detail}')
+        for pull, named in strangers:
             bounds = [theirs for other in others if other.issue in named for theirs in other.owned]
             touched = sorted(f for f in pull.files if path.owns(f) and not any(theirs.owns(f) for theirs in bounds))
             if touched:
-                notes.append(f'{path} owns {", ".join(touched)}, open in #{pull.number}')
+                suffix = ' (queued)' if pull.queued else ''
+                notes.append(f'{path} owns {", ".join(touched)}, open in #{pull.number}{suffix}')
     refusals: list[Refusal] = []
     held = sorted(name for name in serialized if any(path.owns(name) for path in owned))
     refusals += [
@@ -341,10 +357,10 @@ def _overlaps(
         ]
         refusals += [
             Refusal(Precondition.SERIALIZED, f'{name} is serialized and open pull request #{pull.number} touches it')
-            for pull in strangers
+            for pull, _ in strangers
             if name in pull.files
         ]
-    return refusals, notes
+    return refusals, list(dict.fromkeys(notes))
 
 
 def _checkout(path: str) -> str | None:
@@ -446,7 +462,9 @@ def check(
     claims = [live for found in read.live.values() for live in found]
     refusals += _one_issue(dispatch, number, claims)
     unknown = [n for n, found in read.live.items() if not found] + list(read.unreadable)
-    serial, overlaps = _overlaps(front.owned, number, claims, unknown, forge.pulls(), serialized, text_of)
+    serial, overlaps = _overlaps(
+        front.owned, number, dispatch.session, claims, unknown, forge.pulls(), serialized, text_of
+    )
     refusals += serial
     return Verdict(
         issue=issue,

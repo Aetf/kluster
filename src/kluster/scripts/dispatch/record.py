@@ -282,12 +282,14 @@ class Dispatch:
 
     @property
     def owned(self) -> tuple[OwnedPath, ...]:
-        """Every path a builder or design record of the dispatch owns."""
+        """Every distinct path a builder or design record of the dispatch owns, in the order first claimed."""
         return tuple(
-            path
-            for record in self.records
-            if record.front is not None and record.front.role is not Role.REVIEW
-            for path in record.front.owned
+            dict.fromkeys(
+                path
+                for record in self.records
+                if record.front is not None and record.front.role is not Role.REVIEW
+                for path in record.front.owned
+            )
         )
 
 
