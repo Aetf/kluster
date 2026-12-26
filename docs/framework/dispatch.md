@@ -31,8 +31,18 @@ the workspace that step 4 makes.
         mise x uv -- uv run dispatch file --title '<what is wrong>' --body-file <file> \
             --label area/<area> --label kind/<kind>
 
-3.  **Write the brief**, a file under the checkout's `.claude/`. Below its
-    front matter it says what to do and what to leave alone.
+    A session arriving from another task that hits cross-component design or
+    work colliding with an active claim stops here after `dispatch file`,
+    and may notify an overlapping holder with `dispatch say` (§2 rule 7).
+
+3.  **Write the brief** in an untracked file — under the checkout's
+    `.claude/` by default, or any untracked path off the checkout, since
+    `dispatch claim` copies the full brief into the ledger record. Below its
+    front matter it says what to do and what to leave alone. A new rule, a
+    cross-module or cross-document boundary, a reversal of an accepted
+    design, or a trade-off not settled by canon starts with `role: design`,
+    not `role: builder` or `session_builds: true` (§1.3;
+    [rfc.md](rfc.md) §1).
 
     ```yaml
     ---
@@ -52,11 +62,18 @@ the workspace that step 4 makes.
 
         mise x uv -- uv run dispatch claim <issue> <brief>
 
-4.  **Build it in a workspace of its own**, on the paths that the brief
-    owns, until the gate of [AGENTS.md](../../AGENTS.md) passes.
+    When `dispatch claim` reports an overlap with another session's claim or
+    open pull request, read the pull request if one is open, coordinate with
+    the holder (`dispatch say <session> '<text>'`, §2 rule 7), or hold
+    behind it (`--blocks` when filing a blocker, or a "blocked by" link,
+    §4).
 
-        mkdir -p .claude/workspaces && jj workspace add -r main .claude/workspaces/b-<issue>
-        cd .claude/workspaces/b-<issue>
+4.  **Build it in a workspace of its own**, on the paths that the brief
+    owns, until the gate of [AGENTS.md](../../AGENTS.md) passes. Chain the
+    `cd` with `&&` so that a failed workspace add never runs later commands
+    in the primary checkout.
+
+        mkdir -p .claude/workspaces && jj workspace add -r main .claude/workspaces/b-<issue> && cd .claude/workspaces/b-<issue>
 
     Commit and push whenever something stands, since what is on one machine
     alone is lost with it.
@@ -91,8 +108,9 @@ the workspace that step 4 makes.
         jj git fetch && jj rebase -b @ -d main
         mise x uv -- uv run dispatch gates <pr>
 
-    **Have another agent review it**, for both angles of §3, one that is
-    given the change and the brief and nothing of your reasoning. Its brief
+    **Have another agent review it**, for both angles of §3, one that starts
+    fresh from the brief and the change alone — never a fork of this
+    conversation, and carrying nothing of your reasoning. Its brief
     is as in step 3, with `role: review`, `owned: []`, `workspace: r-<issue>`,
     `pr: <pr>` and the first brief's path in its text, and with no `closes`,
     `branch` or `session_builds`. Claim it on the same issue, and start the
@@ -116,6 +134,7 @@ the workspace that step 4 makes.
 | What stops you | What to do |
 | --- | --- |
 | `design`, or anything else that only the operator decides | Ask, and give the answer as `--operator-word '<their words>'` |
+| `dispatch claim` reports an overlap | Read any open pull request, coordinate with the holder (`dispatch say <session> '<text>'`, §2 rule 7), or hold behind it (a "blocked by" link, or `--blocks` when filing, §4) |
 | The model gates could not be asked, as with no key on this machine | Go on, and name them as not run under `## Gate` |
 | It was left out of the queue | The issue says why. After a conflict, fetch as in step 1, `jj rebase -b <branch> -d main` in the workspace, push, and have the new head reviewed. A check that failed for a reason outside the change is run again, `gh run rerun <run> --failed --repo Aetf/kluster`, and the head queued again |
 | The work needs what you cannot do: a reading, a window, a ruling | `dispatch file … --blocks <issue>`. The queue holds the pull request until that issue is closed |
