@@ -36,7 +36,7 @@ from .record import RecordUnreadable
 log = logging.getLogger(__name__)
 
 #: The label of an issue that waits for a step only the operator can take.
-OPERATOR = 'operator/action'
+OPERATOR = ledger.OPERATOR
 
 
 class Stopped(Exception):

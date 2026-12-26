@@ -89,6 +89,9 @@ class Dispatched:
     #: say they opened the pull request, or, where none is live, of the ended
     #: ones that say so.
     holders: frozenset[str]
+    #: Whether a review of the pull request was dispatched on the issue, by any session, and whether or not it has
+    #: ended: it is of a head, and what it read is the comment's to say.
+    reviewed: bool
     #: Whether an `end` record has ended the opener.
     ended: bool = False
 
@@ -184,6 +187,11 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
         holders = frozenset(o.live.session for o, _ in _openers(standing, pull)) or frozenset(
             o.live.session for o, _ in _openers(every, pull)
         )
+        reviewed = any(
+            r.front is not None and r.front.role is Role.REVIEW and r.front.pr == pull.number
+            for d in (*history.ended, *history.live)
+            for r in d.records
+        )
         found += [
             Dispatched(
                 issue=issue,
@@ -192,6 +200,7 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
                 live=standing,
                 ending=_ending(standing, pull, opener),
                 holders=holders,
+                reviewed=reviewed,
             )
             for opener, front in _openers(standing, pull)
         ]
@@ -204,6 +213,7 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
                     live=standing,
                     ending=_ending(every, pull, opener),
                     holders=holders,
+                    reviewed=reviewed,
                     ended=True,
                 )
                 for opener, front in _openers(history.ended, pull)

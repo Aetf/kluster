@@ -93,9 +93,10 @@ class FrontMatter:
 
 @dataclass(frozen=True)
 class Brief:
-    """A brief file: its front matter and the hash of all of it."""
+    """A brief file: its front matter, and all of it."""
 
     front: FrontMatter
+    text: str
     #: The hex sha256 of the file's bytes, which the record names it by.
     sha256: str
 
@@ -268,4 +269,4 @@ def read(content: bytes) -> Brief:
         raise BriefRefused([*cut, *exc.problems]) from None
     if cut:
         raise BriefRefused(cut)
-    return Brief(front=front, sha256=hashlib.sha256(content).hexdigest())
+    return Brief(front=front, text=text, sha256=hashlib.sha256(content).hexdigest())

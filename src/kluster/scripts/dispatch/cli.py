@@ -2,7 +2,7 @@
 
     dispatch file --title <title> --body-file <file> --label <label>... [--milestone <milestone>] [--blocks <issue>]
     dispatch claim <issue> <brief> [--operator-word <quote>]
-    dispatch abandon <issue> [--dispatch <workspace or branch>] [--operator-word <quote>]
+    dispatch abandon <issue> [--dispatch <workspace or branch>] [--note <where the work stands>] [--operator-word <quote>]
     dispatch audit
     dispatch gates <pr>
     dispatch gates calibrate <gate>
@@ -116,7 +116,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="end an issue's dispatches, or one of them",
         description=(
             "Post an end record naming the issue's live dispatches, or those --dispatch names, and take the claim "
-            'labels off once none stays live. No workspace is touched.'
+            'label off once none stays live. No workspace is touched. One of another session is ended once that has '
+            "given no sign for 24 hours, or on the operator's word (dispatch.md §2.1)."
         ),
     )
     _ = abandoning.add_argument('issue', type=int)
@@ -125,6 +126,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar='NAME',
         help='a workspace or branch: end only the live dispatches it names, and leave the others live',
     )
+    _ = abandoning.add_argument('--note', help='where the work stands, for the session that goes on with it')
     _ = abandoning.add_argument('--operator-word', help=_WORD_HELP)
     _ = commands.add_parser('audit', help="list the ledger's anomalies", description="List the ledger's anomalies.")
     gating = commands.add_parser(
@@ -431,7 +433,7 @@ def _run(args: argparse.Namespace) -> int:
         )
         return REFUSED
     if args.command == 'abandon':
-        abandoned = claim.abandon(forge, args.issue, session, args.operator_word, args.dispatch)
+        abandoned = claim.abandon(forge, args.issue, session, args.operator_word, args.dispatch, note=args.note)
         log.info('#%d: ended %s', args.issue, '; '.join(map(str, abandoned.ended)) or 'no named dispatch')
         if abandoned.standing:
             log.info('#%d stays claimed by %s', args.issue, '; '.join(str(d.name) for d in abandoned.standing))
@@ -454,13 +456,8 @@ def _run(args: argparse.Namespace) -> int:
         return DONE
     if args.command == 'listen':
         return _listen(forge, args, session)
-    content = Path(args.brief).read_bytes()
-    dispatch = claim.Dispatch(
-        brief=brief.read(content),
-        session=session,
-        operator_word=args.operator_word,
-        file=claim.BriefFile(Path(args.brief).name, content.decode()),
-    )
+    file = Path(args.brief)
+    dispatch = claim.Dispatch(brief.read(file.read_bytes()), session, args.operator_word, file.name)
     verdict = claim.claim(forge, dispatch, args.issue, serialized.read(), built=products.Products())
     for passed in verdict.passed:
         log.warning("past on the operator's word: %s", passed)

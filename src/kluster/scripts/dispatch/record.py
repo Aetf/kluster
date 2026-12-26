@@ -1,7 +1,8 @@
 """The dispatch record: a dispatch's evidence, a comment on the ledger issue.
 
 A record is a comment whose first line is `HEADING`, followed by lines a
-person reads and, last, a fenced `json` block the program reads; only the
+person reads, a claim's whole brief among them, so that any session can go
+on with it, and, last, a fenced `json` block the program reads; only the
 attribution a cloud session's proxy adds may follow the block (`ATTRIBUTION`).
 `dispatch claim` posts one before it applies the label; `dispatch abandon` and
 `dispatch merge` post an `end` record.
@@ -14,9 +15,12 @@ An `end` record ends the dispatches it names, and one that names none, as
 every `end` written before records named them does, ends every dispatch
 live at it. A record posted while the issue carried no claim label starts
 a run: every dispatch before it ended when its label came off, record or
-not. A dispatch is **live** while no `end` and no start has ended it and
-the issue carries a claim label; each builder or design record of a live
-dispatch still owns its paths.
+not. **Of two sessions that claim an issue at once, the first record holds**:
+a claim says how many records its check had read, and where another session's
+dispatch stands by a later one, it is no claim, and is passed over. So nothing
+rests on what the session that came second still did. A dispatch is **live**
+while no `end` and no start has ended it and the issue carries a claim label;
+each builder or design record of a live dispatch still owns its paths.
 
 Only comments the account `gh` runs as wrote are read: anyone else's comment
 is data whatever its first line says. Within that account, who posted a
@@ -159,11 +163,15 @@ class Record:
     session: str
     #: The brief's front matter; None on an `end`.
     front: FrontMatter | None = None
-    #: The brief's sha256; None on an `end`.
+    #: The brief's sha256, by which a file is told to be the one that was claimed; None on an `end`.
     brief: str | None = None
+    #: What stands above the block for a reader alone, a paragraph each; none on a record that was read back.
+    shown: tuple[str, ...] = ()
     waiver: Waiver | None = None
     #: Whether the record starts a run: posted while the issue carried no claim label.
     start: bool = False
+    #: How many records the issue held as the claim was checked; None on a record that does not say.
+    after: int | None = None
     #: Where the dispatch's owned paths can touch another claim's or an open
     #: pull request's, as the claim found them.
     overlaps: tuple[str, ...] = ()
@@ -178,6 +186,8 @@ class Record:
         summary = f'`{self.event.value}` by dispatcher session `{self.session}`'
         if self.start:
             data['start'] = True
+        if self.after is not None:
+            data['after'] = self.after
         if self.ends is not None:
             data['ends'] = [name.as_json() for name in self.ends]
             summary += ', ending ' + ('; '.join(map(str, self.ends)) or 'no dispatch')
@@ -203,7 +213,16 @@ class Record:
                 '',
                 *(f'> {line}' for line in self.waiver.quote.splitlines()),
             ]
+        for paragraph in self.shown:
+            lines += ['', paragraph]
         return '\n'.join([*lines, '', fenced(data)])
+
+
+def quoted(text: str) -> str:
+    """`text` as a comment shows it, folded, and to the letter: whoever goes on with a brief copies it from there."""
+    runs: list[str] = re.findall('~+', text)
+    fence = '~' * max([3, *(len(run) + 1 for run in runs)])
+    return f'<details><summary>The brief</summary>\n\n{fence}markdown\n{text}\n{fence}\n\n</details>'
 
 
 def parse(issue: int, comment: Comment) -> Record | None:
@@ -230,6 +249,7 @@ def parse(issue: int, comment: Comment) -> Record | None:
             if waiver
             else None,
             start=data.get('start') is True,
+            after=int(data['after']) if 'after' in data else None,
             overlaps=tuple(str(o) for o in cast(list[object], data.get('overlaps', []))),
             blockers=tuple(str(b) for b in cast(list[object], data.get('blockers', []))),
             ends=tuple(Name.read(name) for name in ends) if ends is not None else None,
@@ -280,6 +300,8 @@ class History:
     live: tuple[Dispatch, ...]
     #: The dispatches an `end` or a start ended, in the order they ended.
     ended: tuple[Dispatch, ...]
+    #: How many records the issue holds.
+    records: int
 
 
 def read(issue: int, comments: Sequence[Comment]) -> History:
@@ -288,23 +310,30 @@ def read(issue: int, comments: Sequence[Comment]) -> History:
     Raises `RecordUnreadable`, naming the issue, where one of its records does not read.
     """
     standing: dict[Name, list[Record]] = {}
+    #: Which record is the last of each dispatch that stands, counted from 0.
+    last: dict[Name, int] = {}
     ended: list[Dispatch] = []
 
     def end(names: Sequence[Name]) -> None:
         ended.extend(Dispatch(issue, name, tuple(standing.pop(name))) for name in names if name in standing)
 
-    for found in (parse(issue, comment) for comment in comments):
-        if found is None:
-            continue
+    records = [found for comment in comments if (found := parse(issue, comment)) is not None]
+    for number, found in enumerate(records):
         if found.event is Event.END:
             end(list(standing) if found.ends is None else found.ends)
+            continue
+        if found.after is not None and any(
+            theirs[-1].session != found.session and last[name] >= found.after for name, theirs in standing.items()
+        ):
             continue
         if found.start:
             end(list(standing))
         assert found.front is not None, 'a claim record carries its front matter (`parse`)'
-        standing.setdefault(Name.of(found.front), []).append(found)
-    live = tuple(Dispatch(issue, name, tuple(records)) for name, records in standing.items())
-    return History(issue=issue, live=live, ended=tuple(ended))
+        name = Name.of(found.front)
+        standing.setdefault(name, []).append(found)
+        last[name] = number
+    live = tuple(Dispatch(issue, name, tuple(own)) for name, own in standing.items())
+    return History(issue=issue, live=live, ended=tuple(ended), records=len(records))
 
 
 def dispatches(issue: int, comments: Sequence[Comment]) -> tuple[Dispatch, ...]:

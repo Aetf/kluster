@@ -23,7 +23,7 @@ from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, record, serialized
 from kluster.scripts.dispatch.claim import Precondition
-from kluster.scripts.dispatch.forge import LEDGER, QUEUE, Comment, ForgeError, Milestone, Pull, PullRequest
+from kluster.scripts.dispatch.forge import LEDGER, QUEUE, Comment, ForgeError, Milestone, Pull, PullRequest, Update
 from kluster.scripts.dispatch.paths import OwnedPath
 from kluster.scripts.dispatch.products import Products
 
@@ -606,7 +606,7 @@ def test_abandoning_another_sessions_claim_takes_the_operators_word(forge: Memor
     forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     with pytest.raises(claim.Refused):
-        claim.abandon(forge, 17, OTHER_SESSION, None)
+        claim.abandon(forge, 17, OTHER_SESSION, None, now=forge.clock.now)
     claim.abandon(forge, 17, OTHER_SESSION, 'That session died; end its claim.')
     assert ledger.claims(forge).live == {}
 
@@ -784,7 +784,7 @@ def test_an_end_naming_no_dispatch_ends_every_dispatch_live_at_it(forge: MemoryF
     forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', workspace='b-one', branch='b-one-work'), 17)
     _ = _claimed(forge, _dispatch(17, 'tests/test_two.py', workspace='b-two', branch='b-two-work'), 17)
-    forge.issues_[17].comments.append(Comment(_block({'version': 1, 'event': 'end', 'session': SESSION}), mine=True))
+    forge.comment(17, _block({'version': 1, 'event': 'end', 'session': SESSION}))
     assert ledger.claims(forge).live[17] == ()
 
 
@@ -792,14 +792,14 @@ def test_a_record_another_account_wrote_is_not_read(forge: MemoryForge) -> None:
     forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
     foreign = record.Record(event=record.Event.END, session=OTHER_SESSION).render()
-    forge.issues_[17].comments.append(Comment(foreign, mine=False))
+    forge.write(LEDGER, 17, foreign, author='somebody-else')
     (live,) = ledger.claims(forge).live[17]
     assert live.owned == (OwnedPath.parse('tests/test_one.py'),)
 
 
 def _plant(forge: MemoryForge, number: int, body: str) -> None:
     forge.add(number, *LABELS, ledger.CLAIMED)
-    forge.issues_[number].comments.append(Comment(body, mine=True))
+    forge.comment(number, body)
 
 
 def _block(data: dict[str, object]) -> str:
@@ -875,14 +875,22 @@ def test_the_audit_lists_an_issue_in_two_decision_states(forge: MemoryForge) -> 
     assert (audit.Anomaly.TWO_DECISIONS, '#1') in _found(forge)
 
 
-def test_the_audit_lists_a_claimed_build_with_no_open_pull_request(forge: MemoryForge) -> None:
+def test_the_audit_lists_a_claimed_build_with_no_open_pull_request_and_when_it_was_pushed(
+    forge: MemoryForge, tmp_path: Path
+) -> None:
     forge.add(1, *LABELS)
     forge.add(2, *LABELS)
-    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py'), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='b-one'), 1, serialized.read())
     _ = claim.claim(forge, _dispatch(2, 'tests/test_two.py'), 2, serialized.read())
     forge.pulls_.append(Pull(number=9, body='Closes Aetf/kluster-ops#2', files=frozenset(), by_bot=False))
-    found = {about for anomaly, about in _found(forge) if anomaly is audit.Anomaly.CLAIM_WITHOUT_PULL}
-    assert found == {'#1'}
+    forge.moves['b-one'] = [Update('a' * 40, 'b' * 40, forge.clock.now, mine=True)]
+    [found] = [
+        finding
+        for finding in audit.audit(forge, [], Products(tmp_path))
+        if finding.anomaly is audit.Anomaly.CLAIM_WITHOUT_PULL
+    ]
+    assert found.about == '#1'
+    assert f'{forge.clock.now:%Y-%m-%d %H:%M}' in found.detail
 
 
 def test_the_audit_lists_a_pull_request_naming_no_ledger_issue_and_passes_a_bots(forge: MemoryForge) -> None:

@@ -340,9 +340,10 @@ These references are not provenance, and stay:
 
       mise x uv -- uv run dispatch push <branch>
 
-  pushes a first round, a later one and a fold alike. It refuses a push
-  that carries nothing or takes work off the forge, and says what to do
-  instead. The last line it prints is the full SHA of the head, which a
+  pushes a first round, a later one and a fold alike. **Until the pull
+  request opens, push every commit as it is made**; after that, a round
+  whole. It refuses a push that carries nothing or takes work off the
+  forge, and says what to do instead. The last line it prints is the full SHA of the head, which a
   report names. **No bookmark is moved by hand**: a push after that can
   take a branch's work off the forge and exit zero.
 * **Inside a workspace, git is the workspace's own git worktree**, so it

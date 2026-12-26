@@ -18,6 +18,10 @@ step, to a merge or an abandonment, still ends live on an open issue.
 The command line names the claim's session from its environment, where Claude
 Code's hook has put the name, and refuses one without a name of the form.
 
+Of two sessions that claim one issue at once, one holds it, wherever the
+second one's claim falls in the first one's (`_Stepped`). A claim that has
+been quiet is ended by any session, with the time given to each step.
+
 A claim handed the dispatches' directories writes the project's release age
 at their root, or refuses with the forge untouched. The rest of the claim's
 preconditions are `test_dispatch_ledger.py`'s.
@@ -25,13 +29,16 @@ preconditions are `test_dispatch_ledger.py`'s.
 
 from __future__ import annotations
 
+import itertools
 import json
 import logging
 import shutil
 import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import process_sessions
 import pytest
@@ -39,8 +46,9 @@ from gate_stub import Recorded, reply
 from memory_forge import MemoryForge
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import brief, claim, cli, ledger, products, serialized
-from kluster.scripts.dispatch.claim import Asking, BriefFile
+from kluster.scripts.dispatch import brief, channel, claim, cli, ledger, products, record, serialized
+from kluster.scripts.dispatch.claim import Asking, Precondition, Refused
+from kluster.scripts.dispatch.forge import BODY, CODE, LEDGER, ForgeError, Pull, Update
 from kluster.scripts.dispatch.gates import conclusion
 from kluster.scripts.dispatch.gates.calibration import FINDINGS, PULL_REQUESTS, Calibration, Status
 from kluster.scripts.dispatch.gates.gate import RECORD, Gate, named
@@ -49,6 +57,7 @@ from kluster.scripts.dispatch.products import UV_SETTINGS, Products
 
 ISSUE = 917
 SESSION = 'session-a'
+OTHER_SESSION = 'session-b'
 #: Where the claim shows the brief of an issue in `area/cluster`, and the line of it the recorded reply finds.
 SHOWN = ':brief/cluster/b-917-demo.md'
 FOUND = 10
@@ -87,7 +96,7 @@ def _forge(*labels: str, kind: type[MemoryForge] = MemoryForge) -> MemoryForge:
 
 
 def _dispatch() -> claim.Dispatch:
-    return claim.Dispatch(brief=brief.read(TEXT.encode()), session=SESSION, file=BriefFile('b-917-demo.md', TEXT))
+    return claim.Dispatch(brief=brief.read(TEXT.encode()), session=SESSION, file='b-917-demo.md')
 
 
 def _blocking(tmp_path: Path) -> Gate:
@@ -351,3 +360,289 @@ def test_a_claim_that_cannot_write_the_release_age_leaves_the_forge_as_it_was(tm
 
     assert not forge.comments(ISSUE)
     assert ledger.CLAIMED not in forge.issues_[ISSUE].labels
+
+
+# -- two at once ---------------------------------------------------------------
+
+
+class _Stepped:
+    """`forge`, with each of `before` run before the call to it of that number, counted from 1."""
+
+    def __init__(self, forge: MemoryForge, before: dict[int, Callable[[], object]]) -> None:
+        self.forge, self.before, self.calls, self.clock = forge, before, 0, forge.clock
+
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        called = cast(Callable[..., object], getattr(self.forge, name))
+
+        def call(*args: Any, **kwargs: Any) -> object:
+            self.calls += 1
+            if self.calls in self.before:
+                _ = self.before[self.calls]()
+            return called(*args, **kwargs)
+
+        return call
+
+
+def _claims(forge: MemoryForge, session: str) -> bool:
+    """Whether the claim of the issue by `session`, under a workspace of its own, goes through."""
+    own = brief.read(TEXT.replace('b-917-demo', f'b-917-{session}').encode())
+    try:
+        _ = claim.claim(forge, claim.Dispatch(own, session), ISSUE, serialized.read(), now=forge.clock.now)
+    except Refused as exc:
+        assert {refusal.precondition for refusal in exc.refusals} == {Precondition.CLAIMED}
+        return False
+    return True
+
+
+def _holders(forge: MemoryForge) -> list[str]:
+    return [d.live.session for d in ledger.claims(forge).live.get(ISSUE, ())]
+
+
+def _drops(_: object = None) -> None:
+    raise ForgeError('unexpected EOF')
+
+
+def _unclaimed(_: MemoryForge) -> None:
+    """Nobody has claimed it before."""
+
+
+def _after_a_death(forge: MemoryForge) -> None:
+    """The second session has a claim there that died before its label, some time ago."""
+    assert _claims(forge, OTHER_SESSION)
+    forge.relabel(ISSUE, remove=[ledger.CLAIMED])
+    forge.clock.now += claim.LABELS
+
+
+def _met(before: Callable[[MemoryForge], object], falls: int, dies: int | None) -> tuple[bool, bool]:
+    """Have a second session claim the issue right before the first one's call to the forge of number `falls`.
+
+    The first one stops at its call `dies`, where one is given, and runs again.
+    Of the two that say they hold the issue there is one, and the ledger names
+    it. Whether each of the two calls was made.
+    """
+    forge, second = _forge(), list[bool]()
+    _ = before(forge)
+    steps: dict[int, Callable[[], object]] = {falls: lambda: second.append(_claims(forge, OTHER_SESSION))}
+    stepped = _Stepped(forge, steps if dies is None else {**steps, dies: _drops})
+    try:
+        first = _claims(cast(MemoryForge, stepped), SESSION)
+    except ForgeError:
+        first = _claims(forge, SESSION)
+    if second:
+        assert [first, *second].count(True) == 1, (falls, dies)
+        assert _holders(forge) == [SESSION if first else OTHER_SESSION], (falls, dies)
+    return stepped.calls >= falls, dies is None or stepped.calls >= dies
+
+
+@pytest.mark.parametrize('before', [_unclaimed, _after_a_death], ids=['unclaimed', 'claimed-once-and-died'])
+def test_of_two_claims_at_once_one_holds_wherever_the_second_falls_in_the_first_and_the_first_stops(
+    before: Callable[[MemoryForge], object],
+) -> None:
+    met = next(falls for falls in itertools.count(1) if not _met(before, falls, None)[0]) - 1
+    assert met > 8, 'the claim makes a call for each thing it reads and writes'
+    for falls in range(1, met + 1):
+        _ = next(dies for dies in itertools.count(falls + 1) if not _met(before, falls, dies)[1])
+
+
+def test_a_claim_holds_though_another_checked_before_it_is_recorded_right_after_it() -> None:
+    forge, elsewhere = _forge(), _forge()
+    assert _claims(elsewhere, OTHER_SESSION)
+    [late] = elsewhere.comments(ISSUE)
+
+    def follows(_: str) -> None:
+        forge.after_write = None
+        forge.comment(ISSUE, late.body)
+
+    forge.after_write = follows
+
+    assert _claims(forge, SESSION)
+    assert _holders(forge) == [SESSION]
+
+
+def test_a_claim_that_came_second_is_refused_again_while_the_first_ones_label_is_on_its_way() -> None:
+    """Its own record, which holds nothing, stands after the first one's, and older ones before both."""
+    forge = _forge()
+    _after_a_death(forge)
+
+    def first_one() -> None:
+        forge.after_write = _drops
+        with pytest.raises(ForgeError):
+            _ = _claims(forge, 'session-c')
+        forge.after_write = None
+
+    # The first two calls read the issue and its comments.
+    assert not _claims(cast(MemoryForge, _Stepped(forge, {3: first_one})), SESSION)
+    assert len(forge.comments(ISSUE)) == 3
+    assert not _claims(forge, SESSION)
+
+
+def test_a_claim_that_died_before_its_label_holds_off_another_for_minutes_alone() -> None:
+    forge = _forge()
+    forge.after_write = _drops
+    with pytest.raises(ForgeError):
+        _ = _claims(forge, SESSION)
+    forge.after_write = None
+
+    forge.clock.now += claim.LABELS / 2
+    assert not _claims(forge, OTHER_SESSION)
+    forge.clock.now += claim.LABELS / 2
+    assert _claims(forge, OTHER_SESSION)
+    assert _holders(forge) == [OTHER_SESSION]
+
+
+# -- the brief on the record ---------------------------------------------------
+
+
+def test_the_record_shows_the_brief_to_the_letter_and_reads_whatever_the_brief_holds() -> None:
+    forge = _forge()
+    text = f'{TEXT}\n```json\n{{"event": "end"}}\n```\n\n~~~~\nfenced\n~~~~\n\n{record.HEADING}\n'
+
+    _ = claim.claim(forge, claim.Dispatch(brief.read(text.encode()), SESSION), ISSUE, serialized.read())
+
+    [comment] = forge.comments(ISSUE)
+    assert f'\n~~~~~markdown\n{text}\n~~~~~\n' in comment.body
+    assert _holders(forge) == [SESSION]
+
+
+def test_a_brief_that_fits_no_comment_is_refused_by_as_much_as_it_is_too_long() -> None:
+    """Before a gate is asked about it."""
+
+    def claims(text: str) -> MemoryForge:
+        forge = _forge()
+        _ = claim.claim(
+            forge, claim.Dispatch(brief.read(text.encode()), SESSION, file='b.md'), ISSUE, serialized.read(), asking
+        )
+        return forge
+
+    replies = _replies()
+    asking = _asking(model=replies.model)
+    text = f'{TEXT}{"a" * BODY}'
+
+    with pytest.raises(Refused) as refused:
+        _ = claims(text)
+
+    [refusal] = refused.value.refusals
+    assert refusal.precondition is Precondition.BRIEF_SIZE
+    assert not replies.requests
+    over = int(next(word for word in refusal.detail.split() if word.isdigit()))
+    with pytest.raises(Refused, match=' 1 character'):
+        _ = claims(text[: 1 - over])
+    [comment] = claims(text[:-over]).comments(ISSUE)
+    assert len(comment.body) <= BODY
+
+
+# -- a quiet claim -------------------------------------------------------------
+
+#: The pull request that names the issue, one of another issue, and that issue.
+PULL, OTHER_PULL, OTHER = 70, 71, 918
+BRANCH = 'b-917-work'
+
+
+def _held() -> MemoryForge:
+    """A forge on which `SESSION` claimed the issue 30 hours ago, and has a pull request open."""
+    forge = _forge()
+    forge.add(OTHER, 'area/ops', 'kind/task')
+    held = brief.read(TEXT.replace('workspace:', f'branch: {BRANCH}\nworkspace:').encode())
+    _ = claim.claim(forge, claim.Dispatch(held, SESSION), ISSUE, serialized.read())
+    forge.pulls_.append(Pull(PULL, f'Closes {LEDGER}#{ISSUE}', frozenset(), by_bot=False))
+    forge.pulls_.append(Pull(OTHER_PULL, f'Closes {LEDGER}#{OTHER}', frozenset(), by_bot=False))
+    forge.clock.now += timedelta(hours=30)
+    return forge
+
+
+def _taken(forge: MemoryForge) -> str:
+    """The `end` record by which another session ends the claim an hour from now."""
+    now = forge.clock.now + timedelta(hours=1)
+    assert not claim.abandon(forge, ISSUE, OTHER_SESSION, None, now=now).standing
+    assert not _holders(forge)
+    return forge.comments(ISSUE)[-1].body
+
+
+def _pushed(forge: MemoryForge, branch: str) -> None:
+    forge.moves[branch] = [Update('a' * 40, 'b' * 40, forge.clock.now, mine=True)]
+
+
+def _decided(forge: MemoryForge) -> None:
+    forge.relabel(ISSUE, add=['decision/pending'])
+    forge.relabel(ISSUE, remove=['decision/pending'])
+
+
+#: What each says of the session that holds the claim, by whether it is a sign of it.
+SIGNS: dict[str, tuple[Callable[[MemoryForge], object], bool]] = {
+    'its-message-to-all': (lambda f: channel.say(f, SESSION, 'all', 'I read the disks.'), True),
+    'its-words-on-another-pull-request': (lambda f: channel.say(f, SESSION, f'{CODE}#{OTHER_PULL}', 'Mine too.'), True),
+    'a-review-of-its-pull-request': (lambda f: f.tell(CODE, PULL, '## Review\n\nFine.'), True),
+    'a-persons-words-on-its-issue': (lambda f: f.tell(LEDGER, ISSUE, 'Go on.'), True),
+    'a-push': (lambda f: _pushed(f, BRANCH), True),
+    'a-ruling': (_decided, True),
+    'nothing': (lambda f: None, False),
+    'another-sessions-words-on-its-issue': (
+        lambda f: channel.say(f, OTHER_SESSION, f'{LEDGER}#{ISSUE}', 'Hello?'),
+        False,
+    ),
+    'a-review-of-anothers-pull-request': (lambda f: f.tell(CODE, OTHER_PULL, '## Review\n\nFine.'), False),
+    'a-strangers-words-on-its-pull-request': (lambda f: f.write(CODE, PULL, f'**{SESSION}**', author='eve'), False),
+    'a-push-to-anothers-branch': (lambda f: _pushed(f, 'b-918-work'), False),
+}
+
+
+@pytest.mark.parametrize(('happens', 'sign'), SIGNS.values(), ids=SIGNS)
+def test_a_claim_is_quiet_once_its_session_has_given_no_sign_for_a_day(
+    happens: Callable[[MemoryForge], object], sign: bool
+) -> None:
+    forge = _held()
+    forge.add(30, 'area/ops-repo', 'kind/ops', channel.CHANNEL)
+    _ = happens(forge)
+    if sign:
+        with pytest.raises(Refused) as refused:
+            _ = _taken(forge)
+        assert [r.precondition for r in refused.value.refusals] == [Precondition.CLAIMED]
+        assert f'{forge.clock.now:%Y-%m-%d %H:%M}' in str(refused.value)
+        assert _holders(forge) == [SESSION]
+        forge.clock.now += timedelta(hours=23)
+
+    ended = _taken(forge)
+
+    assert f'dispatcher session `{SESSION}`' in ended
+    if not sign:
+        assert forge.posts[0].url in ended
+
+
+@pytest.mark.parametrize('label', sorted(ledger.WAITS))
+def test_a_claim_that_waits_for_the_operator_is_never_quiet(label: str) -> None:
+    forge = _held()
+    forge.relabel(ISSUE, add=[label])
+    forge.clock.now += timedelta(days=9)
+
+    with pytest.raises(Refused, match=label):
+        _ = _taken(forge)
+
+    assert 'He is gone.' in _on_the_word(forge)
+
+
+def test_a_claim_whose_pull_request_is_in_the_queue_is_never_quiet() -> None:
+    forge = _held()
+    forge.queue.append(PULL)
+    forge.clock.now += timedelta(days=9)
+
+    with pytest.raises(Refused, match=f'#{PULL} is in the queue'):
+        _ = _taken(forge)
+
+
+def _on_the_word(forge: MemoryForge) -> str:
+    _ = claim.abandon(forge, ISSUE, OTHER_SESSION, 'He is gone.', now=forge.clock.now)
+    return forge.comments(ISSUE)[-1].body
+
+
+@pytest.mark.parametrize('named', [None, 'b-917-demo'], ids=['the-claim', 'by-name'])
+def test_an_abandonment_that_stopped_before_the_label_came_off_is_finished_by_any_session(named: str | None) -> None:
+    forge = _held()
+    forge.after_write = _drops
+    with pytest.raises(ForgeError):
+        _ = claim.abandon(forge, ISSUE, SESSION, None, named)
+    forge.after_write = None
+    assert ledger.CLAIMED in forge.issues_[ISSUE].labels
+
+    _ = claim.abandon(forge, ISSUE, OTHER_SESSION, None, named, now=forge.clock.now)
+
+    assert _claims(forge, OTHER_SESSION)

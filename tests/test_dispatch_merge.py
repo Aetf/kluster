@@ -19,7 +19,7 @@ import pinned_tools
 import pytest
 from memory_forge import BODY, RUN, TAKES, Remote, RemoteForge, cloned, repositories, run
 
-from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, merge, prcheck, ready, record, train
+from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, merge, prcheck, ready, record, signs, train
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Comment, PullRequest
 from kluster.scripts.dispatch.merge import Asked, Jj, NoWord
@@ -325,9 +325,10 @@ def test_a_rerun_leaves_open_the_issue_a_refs_design_left_open(
 
     world.landed()
     assert world.forge.issue(ISSUE).open
-    assert [c.body for c in world.forge.comments(ISSUE) if 'What remains:' in c.body] == [
-        f'{world.forge.requests[PULL].url} merged, and leaves this issue open. What remains: the rest'
-    ]
+    [said] = [c for c in world.forge.comments(ISSUE) if 'What remains:' in c.body]
+    assert said.body.endswith('merged, and leaves this issue open. What remains: the rest')
+    # So `dispatch listen` tells no session of its own landing.
+    assert signs.address(said)[0] == SESSION
 
 
 def test_a_close_out_told_what_remains_says_that_and_not_what_the_ready_record_does(
@@ -1128,6 +1129,72 @@ def test_a_close_out_that_dies_after_any_write_is_finished_by_another_session_wi
     _ = world.merge()
     world.landed()
     assert not built.exists() and world.forge.comments(ISSUE) == before
+
+
+def _shown(comment: Comment) -> str:
+    """The brief that a claim's record shows, copied out of the comment as a reader does."""
+    opened = comment.body.partition('~~~markdown\n')[2]
+    return opened.partition('\n~~~\n')[0]
+
+
+def test_a_reviewed_pull_request_is_handed_over_and_landed_from_the_forge_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review was dispatched by the session that let go, and is of the head."""
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reviewed)
+    claimed = _shown(world.forge.comments(ISSUE)[0])
+    _ = claim.abandon(world.forge, ISSUE, SESSION, None, note='reviewed, and not queued')
+
+    taken = claim.Dispatch(brief.read(claimed.encode()), ELSEWHERE)
+    _ = claim.claim(world.forge, taken, ISSUE, frozenset({'AGENTS.md'}))
+    _ = world.merge(repository=Jj(cloned(world.remote, 'elsewhere')), session=ELSEWHERE)
+
+    assert 'reviewed, and not queued' in _ended_by(world, SESSION)
+    assert world.forge.requests[PULL].state == 'MERGED'
+    assert not world.dispatches()
+
+
+def _ended_by(world: World, session: str) -> str:
+    """The body of the one `end` record of `session`."""
+    [ended] = [
+        c.body
+        for c in world.forge.comments(ISSUE)
+        if (read := record.parse(ISSUE, c)) is not None and (read.event, read.session) == (record.Event.END, session)
+    ]
+    return ended
+
+
+def test_work_goes_on_under_another_branch_from_a_copy_while_the_old_one_stands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """dispatch.md §2.1: a review has read the old head, whose pull request is closed, and nobody deletes its branch."""
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reviewed)
+    _ = claim.abandon(world.forge, ISSUE, SESSION, None)
+    world.forge.requests[PULL] = replace(world.forge.requests[PULL], state='CLOSED')
+    there, branch = cloned(world.remote, 'elsewhere'), 'b-917-goes-on'
+    _ = run(there, 'jj', 'duplicate', f'main@origin..{BRANCH}@origin', '--onto', 'main@origin')
+    _ = run(there, 'jj', 'new', 'heads(~::remote_bookmarks() ~ empty())', '-m', 'the rest of it')
+    _ = (there / 'rest.txt').write_text('the rest\n')
+    _ = run(there, 'jj', 'git', 'push', '--named', f'{branch}=@')
+    head = world.remote.ref(branch)
+    front = f'issue: {ISSUE}\ndone: It lands.\nworkspace: b-917-on\ncloses: true\nbranch: {branch}\n'
+    for role in ('role: builder\nowned: [work.txt, rest.txt]', f'role: review\nowned: []\npr: {PULL + 1}'):
+        taken = _brief(tmp_path, f'---\n{front}{role}\n---\n')
+        _ = claim.claim(world.forge, claim.Dispatch(taken, ELSEWHERE), ISSUE, frozenset({'AGENTS.md'}))
+    review = Comment(f'## Review\n\nReviewed head: `{head}`.', mine=True)
+    old = world.forge.requests[PULL]
+    world.forge.requests[PULL + 1] = replace(old, number=PULL + 1, state='OPEN', branch=branch, comments=(review,))
+
+    merge.queue(world.forge, Jj(there), Asked.of(PULL + 1, head), ELSEWHERE)
+    wait = world.forge.clock.wait()
+    assert not train.land(world.forge, Jj(there), ELSEWHERE, wait=wait, built=world.built, rules={})
+
+    main = world.remote.ref('main')
+    assert run(world.remote.bare, 'git', 'show', f'{main}:work.txt') == 'the work\n'
+    assert run(world.remote.bare, 'git', 'show', f'{main}:rest.txt') == 'the rest\n'
+    assert world.remote.ref(BRANCH) == world.reviewed
 
 
 def _an_edit(workspace: Path) -> None:

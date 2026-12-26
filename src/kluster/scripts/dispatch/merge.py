@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Protocol, Self
 
 from . import hooks, ledger, prbody, products, ready, record
-from .brief import FrontMatter, Role
+from .brief import FrontMatter
 from .claim import Precondition, Refusal, Refused, refuse_blank_word
 from .forge import (
     ACTIONS,
@@ -58,7 +58,6 @@ from .forge import (
     ForgeError,
     PullForge,
     PullRequest,
-    Update,
     run_local,
     said,
 )
@@ -180,10 +179,6 @@ class MergeForge(PullForge, Protocol):
 
     def accounts(self, commit: str) -> tuple[str, str]:
         """The logins of the author and the committer of `commit`, each empty where the forge knows no account of theirs."""
-        ...
-
-    def updates(self, branch: str = MAIN) -> list[Update]:
-        """The latest moves of `branch`, the latest first, as many as one listing holds."""
         ...
 
     def label_pull(self, number: int, label: str) -> None:
@@ -606,14 +601,10 @@ class Thread:
 
 
 def _undispatched(dispatch: Dispatched, pull: PullRequest) -> Refusal | None:
-    """The refusal when no review of the pull request is dispatched."""
-    if any(
-        r.front is not None and r.front.role is Role.REVIEW and r.front.pr == pull.number
-        for d in dispatch.ending
-        for r in d.records
-    ):
+    """The refusal when no review of the pull request was dispatched."""
+    if dispatch.reviewed:
         return None
-    return Refusal(Precondition.REVIEW, f'no review of #{pull.number} is dispatched on #{dispatch.issue.number} (§3)')
+    return Refusal(Precondition.REVIEW, f'no review of #{pull.number} was dispatched on #{dispatch.issue.number} (§3)')
 
 
 def _unread(pull: PullRequest, head: str) -> Refusal | None:
@@ -746,7 +737,12 @@ def _by_dispatch(forge: MergeForge, pull: PullRequest, dispatch: Dispatched, sta
     if dispatch.ended:
         refusals.append(Refusal(Precondition.NOT_HELD, f'the dispatch on #{issue} that opened #{number} has ended'))
     elif holder != stands.session:
-        refusals.append(Refusal(Precondition.NOT_HELD, f'#{issue} is claimed by dispatcher session {holder}'))
+        refusals.append(
+            Refusal(
+                Precondition.NOT_HELD,
+                f'#{issue} is claimed by dispatcher session {holder} (dispatch.md §2.1, "Taking over")',
+            )
+        )
     refusals += _lacking(dispatch, stands)
     refusals += [_refusal(pull, dispatch, standing) for standing in _standing(forge, pull, dispatch)]
     refusals += [
@@ -977,7 +973,7 @@ def close_out(
         merged = f'{pull.url} merged, and leaves this issue open.'
         if not said(forge, number, merged):
             log.info('commenting on #%d what remains', number)
-            forge.comment(number, f'{merged} {REMAINS} {stands.remains}')
+            forge.comment(number, f'**{session}**\n\n{merged} {REMAINS} {stands.remains}')
     ending = to_end(dispatch)
     if ending:
         log.info('posting the end record on #%d for %s', number, '; '.join(map(str, ending)))

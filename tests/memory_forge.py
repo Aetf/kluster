@@ -121,6 +121,8 @@ class MemoryForge:
     relabels: list[Relabeled] = field(default_factory=list[Relabeled])
     #: When each comment that was edited was last, by its id.
     edited: dict[int, datetime] = field(default_factory=dict[int, datetime])
+    #: Each move of a branch, `main`'s among them, the latest first.
+    moves: dict[str, list[Update]] = field(default_factory=dict[str, list[Update]])
     #: How long after an issue was filed the listing by label lacks it, in seconds, and when each was filed.
     late: float = 0
     filed: dict[int, datetime] = field(default_factory=dict[int, datetime])
@@ -265,6 +267,9 @@ class MemoryForge:
             raise Gone('Not Found (HTTP 404)')
         return self.requests[number]
 
+    def updates(self, branch: str = MAIN) -> list[Update]:
+        return list(self.moves.get(branch, []))
+
     def queued(self) -> list[int]:
         return list(self.queue)
 
@@ -396,8 +401,6 @@ class RemoteForge(MemoryForge):
     #: Called once, as an `end` record has been posted: another claim landing while the merge closes out.
     after_end: Callable[[], object] | None = None
     closed: list[str] = field(default_factory=list[str])
-    #: Each move of a branch, `main`'s among them, the latest first.
-    moves: dict[str, list[Update]] = field(default_factory=dict[str, list[Update]])
     started: list[_Started] = field(default_factory=list[_Started])
     chain: list[_Chained] = field(default_factory=list[_Chained])
     deploying: float = 0
@@ -572,9 +575,6 @@ class RemoteForge(MemoryForge):
 
     def merges(self) -> list[tuple[int, str]]:
         return [(number, pull.landed) for number, pull in self.requests.items() if pull.state == 'MERGED']
-
-    def updates(self, branch: str = MAIN) -> list[Update]:
-        return list(self.moves.get(branch, []))
 
     def comment(self, number: int, body: str) -> None:
         ends = body.startswith(record.HEADING) and '"event": "end"' in body

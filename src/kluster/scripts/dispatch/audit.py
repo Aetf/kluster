@@ -36,7 +36,8 @@ class Anomaly(enum.StrEnum):
     #: An issue whose record comments do not read.
     RECORD_UNREADABLE = 'record-unreadable'
     #: A claimed build with no open pull request that closes or refers to its
-    #: issue: a dispatch still building, or one that died (dispatch.md §4.2).
+    #: issue: one still building, or one that died, which the last push of its
+    #: branch tells apart (dispatch.md §1.2, §4.2).
     CLAIM_WITHOUT_PULL = 'claim-without-pull'
     #: A merged pull request that carries `merge-ready` still, which comes off
     #: once its close-out is done (dispatch.md §2.1).
@@ -139,7 +140,19 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
         elif not live:
             findings.append(Finding(Anomaly.CLAIM_WITHOUT_RECORD, f'#{number}', f'carries `{ledger.CLAIMED}`'))
         elif building and number not in referenced:
-            findings.append(Finding(Anomaly.CLAIM_WITHOUT_PULL, f'#{number}', 'is claimed for a build'))
+            branches = sorted({d.name.branch for d in live if d.name.branch is not None})
+            pushed = [
+                f'`{b}` was pushed last at {moves[0].at:%Y-%m-%d %H:%M} UTC'
+                for b in branches
+                if (moves := forge.updates(b))
+            ]
+            findings.append(
+                Finding(
+                    Anomaly.CLAIM_WITHOUT_PULL,
+                    f'#{number}',
+                    f'is claimed for a build, with no pull request open: {", ".join(pushed) or "nothing of it is pushed"}',
+                )
+            )
         findings += [
             Finding(Anomaly.OPERATOR_WORD, f'#{number}', f'past {"; ".join(r.waiver.passed)}: {r.waiver.quote!r}')
             for d in live

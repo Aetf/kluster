@@ -19,6 +19,11 @@ KIND = 'kind/'
 #: The family whose labels are the states of a decision (dispatch.md §4.1).
 DECISION = 'decision/'
 
+#: An issue that waits for a step only the operator can take.
+OPERATOR = 'operator/action'
+#: What an issue carries while its claim waits for the operator.
+WAITS = frozenset({f'{DECISION}pending', OPERATOR})
+
 #: What a dispatcher session's name is made of (dispatch.md §2.1), as a pattern.
 SESSION = '[A-Za-z0-9_-]+'
 

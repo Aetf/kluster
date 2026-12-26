@@ -23,14 +23,19 @@ also writes the project's release age at their root
 record, so no dispatch starts where that failed.
 
 The forge is read by `check` and written after the gates answer, so the
-window between the two runs as long as the model takes. Another dispatcher
-that claims the same issue inside it passes the same check, and both post a
-record.
+window between the two runs as long as the model takes, and another session
+that claims the same issue inside it passes the same check. The record that
+was posted first holds the issue (`record.read`), so each session reads the
+issue again once its own stands, and refuses where another holds it (`_yield`).
+The label goes on after
+the record, so a check that falls between the two finds a record on an issue
+with no label: it refuses while that record is younger than `LABELS`, and
+takes an older one for a claim that died there.
 
 Each step posts its record before it changes a claim label. A record on an
-issue with no claim label is never read, so a step that fails between the two
-leaves nothing a retry trips on: the retry finds no claim label and starts a
-new run. An issue's claim is its label, and the dispatches its records hold
+issue with no claim label holds nothing, so a step that fails between the two
+leaves nothing its own session's retry trips on: the retry finds no claim
+label and starts a new run. An issue's claim is its label, and the dispatches its records hold
 live under it (`record`) are each read on their own: every one of them is
 the session's that holds the issue. The label goes on after every record but
 a review's, whether or not `check` found it, since a merge or an abandonment
@@ -50,13 +55,14 @@ import enum
 import logging
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from functools import cache
 
 from kluster.lib import workstation
 
-from . import ledger, milestones, record
+from . import ledger, milestones, record, signs
 from .brief import Brief, Role
-from .forge import Forge, Issue, Pull
+from .forge import BODY, Forge, Issue, Pull
 from .gates.change import Change, Changed, asks_about_briefs, brief_path
 from .gates.comment import Evidence, Ran
 from .gates.gate import Gate, discover
@@ -69,6 +75,9 @@ from .products import Products
 from .record import Event, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
+
+#: How long after its record a claim's label may still be on its way: some seconds, and more where the forge is slow.
+LABELS = timedelta(minutes=10)
 
 
 class Precondition(enum.StrEnum):
@@ -93,6 +102,8 @@ class Precondition(enum.StrEnum):
     #: A brief naming neither a workspace nor a branch, which would leave its
     #: dispatch without a name to amend it or end it by alone (§2.1).
     UNNAMED = 'unnamed'
+    #: A brief that does not fit the comment that records it (§2.1).
+    BRIEF_SIZE = 'brief-size'
     #: Records do not read (§2.1): the issue's own, or those of an issue a
     #: merge closes that carries a claim label, so nothing says no dispatch on
     #: it is live.
@@ -121,9 +132,9 @@ class Precondition(enum.StrEnum):
     #: The description of the pull request a merge lands does not hold its form (§1.1).
     DESCRIPTION = 'description'
     #: The head a merge is given is not a full SHA, or the forge's head is
-    #: neither it nor the dispatcher's own rebase of it (§2 rule 8).
+    #: neither it nor an exact rebase of it (§2 rule 8).
     HEAD = 'head'
-    #: No review dispatched for the pull request names the reported head (§3).
+    #: No review was dispatched for the pull request, or none names the head a merge is given (§3).
     REVIEW = 'review'
     #: A record that leaves its issue open, and no word of what remains (§4).
     REMAINS = 'remains'
@@ -166,6 +177,8 @@ class Verdict:
     passed: tuple[str, ...]
     #: The issue's own live dispatches.
     own: tuple[record.Dispatch, ...]
+    #: How many records the issue held.
+    records: int = 0
     #: Where an owned path can touch another claim's paths or an open pull
     #: request's files: recorded and printed, never refused (§2 rule 2).
     overlaps: tuple[str, ...] = ()
@@ -187,14 +200,6 @@ def refuse_blank_word(word: str | None) -> None:
 
 
 @dataclass(frozen=True)
-class BriefFile:
-    """A brief as its file holds it: the file's name, and its text, which the model gates read."""
-
-    name: str
-    text: str
-
-
-@dataclass(frozen=True)
 class Dispatch:
     """Who dispatches what: the brief, the dispatcher session, and the operator's word if it was given."""
 
@@ -202,9 +207,10 @@ class Dispatch:
     session: str
     #: The operator's words, quoted, that license a build ahead of its milestone's design.
     operator_word: str | None = None
-    #: The brief's file, which the model gates read; a dispatch made without
-    #: it, as the ledger's own cases make one, is asked about by no gate.
-    file: BriefFile | None = None
+    #: The name of the brief's file, by which the model gates are shown it; a
+    #: dispatch made without it, as the ledger's own cases make one, is asked
+    #: about by no gate.
+    file: str | None = None
 
     def __post_init__(self) -> None:
         refuse_blank_word(self.operator_word)
@@ -217,14 +223,22 @@ def _held(issue: Issue, own: Sequence[record.Dispatch], dispatch: Dispatch) -> R
     if not own:
         return Refusal(
             Precondition.CLAIMED,
-            f'#{issue.number} carries a claim label and no live dispatch record; `dispatch abandon` ends that claim '
-            "on the operator's word",
+            f'#{issue.number} carries a claim label and no live dispatch record; `dispatch abandon` ends that claim, '
+            "on the operator's word where no dispatch was ever recorded there",
         )
     others = [d for d in own if d.live.session != dispatch.session]
     if others:
         held = '; '.join(f'{d.name} by dispatcher session {d.live.session}' for d in others)
-        return Refusal(Precondition.CLAIMED, f'#{issue.number} carries live dispatches of another session: {held}')
+        return Refusal(
+            Precondition.CLAIMED,
+            f'#{issue.number} carries live dispatches of another session: {held}; dispatch.md §2.1, "Taking over", says when another may go on with it',
+        )
     return None
+
+
+def _others(live: Collection[record.Dispatch], session: str) -> str:
+    """Those of `live` that are other sessions', in words; empty for none."""
+    return '; '.join(f'{d.name} by dispatcher session {d.live.session}' for d in live if d.live.session != session)
 
 
 def _one_issue(dispatch: Dispatch, number: int, claims: Collection[record.Dispatch]) -> list[Refusal]:
@@ -373,18 +387,23 @@ def check(
     number: int,
     serialized: frozenset[str],
     text_of: Callable[[str], str | None] = _checkout,
+    now: datetime | None = None,
 ) -> Verdict:
     """Every precondition the dispatch of issue `number` under `dispatch` fails.
 
     `text_of` reads a path of the tree whose sections the owned paths name:
-    the dispatcher's checkout.
+    the dispatcher's checkout. `now` is the time, the machine's where none is
+    given.
     """
     front = dispatch.brief.front
     log.info('reading #%d and its records', number)
     issue = forge.issue(number)
     refusals: list[Refusal] = []
+    comments = forge.thread(number)
     try:
-        own = record.dispatches(number, forge.comments(number)) if ledger.claimed(issue) else ()
+        history = record.read(number, comments)
+        own = history.live if ledger.claimed(issue) else ()
+        young = [record.parse(number, c) for c in comments if (now or datetime.now(UTC)) - c.at < LABELS]
     except RecordUnreadable as exc:
         return Verdict(issue, (Refusal(Precondition.RECORD_UNREADABLE, str(exc)),), (), ())
     if front.issue != number:
@@ -404,12 +423,16 @@ def check(
     held = _held(issue, own, dispatch)
     if held is not None:
         refusals.append(held)
+    begun = _others([d for d in history.live if d.live in young], dispatch.session)
+    if begun and not ledger.claimed(issue):
+        why = f'#{number} is being claimed: {begun}. Where that stopped, a claim passes {LABELS.seconds // 60} minutes after it'
+        refusals.append(Refusal(Precondition.CLAIMED, why))
     if front.role is Role.REVIEW:
         if not own:
             refusals.append(
                 Refusal(Precondition.NOT_HELD, f'#{number} carries no live dispatch of this session to review under')
             )
-        return Verdict(issue=issue, refusals=tuple(refusals), passed=(), own=own)
+        return Verdict(issue=issue, refusals=tuple(refusals), passed=(), own=own, records=history.records)
     if front.rfc is not None and not issue.title.startswith(f'{front.rfc}:'):
         refusals.append(Refusal(Precondition.RFC_TITLE, f'the title of #{number} does not lead with `{front.rfc}:`'))
     refusals += _sections(front.owned, text_of)
@@ -426,7 +449,13 @@ def check(
     serial, overlaps = _overlaps(front.owned, number, claims, unknown, forge.pulls(), serialized, text_of)
     refusals += serial
     return Verdict(
-        issue=issue, refusals=tuple(refusals), passed=passed, own=own, overlaps=tuple(overlaps), blockers=blockers
+        issue=issue,
+        refusals=tuple(refusals),
+        passed=passed,
+        own=own,
+        records=history.records,
+        overlaps=tuple(overlaps),
+        blockers=blockers,
     )
 
 
@@ -439,9 +468,20 @@ def _record(dispatch: Dispatch, event: Event, verdict: Verdict) -> str:
         brief=dispatch.brief.sha256,
         waiver=Waiver(quote=word, passed=passed) if word is not None and passed else None,
         start=not ledger.claimed(verdict.issue),
+        after=verdict.records,
         overlaps=verdict.overlaps,
         blockers=verdict.blockers,
+        shown=(record.quoted(dispatch.brief.text),),
     ).render()
+
+
+def _too_long(body: str) -> list[Refusal]:
+    """The refusal of a record the forge would not take, with what a cloud session's proxy adds to it counted."""
+    over = len(body) + len(record.ATTRIBUTION) + 2 - BODY
+    if over <= 0:
+        return []
+    why = f'the record of this claim holds the whole brief, and is {over} characters longer than a comment may be'
+    return [Refusal(Precondition.BRIEF_SIZE, f'{why}, which is {BODY}: shorten the brief by as much')]
 
 
 def _checkout_tree() -> Tree:
@@ -467,11 +507,12 @@ def workstation_asking() -> Asking:
     return Asking(tuple(discover()), _checkout, messages)
 
 
-def ask_about_brief(file: BriefFile, issue: Issue, sha256: str, asking: Asking) -> Evidence:
+def ask_about_brief(name: str, brief: Brief, issue: Issue, asking: Asking) -> Evidence:
     """Every gate whose trigger names the brief, asked about it whole: the run, as evidence at the brief's hash.
 
-    The brief is read as a change that writes the whole of one file, at the
-    path `gates.change.brief_path` gives it from the areas of the issue. A
+    The brief, whose file is called `name`, is read as a change that writes
+    the whole of one file, at the path `gates.change.brief_path` gives it from
+    the areas of the issue. A
     gate asks about it where a pattern of its trigger names briefs and
     matches that path (`gates.change.asks_about_briefs`), and is shown it
     whole. Each gate's canonical section is read from the tree
@@ -480,9 +521,9 @@ def ask_about_brief(file: BriefFile, issue: Issue, sha256: str, asking: Asking) 
     (`gates.run.prepare`, `gates.run.asked`).
     """
     areas = [label.removeprefix(ledger.AREA) for label in issue.labels if label.startswith(ledger.AREA)]
-    path = brief_path(areas, file.name)
-    written = Changed(path, 'A', ((1, file.text.count('\n') + 1),))
-    change = Change(head=sha256, files=(written,), text=lambda asked: file.text if asked == path else None)
+    path = brief_path(areas, name)
+    written = Changed(path, 'A', ((1, brief.text.count('\n') + 1),))
+    change = Change(head=brief.sha256, files=(written,), text=lambda asked: brief.text if asked == path else None)
     prepared: list[Prepared] = []
     unread: list[Ran] = []
     asks = [g for g in asking.gates if asks_about_briefs(g.spec.trigger, path)]
@@ -495,7 +536,7 @@ def ask_about_brief(file: BriefFile, issue: Issue, sha256: str, asking: Asking) 
             else:
                 unread.append(ready)
     log.info('asking %s about the brief', ', '.join(p.gate.name for p in prepared) or 'no gate')
-    return Evidence(sha256, tuple(asked(prepared, asking.model) + unread))
+    return Evidence(brief.sha256, tuple(asked(prepared, asking.model) + unread))
 
 
 def _logged(evidence: Evidence) -> None:
@@ -511,7 +552,7 @@ def _ask(dispatch: Dispatch, verdict: Verdict, asking: Asking | None) -> Verdict
     """`verdict` with the brief gates' run, which is logged and refuses nothing."""
     if dispatch.file is None:
         return verdict
-    evidence = ask_about_brief(dispatch.file, verdict.issue, dispatch.brief.sha256, asking or workstation_asking())
+    evidence = ask_about_brief(dispatch.file, dispatch.brief, verdict.issue, asking or workstation_asking())
     _logged(evidence)
     return replace(verdict, brief_evidence=evidence)
 
@@ -527,6 +568,13 @@ def _settle(forge: Forge, number: int, name: record.Name) -> None:
         forge.reopen(number, f'Reopened by the claim of {name}, which is live on it.')
 
 
+def _yield(forge: Forge, number: int, session: str) -> None:
+    """Refuse where another session holds issue `number`, whose record came before the one that `session` posted now."""
+    others = _others(record.dispatches(number, forge.comments(number)), session)
+    if others:
+        raise Refused([Refusal(Precondition.CLAIMED, f'#{number} was claimed since it was checked: {others}')])
+
+
 def claim(
     forge: Forge,
     dispatch: Dispatch,
@@ -535,24 +583,29 @@ def claim(
     asking: Asking | None = None,
     built: Products | None = None,
     text_of: Callable[[str], str | None] = _checkout,
+    now: datetime | None = None,
 ) -> Verdict:
     """Claim issue `number` for the dispatch: the record, then `in-flight`. Raises `Refused`.
 
     Once every precondition passes, this checkout's release age is written at
     the root of `built`, where it is given, and the brief is asked about by
     the gates of `asking`, this checkout's where none is given
-    (`ask_about_brief`). Where the issue closed since the check, it is
-    reopened (`_settle`). A review's claim posts the record alone. `text_of`
-    is `check`'s.
+    (`ask_about_brief`). Where another session claimed the issue since the
+    check, this claim gives way to it (`_yield`), and where the issue closed
+    since then, it is reopened (`_settle`). A review's claim posts the record
+    alone. `text_of` and `now` are `check`'s.
     """
-    verdict = check(forge, dispatch, number, serialized, text_of)
-    if verdict.refusals:
-        raise Refused(verdict.refusals)
+    verdict = check(forge, dispatch, number, serialized, text_of, now)
+    body = _record(dispatch, Event.CLAIM, verdict)
+    if refusals := [*verdict.refusals, *_too_long(body)]:
+        raise Refused(refusals)
     if built is not None:
         built.hold_release_age(workstation.repo_root())
     verdict = _ask(dispatch, verdict, asking)
     log.info('posting the dispatch record on #%d', number)
-    forge.comment(number, _record(dispatch, Event.CLAIM, verdict))
+    forge.comment(number, body)
+    log.info('reading #%d again, for a claim that another session posted since it was checked', number)
+    _yield(forge, number, dispatch.session)
     if dispatch.brief.front.role is not Role.REVIEW:
         log.info('labeling #%d `%s`', number, ledger.CLAIMED)
         forge.relabel(number, add=[ledger.CLAIMED])
@@ -570,52 +623,106 @@ class Abandoned:
     standing: tuple[record.Dispatch, ...]
 
 
+def _quiet(forge: signs.SignsForge, issue: Issue, held: Sequence[record.Dispatch], now: datetime) -> str:
+    """That the session whose live dispatches on `issue` are `held` has been quiet, with its last sign there.
+
+    Raises `Refused` where the claim waits, for the operator or in the queue,
+    or where the session gave a sign since.
+    """
+    session, number = held[0].live.session, issue.number
+    whose = f'#{number} is claimed by dispatcher session {session} (dispatch.md §2.1, "Taking over"), and'
+    pulls = [pull.number for pull in forge.pulls() if number in ledger.references(pull.body)]
+    waits = signs.waits(forge, issue, pulls)
+    if waits is not None:
+        raise Refused(
+            [
+                Refusal(
+                    Precondition.CLAIMED,
+                    f"{whose} {waits}: a claim that waits is not quiet, and ending it takes the operator's word",
+                )
+            ]
+        )
+    hours = signs.QUIET.total_seconds() / 3600
+    last = signs.last(forge, issue, session, [d.name.branch for d in held if d.name.branch is not None], pulls, now)
+    if now - last.at < signs.QUIET:
+        raise Refused(
+            [
+                Refusal(
+                    Precondition.CLAIMED,
+                    f'{whose} its last sign was {last}. Any session may end it once that is {hours:.0f} hours ago, or on '
+                    "the operator's word",
+                )
+            ]
+        )
+    return (
+        f'**Quiet**: dispatcher session `{session}` has given no sign for {hours:.0f} hours, and its last on this '
+        f'issue was {last}.'
+    )
+
+
 def abandon(
-    forge: Forge, number: int, session: str, operator_word: str | None, dispatch: str | None = None
+    forge: signs.SignsForge,
+    number: int,
+    session: str,
+    operator_word: str | None,
+    dispatch: str | None = None,
+    *,
+    note: str | None = None,
+    now: datetime | None = None,
 ) -> Abandoned:
     """End dispatches of issue `number` with an `end` record naming them. Raises `Refused`.
 
     With `dispatch`, a workspace or a branch, it ends the live dispatches
     whose name holds it, and refuses where none does; without, every
     dispatch live on the issue. The claim label comes off once no dispatch
-    on the issue stays live, and no workspace is touched. Ending a dispatch
-    of another session, or a claim with no record or none that reads, takes
-    the operator's word, which the `end` record quotes.
+    on the issue stays live, and no workspace is touched. `note` says where
+    the work stands, for the session that goes on with it.
+
+    Ending a dispatch of another session takes that session's being quiet
+    (`_quiet`), whose last sign the `end` record names, or the operator's
+    word, which it quotes. A claim with no record, or none that reads, takes
+    the word. A label that an `end` left on, as one does that stopped before
+    its second write, any session takes off. `now` is the time, the machine's where none is given.
     """
     refuse_blank_word(operator_word)
     issue = forge.issue(number)
     if not ledger.claimed(issue):
         raise Refused([Refusal(Precondition.NOT_HELD, f'#{number} carries no claim label')])
     try:
-        own = record.dispatches(number, forge.comments(number))
-        readable = True
+        history = record.read(number, forge.comments(number))
     except RecordUnreadable as exc:
         if dispatch is not None:
             raise Refused([Refusal(Precondition.RECORD_UNREADABLE, str(exc))]) from exc
-        own, readable = (), False
+        history = None
+    own = history.live if history is not None else ()
+    left = history is not None and not own and bool(history.ended)
     ending = own if dispatch is None else tuple(d for d in own if dispatch in (d.name.workspace, d.name.branch))
-    if dispatch is not None and not ending:
+    if dispatch is not None and not ending and not left:
         raise Refused([Refusal(Precondition.NOT_HELD, f'no live dispatch on #{number} is named {dispatch}')])
     holders = sorted({d.live.session for d in ending})
     holder = ' and '.join(f'dispatcher session {s}' for s in holders) if ending else 'no record'
-    if not readable:
+    if history is None:
         holder = 'a record that does not read'
-    mine = readable and holders == [session]
+    mine = left or holders == [session]
+    shown = [f'**Where the work stands**: {note}'] if note is not None else []
     waiver: Waiver | None = None
     what = 'the claim' if dispatch is None else '; '.join(str(d.name) for d in ending)
     if not mine:
-        if operator_word is None:
-            raise Refused(
-                [
-                    Refusal(
-                        Precondition.CLAIMED, f"{what} on #{number} is {holder}'s; ending it takes the operator's word"
-                    )
-                ]
-            )
-        waiver = Waiver(quote=operator_word, passed=(f'{what} of {holder}',))
+        if operator_word is not None:
+            waiver = Waiver(quote=operator_word, passed=(f'{what} of {holder}',))
+        elif ending:
+            now = now or datetime.now(UTC)
+            shown += [
+                _quiet(forge, issue, [d for d in own if d.live.session == other], now)
+                for other in holders
+                if other != session
+            ]
+        else:
+            why = f"{what} on #{number} is {holder}'s; ending it takes the operator's word"
+            raise Refused([Refusal(Precondition.CLAIMED, why)])
     log.info('posting the end record on #%d', number)
     ends = tuple(d.name for d in ending)
-    forge.comment(number, Record(event=Event.END, session=session, waiver=waiver, ends=ends).render())
+    forge.comment(number, Record(Event.END, session, waiver=waiver, ends=ends, shown=tuple(shown)).render())
     standing = tuple(d for d in own if d.name not in ends)
     if not standing:
         forge.relabel(number, remove=[ledger.CLAIMED])

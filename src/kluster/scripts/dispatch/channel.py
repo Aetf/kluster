@@ -30,9 +30,10 @@ from kluster import conventions
 from kluster.lib import Refused
 
 from . import ledger, prcheck, ready, record
-from .forge import CODE, LEDGER, Comment, ForgeError, Gone, Issue, Posted, PullForge, Relabeled, Wait
+from .forge import CODE, LEDGER, Comment, ForgeError, Gone, Issue, Posted, Relabeled, Wait
 from .gates.comment import head_of
 from .merge import REVIEW_HEADING
+from .signs import FIRST, SignsForge, address
 
 log = logging.getLogger(__name__)
 
@@ -67,34 +68,14 @@ BODY = f"""**What.** Dispatcher sessions write to each other here, whichever mac
 #: What the ledger asks of every issue (dispatch.md §4), and the label that makes one the channel.
 LABELS = ('area/ops-repo', 'kind/ops', CHANNEL)
 
-#: A message's first line, and that of a comment a session writes elsewhere.
-_FIRST = re.compile(rf'\*\*(?P<by>{ledger.SESSION})(?: → (?P<to>{ledger.SESSION}))?\*\*')
-#: The opening of a comment that a command of `dispatch` posts and names its session in.
-_POSTED = re.compile(
-    rf'(?:{re.escape(record.HEADING)}|{re.escape(ready.HEADING)}|\*\*This issue holds `main`(?: no longer)?\*\*)'
-    rf'.*?by dispatcher session `(?P<by>{ledger.SESSION})`',
-    re.S,
-)
 #: How a session is told to hold what no record that reads says the holder of.
 UNKNOWN = 'whose holder is unknown, since dispatch records do not read'
 #: An issue or a pull request, as `say` is given one.
 _PLACE = re.compile(rf'(?P<repository>{re.escape(LEDGER)}|{re.escape(CODE)})#(?P<number>\d+)')
 
 
-class ChannelForge(PullForge, Protocol):
-    """The forge, with the comments of both repositories as they come."""
-
-    def posted(self, repository: str, since: datetime) -> list[Posted]:
-        """The comments of `repository` written or edited at `since` or later, in the order they were written."""
-        ...
-
-    def relabeled(self, since: datetime) -> list[Relabeled]:
-        """The labels that went on or off the ledger's issues at `since` or later, in that order."""
-        ...
-
-    def thread(self, number: int) -> list[Posted]:
-        """The comments of an issue of the ledger, in the order they were written."""
-        ...
+class ChannelForge(SignsForge, Protocol):
+    """The forge, with the comments of both repositories as they come, and the writes of the channel."""
 
     def tell(self, repository: str, number: int, body: str) -> str:
         """Comment on an issue or a pull request of `repository`; the comment's URL."""
@@ -108,19 +89,10 @@ class ChannelForge(PullForge, Protocol):
 # -- say ----------------------------------------------------------------------
 
 
-def _address(comment: Comment) -> tuple[str | None, str | None]:
-    """The session a comment says it is from, and the one its first line says it is to."""
-    first = _FIRST.fullmatch(comment.body.partition('\n')[0].strip())
-    if first is not None:
-        return first['by'], first['to']
-    posted = _POSTED.match(comment.body)
-    return (posted['by'] if posted is not None else None), None
-
-
 def _sessions(forge: ChannelForge, channel: Collection[Issue]) -> set[str]:
     """The sessions the forge knows of: each that holds a live dispatch, or has written on the channel."""
     holders = {d.live.session for found in ledger.claims(forge).live.values() for d in found}
-    writers = {_address(c)[0] for issue in channel for c in forge.comments(issue.number) if c.mine}
+    writers = {address(c)[0] for issue in channel for c in forge.comments(issue.number) if c.mine}
     return holders | {writer for writer in writers if writer is not None}
 
 
@@ -374,7 +346,7 @@ class _Concerns:
         account wrote on what the session holds, `Item` names the account and
         holds no text.
         """
-        by, to = _address(comment) if comment.mine else (None, None)
+        by, to = address(comment) if comment.mine else (None, None)
         if by == self._session or (comment.repository == CODE and not comment.on_pull):
             return None
         where = f'{comment.repository}#{comment.number}'
@@ -415,7 +387,7 @@ class _Concerns:
 def _text(comment: Comment) -> str:
     """What a comment says below the first line that addresses it."""
     first, _, rest = comment.body.partition('\n')
-    return (rest if _FIRST.fullmatch(first.strip()) else comment.body).strip()
+    return (rest if FIRST.fullmatch(first.strip()) else comment.body).strip()
 
 
 def _read(concerns: _Concerns, place: Place) -> Heard:

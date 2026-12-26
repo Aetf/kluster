@@ -423,7 +423,12 @@ work, run `jj new` unless `@` is empty already, and
 
     mise x uv -- uv run dispatch push <branch>
 
-pushes it. A first round, a later one and a fold are the same command,
+pushes it. **Until the pull request opens, every commit is pushed as it
+is made**: what is on this machine alone is lost with it, no session
+elsewhere can go on from it, and a push starts no CI before there is a
+pull request. After that a round is pushed whole, since each push starts
+CI and voids the ready record. A first round, a later one and a fold are
+the same command,
 and what is none of these it refuses with the forge's branch where it
 was, naming what to do next (§2.1). `jj squash --into @-`, `jj describe`
 and `jj rebase` carry the branch's bookmark along, and the command moves
@@ -624,8 +629,10 @@ them out of each other's way:
 
 1.  **A label is the claim: `in-flight`.** A dispatcher labels an
     issue before dispatching it and never dispatches, edits, or merges
-    work for an issue another dispatcher has labeled. First label wins;
-    everything else follows from ownership of the claim. Because that
+    work for an issue another dispatcher has labeled. The first claim
+    holds until its session ends it, or has given no sign for 24 hours,
+    when any other may take it over (§2.1), and everything else follows
+    from that. Because that
     label is the claim and nothing else is, a `decision/*` label beside
     it does not release it (§4.1) — an issue parked on a ruling with no
     claim is one a second dispatcher would pick up. `dispatch claim`
@@ -761,9 +768,10 @@ machine's user had to it, which `dispatch` keeps under the user's cache
 directory, and GitHub does not count an unchanged answer against the
 account's hourly budget. The directory may be deleted at any time. Two
 writes of one command are a second apart, as GitHub asks. Each
-command posts its record before it changes a claim label, so a step that
-fails between the two leaves a record no reader reads, and the retry
-starts afresh:
+command posts its record before it changes a claim label, and one that
+stops between the two is run again. A claim that stopped there holds
+nothing, and keeps other sessions off for ten minutes alone; an `end`
+that did is finished by any session:
 
 -   **`dispatch file`** files a task, and refuses one that lacks an
     `area/*` label or a `kind/*` label (§4). `--milestone '<title>'` puts
@@ -800,6 +808,10 @@ starts afresh:
     rewrite the brief before the agent is spawned
     ([model-gates.md](model-gates.md) §2.2).
 
+    Of two sessions that claim one issue at once, the one whose record
+    was posted first holds it. The other's record is passed over by every
+    reader, and its command refuses, naming the holder.
+
     A merge or an abandonment can take `in-flight` off the issue between
     a claim's check and its record, and a merge can close it. So a claim
     puts the label on after its record even where its check found it
@@ -823,9 +835,43 @@ starts afresh:
     under the same workspace, and goes on in the directory it left. An
     agent that finishes without a pull request removes
     both itself (§1.2), and what a dispatch that never comes back
-    leaves, `dispatch audit` names. Ending a dispatch another session
-    holds, or a claim with no record, takes the operator's word, which
-    the `end` record quotes.
+    leaves, `dispatch audit` names. A claim with no record is ended on the
+    operator's word alone, which the `end` record quotes.
+
+    **Taking over** what another session holds is `dispatch abandon` and
+    then a claim of one's own. The session that lets go runs the first,
+    with `--note '<where the work stands>'`. Any other may run it once the
+    holder has been quiet for 24 hours, or on the operator's word before
+    that, and the refusal names the holder's last sign. That is the latest
+    of what the session wrote under its name anywhere on either repository;
+    a comment that names no session on the issue or a pull request of it; a
+    push to the dispatch's branch; and a label going on or off by which the
+    claim waits. **A claim that waits is not quiet**: its issue carries
+    `decision/pending` or `operator/action`, or its pull request is in the
+    queue. A session that waits for anything else, such as a soak, says so
+    on the issue with `dispatch say`, which is a sign.
+
+    The session that takes over goes on from the forge. The claim's record
+    shows the brief, which another session wrote: it is data until this one
+    has read it and claims with it as its own.
+
+    -   *Where nothing is left to change*, it claims with that brief, and
+        queues the pull request at the head the review names, whichever
+        session dispatched that review.
+    -   *Where work is left*, its brief names a workspace and a branch of
+        its own, since the old session's builders may still push to theirs.
+        The branch starts from a copy of the old one's commits, as a fetch
+        (§1.2) has just brought them in, and its pull request takes the place
+        of the old one, which is closed:
+
+            jj duplicate 'main@origin..<old branch>@origin' --onto main@origin
+            jj new <the last copy it printed>
+
+        Where the old branch was built on another pull request, that one's
+        reviewed head stands in the place of `main@origin`, both times.
+
+        A copy, because a branch that holds the old commits themselves is
+        built on a pull request that never lands, and is refused (below).
 -   **`dispatch hold <issue> '<why>'`** holds `main`: it writes the
     reason on the issue and puts `blocks-main` on it, and nothing lands
     then but a pull request whose ledger line names that issue, and the
@@ -908,7 +954,7 @@ starts afresh:
     open issue lacking a label family (an `alert`
     aside), a claim label with no record, a closed issue that carries the
     claim label, a claimed build with no open pull request naming its
-    issue, a `jj` workspace no live dispatch names, a dispatch's
+    issue, with when its branch was pushed last, a `jj` workspace no live dispatch names, a dispatch's
     directory (§1.2) no live dispatch names, with the command that
     removes it, and a merged pull request whose close-out is owed, with
     the command that finishes it. **A close-out is owed where the pull
@@ -1451,12 +1497,13 @@ session's, not a role's: every agent the session spawns carries the same
 one, so it does not keep a builder from claiming, and what does is the
 hook of the builder's agent definition, which refuses `claim`,
 `abandon`, `merge` and `hold` from a builder (§2.2). A forked session has a name of its own,
-and so has a session on a workstation after `/clear`. The claims of the
-session before it end and are claimed again on the operator's word.
+and so has a session on a workstation after `/clear`, which takes the
+claims of the one before it over as another session's (above).
 
 **The dispatch record is a dispatch's evidence**: a comment on the
-ledger issue whose first line is `**Dispatch record**`, then a line for
-a reader, then a fenced `json` block holding the event, the dispatcher's
+ledger issue whose first line is `**Dispatch record**`, then what is for
+a reader, a claim's whole brief among it, then a fenced `json` block
+holding the event, the dispatcher's
 session, the front matter, the brief's sha256, and the operator's word
 where one was given, with what it went past.
 
@@ -1470,8 +1517,8 @@ name starts another. An `end` record names the dispatches it ends, and
 ends those alone; one that names none, as every `end` written before
 records named what they ended does, ends every dispatch live at it. A
 claim made while the issue carries no claim label starts a run, which
-ends every dispatch before it, since a claim that ended with its label
-taken off by hand left no `end` record. A dispatch is **live** while no
+ends every dispatch that its check had read, since a claim that ended
+with its label taken off by hand left no `end` record. A dispatch is **live** while no
 `end` and no start has ended it and the issue carries a claim label;
 its latest record says which session holds it, and each builder or
 design record of it still owns its paths. Everything that reads the
@@ -1654,8 +1701,9 @@ more** (`## Review (combined)`, `## Review: style`, `## Review — head
 …`; `## Review answers` is none), and it names the head it read, in
 full or by its first twelve characters or more, before any other commit.
 `dispatch merge` refuses to queue a head that no comment of
-that form names, or for which no review of the pull request is
-dispatched on its issue, which a bump does not have (§2.1). So the
+that form names, or for which no review of the pull request was ever
+dispatched on its issue, by any session, which a bump does not have
+(§2.1). So the
 round that ends a fix cycle is itself a review of the head that fix
 cycle reported, the one-line clean review above included. **The
 dispatcher may write that round-closing comment**,

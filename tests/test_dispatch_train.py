@@ -566,7 +566,9 @@ def test_a_member_whose_record_is_void_by_the_end_of_the_wait_is_left_out(world:
         if how == 'another-session':
             world.forge.comment(a.issue, ready.Ready(ELSEWHERE, a.number, a.reviewed).render())
         elif how == 'another-holder':
-            world.forge.comment(a.issue, world.forge.comments(a.issue)[0].body.replace(SESSION, ELSEWHERE))
+            taken = world.forge.comments(a.issue)[0].body.replace(SESSION, ELSEWHERE)
+            world.forge.comment(a.issue, record.Record(record.Event.END, SESSION).render())
+            world.forge.comment(a.issue, taken)
         else:
             world.build(A, {'more.txt': 'the next round\n'}, 'the-a')
             world.push(A)

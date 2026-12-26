@@ -73,6 +73,9 @@ TIMEOUT = 120
 #: How many entries a page of a listing holds, the most GitHub gives.
 PAGE = 100
 
+#: The most characters GitHub takes as the body of an issue or a comment.
+BODY = 65536
+
 #: How long after a write the next one is sent, in seconds.
 PAUSE = 1
 
@@ -356,6 +359,10 @@ class Forge(Issues, Protocol):
         """Every milestone, open and closed."""
         ...
 
+    def thread(self, number: int) -> list[Posted]:
+        """An issue's comments, each with its place, in the order they were written."""
+        ...
+
     def comment(self, number: int, body: str) -> None: ...
 
     def relabel(self, number: int, *, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None: ...
@@ -386,14 +393,18 @@ class PullForge(Forge, Protocol):
 
     def pull_request(self, number: int) -> PullRequest: ...
 
+    def updates(self, branch: str = MAIN) -> list[Update]:
+        """The latest moves of `branch`, the latest first, as many as one listing holds; none of a branch never pushed."""
+        ...
+
     def queued(self) -> list[int]:
         """The pull requests that carry `QUEUE`, open or not, in the order in which the label went on."""
         ...
 
 
 def said(forge: Forge, number: int, opening: str) -> bool:
-    """Whether a comment of the account's own on issue `number` opens with `opening`."""
-    return any(c.mine and c.body.startswith(opening) for c in forge.comments(number))
+    """Whether a comment of the account's own on issue `number` has a paragraph that opens with `opening`."""
+    return any(c.mine and f'\n\n{opening}' in f'\n\n{c.body}' for c in forge.comments(number))
 
 
 def _bucket(raw: dict[str, Any]) -> Bucket:

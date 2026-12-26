@@ -533,6 +533,12 @@ dispatch today, and the earlier session finds out when a command refuses it.
 again. Where a claim it had not read stands before its own, it deletes its
 own comment and names the holder.
 
+> **Updated:** 2026-12-25. For ten minutes after a record that has no label
+> yet, another session's claim is refused, since that label may still be on
+> its way. [framework/dispatch.md](../framework/dispatch.md) §2.1 has the
+> rule. The later record is not deleted: it says what its check had read,
+> and a reader passes over it.
+
 **The serialized files stay one at a time.** `dispatch claim` refuses a file
 that another live claim owns, as today, and the session that waits puts a
 "blocked by" link on its issue. Two claims that pass in the same minutes are
@@ -571,6 +577,9 @@ quiet when its session is.** The last sign of a session is the latest of:
 -   a push to the dispatch's branch;
 -   the last change of a label by which the claim waits.
 
+    > **Updated:** 2026-12-25. Of the labels, those of the issue are read.
+    > `merge-ready` coming off leaves a comment there, which is a sign.
+
 **A claim waits, and is never quiet**, while its issue is at
 `decision/pending` or `operator/action`, or its open pull request carries
 `merge-ready`.
@@ -585,6 +594,10 @@ forge:
     old branch's head, and closes the old pull request in favor of its own.
     The old session's builders may still push, and nothing they push reaches
     the new branch.
+
+    > **Updated:** 2026-12-25. The branch starts from a copy of the old one's
+    > commits. The queue takes a branch that holds the commits themselves for
+    > one built on the old pull request, which never lands.
 
 ## 6. The channel between dispatchers
 
