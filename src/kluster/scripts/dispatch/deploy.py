@@ -54,10 +54,6 @@ class RunsForge(Forge, Protocol):
 class ChainForge(MergeForge, RunsForge, Protocol):
     """The forge, with what following a deploy takes."""
 
-    def merges(self) -> list[tuple[int, str]]:
-        """The latest pull requests to merge into `forge.MAIN`, as many as one listing holds, each with the commit it landed as."""
-        ...
-
 
 def alerts(forge: Forge) -> list[Issue]:
     """The open alert issues of the chain, the oldest first."""
@@ -223,9 +219,10 @@ class Chain:
         """
         before = next((r for r in self._runs() if r.bucket is Bucket.PASS and r.id < run.id), None)
         carried = [
-            number
-            for number, landed in self.forge.merges()
-            if self._holds(run.head, landed) and not (before is not None and self._holds(before.head, landed))
+            merge.number
+            for merge in self.forge.merges()
+            if self._holds(run.head, merge.landed)
+            and not (before is not None and self._holds(before.head, merge.landed))
         ]
         opening = f'**The deploy waits for the approval of `physical`**: {run.url}'
         named: list[int] = []

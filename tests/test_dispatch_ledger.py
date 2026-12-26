@@ -21,7 +21,8 @@ from pathlib import Path
 import pytest
 from memory_forge import MemoryForge
 
-from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, record, serialized
+from kluster import conventions
+from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, ready, record, serialized
 from kluster.scripts.dispatch.claim import Precondition
 from kluster.scripts.dispatch.forge import LEDGER, QUEUE, Comment, ForgeError, Milestone, Pull, PullRequest, Update
 from kluster.scripts.dispatch.paths import OwnedPath
@@ -198,6 +199,80 @@ def test_the_audit_lists_each_close_out_that_is_owed_and_none_that_is_not(forge:
 
     assert [about for anomaly, about in found if anomaly is audit.Anomaly.CLOSE_OUT_OWED] == ['pull request #11']
     assert [about for anomaly, about in found if anomaly is audit.Anomaly.CLOSED_CLAIM] == ['#3']
+
+
+def _nothing_more(_forge: MemoryForge) -> None:
+    pass
+
+
+def _label_off_by_hand(forge: MemoryForge) -> None:
+    forge.relabel(1, remove=[ledger.CLAIMED])
+
+
+def _landed(forge: MemoryForge) -> None:
+    forge.comment(1, ready.Ready(SESSION, 11, 'a' * 40).render())
+    _abandoned(forge)
+
+
+def _abandoned(forge: MemoryForge) -> None:
+    _ = claim.abandon(forge, 1, SESSION, None)
+
+
+def _queued_once(forge: MemoryForge) -> None:
+    """It was queued and left out, and its review alone has ended."""
+    forge.comment(1, ready.Ready(SESSION, 11, 'a' * 40).render())
+    _ = claim.claim(forge, _dispatch(1, role='review', pr=11), 1, serialized.read())
+    _ = claim.abandon(forge, 1, SESSION, None, 'review-1')
+
+
+def _renovates(forge: MemoryForge) -> None:
+    """Under a description that names an issue of the ledger, which is a stranger's text."""
+    forge.requests[11] = dataclasses.replace(forge.requests[11], author=conventions.forge.RENOVATE)
+
+
+def _queued(forge: MemoryForge) -> None:
+    forge.label_pull(11, QUEUE)
+
+
+@pytest.mark.parametrize(
+    ('then', 'left_to_do'),
+    [
+        pytest.param(_nothing_more, f'`dispatch merge 11 {"a" * 40} --queue`', id='its dispatch is live'),
+        pytest.param(_queued_once, '--queue`', id='its dispatch is live, and its review has ended'),
+        pytest.param(_label_off_by_hand, 'have it read', id='its claim label came off by hand'),
+        pytest.param(_abandoned, 'have it read', id='its dispatch was abandoned'),
+        pytest.param(_landed, None, id='a landing has ended its dispatch'),
+        pytest.param(_renovates, None, id='a bump'),
+        pytest.param(_queued, None, id='its close-out is owed'),
+    ],
+)
+def test_the_audit_lists_a_pull_request_that_merged_past_the_queue(
+    forge: MemoryForge, then: Callable[[MemoryForge], None], left_to_do: str | None
+) -> None:
+    """Merged by `gh pr merge`, or in the forge's UI; and what ends its dispatch, where anything can."""
+    forge.add(1, *LABELS)
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='the-1'), 1, serialized.read())
+    body = f'Refs {LEDGER}#1'
+    forge.requests[11] = PullRequest(11, 'the work', body, 'MERGED', 'the-1', 'a' * 40, '', ())
+    then(forge)
+
+    found = [f for f in audit.audit(forge, [], NOWHERE) if f.anomaly is audit.Anomaly.MERGED_PAST_QUEUE]
+
+    assert [f.about for f in found] == ([] if left_to_do is None else ['pull request #11'])
+    assert left_to_do is None or left_to_do in found[0].detail
+
+
+def test_the_audit_lists_a_merged_pull_request_that_no_dispatch_opened(forge: MemoryForge) -> None:
+    """The issue's own dispatch is of another branch, and another names no issue at all."""
+    forge.add(1, *LABELS)
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='the-1'), 1, serialized.read())
+    _ = claim.abandon(forge, 1, SESSION, None)
+    for number, body in ((11, f'Refs {LEDGER}#1'), (12, 'A change.')):
+        forge.requests[number] = PullRequest(number, 'the work', body, 'MERGED', f'by-{number}', 'a' * 40, '', ())
+
+    found = _found(forge)
+
+    assert {(audit.Anomaly.MERGED_PAST_QUEUE, f'pull request #{number}') for number in (11, 12)} <= found
 
 
 def test_the_audit_passes_an_alert_with_no_kind_label(forge: MemoryForge) -> None:
@@ -695,7 +770,7 @@ def test_a_builder_brief_lacking_a_field_is_refused(missing: str) -> None:
     ],
 )
 def test_a_done_a_comment_cuts_short_is_refused(written: str, read: str | None) -> None:
-    """Comments on the other fields, as §1.1's example writes them, are no part of what is refused."""
+    """Comments on the other fields, as §1's example writes them, are no part of what is refused."""
     text = (
         '---\nissue: 17   # the issue\nrole: builder  # builder | design | review\n'
         f'{written}\nowned: [tests/test_one.py]\ncloses: true\n---\n'

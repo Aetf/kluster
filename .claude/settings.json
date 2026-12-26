@@ -24,7 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "{ cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook session-start; } || echo '`dispatch audit` did not start at session start (dispatch.md §2.2)'"
+            "command": "{ cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook session-start; } || echo '`dispatch status` did not start at session start (dispatch.md §2.2)'"
           }
         ]
       }

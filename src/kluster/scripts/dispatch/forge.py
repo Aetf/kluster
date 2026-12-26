@@ -244,6 +244,20 @@ class PullRequest:
 
 
 @dataclass(frozen=True)
+class Merge:
+    """A pull request of the code repository that has merged, as a listing has it."""
+
+    number: int
+    body: str
+    branch: str
+    #: The full SHA of its head as it merged.
+    head: str
+    #: The full SHA of the commit it landed as (`PullRequest.landed`).
+    landed: str
+    by_renovate: bool
+
+
+@dataclass(frozen=True)
 class Update:
     """A branch moving from one commit to another, by their full SHAs."""
 
@@ -415,6 +429,10 @@ class PullForge(Forge, Protocol):
 
     def described(self) -> list[tuple[int, str]]:
         """Each open pull request, with its description, in one listing."""
+        ...
+
+    def merges(self) -> list[Merge]:
+        """The latest pull requests to merge into `MAIN`, as many as one listing holds."""
         ...
 
 
@@ -889,12 +907,19 @@ class Gh:
             for raw in cast(list[dict[str, Any]], listed['workflow_runs'])
         ]
 
-    def merges(self) -> list[tuple[int, str]]:
+    def merges(self) -> list[Merge]:
         listed = self._get(f'repos/{CODE}/pulls?state=closed&base={MAIN}&sort=updated&direction=desc&per_page={PAGE}')
         return [
-            (int(raw['number']), str(raw['merge_commit_sha']))
+            Merge(
+                number=int(raw['number']),
+                body=str(raw['body'] or ''),
+                branch=str(raw['head']['ref']),
+                head=str(raw['head']['sha']),
+                landed=str(raw['merge_commit_sha']),
+                by_renovate=raw['user']['login'] == conventions.forge.RENOVATE,
+            )
             for raw in cast(list[dict[str, Any]], listed)
-            if raw['merged_at'] is not None
+            if raw.get('merged_at') is not None
         ]
 
     def cancel(self, run: int) -> None:

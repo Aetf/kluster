@@ -40,7 +40,7 @@ from pathlib import Path
 
 from . import ledger, prbody, record
 from .brief import FrontMatter, Role
-from .forge import ForgeError, Gh, Issue, Issues, PullForge, PullRequest
+from .forge import ForgeError, Gh, Issue, Issues, Merge, PullForge, PullRequest
 from .paths import OwnedPath, section_lines
 
 log = logging.getLogger(__name__)
@@ -111,7 +111,7 @@ def _opening(dispatch: record.Dispatch) -> FrontMatter | None:
     return fronts[-1] if fronts else None
 
 
-def _openers(found: Sequence[record.Dispatch], pull: PullRequest) -> list[tuple[record.Dispatch, FrontMatter]]:
+def openers(found: Sequence[record.Dispatch], pull: PullRequest | Merge) -> list[tuple[record.Dispatch, FrontMatter]]:
     """The dispatches of `found` whose records say they opened `pull`, each with its front matter.
 
     A builder or a design says so where its record names the branch, and a
@@ -185,8 +185,8 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
             continue
         standing = history.live if claimed else ()
         every = [*history.ended, *standing] if ended else standing
-        holders = frozenset(o.live.session for o, _ in _openers(standing, pull)) or frozenset(
-            o.live.session for o, _ in _openers(every, pull)
+        holders = frozenset(o.live.session for o, _ in openers(standing, pull)) or frozenset(
+            o.live.session for o, _ in openers(every, pull)
         )
         reviewed = any(
             r.front is not None and r.front.role is Role.REVIEW and r.front.pr == pull.number
@@ -203,7 +203,7 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
                 holders=holders,
                 reviewed=reviewed,
             )
-            for opener, front in _openers(standing, pull)
+            for opener, front in openers(standing, pull)
         ]
         if ended:
             found += [
@@ -217,7 +217,7 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
                     reviewed=reviewed,
                     ended=True,
                 )
-                for opener, front in _openers(history.ended, pull)
+                for opener, front in openers(history.ended, pull)
             ]
 
     def rank(one: Dispatched) -> tuple[bool, bool, bool, bool]:

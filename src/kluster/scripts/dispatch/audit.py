@@ -13,9 +13,10 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ledger, products, record
+from . import ledger, products, ready, record
 from .brief import Role
-from .forge import LEDGER, MERGED, QUEUE, PullForge
+from .forge import LEDGER, MERGED, QUEUE, Gone, Merge, PullForge
+from .prcheck import openers
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,9 @@ class Anomaly(enum.StrEnum):
     #: A merged pull request that carries `merge-ready` still, which comes off
     #: once its close-out is done (dispatch.md §2.1).
     CLOSE_OUT_OWED = 'close-out-owed'
+    #: A merged pull request whose dispatch no landing has ended, by an `end`
+    #: record beside a ready one (dispatch.md §2.2). A bump's merge ends nothing.
+    MERGED_PAST_QUEUE = 'merged-past-queue'
     #: A live dispatch made on the operator's word, past a gate.
     OPERATOR_WORD = 'operator-word'
     #: An open pull request, not a bot's, that names no ledger issue (dispatch.md §4).
@@ -71,6 +75,36 @@ def left(live: Collection[str], workspaces: Sequence[str], built: products.Produ
     """What this machine has of no live dispatch, where `live` are the workspaces those name: `jj` workspaces, and directories."""
     strays = [name for name in workspaces if name != PRIMARY_WORKSPACE and name not in live]
     return strays, [directory for directory in built.found() if directory.name not in live]
+
+
+def _past_the_queue(forge: PullForge, pull: Merge, claimed: Collection[int]) -> str | None:
+    """What is left to do about `pull`, where no landing has ended the dispatch that opened it; None where one has.
+
+    That one has left an `end` record of the dispatch, as an abandonment does
+    too, and a ready record of `pull`, as only the queue does. The records read
+    are those of the issues that its description names. `claimed` are the issues
+    that carry the claim label, by which a dispatch is live.
+    """
+    live, unread = False, list[str]()
+    for number in sorted(ledger.references(pull.body)):
+        try:
+            comments = forge.comments(number)
+            history = record.read(number, comments)
+            if openers(history.ended, pull) and ready.latest(number, comments, pull.number) is not None:
+                return None
+        except (record.RecordUnreadable, Gone) as exc:
+            unread.append(str(exc))
+            continue
+        live = live or (number in claimed and bool(openers(history.live, pull)))
+    if live:
+        return (
+            f'where no review names {pull.head}, have what landed read first (§3). Then `dispatch merge {pull.number} '
+            f'{pull.head} --queue`, with `--remains` where its issue stays open, from the session that holds its dispatch, '
+            'has the next landing close it out'
+        )
+    if unread:
+        return f'an issue that it names does not read: {"; ".join(unread)}'
+    return 'no live dispatch is left to end, and nothing says that what landed was reviewed: have it read (§3)'
 
 
 def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products) -> list[Finding]:
@@ -105,7 +139,8 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
         for pull in pulls
         if not pull.by_bot and not ledger.references(pull.body)
     ]
-    log.info('reading the queue at main')
+    log.info('reading what merged lately, and then the queue at main')
+    merged = forge.merges()
     owed = [pull for pull in map(forge.pull_request, forge.queued()) if pull.state == MERGED]
     findings += [
         Finding(
@@ -117,10 +152,24 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
         for pull in owed
     ]
     closing = frozenset(number for pull in owed for number in ledger.references(pull.body))
+    claimed = sorted(forge.issues(label=ledger.CLAIMED, closed=True), key=lambda issue: issue.number)
+    log.info('reading the records of the issues that %d merged pull requests name', len(merged))
+    for pull in merged:
+        if pull.by_renovate or pull.number in {one.number for one in owed}:
+            continue
+        left_to_do = _past_the_queue(forge, pull, {issue.number for issue in claimed})
+        if left_to_do is not None:
+            findings.append(
+                Finding(
+                    Anomaly.MERGED_PAST_QUEUE,
+                    f'pull request #{pull.number}',
+                    f'merged, and no landing has closed it out: {left_to_do}',
+                )
+            )
     log.info('reading the records of every claimed issue')
     named: set[str] = set()
     unknown = False
-    for issue in sorted(forge.issues(label=ledger.CLAIMED, closed=True), key=lambda issue: issue.number):
+    for issue in claimed:
         number = issue.number
         try:
             live = record.dispatches(number, forge.comments(number))

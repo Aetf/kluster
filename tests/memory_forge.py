@@ -39,6 +39,7 @@ from kluster.scripts.dispatch.forge import (
     ForgeError,
     Gone,
     Issue,
+    Merge,
     Milestone,
     Posted,
     Pull,
@@ -285,6 +286,13 @@ class MemoryForge:
 
     def described(self) -> list[tuple[int, str]]:
         return [(pull.number, pull.body) for pull in self.pulls_]
+
+    def merges(self) -> list[Merge]:
+        return [
+            Merge(number, pull.body, pull.branch, pull.head, pull.landed, pull.by_renovate)
+            for number, pull in self.requests.items()
+            if pull.state == 'MERGED'
+        ]
 
     def chain_runs(self) -> list[Deploy]:
         return list(self.deploys)
@@ -589,9 +597,6 @@ class RemoteForge(MemoryForge):
     def _steps(self, one: _Chained) -> bool:
         files = self._git('ls-tree', '-r', '--name-only', one.head).split()
         return one.began is not None and bool(self.stepping & set(files))
-
-    def merges(self) -> list[tuple[int, str]]:
-        return [(number, pull.landed) for number, pull in self.requests.items() if pull.state == 'MERGED']
 
     def comment(self, number: int, body: str) -> None:
         ends = body.startswith(record.HEADING) and '"event": "end"' in body

@@ -1063,12 +1063,14 @@ that did is finished by any session:
     pull request naming its issue, with when its branch was pushed last, a
     `jj` workspace no live dispatch names, a dispatch's directory (§1.2) no
     live dispatch names, with the command that
-    removes it, and a merged pull request whose close-out is owed, with
-    the command that finishes it. **A close-out is owed where the pull
-    request carries `merge-ready` still** (below). On a closed issue that
-    carries the claim label with none owed, `dispatch merge` closes out a
-    pull request that was merged by hand, and
-    `dispatch abandon` ends any other claim; an issue a dispatch is still
+    removes it, a merged pull request whose close-out is owed, with the
+    command that finishes it, and one that merged past the queue (§2.2), with
+    what is left to do about it. **A close-out is owed where the pull request
+    carries `merge-ready` still** (below). Of the merged pull requests it
+    reads the latest, as many as one page of the forge's listing holds. On a
+    closed issue that carries the claim label with none owed, `dispatch merge`
+    closes out a pull request that was merged by hand, and `dispatch abandon`
+    ends any other claim; an issue a dispatch is still
     at work on is reopened. While some claimed issue's records do not read,
     or its claim label stands with no live dispatch, what is live is
     unknown, and the audit names no directory.
