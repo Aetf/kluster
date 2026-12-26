@@ -989,6 +989,11 @@ metadata service is in. Two facts change its shape:
     [OCI: DNS in a VCN](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/dns.htm)),
     the metadata service's own address. **The deny is `169.254.0.0/16`
     except `169.254.116.108/32`** (§10, finding 2).
+
+    > **Updated:** 2026-12-26. The baseline denies the site's delegated
+    > IPv6 prefix as well, which it reads from `physical`
+    > ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
+    > §2).
 *   **A deny rule alone switches every selected endpoint to
     default-deny.** When `enableDefaultDeny` is unset, a policy with
     egress deny rules sets it for egress

@@ -699,14 +699,15 @@ class Reach:
 
     The address is refused where it is written unless it is private space
     outside the cluster (`in_denied_space`): an address anywhere else is
-    open already or the cluster's own, and a reach naming it would be no
-    exception. So is a port no socket listens on, which would open nothing.
-    So is a node's address the installation declares
-    (`_DECLARED_NODE_ADDRESSES`): a node is not reached this way, since the
-    rule for a node's listeners holds it by identity whatever is carved out
-    of private space, and a reach naming one would open nothing. A node's
-    address a stack output carries is not known here and fails closed the
-    same way.
+    open already, the cluster's own, or the baseline's to deny
+    (declarative/cluster-infra.md §2), which nothing a namespace declares
+    reopens, so a reach naming it would open nothing. So is a port no socket
+    listens on, which would open nothing. So is a node's address the
+    installation declares (`_DECLARED_NODE_ADDRESSES`): a node is not
+    reached this way, since the rule for a node's listeners holds it by
+    identity whatever is carved out of private space, and a reach naming one
+    would open nothing. A node's address a stack output carries is not known
+    here and fails closed the same way.
     """
 
     address: IPv4Address | IPv6Address

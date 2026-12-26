@@ -659,19 +659,30 @@ belongs to — this section holds the cluster-level statements).
     outside the pod, Service and `lan` pool ranges and a node's
     listeners, the API's port among them, are denied, and what a workload
     calls there is declared on its namespace with the reason and carved
-    out of the deny. Egress elsewhere stays open. Its residuals: a
-    platform namespace and a pod on the host network are outside it; the
-    balancer's public 6443 (§3.2) is reachable from a pod as from the
+    out of the deny. The block leaves egress elsewhere open. Its
+    residuals: a platform namespace and a pod on the host network are
+    outside it; the balancer's public 6443 (§3.2) is reachable from a
+    pod as from the
     internet, where a pod gains what the roles bound to its account
-    grant, and that is accepted (threat-model.md §4); a home
-    machine's global IPv6 address, out of the delegated prefix, which
-    only the `physical` run reads and the block names no part of, stays
-    reachable on any port from a pod on the
-    worker, and only as the internet reaches it from a pod on a cloud
-    node; and where Cilium does not hold a node's public address as the
-    node's, a pod's call to it leaves for the internet and returns as the
-    internet does, to the management ports the node firewall opens to
-    anywhere and to their own authentication.
+    grant, and that is accepted (threat-model.md §4); and where Cilium
+    does not hold a node's public address as the node's, a pod's call to
+    it leaves for the internet and returns as the internet does, to the
+    management ports the node firewall opens to anywhere and to their own
+    authentication.
+
+    **The home's global IPv6 addresses are the baseline's to deny**, to
+    every pod: the site's delegated prefix, in which every machine of the
+    home holds its address, the gateway on each bridge and the homelab
+    host's leg on the cluster VLAN among them (cluster-infra.md §2). The
+    baseline denies the prefix the last `physical` run read, so a prefix
+    the ISP has moved is open to a pod on the worker, on any port, until
+    the deploy chain has applied `k8s-base` (physical/gateway.md §3, "The
+    site's delegated prefix rotated"), and that window is accepted
+    (threat-model.md §4). The gateway's own listeners answer a pod on the
+    worker at the gateway's WAN address too, which no declaration holds,
+    through the controller's predefined allow from the cluster zone to the
+    gateway (physical/gateway.md §4.1), and that is accepted as well
+    (threat-model.md §4).
 -   **Workload-origin risk, on record**: hath — a closed-source
     third-party binary serving public traffic and taking H@H network
     commands — runs on the combined CP+ingress nodes, one kernel away

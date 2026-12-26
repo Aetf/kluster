@@ -17,7 +17,9 @@ file missing a value its program reads, which stops the run at that read.
 
 Every value is invented. The addresses are documentation and private ranges
 of the families each output carries, and each output holds addresses no other
-output holds, so a pool built from the wrong output reads differently.
+output holds, so a pool built from the wrong output reads differently. The
+one network is the site's delegated prefix, which holds the worker's GUA, as
+the ISP's does.
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ PUBLISHED: dict[str, object] = {
     OUTPUTS.node_private_ips: {node: f'10.0.1.{11 + index}' for index, node in enumerate(conventions.CLOUD_NODES)},
     OUTPUTS.node_guas: {node: f'2001:db8:1::{11 + index}' for index, node in enumerate(conventions.CLOUD_NODES)},
     OUTPUTS.worker_gua: '2001:db8:70::10',
+    OUTPUTS.delegated_prefix: '2001:db8:70::/60',
     OUTPUTS.volume_ids: {
         node: {
             conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',
