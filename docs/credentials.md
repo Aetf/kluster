@@ -1863,14 +1863,12 @@ slot with no map entry, or a map entry with no live slot, is found by
 reading both: `credentials derived ls` prints the map, `gh secret list`
 names the GitHub secrets of a repository or an Environment, and
 `pulumi config` names a stack's keys, through `ci-stack` for a stack CI
-deploys (§4.4). The comparison on a clock is the **slot-drift probe**'s,
-designed as a scheduled workflow of the ops repository, and
-operations.md §4 says how to read which workflows that repository holds
-and whether they run. Where the probe runs, a slot in one and not the
-other raises a `routine` alert, and the probe and the expiry tripwires
-(operations.md §4) are what stand in for a calendar review of the
-register. Where the probe is not among that repository's workflows, the
-reading above is the only one.
+deploys (§4.4). **Nothing makes that reading on a clock, and nothing
+reports a difference, which is accepted** (threat-model.md §2.2): a slot
+left behind stays readable where it was left until somebody reads both,
+and one that is missing goes unnoticed until then or until a run needs
+it. The expiry tripwires (operations.md §4) stand in for a calendar
+review of the register's dates, and not for one of its slots.
 
 ### 4.1 Bring-up
 

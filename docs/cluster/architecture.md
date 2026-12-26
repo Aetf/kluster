@@ -1094,9 +1094,9 @@ Costs and facts on record:
     permission, so it writes no file there.
     Register row in credentials.md.
 -   **The ops repo burns private-repo Actions minutes** (billed
-    per-minute, min 1/run): the weekly drift trigger, the slot-drift
-    probe and the quarterly rebuild drill (operations.md §4), against
-    the account-wide 2000-min free pool. Nothing the cluster runs on a
+    per-minute, min 1/run): the weekly drift trigger and the quarterly
+    rebuild drill (operations.md §4), against the account-wide 2000-min
+    free pool. Nothing the cluster runs on a
     clock spends a minute, and neither leg of the cluster's alerts
     does: both are pushed from the cluster. Accepted on the ground
     that, on an account with a payment method on file, minutes past
