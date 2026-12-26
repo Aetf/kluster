@@ -2286,11 +2286,14 @@ cloud's jobs or another (§6.4).
 
 **What it does not say.** vmagent reads a loss of the home uplink the
 same, so step 1 asks. A push raised while the uplink is down reaches no
-phone away from home (architecture.md §4.3). vmalert is held to no node,
-so where it runs on a cloud node, nothing evaluates this rule either, and
-the push is the cluster's check-in's (§4). A cut shorter than ten minutes
-raises nothing, and neither does one that a scrape gets through every ten
-minutes; `kluster:kubespan_paths_reachable:5m` keeps both.
+phone away from home (architecture.md §4.3). vmalert and alertmanager are
+held at the home site (declarative/cluster-infra.md §1 item 6), so a cut
+leaves them running, and what vmalert evaluates is the recent store, which
+its claim keeps to the node it bound on. Where that is a cloud node,
+nothing evaluates this rule in a cut, and the push is the cluster's
+check-in's (§4). A cut shorter than ten minutes raises nothing, and
+neither does one that a scrape gets through every ten minutes;
+`kluster:kubespan_paths_reachable:5m` keeps both.
 
 With the setup above:
 
@@ -7625,12 +7628,13 @@ contract the issues and the Home Assistant side are built against:
     and resolves entirely inside such an outage opens no issue, since
     alertmanager sends a resolution only after a firing it delivered:
     the metrics store's `ALERTS` series keep it, and the missed
-    check-in says when to look. Its playbook, from the root of the
-    checkout: whether the home reaches the cloud nodes, by step 1 of
-    `CloudNodesUnreachable` (§3), whose entry is the one to follow where it
-    does not, pushed or not, since a vmalert on a cloud node that is cut
-    off raises nothing; whether the
-    worker is up and `Ready` (§3); whether
+    check-in says when to look. **It is what covers a loss of the worker**:
+    vmagent, vmalert and alertmanager are held there and stop with it, so
+    the timer's expiry is the push, for as long as the homelab host runs
+    Home Assistant. Its playbook, from the root of the checkout: whether
+    `CloudNodesUnreachable` was pushed ahead of it, whose entry is then
+    the one to follow (§3), since the issue receiver may run on a cloud
+    node; whether the worker is up and `Ready` (§3); whether
     vmalert, alertmanager and the issue receiver run in the
     `monitoring` namespace (`mise x -- kubectl -n monitoring get
     pods`); whether the receiver's configuration is in use (`mise x --

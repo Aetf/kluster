@@ -779,8 +779,8 @@ CONTAINERS: tuple[Container, ...] = (
                 ),
                 note=(
                     'its own memory had a median of 28.8 MiB, and its CPU rate a 99th percentile of 0.0039 cores. Its '
-                    f'pod is held to no node class: over {_READ_OVER} it ran on both under the same limits, its '
-                    'working set peaking at 49.7 MiB and its rate at 0.0042 cores'
+                    f'pod is held to the home site, where the worker is: over {_READ_OVER} it ran on both classes '
+                    'under the same limits, its working set peaking at 49.7 MiB and its rate at 0.0042 cores'
                 ),
             ),
         ),

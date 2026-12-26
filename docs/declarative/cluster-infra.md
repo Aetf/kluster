@@ -194,12 +194,16 @@ classes its objects fall into (§1.2):
     with metrics-server beside it, both in the one monitoring component
     (`components/monitoring`). **The scheduler places it** within one
     stated constraint, the home site for a fact about nodes
-    (declarative/workloads.md §1), which two pods state: alertmanager
+    (declarative/workloads.md §1), which three pods state: alertmanager
     posts to Home Assistant at Home Assistant's own address, and vmagent
     scrapes the homelab host at its leg on the cluster VLAN (below),
     neither of which a cloud node reaches
     ([rfc-008](../rfc/rfc-008-workload-migration.md) §4.1). vmagent
-    states it for its scrape of etcd too (below). Each store,
+    states it for its scrape of etcd too (below). vmalert states it by
+    alertmanager, which it posts to: on a cloud node, a cut between the
+    home and the cloud nodes would leave it nobody to tell, and the alert
+    for that cut, `CloudNodesUnreachable` (operations.md §3), could not
+    reach the phone. Each store,
     the two of metrics and the one of logs, is kept
     by its claim to the node the claim binds on, and runs at the held
     priority (item 11), and a metrics store's backup job, which mounts
@@ -215,7 +219,7 @@ classes its objects fall into (§1.2):
     request and a limit of CPU and of memory from
     `components/monitoring/memory.py`, a standing container's from the
     table there and a job's or a restore's beside it, since the scheduler
-    may place every pod but alertmanager's and vmagent's on a cloud node;
+    may place every pod but those three on a cloud node;
     how the figures are sized is nodes.md §4.4. Grafana stays within the plan by
     reading its data sources, the two stores, from its own chart's
     configuration when it starts, which rolls it when they change,
