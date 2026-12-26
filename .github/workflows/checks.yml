@@ -200,8 +200,8 @@ jobs:
       # runner's `/usr/share/containers/storage.conf`, which only root can
       # write. The step fails unless podman reports the pinned version, and
       # the log names what it runs with -- the buildah it carries and every
-      # runtime piece, by path and version -- which is what the suite's
-      # podman and pasta workarounds name as their removal conditions.
+      # runtime piece, by path and version -- which is what a case that fails
+      # in this run ran on.
       - name: Podman
         timeout-minutes: 5
         run: |

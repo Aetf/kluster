@@ -595,9 +595,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     above, leaves it and logs a notice that the raise can go. The runner
     is a VM the job alone uses. The step fails unless podman reports the
     pinned version, and its log names the buildah that podman carries
-    and every runtime piece by path and version, which are what the
-    suite's podman and pasta workarounds name as the conditions for
-    removing them.
+    and every runtime piece by path and version, which is what a case
+    that fails in that run ran on.
 
 -   **Every job that runs a stack's program sets up through one action,
     `stack-tools`.** A stack job — every job of `deploy.yml` but

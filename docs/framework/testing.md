@@ -424,7 +424,12 @@ longer run a `finally`. Today's instances:
     `state` and `table` run, and the `kubectl proxy` of
     `perf.cluster.proxied`. The runners keep `subprocess.run`'s kill of the
     child alone, and the proxy is stopped by the block that started it, on
-    every way out that runs a `finally`. The container the dispatch script's
+    every way out that runs a `finally`. `manual_run.started_leaving_sigint`
+    kills nothing: its child is the one to answer a ^C, so the end of its
+    block waits for the child, with no bound. A case that enters that block
+    in the test process kills the child before an exception leaves the
+    block, and gives the child a lifetime of its own, which ends one left by
+    a test process killed outright. The container the dispatch script's
     `Products.remove` starts is another: it carries `--rm` and none of the
     name, the label and the `--timeout` a case's own container has (below),
     so the label census does not list it, and it ends with the `find` it
@@ -557,6 +562,26 @@ with `broken pipe` if it has not written the padding yet
 later release than that. A workstation runs its own, and on an older one a
 case that copies a stream in fails now and then with `broken pipe`, which
 says nothing about the change.
+
+**A remote podman reports a failed copy into a container by its status
+alone**, as `copying to container: 500 Internal Server Error`: its client
+drops the body of the answer, which holds the cause
+(`CopyFromArchiveWithOptions` in podman 6.2.0's
+`pkg/bindings/containers/archive.go`). A local podman, as CI's is, prints the
+cause. The podman service logs the cause at level `info` before it answers.
+Where the service is the user's `podman.service`, whose unit sets that level,
+this reads it, on the machine the service runs on:
+
+    journalctl --user -u podman.service --since '<when the case began>' --grep 'Request Failed\(Internal Server Error\)'
+
+The words in the parentheses are those of the status that the client printed:
+`Not Found` for a 404, `Bad Request` for a 400. Read the line before anything
+else, and put it into the report of the failure. The journal keeps it until
+newer lines push it out, sooner the more the host logs:
+`journalctl --user -u podman.service --lines=+1` prints the oldest line it
+still holds. A line that the journal suppressed under load, as the paragraph
+on the log driver above has it, is not there at all. A retry of the copy is
+no answer to the failure, since it leaves the cause unread.
 
 **A case that gives a process a port of the host takes it from
 `tests/held_ports.py`**, whose `held` is a context around the start. The
