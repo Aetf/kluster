@@ -66,8 +66,9 @@ and the gate are in [AGENTS.md](../../AGENTS.md), and how work moves is
 ## 2. A builder
 
 You take steps 4 and 5 of [dispatch.md](dispatch.md) §1, and then you
-report: what its §4 asks for under "A builder's report names the head SHA",
-and each thing that you decided where the brief left it open.
+report: what its §4 asks for under "The report of a builder or a design
+that opens a pull request names the head SHA", and each thing that you
+decided where the brief left it open.
 
 -   **You work in the workspace and on the branch that the brief names**,
     from `main` unless it gives another head. The working copy of the
@@ -172,4 +173,9 @@ a comment is a `Design` heading (`# Design: …` or `## Design`;
     against a backend of its own ([testing.md](testing.md) §5.1).
 
 Your report gives the link, the decision in a few sentences and the
-operator's questions.
+operator's questions. When the design opens a pull request — a document
+taking steps 4 and 5 of [dispatch.md](dispatch.md) §1, under a brief
+naming a `branch` or a `pr` — your report also names the pull request
+URL and the full head SHA printed by `dispatch push`, as a builder's
+does ([dispatch.md](dispatch.md) §4, under "The report of a builder or a
+design that opens a pull request names the head SHA").

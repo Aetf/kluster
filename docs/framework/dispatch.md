@@ -826,8 +826,8 @@ them out of each other's way:
     discovered in a conflict: on its issue where there is one, and on the
     channel where no issue holds it.
 8.  **What the review read is what the forge's head is compared
-    against**: the head the builder's latest report names (§4), or the
-    one it was folded into after the review (rule 4).
+    against**: the head the builder's or design's latest report names
+    (§4), or the one it was folded into after the review (rule 4).
     `dispatch merge` makes the comparison as it queues a pull request, at
     every round of a landing, and right before `main` moves (§2.1): the
     forge's head is that commit, or an exact rebase of it. The legitimate
@@ -1700,10 +1700,10 @@ the table says so where that is all there is.
 | A pull request lands from the queue (§2.1) | `main` takes only a commit whose required checks passed, and the audit names a pull request that merged past the queue: no ready record and `end` record say that a landing took it | `gh pr merge` |
 | An agent works under one brief, claimed as it reads (§1.1) | A pull request of no live dispatch, a change outside the paths of the claim, and a head that no dispatched review read are refused, by `dispatch gates` or as the pull request is queued. **The dispatcher keeps the rest**: it claims before it starts an agent, claims an edited brief again, and names one brief to the agent, by its absolute path | An agent that is started otherwise |
 | A pull request's description has its form (§1.1) | `dispatch pr`, `dispatch gates` and the queue refuse it otherwise | `gh pr create` |
-| A builder's report names the head that is on the forge, with the work in it (§4) | `dispatch push` refuses work that is still in `@`, and prints the head it has read back; the queue takes that head alone, in full. **The builder keeps the rest**: it commits nothing after its last push | A report that names another |
+| The report of a builder, or of a design naming a `branch` or a `pr`, names the head that is on the forge, with the work in it (§4) | `dispatch push` refuses work that is still in `@`, and prints the head it has read back; the queue takes that head alone, in full. **The agent keeps the rest**: it commits nothing after its last push | A report that names another |
 | A workspace ends with its dispatch (§1.2) | **The agent keeps it** until its pull request has merged. Then the merge removes it, and the audit names one that is left | A finished report with no pull request, while its workspace stands, or one with a pull request, once the workspace is gone |
 | A builder does not fetch, puts no bookmark elsewhere by hand, starts no agent, and runs none of `dispatch claim`, `abandon`, `merge` and `hold` (§1.2, §1.3) | **The builder keeps it**, by [roles.md](roles.md) §2. Nothing here sees a fetch, and `dispatch` cannot tell the builder from its dispatcher, whose name it carries (§2.1) | Each of these |
-| A report names its brief, and one that stops to ask opens with `Stopped:` (§4) | **The agent keeps it** | A builder's report without either |
+| A report names its brief, and one that stops to ask opens with `Stopped:` (§4) | **The agent keeps it** | Any repository agent's report without its brief, and a builder's, or a design's naming a `branch` or a `pr`, without `Stopped:` |
 | A session has a name of its own, and begins with `dispatch status` (§2.1) | The commands that write in its name refuse without it. **The session keeps the rest**: the same name for as long as it holds a claim, and the beginning | Nothing: one hook sets the name, and another prints the status |
 
 **Under Claude Code** the last column is what `.claude/` tracks: the deny
@@ -1722,9 +1722,9 @@ to allow. What the table leaves out:
     command runs in. The filter that starts the hook, `Bash(gh pr create *)`,
     can miss a command (the documentation's hooks reference, "How `if`
     patterns match Bash commands").
--   **A builder whose report is refused** fixes what the refusal names and
+-   **An agent whose report is refused** fixes what the refusal names and
     reports again. Claude Code hands a report back three times and then ends
-    the builder with none delivered (hooks reference, under `PreToolUse`, on
+    the agent with none delivered (hooks reference, under `PreToolUse`, on
     `ask` decisions in auto mode). Its dispatcher then resumes it with
     `SendMessage`, quoting the refusal.
 -   **The session's name** is `CLAUDE_CODE_REMOTE_SESSION_ID` in a cloud
@@ -2044,17 +2044,21 @@ merge can report once:
     *referenced* without the keyword and kept open with a comment
     saying what remains, which `dispatch merge` posts from its
     `--remains`.
--   **A builder's report names the head SHA** of the branch it opened,
-    which is the last line `dispatch push` prints, and never abbreviated
-    or extended by hand. That is the head the review reads and
-    `dispatch merge` queues, and compares the pull request's head against
-    (§2 rule 8), and it is why `git rev-parse HEAD` is not used inside a
-    workspace, where it answers for the workspace's `@-` rather than
-    for the branch (§1.2). The report also names the pull request by
-    URL and the brief by absolute path, as the builder's prompt did,
-    and a report with no pull request names the brief too, opening its
-    first line with `Stopped:` where it stops to ask rather than
-    finishes.
+-   **The report of a builder or a design that opens a pull request names
+    the head SHA** of the branch it pushed, which is the last line
+    `dispatch push` prints, and never abbreviated or extended by hand.
+    That holds for every `role: builder` dispatch and for every
+    `role: design` dispatch whose brief names a `branch` or a `pr`. That
+    is the head the review reads and `dispatch merge` queues, and compares
+    the pull request's head against (§2 rule 8), and it is why
+    `git rev-parse HEAD` is not used inside a workspace, where it answers
+    for the workspace's `@-` rather than for the branch (§1.2). The report
+    also names the pull request by URL and the brief by absolute path, as
+    the prompt did, and one with no pull request names the brief too,
+    opening its first line with `Stopped:` where it stops to ask rather
+    than finishes. Every repository agent's report — including a
+    review's and that of a design on its issue — names its brief by
+    absolute path ([roles.md](roles.md) §1).
 -   **A probe of an address bypasses any HTTP proxy, and a failed
     probe is recorded with the client's error text.** A probe — an HTTP
     request, a TLS handshake, a connection to a port — is taken with no
@@ -2129,12 +2133,12 @@ above are what make its views mean something. Where a card sits
 follows the work and the labels, and only the dispatcher that claimed
 the issue moves it (§2):
 
--   The builder's report names the pull request it opened, and the
-    dispatcher that claimed the issue moves the card to *In review*
-    when that report reaches it; the merge moves it to *Done* through
-    the built-in workflow. A card in *In review* with no open pull
-    request is a dispatch that died and should be re-driven or returned
-    to *Ready*.
+-   The report of a builder or a design that opens a pull request names
+    the pull request it opened, and the dispatcher that claimed the
+    issue moves the card to *In review* when that report reaches it; the
+    merge moves it to *Done* through the built-in workflow. A card in
+    *In review* with no open pull request is a dispatch that died and
+    should be re-driven or returned to *Ready*.
 -   `decision/pending` puts the card in *In review*.
     `decision/responded` and `decision/lgtm` return it to *Backlog*,
     *Ready* or *In progress* by whether the work is merely known,

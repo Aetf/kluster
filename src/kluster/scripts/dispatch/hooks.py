@@ -410,17 +410,19 @@ _PULL_URL = re.compile(rf'https://github\.com/{re.escape(CODE)}/pull/(?P<number>
 _FULL_SHA = re.compile(r'(?<![0-9a-fA-F])[0-9a-f]{40}(?![0-9a-fA-F])')
 
 
-def handback(event: Event, forge: PullForge, repository: Repository) -> Deny | None:
-    """A builder's report goes back only naming its brief, and a pull request whose head is the work.
+def handback(event: Event, forge: PullForge, repository: Repository, agents: Collection[str]) -> Deny | None:
+    """A report from one of `agents` goes back only naming its brief, and, where it opens a pull request, its head.
 
-    The report names the brief it was dispatched with. A report whose first
-    line opens `Stopped:` goes back on that alone: it stops to ask, and its
-    workspace stands until the dispatcher answers. Otherwise, with a pull
-    request, it names it by URL and its full head SHA, which is the forge's
-    head and the workspace's `@-`, and the pull request changes something
-    against its base; with none, the workspace is gone (dispatch.md §2.2, §4).
+    Every agent in `agents` names the claimed brief it was dispatched with.
+    Reviews, and designs naming neither a `branch` nor a `pr`, go back on
+    that alone. Builders, and designs naming a `branch` or a `pr`, are also
+    held to their pull request: a report whose first line opens `Stopped:`
+    goes back with its workspace standing; otherwise, with a pull request,
+    it names it by URL and its full head SHA, which is the forge's head and
+    the workspace's `@-`, and the pull request changes something against its
+    base; with none, the workspace is gone (dispatch.md §2.2, §4).
     """
-    if event.agent_type != BUILDER:
+    if event.agent_type not in agents:
         return None
     message = event.text('message')
     found = _one_brief(message, 'The report')
@@ -430,9 +432,14 @@ def handback(event: Event, forge: PullForge, repository: Repository) -> Deny | N
     held = dispatch_record(forge, brief_)
     if isinstance(held, str):
         return Deny(f'The report is for no dispatch: {held}')
+    front = brief_.front
+    opens_pr = front.role is brief.Role.BUILDER or (
+        front.role is brief.Role.DESIGN and (front.branch is not None or front.pr is not None)
+    )
+    if not opens_pr:
+        return None
     if _STOPPED.match(message):
         return None
-    front = brief_.front
     numbers = sorted({int(n) for n in _PULL_URL.findall(message)})
     if not numbers:
         if front.workspace is not None and front.workspace in repository.workspaces():
@@ -445,10 +452,22 @@ def handback(event: Event, forge: PullForge, repository: Repository) -> Deny | N
         return None
     log.info('reading the pull requests the report names')
     pulls = [forge.pull_request(number) for number in numbers]
-    pull = next((p for p in pulls if p.branch == front.branch), None)
+    pr_number = front.pr if front.role is brief.Role.DESIGN else None
+    pull = next(
+        (p for p in pulls if front.branch is not None and p.branch == front.branch),
+        None,
+    ) or (next((p for p in pulls if p.number == pr_number), None) if pr_number is not None else None)
     if pull is None:
         named = ', '.join(f'#{p.number} on {p.branch}' for p in pulls)
-        return Deny(f"The report names no pull request on the brief's branch {front.branch}: it names {named}")
+        if front.branch is not None and pr_number is not None:
+            expected = f"on the brief's branch {front.branch} or #{pr_number}"
+        elif front.branch is not None:
+            expected = f"on the brief's branch {front.branch}"
+        elif pr_number is not None:
+            expected = f"for the brief's #{pr_number}"
+        else:
+            return Deny(f'The brief names no branch for its pull request: the report names {named}')
+        return Deny(f'The report names no pull request {expected}: it names {named}')
     problems: list[str] = []
     reported = _FULL_SHA.findall(message)
     if pull.head not in reported:
@@ -612,7 +631,7 @@ def session_start(
 #: Each `PreToolUse` hook, by its subcommand: what it decides from the event.
 _PRE_TOOL_USE: Mapping[str, Callable[[Event, Path], Deny | None]] = {
     'agent': lambda event, root: agent(event, Gh(), repository_agents(root)),
-    'handback': lambda event, root: handback(event, Gh(), Jj(root)),
+    'handback': lambda event, root: handback(event, Gh(), Jj(root), repository_agents(root)),
     'pr-create': lambda event, _: pr_create(event, Gh()),
     'builder-bash': lambda event, _: builder_bash(event),
 }

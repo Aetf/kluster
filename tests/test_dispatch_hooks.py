@@ -409,14 +409,62 @@ def test_a_command_that_opens_no_pull_request_is_not_held(
 
 # -- hook handback -------------------------------------------------------------
 
+DESIGN_BRANCH = 'd-rfc-008'
+DESIGN_WORKSPACE = 'd-design'
+DESIGN_PR = 941
+OTHER_PR = 942
 
-def _report(message: str, *, cwd: Path) -> str:
-    return _event('SubagentHandback', {'message': message}, agent_type=hooks.BUILDER, cwd=cwd)
+
+def _report(message: str, *, agent_type: str = hooks.BUILDER, cwd: Path) -> str:
+    return _event('SubagentHandback', {'message': message}, agent_type=agent_type, cwd=cwd)
 
 
-def _pull(head: str, *, changed_files: int) -> PullRequest:
-    """Pull request #940 on the brief's branch, at `head`, changing `changed_files` files against `main`."""
-    return PullRequest(940, 'rfc-008: the blog', '', 'OPEN', BRANCH, head, MAIN_TIP, (), changed_files=changed_files)
+def _pull(head: str, *, changed_files: int, number: int = 940, branch: str = BRANCH) -> PullRequest:
+    """Pull request `number` on `branch`, at `head`, changing `changed_files` files against `main`."""
+    return PullRequest(number, 'rfc-008: the blog', '', 'OPEN', branch, head, MAIN_TIP, (), changed_files=changed_files)
+
+
+def _design_brief(
+    tmp_path: Path,
+    *,
+    name: str = DESIGN_WORKSPACE,
+    branch: str | None = None,
+    pr: int | None = None,
+    closes: bool | None = None,
+    workspace: str | None = DESIGN_WORKSPACE,
+) -> Path:
+    path = tmp_path / 'briefs' / f'{name}.md'
+    path.parent.mkdir(exist_ok=True)
+    opens = branch is not None or pr is not None
+    lines = [
+        '---',
+        f'issue: {RFC_ISSUE}',
+        'role: design',
+        'done: The design is ready for review.',
+        f'owned: {"[docs/rfc/]" if opens else "[]"}',
+    ]
+    if opens:
+        flag = True if closes is None else closes
+        lines.append(f'closes: {"true" if flag else "false"}')
+    if workspace is not None:
+        lines.append(f'workspace: {workspace}')
+    if branch is not None:
+        lines.append(f'branch: {branch}')
+    if pr is not None:
+        lines.append(f'pr: {pr}')
+    lines += ['---', '', 'Write the design.', '']
+    _ = path.write_text('\n'.join(lines))
+    return path
+
+
+def _review_brief(tmp_path: Path, pr: int = 940) -> Path:
+    path = tmp_path / 'briefs' / 'r-s12.md'
+    path.parent.mkdir(exist_ok=True)
+    _ = path.write_text(
+        f'---\nissue: {SLICE}\nrole: review\ndone: Review posted.\nowned: []\nworkspace: r-s12\npr: {pr}\n---\n\n'
+        'Review the pull request.\n'
+    )
+    return path
 
 
 @pytest.fixture
@@ -513,15 +561,187 @@ def test_a_report_that_stops_to_ask_goes_back_with_its_workspace_standing(
     assert ran == Ran(hooks.RAN, None, '')
 
 
-def test_a_report_of_an_agent_other_than_a_builder_is_not_held(
+def test_a_report_of_an_agent_this_repository_does_not_define_is_not_held(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
     forge: MemoryForge,
     repository: Repository,
 ) -> None:
-    event = _event('SubagentHandback', {'message': 'Review posted.'}, agent_type='kluster-tl', cwd=tmp_path)
+    event = _report('Found three callers.', agent_type='Explore', cwd=tmp_path)
     assert _run(monkeypatch, capsys, 'handback', event, forge, repository) == Ran(hooks.RAN, None, '')
+
+
+@pytest.mark.parametrize('agent_type', ['kluster-tl', 'kluster-tl-opus'])
+def test_a_tech_lead_reporting_without_its_brief_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    forge: MemoryForge,
+    repository: Repository,
+    agent_type: str,
+) -> None:
+    event = _report('Review posted.', agent_type=agent_type, cwd=tmp_path)
+    ran = _run(monkeypatch, capsys, 'handback', event, forge, repository)
+    assert ran.status == hooks.RAN
+    assert ran.denied is not None
+    assert 'brief' in ran.denied
+
+
+def test_a_review_or_issue_design_report_goes_back_once_it_names_its_brief(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    forge: MemoryForge,
+    repository: Repository,
+    opened: Path,
+) -> None:
+    review = _review_brief(tmp_path)
+    _claimed(forge, review)
+    review_msg = f'Brief: {review}\nReview posted on https://github.com/Aetf/kluster/pull/940.\n'
+    assert _run(
+        monkeypatch, capsys, 'handback', _report(review_msg, agent_type='kluster-tl', cwd=tmp_path), forge, repository
+    ) == Ran(hooks.RAN, None, '')
+
+    issue_design = _design_brief(tmp_path, name='d-issue')
+    _claimed(forge, issue_design)
+    design_repo = Repository({DESIGN_WORKSPACE: [MAIN_TIP]})
+    design_msg = f'Brief: {issue_design}\nPosted design comment on #{RFC_ISSUE}.\n'
+    assert _run(
+        monkeypatch, capsys, 'handback', _report(design_msg, agent_type='kluster-tl', cwd=tmp_path), forge, design_repo
+    ) == Ran(hooks.RAN, None, '')
+
+
+@pytest.mark.parametrize('agent_type', ['kluster-tl', 'kluster-tl-opus'])
+@pytest.mark.parametrize(
+    ('head', 'pull', 'parents', 'names'),
+    [
+        pytest.param(
+            HEAD[:12],
+            _pull(HEAD, changed_files=2, number=DESIGN_PR, branch=DESIGN_BRANCH),
+            [HEAD],
+            'in full',
+            id='abbreviated',
+        ),
+        pytest.param(
+            MAIN_TIP,
+            _pull(HEAD, changed_files=2, number=DESIGN_PR, branch=DESIGN_BRANCH),
+            [HEAD],
+            MAIN_TIP,
+            id='not the forge head',
+        ),
+        pytest.param(
+            MAIN_TIP,
+            _pull(MAIN_TIP, changed_files=0, number=DESIGN_PR, branch=DESIGN_BRANCH),
+            [MAIN_TIP],
+            'changes no file',
+            id='work left in @',
+        ),
+        pytest.param(
+            HEAD,
+            _pull(HEAD, changed_files=2, number=DESIGN_PR, branch=DESIGN_BRANCH),
+            ['d1ce' * 10],
+            '`@-`',
+            id='workspace diverged',
+        ),
+    ],
+)
+def test_a_design_report_on_a_branch_whose_head_is_not_the_work_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    forge: MemoryForge,
+    agent_type: str,
+    head: str,
+    pull: PullRequest,
+    parents: list[str],
+    names: str,
+) -> None:
+    path = _design_brief(tmp_path, branch=DESIGN_BRANCH)
+    _claimed(forge, path)
+    forge.requests[DESIGN_PR] = pull
+    design_repo = Repository({DESIGN_WORKSPACE: parents})
+    message = f'Brief: {path}\nPR: https://github.com/Aetf/kluster/pull/{DESIGN_PR}\nHead: {head}\n'
+    ran = _run(
+        monkeypatch, capsys, 'handback', _report(message, agent_type=agent_type, cwd=tmp_path), forge, design_repo
+    )
+    assert ran.denied is not None
+    assert names in ran.denied
+
+
+@pytest.mark.parametrize('agent_type', ['kluster-tl', 'kluster-tl-opus'])
+def test_a_design_report_on_a_branch_goes_back_with_its_pushed_head_or_stopped_or_removed_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    forge: MemoryForge,
+    agent_type: str,
+) -> None:
+    path = _design_brief(tmp_path, branch=DESIGN_BRANCH)
+    _claimed(forge, path)
+    forge.requests[DESIGN_PR] = _pull(HEAD, changed_files=2, number=DESIGN_PR, branch=DESIGN_BRANCH)
+    standing = Repository({DESIGN_WORKSPACE: [HEAD]})
+
+    good = f'Brief: {path}\nPR: https://github.com/Aetf/kluster/pull/{DESIGN_PR}\nHead: {HEAD}\n'
+    assert _run(
+        monkeypatch, capsys, 'handback', _report(good, agent_type=agent_type, cwd=tmp_path), forge, standing
+    ) == Ran(hooks.RAN, None, '')
+
+    stopped = f'Stopped: the RFC needs a ruling outside the paths of {path}.\n'
+    assert _run(
+        monkeypatch, capsys, 'handback', _report(stopped, agent_type=agent_type, cwd=tmp_path), forge, standing
+    ) == Ran(hooks.RAN, None, '')
+
+    no_pr = f'Brief: {path}\nDone: the design is already covered by canon, nothing to open.\n'
+    refused = _run(
+        monkeypatch, capsys, 'handback', _report(no_pr, agent_type=agent_type, cwd=tmp_path), forge, standing
+    )
+    assert refused.denied is not None
+    assert DESIGN_WORKSPACE in refused.denied
+
+    assert _run(
+        monkeypatch, capsys, 'handback', _report(no_pr, agent_type=agent_type, cwd=tmp_path), forge, Repository({})
+    ) == Ran(hooks.RAN, None, '')
+
+
+def test_a_design_report_naming_pr_alone_matches_its_number_and_head(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    forge: MemoryForge,
+) -> None:
+    path = _design_brief(tmp_path, branch=None, pr=DESIGN_PR, closes=False, workspace=DESIGN_WORKSPACE)
+    _claimed(forge, path)
+    forge.requests[DESIGN_PR] = _pull(HEAD, changed_files=2, number=DESIGN_PR, branch='d-rfc-existing')
+    forge.requests[OTHER_PR] = _pull(HEAD, changed_files=2, number=OTHER_PR, branch='d-rfc-other')
+    standing = Repository({DESIGN_WORKSPACE: [HEAD]})
+
+    wrong_pr = f'Brief: {path}\nPR: https://github.com/Aetf/kluster/pull/{OTHER_PR}\nHead: {HEAD}\n'
+    refused_pr = _run(
+        monkeypatch, capsys, 'handback', _report(wrong_pr, agent_type='kluster-tl', cwd=tmp_path), forge, standing
+    )
+    assert refused_pr.denied is not None
+    assert f'#{DESIGN_PR}' in refused_pr.denied
+    assert 'branch None' not in refused_pr.denied
+
+    short_sha = f'Brief: {path}\nPR: https://github.com/Aetf/kluster/pull/{DESIGN_PR}\nHead: {HEAD[:12]}\n'
+    refused_sha = _run(
+        monkeypatch, capsys, 'handback', _report(short_sha, agent_type='kluster-tl', cwd=tmp_path), forge, standing
+    )
+    assert refused_sha.denied is not None
+    assert 'in full' in refused_sha.denied
+
+    wrong_sha = f'Brief: {path}\nPR: https://github.com/Aetf/kluster/pull/{DESIGN_PR}\nHead: {MAIN_TIP}\n'
+    refused_head = _run(
+        monkeypatch, capsys, 'handback', _report(wrong_sha, agent_type='kluster-tl', cwd=tmp_path), forge, standing
+    )
+    assert refused_head.denied is not None
+    assert MAIN_TIP in refused_head.denied
+
+    good = f'Brief: {path}\nPR: https://github.com/Aetf/kluster/pull/{DESIGN_PR}\nHead: {HEAD}\n'
+    assert _run(
+        monkeypatch, capsys, 'handback', _report(good, agent_type='kluster-tl', cwd=tmp_path), forge, standing
+    ) == Ran(hooks.RAN, None, '')
 
 
 def test_a_report_naming_no_brief_is_refused(
