@@ -18,6 +18,10 @@ API"). So no kept answer is used unasked, and one that is stale, torn or gone
 costs a request. The files hold what the private ledger holds, so the directory
 is its user's alone.
 
+**A `Gh` made with `once` asks for each thing a single time** and gives the
+answer again after that. It is for a command that reads and writes nothing, so
+its readings may be composed freely of the other commands'.
+
 **Two writes of one `Gh` are a second apart**, as the same page asks of a
 program that makes many (`PAUSE`).
 """
@@ -401,6 +405,18 @@ class PullForge(Forge, Protocol):
         """The pull requests that carry `QUEUE`, open or not, in the order in which the label went on."""
         ...
 
+    def queued_since(self, number: int) -> datetime | None:
+        """When `QUEUE` last went on pull request `number`; None where the forge does not list that."""
+        ...
+
+    def opened_from(self, branch: str) -> list[int]:
+        """The pull requests opened from `branch` of the code repository, open or not, the latest first."""
+        ...
+
+    def described(self) -> list[tuple[int, str]]:
+        """Each open pull request, with its description, in one listing."""
+        ...
+
 
 def said(forge: Forge, number: int, opening: str) -> bool:
     """Whether a comment of the account's own on issue `number` has a paragraph that opens with `opening`."""
@@ -445,6 +461,10 @@ class Gh:
     answers: Path = field(default_factory=_answers)
     #: The clock the pause between two writes is taken on.
     wait: Wait = field(default_factory=Wait)
+    #: Whether a read is asked of GitHub once, and answered from memory after that.
+    once: bool = False
+    #: What each read gave, with `once`.
+    _given: dict[str, tuple[Any, str]] = field(default_factory=dict[str, tuple[Any, str]], init=False, repr=False)
     #: When it last wrote; empty until it has.
     _wrote: list[datetime] = field(default_factory=list[datetime], init=False, repr=False)
 
@@ -479,6 +499,13 @@ class Gh:
 
     def _read(self, path: str) -> tuple[Any, str]:
         """What GitHub answers at `path`, and the query of the page it named as the next when it gave that answer."""
+        if not self.once:
+            return self._ask(path)
+        if path not in self._given:
+            self._given[path] = self._ask(path)
+        return self._given[path]
+
+    def _ask(self, path: str) -> tuple[Any, str]:
         kept = self.answers / hashlib.sha256(path.encode()).hexdigest()
         try:
             held = json.loads(kept.read_text())
@@ -784,16 +811,33 @@ class Gh:
 
     def queued(self) -> list[int]:
         def went_on(number: int) -> tuple[bool, str, int]:
-            events = [
-                (str(raw['created_at']), int(raw['id']))
-                for raw in self._pages(f'repos/{CODE}/issues/{number}/events')
-                if raw['event'] == 'labeled' and raw['label']['name'] == QUEUE
-            ]
+            last = self._last_queued(number)
             # One whose event is not listed yet went on last. The forge's times sort as text.
-            return (False, *max(events)) if events else (True, '', number)
+            return (False, *last) if last is not None else (True, '', number)
 
         labeled = self._labeled(CODE, QUEUE, closed=True)
         return sorted((int(raw['number']) for raw in labeled if 'pull_request' in raw), key=went_on)
+
+    def queued_since(self, number: int) -> datetime | None:
+        last = self._last_queued(number)
+        return datetime.fromisoformat(last[0]) if last is not None else None
+
+    def _last_queued(self, number: int) -> tuple[str, int] | None:
+        """The last event of `QUEUE` going on pull request `number`, by its time and its id; None while none is listed."""
+        events = [
+            (str(raw['created_at']), int(raw['id']))
+            for raw in self._pages(f'repos/{CODE}/issues/{number}/events')
+            if raw['event'] == 'labeled' and raw['label']['name'] == QUEUE
+        ]
+        return max(events, default=None)
+
+    def opened_from(self, branch: str) -> list[int]:
+        # GitHub lists the latest first, and passes over a head that names no owner.
+        head = quote(f'{CODE.partition("/")[0]}:{branch}', safe='')
+        return [int(raw['number']) for raw in self._pages(f'repos/{CODE}/pulls?state=all&head={head}')]
+
+    def described(self) -> list[tuple[int, str]]:
+        return [(int(raw['number']), str(raw['body'] or '')) for raw in self._pages(f'repos/{CODE}/pulls?state=open')]
 
     def label_pull(self, number: int, label: str) -> None:
         _ = self._send('POST', f'repos/{CODE}/issues/{number}/labels', {'labels': [label]})

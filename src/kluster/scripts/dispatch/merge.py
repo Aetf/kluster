@@ -561,7 +561,7 @@ def strangers(forge: MergeForge, repository: Repository, pull: PullRequest, head
     return found
 
 
-def opener(forge: MergeForge, pull: PullRequest) -> Dispatched | None:
+def opener(forge: PullForge, pull: PullRequest) -> Dispatched | None:
     """The dispatch `pull` lands under, live, or, once it has merged, one that ended; None for Renovate's that has none.
 
     Renovate names the branch of each version alike, so an ended dispatch that
@@ -593,27 +593,24 @@ class Thread:
     def of(cls, pull: PullRequest, dispatch: Dispatched | None) -> Self:
         return cls(CODE, pull.number) if dispatch is None else cls(LEDGER, dispatch.issue.number)
 
-    def comments(self, forge: MergeForge) -> Sequence[Comment]:
+    def comments(self, forge: PullForge) -> Sequence[Comment]:
         return forge.pull_request(self.number).comments if self.repository == CODE else forge.comments(self.number)
 
     def say(self, forge: MergeForge, body: str) -> None:
         _ = forge.tell(self.repository, self.number, body)
 
 
-def _undispatched(dispatch: Dispatched, pull: PullRequest) -> Refusal | None:
-    """The refusal when no review of the pull request was dispatched."""
-    if dispatch.reviewed:
-        return None
-    return Refusal(Precondition.REVIEW, f'no review of #{pull.number} was dispatched on #{dispatch.issue.number} (§3)')
+def unreviewed(pull: PullRequest, dispatch: Dispatched | None, head: str) -> str | None:
+    """Why `head` of `pull` counts as read by no review; None where one read it.
 
-
-def _unread(pull: PullRequest, head: str) -> Refusal | None:
-    """The refusal when no review on the pull request names `head`."""
+    `dispatch` is what `opener` gives of it: a bump's review is dispatched on no issue.
+    """
+    if dispatch is not None and not dispatch.reviewed:
+        return f'no review of #{pull.number} was dispatched on #{dispatch.issue.number} (§3)'
     if not any(comment.mine and _read(comment.body, head) for comment in pull.comments):
-        return Refusal(
-            Precondition.REVIEW,
+        return (
             f'no review comment on #{pull.number}, a heading `## Review …` first, names the reviewed head {head} '
-            f'by its first {SHORT_SHA} characters or more, before any other commit (§3)',
+            f'by its first {SHORT_SHA} characters or more, before any other commit (§3)'
         )
     return None
 
@@ -715,9 +712,9 @@ def check(
     head = _moved(forge, repository, pull, stands)
     if head is not None:
         refusals.append(Refusal(Precondition.HEAD, head))
-    review = (_undispatched(dispatch, pull) if dispatch is not None else None) or _unread(pull, stands.head)
-    if review is not None:
-        refusals.append(review)
+    unread = unreviewed(pull, dispatch, stands.head)
+    if unread is not None:
+        refusals.append(Refusal(Precondition.REVIEW, unread))
     return refusals
 
 
@@ -906,7 +903,7 @@ def _public(asked: Asked) -> list[Refusal]:
     ]
 
 
-def last_landed(forge: MergeForge) -> datetime | None:
+def last_landed(forge: PullForge) -> datetime | None:
     """When a session last moved `main`, which is when one last read the queue; None where no listed move is one's."""
     return next((update.at for update in forge.updates() if update.mine), None)
 

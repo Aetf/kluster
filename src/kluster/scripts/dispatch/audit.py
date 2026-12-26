@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import enum
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from . import ledger, products, record
 from .brief import Role
@@ -64,6 +65,12 @@ class Finding:
 
     def __str__(self) -> str:
         return f'{self.anomaly.value}: {self.about} {self.detail}'
+
+
+def left(live: Collection[str], workspaces: Sequence[str], built: products.Products) -> tuple[list[str], list[Path]]:
+    """What this machine has of no live dispatch, where `live` are the workspaces those name: `jj` workspaces, and directories."""
+    strays = [name for name in workspaces if name != PRIMARY_WORKSPACE and name not in live]
+    return strays, [directory for directory in built.found() if directory.name not in live]
 
 
 def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products) -> list[Finding]:
@@ -159,10 +166,11 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
             for r in d.records
             if r.waiver is not None
         ]
+    log.info('reading the dispatch directories under %s', built.root)
+    strays, directories = left(named, workspaces, built)
     findings += [
         Finding(Anomaly.WORKSPACE_WITHOUT_RECORD, f'workspace {name}', 'is named by no live dispatch')
-        for name in workspaces
-        if name != PRIMARY_WORKSPACE and name not in named
+        for name in strays
     ]
     if unknown:
         log.warning(
@@ -170,14 +178,12 @@ def audit(forge: PullForge, workspaces: Sequence[str], built: products.Products)
             built.root,
         )
         return findings
-    log.info('reading the dispatch directories under %s', built.root)
     findings += [
         Finding(
             Anomaly.DIRECTORY_WITHOUT_RECORD,
             f'directory {directory}',
             f'is named by no live dispatch; `{built.by_hand(directory)}` removes it',
         )
-        for directory in built.found()
-        if directory.name not in named
+        for directory in directories
     ]
     return findings

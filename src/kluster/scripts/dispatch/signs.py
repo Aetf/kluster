@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -72,6 +72,21 @@ def waits(forge: SignsForge, issue: Issue, pulls: Collection[int]) -> str | None
     return f'#{queued[0]} is in the queue at `main`' if queued else None
 
 
+def _said(comments: Iterable[Posted], session: str, here: Collection[tuple[str, int]]) -> list[Sign]:
+    """The signs of `session` among `comments`: what is under its name, and what is under none on one of `here`."""
+    return [
+        Sign(comment.at, f'a comment, {comment.url}')
+        for comment in comments
+        if comment.mine
+        and ((by := address(comment)[0]) == session or (by is None and (comment.repository, comment.number) in here))
+    ]
+
+
+def lately(comments: Iterable[Posted], number: int, session: str, now: datetime) -> bool:
+    """Whether `comments` alone hold a sign of `session`, which holds issue `number`, within `QUIET`: `last` is no older."""
+    return any(now - sign.at < QUIET for sign in _said(comments, session, {(LEDGER, number)}))
+
+
 def last(
     forge: SignsForge, issue: Issue, session: str, branches: Collection[str], pulls: Collection[int], now: datetime
 ) -> Sign:
@@ -86,12 +101,8 @@ def last(
     since = now - QUIET
     log.info('reading what session %s has written since %s UTC, and what stands on #%d', session, since, issue.number)
     here = {(LEDGER, issue.number), *((CODE, pull) for pull in pulls)}
-    found = [
-        Sign(comment.at, f'a comment, {comment.url}')
-        for comment in (*forge.thread(issue.number), *forge.posted(LEDGER, since), *forge.posted(CODE, since))
-        if comment.mine
-        and ((by := address(comment)[0]) == session or (by is None and (comment.repository, comment.number) in here))
-    ]
+    written = (*forge.thread(issue.number), *forge.posted(LEDGER, since), *forge.posted(CODE, since))
+    found = _said(written, session, here)
     found += [Sign(move.at, f'a push to `{branch}`') for branch in branches for move in forge.updates(branch)]
     found += [
         Sign(change.at, f'`{change.label}` going {"on" if change.on else "off"}')

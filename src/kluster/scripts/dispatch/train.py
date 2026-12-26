@@ -377,9 +377,7 @@ class _Lander:
 
     @_for_one
     def _blockers(self, member: Member) -> tuple[Issue, ...]:
-        if member.issue is None:
-            return ()
-        return tuple(issue for issue in self.forge.blockers(member.issue) if issue.open)
+        return holds.blockers(self.forge, member.issue)
 
     def _ask(self) -> None:
         """Have the ledger ask for the approval that a deploy waits at, which the landings behind it do not wait for."""
@@ -457,14 +455,13 @@ class _Lander:
             return None
         on = self.repository.base(stands.head, stands.start, pull.head)
         assert on is not None, '`check` refuses a head that is no rebase of the reviewed one'
-        on_open = stands.on if stands.on is not None and self.forge.pull_request(stands.on).state != MERGED else None
         member = Member(
             pull=pull,
             dispatch=dispatch,
             stands=stands,
+            lower=holds.lower(self.forge, stands),
             own=tuple(self.repository.own(stands.head, stands.start)),
             on=on,
-            lower=on_open,
         )
         if refusals:
             self._leave_out(member, why)

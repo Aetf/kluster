@@ -27,7 +27,7 @@ from itertools import takewhile
 from typing import Protocol
 
 from . import ledger, ready
-from .forge import CODE, MAIN, Bucket, Deploy, ForgeError, Issue, Wait, said
+from .forge import CODE, MAIN, Bucket, Deploy, Forge, ForgeError, Issue, Wait, said
 from .merge import MergeForge, Repository
 from .prcheck import PullUnreadable, dispatched
 from .ready import Word
@@ -43,16 +43,39 @@ class Stopped(Exception):
     """A landing ended with something undone: in the queue, in a close-out, or in the deploy that it waited for."""
 
 
-class ChainForge(MergeForge, Protocol):
-    """The forge, with what following a deploy takes."""
+class RunsForge(Forge, Protocol):
+    """The forge, with the runs of the deploy chain."""
 
     def chain_runs(self) -> list[Deploy]:
         """The latest runs of the deploy chain on `forge.MAIN`, as many as one listing holds."""
         ...
 
+
+class ChainForge(MergeForge, RunsForge, Protocol):
+    """The forge, with what following a deploy takes."""
+
     def merges(self) -> list[tuple[int, str]]:
         """The latest pull requests to merge into `forge.MAIN`, as many as one listing holds, each with the commit it landed as."""
         ...
+
+
+def alerts(forge: Forge) -> list[Issue]:
+    """The open alert issues of the chain, the oldest first."""
+    return sorted((i for i in forge.issues(label=ledger.ALERT) if i.deploy_alert), key=lambda issue: issue.number)
+
+
+def recovered(forge: RunsForge) -> Deploy | None:
+    """The chain's newest run, where that and the last to start have both succeeded, so that no alert issue holds."""
+    runs = forge.chain_runs()
+    if not runs:
+        return None
+    newest, last = max(runs, key=lambda run: run.id), max(runs, key=lambda run: (run.started, run.id))
+    return newest if newest.bucket is Bucket.PASS and last.bucket is Bucket.PASS else None
+
+
+def at_approval(forge: RunsForge) -> Deploy | None:
+    """The run that waits at the approval of `physical`."""
+    return next((run for run in forge.chain_runs() if run.approval), None)
 
 
 @dataclass
@@ -72,18 +95,13 @@ class Chain:
 
         One that a dispatch is live on stays open under it, and holds nothing.
         """
-        alerts = sorted(
-            (i for i in self.forge.issues(label=ledger.ALERT) if i.deploy_alert), key=lambda issue: issue.number
-        )
-        if not alerts:
+        raised = alerts(self.forge)
+        if not raised:
             return None
-        runs = self.forge.chain_runs()
-        if not runs:
-            return alerts[-1]
-        newest, last = max(runs, key=lambda run: run.id), max(runs, key=lambda run: (run.started, run.id))
-        if newest.bucket is not Bucket.PASS or last.bucket is not Bucket.PASS:
-            return alerts[-1]
-        for issue in alerts:
+        newest = recovered(self.forge)
+        if newest is None:
+            return raised[-1]
+        for issue in raised:
             if not ledger.claimed(issue):
                 log.info('closing #%d, the alert of a failed deploy: %s succeeded since', issue.number, newest.url)
                 self.forge.close(issue.number, f'Closed by `dispatch merge --land`: {newest.url} succeeded since.')
@@ -187,7 +205,7 @@ class Chain:
 
     def asks(self) -> str | None:
         """What every deploy waits for, once an issue asks the operator for it; None where no run is at the approval."""
-        waiting = next((run for run in self._runs() if run.approval), None)
+        waiting = at_approval(self.forge)
         if waiting is None:
             return None
         asked = ' and '.join(f'#{number}' for number in self._ask(waiting))

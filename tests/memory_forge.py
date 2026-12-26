@@ -112,6 +112,10 @@ class MemoryForge:
     requests: dict[int, PullRequest] = field(default_factory=dict[int, PullRequest])
     #: The pull requests in the queue, in the order in which the label went on.
     queue: list[int] = field(default_factory=list[int])
+    #: When the label last went on each pull request.
+    queued_at: dict[int, datetime] = field(default_factory=dict[int, datetime])
+    #: The runs of the deploy chain, the latest first.
+    deploys: list[Deploy] = field(default_factory=list[Deploy])
     #: The issues that block each issue, by the forge's link.
     links: dict[int, list[int]] = field(default_factory=dict[int, list[int]])
     #: What the comments and the labels are dated by.
@@ -273,10 +277,23 @@ class MemoryForge:
     def queued(self) -> list[int]:
         return list(self.queue)
 
+    def queued_since(self, number: int) -> datetime | None:
+        return self.queued_at.get(number)
+
+    def opened_from(self, branch: str) -> list[int]:
+        return sorted((number for number, pull in self.requests.items() if pull.branch == branch), reverse=True)
+
+    def described(self) -> list[tuple[int, str]]:
+        return [(pull.number, pull.body) for pull in self.pulls_]
+
+    def chain_runs(self) -> list[Deploy]:
+        return list(self.deploys)
+
     def label_pull(self, number: int, label: str) -> None:
         assert label == QUEUE
         if number not in self.queue:
             self.queue.append(number)
+            self.queued_at[number] = self.clock.now
             self._wrote(f'label pull request #{number}')
 
     def unlabel_pull(self, number: int, label: str) -> None:

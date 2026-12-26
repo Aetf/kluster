@@ -623,15 +623,15 @@ class Abandoned:
     standing: tuple[record.Dispatch, ...]
 
 
-def _quiet(forge: signs.SignsForge, issue: Issue, held: Sequence[record.Dispatch], now: datetime) -> str:
-    """That the session whose live dispatches on `issue` are `held` has been quiet, with its last sign there.
+def quiet(forge: signs.SignsForge, issue: Issue, held: Sequence[record.Dispatch], now: datetime) -> signs.Sign:
+    """The last sign of the session whose live dispatches on `issue` are `held`, once any session may end them.
 
     Raises `Refused` where the claim waits, for the operator or in the queue,
     or where the session gave a sign since.
     """
     session, number = held[0].live.session, issue.number
     whose = f'#{number} is claimed by dispatcher session {session} (dispatch.md §2.1, "Taking over"), and'
-    pulls = [pull.number for pull in forge.pulls() if number in ledger.references(pull.body)]
+    pulls = [pull for pull, body in forge.described() if number in ledger.references(body)]
     waits = signs.waits(forge, issue, pulls)
     if waits is not None:
         raise Refused(
@@ -654,9 +654,14 @@ def _quiet(forge: signs.SignsForge, issue: Issue, held: Sequence[record.Dispatch
                 )
             ]
         )
+    return last
+
+
+def _was_quiet(session: str, last: signs.Sign) -> str:
+    """What the `end` record says of a claim that was ended as quiet."""
     return (
-        f'**Quiet**: dispatcher session `{session}` has given no sign for {hours:.0f} hours, and its last on this '
-        f'issue was {last}.'
+        f'**Quiet**: dispatcher session `{session}` has given no sign for {signs.QUIET.total_seconds() / 3600:.0f} '
+        f'hours, and its last on this issue was {last}.'
     )
 
 
@@ -679,7 +684,7 @@ def abandon(
     the work stands, for the session that goes on with it.
 
     Ending a dispatch of another session takes that session's being quiet
-    (`_quiet`), whose last sign the `end` record names, or the operator's
+    (`quiet`), whose last sign the `end` record names, or the operator's
     word, which it quotes. A claim with no record, or none that reads, takes
     the word. A label that an `end` left on, as one does that stopped before
     its second write, any session takes off. `now` is the time, the machine's where none is given.
@@ -713,7 +718,7 @@ def abandon(
         elif ending:
             now = now or datetime.now(UTC)
             shown += [
-                _quiet(forge, issue, [d for d in own if d.live.session == other], now)
+                _was_quiet(other, quiet(forge, issue, [d for d in own if d.live.session == other], now))
                 for other in holders
                 if other != session
             ]

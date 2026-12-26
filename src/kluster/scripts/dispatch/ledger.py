@@ -53,22 +53,24 @@ def claimed(issue: Issue) -> bool:
 
 @dataclass(frozen=True)
 class Claims:
-    """The open issues that carry the claim label, by what their records say."""
+    """The issues that carry the claim label, by what their records say."""
 
+    #: Each issue, by its number.
+    issues: dict[int, Issue]
     #: Each issue with its live dispatches; empty where its claim label stands with none.
     live: dict[int, tuple[record.Dispatch, ...]]
     #: Each issue whose records do not read, with why.
     unreadable: dict[int, record.RecordUnreadable]
 
 
-def claims(forge: Forge) -> Claims:
-    """Every open issue that carries the claim label, read."""
-    numbers = sorted(issue.number for issue in forge.issues(label=CLAIMED))
+def claims(forge: Forge, *, closed: bool = False) -> Claims:
+    """Every open issue that carries the claim label, read; with `closed`, the closed ones too."""
+    issues = {issue.number: issue for issue in forge.issues(label=CLAIMED, closed=closed)}
     live: dict[int, tuple[record.Dispatch, ...]] = {}
     unreadable: dict[int, record.RecordUnreadable] = {}
-    for number in numbers:
+    for number in sorted(issues):
         try:
             live[number] = record.dispatches(number, forge.comments(number))
         except record.RecordUnreadable as exc:
             unreadable[number] = exc
-    return Claims(live=live, unreadable=unreadable)
+    return Claims(issues=issues, live=live, unreadable=unreadable)

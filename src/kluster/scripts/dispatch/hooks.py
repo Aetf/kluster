@@ -19,7 +19,7 @@ here exits 2 with its message, which reaches Claude as the reason. A hook
 that crashes therefore stops every call it holds, the dispatcher's own
 included, which is why dispatch.md §2.2 names the way to turn the hooks off.
 
-`session-start` prints `dispatch audit`'s findings, which Claude Code adds to
+`session-start` prints what `dispatch status` does, which Claude Code adds to
 the session's context ("SessionStart decision control"); a `SessionStart`
 hook blocks nothing, so it reports a failure there rather than exiting with it.
 
@@ -34,21 +34,25 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
 import shlex
 import sys
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from ruamel.yaml import YAML, YAMLError
 
 from kluster.lib import workstation
 
-from . import audit, brief, ledger, prbody, record
-from .forge import CODE, Forge, Gh, PullForge, run_local
+from . import brief, ledger, prbody, record
+from .forge import CODE, Forge, Gh, PullForge, Wait, run_local
 from .products import Products
+
+if TYPE_CHECKING:
+    from .status import StatusForge
 
 log = logging.getLogger(__name__)
 
@@ -606,16 +610,21 @@ def builder_bash(event: Event) -> Deny | None:
     return Deny('; '.join(refusals)) if refusals else None
 
 
-def session_start(forge: PullForge, repository: Repository, built: Products) -> str:
-    """The context a session starts with: `dispatch audit`'s findings, or why it could not run."""
+def _session() -> str | None:
+    """The name that this session's commands carry, by the ids that the hook which exports it takes (dispatch.md §2.2)."""
+    return os.environ.get('CLAUDE_CODE_REMOTE_SESSION_ID') or os.environ.get('CLAUDE_CODE_SESSION_ID') or None
+
+
+def session_start(forge: StatusForge, session: str | None, repository: Repository, built: Products) -> str:
+    """The context a session starts with: what `dispatch status` says to it, or why that could not run."""
+    # Here, since it loads the model gates, and `builder-bash` runs ahead of each of a builder's commands.
+    from .status import status
+
     try:
-        findings = audit.audit(forge, repository.workspaces(), built)
-    except Exception as exc:  # noqa: BLE001 -- the audit only informs; a session starts whatever it hit
-        return f'`dispatch audit` could not run at session start: {type(exc).__name__}: {exc}'
-    if not findings:
-        return '`dispatch audit` at session start: the ledger shows no anomaly.'
-    lines = [f'`dispatch audit` at session start, {len(findings)} findings (dispatch.md §2.1):']
-    return '\n'.join([*lines, *(f'- {finding}' for finding in findings)])
+        said = str(status(forge, session, Wait().now(), repository.workspaces, built))
+    except Exception as exc:  # noqa: BLE001 -- it only informs; a session starts whatever it hit
+        said = f'It could not run: {type(exc).__name__}: {exc}'
+    return f'`dispatch status` at session start (dispatch.md §1 is the path of one issue):\n{said}'
 
 
 #: Each `PreToolUse` hook, by its subcommand: what it decides from the event.
@@ -643,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
     root = workstation.repo_root()
     try:
         if args.hook == SESSION_START:
-            print(session_start(Gh(), Jj(root), Products()))
+            print(session_start(Gh(once=True), _session(), Jj(root), Products()))
             return RAN
         decision = _PRE_TOOL_USE[args.hook](Event.read(sys.stdin.read()), root)
     except Exception as exc:  # noqa: BLE001 -- a hook fails closed: whatever it hit refuses the call

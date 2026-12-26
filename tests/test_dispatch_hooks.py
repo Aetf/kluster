@@ -133,7 +133,10 @@ def _stand_in(monkeypatch: pytest.MonkeyPatch, forge: MemoryForge, repository: R
     def jj(_root: Path) -> Repository:
         return repository
 
-    monkeypatch.setattr(hooks, 'Gh', lambda: forge)
+    def gh(*, once: bool = False) -> MemoryForge:
+        return forge
+
+    monkeypatch.setattr(hooks, 'Gh', gh)
     monkeypatch.setattr(hooks, 'Jj', jj)
 
 
@@ -545,22 +548,35 @@ def _session_start(monkeypatch: pytest.MonkeyPatch, forge: MemoryForge, reposito
     return hooks.main([hooks.SESSION_START])
 
 
-def test_a_session_starts_with_the_audits_findings(
+@pytest.mark.parametrize(
+    'conversation', [{}, {'CLAUDE_CODE_REMOTE_SESSION_ID': 'session-a'}], ids=['on-a-workstation', 'in-the-cloud']
+)
+def test_a_session_starts_with_what_it_holds(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
     forge: MemoryForge,
     repository: Repository,
     dispatch_root: Path,
+    conversation: dict[str, str],
 ) -> None:
-    forge.add(1, 'area/apps')
-    (dispatch_root / 'b-done').mkdir(parents=True)
+    """It is told by the name its commands will carry, which in the cloud is the conversation's, and of what is left here."""
+    _claimed(forge, _brief(tmp_path, SLICE))
+    for name in (WORKSPACE, 'b-done'):
+        (dispatch_root / name).mkdir(parents=True)
+    monkeypatch.delenv('CLAUDE_CODE_REMOTE_SESSION_ID', raising=False)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'the-container' if conversation else 'session-a')
+    for name, value in conversation.items():
+        monkeypatch.setenv(name, value)
+
     assert _session_start(monkeypatch, forge, repository) == hooks.RAN
-    lines = capsys.readouterr().out.splitlines()
-    assert '- unlabeled: #1 lacks a label from `kind/*`' in lines
-    assert any(line.startswith(f'- directory-without-record: directory {dispatch_root / "b-done"} ') for line in lines)
+
+    said = capsys.readouterr().out
+    assert f'#{SLICE}, workspace {WORKSPACE} on branch {BRANCH}: ' in said
+    assert f'- {dispatch_root / "b-done"}: on this machine' in said
 
 
-def test_a_session_starts_when_the_audit_cannot_run(
+def test_a_session_starts_when_the_status_cannot_be_read(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     forge: MemoryForge,

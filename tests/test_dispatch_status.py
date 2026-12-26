@@ -1,0 +1,458 @@
+"""`dispatch status`: what it says of a session's dispatch in each state, and of what nobody does.
+
+Each state is made on `memory_forge`'s forge by the commands that make it, a
+claim, a hold or an abandonment, or written there as the forge would hold it.
+What is asserted of a line is the command or the person it names, since that is
+what a session acts on, and every command that a line names is one the command
+line takes. A forge that is written to while `status` reads it fails the case.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import subprocess as sp
+from collections.abc import Callable, Sequence
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from memory_forge import MemoryForge
+
+from kluster.scripts.dispatch import brief, claim, cli, forge, holds, ready, signs
+from kluster.scripts.dispatch.forge import CODE, LEDGER, MAIN, QUEUE, Bucket, Deploy, Gh, PullRequest, Update
+from kluster.scripts.dispatch.products import Products
+from kluster.scripts.dispatch.status import UNTENDED, Status, status
+
+MINE, THEIRS = 'session-a', 'session-b'
+LABELS = ('area/ops', 'kind/task')
+ISSUE, OTHER, PULL, OTHER_PULL = 900, 901, 4900, 4901
+BRANCH, OTHER_BRANCH = 'b-900-work', 'b-901-work'
+#: A machine that keeps no dispatch's directory.
+NOWHERE = Products(Path('/nonexistent'))
+HEAD, FIXED = 'a' * 40, 'b' * 40
+
+
+def _claim(on: MemoryForge, issue: int, session: str, role: str, **front: object) -> None:
+    fields: dict[str, object] = {'issue': issue, 'role': role, 'done': 'It lands.', 'owned': [], **front}
+    text = ''.join(f'{name}: {json.dumps(value)}\n' for name, value in fields.items())
+    dispatched = claim.Dispatch(brief.read(f'---\n{text}---\n'.encode()), session)
+    _ = claim.claim(on, dispatched, issue, frozenset(), now=on.clock.now)
+
+
+def _claim_build(on: MemoryForge, issue: int, session: str, branch: str, **front: object) -> None:
+    _claim(
+        on,
+        issue,
+        session,
+        'builder',
+        **{'owned': ['src/x.py'], 'closes': True, 'workspace': f'b-{issue}', 'branch': branch} | front,
+    )
+
+
+def _build(on: MemoryForge, issue: int, session: str, branch: str, **front: object) -> None:
+    on.add(issue, *LABELS)
+    _claim_build(on, issue, session, branch, **front)
+
+
+def _open(on: MemoryForge, issue: int = ISSUE, number: int = PULL, branch: str = BRANCH) -> None:
+    body = f'Refs {LEDGER}#{issue}'
+    on.requests[number] = PullRequest(number, 'the work', body, 'OPEN', branch, HEAD, '', ())
+
+
+def _review(on: MemoryForge) -> None:
+    _claim(on, ISSUE, MINE, 'review', workspace='r-900', pr=PULL)
+
+
+def _reviewed(on: MemoryForge) -> None:
+    _open(on)
+    _review(on)
+    _ = on.tell(CODE, PULL, f'## Review\n\nHead {HEAD}.')
+
+
+def _queue(on: MemoryForge, issue: int = ISSUE, number: int = PULL, session: str = MINE) -> None:
+    on.comment(issue, ready.Ready(session, number, HEAD).render())
+    on.label_pull(number, QUEUE)
+
+
+def _becomes(on: MemoryForge, number: int = PULL, **change: object) -> None:
+    on.requests[number] = PullRequest(**{**vars(on.requests[number]), **change})  # pyright: ignore[reportArgumentType] -- each case names a field with its type
+
+
+@pytest.fixture
+def on() -> MemoryForge:
+    """A forge on which the session holds one build, which leaves its issue open."""
+    made = MemoryForge()
+    _build(made, ISSUE, MINE, BRANCH, closes=False)
+    return made
+
+
+def _status(
+    on: MemoryForge, session: str | None = MINE, workspaces: Sequence[str] = (), built: Products = NOWHERE
+) -> Status:
+    def written(what: str) -> None:
+        raise AssertionError(f'`status` wrote to the forge: {what}')
+
+    on.after_write = written
+    said = status(on, session, on.clock.now, lambda: workspaces, built)
+    on.after_write = None
+    return said
+
+
+# -- what the session holds ---------------------------------------------------
+
+
+def _pushed(on: MemoryForge) -> None:
+    on.moves[BRANCH] = [Update('0' * 40, HEAD, on.clock.now, mine=True)]
+
+
+def _dispatched(on: MemoryForge) -> None:
+    _open(on)
+    _review(on)
+
+
+def _fixed(on: MemoryForge) -> None:
+    _reviewed(on)
+    _becomes(on, head=FIXED)
+
+
+def _queued(on: MemoryForge) -> None:
+    _reviewed(on)
+    _queue(on)
+
+
+def _blocked(on: MemoryForge) -> None:
+    _queued(on)
+    on.add(OTHER, *LABELS, title='a reading')
+    on.link(OTHER, ISSUE)
+
+
+def _left_out(on: MemoryForge) -> None:
+    _queued(on)
+    on.comment(ISSUE, ready.left_out(PULL, 'It conflicts.'))
+    on.unlabel_pull(PULL, QUEUE)
+
+
+def _landed(on: MemoryForge) -> None:
+    _queued(on)
+    _becomes(on, state='MERGED')
+
+
+def _by_hand(on: MemoryForge) -> None:
+    _reviewed(on)
+    _becomes(on, state='MERGED')
+
+
+def _closed(on: MemoryForge) -> None:
+    _reviewed(on)
+    _becomes(on, state='CLOSED')
+
+
+def _elsewhere(on: MemoryForge) -> None:
+    _open(on, OTHER)
+    _becomes(on, state='MERGED')
+
+
+def _again(on: MemoryForge) -> None:
+    _open(on)
+    _becomes(on, state='MERGED')
+    _ = claim.abandon(on, ISSUE, MINE, None)
+    _claim_build(on, ISSUE, MINE, BRANCH, closes=False)
+
+
+def _closing(happens: Callable[[MemoryForge], object]) -> Callable[[MemoryForge], object]:
+    """`happens` to a build that closes its issue, which is closed then."""
+
+    def happened(on: MemoryForge) -> None:
+        _claim_build(on, ISSUE, MINE, BRANCH)
+        _ = happens(on)
+        on.issues_[ISSUE].open = False
+
+    return happened
+
+
+def _built_by_the_session(on: MemoryForge) -> None:
+    _claim_build(on, ISSUE, MINE, BRANCH, closes=False, session_builds=True)
+    _reviewed(on)
+
+
+def _opened_elsewhere(on: MemoryForge) -> None:
+    _claim_build(on, ISSUE, MINE, BRANCH, closes=False, pr=PULL)
+
+
+#: Each state of the build, by what makes it and what the line of it has to name.
+STATES: dict[str, tuple[Callable[[MemoryForge], object], Sequence[str]]] = {
+    'claimed': (lambda on: None, [f'{CODE} has no branch of that name', f'`dispatch push {BRANCH}`']),
+    'claimed-on-the-branch-of-another-issues-landing': (_elsewhere, [f'`dispatch push {BRANCH}`']),
+    'claimed-again-once-its-branch-had-landed': (_again, [f'`dispatch push {BRANCH}`']),
+    'its-pull-request-in-another-repository': (_opened_elsewhere, [f'{CODE} has no branch of that name']),
+    'pushed': (_pushed, ['2026-12-24 12:00', f'`gh pr create --repo {CODE} --head {BRANCH} ']),
+    'open': (_open, [f'`dispatch gates {PULL}`', f'`dispatch claim {ISSUE} <brief>`']),
+    'under-review': (_dispatched, ['its reviewer', HEAD[:12]]),
+    'pushed-again-after-its-review': (_fixed, ['its reviewer', FIXED[:12]]),
+    'reviewed': (_reviewed, [f'`dispatch merge {PULL} {HEAD} --queue --remains ']),
+    'reviewed-and-built-by-the-session': (_built_by_the_session, ['its reviewer has closed the round']),
+    'queued': (_queued, ['needs this session no more']),
+    'queued-behind-another-issue': (_blocked, [f'#{OTHER} (a reading)']),
+    'left-out': (
+        _left_out,
+        ['left out', 'have the new head reviewed', f'`dispatch merge {PULL} {HEAD} --queue --remains '],
+    ),
+    'landed': (_landed, ['`dispatch merge --land`']),
+    'merged-by-hand': (_by_hand, [f'`dispatch merge {PULL} {HEAD} --queue --remains ']),
+    'landed-with-its-issue-closed': (_closing(_landed), ['`dispatch merge --land`']),
+    'merged-by-hand-with-its-issue-closed': (_closing(_by_hand), [f'`dispatch merge {PULL} {HEAD} --queue`']),
+    'at-work-with-its-issue-closed': (_closing(_open), ['-f state=open`', f'`dispatch abandon {ISSUE} ']),
+    'closed': (_closed, ['closed without a merge', f'`dispatch abandon {ISSUE} --dispatch b-900`']),
+    'at-the-operator': (lambda on: on.relabel(ISSUE, add=['decision/pending']), ['operator', '`decision/pending`']),
+}
+
+
+@pytest.mark.parametrize(('happens', 'names'), STATES.values(), ids=STATES)
+def test_a_build_is_told_where_it_stands_and_what_is_next(
+    on: MemoryForge, happens: Callable[[MemoryForge], object], names: Sequence[str]
+) -> None:
+    _ = happens(on)
+
+    said = _status(on)
+
+    assert said.held[0].startswith(f'#{ISSUE}, workspace b-900 on branch {BRANCH}: ')
+    assert [name for name in names if name not in said.held[0]] == []
+    assert not said.nobodys, 'what the session holds is said once'
+
+
+def test_a_review_waits_for_its_reviewer_and_then_for_the_merge(on: MemoryForge) -> None:
+    _dispatched(on)
+    assert 'its reviewer' in _status(on).held[1]
+
+    _ = on.tell(CODE, PULL, f'## Review\n\nHead {HEAD}.')
+    assert 'ends with the merge' in _status(on).held[1]
+
+    _queue(on)
+    _becomes(on, head=FIXED)  # a lander's rebase
+    assert 'ends with the merge' in _status(on).held[1]
+
+    _becomes(on, state='MERGED')
+    assert 'ends with the close-out' in _status(on).held[1]
+
+
+@pytest.mark.parametrize('here', [False, True], ids=['no-such-number-here', 'another-work-of-that-number-here'])
+def test_a_review_of_another_repositorys_pull_request_is_told_nothing_of_ours(on: MemoryForge, here: bool) -> None:
+    if here:
+        _open(on, OTHER, PULL, OTHER_BRANCH)
+    _review(on)
+
+    said = _status(on).held[1]
+
+    assert f'#{PULL} is no pull request of {CODE} that names this issue' in said
+    assert f'`dispatch abandon {ISSUE} --dispatch r-900`' in said
+
+
+def test_a_design_on_its_issue_is_ended_by_hand() -> None:
+    on = MemoryForge()
+    on.add(ISSUE, *LABELS)
+    _claim(on, ISSUE, MINE, 'design', workspace='d-900')
+
+    assert f'`dispatch abandon {ISSUE} --dispatch d-900`' in _status(on).held[0]
+
+
+def test_a_session_is_told_of_no_other_sessions_dispatch(on: MemoryForge) -> None:
+    said = _status(on, THEIRS)
+
+    assert str(said) == f'Session {THEIRS} holds nothing, and nothing waits for anybody.'
+
+
+# -- what nobody does ---------------------------------------------------------
+
+
+@pytest.fixture
+def queued() -> MemoryForge:
+    """A forge with a pull request of another session in the queue, which nothing holds."""
+    made = MemoryForge()
+    _build(made, OTHER, THEIRS, OTHER_BRANCH)
+    _open(made, OTHER, OTHER_PULL, OTHER_BRANCH)
+    _queue(made, OTHER, OTHER_PULL, THEIRS)
+    return made
+
+
+def _moved(on: MemoryForge) -> None:
+    on.moves[MAIN] = [Update('0' * 40, HEAD, on.clock.now, mine=True)]
+
+
+def test_a_queue_that_nobody_lands_is_told_and_one_that_somebody_does_is_not(queued: MemoryForge) -> None:
+    _moved(queued)
+    assert not _status(queued).nobodys
+
+    queued.clock.now += UNTENDED
+    [told] = _status(queued).nobodys
+    assert f'#{OTHER_PULL} may land' in told
+    assert '`dispatch merge --land`' in told
+
+    _moved(queued)
+    assert not _status(queued).nobodys
+
+
+def test_a_pull_request_that_something_holds_is_told_with_that_and_never_as_one_nobody_lands(
+    queued: MemoryForge,
+) -> None:
+    queued.add(ISSUE, *LABELS, title='a window')
+    queued.link(ISSUE, OTHER)
+    queued.clock.now += UNTENDED
+
+    [told] = _status(queued).nobodys
+
+    assert f'#{OTHER_PULL}, queued 2026-12-24 12:00 UTC, waits for #{ISSUE} (a window)' in told
+
+
+def test_a_pull_request_that_no_landing_moves_is_told_with_the_record_to_mend(queued: MemoryForge) -> None:
+    queued.comment(OTHER, f'{ready.HEADING}\n\nWith no block.')
+    queued.clock.now += UNTENDED
+
+    [told] = _status(queued).nobodys
+
+    assert f'#{OTHER_PULL}, queued ' in told
+    assert 'no `json` block' in told
+
+
+def test_two_that_are_built_on_one_another_wait_for_nothing_but_a_landing(queued: MemoryForge) -> None:
+    _build(queued, ISSUE, THEIRS, BRANCH)
+    _open(queued)
+    queued.comment(ISSUE, ready.Ready(THEIRS, PULL, HEAD, start=HEAD, on=OTHER_PULL).render())
+    queued.label_pull(PULL, QUEUE)
+    queued.clock.now += UNTENDED
+
+    [told] = _status(queued).nobodys
+
+    assert f'#{OTHER_PULL}, #{PULL} may land' in told
+
+
+def test_a_close_out_that_is_owed_is_told(queued: MemoryForge) -> None:
+    _becomes(queued, OTHER_PULL, state='MERGED')
+
+    [told] = _status(queued).nobodys
+
+    assert f'#{OTHER_PULL}' in told
+    assert '`dispatch merge --land`' in told
+
+
+def test_what_holds_main_is_told_with_its_reason_its_age_and_what_ends_it() -> None:
+    on = MemoryForge()
+    on.add(ISSUE, *LABELS)
+    holds.hold(on, ISSUE, 'the disks are read\n\nuntil noon', MINE)
+
+    [told] = _status(on, THEIRS).nobodys
+
+    assert f'since 2026-12-24 12:00 UTC, by dispatcher session {MINE}: the disks are read until noon. ' in told
+    assert f'`dispatch hold {ISSUE} --lift`' in told
+
+
+def _deploy(on: MemoryForge, bucket: Bucket, *, approval: bool = False) -> Deploy:
+    return Deploy(len(on.deploys) + 1, HEAD, bucket, on.clock.now, approval)
+
+
+def test_a_failed_deploy_is_told_until_somebody_repairs_it_or_a_later_one_succeeds() -> None:
+    on = MemoryForge()
+    alert = on.raise_alert()
+    on.deploys = [_deploy(on, Bucket.FAIL)]
+    [told] = _status(on).nobodys
+    assert f'`dispatch claim {alert} <brief>`' in told
+
+    _claim(on, alert, THEIRS, 'builder', owned=['src/x.py'], closes=False, workspace='b-repair')
+    assert not _status(on).nobodys
+
+    _ = claim.abandon(on, alert, THEIRS, None)
+    on.deploys = [_deploy(on, Bucket.PASS), *on.deploys]
+    assert not _status(on).nobodys
+
+
+def test_a_deploy_at_the_approval_is_told_as_the_operators() -> None:
+    on = MemoryForge()
+    waiting = _deploy(on, Bucket.PENDING, approval=True)
+    on.deploys = [waiting]
+
+    [told] = _status(on).nobodys
+
+    assert waiting.url in told
+    assert "the operator's" in told
+
+
+def test_a_claim_is_told_as_one_to_take_exactly_when_another_session_may_end_it(on: MemoryForge) -> None:
+    on.clock.now += signs.QUIET - timedelta(minutes=1)
+    assert not _status(on, THEIRS).nobodys
+
+    on.clock.now += timedelta(minutes=1)
+    [told] = _status(on, THEIRS).nobodys
+    assert f'`dispatch abandon {ISSUE}`' in told
+    assert not _status(on, MINE).nobodys
+
+    # Its holder is alive on another issue.
+    on.add(OTHER, *LABELS)
+    _ = on.tell(LEDGER, OTHER, f'**{MINE}**\n\nStill here.')
+    assert not _status(on, THEIRS).nobodys
+    on.clock.now += signs.QUIET
+    _ = claim.abandon(on, ISSUE, THEIRS, None, now=on.clock.now)
+    assert not _status(on, THEIRS).nobodys
+
+
+def test_a_claim_that_nothing_says_the_holder_of_is_told(on: MemoryForge) -> None:
+    on.issues_[ISSUE].comments.clear()
+    on.posts.clear()
+
+    [told] = _status(on).nobodys
+
+    assert f'`dispatch abandon {ISSUE}`' in told
+
+
+def test_what_no_live_dispatch_has_here_is_told_unless_what_is_live_is_unknown(on: MemoryForge, tmp_path: Path) -> None:
+    built = Products(tmp_path)
+    for name in ('b-900', 'b-gone'):
+        built.of(name).mkdir()
+    here = ['default', 'b-900', 'r-gone']
+
+    [told] = _status(on, THEIRS, here, built).nobodys
+    assert told.startswith(f'the workspace r-gone, {tmp_path / "b-gone"}: on this machine')
+
+    on.add(OTHER, *LABELS, 'in-flight')
+    assert not [told for told in _status(on, THEIRS, here, built).nobodys if 'r-gone' in told]
+
+
+def test_a_checkout_that_is_no_jj_repository_is_still_told_what_the_session_holds(on: MemoryForge) -> None:
+    def workspaces() -> list[str]:
+        raise forge.ForgeError('`jj workspace list` failed: There is no jj repo in "."')
+
+    assert status(on, MINE, on.clock.now, workspaces, NOWHERE) == _status(on)
+
+
+# -- the command --------------------------------------------------------------
+
+
+def test_every_command_a_line_names_is_one_that_dispatch_takes() -> None:
+    lines: list[str] = []
+    for happens, _ in STATES.values():
+        on = MemoryForge()
+        _build(on, ISSUE, MINE, BRANCH, closes=False)
+        _ = happens(on)
+        on.clock.now += UNTENDED
+        said = _status(on, THEIRS), _status(on, MINE)
+        lines += [line for one in said for line in (*one.held, *one.nobodys)]
+    named = {command for line in lines for command in re.findall(r'`dispatch ([^`]+)`', line)}
+
+    assert named
+    for command in named:
+        words = shlex.split(re.sub(r'<[^>]+>', 'x', command))
+        _ = cli.build_parser().parse_args(cli.arguments(words))
+
+
+def test_a_reading_command_asks_for_each_thing_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def run(command: Sequence[str], **_: object) -> sp.CompletedProcess[str]:
+        asked.append(command[2])
+        return sp.CompletedProcess(command, 0, 'HTTP/2.0 200 OK\n\n{"object": {"sha": "tip"}}', '')
+
+    monkeypatch.setattr(forge.sp, 'run', run)
+    gh = Gh(tmp_path / 'answers', once=True)
+
+    assert (gh.main(), gh.main()) == ('tip', 'tip')
+    assert len(asked) == 1

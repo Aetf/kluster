@@ -37,7 +37,7 @@ _FRONT_MATTER = re.compile(r'\A---\n(?P<block>.*?)\n---\n', re.S)
 #: The fields whose value is prose. In an unquoted YAML value, whitespace and a
 #: `#` open a comment, so prose holding ` #` — a `#938` after a space — is cut
 #: there without a word of warning. The other fields hold names and numbers,
-#: which a comment after them annotates, as §1.1's example does.
+#: which a comment after them annotates, as the first page's example does.
 _PROSE = frozenset({'done'})
 
 

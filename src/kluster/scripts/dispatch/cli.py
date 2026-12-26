@@ -1,5 +1,6 @@
 """`dispatch`: the command line.
 
+    dispatch status
     dispatch file --title <title> --body-file <file> --label <label>... [--milestone <milestone>] [--blocks <issue>]
     dispatch claim <issue> <brief> [--operator-word <quote>]
     dispatch abandon <issue> [--dispatch <workspace or branch>] [--note <where the work stands>] [--operator-word <quote>]
@@ -17,12 +18,13 @@
     dispatch listen --minutes <n> [--place <place> | --keep <directory>]
 
 Run from the dispatcher's checkout, `push` from the workspace its work is in,
-under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on `PATH`. `claim`, `abandon`, `merge`, `hold`, `say` and
-`listen` name the dispatcher by `DISPATCH_SESSION`, which the session sets to a
-text of its own, and refuse without it. Every command that asks a model
-gate (`gates/`) asks with the key the register files for them, and nothing
-else here reads it: today `gates` and `gates calibrate`, and `claim`, which
-asks about the brief. docs/framework/dispatch.md is the protocol.
+under `mise x uv -- uv run`, which puts the pinned `gh` and `jj` on `PATH`.
+`claim`, `abandon`, `merge`, `hold`, `say` and `listen` name the dispatcher by
+`DISPATCH_SESSION`, which the session sets to a text of its own, and refuse
+without it, while `status` says then only what nobody does. Every command that
+asks a model gate (`gates/`) asks with the key the register files for them, and
+nothing else here reads it: today `gates` and `gates calibrate`, and `claim`,
+which asks about the brief. docs/framework/dispatch.md is the protocol.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ from . import (
 from .forge import CODE, LEDGER, ForgeError, Gh, Wait
 from .gates import appeal, calibrate, calibration, cases, comment, gate, harvest, model, run
 from .gates.forge import GateGh
+from .status import status
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +91,14 @@ def build_parser() -> argparse.ArgumentParser:
         description='The dispatch protocol of docs/framework/dispatch.md: each step refuses on its preconditions.',
     )
     commands = parser.add_subparsers(dest='command', required=True)
+    _ = commands.add_parser(
+        'status',
+        help='say what this session holds and the next command of each, and what nobody does',
+        description=(
+            'Say where each dispatch of this session stands, with the next command, and then what waits for anybody. '
+            'It writes nothing (dispatch.md §1).'
+        ),
+    )
     filing_ = commands.add_parser(
         'file',
         help='file a ledger issue',
@@ -424,6 +435,13 @@ def _run(args: argparse.Namespace) -> int:
         log.info('%d findings', len(findings))
         return DONE
     session = os.environ.get(SESSION, '')
+    if args.command == 'status':
+        named = session if SESSION_NAME.fullmatch(session) is not None else None
+        if named is None:
+            log.warning('%s is %r, which names no session, so nothing is said of what this one holds', SESSION, session)
+        here = hooks.Jj(workstation.repo_root()).workspaces
+        print(status(Gh(once=True), named, Wait().now(), here, products.Products()))
+        return DONE
     if SESSION_NAME.fullmatch(session) is None:
         log.error(
             '%s is %r, and a record names the dispatcher session by it: set it to a text of letters, digits, `-` '

@@ -165,15 +165,16 @@ def dispatched(forge: Issues, pull: PullRequest, *, ended: bool = False, on: int
     """
     log.info("reading the ledger for the dispatch of #%d's branch %s", pull.number, pull.branch)
     named = frozenset[int]() if pull.by_renovate else ledger.references(pull.body)
+    listed: dict[int, Issue] = {}
     if on is not None:
         numbers = [on]
     else:
-        claims = forge.issues(label=ledger.CLAIMED, closed=pull.by_renovate)
-        numbers = sorted({issue.number for issue in claims} | named)
+        listed = {issue.number: issue for issue in forge.issues(label=ledger.CLAIMED, closed=pull.by_renovate)}
+        numbers = sorted(listed.keys() | named)
     found: list[Dispatched] = []
     unread: list[str] = []
     for number in numbers:
-        issue = forge.issue(number)
+        issue = listed.get(number) or forge.issue(number)
         claimed = ledger.claimed(issue)
         if not claimed and not ended:
             continue
