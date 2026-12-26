@@ -2313,9 +2313,10 @@ is back**: step 6 does.
 
 While the alert is silent in a cut that lasts, the push is the cluster's
 check-in's (§4), as it is where the recent
-store or vmalert is on a cloud node, which holds neither to the home site.
-A cut shorter than ten minutes raises nothing, and neither does one that a
-scrape gets through every ten minutes;
+store is on a cloud node, since vmalert and alertmanager are held at the
+home site (declarative/cluster-infra.md §1 item 6) and the store is kept by
+its claim alone. A cut shorter than ten minutes raises nothing, and
+neither does one that a scrape gets through every ten minutes;
 `kluster:kubespan_paths_reachable:5m` keeps both.
 
 With the setup above:
@@ -7708,7 +7709,10 @@ contract the issues and the Home Assistant side are built against:
     and resolves entirely inside such an outage opens no issue, since
     alertmanager sends a resolution only after a firing it delivered:
     the metrics store's `ALERTS` series keep it, and the missed
-    check-in says when to look. Its playbook, from the root of the checkout: whether
+    check-in says when to look. **It is what covers a loss of the worker**:
+    vmagent, vmalert and alertmanager are held there and stop with it, so
+    the timer's expiry is the push, for as long as the homelab host runs
+    Home Assistant. Its playbook, from the root of the checkout: whether
     `CloudNodesUnreachable` was pushed ahead of it, or the home does not
     reach the cloud nodes, by step 1 of that entry, which is then the one
     to follow (§3); whether the worker is up and `Ready` (§3); whether

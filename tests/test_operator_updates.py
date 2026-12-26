@@ -70,10 +70,9 @@ import yaml
 from control_plane import COMMAND_TIMEOUT, CONTROL_PLANE_PINS, READY_TIMEOUT, ApiServer, running
 from k8s_base_installation import Run, applied
 
-from kluster.components.monitoring import history_store_spec, memory, stack_values
+from kluster.components.monitoring import VMALERT_CONSTRAINTS, history_store_spec, memory, stack_values
 from kluster.components.monitoring.operator_objects import GROUP
 from kluster.components.monitoring.operator_updates import RENDERED_FROM, marked_spec, marked_values
-from kluster.lib.k8s import at_home
 from kluster.lib.monitoring.vmsingle import STACK_CHART
 from kluster.lib.versions import CHART as CHART_PIN
 from kluster.lib.versions import NAMESPACE as PIN_NAMESPACE
@@ -472,8 +471,10 @@ def test_a_field_dropped_from_a_resource_moves_its_mark() -> None:
     the defect skips.
     """
     chart = pinned('1.0.0')
-    free = unmarked(stack_values(RELEASE, chart, restore=[]))
-    held = memory.merged(free, {'vmalert': {'spec': at_home('a case').pod_fields_json()}})
+    held = unmarked(stack_values(RELEASE, chart, restore=[]))
+    constrained = VMALERT_CONSTRAINTS.pod_fields_json()
+    spec = {name: value for name, value in held['vmalert']['spec'].items() if name not in constrained}
+    free = {**held, 'vmalert': {**held['vmalert'], 'spec': spec}}
     restoring = [{'name': 'restore', 'image': 'example.invalid/restore:1'}]
 
     before, after = marks(marked_values(chart, held)), marks(marked_values(chart, free))

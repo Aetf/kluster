@@ -12,10 +12,11 @@ Assistant's own address, which no cloud node has a route to (rfc-008 §4.1,
 operations.md §4; `ALERTMANAGER_CONSTRAINTS`), and vmagent scrapes the homelab
 host at its leg on the cluster VLAN, which none has either (`homelab_host`),
 and etcd on every control plane, whose own listener a scraper there would not
-reach (`etcd_scrape_spec`; `VMAGENT_CONSTRAINTS`). The issue receiver is held
-there by alertmanager, so that a cut between the home and the cloud nodes
-leaves alertmanager a receiver it reaches (`issues.CONSTRAINTS`). Every other
-pod is free
+reach (`etcd_scrape_spec`; `VMAGENT_CONSTRAINTS`). vmalert and the issue
+receiver are held there by alertmanager, so that a cut between the home and
+the cloud nodes, which vmalert's rules report, leaves vmalert somebody to tell
+and alertmanager a receiver it reaches (`VMALERT_CONSTRAINTS`,
+`issues.CONSTRAINTS`). Every other pod is free
 (`UNCONSTRAINED`) but the stores and the metrics stores' backup jobs, which the
 stores' claims keep to their nodes (`stores`, `logs`), and the node exporter and
 the log agents, which run on every node they serve, at the class per-node agents
@@ -337,6 +338,7 @@ __all__ = (
     'TOPOLVM_NODE_ENDPOINT',
     'TOPOLVM_NODE_LABELS',
     'VMAGENT_CONSTRAINTS',
+    'VMALERT_CONSTRAINTS',
     'WEBHOOK_URL_KEY',
     'CiliumScrape',
     'Monitoring',
@@ -579,6 +581,16 @@ VMAGENT_CONSTRAINTS = at_home(
     'and every cloud node is a control plane',
 )
 
+#: vmalert's constraints: the home site, by alertmanager alone. On a cloud node
+#: a cut between the two sites, which `rules.CLOUD_NODES_UNREACHABLE` is for,
+#: would leave it nobody to tell. The recent store it evaluates from states no
+#: site: its claim keeps it to the node it bound on, and only where that is at
+#: home too is a rule evaluated through the cut.
+VMALERT_CONSTRAINTS = at_home(
+    'posts its alerts to alertmanager, which is held at the home site (`ALERTMANAGER_CONSTRAINTS`), '
+    'and has to reach it while the home is cut off from the cloud nodes',
+)
+
 
 def _store_keys() -> dict[str, object]:
     """What a vmsingle reads its mutating endpoints' keys from, a file per flag of the mounted Secret, and its snapshots' age.
@@ -737,7 +749,7 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
         # keeps those of its class as it keeps scraped series.
         'vmalert': {
             'spec': {
-                **UNCONSTRAINED.pod_fields_json(),
+                **VMALERT_CONSTRAINTS.pod_fields_json(),
                 'evaluationInterval': conventions.duration(EVALUATION_INTERVAL),
                 # Every `VMRule` in every namespace: a component that declares a
                 # CronJob and its rules beside it, as a database's drill does,

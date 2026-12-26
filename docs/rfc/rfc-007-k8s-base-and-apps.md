@@ -1365,10 +1365,11 @@ The chart's Grafana runs, as item 6 of cluster-infra.md §1 lists it,
 and is reached by a port-forward until its name moves (§7.4). The
 namespace is `privileged`, for the node exporter (§8).
 
-> **Updated:** 2026-12-29. The issue receiver is held at the home site
-> too, by alertmanager, which posts to it. Of the header's first line of
-> 2026-11-20, what makes a free pod of every other pod of monitoring no
-> longer stands for it
+> **Updated:** 2026-12-29. vmalert and the issue receiver are held at the
+> home site too, by alertmanager, which the one posts to and which posts to
+> the other, so that a cut between the home and the cloud nodes is told. Of
+> the header's first line of 2026-11-20, what makes a free pod of every
+> other pod of monitoring no longer stands for them
 > ([declarative/cluster-infra.md](../declarative/cluster-infra.md) §1).
 
 The chart's defaults switched off here:

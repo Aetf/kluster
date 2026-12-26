@@ -771,8 +771,8 @@ the host. The scrape keeps the series the rules read and no other
 home site for it, since no cloud node has a route to the leg.
 
 **The rules fire before the worker stops.** The worker is a guest of this
-host and the node of the home site, which alertmanager and vmagent are held
-at, so a failure that stops the worker also stops the readings. What reports it then is the
+host and the node of the home site, which alertmanager, vmagent and vmalert
+are held at, so a failure that stops the worker also stops the readings. What reports it then is the
 cluster's check-in, and operations.md §3 step 5 names the causes on this
 host. A host that is down altogether is reported by nothing at home, the
 residual operations.md §4 states of the host's own check-in. One is left in
