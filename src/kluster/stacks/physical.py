@@ -86,11 +86,12 @@ B2_KEY = 'b2ApplicationKey'
 
 #: Further stack configuration this program reads: the audience for the
 #: budget's alerts, the certificate account the gateway buys its own TLS with,
-#: the password on its BGP session, and whether qbittorrent has moved onto the
-#: worker.
+#: the password on its BGP session, the token its dynamic DNS writes with, and
+#: whether qbittorrent has moved onto the worker.
 BUDGET_ALERT_RECIPIENTS = 'budgetAlertRecipients'
 GATEWAY_ACME_TOKEN = 'gatewayAcmeToken'
 GATEWAY_BGP_PASSWORD = 'gatewayBgpPassword'
+GATEWAY_DYNDNS_TOKEN = 'gatewayDyndnsToken'
 QBITTORRENT_ON_WORKER = 'qbittorrentOnWorker'
 
 #: The first-bring-up knob: a LAN address for the gateway, set only while the
@@ -618,7 +619,8 @@ def _gateway(config: pulumi.Config) -> Gateway:
     `gatewayPrivateKey` is read there and by nothing else (framework/pulumi.md
     §5.2).
 
-    What is left is a knob and two secrets a file's content is rendered from.
+    What is left is a knob, two secrets a file's content is rendered from, and
+    the token the controller's dynamic DNS entry holds.
     Where the device answers and which key it must present are not among them: the pin is a decision and lives in `conventions`, and the
     address derives from the roster unless the ceremony below overrides it.
 
@@ -684,6 +686,10 @@ def _gateway(config: pulumi.Config) -> Gateway:
             neighbor_link_local=conventions.HOMELAB_NODE_LINK_LOCAL,
             password=config.require_secret(GATEWAY_BGP_PASSWORD),
         ),
+        # What the gateway writes the `A` of the home site's front with, apart
+        # from the token above because the controller keeps it in its database
+        # and its backups (credentials.md §3).
+        uplink_token=config.require_secret(GATEWAY_DYNDNS_TOKEN),
         # The key this stack's own sessions present, and the only one this
         # program declares: the operator's own keys are on the device already
         # and the converger takes nothing away. Named for the credential it is

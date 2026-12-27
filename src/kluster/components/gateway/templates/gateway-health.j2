@@ -8,7 +8,8 @@
 # site's delegated prefix on the /64 the last run read for it, the PD
 # lease naming that /64, the controller's UPnP answering the networks the
 # census names and no other, the WAN port holding its carrier since before the
-# last daily run, the overlay member online, an offline package cache that
+# last daily run, the home front's public name at that port's address, the
+# overlay member online, an offline package cache that
 # would carry an offline boot, the base under the firmware being the one the
 # program is written for, systemd-networkd kept from the firmware's policy
 # routing, the console's offer of a UniFi OS release, and the settings it takes
@@ -23,7 +24,8 @@
 # addresses with `ip -6 -o addr show`, the PD lease with `awk`, the networks
 # that opt in to UPnP with a `select` from the controller's database, in a
 # read-only session, the WAN port's carrier with `zstd -cdf` and `awk`
-# through the kernel's log, the dash package with `dpkg-query -W`,
+# through the kernel's log, the home front's name with one query of `dig` to a
+# public resolver, the dash package with `dpkg-query -W`,
 # networkd's state with `ip rule show`, `networkctl list` and
 # `systemd-analyze cat-config`, and the console's record of its last check for
 # a release with `awk`, which takes the keys it names out of a file that holds
@@ -436,6 +438,33 @@ $out"
         [ -z "$late" ] || finding {{ wan }} {{ kernel_log }}" $late" {{ playbooks.carrier }}
     fi
 fi
+
+# The `A` record of the home site's front, which the device's own dynamic DNS
+# client writes and nothing declares, against the address the WAN port holds.
+# The client compares that address with the one it wrote last and never with
+# the record, so a record somebody else changed shows nowhere else. The record
+# is asked of a public resolver, whose answer is what a client away from home
+# gets. `dig` exits 0 on an answer that is a refusal or a failure of the
+# resolver, so the status the answer carries is read as well: NOERROR and
+# NXDOMAIN say what is published, and any other says nothing of the record. It
+# writes its complaints among the answers, so only the rows of type `A` are
+# read as addresses.
+apart ip -4 -o addr show dev {{ wan }} scope global
+leased=$(printf '%s\n' "$out" | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { sub(/\/.*/, "", $(i + 1)); print $(i + 1) } }')
+apart dig +noall +comments +answer +time=3 +tries=2 @{{ public_resolver }} {{ front }} A
+answer=$(printf '%s\n' "$out" | sed -n 's/^;; ->>HEADER<<-.* status: \([A-Z]*\),.*/\1/p')
+case "$status $answer" in
+'0 NOERROR' | '0 NXDOMAIN')
+    published=$(printf '%s\n' "$out" | awk '!/^;/ && $4 == "A" { print $5 }')
+    if [ -z "$published" ] || [ "$published" != "$leased" ]; then
+        finding {{ front }} "reads $(printf '%s\n' "${published:-no address}" | oneline), and "{{ wan }}" holds $(printf '%s\n' "${leased:-none}" | oneline)" {{ playbooks.uplink }}
+    fi
+    ;;
+*)
+    said=$(printf '%s\n' "$out" "$err" | oneline)
+    finding {{ front }} {{ public_resolver }}" was asked and answered ${answer:-nothing}, and dig said ${said:-nothing} (exit $status)" {{ playbooks.uplink }}
+    ;;
+esac
 
 # networkd and the firmware's policy routing, read three ways. networkd under
 # its defaults removes every policy rule it did not create from a link it

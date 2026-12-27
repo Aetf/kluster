@@ -29,6 +29,9 @@ visible in a rendered resource. So the suite asserts them directly:
     of its own, and everything that names the worker names that zone;
 -   the peer's IPv4 forward exists only once the application runs on the
     worker;
+-   the home site's front is open in both families, at the addresses its
+    Gateway holds, and the gateway writes its record in the zone the token is
+    for;
 -   an allow asks for its return leg wherever the controller lets it:
     everywhere but toward `External`, whose reverse pair already holds the
     controller's return-only policy, and toward `Gateway`, whose reply is the
@@ -69,12 +72,14 @@ from kluster import conventions
 from kluster.components import talos
 from kluster.components.gateway import unifi
 from kluster.providers import unifi_zone_policy_order
+from kluster.scripts.credentials.derived import GATEWAY_DYNDNS_ZONES
 
 NAME = 'kluster'
 API_URL = 'https://gateway.invalid'
 API_KEY = 'unifi-api-key'
 SITE = 'default'
 WORKER_GUA = '2001:db8:1:70::10'
+UPLINK_TOKEN = 'a-parked-zones-token'
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -126,6 +131,7 @@ def build(
         api_url=API_URL,
         site=SITE,
         worker_gua=WORKER_GUA,
+        uplink_token=UPLINK_TOKEN,
         peer_on_worker=peer_on_worker,
         static_hosts={} if static_hosts is None else static_hosts,
     )
@@ -939,8 +945,8 @@ def test_no_two_rows_open_the_same_port_at_the_wan_address() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_port_forward_exists_until_the_application_runs_on_the_worker(mocks: Controller) -> None:
-    """With `peer_on_worker` off, the component declares no forward (physical/gateway.md §4.2 rule 6).
+async def test_the_peer_ports_forward_waits_for_the_application_to_run_on_the_worker() -> None:
+    """With `peer_on_worker` off, the component declares no forward of the peer port (physical/gateway.md §4.2 rule 6).
 
     The pinhole is untouched by the flag: it names the worker's own address,
     which nothing else holds.
@@ -949,8 +955,47 @@ async def test_no_port_forward_exists_until_the_application_runs_on_the_worker(m
         firewall = build(peer_on_worker=False)
 
     assert 'peer-v4' not in firewall.forwards
-    assert FORWARD not in mocks.types
+    assert 'front-v4' in firewall.forwards
     assert 'peer-v6' in firewall.policies
+
+
+@pytest.mark.asyncio
+async def test_the_home_front_is_open_in_both_families_where_its_gateway_answers(mocks: Controller) -> None:
+    """The forward and the allow lead to the worker's own addresses, where the front's Gateway answers, on its HTTPS port.
+
+    One family opened elsewhere, or not at all, is out for whoever has that
+    family alone, and everybody else falls back to the other without a word.
+    """
+    async with declaring():
+        firewall = build(peer_on_worker=False)
+
+    forward = mocks.by_name(FORWARD)[f'{NAME}-front-v4']
+    allow = mocks.by_name(POLICY)[f'{NAME}-front-v6']
+    assert forward['fwdIp'] == str(conventions.HOMELAB_NODE_IPV4)
+    assert allow['destination']['ips'] == [WORKER_GUA]
+    assert int(forward['dstPort']) == int(forward['fwdPort']) == int(allow['destination']['port'])
+    assert int(forward['dstPort']) == conventions.GATEWAY_PORTS.https
+    # The port is TCP's alone, in either family: the redirect's port and a UDP
+    # listener are not opened with it.
+    assert forward['protocol'] == allow['protocol'] == 'tcp'
+    assert allow['ipVersion'] == 'IPV6'
+    assert 'front-v6' in firewall.policies
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_writes_the_fronts_record_in_the_zone_its_token_is_for(mocks: Controller) -> None:
+    """The device's client finds the record by the zone it is given as a login, and the token opens that zone alone.
+
+    A host name outside the zone is a record the token cannot write, which the
+    device would say in its own log and nowhere else.
+    """
+    async with declaring():
+        _ = build()
+
+    (entry,) = mocks.by_name('unifi:index/dynamicDns:DynamicDns').values()
+    assert entry['hostName'] == conventions.FRONT_HOME.name
+    assert (entry['login'],) == GATEWAY_DYNDNS_ZONES
+    assert entry['hostName'].endswith(f'.{entry["login"]}')
 
 
 #: The input of the site's gateway settings the pinned provider refuses on a

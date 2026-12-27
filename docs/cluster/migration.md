@@ -424,8 +424,8 @@ platform's values are [credentials.md](../credentials.md) §4.1, stages
     window's own apply, so it runs as a probe on scratch objects on some
     day before it, beside the probe of the device's image pull
     (physical/gateway-cutover.md §3). The same probe writes a scratch
-    port forward, whose real counterpart is first written in Wave D
-    rather than in the window (physical/gateway.md §4.2). `dns` up:
+    port forward, whose real counterparts are written after the
+    window rather than in it (physical/gateway.md §4.2). `dns` up:
     zones + base records imported wholesale (records still pointing at
     `archvps.hosts`; the import census also drops dead weight —
     `abacus.hosts`, its overlay entry, jupyter/mc records).

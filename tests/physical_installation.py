@@ -68,15 +68,16 @@ DIGEST = f'sha256:{"f" * 64}'
 ROOTFS_TAG = '7'
 
 #: What the gateway reads out of stack configuration: two secrets a file's
-#: content is rendered from, the controller's key, and the flag that says
-#: qbittorrent has moved onto the worker. Every value here is invented; what
-#: the test is for is that the keys line up and the values reach the right
-#: resource. The optional flag is set, so the run declares the whole census;
-#: the cases about its absence remove it.
+#: content is rendered from, its dynamic DNS's token, the controller's key, and
+#: the flag that says qbittorrent has moved onto the worker. Every value here
+#: is invented; what the test is for is that the keys line up and the values
+#: reach the right resource. The optional flag is set, so the run declares the
+#: whole census; the cases about its absence remove it.
 GATEWAY_CONFIG = {
     'kluster:gatewayPrivateKey': '-----BEGIN OPENSSH PRIVATE KEY-----\nexample\n',
     'kluster:gatewayBgpPassword': 'a-session-password',
     'kluster:gatewayAcmeToken': 'a-zone-scoped-token',
+    'kluster:gatewayDyndnsToken': 'a-parked-zones-token',
     'kluster:unifiApiKey': 'a-controller-key',
     'kluster:qbittorrentOnWorker': 'true',
     'kluster:zerotierApiToken': 'a-central-token',

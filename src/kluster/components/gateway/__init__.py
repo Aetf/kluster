@@ -79,6 +79,7 @@ __all__ = (
     'OFFER_AGE',
     'PLAYBOOKS',
     'POLICY_RULE_FAMILIES',
+    'PUBLIC_RESOLVER',
     'SYSTEMD_TERMINATE_RELEASE',
     'UPDATE_SETTINGS',
     'VTYSH',
@@ -220,6 +221,11 @@ class DeviceBase:
 #: §1).
 SYSTEMD_TERMINATE_RELEASE = 258
 
+#: The public resolver the health reading asks for the home front's `A`
+#: record, so that the answer is what a client away from home gets
+#: (physical/gateway.md §1.6, reading 14).
+PUBLIC_RESOLVER = '1.1.1.1'
+
 #: The device's base, as read on the device (physical/gateway.md §1). It moves
 #: last in §3's "The device's base moved", once what depends on it has moved:
 #: moved alone, it silences the finding and leaves the dash pin behind. Its
@@ -298,6 +304,7 @@ class Playbooks:
     offer: str = 'A release offered to the gateway'
     offer_unread: str = "The console's offer unreadable"
     updates: str = "The console's update settings moved"
+    uplink: str = "The home front's record off the WAN address"
 
 
 PLAYBOOKS = Playbooks()
@@ -322,7 +329,8 @@ def health_program(
     networkd drop-in and its reading cannot part; `delegated`, each bridge on
     the site's delegated prefix with the /64 the run read for it; the
     networks the census's port-mapping row names (`port_mapping`);
-    `WAN_INTERFACE`, the port whose losses of carrier it reads; `DEFERRED`,
+    `WAN_INTERFACE`, the port whose losses of carrier it reads, and whose
+    address it holds `conventions.FRONT_HOME` to; `DEFERRED`,
     the offered releases it passes over; and `UPDATE_SETTINGS`. The lease
     reading belongs to the PD lease read's layer (`kluster.providers.pd_lease`),
     which goes once a controller field carries the held prefix; the UPnP
@@ -394,6 +402,8 @@ def health_program(
         ),
         pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
         wan=shlex.quote(WAN_INTERFACE),
+        front=shlex.quote(conventions.FRONT_HOME.name),
+        public_resolver=shlex.quote(PUBLIC_RESOLVER),
         kernel_log=shlex.quote(f'{root}{KERNEL_LOG}'),
         carrier_hours=CARRIER_WINDOW // timedelta(hours=1),
         check_spacing=CHECK_SPACING // timedelta(seconds=1),
@@ -453,6 +463,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         resolvers: Sequence[ResolverService],
         overlay_daemon: OverlayDaemon,
         routing: RoutingSession,
+        uplink_token: pulumi.Input[str],
         keys: Sequence[PublicKey],
         site: str,
         peer_on_worker: bool = False,
@@ -469,6 +480,9 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         it is the provider's own (framework/pulumi.md §5.2); neither is a
         parameter.
 
+        `uplink_token` is the Cloudflare token the gateway writes the home
+        front's `A` record with (physical/gateway.md §4.2 rule 9).
+
         `keys` are the public keys the device's one account accepts, this
         program's own among them (physical/gateway.md §1.4).
 
@@ -477,7 +491,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         `delegated_prefix`, the prefix with its length; `held_subnets`, the
         /64s the site's networks hold on it; and `worker_gua`, the cluster
         network's /64 with the EUI-64 of the worker's MAC, which the
-        firewall's pinhole names and the stack exports, so a /64 that moved
+        firewall's pinholes name and the stack exports, so a /64 that moved
         re-declares both in the run that reads it (physical/gateway.md §4.2
         rule 5). A lease with no line for a declared network's bridge refuses
         the run, naming both.
@@ -564,6 +578,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
             api_url=api_url,
             site=site,
             worker_gua=self.worker_gua,
+            uplink_token=uplink_token,
             peer_on_worker=peer_on_worker,
             static_hosts=static_hosts,
             opts=self.child_opts(),

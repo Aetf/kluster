@@ -31,8 +31,9 @@ lock-in, and declarative management using Pulumi.
     (declarative/workloads.md §1), and the pods the scheduler places there.
     The home site holds the data gravity; the cloud site holds the
     control plane and the public face. **No management inbound ports are
-    required at the home network** (§5.1; the sole app-level survivor is
-    qbittorrent's peer-port forward).
+    required at the home network** (§5.1). What is open there is an
+    application's: HTTPS at the home site's front (§3.3), and
+    qbittorrent's peer port (§3.5).
 -   **OS**: Talos Linux (immutable, API-driven) on every node; the entire
     machine config is Pulumi-rendered.
 -   **Transport / Underlay**: Talos KubeSpan (WireGuard mesh) for encrypted
@@ -372,10 +373,13 @@ the cluster.
 raw TCP/UDP service ever both needs real client IPs *and* must run
 homelab-side, the cloud path can't serve it
 (`Cluster` SNATs, `Local` needs local backends, DSR can't cross WG/NAT).
-Expose it via the **home uplink** instead: UDM port-forward to its `lan`
-VIP — DNAT preserves the source address end-to-end. Costs: home-IP DNS
-(dynamic) and home upload bandwidth. No current workload needs this; it
-exists, so the constraint never forces a redesign.
+Expose it via the **home uplink** instead, as qbittorrent's peer port is
+(§3.5): a row whose `internet` value is `SiteForward`, at the worker's own
+addresses, which a forward of the gateway ends at in IPv4 and an allow in
+IPv6. The forward leaves the source address as it was. Never at a `lan`
+VIP: the pool is in no zone of the gateway's firewall (§3.4). Costs: home
+upload bandwidth, and in IPv6 an address that follows the internet
+provider's prefix (physical/gateway.md §4.2).
 
 ### 3.3 HTTP/S: the Gateways, shared routes
 
@@ -395,10 +399,13 @@ apps (immich) attach to `internet-gw` + `lan-gw` both.
 behind its row's gate where it has one. Today that is the library's alone
 (`library`, declarative/workloads.md §4), which is gated. To every other
 name under a served zone it answers `404` over HTTPS, and plain HTTP with
-the redirect, as every Gateway does. The site gateway admits nothing from
-the internet to the ports `wan-gw` listens on, so no client there reaches
-any of it. The trusted VLANs reach it at the worker's own address
-(physical/gateway.md §4.2 rule 4).
+the redirect, as every Gateway does. The site gateway opens it to the
+internet on 443 alone, in both families, so no client there reaches the
+redirect: a forward from the home's leased address in IPv4, and an allow
+to the worker's own global address in IPv6 (physical/gateway.md §4.2
+rule 9). The trusted VLANs reach it at the worker's own address (rule 4
+there), and in IPv4 at the home's as well, since the gateway applies the
+forward to what a home client sends there too.
 
 **An audience is a set of clients a row can name, with a resolver view
 of its own. A Gateway is a front: addresses with an admission of their
@@ -1188,8 +1195,10 @@ The entire stack is deployed via Pulumi using multiple providers:
         shapes to the envelope the design is budgeted against + budget
         alerts.
 3.  **UniFi (filipowm/unifi, bridged; decided 2026-08-23)**: firewall
-    rules, the one port forward the census declares, and the gateway's
-    UPnP service — the `lan` pool address-group policy (§3.4), the
+    rules, the port forwards the census declares, the gateway's dynamic
+    DNS entry and its UPnP service — the `lan` pool address-group policy
+    (§3.4), the home site's front in both families with the name that
+    follows its IPv4 address (§3.3), the
     qbittorrent v6 pinhole (§3.5), **qbittorrent's v4 peer-port
     forward** (workloads.md §4 — an app-traffic inheritance), the allow
     of ZeroTier's UDP to the gateway's own overlay member, and UPnP and

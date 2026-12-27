@@ -482,12 +482,18 @@ attacks.** The controls:
     only replies are admitted, by the controller's predefined chains,
     which no declaration of this repository writes
     ([physical/gateway.md](physical/gateway.md) §4.1, which names the
-    reading behind each direction and says that no drop was tried from
+    reading behind each direction and says which drop was tried from
     outside). Census rows admit ZeroTier's UDP to the gateway's overlay
     member and the worker's peer port (physical/gateway.md §4.2 rules 7
     and 5), and at the gateway's own IPv6 addresses the predefined chain
     also admits neighbor discovery and packets to its DHCPv6 client's
     port;
+-   at the home site TCP 443 is open on two addresses, the home's IPv4
+    address and the worker's global IPv6 one (physical/gateway.md §4.2
+    rule 9), and both lead to one Gateway, `wan-gw`. It answers the names
+    whose row asks for it, each behind its row's gate or its application's
+    own sign-in, `404` to any other name of a served zone, and closes a
+    handshake that names none (cluster/architecture.md §3.3);
 -   a port a device on the server LAN maps for itself, through the
     gateway's UPnP or NAT-PMP ([physical/gateway.md](physical/gateway.md)
     §4.2 rule 8), is that device's to open, and it is held to none of
@@ -549,7 +555,7 @@ Grouped by who controls their software:
     admitted and a connection the internet opens is dropped; from the
     home, the allow from the source zone toward the internet admits it
     ([physical/gateway.md](physical/gateway.md) §2.2, §4.1, which names
-    the reading behind each direction and says that no drop was tried
+    the reading behind each direction and says which drop was tried
     from outside). Nothing is published on the overlay for them.
 -   **IoT devices**, on the IoT VLAN, whose firmware the operator does not
     control. **In scope**, as the likeliest compromised host at home.
@@ -1022,13 +1028,12 @@ here rests on being unknown (§1). The control is the gateway's firewall.
 A connection the internet opens toward a home network meets a drop
 there, in IPv6 as in IPv4: the end of the controller's predefined
 policies, which admit replies alone. That is read off the rules the
-gateway holds, and no connection was tried from outside
-([physical/gateway.md](physical/gateway.md) §4.1). What goes round the
-drop is the worker's peer port, which a census row declares
-(physical/gateway.md §4.2 rule 5, and rule 6 for IPv4 once it is
-declared), and what a device on the server LAN opens for itself: the
-accepts of the gateway's port-mapping daemon stand ahead of the drop,
-each for one address and port of the device that asked, as many as it
+gateway holds ([physical/gateway.md](physical/gateway.md) §4.1). What
+goes round the drop is the worker's peer port and the home site's front,
+which census rows declare (physical/gateway.md §4.2 rules 5 and 9, and
+rule 6 for the peer port in IPv4 once it is declared), and what a device
+on the server LAN opens for itself: the accepts of the gateway's
+port-mapping daemon stand ahead of the drop, each for one address and port of the device that asked, as many as it
 asks for, its global IPv6 address included (§2.8). What is open at the
 gateway's own addresses is in §2.8 as well. Keeping both the prefix and
 the worker's address out of the log would take more than marking the
@@ -1041,9 +1046,23 @@ prefix moves. The read of the prefix, its refusals, some of which quote
 the lease, and what `physical` declares on the gateway from it, the
 worker's pinhole among it, would have to be masked as well.
 
-**That a public name states the worker's global address is accepted** by
-the operator's ruling, and it answers to anyone on the internet (§2.8).
+**That a public name states the home's IPv4 address and the worker's
+global IPv6 address is accepted** by the operator's ruling, and it answers to anyone on the internet (§2.8).
 The name is the home site's front, `home.front.ucw.phd`
 ([declarative/dns.md](declarative/dns.md) §2). It fails the second clause
-as the log's copy does: the address is no credential, and what it opens is
-what the gateway's firewall admits.
+as the log's copy does: neither address is a credential, what they open is
+what the gateway's firewall admits, and the uplink can be flooded without
+the name. The name gives away roughly where the home is, which every
+server the home contacts learns too.
+
+**That the token which keeps the front's `A` can take over the names on
+the front is accepted** by the operator's ruling. Its holder can point
+them at a machine of their own, be issued certificates for them, and read
+the passwords sent there ([credentials.md](credentials.md) §3). It is in
+`physical`'s configuration, in the controller's database on the gateway,
+which its API hands back to an administrator, and in the controller's
+backups on the homelab host. Whoever opens the configuration, or a shell
+on the gateway, reads the gateway's ACME token there as well, which edits
+the primary zone. An administrator of the controller can open the home's
+firewall already. The backups are the operator account's, which opens
+`physical`'s configuration (§2.3). So it fails the second clause.

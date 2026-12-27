@@ -68,6 +68,10 @@ DELEGATED_RANGE = ('::2', '::7d1')
 #: (physical/gateway.md §3, "The uplink's own record of a window").
 UPNP_WAN = 'WAN'
 
+#: The controller's name for Cloudflare among the services its dynamic DNS
+#: writes an `A` record through.
+DYNDNS_SERVICE = 'cloudflare'
+
 #: How many times the provider may re-attempt a request the controller failed
 #: transiently, held low because the controller's login rate limit is
 #: account-wide (declarative/physical.md §4).
@@ -280,7 +284,7 @@ IOT_ROUTED_V6 = AddressGroup(
 
 
 def _site_forwarded() -> conventions.routes.Port:
-    """The raw port the site's forward and pinhole open: the census's one row through the site's forward.
+    """The raw port the site's forward and pinhole open, which the exposure census publishes at the home site's front.
 
     Any other number of such rows is refused: the rows below are written for
     one, landing on the worker and waiting on the bulk-transfer application
@@ -674,8 +678,9 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         ),
     ),
     # Rule 5: the inbound IPv6 pinhole for the bulk-transfer application's
-    # peer port, to the worker's GUA as this run derives it from the prefix it
-    # reads.
+    # peer port, and beside it the IPv6 half of rule 9, HTTPS to the home site's
+    # front. Both go to the worker's GUA as this run derives it from the prefix
+    # it reads.
     Pair(
         order='peer-order',
         source=Zone.EXTERNAL,
@@ -690,6 +695,16 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 protocol=PROTOCOL[PEER.transports],
                 destination='worker-gua',
                 port=PEER.port,
+            ),
+            Policy(
+                key='front-v6',
+                title='inbound HTTPS (v6)',
+                description="The home site's public front: HTTPS from the internet to the Gateway that serves it.",
+                action='ALLOW',
+                ip_version='IPV6',
+                protocol='tcp',
+                destination='worker-gua',
+                port=conventions.GATEWAY_PORTS.https,
             ),
         ),
     ),
@@ -712,10 +727,9 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # Rule 6: the IPv4 half of the bulk-transfer flow, and the only port
-    # forward, to the worker's node address, declared once the application
-    # runs on the worker. Both halves take the port and its transports from
-    # the census row they open (`PEER`).
+    # Rule 6: the IPv4 half of the bulk-transfer flow, to the worker's node
+    # address, declared once the application runs on the worker. Both halves
+    # take the port and its transports from the census row they open (`PEER`).
     Forward(
         key='peer-v4',
         title='inbound peer port (v4)',
@@ -723,6 +737,14 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         port=PEER.port,
         to=conventions.HOMELAB_NODE_IPV4,
         needs_peer_on_worker=True,
+    ),
+    # Rule 9: the IPv4 half of the home site's front, to the same address.
+    Forward(
+        key='front-v4',
+        title='inbound HTTPS (v4)',
+        protocol='tcp',
+        port=conventions.GATEWAY_PORTS.https,
+        to=conventions.HOMELAB_NODE_IPV4,
     ),
     # Rule 8: UPnP and NAT-PMP for the server LAN alone, where the homelab
     # host's overlay member asks for its mapping.
@@ -762,7 +784,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
     A row with `needs_peer_on_worker` is declared only on `peer_on_worker`,
     and every other row unconditionally. `worker_gua` is the address the
-    pinhole names, which derives from the delegated prefix as the run reads
+    pinholes name, which derives from the delegated prefix as the run reads
     it. A row's address groups are declared because a policy present names
     them, once each, and each pair's policies are followed by the one
     `ZonePolicyOrder` that ranks them.
@@ -772,7 +794,8 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
     gateway settings.
 
     `static_hosts` is the roll of names the device's own resolver answers for
-    literally, a fact about the site the caller holds.
+    literally, a fact about the site the caller holds. `uplink_token` is what
+    the gateway writes the home front's `A` record with.
     """
 
     def __init__(
@@ -782,6 +805,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
         api_url: str,
         site: str,
         worker_gua: pulumi.Input[str],
+        uplink_token: pulumi.Input[str],
         peer_on_worker: bool = False,
         static_hosts: Mapping[str, IPv4Address | IPv6Address],
         opts: pulumi.ResourceOptions | None = None,
@@ -965,6 +989,22 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             for row in rows
             if isinstance(row, Forward)
         }
+
+        # The home front's `A` record, which the device's own dynamic DNS client
+        # keeps at the address the primary WAN leases. The login is the zone,
+        # which is how the client's Cloudflare plugin finds the record, and the
+        # token is one for that zone. No program declares the record itself
+        # (physical/gateway.md §4.2 rule 9).
+        self.uplink = unifi.DynamicDns(
+            f'{name}-uplink',
+            service=DYNDNS_SERVICE,
+            host_name=conventions.FRONT_HOME.name,
+            login=conventions.FRONT_HOME.zone,
+            password=uplink_token,
+            interface='wan',
+            site=site,
+            opts=child,
+        )
 
         # `allow_existing` takes over the client the controller already knows by
         # the MAC; `skip_forget_on_destroy` makes a destroy call nothing, rather

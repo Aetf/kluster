@@ -539,11 +539,13 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
         home (physical/gateway.md §4.2). When that prefix changes, the
         record names the old address until a deploy is approved, and the
         run whose `physical` reads the new prefix moves the record in its
-        `dns`. A client falls back to IPv4 meanwhile, where the
-        front has it.
-    -   **An `A` is the site gateway's**, which leases the address. No
-        program reads the lease, so this stack declares no `A` there, and
-        none may be added or imported: it would be a second writer. The two
+        `dns`. A client falls back to IPv4 meanwhile.
+    -   **The `A` is the site gateway's**, which leases the address. Its
+        dynamic DNS client writes it, by an entry `physical` declares
+        (physical/gateway.md §4.2 rule 9), within minutes of a new lease
+        where its one try succeeds. Where it does not, the gateway's daily
+        check says so. No program reads the lease, so this stack declares no `A` there,
+        and none may be added or imported: it would be a second writer. The two
         share one thing, whether they are proxied: Cloudflare proxies every
         address record of a name once one of them is
         ([Proxy status](https://developers.cloudflare.com/dns/proxy-status/#mix-proxied-and-unproxied)),
@@ -1001,7 +1003,8 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > on `internet` alone, so `apps` publishes its record, and home takes
 > the public path. Of no wave either is the library, whose one row,
 > `library`, is the one at the home site's front: `apps` publishes its
-> record, direct, and `dns` rewrites nothing for it. Cut too is `mon`, the row
+> record, direct, and `dns` rewrites nothing for it, so a client at home
+> takes the public records too. Cut too is `mon`, the row
 > `k8s-base` declares Grafana's route from: `k8s-base` publishes its
 > record, and `dns` rewrites it to the `lan` VIP. The doors' apex in
 > `jiahui.love` publishes no record: it is that zone's apex record,

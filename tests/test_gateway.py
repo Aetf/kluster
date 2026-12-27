@@ -110,6 +110,7 @@ def declare(name: str, host: str) -> Gateway:
             neighbor_link_local=conventions.HOMELAB_NODE_LINK_LOCAL,
             password=BGP_PASSWORD,
         ),
+        uplink_token='a-parked-zones-token',
         keys=(CI_KEY,),
         site=SITE,
         static_hosts={},

@@ -1657,21 +1657,24 @@ gateway's overlay member, both families, on the one port its daemon is
 pinned to (`conventions.overlay.UDM_PORT`), with no return flag, the
 device's own traffic toward the WAN being a predefined accept
 (physical/gateway.md §4.2 rule 7),
-the qbittorrent v6 pinhole, on the port and transports of the exposure
-census's one row through the site's forward
-(`conventions.routes.SiteForward`) — declared on every apply, naming the
+the qbittorrent v6 pinhole, on the port and transports of its row in
+the exposure census (`conventions.routes.SiteForward`) — declared on every apply, naming the
 worker's GUA as the run derives it from the prefix it read
 (physical/gateway.md §4.2) — and its v4 peer-port
-forward to `192.168.70.10` (**the only port forward the census
-declares**; no management inbound is declared), declared only once
+forward to `192.168.70.10` (no management inbound is
+declared), declared only once
 `qbittorrentOnWorker` says qbittorrent runs on the worker, the
+**home site's front**, TCP 443 to the worker by an allow in IPv6 and a
+forward in IPv4, neither of which waits for anything, with the **dynamic DNS
+entry** by which the gateway keeps the `A` of `home.front.ucw.phd` at its
+leased address (physical/gateway.md §4.2 rule 9), the
 **site's UPnP settings**, an adopted controller object of which the
 census owns that block alone, with the cluster network's opt-in
 declared off and the server LAN's held in the console, which
 `gateway-health` reads (physical/gateway.md §4.2 rule 8), and the
 **fixed-IP reservations** that hold the homelab host's address,
 `conventions.homelab.HOMELAB_HOST`, which its overlay member maps
-`conventions.overlay.HOMELAB_PORT` to, no two of the forward, that
+`conventions.overlay.HOMELAB_PORT` to, no two of the forwards, that
 mapping and the allow to the Gateway zone opening one port and
 transport at the WAN address, and the UPS card's,
 `conventions.UPS_CARD`, which the relay of its route dials — and any
@@ -2002,8 +2005,8 @@ targets UniFi OS ≥9, and a resource that does not round-trip here
 flips the rules to the device-files provider's `UnifiFirewallPolicy`
 fallback (architecture.md §5.1). The same probe checks the legacy port-forward
 endpoint still accepting writes on a zone-firewall controller, which
-the window itself never exercises: the one declared forward is first
-written in Wave D, once qbittorrent runs on the worker
+the window itself never exercises: the declared forwards are first
+written after it
 ([physical/gateway.md](../physical/gateway.md) §4.2). The probe runs
 on scratch objects, on any day before the window
 ([physical/gateway-cutover.md](../physical/gateway-cutover.md) §3).

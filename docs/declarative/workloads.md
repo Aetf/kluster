@@ -819,7 +819,7 @@ per-app number:
         portal's HTTP Basic, since the file clients it is for cannot
         follow a redirect to a sign-in page. A film is tens
         of gigabytes, so its bytes go by neither the proxy nor a cloud
-        node. The row has no home side, which would be ungated (dns.md
+        node, in either address family. The row has no home side, which would be ungated (dns.md
         §5), and the server checks no password itself.
     -   **A transfer has no limit here.** The uplink carries every other
         name served from home beside it, so a copy that runs unattended

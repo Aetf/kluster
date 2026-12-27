@@ -713,7 +713,7 @@ async def test_the_peer_forward_waits_for_qbittorrent_to_run_on_the_worker(setup
 
     declared = setup.names_declared
     assert f'{conventions.CLUSTER_NAME}-firewall-peer-v4' not in declared
-    assert 'unifi:index/portForward:PortForward' not in setup.types
+    assert f'{conventions.CLUSTER_NAME}-firewall-front-v4' in declared
     assert f'{conventions.CLUSTER_NAME}-firewall-peer-v6' in declared
     assert f'{conventions.CLUSTER_NAME}-firewall-network' in declared
 

@@ -143,6 +143,9 @@ DELEGATED = network_subnets(
     gateway.NETWORK_BRIDGES,
 )
 
+#: The home site's front, as a client away from home asks for it.
+FRONT = conventions.FRONT_HOME.name
+
 #: The cluster network's bridge.
 BRIDGE = gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
 
@@ -177,6 +180,10 @@ LOSSES = (
 #: The same day with the port holding its carrier: what the driver logs of a
 #: link that comes up, and nothing of one going down.
 CLEAN = ''.join(line for line in LOSSES.splitlines(keepends=True) if not line.endswith(' link down\n'))
+
+#: The address the WAN port leases, and one it held before: documentation ones.
+WAN_ADDRESS = '203.0.113.7'
+FORMER_ADDRESS = '203.0.113.9'
 
 #: The zone the device's clock is set to, whose offset its kernel's log gives.
 DEVICE_ZONE = 'America/Los_Angeles'
@@ -300,6 +307,25 @@ def _holding(bridge: str, subnet: IPv6Network) -> str:
     return _addresses(bridge, f'{gateway.gateway_address(subnet)}/{subnet.prefixlen}', 'fd1a:665f:8bcb:70::1/64')
 
 
+def _leasing(address: str) -> str:
+    """What `ip -4 -o addr show` prints of the WAN port holding `address`."""
+    return (
+        f'25: {WAN_INTERFACE}    inet {address}/21 brd 203.0.119.255 scope global dynamic {WAN_INTERFACE}'
+        '\\       valid_lft 300000sec preferred_lft 300000sec\n'
+    )
+
+
+def _answered(*addresses: str, status: str = 'NOERROR') -> str:
+    """What `dig +noall +comments +answer` prints of the front's `A`: the resolver's status, and a row for each address."""
+    rows = ''.join(f'{FRONT}.\t300\tIN\tA\t{address}\n' for address in addresses)
+    return (
+        f';; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: {status}, id: 17734\n'
+        f';; flags: qr rd ra; QUERY: 1, ANSWER: {len(addresses)}, AUTHORITY: 0, ADDITIONAL: 1\n\n'
+        ';; OPT PSEUDOSECTION:\n; EDNS: version: 0, flags:; udp: 1232\n'
+        + (f';; ANSWER SECTION:\n{rows}\n' if rows else '')
+    )
+
+
 def port_name(machine: str) -> str:
     """The host end of a bridged machine's pair, named the way nspawn names it.
 
@@ -360,6 +386,12 @@ class _Device:
     #: What `ip -6 -o addr show dev <bridge> scope global` prints, one file per
     #: bridge; a bridge with no file is one the device does not have.
     addresses: Path
+    #: What `ip -4 -o addr show dev eth8 scope global` prints.
+    leased: Path
+    #: What `dig` prints of the home front's `A` record (`_answered`), and, where
+    #: present, the status it exits with after that.
+    published: Path
+    dig_status: Path
     #: The PD lease, where the device keeps it under the stand-in's tree.
     leases: Path
     #: The kernel's log, where the device keeps it under the stand-in's tree;
@@ -494,6 +526,9 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         links=root / 'links',
         links_fail=root / 'links-fail',
         addresses=root / 'addresses',
+        leased=root / 'leased',
+        published=root / 'published',
+        dig_status=root / 'dig-status',
         leases=root / pd_lease.LEASES.lstrip('/'),
         kernel_log=root / gateway.KERNEL_LOG.lstrip('/'),
         firmware_record=root / gateway.FIRMWARE_RECORD.lstrip('/'),
@@ -586,7 +621,8 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
     # family, `ip -o link show`, which prints the device's links, and
     # `ip -6 -o addr show dev <bridge> scope global`, which prints the
     # bridge's addresses a case set, or what `ip` says of a device it does not
-    # have; nothing else is modeled.
+    # have, and `ip -4 -o addr show dev <the WAN port> scope global`, which
+    # prints the address it leases; nothing else is modeled.
     _stub(
         tools / 'ip',
         f'echo "$*" >>{device.ip_calls}\n'
@@ -596,10 +632,25 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         '"-6 -o addr show dev "*" scope global")\n'
         f'    [ -e {device.addresses}/"$6" ] || {{ echo "Device \\"$6\\" does not exist." >&2; exit 1; }}\n'
         f'    cat {device.addresses}/"$6" ;;\n'
+        f'"-4 -o addr show dev {WAN_INTERFACE} scope global") cat {device.leased} ;;\n'
         '*) echo "stand-in ip: modeled for -<family> rule show, -o link show and -6 -o addr show only, not $*" >&2\n'
         '    exit 1 ;;\n'
         'esac\n',
     )
+    _ = device.leased.write_text(_leasing(WAN_ADDRESS))
+    # `dig +<option>… @<resolver> <name> A`, which prints what a case set and
+    # exits with the status it set; a question for another name or type is not
+    # modeled.
+    _stub(
+        tools / 'dig',
+        'for argument; do case $argument in +*) ;; *) asked="${asked:-} $argument" ;; esac; done\n'
+        f'if [ "$asked" != " @{gateway.PUBLIC_RESOLVER} {FRONT} A" ]; then\n'
+        '    echo "stand-in dig: modeled for the A record of the front alone, not$asked" >&2; exit 1\n'
+        'fi\n'
+        f'cat {device.published}\n'
+        f'exit "$(cat {device.dig_status} 2>/dev/null || echo 0)"\n',
+    )
+    _ = device.published.write_text(_answered(WAN_ADDRESS))
     for bridge, subnet in DELEGATED.items():
         _ = (device.addresses / bridge).write_text(_holding(bridge, subnet))
     _ = device.leases.write_text(LEASE)
@@ -924,6 +975,33 @@ def _misshape_the_bridges_lease_line(device: _Device) -> None:
     )
 
 
+def _lease_another_address(device: _Device) -> None:
+    """The home has a new address, and the record still names the one before it."""
+    _ = device.published.write_text(_answered(FORMER_ADDRESS))
+
+
+def _publish_no_address(device: _Device) -> None:
+    """The record is gone, and the name is still there: it holds the `AAAA`."""
+    _ = device.published.write_text(_answered())
+
+
+def _fail_at_the_public_resolver(device: _Device) -> None:
+    """The resolver could not find out: `dig` got its answer, so it exits 0."""
+    _ = device.published.write_text(_answered(status='SERVFAIL'))
+
+
+def _publish_a_second_address(device: _Device) -> None:
+    """A second record stands beside the client's, at an address the home does not hold."""
+    _ = device.published.write_text(_answered(WAN_ADDRESS, FORMER_ADDRESS))
+
+
+def _lose_the_public_resolver(device: _Device) -> None:
+    _ = device.published.write_text(
+        f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n;; no servers could be reached\n'
+    )
+    _ = device.dig_status.write_text('9\n')
+
+
 def _lose_carrier_within_the_window(device: _Device) -> None:
     _ = device.kernel_log.write_text(LOSSES)
 
@@ -1039,6 +1117,11 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         (_opt_the_server_lan_out, str(conventions.SERVER_LAN.v4), gateway.PLAYBOOKS.upnp),
         (_opt_another_network_in, str(conventions.IOT_VLAN.v4), gateway.PLAYBOOKS.upnp),
         (_stop_the_controller_database, 'networkconf', gateway.PLAYBOOKS.upnp),
+        (_lease_another_address, FRONT, gateway.PLAYBOOKS.uplink),
+        (_publish_no_address, FRONT, gateway.PLAYBOOKS.uplink),
+        (_publish_a_second_address, FRONT, gateway.PLAYBOOKS.uplink),
+        (_lose_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
+        (_fail_at_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
         (_lose_carrier_within_the_window, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_remove_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_start_the_kernel_log_after_the_run_before, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
@@ -1101,6 +1184,11 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         'upnp-server-lan-out',
         'upnp-other-network-in',
         'upnp-no-database',
+        'front-off-the-lease',
+        'front-with-no-record',
+        'front-with-a-second-record',
+        'no-public-resolver',
+        'public-resolver-failing',
         'carrier-lost',
         'no-kernel-log',
         'kernel-log-starts-after-the-run-before',
@@ -1153,6 +1241,29 @@ def test_a_member_on_the_tcp_relay_is_online(tmp_path: Path) -> None:
     reading = _read(device)
 
     assert (reading.status, reading.lines) == (0, [])
+
+
+def test_an_answer_after_a_retry_is_read_as_the_answer_it_is(tmp_path: Path) -> None:
+    """`dig` writes of a try that timed out among its answers, and exits 0 once the next one is answered."""
+    device = _device(tmp_path)
+    _ = device.published.write_text(
+        f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n{_answered(WAN_ADDRESS)}'
+    )
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+def test_a_resolver_that_fails_is_not_read_as_a_record_that_is_gone(tmp_path: Path) -> None:
+    """The two send whoever reads the finding to different places, so its words tell them apart."""
+    device = _device(tmp_path)
+    _fail_at_the_public_resolver(device)
+
+    (line,) = _read(device).lines
+
+    assert 'SERVFAIL' in line
+    assert 'no address' not in line
 
 
 def test_a_member_offline_is_reported_with_what_its_client_said(tmp_path: Path) -> None:
@@ -1609,6 +1720,7 @@ def _healthy(_: _Device) -> None:
         _renumber_the_bridge,
         _name_another_subnet_in_the_lease,
         _opt_another_network_in,
+        _lease_another_address,
         _lose_carrier_within_the_window,
         _run_the_release_before,
     ],
@@ -1622,7 +1734,8 @@ def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device
     machine only to show its `host0`, in its leader's network namespace.
     networkd is asked only to list its links and to assemble its configuration,
     the kernel only to list its rules and its links, the BGP daemon only to
-    show the session's peer, and the controller's database only for the
+    show the session's peer, a public resolver only for the front's record, and
+    the controller's database only for the
     networks that opt in to UPnP, in a session the server holds read-only.
     """
     device = _device(tmp_path)
@@ -1642,7 +1755,7 @@ def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device
     assert {call.split(' ', 1)[1] for call in device.ip_calls.read_text().splitlines()} == {
         'rule show',
         'link show',
-        *(f'-o addr show dev {bridge} scope global' for bridge in DELEGATED),
+        *(f'-o addr show dev {interface} scope global' for interface in (*DELEGATED, WAN_INTERFACE)),
     }
     assert {call.split()[0] for call in device.systemd.take_calls(NETWORKCTL)} == {'list'}
     assert {call.split()[-2] for call in device.systemd.take_calls(SYSTEMD_ANALYZE)} == {'cat-config'}

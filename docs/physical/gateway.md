@@ -1323,7 +1323,7 @@ each sits where the fact it compares against is declared:
 
 | Piece | Lives in | Runs | Compares the device against |
 | --- | --- | --- | --- |
-| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
+| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the home front's public record, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
 | `check-gateway` | homelab-ops, behind a yadm timer on the homelab host | daily | `gateway-health`'s verdict, the proxy's certificates as a LAN host sees them, and how fresh the copies of the backups are; it mails each finding with its playbook, and checks in to a Home Assistant timer of its own after every run that delivered its findings or had none |
 | `gateway-backup-pull` | homelab-ops, behind a yadm timer on the homelab host | weekly | nothing: it copies the controller's autobackups into `~/.config/gw-backups` |
 
@@ -1638,6 +1638,26 @@ What it reads:
     reading 12's finding alone, and both readings are then unmade. The automatic updates of the Network
     application are not among these settings, and nothing here reads
     them.
+14. **The home front's `A` is the address the WAN port holds**:
+
+        dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 home.front.ucw.phd A
+
+    answers with one address, and `ip -4 -o addr show dev eth8 scope
+    global` holds the same one. The record is the one the gateway's dynamic DNS
+    client writes (§4.2 rule 9), and no program declares or reads it. The
+    client compares the port's address with the one it wrote last and
+    never with the record, so a record edited by hand and one that is gone
+    show nowhere else, and a token the zone refuses shows in nothing but
+    the device's log. The
+    question goes to a public resolver (`PUBLIC_RESOLVER`), whose answer
+    is what a client away from home gets. Another address, more than one
+    and none are each one finding, "The home front's record off the WAN
+    address". So is a question that got no answer, or one whose answer
+    carries another status than `NOERROR` and `NXDOMAIN`, with which a
+    resolver says that it failed: `dig` exits 0 on those, and the finding
+    names the status, so that it does not read as a record that is gone.
+    A run within minutes of a new lease can read the record before the
+    client or the resolver has caught up, and reports it.
 
 `gateway-health --state` makes every reading but those of what the
 device recorded of its past, today reading 11, and of what the console
@@ -4050,7 +4070,7 @@ unless the entry says otherwise.
     line in `/data/udapi-config/pd.leases`, which tells the two causes
     apart:
     -   **The lease names a new prefix**: the ISP moved it. The firmware
-        has renumbered every network; the pinhole, the `worker_gua`
+        has renumbered every network; the pinholes, the `worker_gua`
         export, the `AAAA` of the home site's front, the worker's pool and
         the peer Service still name the old address, and inbound IPv6 to
         the worker is down until they move. Dispatch the deploy chain and
@@ -4059,7 +4079,7 @@ unless the entry says otherwise.
         of `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
     -   **The lease names the old prefix at another /64**: the firmware
         numbered the bridge anew, which is its own decision (§1). The
-        pinhole, the `worker_gua` export, the front's `AAAA`, the
+        pinholes, the `worker_gua` export, the front's `AAAA`, the
         worker's pool and the peer Service still name the old address,
         and the same deploy chain moves them: the `physical` run reads
         the bridge's new line.
@@ -4354,6 +4374,58 @@ unless the entry says otherwise.
 
     Then run `gateway-health --state` again; it reports nothing once
     the networks that opt in are rule 8's.
+-   **The home front's record off the WAN address** — trigger:
+    `gateway-health` reports `home.front.ucw.phd` at an address the WAN
+    port does not hold, at more than one, at none, or a public resolver
+    that did not answer or failed (§1.6 reading 14). Every name at the
+    front is out for clients that have IPv4 alone, and one that names an
+    address the home gave up leads to whoever holds it now.
+
+    **Where the resolver failed**, the finding says so, with what `dig`
+    said, and says nothing of the record. The question crosses the uplink,
+    so a day the uplink was down explains it. Nothing is to be done once a
+    second run is silent.
+
+    **In every other case, have the client write the record again**, on the
+    device:
+
+        pkill -USR1 -x inadyn; sleep 10; journalctl -t inadyn -n 20 --no-pager
+
+    What its log says of that try decides:
+    -   **`Updating IPv4 cache for home.front.ucw.phd`**: written. The
+        record had been changed or deleted elsewhere, or the client's one
+        try at the last new address had failed (§4.2 rule 9).
+    -   **`HTTP 400`, `HTTP 403` or `Received status 401`**: Cloudflare
+        refused the token. Mint it again with `credentials derived
+        cloudflare-gateway-dyndns mint`, land the stack file, and approve
+        `up-physical`. Then run the command again: a client that starts
+        with the new token writes nothing while the port's address is the
+        one it wrote last.
+    -   **`Zone 'ucw.phd' not found.` with none of those above it**: where
+        that try also logged a failed connection or name lookup, `HTTP 429`
+        or another `Received status`, Cloudflare did not answer the
+        question, so run the command again later. Where it logged nothing
+        else, run it again at once, since a connection that breaks off can
+        leave no line of its own. If it says the same, the token lost its
+        zone: mint it again, as above.
+    -   **Nothing new, and `pgrep -a inadyn` prints nothing**: no client
+        runs. The controller starts it from its dynamic DNS entry, which
+        is `physical`'s. The weekly drift run's refreshed preview shows an
+        entry that is gone, and `pulumi up --refresh` puts it back
+        (framework/ci.md §3.2).
+
+    **More than one address** takes a look at the name in Cloudflare's
+    dashboard first, since the client leaves alone what makes it:
+    -   *One `A` that is proxied*: the addresses are Cloudflare's. Switch
+        the record to DNS only.
+    -   *More than one `A`*: somebody added a record, and the client updates
+        the first it finds. Delete all but one, and run the command above,
+        which puts the one that is left at the port's address.
+
+    Then run `gateway-health` again after ten minutes, which outlasts the
+    five that a resolver keeps a record for. If it had reported no address,
+    wait half an hour, which is how long the zone has a resolver keep the
+    lack of one.
 -   **The WAN port lost carrier** — trigger: `gateway-health` reports
     a `link down` of the WAN port, `eth8`, in the window §1.6 reading 11
     covers, with each loss's time in UTC, or a kernel's log it could not
@@ -4546,9 +4618,13 @@ complete set and the zone-matrix target state.
 
 ### 4.1 Ground truth, as read off the device
 
-Each item names when it was read. 2026-12-24 is UniFi OS 6.0.19 with
-Network 11.1.61. Where an item says that a connection from the WAN is
-dropped, that is read off the rules, and none was tried from outside.
+Each item names when it was read. 2026-12-24 and 2026-12-26 are UniFi OS
+6.0.19 with Network 11.1.61. Where an item says that a connection from the
+WAN is dropped, that is read off the rules. One drop was tried from
+outside, on 2026-12-26: TCP 443 at the home's IPv4 address and at the
+worker's global one, which nothing opened then. Both arrived on `eth8`,
+so the internet provider passes the port in either family, and both timed
+out.
 
 -   The UBIOS zone firewall classifies forwarded traffic by **ingress
     interface, then destination ipset**, not by interface pairs (read
@@ -4631,7 +4707,9 @@ dropped, that is read off the rules, and none was tried from outside.
         does not declare, and no custom policy stands among them.
     -   **The cluster VLAN** has `UBIOS_WAN_CUSTOM1_USER`, by
         `UBIOS_CUSTOM1_subnets` and `UBIOS_ALL_NETv6_br7`. It holds the
-        same rules, and in IPv6 the allow of §4.2 rule 5 ahead of them.
+        same rules, and ahead of them in IPv6 the allows of §4.2 rules 5
+        and 9, and in IPv4 the one the controller adds for each forward
+        there.
     -   **An address in no zone's set**, the `lan` pool's among them, has
         `UBIOS_WAN_WAN_USER`, which drops a new connection too (the
         overlay item above).
@@ -4655,8 +4733,9 @@ dropped, that is read off the rules, and none was tried from outside.
     before the census's, read on 2026-11-22. The other direction, the
     device's own traffic toward the WAN, is `UBIOS_LOCAL_WAN_USER`,
     which ends in an unconditional `ACCEPT` in both families. The
-    device's IPv4 `nat` table holds no DNAT but the DNS redirects and
-    the port-mapping daemon's, an item below.
+    device's IPv4 `nat` table holds no DNAT but the DNS redirects, the
+    port-mapping daemon's, an item below, and those of the census's
+    forwards (§4.2 rules 6 and 9).
     The gateway's ZeroTier member runs in the device's own network
     namespace and holds the WAN address itself, and §4.2 rule 7 is the
     `External → Gateway` allow of UDP to the one port its daemon binds,
@@ -5207,8 +5286,8 @@ leg itself, and the controller stores the shape with the flag off (read
     enters on this pair, and the flows the census admits into the pool
     are opened by the IoT side and rank ahead of that drop.
 5.  **qbittorrent inbound-v6 pinhole**: to the worker VM's GUA on the
-    cluster VLAN, on the port and transports of the exposure census's
-    one row through the site's forward (`qbittorrent-peer`,
+    cluster VLAN, on the port and transports of its row in the
+    exposure census (`qbittorrent-peer`,
     `conventions.routes.SiteForward`). Constraint on record: the
     zone-policy API names a single host by a literal address only (no
     prefix-relative objects), so the rule names the GUA the run derives from the /64 it read (above):
@@ -5226,7 +5305,7 @@ leg itself, and the controller stores the shape with the flag off (read
     order (§3, "The site's delegated prefix rotated").
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the
-    pinhole, and **the only port forward the census declares**. No
+    pinhole. The census's other forward is rule 9's. No
     management inbound is declared: cluster and Talos management ride
     the NLB, home-side management rides the overlay. The target is the
     worker's node address because that is the address the application's
@@ -5429,6 +5508,46 @@ leg itself, and the controller stores the shape with the flag off (read
     host's, with the same takeover of the known client and the same
     destroy that leaves it in force, and the console shows it as `ups`.
     Home Assistant's reservation is the console's and no row (rule 1).
+9.  **The home site's front: TCP 443 from the internet to the worker, in
+    both families, and the name that follows the home's IPv4 address.**
+    `wan-gw` answers there (cluster/architecture.md §3.3), and which names
+    it answers is each row's to say, so no application is named here and
+    the rule waits for none. The two families are one front:
+
+    -   **IPv4** is a forward of the WAN's 443 to the worker's
+        `192.168.70.10`. The controller adds an allow of its own on
+        External → cluster for each forward, so no policy is declared
+        beside it. The worker sees the client's own address. The gateway's
+        rewrite names no interface of entry, so it takes what a home
+        client sends to the home's own address too. That is how such a
+        client reaches a row with no home side over IPv4, the resolvers
+        answering its name with the public records (declarative/dns.md
+        §5). All of this was read on 2026-12-26.
+    -   **IPv6** is an allow to the worker's GUA beside rule 5's, and it
+        goes stale with the prefix as that one does: until the run that
+        reads the new prefix is applied, the front is IPv4 alone.
+
+    443 alone is opened, over TCP. Port 80, where `wan-gw` answers with a
+    redirect, is not: a client that is given `https` never asks there.
+
+    **The gateway keeps the front's `A`**, `home.front.ucw.phd` at the
+    address the WAN port leases, since the address is the gateway's own
+    and it is the first to know of a change. One `unifi.DynamicDns`
+    declares it: the service `cloudflare`, the zone as the login, and a
+    token for that zone alone, `gatewayDyndnsToken` (credentials.md §3).
+    The controller runs `inadyn` from the entry, with `iface = eth8` and
+    neither IPv6, a TTL nor a proxied record asked for (read 2026-12-26).
+    It reads the port every two minutes, by its default, and writes the
+    record when the address has changed, creating it where there is none.
+    So the record is direct, which it has to be beside the `AAAA`
+    (declarative/dns.md §2), at Cloudflare's own TTL of five minutes. **A
+    try that does not reach Cloudflare is not repeated**: the client has
+    noted the address as the new one by then, and writes again only at the
+    next change, at its own restart, or 30 days after its last write
+    (`src/ddns.c` at v2.13.0). So the front can be out in IPv4 until the
+    daily check reports it. The client asks for records of type `A` alone and never touches the `AAAA`, which
+    is the `dns` stack's. **No program declares, imports or reads the
+    `A`.** What watches it is `gateway-health` (§1.6 reading 14).
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a
