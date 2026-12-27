@@ -7,7 +7,8 @@ pass, and keeps those, the fastest first. One pod runs it, in two containers tha
 
 -   `update` is iptv-api's own program, which makes a pass at its start and
     then once a day, from the files of `config/`: its settings, the
-    channels, the playlists, the guide's source and the sources left out.
+    channels, the playlists, the streams added to them, the guide's source and
+    the sources left out.
 -   `serve` runs `serve.py`, a program of this package's, in the same image for
     its interpreter. It is what jellyfin reads, and its docstring says at which
     paths.
@@ -42,11 +43,12 @@ them less often stays. `serve` logs the stream of every playback.
 pass measures them over the uplink of the node it runs on.
 
 **It holds nothing worth keeping.** The output is an `emptyDir`, which a new pod
-fills in its first pass; until that ends, in minutes, no channel has a stream.
-A first pass that reaches no playlist leaves every channel without one until
-the next day's, and no alert says so: whoever watches finds it, and deleting
-the pod makes a pass at once. In a pod that has made a pass, a channel for
-which the next one keeps nothing stays at the streams it had.
+fills in its first pass; until that ends, in minutes, no channel has a stream. A
+first pass that reaches no playlist leaves every channel that
+`config/streams.txt` does not have without one until the next day's, and no
+alert says so: whoever watches finds it, and deleting the pod makes a pass at
+once. In a pod that has made a pass, a channel for which the next one keeps
+nothing stays at the streams it had.
 
 **It reaches nothing private.** The playlists are strangers', and so are the
 streams, which iptv-api hands to ffmpeg. So the pod has no credential and no
@@ -116,6 +118,7 @@ CONFIG: Mapping[str, str] = {
     'config.ini': 'settings.ini',
     _CHANNELS: 'channels.txt',
     'subscribe.txt': 'playlists.txt',
+    'local.txt': 'streams.txt',
     'epg.txt': 'guides.txt',
     'blacklist.txt': 'blacklist.txt',
 }

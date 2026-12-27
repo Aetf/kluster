@@ -64,7 +64,8 @@ def test_iptv_api_finds_each_file_of_its_configuration_where_it_reads_it(declare
     files = config_files(declared, pod(declared), update)
 
     assert set(files) == {
-        f'/iptv-api/config/{file}' for file in ('config.ini', 'demo.txt', 'subscribe.txt', 'epg.txt', 'blacklist.txt')
+        f'/iptv-api/config/{file}'
+        for file in ('config.ini', 'demo.txt', 'subscribe.txt', 'local.txt', 'epg.txt', 'blacklist.txt')
     }
     assert all(files.values())
     assert update['workingDir'] == '/iptv-api'

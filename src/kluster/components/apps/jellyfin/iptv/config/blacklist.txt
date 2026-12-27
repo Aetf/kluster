@@ -9,10 +9,21 @@ event.pull.hebtv.com/jishi/
 # Recorded galas, listed as CCTV-2 and Guangdong's.
 p2.bdstatic.com/rtmp.liveshow
 txmov2.a.kwimgs.com
+# Playlists that no longer move, listed as Zhejiang's: the same seconds over and over.
+ali-m-l.cztv.com
+# A clip that says the account is a pirated one, listed as every channel it has.
+//live.264788.xyz/
+# CCTV-4K and CCTV-8K, listed as CCTV-4 and CCTV-8.
+//38.75.136.137:98/gslb/dsdqpub/cctv4k.
+//192.151.150.154/live/cctv8k.
+# A cartoon channel, listed as Qinghai's, and a film channel, as Heilongjiang's.
+//218.13.139.26:9901/tsfile/live/0140_1.
+//118.122.144.115:8888/newlive/live/hls/38/
 # A Vietnamese station, listed as Hunan's.
 antvlive.ab5c6921.cdnviet.com
-# Shaanxi's, listed as Shanxi's.
+# Shaanxi's, listed as Shanxi's and Hubei's.
 gitv_live/G_SHANXI-HQ/
+//222.90.21.30:9901/hls/19/
 # Dragon's and Hubei's, listed as Dongnan's and Hebei's.
 :9901/tsfile/live/0137_1.m3u8
 :9901/tsfile/live/0117_1.m3u8
@@ -20,3 +31,5 @@ gitv_live/G_SHANXI-HQ/
 //74.91.26.218
 //63.141.230.178
 //173.208.212.130
+//38.75.136.137:98/gslb/dsdqbv/
+//45.192.97.170:8880/play/1837.
