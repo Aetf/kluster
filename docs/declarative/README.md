@@ -67,9 +67,11 @@ the only package a stack program and a script can both import. Which
 program turns the table into resources does not enter into it. A roll
 an operator supplies or rotates is stack configuration, not a census.
 
-Two tables here have two readers each: `physical` admits overlay
+Tables here have several readers each: `physical` admits overlay
 members by the roster while `dns` publishes the `*.zt` host block from
-the same roster, and both `apps` and `dns` read the route census
+the same roster, `physical` opens the home's firewall and keeps the `A`
+for each host the internet reaches by ssh (`conventions/hosts.py`) while
+`dns` publishes its `AAAA`, and both `apps` and `dns` read the route census
 (`conventions/routes.py`) — so each is stated once rather than imported
 across a package boundary. A script counts as a reader because it can
 import `conventions` and `lib` and nothing else (AGENTS.md's import
@@ -78,8 +80,8 @@ contract), which is what makes this package the only shared home.
 A `StackReference` therefore carries only machine facts — values no
 program can know until an apply produces them. Nearly all of them are
 the `physical` stack's outputs, enumerated in
-[physical.md](physical.md) §0: the `dns` stack reads the fronts'
-addresses; `k8s-base` and `apps` read the addresses the pools are made
+[physical.md](physical.md) §0: the `dns` stack reads the fronts' and
+the ssh-reachable hosts' addresses; `k8s-base` and `apps` read the addresses the pools are made
 of, each read so that anything but an address stops the run, `k8s-base`
 to declare the pools and `apps` to hand a raw port's Service the
 addresses of its front (rfc-008 §4.1); and `k8s-base` reads the OCID

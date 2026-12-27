@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+import invented_hosts
 import process_sessions
 import pytest
 import pytest_asyncio
@@ -156,7 +157,12 @@ def test_the_relay_signs_under_the_selector_every_mail_zone_publishes_in_a_zone_
     config = configuration(relay)
     selector = option(config, 'dkim_selector')
     domain = option(config, 'dkim_domain')
-    anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', home_v6='2001:db8:70::10')
+    anchors = dns_base.AnchorAddresses(
+        cluster_v4='203.0.113.10',
+        cluster_v6='2001:db8::10',
+        home_v6='2001:db8:70::10',
+        hosts_v6=invented_hosts.ADDRESSES,
+    )
 
     assert domain in dns_base.MAIL_ZONES
     for zone in dns_base.MAIL_ZONES:

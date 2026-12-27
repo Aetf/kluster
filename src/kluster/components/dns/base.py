@@ -4,10 +4,10 @@ A census by any reading — one row per record, read top to bottom, asserted on
 by tests — and one only the `dns` program decides and declares from, so it is
 data in this area rather than a convention (style/pulumi.md, dns.md §1). What
 is here is what has nothing to co-locate with: mail, site verifications,
-certificate authority authorization, the family zones, the fronts, and the
-web origin: the apex of each zone an `Apex` row of the exposure census names,
-for which `apps` publishes nothing, and the parked zones' apex and `www`,
-which the legacy VPS answers.
+certificate authority authorization, the family zones, the fronts, the hosts
+the internet reaches by ssh, and the web origin: the apex of each zone an
+`Apex` row of the exposure census names, for which `apps` publishes nothing,
+and the parked zones' apex and `www`, which the legacy VPS answers.
 
 **The unit is the block: records that appear together, in every zone of one
 set.** The zone set belongs to the block rather than to the record, which is
@@ -22,9 +22,10 @@ Application records are not here: each is beside its application in the
 module reads `legacy.py` for the retiring VPS's address and anchor name, so
 that both retire with the module that empties at Wave F.
 
-Three blocks carry addresses another stack decides: the cluster's front, the
+These blocks carry addresses another stack decides: the cluster's front, the
 served apexes, which carry that front's addresses rather than alias it
-(dns.md §2), and the home site's front. The served apexes' zones are the
+(dns.md §2), the home site's front, and the hosts the internet reaches by ssh.
+The served apexes' zones are the
 exposure census's (`conventions.routes.apex_zones`). The blocks' labels,
 families, TTLs and comments are here with the rest of the records, and the
 addresses behind them come across the `dns` stack's one StackReference. The
@@ -205,11 +206,11 @@ def caa_blocks(zone_issuers: Mapping[str, tuple[str, ...]]) -> tuple[Block, ...]
 
 @dataclass(frozen=True)
 class AnchorAddresses:
-    """The addresses the fronts carry: the cluster's one of each family, and the home site's IPv6.
+    """The addresses the fronts and the hosts carry: the cluster's one of each family, and the home's IPv6 ones.
 
     The home site's IPv4 address is not among them: the site gateway leases
-    it, no program reads it, and an `A` at that front is the gateway's to
-    write (dns.md §2).
+    it, no program reads it, and an `A` at the home's front or at a host is
+    the gateway's to write (dns.md §2).
 
     They are the `physical` stack's, so they arrive as outputs the `dns`
     program has already checked: each resolves to an address of its record's
@@ -221,6 +222,8 @@ class AnchorAddresses:
     cluster_v4: pulumi.Input[str]
     cluster_v6: pulumi.Input[str]
     home_v6: pulumi.Input[str]
+    hosts_v6: Mapping[conventions.hosts.Host, pulumi.Input[str]]
+    """The global address of each host the internet reaches by ssh, and of no other."""
 
 
 #: Both families of the cluster's front say the same thing to a reader of
@@ -283,9 +286,32 @@ def _home_front(anchors: AnchorAddresses) -> tuple[Record, ...]:
     )
 
 
+#: Why a host's name is direct: ssh is dialed at the machine's own address,
+#: and the edge proxies no such port.
+HOST_UNPROXIED = "ssh is dialed at the machine's own address, on a port the edge does not proxy"
+
+
+def _hosts(anchors: AnchorAddresses) -> tuple[Record, ...]:
+    """The `AAAA` of each host the internet reaches by ssh, at the host's own name.
+
+    The `A` beside it is the site gateway's to write, as at the home's front,
+    and is no record of this stack's (dns.md §2).
+    """
+    return tuple(
+        aaaa(
+            f'{host.label}.{conventions.hosts.HOST_LABEL}',
+            address,
+            ttl=conventions.ANCHOR_TTL,
+            comment=f"{host.label}'s own address, for ssh from the internet",
+            unproxied=HOST_UNPROXIED,
+        )
+        for host, address in anchors.hosts_v6.items()
+    )
+
+
 #: Every record that belongs to no application, one row per block, with the
 #: zone set in the first column. The blocks whose addresses the program
-#: supplies, the served apexes and the fronts, are added by `blocks`.
+#: supplies, the served apexes, the fronts and the hosts, are added by `blocks`.
 BASE_RECORDS: tuple[Block, ...] = (
     # The parked zones' web origin: the apex and `www`, addressed at the legacy
     # VPS, whose catch-all answers them. They retire with the machine rather
@@ -384,7 +410,7 @@ def _served_apex(front_records: Iterable[Record]) -> tuple[Record, ...]:
 
 
 def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
-    """The base census, with the blocks whose addresses the program supplies: the served apexes and the fronts.
+    """The base census, with the blocks whose addresses the program supplies: the served apexes, the fronts and the hosts.
 
     The served apexes are those the exposure census's `Apex` rows name, so a
     row is what addresses its zones' apexes at the balancer, and no apex is
@@ -396,4 +422,5 @@ def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
         Block(conventions.routes.apex_zones(), _served_apex(cluster_front)),
         Block(conventions.PRIMARY_ONLY, cluster_front),
         Block((conventions.FRONT_HOME.zone,), _home_front(anchors)),
+        Block((conventions.ZONE_SHORT,), _hosts(anchors)),
     )

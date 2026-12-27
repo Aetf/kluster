@@ -42,6 +42,7 @@ from typing import Any, NamedTuple, cast
 from urllib.parse import parse_qs, urlsplit
 
 import apps_program
+import invented_hosts
 import process_sessions
 import pytest
 import yaml
@@ -1373,7 +1374,12 @@ def _held_out_of_step(exposures: Iterable[routes.Exposure], blocks: Iterable[Blo
 
 
 def _dns_blocks() -> tuple[Block, ...]:
-    anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', home_v6='2001:db8:70::10')
+    anchors = dns_base.AnchorAddresses(
+        cluster_v4='203.0.113.10',
+        cluster_v6='2001:db8::10',
+        home_v6='2001:db8:70::10',
+        hosts_v6=invented_hosts.ADDRESSES,
+    )
     return (*dns_base.blocks(anchors=anchors), *dns_legacy.LEGACY)
 
 
@@ -3712,7 +3718,12 @@ def test_the_dkim_key_every_mail_zone_publishes_is_the_one_conventions_holds() -
     script may not import a component, so this is what keeps the record the
     zones carry and the key the command checks from being two values.
     """
-    anchors = dns_base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', home_v6='2001:db8:70::10')
+    anchors = dns_base.AnchorAddresses(
+        cluster_v4='203.0.113.10',
+        cluster_v6='2001:db8::10',
+        home_v6='2001:db8:70::10',
+        hosts_v6=invented_hosts.ADDRESSES,
+    )
     for zone in dns_base.MAIL_ZONES:
         published = [
             record.content

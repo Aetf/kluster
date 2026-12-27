@@ -4078,9 +4078,10 @@ unless the entry says otherwise.
         has renumbered every network; the pinholes, the `worker_gua`
         export, the `AAAA` of the home site's front, the worker's pool and
         the peer Service still name the old address, and inbound IPv6 to
-        the worker is down until they move. The `host_guas` export names
-        the old address of each host the internet reaches by ssh, while the
-        allow toward the host (§4.2 rule 10) has followed by itself. Dispatch the deploy chain and
+        the worker is down until they move. The `host_guas` export and
+        the `AAAA` made from it name the old address of each host the
+        internet reaches by ssh, while the allow toward the host
+        (§4.2 rule 10) has followed by itself, and ssh over IPv4 leads in. Dispatch the deploy chain and
         approve `up-physical`; the chain's `up-dns`, `up-k8s-base` and
         `up-apps` follow in the same run. From a workstation it is an `up`
         of `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
@@ -4090,8 +4091,8 @@ unless the entry says otherwise.
         worker's pool and the peer Service still name the old address,
         and the same deploy chain moves them: the `physical` run reads
         the bridge's new line. That is the cluster network's bridge, `br7`.
-        For the server LAN's, `br0`, the `host_guas` export alone is
-        stale, and the same chain moves it.
+        For the server LAN's, `br0`, the `host_guas` export and the
+        `AAAA` of its hosts alone are stale, and the same chain moves them.
 -   **The PD lease no longer reads as declared** — trigger:
     `gateway-health` reports the lease missing, or the bridge's line
     missing or of another shape or /64, while the bridge holds the /64
@@ -5578,9 +5579,10 @@ leg itself, and the controller stores the shape with the flag off (read
         each of them can open a port of its own through rule 8.
 
     **The name** is the host's own, `homelab.h.ucw.phd`: the gateway keeps
-    its `A` as it keeps the front's (rule 9). The host's global address,
-    which each run derives from the /64 of the host's network, is the
-    stack's `host_guas` export.
+    its `A` as it keeps the front's (rule 9), and the `dns` stack
+    publishes its `AAAA` (declarative/dns.md §2): the host's global
+    address, which each run derives from the /64 of the host's network and
+    exports as `host_guas`.
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a

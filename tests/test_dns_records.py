@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
+import invented_hosts
 import process_sessions
 import pytest
 from mock_monitor import Recorder, declaring, run_under_backstop
@@ -37,9 +38,17 @@ from kluster.conventions import routes
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
-#: Addresses that stand in for the `physical` stack's, so the fronts' blocks are
-#: part of what the census assertions see.
-ANCHORS = base.AnchorAddresses(cluster_v4='203.0.113.10', cluster_v6='2001:db8::10', home_v6='2001:db8:70::10')
+#: Addresses that stand in for the `physical` stack's, so the fronts' and hosts'
+#: blocks are part of what the census assertions see.
+ANCHORS = base.AnchorAddresses(
+    cluster_v4='203.0.113.10',
+    cluster_v6='2001:db8::10',
+    home_v6='2001:db8:70::10',
+    hosts_v6=invented_hosts.ADDRESSES,
+)
+
+#: The names of the home a parked zone holds beside its web origin.
+HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.SSH_HOSTS)}
 
 
 def _blocks() -> tuple[Block, ...]:
@@ -533,8 +542,8 @@ def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> 
 
     What resolves in one is the apex and `www`, addressed at the legacy VPS
     and answered by that machine's catch-all; those retire with the machine
-    and leave the apex dark but for its CAA. The home site's front, which one
-    of them holds, is an anchor and no part of this. CAA is the exception by
+    and leave the apex dark but for its CAA. The home site's front and the hosts'
+    names, which `ZONE_SHORT` holds, are no part of this. CAA is the exception by
     construction -- the policy is a property of the zone, not of what serves
     it -- and the edge mints a certificate for a zone it hosts whether or not
     anything of ours answers in it.
@@ -546,7 +555,7 @@ def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> 
         carried = {
             record.resource_key
             for record in _records(zone)
-            if record.type != 'CAA' and record.fqdn(zone) != conventions.FRONT_HOME.name
+            if record.type != 'CAA' and record.fqdn(zone) not in HOME_NAMES
         }
         assert carried == origin, zone
 

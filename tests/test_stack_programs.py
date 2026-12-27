@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+import invented_hosts
 import pulumi
 import pytest
 import pytest_asyncio
@@ -441,7 +442,8 @@ async def dns_run() -> Physical:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pulumi, 'export', exported.__setitem__)
         async with declaring():
-            await dns.main()
+            with invented_hosts.standing_in():
+                await dns.main()
     return monitor
 
 
@@ -876,7 +878,8 @@ async def test_the_dns_stack_publishes_each_zones_identifier_under_the_name_apps
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pulumi, 'export', exported.__setitem__)
         async with declaring():
-            await dns.main()
+            with invented_hosts.standing_in():
+                await dns.main()
 
     zone_ids = await pulumi.Output.from_input(exported[conventions.DNS_OUTPUTS.zone_ids]).future()
     assert zone_ids is not None

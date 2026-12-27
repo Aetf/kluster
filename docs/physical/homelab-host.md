@@ -938,9 +938,9 @@ read directly until it is back (§7.2, §7.4).
 
 The host is reached by ssh from the internet as `homelab.h.ucw.phd`, port
 59902, with no overlay to open first. The row `homelab` of
-`conventions.hosts` declares what the site gateway does for it: the
-openings in both families and the name's `A` ([gateway.md](gateway.md)
-§4.2 rule 10). What answers is on the host, and is the host's own
+`conventions.hosts` declares the site gateway's openings in both
+families and the name's `A`, and the `dns` stack's `AAAA`
+([gateway.md](gateway.md) §4.2 rule 10). What answers is on the host, and is the host's own
 configuration, the aconfmgr role `sshd-internet`:
 
 | Piece | What it is |
@@ -1040,6 +1040,9 @@ away.
 -   **The name leads to an address that does not answer**: it is off the
     WAN address, which `gateway-health` reports (gateway.md §3, "A public
     name of the home off the WAN address").
+-   **It answers over IPv4 and not over IPv6**: the home's prefix changed,
+    and the name's `AAAA` waits for a deploy (gateway.md §3, "The site's
+    delegated prefix rotated").
 -   **The connection is refused**: `systemctl status sshd-internet`.
 -   **It is dropped or hangs, and works again after some minutes**: either
     sshd is turning the source away for its failed logins, for up to ten

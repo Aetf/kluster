@@ -1,6 +1,7 @@
 """The dns program against a `physical` stack that does not hand it a usable address.
 
-The fronts' addresses are what this stack reads across a StackReference. A
+The fronts' addresses, and the hosts', are what this stack reads across a
+StackReference. A
 `physical` stack that exists and has never been applied, as a fresh
 installation's is before its first `up`, publishes nothing, and what a
 StackReference reads back in place of an address is then not an address --
@@ -25,6 +26,7 @@ import ipaddress
 from collections import Counter
 from typing import Any
 
+import invented_hosts
 import pulumi
 import pytest
 import pytest_asyncio
@@ -34,7 +36,7 @@ from referenced_stack import reading_back
 
 from kluster import conventions
 from kluster.components.dns.base import overlay_label
-from kluster.lib.stack_addresses import Family, usable_address
+from kluster.lib.stack_addresses import Family, UnusableAddressOutput, usable_address, usable_addresses
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
@@ -43,19 +45,25 @@ FAMILIES = {'A': 4, 'AAAA': 6}
 
 OUTPUTS = conventions.PHYSICAL_OUTPUTS
 
-#: Every output the fronts' records read, with the family its record needs, and an
-#: address of that family `physical` could publish under it.
-ANCHOR_OUTPUTS: dict[str, tuple[Family, str]] = {
+#: Every output the fronts' and the hosts' records read, with the family its
+#: record needs, and what `physical` could publish under it: an address of that
+#: family, or one for each host.
+ANCHOR_OUTPUTS: dict[str, tuple[Family, str | dict[str, str]]] = {
     OUTPUTS.cluster_endpoint: (4, '203.0.113.10'),
     OUTPUTS.cluster_endpoint_v6: (6, '2001:db8::10'),
     OUTPUTS.worker_gua: (6, '2001:db8:70::10'),
+    OUTPUTS.host_guas: (6, invented_hosts.GUAS),
 }
 
-#: The fronts' records, by logical name, each with the output its address is read from.
+#: The fronts' and the hosts' records, by logical name, each with the output its address is read from.
 ANCHOR_RECORDS = {
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-a': OUTPUTS.cluster_endpoint,
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-aaaa': OUTPUTS.cluster_endpoint_v6,
     f'{conventions.FRONT_HOME.zone}-{conventions.FRONT_HOME.label}-aaaa': OUTPUTS.worker_gua,
+    **{
+        f'{conventions.ZONE_SHORT}-{host.label}.{conventions.hosts.HOST_LABEL}-aaaa': OUTPUTS.host_guas
+        for host in invented_hosts.SSH_HOSTS
+    },
 }
 
 #: What a StackReference can read back in place of an IPv4 address: the value,
@@ -75,10 +83,19 @@ UNUSABLE: dict[str, tuple[object, bool]] = {
 }
 
 
+#: What `usable_address` and `usable_addresses` refuse with: a mapping's refusal
+#: has readers outside a declaration, and a type of its own for them.
+REFUSALS = (ValueError, UnusableAddressOutput)
+
+
 def refusal(output: str, value: object) -> str:
     """What the address read says of `value` read as `output`, for the family its record needs."""
-    with pytest.raises(ValueError) as refused:
-        _ = usable_address(output, ANCHOR_OUTPUTS[output][0], value)
+    family, published = ANCHOR_OUTPUTS[output]
+    with pytest.raises(REFUSALS) as refused:
+        if isinstance(published, dict):
+            _ = usable_addresses(output, family, value)
+        else:
+            _ = usable_address(output, family, value)
     return str(refused.value)
 
 
@@ -98,12 +115,12 @@ class Physical(Recorder):
 class Run:
     """One run of the program: what it registered, and the refusals that stopped it, if any did."""
 
-    def __init__(self, monitor: Physical, refused: ValueError | None) -> None:
+    def __init__(self, monitor: Physical, refused: Exception | None) -> None:
         self.monitor = monitor
         #: The refusal that surfaced first, which is the one the program raises.
         self.refused = refused
         #: Every other refusal the run met, each failing a record's registration.
-        self.also_refused: list[ValueError] = []
+        self.also_refused: list[Exception] = []
 
     def records(self) -> dict[str, dict[str, Any]]:
         return self.monitor.by_name(RECORD)
@@ -123,8 +140,9 @@ async def declare(published: dict[str, Any], *, preview: bool) -> Run:
     refused = None
     try:
         async with declaring():
-            await dns.main()
-    except ValueError as error:
+            with invented_hosts.standing_in():
+                await dns.main()
+    except REFUSALS as error:
         refused = error
     return Run(monitor, refused)
 
@@ -164,7 +182,7 @@ async def unapplied(request: pytest.FixtureRequest) -> Run:
     """
     preview: bool = request.param
     run = await declare({}, preview=preview)
-    run.also_refused = await the_run_failed_with_each(ValueError)
+    run.also_refused = await the_run_failed_with_each(Exception)
     return run
 
 
@@ -239,12 +257,27 @@ async def test_each_output_takes_only_its_records_family(output: str) -> None:
     An A record cannot carry an IPv6 address nor an AAAA an IPv4 one, so the
     family is part of what the read checks, per output.
     """
-    family, _ = ANCHOR_OUTPUTS[output]
+    family, published = ANCHOR_OUTPUTS[output]
     other = '2001:db8::7' if family == 4 else '198.51.100.7'
+    value = dict.fromkeys(published, other) if isinstance(published, dict) else other
 
-    run = await declare_reading(output, other, preview=True)
+    run = await declare_reading(output, value, preview=True)
 
     assert run.refused is not None
-    assert str(run.refused) == refusal(output, other)
+    assert str(run.refused) == refusal(output, value)
     assert other not in str(run.refused)
+    assert non_addresses(run) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_host_physical_has_published_no_address_for_stops_the_run_by_its_name() -> None:
+    """A row of the host table reaches this stack ahead of the `physical` run that publishes its address."""
+    host, *others = invented_hosts.SSH_HOSTS
+
+    run = await declare_reading(
+        OUTPUTS.host_guas, {other.label: invented_hosts.GUAS[other.label] for other in others}, preview=True
+    )
+
+    assert run.refused is not None
+    assert repr(host.label) in str(run.refused)
     assert non_addresses(run) == {}

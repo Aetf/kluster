@@ -1,8 +1,8 @@
 """The dns program as a whole, declared against mocks.
 
 What it catches is wiring rather than data: that every zone is declared with
-its records, that the fronts carry the physical stack's addresses rather
-than literals, and that each resolver is handed the one configuration the
+its records, that the fronts and the hosts carry the physical stack's addresses
+rather than literals, and that each resolver is handed the one configuration the
 censuses imply, through one resource per instance.
 
 Every run here is under the parent backstop `kluster.main` installs before a
@@ -17,6 +17,7 @@ from collections import Counter
 from typing import Any
 from urllib.parse import urlsplit
 
+import invented_hosts
 import pulumi
 import pytest
 import pytest_asyncio
@@ -33,6 +34,8 @@ from kluster.providers.adguard import configuration
 LB_ADDRESS = '203.0.113.10'
 LB_ADDRESS_V6 = '2001:db8::10'
 WORKER_GUA = '2001:db8:70::10'
+#: The names of the home a parked zone holds beside its web origin.
+HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.SSH_HOSTS)}
 API_TOKEN = 'a-zones-token'
 
 ZONE = 'cloudflare:index/zone:Zone'
@@ -82,6 +85,7 @@ class AppliedPhysical(Recorder):
                     outputs.cluster_endpoint: LB_ADDRESS,
                     outputs.cluster_endpoint_v6: LB_ADDRESS_V6,
                     outputs.worker_gua: WORKER_GUA,
+                    outputs.host_guas: invented_hosts.GUAS,
                 }
             }
         return {}
@@ -96,7 +100,8 @@ async def declare_program(exposures: dict[str, conventions.routes.Exposure]) -> 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(conventions.routes, 'EXPOSURES', exposures)
         async with declaring():
-            await dns.main()
+            with invented_hosts.standing_in():
+                await dns.main()
     return monitor
 
 
@@ -204,6 +209,29 @@ def test_the_homes_front_answers_with_the_workers_own_address_and_no_ipv4_of_thi
     assert addresses == {'AAAA': WORKER_GUA}
 
 
+def test_each_host_the_internet_reaches_answers_with_its_own_address_and_no_ipv4_of_this_stacks(
+    stack: AppliedPhysical,
+) -> None:
+    """Each host's `AAAA` is that host's address, direct, since the edge would answer for the port; the `A` is the gateway's.
+
+    A host in the table with no `internet_ssh` gets no public record at all.
+    """
+    names = {host.name for host in invented_hosts.HOSTS}
+    declared = [
+        record
+        for zone in conventions.ALL_ZONES
+        for record in records_of(stack, zone).values()
+        if record['name'] in names
+    ]
+
+    assert {
+        (record['name'], record['type'], record['content'], record['proxied'], record['ttl']) for record in declared
+    } == {
+        (host.name, 'AAAA', invented_hosts.GUAS[host.label], False, conventions.ANCHOR_TTL)
+        for host in invented_hosts.SSH_HOSTS
+    }
+
+
 def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_its_zone(routed: AppliedPhysical) -> None:
     """The row is what declares the apex's records: both of the balancer's families in its zones, and no address elsewhere.
 
@@ -227,10 +255,10 @@ def test_an_apex_is_addressed_at_the_balancer_exactly_where_an_apex_row_names_it
 def test_the_overlay_block_is_the_roster_and_reaches_across_no_reference(stack: AppliedPhysical) -> None:
     """Names and addresses alike come from the roster, which is code.
 
-    The fronts' addresses are the only `physical` outputs this stack
-    reads. A member is a name and an address in the same entry, so this whole
-    block is known while previewing, and a `physical` that has never run costs
-    it nothing.
+    The fronts' and the hosts' addresses are the only `physical` outputs this
+    stack reads. A member is a name and an address in the same entry, so this
+    whole block is known while previewing, and a `physical` that has never run
+    costs it nothing.
     """
     prefix, suffix = f'{conventions.ZONE_PRIMARY}-', f'.{conventions.OVERLAY_LABEL}-a'
     published = {
@@ -260,19 +288,17 @@ def test_the_overlay_block_is_declared_in_the_primary_zone_alone(stack: AppliedP
 
 
 def test_a_parked_zone_is_declared_with_its_web_origin_and_its_caa(stack: AppliedPhysical) -> None:
-    """The whole of what the program declares in a parked zone, by record type, the home site's front apart.
+    """The whole of what the program declares in a parked zone, by record type, the home's names apart.
 
     A parked zone's apex and `www` are addressed at the legacy VPS and
     answered by that machine's catch-all, and its CAA authorizes the
     certificate the edge mints for a zone it hosts. Read as a set of types,
-    this is the shape that says no application name and no host address is
-    declared there. The home site's front is in one of the zones, and is
-    neither.
+    this is the shape that says no application name is declared there. The
+    home site's front and the hosts the internet reaches by ssh are in
+    `ZONE_SHORT`, and are none.
     """
     for zone in conventions.PARKED_ZONES:
-        declared = [
-            inputs for inputs in records_of(stack, zone).values() if inputs['name'] != conventions.FRONT_HOME.name
-        ]
+        declared = [inputs for inputs in records_of(stack, zone).values() if inputs['name'] not in HOME_NAMES]
         by_type = {inputs['type'] for inputs in declared}
 
         assert by_type == {'A', 'CNAME', 'CAA'}, zone

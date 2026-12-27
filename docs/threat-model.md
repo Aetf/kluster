@@ -1060,11 +1060,12 @@ prefix moves. The read of the prefix, its refusals, some of which quote
 the lease, and what `physical` declares on the gateway from it, the
 worker's pinhole among it, would have to be masked as well.
 
-**That public names state the home's IPv4 address and the worker's
-global IPv6 address is accepted** by the operator's ruling, and it answers to anyone on the internet (§2.8).
-The names are the home site's front, `home.front.ucw.phd`, and, for the
-IPv4 address, each host the internet reaches by ssh, `homelab.h.ucw.phd`
-([declarative/dns.md](declarative/dns.md) §2). It fails the second clause
+**That public names state the home's IPv4 address and the global IPv6
+addresses of the worker and of each host the internet reaches by ssh is
+accepted** by the operator's ruling, and it answers to anyone on the internet (§2.8).
+The names are the home site's front, `home.front.ucw.phd`, and each host the
+internet reaches by ssh (`homelab.h.ucw.phd` today;
+[declarative/dns.md](declarative/dns.md) §2). It fails the second clause
 as the log's copy does: neither address is a credential, what they open is
 what the gateway's firewall admits, and the uplink can be flooded without
 the name. The name gives away roughly where the home is, which every

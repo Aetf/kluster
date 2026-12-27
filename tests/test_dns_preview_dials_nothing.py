@@ -29,6 +29,7 @@ import pickle
 import socket
 from typing import TYPE_CHECKING, Any, NoReturn
 
+import invented_hosts
 import pulumi
 import pulumi.dynamic as dynamic
 import pytest
@@ -52,16 +53,17 @@ SECRET_VALUE = 'value'
 ROUTE = conventions.routes.Route(host='photos', internet=conventions.routes.PROXIED, lan=conventions.routes.REWRITE)
 EXPOSURE = conventions.routes.Exposure(routes=(ROUTE,))
 
-#: The addresses the `physical` stack hands the fronts (documentation ranges).
+#: The addresses the `physical` stack hands the fronts and the hosts (documentation ranges).
 PHYSICAL_OUTPUTS = {
     conventions.PHYSICAL_OUTPUTS.cluster_endpoint: '203.0.113.10',
     conventions.PHYSICAL_OUTPUTS.cluster_endpoint_v6: '2001:db8::10',
     conventions.PHYSICAL_OUTPUTS.worker_gua: '2001:db8:70::10',
+    conventions.PHYSICAL_OUTPUTS.host_guas: invented_hosts.GUAS,
 }
 
 
 class AppliedPhysical(Recorder):
-    """A `physical` that has run: its stack reference hands out the fronts' addresses."""
+    """A `physical` that has run: its stack reference hands out the fronts' and hosts' addresses."""
 
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
         if args.typ == 'pulumi:pulumi:StackReference':
@@ -132,7 +134,8 @@ async def test_every_dynamic_provider_the_dns_program_declares_previews_without_
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(conventions.routes, 'EXPOSURES', {'photos': EXPOSURE})
         async with declaring():
-            await dns.main()
+            with invented_hosts.standing_in():
+                await dns.main()
 
     dynamic_resources = [declared for declared in monitor.declared if PROVIDER_KEY in declared.inputs]
     # A read that stopped finding the rewrites would pass on nothing.

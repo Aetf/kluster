@@ -61,7 +61,10 @@ cluster network's /64 of the site's delegated prefix, which the run
 reads off the gateway, §4, and so
 always present — the worker's own pool in `k8s-base`, a
 `SiteForward` port's Service in `apps`, and the home site's front in
-`dns` read it; rfc-008 §4.1, [dns.md](dns.md) §2), the
+`dns` read it; rfc-008 §4.1, [dns.md](dns.md) §2), each ssh-reachable
+host's global IPv6 address (`host_guas`, derived on every run from the
+/64 of the host's network, which the same read gives — `dns` reads it;
+[dns.md](dns.md) §2), the
 site's delegated prefix with its length (`delegated_prefix`, from the
 same read, §4), each
 cloud node's volumes by name to the OCID OCI generated for each
@@ -84,7 +87,7 @@ credential (`ci_zerotier_identity_physical`,
 (`overlay_network_id`).
 
 **A run whose read of the delegated prefix refuses writes no output**:
-`worker_gua` and `delegated_prefix` stay at what the last completed
+`worker_gua`, `host_guas` and `delegated_prefix` stay at what the last completed
 apply read, and the other outputs stay with them. What a reader receives
 for an output no apply has written yet is
 [framework/pulumi.md](../framework/pulumi.md) §3.1.

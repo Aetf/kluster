@@ -43,13 +43,15 @@ HOSTS: tuple[Host, ...] = (
 )
 
 
-def ssh_entries(hosts: Iterable[Host] = HOSTS) -> tuple[tuple[Host, int], ...]:
-    """Each host the internet reaches by ssh, with the port; two on one port are refused.
+def ssh_entries(hosts: Iterable[Host] | None = None) -> tuple[tuple[Host, int], ...]:
+    """Each host the internet reaches by ssh, of `hosts` or else of `HOSTS`, with the port; two on one port are refused.
 
     IPv4 gives the whole home one address, so the port is what tells one host
-    from another there.
+    from another there. `HOSTS` is read at the call, so whatever table stands
+    there then is the one read.
     """
-    entries = tuple((host, host.internet_ssh) for host in hosts if host.internet_ssh is not None)
+    table = HOSTS if hosts is None else hosts
+    entries = tuple((host, host.internet_ssh) for host in table if host.internet_ssh is not None)
     taken: dict[int, str] = {}
     for host, port in entries:
         if port in taken:

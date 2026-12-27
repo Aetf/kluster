@@ -578,8 +578,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     record, and it goes before the machine is cancelled.
     Declaring `kluster.front`, the apex of each zone an `Apex` row
     names, which carries its addresses, and the `AAAA` of
-    `home.front.ucw.phd` reaches across a StackReference, and nothing else
-    in this stack does. Each address
+    `home.front.ucw.phd` and of each host the internet reaches by ssh
+    reaches across a StackReference, and nothing else in this stack does. Each address
     is checked where it is read: one `physical` has not published, or one that is not an
     address of its record's family, stops the run naming the output, in
     a preview and an update alike. What stands between those records and
@@ -626,12 +626,16 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     rule's answer too, and every other device resolves the block
     through the public records.
 -   **`<host>.h.ucw.phd`** is a home host's own name, for a person who
-    dials the machine and not a service on it (`conventions.hosts`). A host
-    the internet reaches by ssh answers in public DNS with the address that
-    leads to it, and `homelab.h.ucw.phd` is the one today. Its `A` is the
-    site gateway's, as the front's is, and for the same reason no program
-    declares or imports it (physical/gateway.md §4.2 rules 9 and 10). Its
-    overlay address has a name of its own, under `*.zt`.
+    dials the machine and not a service on it (`conventions.hosts`). Each host
+    the internet reaches by ssh answers in public DNS with the addresses that
+    lead to it (today `homelab.h.ucw.phd`). As at the home's
+    front, each record has one writer. The `AAAA` is this stack's, the host's
+    own global address, read from `physical`'s output `host_guas`. The `A` is
+    the site gateway's, and no program declares or imports it
+    (physical/gateway.md §4.2 rules 9 and 10). After a change of the home's
+    prefix the `AAAA` is stale until a deploy is approved, and the `A` still
+    leads in. Both are direct, since the edge proxies no such port. The
+    host's overlay address has a name of its own, under `*.zt`.
 -   **Apps are CNAMEs to a front**: `<app>.<zone>` → `kluster.front.…`,
     or the home's front for a row at it (§5), declared inside the app
     component. An address of the cluster's that moves touches the
@@ -691,9 +695,10 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     link that used to land on the primary's front page stops resolving
     rather than arriving somewhere else. peifeng.phd is
     held because a domain in hand is cheaper than a domain reacquired.
-    ucw.phd is in use besides: it holds the home site's front (above), and
-    the gateway's proxy holds `*.lan.ucw.phd` under it (§4), so its CAA is
-    load-bearing for the gateway's renewals whatever its apex carries.
+    ucw.phd is in use besides: it holds the home site's front and the names
+    of the hosts the internet reaches by ssh (above), and the gateway's proxy
+    holds `*.lan.ucw.phd` under it (§4), so its CAA is load-bearing for the
+    gateway's renewals whatever its apex carries.
 -   **A record published direct says why, at its declaration.** Every
     record of a type Cloudflare's proxy can front — A, AAAA and CNAME —
     is proxied unless it carries a reason not to be, in the record's
@@ -701,7 +706,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     written beside it. The reasons are the census's, not lore in
     comments: large uploads (photos), ports and protocols the proxy does
     not carry (the syncthing ports at `syncapi`), the home site's front,
-    which is reached past the proxy (`library`), an address the edge cannot reach (the
+    which is reached past the proxy (`library`), the hosts the internet
+    reaches by ssh, an address the edge cannot reach (the
     overlay block), and the anchors, each handing out an origin's address
     that the names aliased to it resolve through — a name is proxied when
     any record on its CNAME chain is, so a direct name is direct only
