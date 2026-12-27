@@ -61,7 +61,10 @@ class its nature puts it in, without an edit here.
 ### 2.1 The operator
 
 The owner's GitHub account, the provider consoles, the offline kit, and
-the workstation that holds `.credentials/`. **Trusted, and its compromise
+the workstation that holds `.credentials/`. So is each device that holds a
+key the homelab host's ssh from the internet admits, today the operator's
+phone and the XPS: the key opens the workstation's account, and with it
+what a session there holds (§2.3). **Trusted, and its compromise
 is accepted.** Each of these holds or can mint every credential the
 installation has, so no control inside the installation can stand
 between one of them and the rest. A compromise is answered outside the
@@ -494,6 +497,14 @@ attacks.** The controls:
     whose row asks for it, each behind its row's gate or its application's
     own sign-in, `404` to any other name of a served zone, and closes a
     handshake that names none (cluster/architecture.md §3.3);
+-   at the home's IPv4 address, and over IPv6 toward the server LAN, one
+    TCP port leads to the homelab host, where an sshd of its own answers it
+    (physical/gateway.md §4.2 rule 10). Over IPv6 the port is open toward
+    every device of that network, each of which can open a port of its own
+    already (the next control). The sshd admits the operator's account
+    alone, by a public key that a root-owned list on the host names, and
+    takes no password
+    ([physical/homelab-host.md](physical/homelab-host.md) §8);
 -   a port a device on the server LAN maps for itself, through the
     gateway's UPnP or NAT-PMP ([physical/gateway.md](physical/gateway.md)
     §4.2 rule 8), is that device's to open, and it is held to none of
@@ -1016,27 +1027,30 @@ configuration change: the address is not reserved, so a rule naming it
 goes stale when the balancer is replaced.
 
 **That the public deploy log holds the home's delegated IPv6 prefix, and
-the worker's global address in it, is accepted** by the operator's
+the global addresses of the worker and of the homelab host in it, is
+accepted** by the operator's
 ruling, and it answers to anyone on the internet (§2.8). The repository
-is public, so the logs of its runs are. A run of `physical` prints both
-as stack outputs, `delegated_prefix` and `worker_gua`, and a run that
+is public, so the logs of its runs are. A run of `physical` prints them
+as stack outputs, `delegated_prefix`, `worker_gua` and `host_guas`, and a
+run that
 reads a new prefix off the gateway prints the old and the new in its
 diff. Whoever reads the log learns which prefix the home's networks are
-numbered from, and the worker's address on it. That fails the second
+numbered from, and the two machines' addresses on it. That fails the second
 clause: the prefix is no credential and opens nothing, and no control
 here rests on being unknown (§1). The control is the gateway's firewall.
 A connection the internet opens toward a home network meets a drop
 there, in IPv6 as in IPv4: the end of the controller's predefined
 policies, which admit replies alone. That is read off the rules the
 gateway holds ([physical/gateway.md](physical/gateway.md) §4.1). What
-goes round the drop is the worker's peer port and the home site's front,
-which census rows declare (physical/gateway.md §4.2 rules 5 and 9, and
-rule 6 for the peer port in IPv4 once it is declared), and what a device
+goes round the drop is the worker's peer port, the home site's front and
+the ssh of a host the internet reaches, which census rows declare
+(physical/gateway.md §4.2 rules 5, 9 and 10, and rule 6 for the peer port
+in IPv4 once it is declared), and what a device
 on the server LAN opens for itself: the accepts of the gateway's
 port-mapping daemon stand ahead of the drop, each for one address and port of the device that asked, as many as it
 asks for, its global IPv6 address included (§2.8). What is open at the
 gateway's own addresses is in §2.8 as well. Keeping both the prefix and
-the worker's address out of the log would take more than marking the
+the addresses out of the log would take more than marking the
 outputs secret.
 `k8s-base` and `apps` are under another passphrase than `physical`, and
 a `StackReference` elides a secret its reader cannot decrypt
@@ -1046,9 +1060,10 @@ prefix moves. The read of the prefix, its refusals, some of which quote
 the lease, and what `physical` declares on the gateway from it, the
 worker's pinhole among it, would have to be masked as well.
 
-**That a public name states the home's IPv4 address and the worker's
+**That public names state the home's IPv4 address and the worker's
 global IPv6 address is accepted** by the operator's ruling, and it answers to anyone on the internet (§2.8).
-The name is the home site's front, `home.front.ucw.phd`
+The names are the home site's front, `home.front.ucw.phd`, and, for the
+IPv4 address, each host the internet reaches by ssh, `homelab.h.ucw.phd`
 ([declarative/dns.md](declarative/dns.md) §2). It fails the second clause
 as the log's copy does: neither address is a credential, what they open is
 what the gateway's firewall admits, and the uplink can be flooded without
@@ -1066,3 +1081,15 @@ on the gateway, reads the gateway's ACME token there as well, which edits
 the primary zone. An administrator of the controller can open the home's
 firewall already. The backups are the operator account's, which opens
 `physical`'s configuration (§2.3). So it fails the second clause.
+
+**That a key on the operator's phone opens the workstation's account from
+the internet is accepted** by the operator's ruling, and it answers to the
+operator's own devices (§2.1). The key reaches what the workstation holds,
+sudo's shared authentication and `.credentials/` included. The phone drove
+an agent with that authority from home already; what is added is that the
+key alone holds the door from anywhere.
+
+**That nothing reports a release of OpenSSH left pending on the homelab host
+is accepted**, on the third clause. The host is upgraded by hand every few
+weeks. A reminder about an ordinary release protects little, and for a flaw
+that is already being used a reminder that comes days later is late.

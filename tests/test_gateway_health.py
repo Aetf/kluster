@@ -58,6 +58,7 @@ from kluster import conventions
 from kluster.components import gateway
 from kluster.components.gateway import container, nspawn, persistence
 from kluster.components.gateway.prefix import WAN_INTERFACE, network_subnets
+from kluster.components.gateway.unifi import UPLINK_NAMES
 from kluster.providers import pd_lease
 
 #: What the BGP daemon answers `vtysh -c 'show bgp neighbors <peer> json'` with for
@@ -143,7 +144,9 @@ DELEGATED = network_subnets(
     gateway.NETWORK_BRIDGES,
 )
 
-#: The home site's front, as a client away from home asks for it.
+#: The names whose record the gateway keeps, as a client away from home asks
+#: for them, and one of them, the home site's front.
+PUBLIC_NAMES = tuple(UPLINK_NAMES.values())
 FRONT = conventions.FRONT_HOME.name
 
 #: The cluster network's bridge.
@@ -315,9 +318,9 @@ def _leasing(address: str) -> str:
     )
 
 
-def _answered(*addresses: str, status: str = 'NOERROR') -> str:
-    """What `dig +noall +comments +answer` prints of the front's `A`: the resolver's status, and a row for each address."""
-    rows = ''.join(f'{FRONT}.\t300\tIN\tA\t{address}\n' for address in addresses)
+def _answered(*addresses: str, status: str = 'NOERROR', name: str = FRONT) -> str:
+    """What `dig +noall +comments +answer` prints of a name's `A`: the resolver's status, and a row for each address."""
+    rows = ''.join(f'{name}.\t300\tIN\tA\t{address}\n' for address in addresses)
     return (
         f';; Got answer:\n;; ->>HEADER<<- opcode: QUERY, status: {status}, id: 17734\n'
         f';; flags: qr rd ra; QUERY: 1, ANSWER: {len(addresses)}, AUTHORITY: 0, ADDITIONAL: 1\n\n'
@@ -388,8 +391,8 @@ class _Device:
     addresses: Path
     #: What `ip -4 -o addr show dev eth8 scope global` prints.
     leased: Path
-    #: What `dig` prints of the home front's `A` record (`_answered`), and, where
-    #: present, the status it exits with after that.
+    #: What `dig` prints of each public name's `A` record (`_answered`), one file
+    #: per name, and, where present, the status it exits with after that.
     published: Path
     dig_status: Path
     #: The PD lease, where the device keeps it under the stand-in's tree.
@@ -498,6 +501,7 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         root / 'netns',
         root / 'gone',
         root / 'addresses',
+        root / 'published',
         root / pd_lease.LEASES.lstrip('/').rpartition('/')[0],
         root / gateway.KERNEL_LOG.lstrip('/').rpartition('/')[0],
         root / gateway.FIRMWARE_RECORD.lstrip('/').rpartition('/')[0],
@@ -644,13 +648,15 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
     _stub(
         tools / 'dig',
         'for argument; do case $argument in +*) ;; *) asked="${asked:-} $argument" ;; esac; done\n'
-        f'if [ "$asked" != " @{gateway.PUBLIC_RESOLVER} {FRONT} A" ]; then\n'
-        '    echo "stand-in dig: modeled for the A record of the front alone, not$asked" >&2; exit 1\n'
+        'name=${asked#" @"*" "}; name=${name% A}\n'
+        f'if [ "$asked" != " @{gateway.PUBLIC_RESOLVER} $name A" ] || [ ! -e {device.published}/"$name" ]; then\n'
+        '    echo "stand-in dig: modeled for the A record of a public name alone, not$asked" >&2; exit 1\n'
         'fi\n'
-        f'cat {device.published}\n'
+        f'cat {device.published}/"$name"\n'
         f'exit "$(cat {device.dig_status} 2>/dev/null || echo 0)"\n',
     )
-    _ = device.published.write_text(_answered(WAN_ADDRESS))
+    for name in PUBLIC_NAMES:
+        _ = (device.published / name).write_text(_answered(WAN_ADDRESS, name=name))
     for bridge, subnet in DELEGATED.items():
         _ = (device.addresses / bridge).write_text(_holding(bridge, subnet))
     _ = device.leases.write_text(LEASE)
@@ -931,7 +937,9 @@ def _renumber_the_bridge(device: _Device) -> None:
 
 def _rotate_the_prefix(device: _Device) -> None:
     """The ISP moved the prefix since the last run: every bridge and every lease line on the new one."""
-    _ = (device.addresses / BRIDGE).write_text(_holding(BRIDGE, IPv6Network('2001:db8:84:23::/64')))
+    for bridge, subnet in DELEGATED.items():
+        moved = IPv6Network(str(subnet).replace('2001:db8:83:171', '2001:db8:84:2'))
+        _ = (device.addresses / bridge).write_text(_holding(bridge, moved))
     _ = device.leases.write_text(LEASE.replace('2001:db8:83:171', '2001:db8:84:2'))
 
 
@@ -977,28 +985,29 @@ def _misshape_the_bridges_lease_line(device: _Device) -> None:
 
 def _lease_another_address(device: _Device) -> None:
     """The home has a new address, and the record still names the one before it."""
-    _ = device.published.write_text(_answered(FORMER_ADDRESS))
+    _ = (device.published / FRONT).write_text(_answered(FORMER_ADDRESS))
 
 
 def _publish_no_address(device: _Device) -> None:
     """The record is gone, and the name is still there: it holds the `AAAA`."""
-    _ = device.published.write_text(_answered())
+    _ = (device.published / FRONT).write_text(_answered())
 
 
 def _fail_at_the_public_resolver(device: _Device) -> None:
     """The resolver could not find out: `dig` got its answer, so it exits 0."""
-    _ = device.published.write_text(_answered(status='SERVFAIL'))
+    _ = (device.published / FRONT).write_text(_answered(status='SERVFAIL'))
 
 
 def _publish_a_second_address(device: _Device) -> None:
     """A second record stands beside the client's, at an address the home does not hold."""
-    _ = device.published.write_text(_answered(WAN_ADDRESS, FORMER_ADDRESS))
+    _ = (device.published / FRONT).write_text(_answered(WAN_ADDRESS, FORMER_ADDRESS))
 
 
 def _lose_the_public_resolver(device: _Device) -> None:
-    _ = device.published.write_text(
-        f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n;; no servers could be reached\n'
-    )
+    for name in PUBLIC_NAMES:
+        _ = (device.published / name).write_text(
+            f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n;; no servers could be reached\n'
+        )
     _ = device.dig_status.write_text('9\n')
 
 
@@ -1108,9 +1117,7 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         (_let_networkd_manage_a_port, PORT, gateway.PLAYBOOKS.networkd),
         (_turn_an_option_back_on_in_a_later_drop_in, GUARDED, gateway.PLAYBOOKS.networkd),
         (_renumber_the_bridge, BRIDGE, gateway.PLAYBOOKS.prefix),
-        (_rotate_the_prefix, BRIDGE, gateway.PLAYBOOKS.prefix),
         (_take_the_bridge_away, BRIDGE, gateway.PLAYBOOKS.prefix),
-        (_remove_the_lease, BRIDGE, gateway.PLAYBOOKS.lease),
         (_drop_the_bridges_lease_line, BRIDGE, gateway.PLAYBOOKS.lease),
         (_name_another_subnet_in_the_lease, BRIDGE, gateway.PLAYBOOKS.lease),
         (_misshape_the_bridges_lease_line, BRIDGE, gateway.PLAYBOOKS.lease),
@@ -1120,7 +1127,6 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         (_lease_another_address, FRONT, gateway.PLAYBOOKS.uplink),
         (_publish_no_address, FRONT, gateway.PLAYBOOKS.uplink),
         (_publish_a_second_address, FRONT, gateway.PLAYBOOKS.uplink),
-        (_lose_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
         (_fail_at_the_public_resolver, FRONT, gateway.PLAYBOOKS.uplink),
         (_lose_carrier_within_the_window, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
         (_remove_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
@@ -1175,9 +1181,7 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         'managed-link',
         'option-on',
         'bridge-renumbered',
-        'prefix-rotated',
         'no-bridge',
-        'no-lease',
         'no-lease-line',
         'lease-elsewhere',
         'lease-misshapen',
@@ -1187,7 +1191,6 @@ def _fetching_the_record_at(at: datetime) -> Callable[[_Device], None]:
         'front-off-the-lease',
         'front-with-no-record',
         'front-with-a-second-record',
-        'no-public-resolver',
         'public-resolver-failing',
         'carrier-lost',
         'no-kernel-log',
@@ -1246,13 +1249,56 @@ def test_a_member_on_the_tcp_relay_is_online(tmp_path: Path) -> None:
 def test_an_answer_after_a_retry_is_read_as_the_answer_it_is(tmp_path: Path) -> None:
     """`dig` writes of a try that timed out among its answers, and exits 0 once the next one is answered."""
     device = _device(tmp_path)
-    _ = device.published.write_text(
+    _ = (device.published / FRONT).write_text(
         f';; communications error to {gateway.PUBLIC_RESOLVER}#53: timed out\n{_answered(WAN_ADDRESS)}'
     )
 
     reading = _read(device)
 
     assert (reading.status, reading.lines) == (0, [])
+
+
+@pytest.mark.parametrize(
+    ('deviation', 'playbook'),
+    [(_rotate_the_prefix, gateway.PLAYBOOKS.prefix), (_remove_the_lease, gateway.PLAYBOOKS.lease)],
+    ids=['prefix-rotated', 'no-lease'],
+)
+def test_what_moves_every_network_is_a_finding_for_each(
+    tmp_path: Path, deviation: Callable[[_Device], None], playbook: str
+) -> None:
+    """The internet provider moves the whole prefix and the lease is one file, so each network's bridge is named."""
+    device = _device(tmp_path)
+    deviation(device)
+
+    findings = _findings(_read(device))
+
+    assert [(finding['subject'], finding['title']) for finding in findings] == [
+        (bridge, playbook) for bridge in DELEGATED
+    ]
+
+
+def test_a_host_off_the_wan_address_is_the_one_name_reported(tmp_path: Path) -> None:
+    """Each name is held to the port by its own record: the front's is right, and does not answer for the host's."""
+    device = _device(tmp_path)
+    name = conventions.hosts.ssh_entries()[0][0].name
+    _ = (device.published / name).write_text(_answered(FORMER_ADDRESS, name=name))
+
+    (finding,) = _findings(_read(device))
+
+    assert (finding['subject'], finding['title']) == (name, gateway.PLAYBOOKS.uplink)
+    assert FORMER_ADDRESS in finding['state']
+
+
+def test_with_no_public_resolver_every_public_name_is_a_finding(tmp_path: Path) -> None:
+    """Each name is asked for by itself, so an uplink that is down says so of each."""
+    device = _device(tmp_path)
+    _lose_the_public_resolver(device)
+
+    findings = _findings(_read(device))
+
+    assert [(finding['subject'], finding['title']) for finding in findings] == [
+        (name, gateway.PLAYBOOKS.uplink) for name in PUBLIC_NAMES
+    ]
 
 
 def test_a_resolver_that_fails_is_not_read_as_a_record_that_is_gone(tmp_path: Path) -> None:

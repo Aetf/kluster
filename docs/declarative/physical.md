@@ -1661,13 +1661,15 @@ the qbittorrent v6 pinhole, on the port and transports of its row in
 the exposure census (`conventions.routes.SiteForward`) — declared on every apply, naming the
 worker's GUA as the run derives it from the prefix it read
 (physical/gateway.md §4.2) — and its v4 peer-port
-forward to `192.168.70.10` (no management inbound is
-declared), declared only once
+forward to `192.168.70.10`, declared only once
 `qbittorrentOnWorker` says qbittorrent runs on the worker, the
 **home site's front**, TCP 443 to the worker by an allow in IPv6 and a
-forward in IPv4, neither of which waits for anything, with the **dynamic DNS
-entry** by which the gateway keeps the `A` of `home.front.ucw.phd` at its
-leased address (physical/gateway.md §4.2 rule 9), the
+forward in IPv4, neither of which waits for anything (physical/gateway.md
+§4.2 rule 9), **the ssh of each host the internet reaches by it**
+(`conventions.hosts`), by a forward in IPv4 and an allow toward the host's
+network in IPv6 (rule 10 there), with a **dynamic DNS entry** for each name
+whose `A` the gateway keeps at its leased address, the front's and each
+such host's, the
 **site's UPnP settings**, an adopted controller object of which the
 census owns that block alone, with the cluster network's opt-in
 declared off and the server LAN's held in the console, which

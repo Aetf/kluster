@@ -609,8 +609,9 @@ rather than pull. *Lives in* ci.md §4.
 -   **Combined CP+ingress+worker nodes** — the cost basis of the
     three-node pool; M4 contains the workload risk rather than
     unbundling the roles.
--   **KubeSpan-only, no home inbound** — the reduced attack surface is a
-    security *win*; nothing to add.
+-   **KubeSpan-only: the cluster needs no port open at the home** — the
+    reduced attack surface is a security *win*. What the home does open,
+    and to whom, is threat-model.md §2.8.
 -   **protect=True discipline, derived-not-enumerated rules,
     standing-rent rule** — these are the traits that made the findings
     above cheap to fix (one policy, one filter, one lifecycle setting);

@@ -523,6 +523,9 @@ async def main() -> None:
     # readers follow in the same deploy chain. Each reader refuses an absent
     # value by name.
     pulumi.export(outputs.worker_gua, gateway.worker_gua)
+    # The same of each host the internet reaches by ssh, whose name a client
+    # away from home dials (declarative/dns.md §2).
+    pulumi.export(outputs.host_guas, gateway.host_guas)
     # The prefix that address is in, with the length the ISP delegates, which
     # the address does not say. It leaves plain, as the address does: a secret
     # reaches no reader whose stack is under another passphrase
@@ -620,7 +623,7 @@ def _gateway(config: pulumi.Config) -> Gateway:
     §5.2).
 
     What is left is a knob, two secrets a file's content is rendered from, and
-    the token the controller's dynamic DNS entry holds.
+    the token the controller's dynamic DNS entries hold.
     Where the device answers and which key it must present are not among them: the pin is a decision and lives in `conventions`, and the
     address derives from the roster unless the ceremony below overrides it.
 
@@ -686,7 +689,7 @@ def _gateway(config: pulumi.Config) -> Gateway:
             neighbor_link_local=conventions.HOMELAB_NODE_LINK_LOCAL,
             password=config.require_secret(GATEWAY_BGP_PASSWORD),
         ),
-        # What the gateway writes the `A` of the home site's front with, apart
+        # What the gateway keeps the `A` of the home's public names with, apart
         # from the token above because the controller keeps it in its database
         # and its backups (credentials.md §3).
         uplink_token=config.require_secret(GATEWAY_DYNDNS_TOKEN),

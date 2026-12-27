@@ -933,3 +933,122 @@ read directly until it is back (§7.2, §7.4).
 2. **The file**: `ls -l /run/kernel-log-counter/kernel-log.prom`. If it was
    written within the last two minutes, the counter works and the exporter
    cannot read the file: `journalctl -u prometheus-node-exporter` says why.
+
+## 8. ssh from the internet
+
+The host is reached by ssh from the internet as `homelab.h.ucw.phd`, port
+59902, with no overlay to open first. The row `homelab` of
+`conventions.hosts` declares what the site gateway does for it: the
+openings in both families and the name's `A` ([gateway.md](gateway.md)
+§4.2 rule 10). What answers is on the host, and is the host's own
+configuration, the aconfmgr role `sshd-internet`:
+
+| Piece | What it is |
+| --- | --- |
+| `sshd-internet.service` | the distribution's `sshd.service`, on a configuration of its own |
+| `/etc/ssh/sshd_internet_config` | that configuration, whole: port 59902, the account `aetf` alone, public keys alone |
+| `/etc/ssh/internet_keys/aetf` | the keys it admits, owned by root |
+
+**It is a daemon of its own, and not a second port of the main one.** The
+main sshd, on 59901, admits accounts and keys that have no business on the
+internet: `virt`, whose key CI holds and whose reach of libvirt is root in
+effect (§6), an account whose keys a webhook adds, and whatever
+`~/.ssh/authorized_keys` names, which any program of `aetf` can write. With
+a daemon apart, a way in that is added to the main one stays at home unless
+somebody adds it here as well. A flood from the internet fills this
+daemon's own limit of unauthenticated connections, and not the one that the
+home and the `physical` runs log in under.
+
+**A key here opens everything the account has**, sudo's shared
+authentication and `.credentials/` among it
+([threat-model.md](../threat-model.md) §4). sshd itself turns a source that
+keeps failing away for a while (`PerSourcePenalties`), and the gateway
+leaves the client's address as it was, so it counts by the real source.
+Each login is in `journalctl -u sshd-internet`, with its source and the
+fingerprint of its key.
+
+**To close it**: `sudo systemctl stop sshd-internet`. Sessions that
+are open stay, and so does every other login. `systemctl disable` keeps it
+closed across a boot.
+
+**When a device that holds an admitted key is lost**, in this order. The key
+may open more than this host: today the operator's phone and the XPS hold
+the same one, and it also opens the state backend's box, the site gateway,
+the XPS, the VPS and the operator's GitHub account. So first stop the entry, then
+give the devices that are left a way in, and only then take the old key
+away.
+
+1.  **Close the entry, and the overlay to the device**:
+    `sudo systemctl stop sshd-internet`. If the device is a member of the
+    overlay, take away its authorization at ZeroTier Central, and then its
+    entry out of `conventions.overlay.ROSTER`, which declares it authorized
+    ([gateway.md](gateway.md) §2.1). A member reaches the home as a device
+    on the server LAN does.
+2.  **Give each device that is left a new key**, one each. Add it wherever
+    that device logs in, and log in with it before going on.
+3.  **Take out the old key, and any other the lost device held**, by its
+    fingerprint, which `ssh-keygen -lf <file>` prints for each line:
+    -   the aconfmgr role, and `/etc/ssh/internet_keys/aetf`;
+    -   `~/.ssh/authorized_keys` and `~/.ssh/authorized_keys.local`, by
+        which the main sshd admits it at home and over the overlay;
+    -   the same files on every other machine the account logs in to, the
+        XPS, the VPS and the site gateway among them. On the gateway the
+        list is `/root/.ssh/authorized_keys`, and what this repository
+        declares of it is [gateway.md](gateway.md) §1.4;
+    -   the GitHub account's SSH keys;
+    -   `operator-keys.txt` of the state backend, whose box takes the new
+        list by its replacement ([state-backend.md](state-backend.md) §7.5).
+4.  **End every session but your own.** This prints where each came from:
+
+        loginctl list-sessions --no-legend | while read -r id _; do echo "$id $(loginctl show-session "$id" -p RemoteHost -p Timestamp -p Leader --value | tr '\n' ' ')"; done
+
+    One with an address is a login by ssh, and `sudo loginctl
+    terminate-session <id>` ends it. An address at home or on the overlay
+    proves nothing, since the device may be there.
+5.  **Read whether the lost device used the key since the loss**, by its
+    fingerprint:
+
+        log=$(journalctl --no-pager -u sshd-internet -u sshd --since '<the day of the loss>') && { wc -l <<<"$log"; grep -F '<fingerprint>' <<<"$log"; }
+
+    The first line counts what the journal held, and without it there is no
+    reading. Each line after it is a login with the key, with its time and
+    its source. While another device held the same key, its own logins are
+    among them: one that you cannot place as that device's is the lost
+    one's. The other machines of step 3 have logs of their own, and a login
+    there counts as well.
+6.  **Sign the device out of DSH**, the server of agent sessions that
+    `aetf` runs on this host and the phone drives. Put a new token in
+    `~/.config/claude-code-keys/dsh-web.env`, and then sign the device out
+    in DSH's own list of devices: a client that is signed in keeps its
+    session for up to thirty days, whatever the token. The phone's app,
+    DSH Go, signs in as a browser does, so it is in that list.
+7.  **If the lost device used the key, or could have been used unlocked, the
+    host is taken as somebody else's**: a session of `aetf` can leave a key,
+    a user unit or, through sudo, anything at all. The host is set up again
+    from its configuration. What the account held there is retired with it:
+    the host's own SSH key is taken out wherever step 3 names and a new one
+    is drawn, its `gh` login is revoked, and DSH's token is drawn again on
+    the new host. The kit's rotation ([credentials.md](../credentials.md)
+    §2.1) follows, and not before, since what is minted on a host that is
+    still held is read again.
+8.  **Open the entry again**: `sudo systemctl start sshd-internet`.
+
+**When the phone cannot log in from away**, it is one of these:
+
+-   **Nothing answers at either address**: the uplink, the gateway or the
+    host is down. The overlay to the gateway is the way to tell which.
+-   **The name leads to an address that does not answer**: it is off the
+    WAN address, which `gateway-health` reports (gateway.md §3, "A public
+    name of the home off the WAN address").
+-   **The connection is refused**: `systemctl status sshd-internet`.
+-   **It is dropped or hangs, and works again after some minutes**: either
+    sshd is turning the source away for its failed logins, for up to ten
+    minutes, or over IPv6 the gateway's intrusion prevention has dropped
+    the pair of addresses for five (gateway.md §4.4). The first is in
+    `journalctl -u sshd-internet`, as a connection that was refused under a
+    penalty. A mobile carrier can put strangers behind the phone's IPv4
+    address, so the failures need not be the phone's. The second is in the
+    console's list of threats.
+-   **The key is refused**: `journalctl -u sshd-internet` names the account
+    and the source, and `ssh-keygen -lf /etc/ssh/internet_keys/aetf` the keys
+    that are admitted.

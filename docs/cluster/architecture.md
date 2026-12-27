@@ -30,10 +30,11 @@ lock-in, and declarative management using Pulumi.
     (libvirt) for every pod a fact or a declaration holds at home
     (declarative/workloads.md §1), and the pods the scheduler places there.
     The home site holds the data gravity; the cloud site holds the
-    control plane and the public face. **No management inbound ports are
-    required at the home network** (§5.1). What is open there is an
-    application's: HTTPS at the home site's front (§3.3), and
-    qbittorrent's peer port (§3.5).
+    control plane and the public face. **The cluster's management needs no
+    port open at the home** (§5.1). What is open there is an
+    application's, HTTPS at the home site's front (§3.3) and
+    qbittorrent's peer port (§3.5), and, for a person, the ssh of a host
+    the internet reaches by it (§5.3).
 -   **OS**: Talos Linux (immutable, API-driven) on every node; the entire
     machine config is Pulumi-rendered.
 -   **Transport / Underlay**: Talos KubeSpan (WireGuard mesh) for encrypted
@@ -1196,9 +1197,10 @@ The entire stack is deployed via Pulumi using multiple providers:
         alerts.
 3.  **UniFi (filipowm/unifi, bridged; decided 2026-08-23)**: firewall
     rules, the port forwards the census declares, the gateway's dynamic
-    DNS entry and its UPnP service — the `lan` pool address-group policy
+    DNS entries and its UPnP service — the `lan` pool address-group policy
     (§3.4), the home site's front in both families with the name that
-    follows its IPv4 address (§3.3), the
+    follows its IPv4 address (§3.3), the same for the ssh of a host the
+    internet reaches (§5.3), the
     qbittorrent v6 pinhole (§3.5), **qbittorrent's v4 peer-port
     forward** (workloads.md §4 — an app-traffic inheritance), the allow
     of ZeroTier's UDP to the gateway's own overlay member, and UPnP and
@@ -1258,9 +1260,12 @@ The entire stack is deployed via Pulumi using multiple providers:
     on record**: each app component documents its cross-VLAN flow, so
     if inter-VLAN isolation is ever introduced, the allows to declare
     are already enumerated in the code rather than rediscovered by
-    outage. **No management inbound is declared at the home network**:
+    outage. **The cluster's management needs no port open at the home**:
     the control plane lives cloud-side, the homelab worker dials out
-    (KubeSpan), and management traffic terminates at the NLB. What a
+    (KubeSpan), Talos and Kubernetes are managed at the NLB, and the
+    `physical` and `dns` runs reach the home over the overlay. The home
+    opens one port for a person, to each host the internet reaches by ssh
+    (§5.3). What a
     device on the server LAN maps for itself is its own (threat-model.md
     §2.9). A personal
     device away from home reaches LAN services through the overlay's
@@ -1369,10 +1374,21 @@ gateway that a device installs only by its own setting and that makes
 the device a home client (§3.3). No managed route names a home prefix.
 The test of the rule: with ZeroTier stopped on every machine, every
 service answers as before, from home and from the internet; what stops
-is management from away, the `physical` and `dns` runs, and the escape
-hatch. Its form on the network, and who installs the tunnel, is
-[physical/gateway.md](../physical/gateway.md) §2.2. Sustained access
-from outside goes through the exposure model's public side (§3), and
+is the `physical` and `dns` runs, the escape hatch, and every way from
+away to manage the home but a host's ssh from the internet. Its form on
+the network, and who installs the tunnel, is
+[physical/gateway.md](../physical/gateway.md) §2.2.
+
+**A person's ssh to a home host from the internet does not need the
+overlay.** The site gateway lets one port through to each host whose row
+sets `internet_ssh` (`conventions.hosts`; physical/gateway.md §4.2 rule
+10), in both families. That way in depends on the uplink, the site gateway
+and the host, and on nothing else of this installation, so it is there when
+the cluster or the overlay is what has to be repaired. What answers is an
+sshd of its own, by key alone
+([physical/homelab-host.md](../physical/homelab-host.md) §8).
+
+Sustained access to services from outside goes through the exposure model's public side (§3), and
 the legacy deployment's use of the overlay as a backbone retires with
 it.
 

@@ -534,6 +534,14 @@ async def test_the_worker_address_is_on_the_bridges_read_subnet_and_the_pinhole_
 
 
 @pytest.mark.asyncio
+async def test_a_hosts_global_address_is_on_the_subnet_of_the_network_it_is_on(gateway: Gateway) -> None:
+    """The host is on the server LAN, whose /64 is the lease's line for that bridge and not the cluster network's."""
+    guas = await gateway.host_guas.future()
+
+    assert guas == {'homelab': '2001:db8:83:1710:52eb:f6ff:feb5:79fd'}
+
+
+@pytest.mark.asyncio
 async def test_the_read_runs_over_the_devices_own_session_on_the_wan(gateway: Gateway, monitor: Controller) -> None:
     """The read dials the device the other device resources dial, with the same pin, on the WAN the prefix is on."""
     read = monitor.inputs_of(f'{NAME}-prefix', PREFIX_READ)
@@ -559,4 +567,4 @@ def test_a_declared_network_whose_bridge_the_read_does_not_name_is_refused_namin
     assert bridge in str(refused.value)
     assert conventions.CLUSTER_VLAN.name in str(refused.value)
     whole = {other: str(subnet) for other, subnet in LEASE.subnets.items()}
-    assert network_subnets(whole, NETWORK_BRIDGES) == {bridge: LEASE.subnets[bridge]}
+    assert network_subnets(whole, NETWORK_BRIDGES) == {name: LEASE.subnets[name] for name in NETWORK_BRIDGES.values()}

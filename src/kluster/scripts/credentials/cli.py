@@ -984,10 +984,10 @@ def build_parser() -> argparse.ArgumentParser:
         derived.GATEWAY_DYNDNS_ROW,
         help="the gateway's dynamic DNS token",
         description=(
-            "The token for the gateway's dynamic DNS client, which keeps the home's public name at the address "
-            'the internet provider leases it. Its scope is the zone that name is in, and no other. Cloudflare '
+            "The token for the gateway's dynamic DNS client, which keeps the home's public names at the address "
+            'the internet provider leases it. Its scope is the zone those names are in, and no other. Cloudflare '
             'scopes a token to zones and not to records, so it can edit every record in that zone although it '
-            'needs only the one. It is kept apart from the ACME token because the network controller holds '
+            'needs only those few. It is kept apart from the ACME token because the network controller holds '
             'this one, in its database and its backups. Which stack takes it is not a choice -- the token is '
             'named after this row, and minting retires every other token of that name.'
         ),
@@ -1005,7 +1005,7 @@ def build_parser() -> argparse.ArgumentParser:
         mint_gateway_dyndns,
         help="mint it from the seed into the physical stack's config secret",
         description=(
-            "Open the Cloudflare seed in the kit, look up the id of the zone the home's public name is in, mint "
+            "Open the Cloudflare seed in the kit, look up the id of the zone the home's public names are in, mint "
             'a token scoped to exactly that, and write it into the stack config as an encrypted value. The run '
             'ends at the committed file, and the change has to be committed afterwards. The new token proves it '
             'can see that zone, as itself, and the config takes it, before a live token of the same name is '

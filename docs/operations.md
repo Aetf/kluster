@@ -1968,8 +1968,8 @@ branch on `main`, which drops every commit renovate did not write.
             # INPUT_USER_HOOK sends eth8 and eth9 to WAN_LOCAL, and br7 to CUSTOM1_LOCAL
             # FORWARD_IN sends eth8 and eth9 to WAN_IN, br0, br2 and br5 to LAN_IN, br7 to CUSTOM1_IN, and names no zt
             # LAN_WAN, LOCAL_WAN and CUSTOM1_LOCAL end on an ACCEPT with no match
-            # WAN_IN sends LAN_subnets, and in IPv6 the sets of br0, br2 and br5 too, to WAN_LAN, which accepts RELATED,ESTABLISHED alone and ends on a DROP with no match
-            # WAN_IN sends CUSTOM1_subnets, and in IPv6 the set of br7 too, to WAN_CUSTOM1, which is the same but for the allow of the census ahead of it in IPv6
+            # WAN_IN sends LAN_subnets, and in IPv6 the sets of br0, br2 and br5 too, to WAN_LAN, which accepts RELATED,ESTABLISHED and ends on a DROP with no match; ahead of them stands one ACCEPT for each allow and each forward of rule 10 of 4.2 in that family, and no other
+            # WAN_IN sends CUSTOM1_subnets, and in IPv6 the set of br7 too, to WAN_CUSTOM1, which is the same but for rules 5, 6 and 9 of 4.2 in the place of rule 10
             # WAN_WAN and WAN_LOCAL end on a DROP of what is new, and accept ahead of it only what 4.1 lists
             for f in filter4 filter6; do for chain in INPUT UBIOS_{INPUT_JUMP,INPUT_USER_HOOK} FORWARD UBIOS_{FORWARD_JUMP,FORWARD_USER_HOOK,FORWARD_IN_USER,WAN_IN_USER,WAN_LAN_USER,WAN_CUSTOM1_USER,LAN_WAN_USER,LOCAL_WAN_USER,CUSTOM1_LOCAL_USER,WAN_WAN_USER,WAN_LOCAL_USER}; do grep -E "^-[AP] $chain " "$U/after/$f" || echo "$f HAS NO $chain"; done; done | grep -v NFLOG | sed -E 's/ -m comment --comment [^ ]+//'
             # one for eth8 and one for eth9, each matching no more than 4.1 has
@@ -1985,8 +1985,8 @@ branch on `main`, which drops every commit renovate did not write.
         with its states behind it: `RESPOND_ONLY+RELATED+ESTABLISHED` is
         RESPOND_ONLY, and `CUSTOM+INVALID` is INVALID.
 
-            # External to Internal holds a whole ALLOW of RESPOND_ONLY, no other ALLOW, and ends on a whole BLOCK of ALL
-            # External to kluster is the same but for the rows of the census
+            # External to Internal holds a whole ALLOW of RESPOND_ONLY, no other ALLOW but the rows of the census and the controller's own for each forward, and ends on a whole BLOCK of ALL
+            # External to kluster is the same
             # kluster to External, kluster to Gateway, Gateway to External and Internal to Internal end on a whole ALLOW of ALL, with no BLOCK ahead of it but of INVALID
             # Internal to kluster and kluster to Internal each hold a predefined Return of RESPOND_ONLY, behind every custom row, and end on a whole BLOCK of ALL
             zones=$(unifi "https://$ADDR/proxy/network/v2/api/site/default/firewall/zone") && policies=$(unifi "https://$ADDR/proxy/network/v2/api/site/default/firewall-policies") && mise x -- jq -r --argjson zones "$zones" '
@@ -7650,6 +7650,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | State backend (cert/CA, PG major, rebuild, age rotation; the state table's daily upkeep, a run that failed or the job gone stale; the cluster's dump, certificate and checkpoint checks, a run that failed or a check gone stale, which §6 there routes to its playbook; a box the checkpoint on `main` does not record) | physical/state-backend.md §6 and §7 |
 | Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a release offered to the gateway, an offer that could not be read, the console's update settings, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
 | The homelab host (its root filesystem running out of space, a disk that stalls, a ZFS pool degraded or missing, memory running out, a failed unit; and its kernel-log counter stopped) | physical/homelab-host.md §7 |
+| A device that holds a key the homelab host's ssh from the internet admits is lost, or the phone cannot log in from away | physical/homelab-host.md §8 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
 | A node that is not ready, or that booted | §3 here, ahead of §3.1 |
 | etcd quorum lost (two control planes of three down, one member left) | §3.6 here |

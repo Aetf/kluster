@@ -32,9 +32,9 @@ WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 #: machine's catch-all rather than by anything of this installation's, and they
 #: retire with the machine; what each zone's apex then carries is the CAA set
 #: and nothing else (declarative/dns.md §2). No application is published in
-#: either. `ZONE_SHORT` is parked and holds the home site's front besides
-#: (`FRONT_HOME`), and it is the zone the gateway's proxy holds
-#: `*.lan.ucw.phd` under.
+#: either. `ZONE_SHORT` is parked and holds the home site's front
+#: (`FRONT_HOME`) and the hosts' names (`hosts.Host`) besides, and it is the
+#: zone the gateway's proxy holds `*.lan.ucw.phd` under.
 PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 
 #: The zone whose names something outside this installation serves: its mail,

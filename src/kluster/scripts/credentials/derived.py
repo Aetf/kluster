@@ -177,13 +177,13 @@ GATEWAY_ACME_ZONES = (conventions.ZONE_PRIMARY, conventions.ZONE_SHORT)
 GATEWAY_ACME_KEY = 'gatewayAcmeToken'
 
 #: The zone the gateway's dynamic DNS client may edit, and the whole of its
-#: token's scope: the one that holds the name the client keeps at the home's
-#: address, `conventions.FRONT_HOME`. Cloudflare scopes a token to a whole
-#: zone, so what else that zone holds is what the token can reach beyond its
-#: record, and that is why the name is in a parked zone rather than in the
-#: primary.
+#: token's scope: the one that holds the names the client keeps at the home's
+#: address, `conventions.FRONT_HOME` and each host the internet reaches by ssh.
+#: Cloudflare scopes a token to a whole zone, so what else that zone holds is
+#: what the token can reach beyond its records, and that is why the names are
+#: in a parked zone rather than in the primary.
 #:
-#: Stated here rather than read off the name, so that a name moved to another
+#: Stated here rather than read off the names, so that a name moved to another
 #: zone does not take the token's reach along: a test holds the two equal, and
 #: such a move fails there.
 GATEWAY_DYNDNS_ZONES = (conventions.ZONE_SHORT,)
@@ -502,8 +502,8 @@ def cloudflare_gateway_dyndns(
 ) -> str:
     """Mint the gateway's dynamic DNS token from the seed into a stack's config. Returns its id.
 
-    The credential the gateway keeps the home's public name at its leased
-    address with, scoped to the zone that name is in (`GATEWAY_DYNDNS_ZONES`).
+    The credential the gateway keeps the home's public names at its leased
+    address with, scoped to the zone they are in (`GATEWAY_DYNDNS_ZONES`).
     A token apart from the ACME one: that one edits the primary zone, and this
     one is held by the network controller, in its database and in its backups.
     """

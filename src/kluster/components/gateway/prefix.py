@@ -1,10 +1,10 @@
 """The site's delegated prefix, as `Gateway` reads it: the one construction of the PD lease read.
 
-The program reads the prefix, and the /64 the firmware gives each declared
-network on it, on every run rather than holding them (physical/gateway.md
+The program reads the prefix, and the /64 the firmware gives each network
+`Gateway` names on it, on every run rather than holding them (physical/gateway.md
 §4.2). What leaves this module is the shape a controller field would give: the
 delegated prefix with its length, the /64s the site's networks hold, and the
-/64 each declared network holds. The lease's own shape, a line per bridge,
+/64 each of those `Gateway` names holds. The lease's own shape, a line per bridge,
 stays inside the PD lease read's layer, which comes out whole once a
 controller field carries the held prefix (the provider package says how); the
 construction below then reads that field instead.

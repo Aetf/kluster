@@ -30,8 +30,8 @@ visible in a rendered resource. So the suite asserts them directly:
 -   the peer's IPv4 forward exists only once the application runs on the
     worker;
 -   the home site's front is open in both families, at the addresses its
-    Gateway holds, and the gateway writes its record in the zone the token is
-    for;
+    Gateway holds, and so is the ssh of each host the internet reaches, at the
+    host; and the gateway keeps their records in the zone its token is for;
 -   an allow asks for its return leg wherever the controller lets it:
     everywhere but toward `External`, whose reverse pair already holds the
     controller's return-only policy, and toward `Gateway`, whose reply is the
@@ -788,13 +788,15 @@ def test_a_policy_naming_one_family_is_of_that_family_alone() -> None:
         _ = unifi.Policy('x', 'x', 'x', 'BLOCK', 'BOTH', 'all', source=unifi.IOT_ROUTED_V6)
 
 
-def test_a_policy_sourced_from_a_network_is_of_one_family_and_names_one_whose_id_is_recorded() -> None:
+def test_a_policy_that_names_a_network_is_of_one_family_and_names_one_whose_id_is_recorded() -> None:
     """A policy of both families would be rendered with the network's IPv6 set in the IPv4 rules, which no mock shows."""
     _ = unifi.Policy('fits', 'fits', 'fits', 'BLOCK', 'IPV6', 'all', source=conventions.IOT_VLAN)
     with pytest.raises(ValueError, match='both families'):
         _ = unifi.Policy('x', 'x', 'x', 'BLOCK', 'BOTH', 'all', source=conventions.IOT_VLAN)
-    with pytest.raises(ValueError, match="'x' is sourced from the container network"):
+    with pytest.raises(ValueError, match="'x' names the container network"):
         _ = unifi.Policy('x', 'x', 'x', 'BLOCK', 'IPV6', 'all', source=conventions.CONTAINER_VLAN)
+    with pytest.raises(ValueError, match="'x' names the container network"):
+        _ = unifi.Policy('x', 'x', 'x', 'ALLOW', 'IPV6', 'tcp', destination=conventions.CONTAINER_VLAN)
 
 
 @pytest.mark.asyncio
@@ -983,19 +985,57 @@ async def test_the_home_front_is_open_in_both_families_where_its_gateway_answers
 
 
 @pytest.mark.asyncio
-async def test_the_gateway_writes_the_fronts_record_in_the_zone_its_token_is_for(mocks: Controller) -> None:
-    """The device's client finds the record by the zone it is given as a login, and the token opens that zone alone.
+async def test_the_gateway_keeps_each_public_name_in_the_zone_its_token_is_for(mocks: Controller) -> None:
+    """The home's front and each host the internet reaches: the client finds a record by the zone it has as a login.
 
-    A host name outside the zone is a record the token cannot write, which the
-    device would say in its own log and nowhere else.
+    The token opens that zone alone, so a name outside it is a record the
+    client cannot write, which the device would say in its own log and nowhere
+    else.
     """
     async with declaring():
         _ = build()
 
-    (entry,) = mocks.by_name('unifi:index/dynamicDns:DynamicDns').values()
-    assert entry['hostName'] == conventions.FRONT_HOME.name
-    assert (entry['login'],) == GATEWAY_DYNDNS_ZONES
-    assert entry['hostName'].endswith(f'.{entry["login"]}')
+    entries = mocks.by_name('unifi:index/dynamicDns:DynamicDns').values()
+    assert {entry['hostName'] for entry in entries} == {
+        conventions.FRONT_HOME.name,
+        *(host.name for host, _ in conventions.hosts.ssh_entries()),
+    }
+    for entry in entries:
+        assert (entry['login'],) == GATEWAY_DYNDNS_ZONES
+        assert entry['hostName'].endswith(f'.{entry["login"]}')
+
+
+@pytest.mark.asyncio
+async def test_a_hosts_ssh_is_open_in_both_families_and_each_leads_to_the_host(mocks: Controller) -> None:
+    """One port, the host's own number at both ends: a forward to its address, and an allow toward its network.
+
+    The allow names the network and no address, so a new prefix from the
+    internet provider leaves it in force.
+    """
+    async with declaring():
+        _ = build()
+
+    entries = conventions.hosts.ssh_entries()
+    assert entries, 'no host has an entry, and this case reads none'
+    for host, port in entries:
+        forward = mocks.by_name(FORWARD)[f'{NAME}-ssh-{host.label}-v4']
+        allow = mocks.by_name(POLICY)[f'{NAME}-ssh-{host.label}-v6']
+        assert forward['fwdIp'] == str(host.at.v4)
+        assert int(forward['dstPort']) == int(forward['fwdPort']) == int(allow['destination']['port']) == port
+        assert forward['protocol'] == allow['protocol'] == 'tcp'
+        assert allow['ipVersion'] == 'IPV6'
+        assert allow['source']['zoneId'] == zone_id(unifi.ZONE_EXTERNAL)
+        assert allow['destination']['zoneId'] == zone_id(unifi.ZONE_INTERNAL)
+        assert allow['destination']['networkIds'] == [unifi.CONTROLLER_NETWORKS[host.at.network]]
+
+
+def test_two_hosts_on_one_port_of_the_home_are_refused() -> None:
+    """IPv4 gives the home one address, where the second forward of a port would never be reached."""
+    (homelab, port), *_ = conventions.hosts.ssh_entries()
+    other = conventions.hosts.Host('other', at=conventions.UPS_CARD, internet_ssh=port)
+
+    with pytest.raises(ValueError, match=f'homelab and other both take port {port}'):
+        _ = conventions.hosts.ssh_entries((homelab, other))
 
 
 #: The input of the site's gateway settings the pinned provider refuses on a

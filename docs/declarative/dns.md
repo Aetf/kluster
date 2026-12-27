@@ -474,13 +474,16 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
 
 -   **A name's suffix says its layer.** `<service>.<zone>` is a service,
     something to use wherever it runs (§5). `*.zt.<zone>` is a member's
-    overlay address and nothing else. `*.front.<zone>` is the name of a
+    overlay address and nothing else. `*.h.<zone>` is a home host's own name.
+    `*.front.<zone>` is the name of a
     front that several services share. `*.hosts.<zone>` holds one other
     name of a public address, the legacy VPS's `archvps.hosts`.
 -   **An anchor is a name that exists to hold a public address**, with a
     low TTL, in either of those last two labels. **A public address is written
-    only at an anchor**, and one clause names where it may sit outside
-    one: **at a zone apex**, where the web origin is an address. In each
+    only at an anchor**, and two clauses name where it may sit outside
+    one: **at a host the internet reaches by ssh**, whose address is the
+    machine's own (`<host>.h`, below), and **at a zone apex**, where the
+    web origin is an address. In each
     zone an `Apex` row of the exposure census (§5) names
     (`conventions.routes.apex_zones`), it is an `A` and an `AAAA`
     carrying the addresses of `kluster.front`; in the parked zones it is an
@@ -622,11 +625,19 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     client, whose resolver is alice or bob for every name, gets the
     rule's answer too, and every other device resolves the block
     through the public records.
+-   **`<host>.h.ucw.phd`** is a home host's own name, for a person who
+    dials the machine and not a service on it (`conventions.hosts`). A host
+    the internet reaches by ssh answers in public DNS with the address that
+    leads to it, and `homelab.h.ucw.phd` is the one today. Its `A` is the
+    site gateway's, as the front's is, and for the same reason no program
+    declares or imports it (physical/gateway.md §4.2 rules 9 and 10). Its
+    overlay address has a name of its own, under `*.zt`.
 -   **Apps are CNAMEs to a front**: `<app>.<zone>` → `kluster.front.…`,
     or the home's front for a row at it (§5), declared inside the app
     component. An address of the cluster's that moves touches the
     records of `kluster.front` and of the served apexes, previewed in
-    `dns`, and one of the home's the records of its front; neither touches
+    `dns`, and one of the home's the records of its front and of each host
+    the internet reaches by ssh; neither touches
     an application's record.
 -   **A public record needs a listener and a certificate.** A public
     record is published in a zone only where a listener and a

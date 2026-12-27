@@ -311,6 +311,16 @@ PROTOCOL: Mapping[conventions.Transports, Literal['tcp', 'udp', 'tcp_udp']] = {
 }
 
 
+#: The names whose `A` record the gateway keeps at the address its WAN leases,
+#: each under its resource's name after the component's, part of its URN: the
+#: home site's front, and every host the internet reaches (physical/gateway.md
+#: §4.2 rules 9 and 10). All are in the zone its token is for.
+UPLINK_NAMES: Mapping[str, str] = {
+    'uplink': conventions.FRONT_HOME.name,
+    **{f'uplink-{host.label}': host.name for host, _ in conventions.hosts.ssh_entries()},
+}
+
+
 #: The site networks a row can name, by the id of the controller's network
 #: object for each (`conventions.gateway`), which the component looks up by that
 #: id, so a site that holds no such network fails the preview by name. A row
@@ -347,12 +357,15 @@ class Policy:
     #: network's own subnets are no group: it has addresses they do not say
     #: (physical/gateway.md §4.2).
     source: conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | None = None
-    #: Narrows the pair's destination zone: a group, one literal address, or
-    #: `'worker-gua'`, the worker's global IPv6 address, which the program
-    #: does not hold: it derives from the site's delegated prefix as this run
-    #: reads it (`Gateway.worker_gua`), and arrives as an input. `None` is the
-    #: whole zone.
-    destination: AddressGroup | IPv4Address | IPv6Address | Literal['worker-gua'] | None = None
+    #: Narrows the pair's destination zone: one of its networks, whichever
+    #: prefix it holds now; a group; one literal address; or `'worker-gua'`,
+    #: the worker's global IPv6 address, which the program does not hold: it
+    #: derives from the site's delegated prefix as this run reads it
+    #: (`Gateway.worker_gua`), and arrives as an input. `None` is the whole
+    #: zone.
+    destination: conventions.SiteNetwork | AddressGroup | IPv4Address | IPv6Address | Literal['worker-gua'] | None = (
+        None
+    )
     port: int | None = None
     #: Which packets of a connection the policy matches, by the controller's
     #: connection tracking: `ALL` is every packet, whatever its state, and
@@ -363,14 +376,16 @@ class Policy:
         # A network holds both families, and a policy of both that names one is
         # rendered by the controller with the network's IPv6 set in the IPv4
         # table too (physical/gateway.md §4.2).
-        if isinstance(self.source, conventions.SiteNetwork):
-            if self.source not in CONTROLLER_NETWORKS:
+        for side in (self.source, self.destination):
+            if not isinstance(side, conventions.SiteNetwork):
+                continue
+            if side not in CONTROLLER_NETWORKS:
                 raise ValueError(
-                    f'the policy {self.key!r} is sourced from the {self.source.name} network, '
+                    f'the policy {self.key!r} names the {side.name} network, '
                     "whose controller object's id this program does not record"
                 )
             if self.ip_version == 'BOTH':
-                raise ValueError(f'the policy {self.key!r} names a network as its source, and is of both families')
+                raise ValueError(f'the policy {self.key!r} names a network, and is of both families')
         # A group or a literal holds one family, so a policy naming one is of
         # that family alone: of another, it would match nothing on that side
         # while reading as if it narrowed it.
@@ -746,6 +761,37 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         port=conventions.GATEWAY_PORTS.https,
         to=conventions.HOMELAB_NODE_IPV4,
     ),
+    # Rule 10: ssh from the internet to each host whose row sets
+    # `internet_ssh`. The IPv6 half names the host's network, whose prefix the
+    # controller follows by itself.
+    *(
+        Forward(
+            key=f'ssh-{host.label}-v4',
+            title=f'inbound ssh to {host.label} (v4)',
+            protocol='tcp',
+            port=port,
+            to=host.at.v4,
+        )
+        for host, port in conventions.hosts.ssh_entries()
+    ),
+    Pair(
+        order='host-ssh-order',
+        source=Zone.EXTERNAL,
+        destination=Zone.INTERNAL,
+        policies=tuple(
+            Policy(
+                key=f'ssh-{host.label}-v6',
+                title=f'inbound ssh to {host.label} (v6)',
+                description=f'ssh from the internet to {host.name}, on a port of its own.',
+                action='ALLOW',
+                ip_version='IPV6',
+                protocol='tcp',
+                destination=host.at.network,
+                port=port,
+            )
+            for host, port in conventions.hosts.ssh_entries()
+        ),
+    ),
     # Rule 8: UPnP and NAT-PMP for the server LAN alone, where the homelab
     # host's overlay member asks for its mapping.
     PortMapping(
@@ -795,7 +841,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
     `static_hosts` is the roll of names the device's own resolver answers for
     literally, a fact about the site the caller holds. `uplink_token` is what
-    the gateway writes the home front's `A` record with.
+    the gateway writes the `A` records of `UPLINK_NAMES` with.
     """
 
     def __init__(
@@ -929,6 +975,10 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
         def destination(policy: Policy, zone: pulumi.Input[str]) -> unifi.FirewallZonePolicyDestinationArgs:
             match policy.destination:
+                case conventions.SiteNetwork() as network:
+                    return unifi.FirewallZonePolicyDestinationArgs(
+                        zone_id=zone, network_ids=[networks[network]], port=policy.port
+                    )
                 case AddressGroup() as group:
                     return unifi.FirewallZonePolicyDestinationArgs(
                         zone_id=zone, ip_group_id=self.groups[group.key].id, port=policy.port
@@ -990,21 +1040,24 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             if isinstance(row, Forward)
         }
 
-        # The home front's `A` record, which the device's own dynamic DNS client
-        # keeps at the address the primary WAN leases. The login is the zone,
-        # which is how the client's Cloudflare plugin finds the record, and the
-        # token is one for that zone. No program declares the record itself
-        # (physical/gateway.md §4.2 rule 9).
-        self.uplink = unifi.DynamicDns(
-            f'{name}-uplink',
-            service=DYNDNS_SERVICE,
-            host_name=conventions.FRONT_HOME.name,
-            login=conventions.FRONT_HOME.zone,
-            password=uplink_token,
-            interface='wan',
-            site=site,
-            opts=child,
-        )
+        # An entry for each name, which the device's own dynamic DNS client
+        # keeps the `A` of at the address the primary WAN leases. The login is
+        # the zone, which is how the client's Cloudflare plugin finds the
+        # record, and the token is one for that zone. No program declares the
+        # records themselves (physical/gateway.md §4.2 rule 9).
+        self.uplinks = {
+            key: unifi.DynamicDns(
+                f'{name}-{key}',
+                service=DYNDNS_SERVICE,
+                host_name=host_name,
+                login=conventions.ZONE_SHORT,
+                password=uplink_token,
+                interface='wan',
+                site=site,
+                opts=child,
+            )
+            for key, host_name in UPLINK_NAMES.items()
+        }
 
         # `allow_existing` takes over the client the controller already knows by
         # the MAC; `skip_forget_on_destroy` makes a destroy call nothing, rather

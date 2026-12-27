@@ -58,7 +58,7 @@ from kluster.components.gateway.persistence import (
 )
 from kluster.components.gateway.prefix import WAN_INTERFACE, held_prefix
 from kluster.components.gateway.routing import RoutingSession, SiteRouting
-from kluster.components.gateway.unifi import SiteFirewall, port_mapping
+from kluster.components.gateway.unifi import UPLINK_NAMES, SiteFirewall, port_mapping
 from kluster.lib import templates
 from kluster.providers import pd_lease
 from kluster.providers.device_files.provider import Connection, DeviceFile
@@ -159,12 +159,15 @@ NETWORKD_CONFIG = 'systemd/networkd.conf'
 #: own packets. The name is the kernel's.
 _MAIN_TABLE = 'main'
 
-#: Every network this program declares on the site's delegated prefix, and the
-#: bridge the device carries it on. Each one's /64 is the firmware's
-#: assignment, which the run reads off the device with the prefix (`prefix`),
-#: and the health reading holds its bridge to that /64 (physical/gateway.md
-#: §1.6, reading 9).
-NETWORK_BRIDGES: Mapping[conventions.SiteNetwork, str] = {conventions.CLUSTER_VLAN: 'br7'}
+#: Every network on the site's delegated prefix that this program declares or
+#: names a host's global address on, and the bridge the device carries it on.
+#: Each one's /64 is the firmware's assignment, which the run reads off the
+#: device with the prefix (`prefix`), and the health reading holds its bridge
+#: to that /64 (physical/gateway.md §1.6, reading 9).
+NETWORK_BRIDGES: Mapping[conventions.SiteNetwork, str] = {
+    conventions.CLUSTER_VLAN: 'br7',
+    conventions.SERVER_LAN: 'br0',
+}
 
 
 def gateway_address(subnet: IPv6Network) -> IPv6Address:
@@ -221,8 +224,8 @@ class DeviceBase:
 #: §1).
 SYSTEMD_TERMINATE_RELEASE = 258
 
-#: The public resolver the health reading asks for the home front's `A`
-#: record, so that the answer is what a client away from home gets
+#: The public resolver the health reading asks for the `A` records the gateway
+#: keeps, so that the answer is what a client away from home gets
 #: (physical/gateway.md §1.6, reading 14).
 PUBLIC_RESOLVER = '1.1.1.1'
 
@@ -304,7 +307,7 @@ class Playbooks:
     offer: str = 'A release offered to the gateway'
     offer_unread: str = "The console's offer unreadable"
     updates: str = "The console's update settings moved"
-    uplink: str = "The home front's record off the WAN address"
+    uplink: str = 'A public name of the home off the WAN address'
 
 
 PLAYBOOKS = Playbooks()
@@ -330,7 +333,7 @@ def health_program(
     the site's delegated prefix with the /64 the run read for it; the
     networks the census's port-mapping row names (`port_mapping`);
     `WAN_INTERFACE`, the port whose losses of carrier it reads, and whose
-    address it holds `conventions.FRONT_HOME` to; `DEFERRED`,
+    address it holds each of `UPLINK_NAMES` to; `DEFERRED`,
     the offered releases it passes over; and `UPDATE_SETTINGS`. The lease
     reading belongs to the PD lease read's layer (`kluster.providers.pd_lease`),
     which goes once a controller field carries the held prefix; the UPnP
@@ -402,7 +405,7 @@ def health_program(
         ),
         pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
         wan=shlex.quote(WAN_INTERFACE),
-        front=shlex.quote(conventions.FRONT_HOME.name),
+        uplink_names=tuple(shlex.quote(name) for name in UPLINK_NAMES.values()),
         public_resolver=shlex.quote(PUBLIC_RESOLVER),
         kernel_log=shlex.quote(f'{root}{KERNEL_LOG}'),
         carrier_hours=CARRIER_WINDOW // timedelta(hours=1),
@@ -480,20 +483,22 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         it is the provider's own (framework/pulumi.md §5.2); neither is a
         parameter.
 
-        `uplink_token` is the Cloudflare token the gateway writes the home
-        front's `A` record with (physical/gateway.md §4.2 rule 9).
+        `uplink_token` is the Cloudflare token the gateway keeps the home's
+        public names with (physical/gateway.md §4.2 rule 9).
 
         `keys` are the public keys the device's one account accepts, this
         program's own among them (physical/gateway.md §1.4).
 
         The site's delegated prefix is read off the device on every run
-        (`prefix`), and three values leave the component from it:
+        (`prefix`), and four values leave the component from it:
         `delegated_prefix`, the prefix with its length; `held_subnets`, the
         /64s the site's networks hold on it; and `worker_gua`, the cluster
         network's /64 with the EUI-64 of the worker's MAC, which the
         firewall's pinholes name and the stack exports, so a /64 that moved
         re-declares both in the run that reads it (physical/gateway.md §4.2
-        rule 5). A lease with no line for a declared network's bridge refuses
+        rule 5); and `host_guas`, by its label the global address of each host
+        the internet reaches by ssh, formed the same way on the host's own
+        network. A lease with no line for a declared network's bridge refuses
         the run, naming both.
 
         `peer_on_worker` says the bulk-transfer application runs on the worker,
@@ -559,6 +564,13 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
         cluster_bridge = NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
         self.worker_gua: pulumi.Output[str] = held.declared.apply(
             lambda subnets: str(conventions.eui64_address(subnets[cluster_bridge], conventions.HOMELAB_NODE_MAC))
+        )
+
+        self.host_guas: pulumi.Output[dict[str, str]] = held.declared.apply(
+            lambda subnets: {
+                host.label: str(conventions.eui64_address(subnets[NETWORK_BRIDGES[host.at.network]], host.at.mac))
+                for host, _ in conventions.hosts.ssh_entries()
+            }
         )
 
         # The site's routing, which the controller holds (physical/gateway.md

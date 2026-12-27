@@ -142,11 +142,11 @@ class Role:
 #: differ in name and in the zones they are minted for -- the provider token
 #: manages records in every zone of the installation, the gateway's ACME token
 #: answers DNS-01 challenges in the zones its own vhosts live under, its
-#: dynamic DNS token keeps one address record in the zone that name is in, and
-#: cert-manager's answers challenges in the zones the cluster serves.
+#: dynamic DNS token keeps the address records of the home's public names in the
+#: zone they are in, and cert-manager's answers challenges in the zones the cluster serves.
 #:
 #: cert-manager needs no more than edits to `_acme-challenge` records, and the
-#: dynamic DNS client no more than edits to the one record it keeps, while
+#: dynamic DNS client no more than edits to the records it keeps, while
 #: Cloudflare scopes a token to zones rather than to records within one: the
 #: excess of each is every other record in its zones, which its register row
 #: records (rule 4).

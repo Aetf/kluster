@@ -63,6 +63,11 @@ class _PhysicalOutputs(Name):
     site's forward and pinhole end at (rfc-008 §4.1), and `dns` publishes it
     at the home site's front (`FRONT_HOME`).
     """
+    host_guas = 'host_guas'
+    """A host's label → its global address, for each host the internet reaches by ssh (`hosts.ssh_entries`).
+
+    Derived as `worker_gua` is, on the /64 of the host's own network.
+    """
     delegated_prefix = 'delegated_prefix'
     """The site's delegated prefix with its length, as the run reads it off the gateway (physical/gateway.md §4.2).
 

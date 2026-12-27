@@ -1323,7 +1323,7 @@ each sits where the fact it compares against is declared:
 
 | Piece | Lives in | Runs | Compares the device against |
 | --- | --- | --- | --- |
-| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the home front's public record, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
+| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, the /64 of the delegated prefix that each network of reading 9 holds, and the PD lease's line for it, the networks the controller's UPnP answers, the public records the gateway keeps, the offline package cache, the base the program is written for, what `networkd` is told, and the settings the console updates UniFi OS by; the kernel's record of the WAN port's carrier since before the last daily run; and the release of UniFi OS the console is offered |
 | `check-gateway` | homelab-ops, behind a yadm timer on the homelab host | daily | `gateway-health`'s verdict, the proxy's certificates as a LAN host sees them, and how fresh the copies of the backups are; it mails each finding with its playbook, and checks in to a Home Assistant timer of its own after every run that delivered its findings or had none |
 | `gateway-backup-pull` | homelab-ops, behind a yadm timer on the homelab host | weekly | nothing: it copies the controller's autobackups into `~/.config/gw-backups` |
 
@@ -1485,8 +1485,10 @@ What it reads:
     device gives the port. A machine that is not running is reading 1's
     finding, and its port is not read.
 9.  **Every declared network holds its /64 of the delegated prefix**,
-    read two ways for each network this program declares on the prefix
-    (`NETWORK_BRIDGES`; today the cluster network, on `br7`). The /64 is
+    read two ways for each network on the prefix that this program
+    declares or names a host's global address on
+    (`NETWORK_BRIDGES`; the cluster network, on `br7`, and the server LAN,
+    on `br0`). The /64 is
     rendered in: the one the last `physical` run read for the bridge
     (§1).
     -   *the bridge*: `ip -6 -o addr show dev <bridge> scope global`
@@ -1638,21 +1640,23 @@ What it reads:
     reading 12's finding alone, and both readings are then unmade. The automatic updates of the Network
     application are not among these settings, and nothing here reads
     them.
-14. **The home front's `A` is the address the WAN port holds**:
+14. **The `A` of each name the gateway keeps is the address the WAN port
+    holds** (`UPLINK_NAMES`: the home site's front, and each host the
+    internet reaches by ssh):
 
-        dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 home.front.ucw.phd A
+        dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> A
 
     answers with one address, and `ip -4 -o addr show dev eth8 scope
-    global` holds the same one. The record is the one the gateway's dynamic DNS
-    client writes (§4.2 rule 9), and no program declares or reads it. The
+    global` holds the same one. The records are those the gateway's dynamic
+    DNS client writes (§4.2 rule 9), and no program declares or reads them. The
     client compares the port's address with the one it wrote last and
     never with the record, so a record edited by hand and one that is gone
     show nowhere else, and a token the zone refuses shows in nothing but
     the device's log. The
     question goes to a public resolver (`PUBLIC_RESOLVER`), whose answer
     is what a client away from home gets. Another address, more than one
-    and none are each one finding, "The home front's record off the WAN
-    address". So is a question that got no answer, or one whose answer
+    and none are each one finding for the name, "A public name of the home
+    off the WAN address". So is a question that got no answer, or one whose answer
     carries another status than `NOERROR` and `NXDOMAIN`, with which a
     resolver says that it failed: `dig` exits 0 on those, and the finding
     names the status, so that it does not read as a record that is gone.
@@ -1867,8 +1871,9 @@ rule is architecture.md §5.3's, restated here.
 
 The test of the rule: **with ZeroTier stopped on every machine, every
 service answers as before, from home and from the internet.** What
-stops is management from away, the runs of `physical` and `dns`, and
-the escape hatch.
+stops is the runs of `physical` and `dns`, the escape hatch, and every way
+from away to manage the home but a host's ssh from the internet (§4.2
+rule 10).
 
 The route table is **`conventions.overlay.MANAGED_ROUTES`**, and it is
 everything the network carries: the network's routes are declared in
@@ -4073,7 +4078,9 @@ unless the entry says otherwise.
         has renumbered every network; the pinholes, the `worker_gua`
         export, the `AAAA` of the home site's front, the worker's pool and
         the peer Service still name the old address, and inbound IPv6 to
-        the worker is down until they move. Dispatch the deploy chain and
+        the worker is down until they move. The `host_guas` export names
+        the old address of each host the internet reaches by ssh, while the
+        allow toward the host (§4.2 rule 10) has followed by itself. Dispatch the deploy chain and
         approve `up-physical`; the chain's `up-dns`, `up-k8s-base` and
         `up-apps` follow in the same run. From a workstation it is an `up`
         of `physical`, then of `dns`, then of `k8s-base`, then of `apps`.
@@ -4082,7 +4089,9 @@ unless the entry says otherwise.
         pinholes, the `worker_gua` export, the front's `AAAA`, the
         worker's pool and the peer Service still name the old address,
         and the same deploy chain moves them: the `physical` run reads
-        the bridge's new line.
+        the bridge's new line. That is the cluster network's bridge, `br7`.
+        For the server LAN's, `br0`, the `host_guas` export alone is
+        stale, and the same chain moves it.
 -   **The PD lease no longer reads as declared** — trigger:
     `gateway-health` reports the lease missing, or the bridge's line
     missing or of another shape or /64, while the bridge holds the /64
@@ -4374,12 +4383,14 @@ unless the entry says otherwise.
 
     Then run `gateway-health --state` again; it reports nothing once
     the networks that opt in are rule 8's.
--   **The home front's record off the WAN address** — trigger:
-    `gateway-health` reports `home.front.ucw.phd` at an address the WAN
-    port does not hold, at more than one, at none, or a public resolver
-    that did not answer or failed (§1.6 reading 14). Every name at the
-    front is out for clients that have IPv4 alone, and one that names an
-    address the home gave up leads to whoever holds it now.
+-   **A public name of the home off the WAN address** — trigger:
+    `gateway-health` reports a name the gateway keeps, the home site's
+    front `home.front.ucw.phd` or a host such as `homelab.h.ucw.phd`, at an
+    address the WAN port does not hold, at more than one, at none, or a
+    public resolver that did not answer or failed (§1.6 reading 14). Over
+    IPv4 what the name leads to is out: every name at the front, or the
+    host's ssh from away. A name that is at an address the home gave up
+    leads to whoever holds it now.
 
     **Where the resolver failed**, the finding says so, with what `dig`
     said, and says nothing of the record. The question crosses the uplink,
@@ -4392,7 +4403,7 @@ unless the entry says otherwise.
         pkill -USR1 -x inadyn; sleep 10; journalctl -t inadyn -n 20 --no-pager
 
     What its log says of that try decides:
-    -   **`Updating IPv4 cache for home.front.ucw.phd`**: written. The
+    -   **`Updating IPv4 cache for <name>`**: written. The
         record had been changed or deleted elsewhere, or the client's one
         try at the last new address had failed (§4.2 rule 9).
     -   **`HTTP 400`, `HTTP 403` or `Received status 401`**: Cloudflare
@@ -4409,8 +4420,8 @@ unless the entry says otherwise.
         leave no line of its own. If it says the same, the token lost its
         zone: mint it again, as above.
     -   **Nothing new, and `pgrep -a inadyn` prints nothing**: no client
-        runs. The controller starts it from its dynamic DNS entry, which
-        is `physical`'s. The weekly drift run's refreshed preview shows an
+        runs. The controller starts it from its dynamic DNS entries, which
+        are `physical`'s. The weekly drift run's refreshed preview shows an
         entry that is gone, and `pulumi up --refresh` puts it back
         (framework/ci.md §3.2).
 
@@ -4703,8 +4714,9 @@ out.
         `UBIOS_ALL_NETv6_br5`, each with its bridge's /64 of the
         delegated prefix. The chain accepts `RELATED,ESTABLISHED`, drops
         `INVALID` and then drops everything. Those are the controller's
-        predefined policies on `External → Internal`, a pair the census
-        does not declare, and no custom policy stands among them.
+        predefined policies on `External → Internal`. Ahead of them stand
+        the ways in to a host's ssh, §4.2 rule 10: in IPv6 the census's
+        allow, and in IPv4 the one the controller adds for each forward.
     -   **The cluster VLAN** has `UBIOS_WAN_CUSTOM1_USER`, by
         `UBIOS_CUSTOM1_subnets` and `UBIOS_ALL_NETv6_br7`. It holds the
         same rules, and ahead of them in IPv6 the allows of §4.2 rules 5
@@ -4735,7 +4747,7 @@ out.
     which ends in an unconditional `ACCEPT` in both families. The
     device's IPv4 `nat` table holds no DNAT but the DNS redirects, the
     port-mapping daemon's, an item below, and those of the census's
-    forwards (§4.2 rules 6 and 9).
+    forwards (§4.2 rules 6, 9 and 10).
     The gateway's ZeroTier member runs in the device's own network
     namespace and holds the WAN address itself, and §4.2 rule 7 is the
     `External → Gateway` allow of UDP to the one port its daemon binds,
@@ -5305,9 +5317,9 @@ leg itself, and the controller stores the shape with the flag off (read
     order (§3, "The site's delegated prefix rotated").
 6.  **qbittorrent v4 peer-port forward** — target the worker at
     `192.168.70.10`, on the same row's port and transports as the
-    pinhole. The census's other forward is rule 9's. No
-    management inbound is declared: cluster and Talos management ride
-    the NLB, home-side management rides the overlay. The target is the
+    pinhole. The census's other forwards are those of
+    rules 9 and 10. The cluster's management needs none: it rides
+    the NLB, and the runs reach the home over the overlay. The target is the
     worker's node address because that is the address the application's
     outbound peer traffic wears, masqueraded to its node
     (cluster-infra.md §2), so a peer sees one endpoint rather than two;
@@ -5532,10 +5544,11 @@ leg itself, and the controller stores the shape with the flag off (read
 
     **The gateway keeps the front's `A`**, `home.front.ucw.phd` at the
     address the WAN port leases, since the address is the gateway's own
-    and it is the first to know of a change. One `unifi.DynamicDns`
+    and it is the first to know of a change. It keeps the name of each host
+    of rule 10 there in the same way. One `unifi.DynamicDns` for each name
     declares it: the service `cloudflare`, the zone as the login, and a
     token for that zone alone, `gatewayDyndnsToken` (credentials.md §3).
-    The controller runs `inadyn` from the entry, with `iface = eth8` and
+    The controller runs one `inadyn` from the entries, with `iface = eth8` and
     neither IPv6, a TTL nor a proxied record asked for (read 2026-12-26).
     It reads the port every two minutes, by its default, and writes the
     record when the address has changed, creating it where there is none.
@@ -5548,6 +5561,26 @@ leg itself, and the controller stores the shape with the flag off (read
     daily check reports it. The client asks for records of type `A` alone and never touches the `AAAA`, which
     is the `dns` stack's. **No program declares, imports or reads the
     `A`.** What watches it is `gateway-health` (§1.6 reading 14).
+10. **The ssh of each host the internet reaches by it**, one whose row
+    sets `internet_ssh` (`conventions.hosts`; homelab-host.md §8), today
+    TCP 59902 to the homelab host. The port is the same number at the
+    home's addresses and on the host. IPv4 gives the whole home one
+    address, where the port tells the hosts apart, so no two share one.
+
+    -   **IPv4** is a forward to the host's address, and the host sees the
+        client's own.
+    -   **IPv6** is an allow on External → Internal that names the host's
+        network and the port, and no address. The controller keeps each
+        network's /64 of the prefix in a set of its own (§4.1), so the
+        allow is right after a change of prefix with nothing applied. It
+        opens the port toward every device of that network. That gives a
+        stranger nothing to reach unless such a device listens there, and
+        each of them can open a port of its own through rule 8.
+
+    **The name** is the host's own, `homelab.h.ucw.phd`: the gateway keeps
+    its `A` as it keeps the front's (rule 9). The host's global address,
+    which each run derives from the /64 of the host's network, is the
+    stack's `host_guas` export.
 
 Nothing else is declared. The WAN address also answers on whatever a
 device on the server LAN maps for itself through rule 8, and such a
