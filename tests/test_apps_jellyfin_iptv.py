@@ -164,13 +164,45 @@ def serving(declared: Recorder, tmp_path: Path) -> Generator[Serving]:
 
 @pytest.fixture(scope='module')
 def streams() -> Generator[str]:
-    """The URL of a server that answers every path under `/alive/` and refuses every other."""
+    """The URL of a server of live streams.
+
+    A path under `/alive/` is the playlist of a stream that arrives faster than
+    it plays, and one under `/plays/<seconds>/` of a stream whose segment plays
+    for that long, which decides how the time it takes to arrive compares. One
+    under `/breaks-off/` is of a stream of which next to nothing arrives, one
+    under `/begins/` of a stream alive at its third segment from the end alone,
+    and one under `/variants/` lists two of one stream, of which the one of more
+    bandwidth is alive. Every other path but the segments' is refused.
+    """
+    long = '#EXTINF:1000000,\n'
+
+    def played(path: str) -> str | None:
+        match path.split('/')[1:]:
+            case ['segment' | 'broken']:
+                return 'a picture'
+            case ['alive', _]:
+                return f'#EXTM3U\n{long}/segment\n'
+            case ['breaks-off', _]:
+                return f'#EXTM3U\n{long}/broken\n'
+            case ['begins', _]:
+                return f'#EXTM3U\n{long}/gone\n{long}/segment\n{long}/gone\n{long}/gone\n'
+            case ['plays', seconds, _]:
+                return f'#EXTM3U\n#EXTINF:{seconds},\n/segment\n'
+            case ['variants', name]:
+                return (
+                    f'#EXTM3U\n#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=9,BANDWIDTH=20\n/alive/{name}\n'
+                    '#EXT-X-STREAM-INF:BANDWIDTH=10\n/gone\n'
+                )
+            case _:
+                return None
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            self.send_response(200 if self.path.startswith('/alive/') else 404)
-            self.send_header('Content-Length', '0')
+            body = played(self.path)
+            self.send_response(404 if body is None else 200)
+            self.send_header('Content-Length', str(10**18 if self.path == '/broken' else len(body or '')))
             self.end_headers()
+            _ = self.wfile.write((body or '').encode())
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's parameter name
             del format, args
@@ -241,6 +273,47 @@ def test_a_channel_leads_past_a_stream_that_has_died_to_the_next_best_that_answe
         )
 
         assert serving.get(url).getheader('location') == f'{streams}/alive/b'
+
+
+def test_a_channel_leads_past_a_stream_that_arrives_slower_than_it_plays(serving: Serving, streams: str) -> None:
+    """Such a stream answers, and stalls the player for most of the time."""
+    (name, url), *_ = serving.listed().items()
+    serving.passed({name: [f'{streams}/plays/0.000000000001/a', f'{streams}/variants/b']})
+
+    assert serving.get(url).getheader('location') == f'{streams}/variants/b'
+
+
+def test_a_channel_leads_past_a_stream_of_which_little_arrives(serving: Serving, streams: str) -> None:
+    """However long the segment it begins at plays."""
+    (name, url), *_ = serving.listed().items()
+    serving.passed({name: [f'{streams}/breaks-off/a', f'{streams}/alive/b']})
+
+    assert serving.get(url).getheader('location') == f'{streams}/alive/b'
+
+
+def test_a_channel_leads_to_the_best_of_the_pass_that_keeps_up_and_not_to_a_faster_one(
+    serving: Serving, streams: str
+) -> None:
+    """A player asks more than once for one playback, and the fastest of the moment changes between."""
+    (name, url), *_ = serving.listed().items()
+    serving.passed({name: [f'{streams}/alive/a', f'{streams}/plays/1000000000000000/b']})
+
+    assert serving.get(url).getheader('location') == f'{streams}/alive/a'
+
+
+def test_a_stream_is_measured_at_the_segment_a_player_begins_at(serving: Serving, streams: str) -> None:
+    """The oldest one listed may be gone by then, and the newest not whole yet."""
+    (name, url), *_ = serving.listed().items()
+    serving.passed({name: [f'{streams}/begins/a']})
+
+    assert serving.get(url).getheader('location') == f'{streams}/begins/a'
+
+
+def test_a_channel_whose_every_stream_is_slow_leads_to_the_fastest(serving: Serving, streams: str) -> None:
+    (name, url), *_ = serving.listed().items()
+    serving.passed({name: [f'{streams}/plays/{seconds}/a' for seconds in ('0.000000000001', '0.00001')]})
+
+    assert serving.get(url).getheader('location') == f'{streams}/plays/0.00001/a'
 
 
 def test_a_channel_with_no_stream_that_answers_is_an_error_to_the_player(serving: Serving, streams: str) -> None:

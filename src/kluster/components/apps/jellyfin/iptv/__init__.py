@@ -13,6 +13,12 @@ pass, and keeps those, the fastest first. One pod runs it, in two containers tha
     its interpreter. It is what jellyfin reads, and its docstring says at which
     paths.
 
+**A playback is led to a stream that keeps up.** A pass measures a stream once a
+day, and one that was fast then can arrive slower than it plays in the evening,
+while it still answers. So `serve` measures a channel's kept streams again when
+it is played, and chooses by that (`serve.led_to`). It chooses once: a stream
+that slows down later is left by playing the channel again.
+
 **A channel is at the same URL whatever the last pass found.** Jellyfin tells
 channels apart by the hash of their URLs (its `M3uParser`), and a refresh of
 its guide deletes the ones it no longer finds. A channel created in the refresh
@@ -133,7 +139,9 @@ _CONFIG_MOUNT = '/etc/iptv'
 _OUTPUT_SIZE = '256Mi'
 
 #: What each container asks for and is held to. A pass is mostly waiting on the
-#: network, so its CPU limit bounds the few seconds it parses the guide in.
+#: network, so its CPU limit bounds the few seconds it parses the guide in. What
+#: `serve` measures a stream at is bounded by how fast its own CPU reads it, so
+#: its limit is well above what a playback takes.
 _UPDATE_RESOURCES = Resources(
     Memory(request=128, limit=512),
     Cpu(request=10, limit=1000),
@@ -145,10 +153,11 @@ _UPDATE_RESOURCES = Resources(
 )
 _SERVE_RESOURCES = Resources(
     Memory(request=24, limit=128),
-    Cpu(request=10, limit=200),
+    Cpu(request=10, limit=1000),
     Estimate(
-        'it has run on neither cluster. Run beside the cluster under these limits, it held 19 MiB and answered the '
-        'playback of every declared channel'
+        'as it measures the streams, it has run on neither cluster. Run beside the cluster under these limits, it '
+        'answered two playbacks of every declared channel in turn: 30 MiB at its peak, 21 MiB of it anonymous, and '
+        '0.2 CPU-seconds for each playback'
     ),
 )
 
