@@ -1641,7 +1641,7 @@ What it reads:
     application are not among these settings, and nothing here reads
     them.
 14. **The `A` of each name the gateway keeps is the address the WAN port
-    holds** (`UPLINK_NAMES`: the home site's front, and each host the
+    holds** (`uplink_names()`: the home site's front, and each host the
     internet reaches by ssh):
 
         dig +noall +comments +answer +time=3 +tries=2 @1.1.1.1 <name> A

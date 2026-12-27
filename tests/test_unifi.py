@@ -60,6 +60,7 @@ from ipaddress import IPv4Address, IPv4Interface, IPv6Address, ip_address, ip_ne
 from pathlib import Path
 from typing import Any, Literal
 
+import invented_hosts
 import pulumi
 import pulumi_unifi as unifi_provider
 import pytest
@@ -148,7 +149,9 @@ async def test_the_census_is_exactly_the_designed_set(mocks: Controller) -> None
     (`test_unifi_zone_policy_order.py`).
     """
     async with declaring():
-        build()
+        with invented_hosts.standing_in():
+            build()
+            declared_census = unifi.census()
 
     by_type = {typ: sorted(mocks.names(typ)) for typ in mocks.types}
 
@@ -173,13 +176,13 @@ async def test_the_census_is_exactly_the_designed_set(mocks: Controller) -> None
     # reservation row: the device's forwards, settings and reservations are
     # the census's, and nothing else.
     assert by_type.get(FORWARD, []) == sorted(
-        f'{NAME}-{row.key}' for row in unifi.CENSUS if isinstance(row, unifi.Forward)
+        f'{NAME}-{row.key}' for row in declared_census if isinstance(row, unifi.Forward)
     )
     assert by_type.get(SETTINGS, []) == [
-        f'{NAME}-{row.key}' for row in unifi.CENSUS if isinstance(row, unifi.PortMapping)
+        f'{NAME}-{row.key}' for row in declared_census if isinstance(row, unifi.PortMapping)
     ]
     assert by_type.get(RESERVATION, []) == sorted(
-        f'{NAME}-{row.key}' for row in unifi.CENSUS if isinstance(row, unifi.Reservation)
+        f'{NAME}-{row.key}' for row in declared_census if isinstance(row, unifi.Reservation)
     )
     assert 'unifi:index/dnsRecord:DnsRecord' not in by_type
 
@@ -925,12 +928,13 @@ def test_no_two_rows_open_the_same_port_at_the_wan_address() -> None:
     would take the next port up, a working mapping on a port no reader
     names.
     """
-    openings = _wan_openings(unifi.CENSUS)
+    rows = unifi.census()
+    openings = _wan_openings(rows)
     # A loop is only a claim about what it visits: the collisions this case
     # exists for are between an allow and what sends a port elsewhere, on one
     # transport, so both must be here, sharing one, the mapping among them.
-    elsewhere = {row.key for row in unifi.CENSUS if isinstance(row, unifi.Forward)} | {
-        mapping.key for row in unifi.CENSUS if isinstance(row, unifi.PortMapping) for mapping in row.requested
+    elsewhere = {row.key for row in rows if isinstance(row, unifi.Forward)} | {
+        mapping.key for row in rows if isinstance(row, unifi.PortMapping) for mapping in row.requested
     }
     assert {key for key, _, _ in openings} >= elsewhere, 'a forward or a mapping opens nothing'
     assert {transport for key, transport, _ in openings if key in elsewhere} & {
@@ -993,12 +997,13 @@ async def test_the_gateway_keeps_each_public_name_in_the_zone_its_token_is_for(m
     else.
     """
     async with declaring():
-        _ = build()
+        with invented_hosts.standing_in():
+            _ = build()
 
     entries = mocks.by_name('unifi:index/dynamicDns:DynamicDns').values()
     assert {entry['hostName'] for entry in entries} == {
         conventions.FRONT_HOME.name,
-        *(host.name for host, _ in conventions.hosts.ssh_entries()),
+        *(host.name for host in invented_hosts.SSH_HOSTS),
     }
     for entry in entries:
         assert (entry['login'],) == GATEWAY_DYNDNS_ZONES
@@ -1010,32 +1015,60 @@ async def test_a_hosts_ssh_is_open_in_both_families_and_each_leads_to_the_host(m
     """One port, the host's own number at both ends: a forward to its address, and an allow toward its network.
 
     The allow names the network and no address, so a new prefix from the
-    internet provider leaves it in force.
+    internet provider leaves it in force. A host without `internet_ssh` gets
+    neither.
     """
     async with declaring():
-        _ = build()
+        with invented_hosts.standing_in():
+            _ = build()
 
-    entries = conventions.hosts.ssh_entries()
-    assert entries, 'no host has an entry, and this case reads none'
-    for host, port in entries:
-        forward = mocks.by_name(FORWARD)[f'{NAME}-ssh-{host.label}-v4']
-        allow = mocks.by_name(POLICY)[f'{NAME}-ssh-{host.label}-v6']
+    forwards = mocks.by_name(FORWARD)
+    policies = mocks.by_name(POLICY)
+    for host in invented_hosts.SSH_HOSTS:
+        assert host.internet_ssh is not None
+        forward = forwards[f'{NAME}-ssh-{host.label}-v4']
+        allow = policies[f'{NAME}-ssh-{host.label}-v6']
         assert forward['fwdIp'] == str(host.at.v4)
-        assert int(forward['dstPort']) == int(forward['fwdPort']) == int(allow['destination']['port']) == port
+        assert (
+            int(forward['dstPort']) == int(forward['fwdPort']) == int(allow['destination']['port']) == host.internet_ssh
+        )
         assert forward['protocol'] == allow['protocol'] == 'tcp'
         assert allow['ipVersion'] == 'IPV6'
         assert allow['source']['zoneId'] == zone_id(unifi.ZONE_EXTERNAL)
         assert allow['destination']['zoneId'] == zone_id(unifi.ZONE_INTERNAL)
         assert allow['destination']['networkIds'] == [unifi.CONTROLLER_NETWORKS[host.at.network]]
+    for host in invented_hosts.HOSTS:
+        if host.internet_ssh is None:
+            assert f'{NAME}-ssh-{host.label}-v4' not in forwards
+            assert f'{NAME}-ssh-{host.label}-v6' not in policies
+
+
+@pytest.mark.asyncio
+async def test_no_host_ssh_entry_declares_no_empty_order_and_keeps_only_the_front(mocks: Controller) -> None:
+    """When no host sets `internet_ssh`, rule 10 declares no empty `host-ssh-order` pair, no ssh rules, and only the front's dynamic DNS."""
+    closed = tuple(host for host in invented_hosts.HOSTS if host.internet_ssh is None)
+    assert closed
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(conventions.hosts, 'HOSTS', closed)
+        async with declaring():
+            firewall = build()
+
+    assert 'host-ssh-order' not in firewall.orders
+    assert f'{NAME}-host-ssh-order' not in mocks.by_name(ORDER)
+    assert not any(key.startswith('ssh-') for key in firewall.forwards)
+    assert not any(key.startswith('ssh-') for key in firewall.policies)
+    assert set(firewall.uplinks) == {'uplink'}
 
 
 def test_two_hosts_on_one_port_of_the_home_are_refused() -> None:
     """IPv4 gives the home one address, where the second forward of a port would never be reached."""
-    (homelab, port), *_ = conventions.hosts.ssh_entries()
-    other = conventions.hosts.Host('other', at=conventions.UPS_CARD, internet_ssh=port)
+    first, second, *_ = invented_hosts.SSH_HOSTS
+    assert first.internet_ssh is not None
+    other = conventions.hosts.Host('other', at=second.at, internet_ssh=first.internet_ssh)
 
-    with pytest.raises(ValueError, match=f'homelab and other both take port {port}'):
-        _ = conventions.hosts.ssh_entries((homelab, other))
+    with pytest.raises(ValueError, match=f'{first.label} and other both take port {first.internet_ssh}'):
+        _ = conventions.hosts.ssh_entries((first, other))
 
 
 #: The input of the site's gateway settings the pinned provider refuses on a

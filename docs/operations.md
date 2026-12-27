@@ -1386,7 +1386,7 @@ branch on `main`, which drops every commit renovate did not write.
     -   Nothing was duplicated: the census read on the controller,
         before step 2 and again after the apply, gives the same answer
         both times. The reservations are named by the MAC addresses of
-        the hosts of the `Reservation` rows of `CENSUS` in
+        the hosts of the `Reservation` rows of `census()` in
         `components/gateway/unifi.py`, today `conventions.HOMELAB_HOST`
         and `conventions.UPS_CARD`.
 

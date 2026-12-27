@@ -48,6 +48,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import device_shell
+import invented_hosts
 import pinned_tools
 import process_sessions
 import pytest
@@ -56,9 +57,8 @@ from gateway_services import caddy, pin
 
 from kluster import conventions
 from kluster.components import gateway
-from kluster.components.gateway import container, nspawn, persistence
+from kluster.components.gateway import container, nspawn, persistence, unifi
 from kluster.components.gateway.prefix import WAN_INTERFACE, network_subnets
-from kluster.components.gateway.unifi import UPLINK_NAMES
 from kluster.providers import pd_lease
 
 #: What the BGP daemon answers `vtysh -c 'show bgp neighbors <peer> json'` with for
@@ -146,8 +146,8 @@ DELEGATED = network_subnets(
 
 #: The names whose record the gateway keeps, as a client away from home asks
 #: for them, and one of them, the home site's front.
-PUBLIC_NAMES = tuple(UPLINK_NAMES.values())
 FRONT = conventions.FRONT_HOME.name
+PUBLIC_NAMES = (FRONT, *(host.name for host in invented_hosts.SSH_HOSTS))
 
 #: The cluster network's bridge.
 BRIDGE = gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
@@ -734,17 +734,18 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
     _ = device.systemd_release.write_text(str(_systemd_release(terminate_signals_nspawn=base.terminate_signals_nspawn)))
 
     proxy = caddy() if legacy is None else caddy(legacy)
-    _ = device.program.write_text(
-        gateway.health_program(
+    with invented_hosts.standing_in():
+        rendered = gateway.health_program(
             caddy=proxy,
             resolvers=RESOLVERS,
             overlay_daemon=OVERLAY,
             peer=PEER,
             delegated=DELEGATED,
+            uplinks=tuple(unifi.uplink_names().values()),
             packages_script=str(packages),
             root=str(root),
         )
-    )
+    _ = device.program.write_text(rendered)
     device.program.chmod(0o755)
 
     for unit in gateway.DELIVERED_UNITS:
@@ -1280,7 +1281,7 @@ def test_what_moves_every_network_is_a_finding_for_each(
 def test_a_host_off_the_wan_address_is_the_one_name_reported(tmp_path: Path) -> None:
     """Each name is held to the port by its own record: the front's is right, and does not answer for the host's."""
     device = _device(tmp_path)
-    name = conventions.hosts.ssh_entries()[0][0].name
+    name = invented_hosts.SSH_HOSTS[0].name
     _ = (device.published / name).write_text(_answered(FORMER_ADDRESS, name=name))
 
     (finding,) = _findings(_read(device))

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, override
 
 import device_shell
+import invented_hosts
 import process_sessions
 import pulumi
 import pytest
@@ -119,9 +120,15 @@ def declare(name: str, host: str) -> Gateway:
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
 async def gateway(monitor: Controller) -> Gateway:
-    """The device every case below reads, declared once."""
+    """The device every case below reads, declared once.
+
+    `standing_in` closes before `declaring` drains, so any `apply` callback
+    that reads `conventions.hosts` late instead of capturing it in
+    `Gateway.__init__` sees the real table rather than the invented one.
+    """
     async with declaring():
-        device = declare(NAME, HOST)
+        with invented_hosts.standing_in():
+            device = declare(NAME, HOST)
     return device
 
 
@@ -469,6 +476,9 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
         str(delivered['content']).replace(persistence.on_boot_path(persistence.PACKAGES_SCRIPT), str(packages))
     )
     systemd = FakeSystemd(tmp_path / 'systemd')
+    dig = Path(systemd.tools) / 'dig'
+    _ = dig.write_text('#!/bin/sh\nexit 1\n')
+    dig.chmod(0o755)
     reading = process_sessions.run(
         device_shell.argv(HEALTH_PROGRAM, program),
         env={'PATH': f'{systemd.tools}:/usr/bin:/bin'},
@@ -486,6 +496,13 @@ def test_the_health_reading_reads_every_machine_and_every_unit_the_program_deliv
     # No routing suite answers here either, so the peer it holds the BGP daemon
     # to is reported, and it is the session's.
     assert {subject for subject, title in read if title == PLAYBOOKS.routing} == {str(conventions.HOMELAB_NODE_IPV4)}
+    # No public resolver answers here either, so every name the gateway keeps
+    # is reported: the home site's front and each ssh-reachable host, and none
+    # without `internet_ssh`.
+    assert {subject for subject, title in read if title == PLAYBOOKS.uplink} == {
+        conventions.FRONT_HOME.name,
+        *(host.name for host in invented_hosts.SSH_HOSTS),
+    }
     # And no bridge here holds the gateway's address on the /64 the read gives
     # each declared network, so every declared bridge is reported, each
     # against the address on its line of the lease.
@@ -535,10 +552,13 @@ async def test_the_worker_address_is_on_the_bridges_read_subnet_and_the_pinhole_
 
 @pytest.mark.asyncio
 async def test_a_hosts_global_address_is_on_the_subnet_of_the_network_it_is_on(gateway: Gateway) -> None:
-    """The host is on the server LAN, whose /64 is the lease's line for that bridge and not the cluster network's."""
+    """Each ssh-reachable host's GUA is on `br0`'s `/64` (`2001:db8:83:1710::/64`) and its EUI-64, and a host without `internet_ssh` gets none."""
     guas = await gateway.host_guas.future()
 
-    assert guas == {'homelab': '2001:db8:83:1710:52eb:f6ff:feb5:79fd'}
+    assert guas == {
+        'alpha': '2001:db8:83:1710:0:5eff:fe00:a1',
+        'beta': '2001:db8:83:1710:0:5eff:fe00:b2',
+    }
 
 
 @pytest.mark.asyncio

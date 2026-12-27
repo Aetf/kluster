@@ -58,7 +58,7 @@ from kluster.components.gateway.persistence import (
 )
 from kluster.components.gateway.prefix import WAN_INTERFACE, held_prefix
 from kluster.components.gateway.routing import RoutingSession, SiteRouting
-from kluster.components.gateway.unifi import UPLINK_NAMES, SiteFirewall, port_mapping
+from kluster.components.gateway.unifi import SiteFirewall, port_mapping, uplink_names
 from kluster.lib import templates
 from kluster.providers import pd_lease
 from kluster.providers.device_files.provider import Connection, DeviceFile
@@ -320,6 +320,7 @@ def health_program(
     overlay_daemon: OverlayDaemon,
     peer: IPv4Address,
     delegated: Mapping[str, IPv6Network],
+    uplinks: Sequence[str],
     packages_script: str = on_boot_path(PACKAGES_SCRIPT),
     root: str = '',
 ) -> str:
@@ -333,7 +334,7 @@ def health_program(
     the site's delegated prefix with the /64 the run read for it; the
     networks the census's port-mapping row names (`port_mapping`);
     `WAN_INTERFACE`, the port whose losses of carrier it reads, and whose
-    address it holds each of `UPLINK_NAMES` to; `DEFERRED`,
+    address it holds each of `uplinks` to; `DEFERRED`,
     the offered releases it passes over; and `UPDATE_SETTINGS`. The lease
     reading belongs to the PD lease read's layer (`kluster.providers.pd_lease`),
     which goes once a controller field carries the held prefix; the UPnP
@@ -405,7 +406,7 @@ def health_program(
         ),
         pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
         wan=shlex.quote(WAN_INTERFACE),
-        uplink_names=tuple(shlex.quote(name) for name in UPLINK_NAMES.values()),
+        uplink_names=tuple(shlex.quote(name) for name in uplinks),
         public_resolver=shlex.quote(PUBLIC_RESOLVER),
         kernel_log=shlex.quote(f'{root}{KERNEL_LOG}'),
         carrier_hours=CARRIER_WINDOW // timedelta(hours=1),
@@ -566,10 +567,12 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
             lambda subnets: str(conventions.eui64_address(subnets[cluster_bridge], conventions.HOMELAB_NODE_MAC))
         )
 
+        ssh_hosts = tuple(host for host, _ in conventions.hosts.ssh_entries())
+        public_names = tuple(uplink_names().values())
         self.host_guas: pulumi.Output[dict[str, str]] = held.declared.apply(
             lambda subnets: {
                 host.label: str(conventions.eui64_address(subnets[NETWORK_BRIDGES[host.at.network]], host.at.mac))
-                for host, _ in conventions.hosts.ssh_entries()
+                for host in ssh_hosts
             }
         )
 
@@ -608,6 +611,7 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
                     overlay_daemon=overlay_daemon,
                     peer=routing.neighbor,
                     delegated=subnets,
+                    uplinks=public_names,
                 )
             ),
             opts=self.child_opts(),

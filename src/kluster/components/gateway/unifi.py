@@ -3,7 +3,7 @@
 -   **The cluster VLAN is a network object in a zone of its own**, so a
     policy can name its population apart from everything else the internal
     zone holds.
--   **`CENSUS` is the rule census, and a pair it orders is its whole**: a
+-   **`census()` is the rule census, and a pair it orders is its whole**: a
     custom policy there that it does not declare is drift. Each row is a zone
     pair with its policies, a port forward, the gateway's UPnP and NAT-PMP
     service, or a fixed-IP reservation, and `SiteFirewall` declares what the
@@ -41,7 +41,7 @@ from kluster.providers.unifi_bgp import BgpConfiguration
 from kluster.providers.unifi_zone_policy_order import ZonePolicyOrder
 from putils import Component, own_provider_opts, with_provider
 
-__all__ = ('CENSUS', 'SiteFirewall', 'controller_provider', 'policy_order', 'return_flag', 'site_bgp')
+__all__ = ('SiteFirewall', 'census', 'controller_provider', 'policy_order', 'return_flag', 'site_bgp', 'uplink_names')
 
 #: The predefined zones of a UniFi OS 9 controller, looked up by name rather
 #: than by id: an id is per-site state, a name is stock. What each holds is
@@ -311,14 +311,18 @@ PROTOCOL: Mapping[conventions.Transports, Literal['tcp', 'udp', 'tcp_udp']] = {
 }
 
 
-#: The names whose `A` record the gateway keeps at the address its WAN leases,
-#: each under its resource's name after the component's, part of its URN: the
-#: home site's front, and every host the internet reaches (physical/gateway.md
-#: §4.2 rules 9 and 10). All are in the zone its token is for.
-UPLINK_NAMES: Mapping[str, str] = {
-    'uplink': conventions.FRONT_HOME.name,
-    **{f'uplink-{host.label}': host.name for host, _ in conventions.hosts.ssh_entries()},
-}
+def uplink_names() -> dict[str, str]:
+    """The names whose `A` record the gateway keeps at the address its WAN leases, by resource key.
+
+    Each key is the resource's name after the component's, part of its URN: the
+    home site's front, and every host in `conventions.hosts.HOSTS` that the
+    internet reaches by ssh (physical/gateway.md §4.2 rules 9 and 10). All are
+    in the zone its token is for.
+    """
+    return {
+        'uplink': conventions.FRONT_HOME.name,
+        **{f'uplink-{host.label}': host.name for host, _ in conventions.hosts.ssh_entries()},
+    }
 
 
 #: The site networks a row can name, by the id of the controller's network
@@ -516,10 +520,10 @@ class Reservation:
             )
 
 
-#: Everything this program declares on the controller's firewall, row by row,
-#: each citing the rule of physical/gateway.md §4.2 that holds its reason.
-#: Within a pair, the order is the rule.
-CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
+#: The rows of the controller firewall census that do not derive from
+#: `conventions.hosts`, each citing the rule of physical/gateway.md §4.2 that
+#: holds its reason. Within a pair, the order is the rule.
+_BASE_CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
     # Rule 1: IoT → the `lan` pool, on the uplink pair, where pool-bound
     # traffic is classified. The IoT VLAN may reach the media VIP on HTTPS,
     # Home Assistant the whole pool, and the rest of the VLAN nothing, what is
@@ -761,37 +765,6 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         port=conventions.GATEWAY_PORTS.https,
         to=conventions.HOMELAB_NODE_IPV4,
     ),
-    # Rule 10: ssh from the internet to each host whose row sets
-    # `internet_ssh`. The IPv6 half names the host's network, whose prefix the
-    # controller follows by itself.
-    *(
-        Forward(
-            key=f'ssh-{host.label}-v4',
-            title=f'inbound ssh to {host.label} (v4)',
-            protocol='tcp',
-            port=port,
-            to=host.at.v4,
-        )
-        for host, port in conventions.hosts.ssh_entries()
-    ),
-    Pair(
-        order='host-ssh-order',
-        source=Zone.EXTERNAL,
-        destination=Zone.INTERNAL,
-        policies=tuple(
-            Policy(
-                key=f'ssh-{host.label}-v6',
-                title=f'inbound ssh to {host.label} (v6)',
-                description=f'ssh from the internet to {host.name}, on a port of its own.',
-                action='ALLOW',
-                ip_version='IPV6',
-                protocol='tcp',
-                destination=host.at.network,
-                port=port,
-            )
-            for host, port in conventions.hosts.ssh_entries()
-        ),
-    ),
     # Rule 8: UPnP and NAT-PMP for the server LAN alone, where the homelab
     # host's overlay member asks for its mapping.
     PortMapping(
@@ -825,8 +798,50 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
 )
 
 
+def census() -> tuple[Pair | Forward | PortMapping | Reservation, ...]:
+    """Everything this program declares on the controller's firewall, row by row.
+
+    Adds rule 10 -- ssh from the internet to each host in
+    `conventions.hosts.HOSTS` whose row sets `internet_ssh` -- to
+    `_BASE_CENSUS`. The IPv6 half names the host's network, whose prefix the
+    controller follows by itself.
+    """
+    entries = conventions.hosts.ssh_entries()
+    if not entries:
+        return _BASE_CENSUS
+    forwards = tuple(
+        Forward(
+            key=f'ssh-{host.label}-v4',
+            title=f'inbound ssh to {host.label} (v4)',
+            protocol='tcp',
+            port=port,
+            to=host.at.v4,
+        )
+        for host, port in entries
+    )
+    allows = Pair(
+        order='host-ssh-order',
+        source=Zone.EXTERNAL,
+        destination=Zone.INTERNAL,
+        policies=tuple(
+            Policy(
+                key=f'ssh-{host.label}-v6',
+                title=f'inbound ssh to {host.label} (v6)',
+                description=f'ssh from the internet to {host.name}, on a port of its own.',
+                action='ALLOW',
+                ip_version='IPV6',
+                protocol='tcp',
+                destination=host.at.network,
+                port=port,
+            )
+            for host, port in entries
+        ),
+    )
+    return (*_BASE_CENSUS, *forwards, allows)
+
+
 class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
-    """The cluster's network and zone, and the rows of `CENSUS` that apply.
+    """The cluster's network and zone, and the rows of `census()` that apply.
 
     A row with `needs_peer_on_worker` is declared only on `peer_on_worker`,
     and every other row unconditionally. `worker_gua` is the address the
@@ -841,7 +856,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
     `static_hosts` is the roll of names the device's own resolver answers for
     literally, a fact about the site the caller holds. `uplink_token` is what
-    the gateway writes the `A` records of `UPLINK_NAMES` with.
+    the gateway writes the `A` records of `uplink_names()` with.
     """
 
     def __init__(
@@ -934,7 +949,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
         rows = [
             row
-            for row in CENSUS
+            for row in census()
             if not isinstance(row, Pair | Forward) or not row.needs_peer_on_worker or peer_on_worker
         ]
         pairs = [row for row in rows if isinstance(row, Pair)]
@@ -1056,7 +1071,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                 site=site,
                 opts=child,
             )
-            for key, host_name in UPLINK_NAMES.items()
+            for key, host_name in uplink_names().items()
         }
 
         # `allow_existing` takes over the client the controller already knows by
@@ -1098,7 +1113,7 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
 def port_mapping() -> PortMapping:
     """The census's one `PortMapping` row: the site has one gateway settings object, which one row renders."""
-    rows = [row for row in CENSUS if isinstance(row, PortMapping)]
+    rows = [row for row in _BASE_CENSUS if isinstance(row, PortMapping)]
     if len(rows) != 1:
         raise ValueError(f'the site has one gateway settings object, and the census has {len(rows)} rows for it')
     return rows[0]

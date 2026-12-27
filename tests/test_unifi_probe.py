@@ -256,9 +256,10 @@ async def test_the_probe_reads_every_zone_pair_the_census_declares_on_the_cluste
         unifi.Zone.GATEWAY: zone_id(unifi.ZONE_GATEWAY),
         unifi.Zone.CLUSTER: f'{scratch}_id',
     }
+    rows = unifi.census()
     census = {
         (zones[row.source], zones[row.destination])
-        for row in unifi.CENSUS
+        for row in rows
         if isinstance(row, unifi.Pair) and unifi.Zone.CLUSTER in (row.source, row.destination)
     }
     allows = [inputs for inputs in controller.by_name(POLICY).values() if inputs['action'] == 'ALLOW']
@@ -266,7 +267,7 @@ async def test_the_probe_reads_every_zone_pair_the_census_declares_on_the_cluste
     assert census <= probed, sorted(census - probed)
     stock = {
         (zones[row.source], zones[row.destination])
-        for row in unifi.CENSUS
+        for row in rows
         if isinstance(row, unifi.Pair) and unifi.Zone.CLUSTER not in (row.source, row.destination)
     }
     assert stock, 'the census orders no pair of stock zones'
