@@ -1,27 +1,31 @@
 """The rule list both resolvers answer from: its rows, the derivations that produce them, and the one rendering.
 
-Three things, in the order a reader meets them: the rows (`Rewrite`, a name and
-its answer; `Blocklist`, a client and the hosts it may not resolve), the
-derivations that turn a census into rows, and `user_rules`, which renders
-blocks of rows into the list each instance's `AdGuardConfiguration` owns whole
-(`kluster.providers.adguard`). The list is the instances' only source of
-rules, so it is generated and never typed: a line in it that this module did
-not render was typed by hand, and a refresh reports it as drift.
+Three things, in the order a reader meets them: the rows (`Rewrite`, a name, its
+answer and optional `ClientScope`; `Nxdomain`, a name answered `NXDOMAIN`;
+`Blocklist`, a client and the hosts it may not resolve), the derivations that
+turn a census into rows, and `user_rules`, which renders blocks of rows into
+the list each instance's `AdGuardConfiguration` owns whole
+(`kluster.providers.adguard`). The list is the instances' only source of rules,
+so it is generated and never typed: a line in it that this module did not
+render was typed by hand, and a refresh reports it as drift.
 
-The censuses the derivations read are conventions -- the exposures, the overlay
-roster, the gateway's own names, the legacy vhosts -- because more than one
-program reads each. The derivations are not: only `dns` turns a census into
-rules, so they live beside the component that declares them, and each takes
-its census as a parameter rather than reaching for it.
+The censuses the derivations read are conventions -- the exposures, the
+declared hosts, the overlay roster, the gateway's own names, the legacy vhosts
+-- because more than one program reads each. The derivations are not: only
+`dns` turns a census into rules, so they live beside the component that
+declares them, and each takes its census as a parameter rather than reaching
+for it.
 
 **The rendering rules are the function's, not a row's** (`user_rules`):
 
--   **Every rewrite takes the exact anchor, `|name^`.** It matches the name and
-    nothing under it, so a bare label answers for itself and not for a
-    top-level domain of the same spelling.
+-   **Every rewrite and NXDOMAIN takes the exact anchor, `|name^`.** It matches
+    the name and nothing under it, so a bare label answers for itself and not
+    for a top-level domain of the same spelling.
 -   **The record type is the answer's**: A for an IPv4 address, AAAA for an
     IPv6 one, CNAME for a name, in the long form
-    `$dnsrewrite=NOERROR;<type>;<value>`.
+    `$dnsrewrite=NOERROR;<type>;<value>`, with `,client=<cidr>` or
+    `,client=~<cidr>` when the row carries a `ClientScope`. An `Nxdomain` row
+    renders as `$dnsrewrite=NXDOMAIN`.
 -   **No rule narrows the query type.** A rewrite then answers every type for
     its name, the declared one with its record and every other with `NOERROR`
     and no record, so no query for a rewritten name leaves the instance: an
@@ -29,17 +33,19 @@ its census as a parameter rather than reaching for it.
     upstream NXDOMAIN reaches a stub that would cache it for the whole name.
 -   **A blocking rule keeps the subtree form, `||host^`**, and names the one
     client it applies to.
--   **A name is answered by one block.** The blocks are derived from
-    different censuses, so the rendering is the one place their names meet,
-    and a name that rows of a second block answer too is refused there,
-    whether or not the answers agree (dns.md §3).
+-   **A name is answered by one block.** The blocks are derived from different
+    censuses, so the rendering is the one place their names meet, and a name
+    that rows of a second block answer too is refused there, whether or not the
+    answers agree (dns.md §3). An `Nxdomain` row also refuses any sibling rule
+    for its name within the same block.
 
-**A rewrite answers with an address, or with a name on the device plane.** That
+**A rewrite answers with an address, or with a name under `HOSTS_ZONE`.** That
 is `Rewrite.answer`'s type and its construction check, not a convention anyone
 keeps. An instance resolves a CNAME's target upstream without applying its own
 rules to it again, so the target must be a name the gateway's resolver answers
 (dns.md §4 item 1), never one a sibling rule answers: a target outside
-`home.arpa` cannot be built, and `test_dns_stack` holds the rest.
+`HOSTS_ZONE` cannot be built, and `user_rules` refuses any CNAME whose target
+another rule in the list answers (whether a `Rewrite` or an `Nxdomain`).
 """
 
 from __future__ import annotations
@@ -47,23 +53,28 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv6Address
+from ipaddress import IPv4Address, IPv4Network, IPv6Address
 from typing import Literal
 
 from kluster import conventions
 from kluster.components.dns.base import overlay_label
-from kluster.conventions.routes import DEVICE_PLANE_ZONE
 from kluster.providers.adguard import Client
 
 __all__ = (
     'HEADER',
     'Blocklist',
+    'ClientScope',
+    'Nxdomain',
     'Rewrite',
     'RuleBlock',
     'blocklist_clients',
     'gateway_rewrites',
+    'host_answer_rewrites',
+    'host_names',
+    'host_rewrites',
     'legacy_vhost_rewrites',
     'overlay_rewrites',
+    'reserved_nxdomain',
     'rewrites',
     'user_rules',
 )
@@ -81,24 +92,43 @@ _NAME = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9
 _CLIENT_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 
 
+def host_names(label: str) -> tuple[str, str]:
+    """The two spellings a home or tunnel client asks for a bare label under: the label, and `<label>.h.ucw.phd`."""
+    return (label, f'{label}.{conventions.HOSTS_ZONE}')
+
+
+@dataclass(frozen=True)
+class ClientScope:
+    """Which clients a rewrite matches: inside `network`, or every client outside it."""
+
+    network: IPv4Network
+    negated: bool = False
+
+    def render(self) -> str:
+        """The `client=` modifier fragment appended after `$dnsrewrite=`."""
+        return f'client={"~" if self.negated else ""}{self.network}'
+
+
 @dataclass(frozen=True)
 class Rewrite:
-    """One name, and what a client resolving it through an instance is answered with."""
+    """One name, what a client resolving it through an instance is answered with, and an optional client scope."""
 
     domain: str
     answer: IPv4Address | IPv6Address | str
-    """An address, whose family is the record type, or a name under `DEVICE_PLANE_ZONE`, answered as a CNAME."""
+    """An address, whose family is the record type, or a name under `HOSTS_ZONE`, answered as a CNAME."""
+    scope: ClientScope | None = None
+    """Optional client network scope; `None` matches every client."""
 
     def __post_init__(self) -> None:
         if not _NAME.fullmatch(self.domain):
             raise ValueError(f'{self.domain!r} is not a name a rule can match')
         if isinstance(self.answer, str) and not (
-            _NAME.fullmatch(self.answer) and self.answer.endswith(f'.{DEVICE_PLANE_ZONE}')
+            _NAME.fullmatch(self.answer) and self.answer.endswith(f'.{conventions.HOSTS_ZONE}')
         ):
             raise ValueError(
-                f'{self.domain} would answer with {self.answer!r}, which is not a name under {DEVICE_PLANE_ZONE}: '
-                "an instance resolves a CNAME's target upstream, and only the gateway's resolver answers the "
-                'device plane'
+                f'{self.domain} would answer with {self.answer!r}, which is not a name under '
+                f"{conventions.HOSTS_ZONE}: an instance resolves a CNAME's target upstream, and only the "
+                "gateway's resolver answers the hosts' zone"
             )
 
     @property
@@ -106,6 +136,17 @@ class Rewrite:
         if isinstance(self.answer, str):
             return 'CNAME'
         return 'A' if self.answer.version == 4 else 'AAAA'
+
+
+@dataclass(frozen=True)
+class Nxdomain:
+    """One name answered `NXDOMAIN` for every query type so no device can claim it."""
+
+    domain: str
+
+    def __post_init__(self) -> None:
+        if not _NAME.fullmatch(self.domain):
+            raise ValueError(f'{self.domain!r} is not a name a rule can match')
 
 
 @dataclass(frozen=True)
@@ -134,7 +175,7 @@ class RuleBlock:
     """Rows that come from one source, rendered together under a comment naming it."""
 
     source: str
-    rows: tuple[Rewrite | Blocklist, ...]
+    rows: tuple[Rewrite | Nxdomain | Blocklist, ...]
 
     def __post_init__(self) -> None:
         if '\n' in self.source or '\r' in self.source:
@@ -145,25 +186,53 @@ def user_rules(blocks: Iterable[RuleBlock]) -> tuple[str, ...]:
     """The whole list, in a fixed order: the header, then each block under a `!` comment naming its source.
 
     Every rendering rule in the module docstring is applied here and only here,
-    so the same rows render the same list on every run. A rewrite whose name a
-    row of an earlier block answers is refused, naming it and both blocks; rows
-    of one block may share a name, as a name's two address families do.
+    so the same rows render the same list on every run. A rewrite or NXDOMAIN
+    whose name a row of an earlier block answers is refused, naming it and both
+    blocks; rows of one block may share a name (as a name's two address
+    families or split client scopes do), except an `Nxdomain` row, which stands
+    alone for its name. A CNAME rewrite whose target any `Rewrite` or `Nxdomain`
+    row in the list answers is also refused.
     """
     rendered = [HEADER]
-    answered: dict[str, tuple[int, str]] = {}
+    answered: dict[str, tuple[int, str, bool]] = {}
+    cnames: list[tuple[str, str, str]] = []
     for position, block in enumerate(blocks):
         rendered.append(f'! {block.source}')
         for row in block.rows:
-            if isinstance(row, Rewrite):
-                first, source = answered.setdefault(row.domain, (position, block.source))
-                if first != position:
-                    raise ValueError(
-                        f'{row.domain} is answered by two blocks, {source!r} and {block.source!r}: '
-                        'a name has one source'
-                    )
-                rendered.append(f'|{row.domain}^$dnsrewrite=NOERROR;{row.record_type};{row.answer}')
+            if isinstance(row, Rewrite | Nxdomain):
+                is_nxdomain = isinstance(row, Nxdomain)
+                existing = answered.get(row.domain)
+                if existing is not None:
+                    first, source, was_nxdomain = existing
+                    if first != position:
+                        raise ValueError(
+                            f'{row.domain} is answered by two blocks, {source!r} and {block.source!r}: '
+                            'a name has one source'
+                        )
+                    if is_nxdomain or was_nxdomain:
+                        raise ValueError(
+                            f'{row.domain} carries an NXDOMAIN rule beside another answer in {block.source!r}'
+                        )
+                else:
+                    answered[row.domain] = (position, block.source, is_nxdomain)
+                if isinstance(row, Nxdomain):
+                    rendered.append(f'|{row.domain}^$dnsrewrite=NXDOMAIN')
+                else:
+                    if isinstance(row.answer, str):
+                        cnames.append((row.domain, row.answer, block.source))
+                    rule = f'|{row.domain}^$dnsrewrite=NOERROR;{row.record_type};{row.answer}'
+                    if row.scope is not None:
+                        rule = f'{rule},{row.scope.render()}'
+                    rendered.append(rule)
             else:
                 rendered.extend(f'||{host}^$client={row.client["name"]}' for host in row.hosts)
+    for domain, target, source in cnames:
+        if target in answered:
+            _, target_source, _ = answered[target]
+            raise ValueError(
+                f'{domain} in {source!r} aliases {target}, which {target_source!r} already answers: '
+                "an instance resolves a CNAME's target upstream without applying its own rules again"
+            )
     return tuple(rendered)
 
 
@@ -183,11 +252,10 @@ def rewrites(exposures: Iterable[conventions.routes.Exposure]) -> tuple[Rewrite,
     Each row's home side decides its answer: a row on `lan` is rewritten to
     the LAN VIP and one on `media` to the media VIP, a `Route` in every zone
     it is published in and a `Passthrough` or a `PortRedirect` in the primary;
-    `Bare` adds the row's bare names (`conventions.routes.bare_names`): the
-    label, and the label under `DEVICE_PLANE_ZONE` for a client that resolves
-    a single label only under its search domain. Whichever name a client asks
-    for, it sends the name typed into it as its `Host`, and the LAN Gateway
-    redirects each bare name to the full one.
+    `Bare` adds the bare label and `<label>.h.ucw.phd`, which a client using
+    the home or tunnel search domain asks for (`host_names`). The client sends
+    the bare label as its `Host`, and `lan-gw` redirects that bare label to the
+    full name.
     A raw port's `Vip` rewrites its host in the primary to its Gateway's
     VIP, and a heard side has no host to rewrite. A name published nowhere
     else is rewritten all the same, since a home-only name resolves for a
@@ -248,11 +316,55 @@ def _answers(exposure: conventions.routes.Exposure) -> Iterable[tuple[tuple[str,
             continue
         yield from (((row.host, zone), vip) for zone in row.zones)
         if isinstance(row.lan, routes.Bare):
-            yield from (((name, None), vip) for name in routes.bare_names(row.host))
+            yield from (((name, None), vip) for name in host_names(row.host))
     for port in exposure.ports:
         for side, vip in ((port.lan, pool.default_vip), (port.media, pool.media_vip)):
             if isinstance(side, routes.Vip):
                 yield ((side.host, conventions.ZONE_PRIMARY), vip)
+
+
+def host_answer_rewrites(
+    domains: Iterable[str],
+    host: conventions.hosts.HostEntry,
+    *,
+    overlay_subnet: IPv4Network,
+) -> tuple[Rewrite, ...]:
+    """The rewrite rows that answer `domains` for one declared host.
+
+    A `Host` splits by asker network: outside `overlay_subnet` it answers with
+    its home IPv4 and ULA, and inside `overlay_subnet` it answers with its
+    overlay IPv4 alone (so AAAA returns empty `NOERROR`). A `FixedHost` answers
+    every client with its ordered IPv4 addresses unscoped.
+    """
+    emitted: list[Rewrite] = []
+    if isinstance(host, conventions.hosts.Host):
+        outside = ClientScope(overlay_subnet, negated=True)
+        inside = ClientScope(overlay_subnet)
+        for domain in domains:
+            emitted.append(Rewrite(domain=domain, answer=host.at.v4, scope=outside))
+            emitted.append(Rewrite(domain=domain, answer=host.at.v6, scope=outside))
+            emitted.append(Rewrite(domain=domain, answer=host.overlay.address, scope=inside))
+    else:
+        for domain in domains:
+            emitted.extend(Rewrite(domain=domain, answer=address) for address in host.addresses)
+    return tuple(emitted)
+
+
+def host_rewrites(
+    hosts: Iterable[conventions.hosts.HostEntry],
+    *,
+    overlay_subnet: IPv4Network,
+) -> tuple[Rewrite, ...]:
+    """The rewrites for every declared host, under both its bare label and `<label>.h.ucw.phd`."""
+    emitted: list[Rewrite] = []
+    for entry in conventions.hosts.validated(hosts):
+        emitted.extend(host_answer_rewrites(host_names(entry.label), entry, overlay_subnet=overlay_subnet))
+    return tuple(emitted)
+
+
+def reserved_nxdomain(labels: Iterable[str]) -> tuple[Nxdomain, ...]:
+    """`NXDOMAIN` rules for each reserved label, bare and under `HOSTS_ZONE`."""
+    return tuple(Nxdomain(name) for label in labels for name in host_names(label))
 
 
 def overlay_rewrites(roster: Iterable[conventions.overlay.RosterEntry]) -> tuple[Rewrite, ...]:
@@ -304,13 +416,13 @@ def legacy_vhost_rewrites(
 
     One rule per row, for its name under the zone. A row the proxy also
     answers bare gets two more: the label alone, for a client that asks for
-    it, and the label under `home.arpa`, for one that appends the device
-    plane's search domain first. Either way the client sends the bare label as
-    its `Host`, which the proxy's redirect answers. A rule leaves with its row
+    it, and the label under `HOSTS_ZONE`, for one that appends the search
+    domain first. Either way the client sends the bare label as its `Host`,
+    which the proxy's redirect answers. A rule leaves with its row
     (physical/gateway.md §1.5).
     """
     emitted: list[Rewrite] = []
     for row in legacy:
-        names = (row.host, row.label, f'{row.label}.{DEVICE_PLANE_ZONE}') if row.bare_name else (row.host,)
+        names = (row.host, *host_names(row.label)) if row.bare_name else (row.host,)
         emitted.extend(Rewrite(domain=name, answer=proxy.address) for name in names)
     return tuple(emitted)

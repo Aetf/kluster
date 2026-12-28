@@ -2,10 +2,9 @@
 
 A census by any reading — one row per record, read top to bottom, asserted on
 by tests — and one only the `dns` program decides and declares from, so it is
-data in this area rather than a convention (style/pulumi.md, dns.md §1). What
-is here is what has nothing to co-locate with: mail, site verifications,
-certificate authority authorization, the family zones, the fronts, the hosts
-the internet reaches by ssh, and the web origin: the apex of each zone an
+data in this area rather than a convention (style/pulumi.md, dns.md §1). What is here is what has nothing to co-locate with: mail, site verifications,
+certificate authority authorization, the family zones, the fronts, the declared
+hosts under `HOSTS_ZONE`, and the web origin: the apex of each zone an
 `Apex` row of the exposure census names, for which `apps` publishes nothing,
 and the parked zones' apex and `www`, which the legacy VPS answers.
 
@@ -289,17 +288,23 @@ def _home_front(anchors: AnchorAddresses) -> tuple[Record, ...]:
 #: Why a host's name is direct: ssh is dialed at the machine's own address,
 #: and the edge proxies no such port.
 HOST_UNPROXIED = "ssh is dialed at the machine's own address, on a port the edge does not proxy"
+#: Why a host's overlay record is direct: the edge cannot reach a private
+#: overlay address.
+OVERLAY_UNPROXIED = 'a private overlay address, which the edge cannot reach'
 
 
-def _hosts(anchors: AnchorAddresses) -> tuple[Record, ...]:
-    """The `AAAA` of each host the internet reaches by ssh, at the host's own name.
+def _hosts(anchors: AnchorAddresses, hosts: Iterable[conventions.hosts.HostEntry] | None = None) -> tuple[Record, ...]:
+    """The public records of declared hosts under `HOSTS_ZONE` in `ZONE_SHORT`.
 
-    The `A` beside it is the site gateway's to write, as at the home's front,
-    and is no record of this stack's (dns.md §2).
+    A host with `internet_ssh` publishes its `AAAA` from `anchors.hosts_v6`
+    (its `A` is the site gateway's to write, as at the home's front, and is no
+    record of this stack's; dns.md §2). Every other declared host publishes a
+    direct `A` record carrying its overlay address from
+    `conventions.overlay.ROSTER`.
     """
-    return tuple(
+    ssh_records = tuple(
         aaaa(
-            f'{host.label}.{conventions.hosts.HOST_LABEL}',
+            host.zone_label,
             address,
             ttl=conventions.ANCHOR_TTL,
             comment=f"{host.label}'s own address, for ssh from the internet",
@@ -307,6 +312,18 @@ def _hosts(anchors: AnchorAddresses) -> tuple[Record, ...]:
         )
         for host, address in anchors.hosts_v6.items()
     )
+    overlay_only = tuple(
+        a(
+            host.zone_label,
+            str(host.overlay.address),
+            ttl=conventions.ANCHOR_TTL,
+            comment=f"{host.label}'s overlay address",
+            unproxied=OVERLAY_UNPROXIED,
+        )
+        for host in conventions.hosts.validated(hosts)
+        if host.internet_ssh is None
+    )
+    return (*ssh_records, *overlay_only)
 
 
 #: Every record that belongs to no application, one row per block, with the
@@ -409,12 +426,15 @@ def _served_apex(front_records: Iterable[Record]) -> tuple[Record, ...]:
     )
 
 
-def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
+def blocks(
+    *, anchors: AnchorAddresses, hosts: Iterable[conventions.hosts.HostEntry] | None = None
+) -> tuple[Block, ...]:
     """The base census, with the blocks whose addresses the program supplies: the served apexes, the fronts and the hosts.
 
     The served apexes are those the exposure census's `Apex` rows name, so a
     row is what addresses its zones' apexes at the balancer, and no apex is
-    addressed there without one.
+    addressed there without one. `hosts` defaults to `conventions.hosts.HOSTS`
+    read at the call.
     """
     cluster_front = _cluster_front(anchors)
     return (
@@ -422,5 +442,5 @@ def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
         Block(conventions.routes.apex_zones(), _served_apex(cluster_front)),
         Block(conventions.PRIMARY_ONLY, cluster_front),
         Block((conventions.FRONT_HOME.zone,), _home_front(anchors)),
-        Block((conventions.ZONE_SHORT,), _hosts(anchors)),
+        Block((conventions.ZONE_SHORT,), _hosts(anchors, hosts)),
     )

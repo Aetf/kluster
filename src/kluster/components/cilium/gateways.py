@@ -21,13 +21,13 @@ on the Gateways whose entry says so:
 -   **An apex listener** for each zone an `Apex` names (`GatewayEntry.apexes`):
     HTTPS on the zone's own name, with the zone's certificate, which covers
     the apex beside the wildcard.
--   **A bare listener** for each bare name of a `Bare` row
-    (`GatewayEntry.bare_names`, `conventions.routes.bare_names`): plain HTTP
-    on the row's label, and on the label under the device plane's zone, where
-    the route the row emits redirects either name to the full one
-    (`kluster.components.apps.exposure.route`). The HTTP listener above
-    admits only the Gateways' own namespace, so a route an application
-    declares attaches here instead.
+-   **A bare listener** for each `Bare` row (`GatewayEntry.bare_names`):
+    plain HTTP on the row's bare label alone, where the route the row emits
+    redirects it to the full name (`kluster.components.apps.exposure.route`).
+    A client's search domain only resolves the IP while the browser sends
+    the bare label as `Host`. The HTTP listener above admits only the
+    Gateways' own namespace, so a route an application declares attaches here
+    instead.
 
 Every HTTPS listener names a host, and the operator turns those hosts into the
 server names of the listener's filter chain in Envoy (`toFilterChainMatch` in
@@ -85,7 +85,6 @@ from kluster.conventions.routes import (
     PortRedirect,
     Route,
     apex_zones,
-    bare_names,
     served_zones,
     unwrapped,
 )
@@ -174,10 +173,10 @@ def apex_listener(zone: str) -> str:
 
 
 def bare_listener(name: str) -> str:
-    """The name of the plain HTTP listener on one of a `Bare` row's names (`conventions.routes.bare_names`).
+    """The name of the plain HTTP listener on a `Bare` row's bare label.
 
-    Each bare name has one, where the row's route redirects it to the full
-    name: a name with none falls to the redirect off plain HTTP, which sends
+    Each bare label has one, where the row's route redirects it to the full
+    name: a label with none falls to the redirect off plain HTTP, which sends
     it over HTTPS to a name no certificate covers.
     """
     return f'http-{name}'
@@ -266,7 +265,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         for row in passthroughs(exposures):
             refuse_passthrough(row.host)
         self._apex_zones = apex_zones(exposures)
-        self._bare_names = tuple(name for label in bare_labels(exposures) for name in bare_names(label))
+        self._bare_labels = bare_labels(exposures)
 
         self.namespace = namespace(
             f'{name}-namespace', name=conventions.GATEWAY_NAMESPACE, opts=self.child_opts(depends_on=list(after))
@@ -375,13 +374,13 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         if entry.bare_names:
             listeners.extend(
                 crds.gateway.v1.GatewaySpecListenersArgs(
-                    name=bare_listener(name),
-                    hostname=name,
+                    name=bare_listener(label),
+                    hostname=label,
                     port=ports.http,
                     protocol='HTTP',
                     allowed_routes=from_labeled,
                 )
-                for name in self._bare_names
+                for label in self._bare_labels
             )
         listeners.append(
             crds.gateway.v1.GatewaySpecListenersArgs(

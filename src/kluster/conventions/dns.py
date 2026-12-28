@@ -5,11 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 ZONE_PRIMARY = 'unlimited-code.works'
-#: The shortest zone, and the one the retiring LAN names sit inside
-#: (`conventions.gateway.ZONE_LEGACY`). It has a name of its own because three
-#: declarations have to agree on it: that constant, the wildcard the gateway's
-#: proxy holds under it, and the scope of the token that buys the wildcard.
+#: The shortest zone, which holds the home site's front (`FRONT_HOME`), the
+#: hosts' zone (`HOSTS_ZONE`), and the retiring LAN names
+#: (`conventions.gateway.ZONE_LEGACY`). It has a name of its own because the
+#: declarations under it, the wildcard the gateway's proxy holds under it, and
+#: the scopes of the tokens that write to it have to agree on it.
 ZONE_SHORT = 'ucw.phd'
+
+#: The label the hosts' names sit under, in `ZONE_SHORT`: `<host>.h.ucw.phd`.
+HOST_LABEL = 'h'
+
+#: The hosts' zone (`h.ucw.phd`), where every home device's hostname lives:
+#: from the site gateway's leases by default, and from `conventions.hosts` for
+#: the declared hosts (declarative/dns.md §2).
+HOSTS_ZONE = f'{HOST_LABEL}.{ZONE_SHORT}'
 
 #: The primary alone: every route's default, the cluster's anchor and the
 #: legacy VPS's, and the overlay block. A public record is published in a zone only where a listener and a
@@ -32,9 +41,9 @@ WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 #: machine's catch-all rather than by anything of this installation's, and they
 #: retire with the machine; what each zone's apex then carries is the CAA set
 #: and nothing else (declarative/dns.md §2). No application is published in
-#: either. `ZONE_SHORT` is parked and holds the home site's front
-#: (`FRONT_HOME`) and the hosts' names (`hosts.Host`) besides, and it is the
-#: zone the gateway's proxy holds `*.lan.ucw.phd` under.
+#: either. `ZONE_SHORT` also holds the home site's front (`FRONT_HOME`), the
+#: hosts' zone (`HOSTS_ZONE`, `hosts.HOSTS`), and the retiring `*.lan.ucw.phd`
+#: names the gateway's proxy serves.
 PARKED_ZONES = ('peifeng.phd', ZONE_SHORT)
 
 #: The zone whose names something outside this installation serves: its mail,

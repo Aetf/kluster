@@ -5589,3 +5589,28 @@ def test_a_command_in_the_background_ends_when_it_is_stopped_and_says_how_it_end
     ended = tools.Background.start(said, env=BASE, cwd=tmp_path, log=tmp_path / 'ended.log')
     _ = ended.process.wait()
     assert ended.ended() == 'exit 3, why'
+
+
+def test_remote_homelab_reads_dial_the_declared_host_name(drill: Drill, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Off the homelab host, `_on_the_homelab_host` dials `conventions.hosts.HOMELAB.name` over ssh."""
+
+    class _RemoteSocket:
+        def __init__(self, *_: object, **__: object) -> None:
+            pass
+
+        def __enter__(self) -> _RemoteSocket:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def bind(self, _address: object) -> None:
+            raise OSError('Cannot assign requested address')
+
+    monkeypatch.setattr(steps.socket, 'socket', _RemoteSocket)
+
+    assert drill.run('0') == cli.DONE
+
+    (call,) = drill.stand.ran('ssh', 'lspci')
+    assert call.argv[-3:] == (conventions.hosts.HOMELAB.name, 'lspci', '-Dnvmmk')
+    assert call.argv[-3].endswith(f'.{conventions.HOSTS_ZONE}')

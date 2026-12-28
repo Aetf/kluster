@@ -14,6 +14,7 @@ an apex, because the rule list and the served apexes are functions of that state
 
 import re
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -34,8 +35,8 @@ from kluster.providers.adguard import configuration
 LB_ADDRESS = '203.0.113.10'
 LB_ADDRESS_V6 = '2001:db8::10'
 WORKER_GUA = '2001:db8:70::10'
-#: The names of the home a parked zone holds beside its web origin.
-HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.SSH_HOSTS)}
+#: The names of the home `ZONE_SHORT` holds beside its web origin.
+HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.HOSTS)}
 API_TOKEN = 'a-zones-token'
 
 ZONE = 'cloudflare:index/zone:Zone'
@@ -56,8 +57,12 @@ def _dynamic_type(cls: type[Any]) -> str:
 #: The resource one instance is configured through.
 CONFIGURATION = _dynamic_type(adguard.AdGuardConfiguration)
 
-#: A rewrite as the rule list renders one: its name and what it answers with.
-REWRITE_RULE = re.compile(r'\|(?P<name>[^|^]+)\^\$dnsrewrite=NOERROR;(?P<type>[A-Z]+);(?P<answer>\S+)')
+#: A rewrite as the rule list renders one: its name, record type, answer, and optional client scope.
+REWRITE_RULE = re.compile(
+    r'\|(?P<name>[^|^]+)\^\$dnsrewrite=NOERROR;(?P<type>[A-Z]+);(?P<answer>[^,\s]+)(?:,client=(?P<client>~?\S+))?'
+)
+#: An NXDOMAIN rule as the rule list renders one.
+NXDOMAIN_RULE = re.compile(r'\|(?P<name>[^|^]+)\^\$dnsrewrite=NXDOMAIN')
 #: A blocking rule, and the client it names.
 CLIENT_RULE = re.compile(r'\|\|[^^]+\^\$client=(?P<client>\S+)')
 #: A per-domain upstream line: the zone, and where its queries go.
@@ -212,10 +217,7 @@ def test_the_homes_front_answers_with_the_workers_own_address_and_no_ipv4_of_thi
 def test_each_host_the_internet_reaches_answers_with_its_own_address_and_no_ipv4_of_this_stacks(
     stack: AppliedPhysical,
 ) -> None:
-    """Each host's `AAAA` is that host's address, direct, since the edge would answer for the port; the `A` is the gateway's.
-
-    A host in the table with no `internet_ssh` gets no public record at all.
-    """
+    """Each ssh-reachable host publishes its `AAAA` direct (its `A` is the gateway's); every other declared host publishes its overlay `A` direct."""
     names = {host.name for host in invented_hosts.HOSTS}
     declared = [
         record
@@ -227,8 +229,14 @@ def test_each_host_the_internet_reaches_answers_with_its_own_address_and_no_ipv4
     assert {
         (record['name'], record['type'], record['content'], record['proxied'], record['ttl']) for record in declared
     } == {
-        (host.name, 'AAAA', invented_hosts.GUAS[host.label], False, conventions.ANCHOR_TTL)
-        for host in invented_hosts.SSH_HOSTS
+        *(
+            (host.name, 'AAAA', invented_hosts.GUAS[host.label], False, conventions.ANCHOR_TTL)
+            for host in invented_hosts.SSH_HOSTS
+        ),
+        *(
+            (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
+            for host in invented_hosts.OVERLAY_ONLY_HOSTS
+        ),
     }
 
 
@@ -330,12 +338,14 @@ def resource(stack: AppliedPhysical, resolver: conventions.gateway.BridgedServic
     return stack.inputs_of(f'{resolver.name}-configuration', CONFIGURATION)
 
 
-def answers(rules: list[str]) -> dict[str, set[tuple[str, str]]]:
-    """Every name a rule list rewrites, with the record types and answers it gives the name."""
+def answers(rules: Sequence[str]) -> dict[str, set[tuple[str, str]]]:
+    """Every name a rule list answers, with its rewrite record types/answers or `NXDOMAIN`."""
     found: dict[str, set[tuple[str, str]]] = {}
     for rule in rules:
         if match := REWRITE_RULE.fullmatch(rule):
             found.setdefault(match['name'], set()).add((match['type'], match['answer']))
+        elif match := NXDOMAIN_RULE.fullmatch(rule):
+            found.setdefault(match['name'], set()).add(('NXDOMAIN', ''))
     return found
 
 
@@ -491,22 +501,31 @@ def test_the_overlay_rows_reach_both_instances_while_no_app_declares_a_route(sta
 def test_no_cname_target_is_a_name_a_rule_answers(stack: AppliedPhysical) -> None:
     """An instance resolves a CNAME's target upstream without applying its own rules to it again.
 
-    A target that some rule answers would therefore resolve to the public or
-    the device plane's answer for that name, not to the rule's, and the alias
-    would point somewhere other than where the list says.
+    A target that some rule answers (whether a rewrite or an `NXDOMAIN`) would
+    therefore resolve to the public or the gateway resolver's answer for that
+    name, not to the rule's, and the alias would point somewhere other than
+    where the list says. Checked against both the mocked stack and the
+    real-census rule list from `resolver_configuration()`, so real declared
+    hosts, bare routes, and reserved labels are all verified.
     """
-    answered = answers(resource(stack, conventions.gateway.ADGUARD_ALICE)['rules'])
-    targets = {answer for given in answered.values() for typ, answer in given if typ == 'CNAME'}
+    from kluster.stacks import dns
 
-    assert targets, 'the list declares no alias; the pattern is what broke'
-    assert sorted(targets & set(answered)) == []
+    for rules in (
+        resource(stack, conventions.gateway.ADGUARD_ALICE)['rules'],
+        dns.resolver_configuration()['rules'],
+    ):
+        answered = answers(rules)
+        targets = {answer for given in answered.values() for typ, answer in given if typ == 'CNAME'}
+        assert targets, 'the list declares no alias; the pattern is what broke'
+        assert sorted(targets & set(answered)) == []
 
 
 def test_every_cname_target_is_under_a_zone_forwarded_to_the_gateway(stack: AppliedPhysical) -> None:
-    """The target is resolved upstream, and only the gateway's resolver answers the device plane.
+    """The target is resolved upstream, and only the gateway's resolver answers the hosts' zone.
 
     Read from what the DNS server is declared with, so a forwarded zone dropped
-    from the settings fails here and not when a client asks for `nas`.
+    from the settings fails here and not when a client asks for a transitional
+    name.
     """
     gateway = str(conventions.CONTAINER_VLAN.require_gateway())
     for resolver in conventions.gateway.RESOLVERS:
@@ -567,7 +586,38 @@ def test_the_rule_list_renders_what_the_derivation_renders(stack: AppliedPhysica
     rules = resource(stack, conventions.gateway.ADGUARD_ALICE)['rules']
 
     assert rules[0] == user_rules(())[0]
-    assert all(rule.startswith('! ') or REWRITE_RULE.fullmatch(rule) or CLIENT_RULE.fullmatch(rule) for rule in rules)
+    assert all(
+        rule.startswith('! ')
+        or REWRITE_RULE.fullmatch(rule)
+        or NXDOMAIN_RULE.fullmatch(rule)
+        or CLIENT_RULE.fullmatch(rule)
+        for rule in rules
+    )
+
+
+def test_the_rule_list_wires_declared_hosts_split_answers_wpad_and_transitional_names(stack: AppliedPhysical) -> None:
+    """Declared hosts, `nas`, `wpad` NXDOMAIN, and transitional rows all reach every resolver."""
+    subnet = str(conventions.overlay.SUBNET)
+    for resolver in conventions.gateway.RESOLVERS:
+        rules = resource(stack, resolver)['rules']
+        assert '|wpad^$dnsrewrite=NXDOMAIN' in rules, resolver.name
+        assert f'|wpad.{conventions.HOSTS_ZONE}^$dnsrewrite=NXDOMAIN' in rules, resolver.name
+        for host in invented_hosts.HOSTS:
+            for name in (host.label, host.name):
+                if isinstance(host, conventions.hosts.Host):
+                    assert f'|{name}^$dnsrewrite=NOERROR;A;{host.at.v4},client=~{subnet}' in rules
+                    assert f'|{name}^$dnsrewrite=NOERROR;AAAA;{host.at.v6},client=~{subnet}' in rules
+                    assert f'|{name}^$dnsrewrite=NOERROR;A;{host.overlay.address},client={subnet}' in rules
+                else:
+                    matching = [rule for rule in rules if rule.startswith(f'|{name}^$dnsrewrite=')]
+                    assert matching == [f'|{name}^$dnsrewrite=NOERROR;A;{addr}' for addr in host.addresses]
+        # `nas` and transitional declared-host rows answer directly, not as CNAMEs.
+        for name in ('nas', f'nas.{conventions.HOSTS_ZONE}', 'aetf-arch-homelab.home.arpa', 'nas.home.arpa'):
+            assert f'|{name}^$dnsrewrite=NOERROR;A;{conventions.hosts.HOMELAB.at.v4},client=~{subnet}' in rules
+            assert f'|{name}^$dnsrewrite=NOERROR;A;{conventions.hosts.HOMELAB.overlay.address},client={subnet}' in rules
+        assert [rule for rule in rules if rule.startswith('|dmse.home.arpa^$dnsrewrite=')] == [
+            f'|dmse.home.arpa^$dnsrewrite=NOERROR;A;{addr}' for addr in conventions.hosts.GATEWAY.addresses
+        ]
 
 
 def test_every_zone_and_record_is_signed_by_one_explicit_provider(stack: AppliedPhysical) -> None:

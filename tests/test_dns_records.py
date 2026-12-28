@@ -47,13 +47,13 @@ ANCHORS = base.AnchorAddresses(
     hosts_v6=invented_hosts.ADDRESSES,
 )
 
-#: The names of the home a parked zone holds beside its web origin.
-HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.SSH_HOSTS)}
+#: The names of the home `ZONE_SHORT` holds beside its web origin.
+HOME_NAMES = {conventions.FRONT_HOME.name, *(host.name for host in invented_hosts.HOSTS)}
 
 
 def _blocks() -> tuple[Block, ...]:
     """Everything the program declares from, in the order it composes it."""
-    return (*base.blocks(anchors=ANCHORS), *LEGACY)
+    return (*base.blocks(anchors=ANCHORS, hosts=invented_hosts.HOSTS), *LEGACY)
 
 
 def _records(zone: str) -> tuple[Record, ...]:
@@ -478,16 +478,40 @@ def _proxied_where_the_edge_cannot_reach(blocks: Iterable[Block]) -> list[str]:
 def test_a_record_whose_address_the_edge_cannot_reach_is_published_direct() -> None:
     """The edge cannot reach a private address, so proxying one publishes a name that answers nothing.
 
-    The overlay block is today's instance: its reason rests on its addresses,
-    which the census holds, so the relation is checked rather than left to
-    the reason's wording. It reads the addresses the census writes down: the
-    ones the program supplies are public addresses `physical` publishes, and
-    this module's stand-ins for them are documentation addresses.
+    The overlay block and the public overlay `A` records of hosts without
+    `internet_ssh` are today's instances: their reason rests on their
+    addresses, which the census holds, so the relation is checked rather than
+    left to the reason's wording. It reads the addresses the census writes
+    down: the ones the program supplies are public addresses `physical`
+    publishes, and this module's stand-ins for them are documentation
+    addresses.
     """
     census = (Block(('one.test',), (a('member.zt', '10.144.0.9'), a('public', '45.77.144.92'))),)
 
-    assert _proxied_where_the_edge_cannot_reach((*base.BASE_RECORDS, *LEGACY)) == []
+    host_blocks = tuple(block for block in base.blocks(anchors=ANCHORS) if block.zones == (conventions.ZONE_SHORT,))
+    assert _proxied_where_the_edge_cannot_reach((*base.BASE_RECORDS, *host_blocks, *LEGACY)) == []
     assert _proxied_where_the_edge_cannot_reach(census) == ['member.zt']
+
+
+def test_declared_hosts_publish_aaaa_when_ssh_reachable_and_overlay_a_otherwise() -> None:
+    """A host with `internet_ssh` publishes its global `AAAA`; every other declared host publishes its overlay `A` direct."""
+    host_names = {host.name for host in invented_hosts.HOSTS}
+    published = {
+        (record.fqdn(conventions.ZONE_SHORT), record.type, record.content, record.proxied, record.ttl)
+        for record in _records(conventions.ZONE_SHORT)
+        if record.fqdn(conventions.ZONE_SHORT) in host_names
+    }
+
+    assert published == {
+        *(
+            (host.name, 'AAAA', invented_hosts.GUAS[host.label], False, conventions.ANCHOR_TTL)
+            for host in invented_hosts.SSH_HOSTS
+        ),
+        *(
+            (host.name, 'A', str(host.overlay.address), False, conventions.ANCHOR_TTL)
+            for host in invented_hosts.OVERLAY_ONLY_HOSTS
+        ),
+    }
 
 
 def test_a_record_is_proxied_unless_it_says_why_not_and_only_where_the_proxy_can_front_it() -> None:

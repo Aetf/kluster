@@ -39,7 +39,6 @@ from kluster.conventions.routes import (
     Proxied,
     Route,
     Vip,
-    bare_names,
 )
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -154,7 +153,7 @@ def test_the_bare_label_redirects_to_the_name(declared: Recorder) -> None:
     (rule,) = bare['spec']['rules']
     (redirect,) = [it for it in rule['filters'] if it['type'] == 'RequestRedirect']
 
-    assert bare['spec']['hostnames'] == list(bare_names('gl-links'))
+    assert bare['spec']['hostnames'] == ['gl-links']
     assert redirect['requestRedirect']['hostname'] == f'gl-links.{conventions.ZONE_PRIMARY}'
 
 

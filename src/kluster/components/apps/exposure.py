@@ -100,7 +100,6 @@ from kluster.conventions.routes import (
     Route,
     SiteForward,
     Vip,
-    bare_names,
     public_names,
     unwrapped,
 )
@@ -443,8 +442,8 @@ def route(
     of that audience, whichever of them the row is on, and on no other, since
     the home has no gate (dns.md §5), so a gated name's home side is answered
     ungated. Every route that forwards a request without a gate removes the
-    portal's identity headers from it (`identity_stripped`). A `Bare` home side adds one more
-    route on `lan-gw`: the row's bare names (`bare_names`), each at that
+    portal's identity headers from it (`identity_stripped`). A `Bare` home side
+    adds one more route on `lan-gw`: the row's bare label alone, at that
     Gateway's plain HTTP listener for it (`bare_listener`), answered with a
     redirect to the name in the row's first zone over HTTPS, since a bare
     name has no certificate.
@@ -496,7 +495,6 @@ def route(
             opts=opts,
         )
     if isinstance(row.lan, Bare):
-        names = bare_names(row.host)
         _ = crds.gateway.v1.HTTPRoute(
             f'{resource_name}-bare',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-bare', namespace=namespace),
@@ -505,11 +503,10 @@ def route(
                     crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
                         name=conventions.GATEWAY_LAN,
                         namespace=conventions.GATEWAY_NAMESPACE,
-                        section_name=bare_listener(name),
+                        section_name=bare_listener(row.host),
                     )
-                    for name in names
                 ],
-                hostnames=list(names),
+                hostnames=[row.host],
                 rules=[
                     crds.gateway.v1.HTTPRouteSpecRulesArgs(
                         filters=[

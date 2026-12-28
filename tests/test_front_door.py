@@ -39,7 +39,6 @@ from k8s_base_installation import (
 )
 
 from kluster import conventions
-from kluster.conventions.routes import bare_names
 
 GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -193,7 +192,7 @@ def _http(gateway: dict[str, Any]) -> dict[str, Any]:
 
 
 def _bare(gateway: dict[str, Any]) -> list[dict[str, Any]]:
-    """The plain HTTP listeners on a bare name (`bare_names`)."""
+    """The plain HTTP listeners on a bare label (`Bare`)."""
     return [it for it in _protocol(gateway, 'HTTP') if 'hostname' in it]
 
 
@@ -448,11 +447,12 @@ async def test_a_census_holding_a_passthrough_is_refused_naming_it() -> None:
 
 
 def test_a_bare_listener_exists_exactly_for_each_name_of_each_bare_row(moved: Run) -> None:
-    """Plain HTTP on each of the row's bare names, on the Gateway at the VIP the names are rewritten to.
+    """Plain HTTP on each `Bare` row's bare label alone, on the Gateway at the VIP the name is rewritten to.
 
-    The resolvers answer a bare name at the LAN VIP (declarative/dns.md §3),
-    so a listener anywhere else answers for a name nobody brings there; a
-    `Route` whose `lan` is a plain rewrite asks for none either.
+    The resolvers answer the bare label and `<label>.h.ucw.phd` at the LAN VIP
+    (declarative/dns.md §3), while the browser sends the bare label as `Host`,
+    so `lan-gw` listens on that label alone; a `Route` whose `lan` is a plain
+    rewrite asks for none either.
     """
     vip = conventions.LAN_POOL.default_vip
     gateways = _gateways(moved)
@@ -460,9 +460,7 @@ def test_a_bare_listener_exists_exactly_for_each_name_of_each_bare_row(moved: Ru
     assert any(str(vip.v4) in _asked(gateway) for gateway in gateways.values())
     for name, gateway in gateways.items():
         labels = (*INSTALLED_BARE, BARE_LABEL) if str(vip.v4) in _asked(gateway) else ()
-        assert [listener['hostname'] for listener in _bare(gateway)] == [
-            bare for label in labels for bare in bare_names(label)
-        ], name
+        assert [listener['hostname'] for listener in _bare(gateway)] == list(labels), name
 
 
 def test_a_redirect_asks_no_gateway_for_a_listener(moved: Run) -> None:

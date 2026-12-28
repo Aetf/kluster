@@ -746,6 +746,11 @@ that does not exist. Each zone keeps the CAA set §4.4 leaves it, and nothing
 else. That is what `PARKED_ZONES` names: held, and not served, which dns.md
 states because the records alone do not carry it.
 
+> **Updated:** 2026-12-27. `ucw.phd` is no longer dark outside its CAA set: it
+> holds the home site's front (`home.front.ucw.phd`) and the declared hosts
+> under `*.h.ucw.phd` (`declarative/dns.md` §2). Its apex and `www` remain
+> unserved and still retire with the legacy VPS.
+
 --------------------------------------------------------------------------------
 
 ## 6. The route census

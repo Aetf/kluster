@@ -37,7 +37,11 @@ import pulumi_cloudflare as cloudflare
 
 from kluster import conventions
 from kluster.components.dns import base, resolver_settings
-from kluster.components.dns.aliases import ALIASES
+from kluster.components.dns.aliases import (
+    RESERVED_LABELS,
+    host_alias_rewrites,
+    transitional_rewrites,
+)
 from kluster.components.dns.blocklists import PS4_UPDATES, PS4_UPDATES_SOURCE
 from kluster.components.dns.legacy import LEGACY
 from kluster.components.dns.record import zone_records
@@ -45,8 +49,10 @@ from kluster.components.dns.resolver import ResolverConfiguration
 from kluster.components.dns.rewrites import (
     RuleBlock,
     gateway_rewrites,
+    host_rewrites,
     legacy_vhost_rewrites,
     overlay_rewrites,
+    reserved_nxdomain,
     rewrites,
 )
 from kluster.components.dns.zone import ManagedZone
@@ -115,12 +121,19 @@ def resolver_configuration() -> Configuration:
     so that a rehearsal against a throwaway instance declares exactly what
     this program does.
     """
+    overlay_subnet = conventions.overlay.SUBNET
     return resolver_settings.configuration(
         blocks=(
             RuleBlock(
                 'split-horizon exposures (conventions.routes.EXPOSURES)',
                 rewrites(conventions.routes.EXPOSURES.values()),
             ),
+            RuleBlock(
+                'declared hosts (conventions.hosts.HOSTS)',
+                host_rewrites(conventions.hosts.validated(), overlay_subnet=overlay_subnet),
+            ),
+            RuleBlock('host aliases (components.dns.aliases)', host_alias_rewrites(overlay_subnet=overlay_subnet)),
+            RuleBlock('reserved names (components.dns.aliases)', reserved_nxdomain(RESERVED_LABELS)),
             RuleBlock('overlay members (conventions.overlay.ROSTER)', overlay_rewrites(conventions.overlay.ROSTER)),
             RuleBlock(
                 "the gateway's own names, at its proxy (conventions.gateway)",
@@ -132,11 +145,19 @@ def resolver_configuration() -> Configuration:
                 'legacy names until their application migrates (conventions.gateway.LEGACY_VHOSTS)',
                 legacy_vhost_rewrites(conventions.gateway.LEGACY_VHOSTS, conventions.gateway.CADDY),
             ),
-            RuleBlock('aliases to device-plane names', ALIASES),
+            RuleBlock(
+                'transitional names retiring with home.arpa (components.dns.aliases)',
+                transitional_rewrites(
+                    conventions.routes.EXPOSURES.values(),
+                    conventions.gateway.LEGACY_VHOSTS,
+                    conventions.gateway.CADDY,
+                    overlay_subnet=overlay_subnet,
+                ),
+            ),
             RuleBlock(PS4_UPDATES_SOURCE, (PS4_UPDATES,)),
         ),
-        # The device plane and the site's reverse zones go to the gateway's
-        # own resolver (`resolver_settings.FORWARDED_ZONES`).
+        # The hosts' zone and the site's reverse zones go to the gateway's own
+        # resolver (`resolver_settings.FORWARDED_ZONES`).
         gateway=conventions.CONTAINER_VLAN.require_gateway(),
     )
 

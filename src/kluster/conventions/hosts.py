@@ -1,60 +1,174 @@
-"""The home's hosts, by the name a person dials them at (declarative/dns.md §2).
+"""The home's declared hosts, by the short label a person dials them at (declarative/dns.md §2, §3).
 
-A row says which machine a label is, and what of it the site gateway opens to
-the internet. Every device with a hostname has a name from its lease; a row is
-for what a lease cannot give.
+Every device with a hostname has a name under `HOSTS_ZONE` from its lease; a
+row here is for what a lease cannot give: a short label, an answer that needs
+no lease, an overlay address on the tunnel and away, or an opening from the
+internet. Two shapes carry a row so that illegal states cannot be written:
+
+-   `Host` is a machine on a home `SiteNetwork` whose answer splits by where
+    the asker is: its home addresses to LAN clients, its overlay address to
+    overlay clients, and — where `internet_ssh` is set — its global addresses
+    in public DNS rather than its overlay address. Only a `Host` carries
+    `internet_ssh`, so a host open to the internet always carries a `SiteHost`.
+-   `FixedHost` is a host whose home and tunnel answers are one ordered list
+    of IPv4 addresses with no split by asker, and whose public record carries
+    its overlay address. It carries no `internet_ssh`.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from ipaddress import IPv4Address
+from typing import ClassVar
 
-from kluster.conventions.dns import ZONE_SHORT
+from kluster.conventions.dns import HOST_LABEL, HOSTS_ZONE
+from kluster.conventions.gateway import CADDY
 from kluster.conventions.homelab import HOMELAB_HOST
-from kluster.conventions.site import SiteHost
+from kluster.conventions.overlay import MEMBER_HOMELAB, MEMBER_UDM, RosterEntry, member
+from kluster.conventions.site import CONTAINER_VLAN, HOME_ASSISTANT, SiteHost
 
-#: The label the hosts' names are under, in `ZONE_SHORT`: `<host>.h.ucw.phd`.
-HOST_LABEL = 'h'
+__all__ = (
+    'GATEWAY',
+    'HAOS',
+    'HOMELAB',
+    'HOSTS',
+    'FixedHost',
+    'Host',
+    'HostEntry',
+    'ssh_entries',
+    'validated',
+)
+
+#: A single lowercase DNS hostname label.
+_LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
+#: Ports a socket can bind to.
+_PORTS = range(1, 65536)
+
+
+def _refuse_label(label: str) -> None:
+    if not _LABEL.fullmatch(label):
+        raise ValueError(f'{label!r} is not a single lowercase DNS hostname label')
 
 
 @dataclass(frozen=True)
 class Host:
-    """A machine at home under a short label of its own."""
+    """A machine at home on a site network, answered by where the asker is."""
 
     label: str
     at: SiteHost
+    overlay: RosterEntry
+    """Its entry on the overlay roster, whose address answers overlay clients
+    and — where `internet_ssh` is `None` — public DNS."""
     internet_ssh: int | None = None
     """The port the internet reaches its ssh at, the same number at the home's
     addresses as on the host, which declares the gateway's openings and the
     name it keeps with it (physical/gateway.md §4.2 rule 10); `None` for a
-    host that is reached from home and over the overlay alone. What answers
-    the port, and whom it admits, is the host's own configuration
+    host reached from home and over the overlay alone. What answers the port,
+    and whom it admits, is the host's own configuration
     (physical/homelab-host.md §8)."""
+
+    def __post_init__(self) -> None:
+        _refuse_label(self.label)
+        if self.internet_ssh is not None and self.internet_ssh not in _PORTS:
+            raise ValueError(
+                f'host {self.label!r} sets internet_ssh to {self.internet_ssh}, which no socket listens on'
+            )
+
+    @property
+    def zone_label(self) -> str:
+        """The label relative to `ZONE_SHORT`: `<label>.h`."""
+        return f'{self.label}.{HOST_LABEL}'
 
     @property
     def name(self) -> str:
-        return f'{self.label}.{HOST_LABEL}.{ZONE_SHORT}'
+        return f'{self.label}.{HOSTS_ZONE}'
 
 
-HOSTS: tuple[Host, ...] = (
-    # 59901 is the host's main sshd, which the internet does not reach.
-    Host('homelab', at=HOMELAB_HOST, internet_ssh=59902),
+@dataclass(frozen=True)
+class FixedHost:
+    """A host whose home and tunnel answers are one ordered list of IPv4 addresses, with no split by asker."""
+
+    label: str
+    addresses: tuple[IPv4Address, ...]
+    """IPv4 addresses returned in this order to home and tunnelled clients alike."""
+    overlay: RosterEntry
+    """Its entry on the overlay roster, whose address answers public DNS."""
+    internet_ssh: ClassVar[None] = None
+
+    def __post_init__(self) -> None:
+        _refuse_label(self.label)
+        if not self.addresses:
+            raise ValueError(f'host {self.label!r} states no home address')
+        if len(set(self.addresses)) != len(self.addresses):
+            raise ValueError(f'host {self.label!r} repeats an address: {self.addresses}')
+
+    @property
+    def zone_label(self) -> str:
+        """The label relative to `ZONE_SHORT`: `<label>.h`."""
+        return f'{self.label}.{HOST_LABEL}'
+
+    @property
+    def name(self) -> str:
+        return f'{self.label}.{HOSTS_ZONE}'
+
+
+HostEntry = Host | FixedHost
+
+#: Each declared host is named individually as well as listed in `HOSTS`, so a
+#: declaration that means one machine binds to its entry rather than looking it
+#: up by string (rfc-002 §5.3).
+# 59901 is the host's main sshd, which the internet does not reach.
+HOMELAB = Host('homelab', at=HOMELAB_HOST, overlay=member(MEMBER_HOMELAB), internet_ssh=59902)
+HAOS = Host('haos', at=HOME_ASSISTANT, overlay=member('haos'))
+# The gateway's proxy answers plain HTTP with a redirect to the console; SSH
+# falls on to the device's own leg when the proxy refuses port 22
+# (declarative/dns.md §3, §4).
+GATEWAY = FixedHost(
+    'gw',
+    addresses=(CADDY.address, CONTAINER_VLAN.require_gateway()),
+    overlay=member(MEMBER_UDM),
 )
 
+HOSTS: tuple[HostEntry, ...] = (HOMELAB, HAOS, GATEWAY)
 
-def ssh_entries(hosts: Iterable[Host] | None = None) -> tuple[tuple[Host, int], ...]:
+
+def validated(hosts: Iterable[HostEntry] | None = None) -> tuple[HostEntry, ...]:
+    """Every entry of `hosts` or else of `HOSTS`, refusing duplicate labels or duplicate `internet_ssh` ports.
+
+    `HOSTS` is read at the call, so whatever table stands there then is the one
+    read.
+    """
+    table = HOSTS if hosts is None else tuple(hosts)
+    seen_labels: set[str] = set()
+    taken_ports: dict[int, str] = {}
+    for entry in table:
+        if entry.label in seen_labels:
+            raise ValueError(f'host label {entry.label!r} is declared twice')
+        seen_labels.add(entry.label)
+        if isinstance(entry, Host) and entry.internet_ssh is not None:
+            port = entry.internet_ssh
+            if port in taken_ports:
+                raise ValueError(
+                    f"{taken_ports[port]} and {entry.label} both take port {port} of the home's one IPv4 address"
+                )
+            taken_ports[port] = entry.label
+    return table
+
+
+def ssh_entries(hosts: Iterable[HostEntry] | None = None) -> tuple[tuple[Host, int], ...]:
     """Each host the internet reaches by ssh, of `hosts` or else of `HOSTS`, with the port; two on one port are refused.
 
     IPv4 gives the whole home one address, so the port is what tells one host
     from another there. `HOSTS` is read at the call, so whatever table stands
     there then is the one read.
     """
-    table = HOSTS if hosts is None else hosts
-    entries = tuple((host, host.internet_ssh) for host in table if host.internet_ssh is not None)
-    taken: dict[int, str] = {}
-    for host, port in entries:
-        if port in taken:
-            raise ValueError(f"{taken[port]} and {host.label} both take port {port} of the home's one IPv4 address")
-        taken[port] = host.label
-    return entries
+    return tuple(
+        (entry, entry.internet_ssh)
+        for entry in validated(hosts)
+        if isinstance(entry, Host) and entry.internet_ssh is not None
+    )
+
+
+_ = validated(HOSTS)

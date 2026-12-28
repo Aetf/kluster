@@ -60,10 +60,7 @@ ANCHOR_RECORDS = {
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-a': OUTPUTS.cluster_endpoint,
     f'{conventions.ZONE_PRIMARY}-{conventions.FRONT_CLUSTER.label}-aaaa': OUTPUTS.cluster_endpoint_v6,
     f'{conventions.FRONT_HOME.zone}-{conventions.FRONT_HOME.label}-aaaa': OUTPUTS.worker_gua,
-    **{
-        f'{conventions.ZONE_SHORT}-{host.label}.{conventions.hosts.HOST_LABEL}-aaaa': OUTPUTS.host_guas
-        for host in invented_hosts.SSH_HOSTS
-    },
+    **{f'{conventions.ZONE_SHORT}-{host.zone_label}-aaaa': OUTPUTS.host_guas for host in invented_hosts.SSH_HOSTS},
 }
 
 #: What a StackReference can read back in place of an IPv4 address: the value,
@@ -205,18 +202,21 @@ def test_no_record_is_declared_with_content_that_is_not_an_address(unapplied: Ru
 
 
 def test_the_overlay_block_is_the_whole_roster_and_waits_on_no_other_stack(unapplied: Run) -> None:
-    """The `*.zt` block is decided by code, names and addresses alike.
+    """The `*.zt` block and non-ssh host overlay records are decided by code, names and addresses alike.
 
-    The roster crosses as a module and carries both halves of every entry, so
-    an unapplied `physical` costs this block nothing — neither its shape nor
-    its contents. A program that read the members out of the stack reference
-    instead could declare nothing at all here.
+    The roster and host table cross as modules and carry both halves of every
+    entry, so an unapplied `physical` costs them nothing — neither their shape
+    nor their contents. A program that read the members out of the stack
+    reference instead could declare nothing at all here.
     """
     records = unapplied.records()
 
     for entry in conventions.overlay.ROSTER:
         name = f'{conventions.ZONE_PRIMARY}-{overlay_label(entry.name)}.{conventions.OVERLAY_LABEL}-a'
         assert records[name]['content'] == str(entry.address), entry.name
+    for host in invented_hosts.OVERLAY_ONLY_HOSTS:
+        name = f'{conventions.ZONE_SHORT}-{host.zone_label}-a'
+        assert records[name]['content'] == str(host.overlay.address), host.label
 
 
 def test_the_rest_of_the_census_is_declared_too(unapplied: Run) -> None:

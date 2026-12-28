@@ -420,8 +420,12 @@ declarative/physical.md §4.
     so a browser that is given the bare name ends at the name with a
     certificate. No certificate can cover a bare name, so over HTTPS the
     proxy refuses `gw` as it refuses any name it holds no certificate for.
-    The resolvers have no rule for `gw`, so the name leads to the proxy
-    only where a client dials the proxy's address itself.
+    The resolvers answer `gw` and `gw.h.ucw.phd` with the proxy's
+    address (`10.0.5.180`) first and the gateway's own container-VLAN
+    leg (`10.0.5.1`) second, on every client network (declarative/dns.md
+    §3): a browser dials the first address and lands on the proxy's
+    redirect to the console, while SSH receives an immediate refusal on
+    port 22 at the proxy and falls through to the gateway's shell.
 
     **The ACME account is named rather than found.** The proxy's
     configuration carries a contact address
@@ -1782,10 +1786,13 @@ the member's overlay address, and — for a device that minted its own
 identity — its node id.
 It lives in `conventions` rather than in one stack's data because two
 stacks decide from it and neither owns it: `physical` declares the
-membership from it and `dns` publishes the `*.zt` host block from it,
-one A record per entry (declarative/dns.md §2). A member is therefore
-admitted and named by the same declaration, and a device that leaves
-the overlay leaves both together.
+membership from it, `dns` publishes the `*.zt` host block from it, one
+A record per entry (declarative/dns.md §2), and `conventions.hosts`
+binds each declared host's overlay member from the same roster so `dns`
+derives overlay public `A` records and tunnel-scoped host rewrites
+without duplicating addresses. A member is therefore admitted and named
+by the same declaration, and a device that leaves the overlay leaves
+both together.
 
 **An entry is the whole of this program's admission**, which is what
 makes that tuple a census rather than a list. A node id is minted by
@@ -1979,7 +1986,11 @@ Under the tunnel a home machine that is itself a member — the homelab
 host, `haos` — is dialed at its overlay address. Dialed at its LAN
 address, the request goes through the gateway and the reply returns
 directly over that machine's own overlay interface, so the gateway sees
-half a flow. Every other flow the gateway forwards enters and leaves by
+half a flow. Alice and bob enforce this automatically for declared
+hosts (`homelab`, `haos`, and the alias `nas`, bare and under
+`h.ucw.phd`), answering clients in `10.144.0.0/16` with the host's
+overlay IPv4 alone instead of its home addresses (declarative/dns.md
+§3). Every other flow the gateway forwards enters and leaves by
 the same pair of interfaces in both directions, and arrives on the
 overlay interface from an overlay source, which a strict reverse-path
 check passes.
@@ -5503,8 +5514,9 @@ leg itself, and the controller stores the shape with the flag off (read
     leaves the reservation in force until it is cleared in the console,
     which is the step that goes with the row's removal. The console
     shows the client by the first label of
-    `conventions.homelab.HOMELAB_HOST_NAME`, the name the device plane
-    answers for the host. A reservation is keyed on the network object
+    `conventions.homelab.HOMELAB_HOST_NAME`, the host's DHCP hostname
+    (whose retiring `home.arpa` spelling stays as a transitional rewrite
+    until clients move to `homelab.h.ucw.phd`, declarative/dns.md §4). A reservation is keyed on the network object
     whose id the census records (`CONTROLLER_NETWORKS` in
     `components/gateway/unifi.py`, from
     `conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID`), looked up by that

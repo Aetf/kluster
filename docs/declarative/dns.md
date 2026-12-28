@@ -626,16 +626,27 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     rule's answer too, and every other device resolves the block
     through the public records.
 -   **`<host>.h.ucw.phd`** is a home host's own name, for a person who
-    dials the machine and not a service on it (`conventions.hosts`). Each host
-    the internet reaches by ssh answers in public DNS with the addresses that
-    lead to it (today `homelab.h.ucw.phd`). As at the home's
-    front, each record has one writer. The `AAAA` is this stack's, the host's
-    own global address, read from `physical`'s output `host_guas`. The `A` is
-    the site gateway's, and no program declares or imports it
-    (physical/gateway.md §4.2 rules 9 and 10). After a change of the home's
-    prefix the `AAAA` is stale until a deploy is approved, and the `A` still
-    leads in. Both are direct, since the edge proxies no such port. The
-    host's overlay address has a name of its own, under `*.zt`.
+    dials the machine and not a service on it. **Every device with a
+    hostname has a host name under `h.ucw.phd`, from its lease**, served
+    by the gateway's own resolver across the home networks in one
+    domain: the VLAN and the firewall separate the networks, and a
+    device that moves keeps its name (§4 item 1). **A row in
+    `conventions.hosts` is for what a lease cannot give**: a shorter
+    canonical label, split answers on the overlay, an ordered address
+    pair, or a public record. Each declared host the internet reaches by
+    ssh answers in public DNS with the addresses that lead to it (today
+    `homelab.h.ucw.phd`). As at the home's front, each record has one
+    writer. The `AAAA` is this stack's, the host's own global address,
+    read from `physical`'s output `host_guas`. The `A` is the site
+    gateway's, and no program declares or imports it (physical/gateway.md
+    §4.2 rules 9 and 10). After a change of the home's prefix the `AAAA`
+    is stale until a deploy is approved, and the `A` still leads in.
+    Both are direct, since the edge proxies no such port. Every other
+    declared host (today `haos.h.ucw.phd` and `gw.h.ucw.phd`) publishes
+    its overlay `A` record direct in `ucw.phd` (`conventions.overlay.ROSTER`),
+    so away from home without the full tunnel its name resolves to its
+    overlay address from public DNS. Every declared host keeps its
+    `*.zt` record beside it as an overlay roster member.
 -   **Apps are CNAMEs to a front**: `<app>.<zone>` → `kluster.front.…`,
     or the home's front for a row at it (§5), declared inside the app
     component. An address of the cluster's that moves touches the
@@ -695,8 +706,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     link that used to land on the primary's front page stops resolving
     rather than arriving somewhere else. peifeng.phd is
     held because a domain in hand is cheaper than a domain reacquired.
-    ucw.phd is in use besides: it holds the home site's front and the names
-    of the hosts the internet reaches by ssh (above), and the gateway's proxy
+    ucw.phd is in use besides: it holds the home site's front and the
+    declared hosts under `*.h.ucw.phd` (above), and the gateway's proxy
     holds `*.lan.ucw.phd` under it (§4), so its CAA is load-bearing for the
     gateway's renewals whatever its apex carries.
 -   **A record published direct says why, at its declaration.** Every
@@ -708,7 +719,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     not carry (the syncthing ports at `syncapi`), the home site's front,
     which is reached past the proxy (`library`), the hosts the internet
     reaches by ssh, an address the edge cannot reach (the
-    overlay block), and the anchors, each handing out an origin's address
+    overlay block and the overlay `A` records of declared hosts without
+    `internet_ssh`), and the anchors, each handing out an origin's address
     that the names aliased to it resolve through — a name is proxied when
     any record on its CNAME chain is, so a direct name is direct only
     while its anchor is. The zone component sends
@@ -722,9 +734,25 @@ never the cloud path. Which clients the rewrites steer is defined in
 architecture.md §3.4: those whose resolver is alice/bob for the name
 asked — every LAN lease, and an overlay member that holds the tunnel and
 applies its resolver, which is a home client by then (physical/gateway.md
-§2.7). There is one view: the overlay is a path into the home audience
-and not an audience of its own (architecture.md §3.3), so no rewrite
-answers an overlay client differently from a home one. The AdGuard pair
+§2.7). Service rewrites keep one home view: the overlay is a path into
+the home audience and not an audience of its own (architecture.md §3.3),
+so no service rewrite answers an overlay client differently from a home
+one. **A declared label wins over a device's own, and a host's name,
+alone among names, is answered by where the asker is.** Because a
+declared host (`homelab`, `haos`) is itself an overlay member, dialing
+its LAN address across the full tunnel creates an asymmetric flow
+through the gateway (physical/gateway.md §2.2). Alice and bob therefore
+split a declared host's answer on `conventions.overlay.SUBNET`: clients
+outside the overlay subnet (`client=~10.144.0.0/16`) receive the host's
+home IPv4 and ULA, and clients inside it (`client=10.144.0.0/16`)
+receive the host's overlay IPv4 alone (answering `AAAA` with an empty
+`NOERROR`). The exception is `gw`, which is the gateway itself: clients
+on every network receive the proxy's address (`10.0.5.180`) first and
+the gateway's own container-VLAN leg (`10.0.5.1`) second, so HTTP lands
+on the proxy's redirect to the console while SSH falls through to the
+gateway's shell (physical/gateway.md §1). Reserved labels (`wpad`,
+`wpad.h.ucw.phd`) are answered `NXDOMAIN` so no LAN or IoT device lease
+can claim them under `h.ucw.phd`. The AdGuard pair
 (alice/bob) lives on the UDM, and this stack declares each instance's
 whole configuration, the split-horizon rewrites among it.
 
@@ -773,28 +801,35 @@ whole configuration, the split-horizon rewrites among it.
     either instance is written by hand: every line of the list is
     rendered by `rewrites.user_rules`, a header saying the stack
     declares it and then each block under a comment naming its source —
-    the exposures' split-horizon rewrites, the overlay members (§2), the
+    the exposures' split-horizon rewrites, the declared hosts
+    (`conventions.hosts.HOSTS`), the permanent host aliases (`nas`),
+    the reserved names (`wpad`), the overlay members (§2), the
     gateway's own names at its proxy, the legacy names until their
-    application migrates (§4 item 3), the aliases to device-plane names
-    (§4 item 1), and the hosts one client may not resolve. Each
+    application migrates (§4 item 3), the transitional `home.arpa`
+    rows retiring with `home.arpa` (§4 item 1), and the hosts one
+    client may not resolve. Each
     instance's `AdGuardConfiguration` owns the list and replaces it in
     one request, so a line added, edited or reordered in the UI is
     drift. **A name is answered by one block**: the blocks come from
     different censuses and meet only in that rendering, which refuses a
-    name a second block answers too, whatever its answer. An instance
+    name a second block answers too, whatever its answer; an `Nxdomain`
+    row also refuses any sibling rule for its name within the same
+    block. An instance
     answers with every rewrite that matches, and a name with two sources
     would stay answered by one after the change that deletes the other:
     a cut that gives a route its `Bare` label and leaves the legacy row
     that answers the label at the proxy is refused rather than rendered.
-    A rewrite
+    A rewrite or `Nxdomain`
     takes the exact anchor, `|name^`, so a bare label answers for
-    itself and not for a top-level domain of its spelling; its record
-    type is its answer's; and no rule narrows the query type, so a
-    rewritten name answers every other type with an empty `NOERROR` and
-    no query for it leaves the instance. The **rewrite list**, the
-    instances' other mechanism, is not used: the declaration holds it
-    empty and switched off, a row added by hand is drift, and the list
-    is refused before it is written while such a row stands.
+    itself and not for a top-level domain of its spelling; a rewrite's
+    record type is its answer's, with `,client=<cidr>` or
+    `,client=~<cidr>` when the row carries a `ClientScope`; and no rule
+    narrows the query type, so a rewritten name answers every other type
+    with an empty `NOERROR` and no query for it leaves the instance. An
+    `Nxdomain` row renders `|name^$dnsrewrite=NXDOMAIN`. The **rewrite
+    list**, the instances' other mechanism, is not used: the declaration
+    holds it empty and switched off, a row added by hand is drift, and
+    the list is refused before it is written while such a row stands.
 -   **What stays undeclared, and why.** The statistics and the query
     log are what the instance measures (their settings are declared);
     TLS is unused, since caddy terminates TLS for the instances' names
@@ -852,11 +887,11 @@ whole configuration, the split-horizon rewrites among it.
     weaken that: an app's exposure is **plain data** in a module both
     stacks import (`kluster.conventions.routes`), so `apps` builds its
     routes from it and `dns` builds the rewrites from the same rows. A rewrite's
-    answer is an address, or a name on the device plane answered as a
-    CNAME, which the instance resolves through the gateway's own
-    resolver without applying its rules again: a target outside
-    `home.arpa` cannot be built, and no target may be a name a rule
-    answers. One edit, two stack diffs, both previewable — rather than
+    answer is an address, or a name under the hosts' zone (`h.ucw.phd`)
+    answered as a CNAME, which the instance resolves through the
+    gateway's own resolver without applying its rules again: a target
+    outside `h.ucw.phd` cannot be built, and no target may be a name a
+    rule answers. One edit, two stack diffs, both previewable — rather than
     one edit and a second stack to remember. LAN ULA AAAAs are
     emitted alongside, and the ULA has to answer, since a client may
     dial it first (architecture.md §1.3).
@@ -911,14 +946,27 @@ whole configuration, the split-horizon rewrites among it.
 LAN-side naming is absorbed into the same design, split by what each
 plane names:
 
-1.  **Device plane — `home.arpa` (main VLAN) and `iot.home.arpa` (IoT
-    VLAN)**: device hostnames, DHCP-derived and served by the UDM's
-    resolver as today. Inherently dynamic — not Pulumi-managed; any
-    *static* host entries that prove necessary go through the unifi
-    provider. An alias to a device's name (`nas`) is not a static
-    entry: it is a CNAME rewrite in the resolvers' rule list (§3), so
-    it follows the device across a new lease, and the resolvers forward
-    `home.arpa` to the UDM's resolver to answer its target.
+1.  **Hosts' zone — `h.ucw.phd`**: every device with a hostname on the
+    home networks gets `<hostname>.h.ucw.phd` from its DHCP lease,
+    served by the UDM's own resolver; alice and bob forward `h.ucw.phd`
+    to `10.0.5.1` (`resolver_settings.FORWARDED_ZONES`). One domain
+    covers the home networks: the VLAN and the firewall separate them,
+    and a device that moves keeps its name. Declared hosts
+    (`conventions.hosts`), permanent host aliases (`nas`), and reserved
+    labels (`wpad`) are answered by alice and bob ahead of forwarding
+    (§3): a declared label wins over a device's own, host aliases answer
+    directly as their target host (never by CNAME, since AdGuard
+    resolves CNAME targets upstream without re-applying its user rules),
+    and `wpad` answers `NXDOMAIN`. **A bare name means what
+    `<name>.h.ucw.phd` answers, at home and on the tunnel**: every
+    declared host, host alias, reserved label, bare route, and bare
+    legacy vhost is emitted under both `<label>` and `<label>.h.ucw.phd`,
+    so a client asking bare and a client appending the search domain
+    receive the same answer. Transitional rows keep retiring `home.arpa`
+    and `iot.home.arpa` names resolving while clients move to
+    `h.ucw.phd`: declared hosts' old names answer directly as their
+    target host, bare routes and bare legacy vhosts keep a `.home.arpa`
+    row, and undeclared devices CNAME to `<device>.h.ucw.phd`.
 2.  **Service plane — public-zone names, resolved via AdGuard**:
     every LAN-reachable service uses its *public* hostname
     (`<app>.<zone>`); AdGuard rewrites (§3) steer LAN clients to the
@@ -968,8 +1016,9 @@ plane names:
     migrates, like the archvps repointing. Until then each row of
     `conventions.gateway.LEGACY_VHOSTS` is answered by a rule in the
     resolvers' list (§3), its name under the zone at the proxy's
-    address, and the bare label with its `home.arpa` form beside it
-    where the proxy answers the bare label too; a rule leaves with its
+    address, and the bare label with its `h.ucw.phd` form beside it
+    where the proxy answers the bare label too (plus a transitional
+    `.home.arpa` row while `home.arpa` retires); a rule leaves with its
     row. A name under the zone with no row gets the public answer,
     NXDOMAIN, rather than reaching the proxy.
 4.  **Gateway-local TLS stays gateway-issued** (decided 2026-08-23).
@@ -1012,8 +1061,9 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > thread-dashboard, the doors, golinks, emailproxy and spoolman. Of
 > those, `ups`, `thread` and `go` are on `lan` alone, and so is
 > emailproxy's raw port, dialed at `imap`, so `dns` rewrites each name
-> to the `lan` VIP, and `go`'s bare label and its `home.arpa` form
-> beside it, which `lan-gw` redirects to the name; and `haos`, `spool` and the doors' `game` and
+> to the `lan` VIP, with the bare label `go` and `go.h.ucw.phd` beside
+> it (plus a transitional `go.home.arpa` row), and `lan-gw` redirects
+> the bare label to the full name; and `haos`, `spool` and the doors' `game` and
 > `games` are cut, so `apps` publishes their records and `dns` rewrites
 > `haos` and `spool` to the `media` VIP. Beside the waves' it wires the
 > memory service, whose one row, `memory`, no legacy record holds: it is
@@ -1175,13 +1225,13 @@ changing shape.
 **Every rewrite derives from the rows** (`rewrites.rewrites`, §3). A
 row by name with a home side is rewritten to that
 Gateway's VIP in each zone it is published in, and `Bare` adds the bare
-label and the label under `home.arpa`, the device plane's zone (§4 item
-1). A client that resolves a single label only under its search domain,
+label and the label under `h.ucw.phd`, the hosts' zone (§4 item
+1), plus a transitional `.home.arpa` row while `home.arpa` retires. A
+client that resolves a single label only under its search domain,
 as `systemd-resolved` does by default and Windows does over DNS, asks
-for the second. Whichever name a client asks for, it sends the name
-typed into it as its `Host`: the bare label where the label was typed,
-and the `home.arpa` form where that was. `lan-gw` has a plain HTTP
-listener on each, and redirects each once to the name over HTTPS. That
+for the `h.ucw.phd` spelling while still sending the bare label as its
+`Host`. `lan-gw` has a single plain HTTP listener on the bare label and
+redirects it once to the full name over HTTPS. That
 redirect's `Location` carries `:443`, as the Gateways' redirect off
 plain HTTP does, until the Cilium pin carries cilium/cilium#49888. A
 raw port's `Vip`
@@ -1216,7 +1266,7 @@ the census by eye — so an application publishing a name `dns` never
 rewrites cannot be written. From that it emits the coherent set: an
 `HTTPRoute` per Gateway each `Route` is on (`route`),
 the gate on `internet`'s alone, and a redirect for a bare name at
-`lan-gw`'s listeners for the label and its `home.arpa` form; an
+the bare-label listener of `lan-gw`; an
 `HTTPRoute` per Gateway each `PortRedirect` is on (`redirect_routes`),
 whose one rule redirects to its port, with no backend;
 an `HTTPRoute` at `internet-gw`'s apex listeners for an `Apex`;

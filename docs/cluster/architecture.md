@@ -427,7 +427,11 @@ The overlay's tunnel (§5.3) is a path: a household device that opens it
 from away is a `lan` client, with `lan`'s trust, reached at the same
 VIPs and answered by the same resolvers, and differs from one at home
 only in the path, a network-layer fact. So no row names the overlay, no
-Gateway or VIP is announced on it, and the resolvers keep one home view.
+Gateway or VIP is announced on it, and service rewrites keep one home
+view. Declared host names alone split by asker subnet, answering a
+tunnelled client with the host's overlay address so traffic to a host
+that is itself an overlay member does not cross the gateway
+asymmetrically (declarative/dns.md §3, physical/gateway.md §2.2).
 
 Envoy is Cilium's per-node DaemonSet, on every node, and Gateway
 traffic goes to the Envoy on the node it arrives at before any backend
@@ -535,7 +539,12 @@ both IP families (cluster-infra.md §2).
     [physical/gateway.md](../physical/gateway.md) §2.7. Everyone else
     resolves publicly and reaches the same service at the address the
     public record gives: a device on neither network, and a member that
-    has not opened the tunnel.
+    has not opened the tunnel. Declared host names under `h.ucw.phd`
+    (and bare) are the one exception to one home view: LAN clients
+    receive the host's home IPv4 and ULA, while clients in the overlay
+    subnet (`10.144.0.0/16`) receive the host's overlay IPv4 alone
+    (`gw` answers both with the proxy's address first and the gateway's
+    container-VLAN leg second; declarative/dns.md §3).
 
 ### 3.5 Egress Design
 

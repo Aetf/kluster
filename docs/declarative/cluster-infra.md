@@ -1473,8 +1473,8 @@ All decided behavior from architecture.md §3, expressed as config:
     the zone's own name with the zone's certificate, since the apex's
     record is the balancer's own addresses (dns.md §2); and a **bare
     listener** on `lan-gw` for each bare name of a `Bare` row, plain HTTP
-    on the label and on the label under the device plane's zone, where
-    the row's route redirects the bare name to the full one over HTTPS. Each admits routes from a namespace carrying the route label,
+    on the bare label alone, where the row's route redirects the bare name
+    to the full one over HTTPS. Each admits routes from a namespace carrying the route label,
     and a held row's listener stands while the legacy VPS holds its name,
     since its route attaches all the same. **A handshake that names no
     host is closed, on every Gateway**: every HTTPS listener names one,

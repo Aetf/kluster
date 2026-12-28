@@ -69,7 +69,7 @@ from kluster.components.dns import legacy as dns_legacy
 from kluster.components.dns import record as dns_record
 from kluster.components.dns.base import overlay_records
 from kluster.components.dns.record import Block, zone_records
-from kluster.components.dns.rewrites import gateway_rewrites, legacy_vhost_rewrites
+from kluster.components.dns.rewrites import gateway_rewrites, host_rewrites, legacy_vhost_rewrites
 from kluster.components.gateway import container
 from kluster.conventions import (
     backup,  # noqa: TID251 -- the census reads the module's namespace, not a name it declares
@@ -351,27 +351,29 @@ def test_every_name_the_rendered_caddyfile_serves_is_answered_at_the_proxy() -> 
     None of these names has a public record (dns.md §4), so the rule list both
     resolvers answer from is the only thing that makes them reach the proxy.
     Held from the rendered file, whose site blocks and bare-name redirects are
-    the side the rule list is not the source of, against what the gateway's
-    and the legacy derivations answer with: a derivation that dropped one of
-    the proxy's names leaves a vhost no client can reach. The gateway's bare
-    name is the exception: no rule answers it (physical/gateway.md §1).
+    the side the rule list is not the source of, against what the gateway's,
+    legacy and declared-host derivations answer with: a derivation that dropped
+    one of the proxy's names leaves a vhost no client can reach. For the
+    gateway's bare name, the proxy's address is first so a browser hits the
+    redirect before SSH falls through to the device's leg.
     """
     rendered = container.caddyfile(caddy())
     hosts = {*served(rendered), *re.findall(r'^http://(\S+) \{$', rendered, re.MULTILINE)}
     proxy = conventions.gateway.CADDY
-    answered = {
-        rewrite.domain: rewrite.answer
-        for rewrite in (
-            *gateway_rewrites(conventions.gateway.VHOST_CONTROLLER, conventions.gateway.RESOLVERS, proxy),
-            *legacy_vhost_rewrites(conventions.gateway.LEGACY_VHOSTS, proxy),
-        )
-    }
+    answered: dict[str, list[object]] = {}
+    for rewrite in (
+        *gateway_rewrites(conventions.gateway.VHOST_CONTROLLER, conventions.gateway.RESOLVERS, proxy),
+        *legacy_vhost_rewrites(conventions.gateway.LEGACY_VHOSTS, proxy),
+        *host_rewrites(conventions.hosts.validated(), overlay_subnet=conventions.overlay.SUBNET),
+    ):
+        answered.setdefault(rewrite.domain, []).append(rewrite.answer)
 
     assert conventions.gateway.VHOST_CONTROLLER in hosts, 'the render serves no controller; the pattern is what broke'
     bare_name = conventions.gateway.CONTROLLER_BARE_NAME
-    assert bare_name not in answered, 'a rule answers it now, so it is an exception no longer'
-    hosts -= {bare_name}
-    assert {host: answered.get(host) for host in hosts} == dict.fromkeys(hosts, proxy.address)
+    assert bare_name in hosts
+    assert answered[bare_name][0] == proxy.address
+    for host in hosts - {bare_name}:
+        assert answered.get(host) == [proxy.address], host
 
 
 def test_two_services_that_run_one_build_have_a_pin_each() -> None:
@@ -3781,3 +3783,34 @@ def test_a_connector_whose_redirects_the_census_spells_out_has_no_sealed_one() -
 
 def test_the_scope_a_secret_is_declared_at_is_the_one_values_are_sealed_at() -> None:
     assert lib_k8s.SealingScope is conventions.sealed.SealingScope
+
+
+def test_declared_hosts_carry_unique_labels_and_ports_and_belong_to_the_overlay_roster() -> None:
+    """Every declared host is on the overlay roster, and duplicate labels or bad inputs are refused."""
+    roster = set(conventions.overlay.ROSTER)
+    entries = conventions.hosts.validated()
+    assert entries
+    for entry in entries:
+        assert entry.overlay in roster, entry.label
+        assert entry.name == f'{entry.label}.{conventions.HOSTS_ZONE}'
+
+    first = invented_hosts.HOSTS[0]
+    duplicate = dataclasses.replace(invented_hosts.HOSTS[2], label=first.label)
+    with pytest.raises(ValueError, match=repr(first.label)):
+        _ = conventions.hosts.validated((first, duplicate))
+
+    with pytest.raises(ValueError, match='hostname label'):
+        _ = conventions.hosts.FixedHost(
+            'bad.label', addresses=(ipaddress.IPv4Address('192.0.2.1'),), overlay=first.overlay
+        )
+    with pytest.raises(ValueError, match='no home address'):
+        _ = conventions.hosts.FixedHost('empty', addresses=(), overlay=first.overlay)
+    with pytest.raises(ValueError, match='repeats an address'):
+        _ = conventions.hosts.FixedHost(
+            'dup',
+            addresses=(ipaddress.IPv4Address('192.0.2.1'), ipaddress.IPv4Address('192.0.2.1')),
+            overlay=first.overlay,
+        )
+    assert isinstance(first, conventions.hosts.Host)
+    with pytest.raises(ValueError, match='no socket listens on'):
+        _ = conventions.hosts.Host('badport', at=first.at, overlay=first.overlay, internet_ssh=0)

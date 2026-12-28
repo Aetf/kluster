@@ -1065,7 +1065,7 @@ def test_two_hosts_on_one_port_of_the_home_are_refused() -> None:
     """IPv4 gives the home one address, where the second forward of a port would never be reached."""
     first, second, *_ = invented_hosts.SSH_HOSTS
     assert first.internet_ssh is not None
-    other = conventions.hosts.Host('other', at=second.at, internet_ssh=first.internet_ssh)
+    other = conventions.hosts.Host('other', at=second.at, overlay=second.overlay, internet_ssh=first.internet_ssh)
 
     with pytest.raises(ValueError, match=f'{first.label} and other both take port {first.internet_ssh}'):
         _ = conventions.hosts.ssh_entries((first, other))
@@ -1165,7 +1165,7 @@ async def test_the_controller_credential_is_an_api_key_on_a_bounded_provider(moc
 
 @pytest.mark.asyncio
 async def test_an_empty_roll_declares_no_static_host() -> None:
-    """The device name plane is DHCP-derived; a static entry is an exception.
+    """The hosts' zone is DHCP-derived; a static entry is an exception.
 
     Every service is reached by its public name through the split-horizon
     rewrites, so a host entry here would be a second naming plane to keep in

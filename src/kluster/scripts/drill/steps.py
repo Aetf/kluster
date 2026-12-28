@@ -521,7 +521,15 @@ def _on_the_homelab_host(ctx: Context, *command: str, quiet: bool = False) -> Co
             # A socket binds to an address this machine holds, and to no other.
             probe.bind((str(conventions.HOMELAB_HOST.v4), 0))
         except OSError:
-            command = ('ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', conventions.HOMELAB_HOST_NAME, *command)
+            command = (
+                'ssh',
+                '-o',
+                'BatchMode=yes',
+                '-o',
+                'ConnectTimeout=10',
+                conventions.hosts.HOMELAB.name,
+                *command,
+            )
     return ctx.run(command, quiet=quiet)
 
 

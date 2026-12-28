@@ -10,22 +10,33 @@ each instance is `test_dns_stack.py`; how the provider writes it is
 
 import importlib
 import re
-from ipaddress import IPv4Address, IPv6Address
+from ipaddress import IPv4Address, IPv4Network, IPv6Address
 
 import pytest
 
 from kluster import conventions
+from kluster.components.dns.aliases import (
+    HOST_ALIASES,
+    RESERVED_LABELS,
+    TRANSITIONAL_DEVICE_CNAMES,
+    host_alias_rewrites,
+    transitional_rewrites,
+)
 from kluster.components.dns.base import overlay_records
 from kluster.components.dns.resolver_settings import UPSTREAMS, upstream_dns
 from kluster.components.dns.rewrites import (
     HEADER,
     Blocklist,
+    ClientScope,
+    Nxdomain,
     Rewrite,
     RuleBlock,
     blocklist_clients,
     gateway_rewrites,
+    host_rewrites,
     legacy_vhost_rewrites,
     overlay_rewrites,
+    reserved_nxdomain,
     rewrites,
     user_rules,
 )
@@ -119,7 +130,7 @@ def test_the_record_type_is_the_answers_and_no_rule_narrows_the_query_type() -> 
                 (
                     Rewrite(domain='photos.example.test', answer=IPv4Address('192.0.2.1')),
                     Rewrite(domain='photos.example.test', answer=IPv6Address('2001:db8::1')),
-                    Rewrite(domain='nas', answer='host.home.arpa'),
+                    Rewrite(domain='printer.home.arpa', answer='printer.h.ucw.phd'),
                 ),
             )
         ]
@@ -128,7 +139,7 @@ def test_the_record_type_is_the_answers_and_no_rule_narrows_the_query_type() -> 
     assert rendered[2:] == (
         '|photos.example.test^$dnsrewrite=NOERROR;A;192.0.2.1',
         '|photos.example.test^$dnsrewrite=NOERROR;AAAA;2001:db8::1',
-        '|nas^$dnsrewrite=NOERROR;CNAME;host.home.arpa',
+        '|printer.home.arpa^$dnsrewrite=NOERROR;CNAME;printer.h.ucw.phd',
     )
     assert not any('dnstype' in rule for rule in rendered)
 
@@ -187,16 +198,23 @@ def test_the_clients_are_the_ones_the_blocklist_rows_hold_each_once() -> None:
 
 @pytest.mark.parametrize(
     'answer',
-    ['host.example.test', 'home.arpa', 'host.home.arpa.example.test', 'Host.home.arpa', 'host home.arpa'],
+    [
+        'host.example.test',
+        'h.ucw.phd',
+        'host.home.arpa',
+        'host.h.ucw.phd.example.test',
+        'Host.h.ucw.phd',
+        'host h.ucw.phd',
+    ],
 )
-def test_a_cname_target_outside_the_device_plane_is_refused_at_construction(answer: str) -> None:
-    """An instance resolves a CNAME's target upstream, and only the gateway's resolver answers `home.arpa`."""
-    with pytest.raises(ValueError, match=rf'\bnas\b.*{re.escape(repr(answer))}'):
-        _ = Rewrite(domain='nas', answer=answer)
+def test_a_cname_target_outside_the_hosts_zone_is_refused_at_construction(answer: str) -> None:
+    """An instance resolves a CNAME's target upstream, and only the gateway's resolver answers `h.ucw.phd`."""
+    with pytest.raises(ValueError, match=rf'\bprinter\.home\.arpa\b.*{re.escape(repr(answer))}'):
+        _ = Rewrite(domain='printer.home.arpa', answer=answer)
 
 
-def test_a_cname_target_on_the_device_plane_is_built() -> None:
-    assert Rewrite(domain='nas', answer='host.iot.home.arpa').record_type == 'CNAME'
+def test_a_cname_target_under_the_hosts_zone_is_built() -> None:
+    assert Rewrite(domain='printer.home.arpa', answer='printer.h.ucw.phd').record_type == 'CNAME'
 
 
 @pytest.mark.parametrize('domain', ['tube^', 'two words', '', 'a..b', '-lead.test', 'tube$client=x'])
@@ -218,7 +236,7 @@ LEGACY_GO = RuleBlock(
         (
             conventions.gateway.LegacyVhost(
                 label='go',
-                upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8080),
+                upstream=conventions.gateway.PlainUpstream(host='192.0.2.10', port=8080),
                 bare_name=True,
             ),
         ),
@@ -242,23 +260,23 @@ def test_a_name_two_blocks_answer_is_refused(second: RuleBlock) -> None:
 
 
 def test_a_legacy_row_renders_its_name_at_the_proxy_and_a_bare_row_two_more() -> None:
-    """The bare label for a client that asks for it, and the label under `home.arpa` for one that appends it first."""
+    """The bare label for a client that asks for it, and the label under `h.ucw.phd` for one that appends the search domain first."""
     legacy = (
         conventions.gateway.LegacyVhost(
             label='tube',
-            upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8096),
+            upstream=conventions.gateway.PlainUpstream(host='192.0.2.10', port=8096),
             bare_name=True,
         ),
         conventions.gateway.LegacyVhost(
             label='seedwatch',
-            upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8490),
+            upstream=conventions.gateway.PlainUpstream(host='192.0.2.10', port=8490),
         ),
     )
 
     assert user_rules([RuleBlock('legacy', legacy_vhost_rewrites(legacy, PROXY))])[2:] == (
         '|tube.lan.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.80',
         '|tube^$dnsrewrite=NOERROR;A;192.0.2.80',
-        '|tube.home.arpa^$dnsrewrite=NOERROR;A;192.0.2.80',
+        '|tube.h.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.80',
         '|seedwatch.lan.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.80',
     )
 
@@ -290,11 +308,11 @@ def test_each_shape_is_rewritten_at_the_vip_of_the_gateway_it_sets() -> None:
 
     A row on `lan` is answered with the LAN VIP and one on `media` with the
     media VIP, in each zone the row is published in; a bare name adds the bare
-    label and the label under the device plane's zone, which a client that
-    resolves a single label only under its search domain asks for; a raw
-    port's VIP host is rewritten in the primary. A row on
-    `internet` alone, an apex, a heard side and a held row publish none, and
-    neither does a VIP host that a held row stands on.
+    label and the label under the hosts' zone, which a client that resolves a
+    single label only under its search domain asks for; a raw port's VIP host
+    is rewritten in the primary. A row on `internet` alone, an apex, a heard
+    side and a held row publish none, and neither does a VIP host that a held
+    row stands on.
 
     Each name is answered with both families of its VIP. AdGuard answers the
     other family of a rewritten name with an empty response rather than
@@ -336,7 +354,7 @@ def test_each_shape_is_rewritten_at_the_vip_of_the_gateway_it_sets() -> None:
         'tube.unlimited-code.works': MEDIA_VIP,
         'go.unlimited-code.works': LAN_VIP,
         'go': LAN_VIP,
-        'go.home.arpa': LAN_VIP,
+        'go.h.ucw.phd': LAN_VIP,
         'syncapi.unlimited-code.works': LAN_VIP,
         'relay.unlimited-code.works': MEDIA_VIP,
         'find.unlimited-code.works': MEDIA_VIP,
@@ -460,11 +478,197 @@ def test_the_package_does_not_shadow_this_module_with_the_function_it_holds() ->
 
 
 # --------------------------------------------------------------------------
+# Declared hosts, reserved names, host aliases, and transitional rows.
+
+
+def test_a_declared_host_splits_answers_by_asker_subnet_and_a_fixed_host_answers_ordered_unscoped() -> None:
+    """A `Host` answers home IPv4+ULA outside the overlay subnet and overlay IPv4 inside it; a `FixedHost` answers ordered unscoped."""
+    subnet = IPv4Network('10.144.0.0/16')
+    split = conventions.hosts.Host(
+        'box',
+        at=conventions.SiteHost(
+            network=conventions.SERVER_LAN,
+            v4=conventions.SERVER_LAN.v4[201],
+            mac='02:00:5e:00:00:a1',
+        ),
+        overlay=conventions.overlay.EnrolledMember(
+            name='Box',
+            node_id='0000000001',
+            address=IPv4Address('10.144.201.1'),
+            role=conventions.overlay.Role.INFRA,
+        ),
+    )
+    fixed = conventions.hosts.FixedHost(
+        'edge',
+        addresses=(IPv4Address('192.0.2.180'), IPv4Address('192.0.2.1')),
+        overlay=conventions.overlay.EnrolledMember(
+            name='Edge',
+            node_id='0000000002',
+            address=IPv4Address('10.144.202.2'),
+            role=conventions.overlay.Role.INFRA,
+        ),
+    )
+
+    rendered = user_rules([RuleBlock('hosts', host_rewrites((split, fixed), overlay_subnet=subnet))])[2:]
+
+    assert rendered == (
+        f'|box^$dnsrewrite=NOERROR;A;{split.at.v4},client=~10.144.0.0/16',
+        f'|box^$dnsrewrite=NOERROR;AAAA;{split.at.v6},client=~10.144.0.0/16',
+        '|box^$dnsrewrite=NOERROR;A;10.144.201.1,client=10.144.0.0/16',
+        f'|box.h.ucw.phd^$dnsrewrite=NOERROR;A;{split.at.v4},client=~10.144.0.0/16',
+        f'|box.h.ucw.phd^$dnsrewrite=NOERROR;AAAA;{split.at.v6},client=~10.144.0.0/16',
+        '|box.h.ucw.phd^$dnsrewrite=NOERROR;A;10.144.201.1,client=10.144.0.0/16',
+        '|edge^$dnsrewrite=NOERROR;A;192.0.2.180',
+        '|edge^$dnsrewrite=NOERROR;A;192.0.2.1',
+        '|edge.h.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.180',
+        '|edge.h.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.1',
+    )
+
+
+def test_reserved_labels_render_nxdomain_and_refuse_any_other_rule_for_their_name() -> None:
+    """Reserved labels render `NXDOMAIN` bare and under `h.ucw.phd`, and refuse a sibling or cross-block rewrite."""
+    rendered = user_rules([RuleBlock('reserved', reserved_nxdomain(RESERVED_LABELS))])[2:]
+
+    assert '|wpad^$dnsrewrite=NXDOMAIN' in rendered
+    assert '|wpad.h.ucw.phd^$dnsrewrite=NXDOMAIN' in rendered
+
+    with pytest.raises(ValueError, match=r'\bwpad\b'):
+        _ = user_rules(
+            [
+                RuleBlock(
+                    'mixed',
+                    (
+                        Nxdomain('wpad'),
+                        Rewrite(
+                            domain='wpad',
+                            answer=IPv4Address('192.0.2.1'),
+                            scope=ClientScope(IPv4Network('10.144.0.0/16')),
+                        ),
+                    ),
+                )
+            ]
+        )
+
+    with pytest.raises(ValueError, match=r'\bwpad\b.*reserved.*other'):
+        _ = user_rules(
+            [
+                RuleBlock('reserved', (Nxdomain('wpad'),)),
+                RuleBlock('other', (Rewrite(domain='wpad', answer=IPv4Address('192.0.2.1')),)),
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    'blocks',
+    [
+        (
+            RuleBlock('hosts', (Rewrite(domain='homelab.h.ucw.phd', answer=IPv4Address('192.0.2.10')),)),
+            RuleBlock('transitional', (Rewrite(domain='old.home.arpa', answer='homelab.h.ucw.phd'),)),
+        ),
+        (
+            RuleBlock('transitional', (Rewrite(domain='old.home.arpa', answer='homelab.h.ucw.phd'),)),
+            RuleBlock('hosts', (Rewrite(domain='homelab.h.ucw.phd', answer=IPv4Address('192.0.2.10')),)),
+        ),
+        (
+            RuleBlock('reserved', (Nxdomain('wpad.h.ucw.phd'),)),
+            RuleBlock('transitional', (Rewrite(domain='old.home.arpa', answer='wpad.h.ucw.phd'),)),
+        ),
+    ],
+    ids=['rewrite-before-cname', 'rewrite-after-cname', 'nxdomain-target'],
+)
+def test_a_cname_targeting_a_name_another_rule_answers_is_refused(blocks: tuple[RuleBlock, ...]) -> None:
+    """An instance resolves a CNAME's target upstream without re-applying user rules, so targeting any answered name is refused."""
+    with pytest.raises(ValueError, match=r'\bold\.home\.arpa\b.*\b(homelab|wpad)\.h\.ucw\.phd\b'):
+        _ = user_rules(blocks)
+
+
+def test_host_aliases_answer_directly_as_their_target_host_not_by_cname() -> None:
+    """Host aliases emit direct split answers for bare and `h.ucw.phd` names, never CNAMEs."""
+    subnet = IPv4Network('10.144.0.0/16')
+    rows = host_alias_rewrites(overlay_subnet=subnet)
+
+    assert rows
+    assert all(row.record_type != 'CNAME' for row in rows)
+    by_domain: dict[str, list[Rewrite]] = {}
+    for row in rows:
+        by_domain.setdefault(row.domain, []).append(row)
+    for label, target in HOST_ALIASES:
+        assert isinstance(target, conventions.hosts.Host)
+        for domain in (label, f'{label}.{conventions.HOSTS_ZONE}'):
+            assert by_domain[domain] == [
+                Rewrite(domain=domain, answer=target.at.v4, scope=ClientScope(subnet, negated=True)),
+                Rewrite(domain=domain, answer=target.at.v6, scope=ClientScope(subnet, negated=True)),
+                Rewrite(domain=domain, answer=target.overlay.address, scope=ClientScope(subnet)),
+            ]
+
+
+def test_transitional_rewrites_keep_retiring_names_split_for_hosts_vip_for_bare_and_cname_for_devices() -> None:
+    """Retiring `home.arpa` names answer directly for declared hosts, at LAN VIP for unheld bare routes, at the proxy for bare legacy vhosts, and by CNAME for undeclared devices."""
+    subnet = IPv4Network('10.144.0.0/16')
+    exposures = [
+        Exposure(routes=(Route('go', lan=BARE),)),
+        Exposure(routes=(Held(Route('holdme', lan=BARE)),)),
+    ]
+    legacy = (
+        conventions.gateway.LegacyVhost(
+            label='tube',
+            upstream=conventions.gateway.PlainUpstream(host='192.0.2.10', port=8096),
+            bare_name=True,
+        ),
+        conventions.gateway.LegacyVhost(
+            label='plain',
+            upstream=conventions.gateway.PlainUpstream(host='192.0.2.10', port=8097),
+        ),
+    )
+
+    rows = transitional_rewrites(exposures, legacy, PROXY, overlay_subnet=subnet)
+    by_domain: dict[str, list[Rewrite]] = {}
+    for row in rows:
+        by_domain.setdefault(row.domain, []).append(row)
+
+    # Declared-host old names answer directly (split or dual-A), never CNAME.
+    assert by_domain['aetf-arch-homelab.home.arpa'] == [
+        Rewrite(
+            domain='aetf-arch-homelab.home.arpa',
+            answer=conventions.hosts.HOMELAB.at.v4,
+            scope=ClientScope(subnet, negated=True),
+        ),
+        Rewrite(
+            domain='aetf-arch-homelab.home.arpa',
+            answer=conventions.hosts.HOMELAB.at.v6,
+            scope=ClientScope(subnet, negated=True),
+        ),
+        Rewrite(
+            domain='aetf-arch-homelab.home.arpa',
+            answer=conventions.hosts.HOMELAB.overlay.address,
+            scope=ClientScope(subnet),
+        ),
+    ]
+    assert [str(row.answer) for row in by_domain['dmse.home.arpa']] == [
+        str(address) for address in conventions.hosts.GATEWAY.addresses
+    ]
+    assert all(row.scope is None for row in by_domain['dmse.home.arpa'])
+
+    # Unheld bare route gets `<label>.home.arpa` at LAN VIP (both families); held does not.
+    assert [str(row.answer) for row in by_domain['go.home.arpa']] == list(LAN_VIP)
+    assert 'holdme.home.arpa' not in by_domain
+
+    # Bare legacy vhost gets `<label>.home.arpa` at proxy; non-bare does not.
+    assert by_domain['tube.home.arpa'] == [Rewrite(domain='tube.home.arpa', answer=PROXY.address)]
+    assert 'plain.home.arpa' not in by_domain
+
+    # Undeclared devices CNAME into `h.ucw.phd`.
+    for entry in TRANSITIONAL_DEVICE_CNAMES:
+        assert by_domain[entry.domain] == [entry]
+        assert entry.record_type == 'CNAME'
+
+
+# --------------------------------------------------------------------------
 # The upstream list.
 
 
 def test_the_upstream_list_carries_a_comment_above_each_group_as_the_instances_hold_it() -> None:
-    """The device plane's line, the reverse zones' lines and the public upstreams, each right under one comment.
+    """The hosts' zone's line, the reverse zones' lines and the public upstreams, each right under one comment.
 
     The instance keeps `#` lines in the list and reports them back, so a
     declaration without them would rewrite the list on the first apply and
@@ -472,7 +676,7 @@ def test_the_upstream_list_carries_a_comment_above_each_group_as_the_instances_h
     comments say is the instances' wording, which the drill compares; what is
     held here is where they sit.
     """
-    upstreams = upstream_dns(forwarded_zones=('home.arpa', '10.in-addr.arpa'), gateway=IPv4Address('192.0.2.1'))
+    upstreams = upstream_dns(forwarded_zones=('h.ucw.phd', '10.in-addr.arpa'), gateway=IPv4Address('192.0.2.1'))
 
     groups: list[list[str]] = []
     for line in upstreams:
@@ -482,4 +686,4 @@ def test_the_upstream_list_carries_a_comment_above_each_group_as_the_instances_h
             assert groups, f'{line!r} comes ahead of every comment'
             groups[-1].append(line)
 
-    assert groups == [['[/home.arpa/]192.0.2.1'], ['[/10.in-addr.arpa/]192.0.2.1'], list(UPSTREAMS)]
+    assert groups == [['[/h.ucw.phd/]192.0.2.1'], ['[/10.in-addr.arpa/]192.0.2.1'], list(UPSTREAMS)]

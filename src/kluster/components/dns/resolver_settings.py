@@ -39,12 +39,12 @@ __all__ = (
     'ACCESS',
     'BLOCKED_SERVICES',
     'BOOTSTRAP',
-    'DEVICE_PLANE_COMMENT',
     'DNS_PORT',
     'FILTERING',
     'FILTERS',
     'FILTER_INTERVAL',
     'FORWARDED_ZONES',
+    'HOSTS_ZONE_COMMENT',
     'LISTEN',
     'PARENTAL',
     'QUERYLOG',
@@ -75,12 +75,12 @@ LISTEN: Listen = {
 UPSTREAMS = ('tls://dns.quad9.net', 'tls://dns.google', 'tls://one.one.one.one')
 
 #: The zones every instance forwards to the gateway's own resolver instead: the
-#: device plane, whose names that resolver derives from its leases (dns.md §4
-#: item 1), and the reverse zones of the private ranges every network of this
-#: site is numbered from. No public resolver answers any of them, so an
-#: instance that sent them to `UPSTREAMS` would answer no device's name and no
-#: site address's pointer.
-FORWARDED_ZONES = ('home.arpa', '10.in-addr.arpa', '168.192.in-addr.arpa')
+#: hosts' zone (`h.ucw.phd`), whose undeclared names that resolver derives from
+#: its leases (dns.md §4 item 1), and the reverse zones of the private ranges
+#: every network of this site is numbered from. No public resolver answers any
+#: of them, so an instance that sent them to `UPSTREAMS` would answer no
+#: device's name and no site address's pointer.
+FORWARDED_ZONES = (conventions.HOSTS_ZONE, '10.in-addr.arpa', '168.192.in-addr.arpa')
 
 #: The plain resolvers the upstreams' own names are looked up through.
 BOOTSTRAP = ('9.9.9.10', '149.112.112.10', '2620:fe::10', '2620:fe::fe:10')
@@ -168,21 +168,21 @@ STATS: StatsConfig = {'enabled': True, 'interval': 90 * _DAY, 'ignored': [], 'ig
 
 
 #: The comment lines of the upstream list, as the instances hold them: one
-#: above the device plane's line, one above the reverse zones' lines, one above
+#: above the hosts' zone line, one above the reverse zones' lines, one above
 #: `UPSTREAMS`. The instance keeps a `#` line in the list and reports it back,
 #: so they are declared like any other line of it.
-DEVICE_PLANE_COMMENT = '# Forward .home.arpa queries to the DMSE'
+HOSTS_ZONE_COMMENT = f'# Forward .{conventions.HOSTS_ZONE} queries to the DMSE'
 REVERSE_ZONES_COMMENT = '# Forward Reverse DNS (IP-to-Name) for 10.x.x.x'
 UPSTREAMS_COMMENT = '# Global DNS servers on the Internet'
 
 
 def upstream_dns(*, forwarded_zones: Sequence[str], gateway: IPv4Address) -> list[str]:
-    """The forwarded zones to the gateway's resolver, the device plane's first, then every other name to `UPSTREAMS`."""
+    """The forwarded zones to the gateway's resolver, the hosts' zone first, then every other name to `UPSTREAMS`."""
     forwards = {zone: f'[/{zone}/]{gateway}' for zone in forwarded_zones}
     reverse = [line for zone, line in forwards.items() if zone.endswith('.in-addr.arpa')]
-    device_plane = [line for zone, line in forwards.items() if not zone.endswith('.in-addr.arpa')]
+    hosts_zone = [line for zone, line in forwards.items() if not zone.endswith('.in-addr.arpa')]
     return [
-        *((DEVICE_PLANE_COMMENT, *device_plane) if device_plane else ()),
+        *((HOSTS_ZONE_COMMENT, *hosts_zone) if hosts_zone else ()),
         *((REVERSE_ZONES_COMMENT, *reverse) if reverse else ()),
         UPSTREAMS_COMMENT,
         *UPSTREAMS,

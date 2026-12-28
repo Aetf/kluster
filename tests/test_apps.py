@@ -66,7 +66,6 @@ from kluster.conventions.routes import (
     Route,
     SiteForward,
     Vip,
-    bare_names,
 )
 from kluster.lib.k8s import (
     UNCONSTRAINED,
@@ -297,18 +296,16 @@ def test_the_gate_copies_the_portals_identity_headers_and_nothing_else(exposed: 
 
 
 def test_each_bare_name_redirects_at_lan_gws_listener_for_it_to_the_full_name(exposed: Recorder) -> None:
-    """Each of the label's bare names is answered on plain HTTP, where it arrives, with a redirect to the name over HTTPS."""
+    """The bare label alone is answered on plain HTTP, where it arrives, with a redirect to the full name over HTTPS."""
     routes = {it['metadata']['name']: it for it in in_namespace(exposed, HTTP_ROUTE, 'links')}
-    names = list(bare_names('links'))
-    (bare,) = [it for it in routes.values() if it['spec']['hostnames'] == names]
+    (bare,) = [it for it in routes.values() if it['spec']['hostnames'] == ['links']]
 
     assert bare['spec']['parentRefs'] == [
         {
             'name': conventions.GATEWAY_LAN,
             'namespace': conventions.GATEWAY_NAMESPACE,
-            'sectionName': bare_listener(name),
+            'sectionName': bare_listener('links'),
         }
-        for name in names
     ]
     (rule,) = bare['spec']['rules']
     assert 'backendRefs' not in rule

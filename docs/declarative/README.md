@@ -71,7 +71,9 @@ Tables here have several readers each: `physical` admits overlay
 members by the roster while `dns` publishes the `*.zt` host block from
 the same roster, `physical` opens the home's firewall and keeps the `A`
 for each host the internet reaches by ssh (`conventions/hosts.py`) while
-`dns` publishes its `AAAA`, and both `apps` and `dns` read the route census
+`dns` publishes every declared host's public record (`AAAA` for
+ssh-reachable hosts, direct overlay `A` for the rest) and its
+split-horizon rules, and both `apps` and `dns` read the route census
 (`conventions/routes.py`) — so each is stated once rather than imported
 across a package boundary. A script counts as a reader because it can
 import `conventions` and `lib` and nothing else (AGENTS.md's import
