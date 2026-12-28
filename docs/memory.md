@@ -2,85 +2,93 @@
 
 Every agent the operator uses shares one directory of notes,
 `Notes/Claude/` in the vault, and each reads and writes it. An agent on
-a machine that syncs the vault works on the files themselves. Any other
-goes through the memory service, a remote MCP server at the address
-below, which it signs in to through the portal.
-
-For an agent that goes through the service, §2 connects Claude,
-Antigravity or Gemini, and §3 adds a connector for anything else. For
-one that works on the files, read §8. Why the service has the
-shape it has is in
+a machine that syncs the vault works on the files themselves (§8). Any
+other goes through the memory service, a remote MCP server it signs in
+to through the portal: §2 connects a surface that already has a row in
+`conventions.sso.CONNECTORS`, and §3 adds a row for one that does not.
+Why the service has the shape it has is in
 [declarative/workloads.md](declarative/workloads.md) §4 ("Resource
 server"), and what a connector can reach is in
 [threat-model.md](threat-model.md) §2.10.
 
-## 1. The values to paste
+## 1. Where the connection values come from
 
-| What the surface asks for | Value | Where it is set |
-| --- | --- | --- |
-| Server address, also called MCP server URL | `https://memory.unlimited-code.works/mcp` | `conventions.sso.audience`, from the `memhub` row of `conventions.routes.EXPOSURES` |
-| Client identifier | the connector's name: `claude`, `antigravity` or `gemini` | `conventions.sso.CONNECTORS` |
-| Client secret | shown once by the command of §2.1 | kept nowhere; one that is lost is drawn again |
-| Scopes | `openid offline_access` | `SCOPES` in `kluster.components.apps.memhub.server` |
-| Issuer | `https://auth.unlimited-code.works` | `conventions.sso.issuer`, from the `authelia` row of `conventions.routes.EXPOSURES` |
-| Authorization endpoint | `https://auth.unlimited-code.works/api/oidc/authorization` | the portal's discovery document |
-| Token endpoint | `https://auth.unlimited-code.works/api/oidc/token` | the portal's discovery document |
-| Token endpoint authentication | Claude and Gemini: `client_secret_post`; Antigravity: `client_secret_basic` | `token_endpoint_auth` of the connector's row |
+Most surfaces ask only for the server address, the client identifier and
+the client secret, all three printed by the command of §2.1. Surfaces
+that ask for OAuth metadata by hand read it from the code or from the
+live discovery endpoints:
+
+| What the surface asks for | Source |
+| --- | --- |
+| Server address (MCP server URL) | printed by §2.1; derived by `conventions.sso.audience` from the `MEMORY_APPLICATION` row of `conventions.routes.EXPOSURES` |
+| Client identifier | printed by §2.1; `Connector.name` in `conventions.sso.CONNECTORS` |
+| Client secret | shown once by §2.1 and kept nowhere; one that is lost is drawn again |
+| Scopes | `SCOPES` in `kluster.components.apps.memhub.server`, also advertised in the service's `401` challenge and protected-resource metadata |
+| Token endpoint authentication | `Connector.token_endpoint_auth` on the surface's row in `conventions.sso.CONNECTORS` |
+| Issuer and OIDC endpoints | `conventions.sso.issuer` and the portal's discovery document |
 
 **Paste the server address exactly, with no slash at its end.** The
-route answers `/mcp` and not `/mcp/`, and a token is good for that one
-spelling of the address.
+route answers at the exact path `conventions.sso.MCP_PATH`, and a token
+is good for that one spelling of the address.
 
-Most surfaces ask for the address, the identifier and the secret alone.
-They find the rest by themselves, from the answer the service gives a
-call that carries no token. To see that answer, from anywhere:
+To inspect what the service and the portal advertise live, substitute
+the server address and issuer from above:
 
-    curl -si -X POST https://memory.unlimited-code.works/mcp
-    curl -s https://memory.unlimited-code.works/.well-known/oauth-protected-resource/mcp
-    curl -s https://auth.unlimited-code.works/.well-known/openid-configuration
-
-The first is a `401` whose `www-authenticate` header names the second
-address. The second names the issuer. The third is the portal's
-discovery document, which lists every endpoint of the portal.
+    curl -si -X POST <server address>
+    curl -s <protected-resource metadata URL from the 401 www-authenticate header>
+    curl -s <issuer>/.well-known/openid-configuration
 
 ## 2. Connect a surface that has a connector
 
-Claude, Antigravity and Gemini have a row in `conventions.sso.CONNECTORS`
-already, so nothing in the code changes. Each takes the same three
-steps: draw the secret and paste it, merge what the command wrote, then
-sign in. A surface in use keeps working through a deploy, unless its own
-secret was drawn again.
+A surface that already has a row in `conventions.sso.CONNECTORS` needs
+no code change. Each takes the same three steps: draw the secret and
+paste it, merge what the command wrote, then sign in. A surface in use
+keeps working through a deploy, unless its own secret was drawn again.
 
-**The account you sign in with has to be in the group `memory-users`.**
-That is done once for a person, not for each connector. Add the group to
-the account's `groups` in the portal's users file as
-[operations.md](operations.md) §10.3 says ("An account signs an agent
-surface in to the memory service"), whose commands also show that the
-portal read the file. Run them with the `--kubeconfig` of §2.2. Then sign
-out of the portal and in again: a browser that is signed in already keeps
-the groups its session last read.
+**The account you sign in with must belong to the group named in
+`conventions.sso.CONNECTORS`.** That is done once for a person, not for
+each connector. Add the group to the account's `groups` in the portal's
+users file as [operations.md](operations.md) §10.3 says ("An account
+signs an agent surface in to the memory service"), whose commands also
+show that the portal read the file. Run them with the `--kubeconfig` of
+§2.2. Then sign out of the portal and in again: a browser that is signed
+in already keeps the groups its session last read.
 
 ### 2.1 Draw the secret
 
 Have the surface's settings open first, since the secret is shown once.
-Gemini has one value more to record before the merge (§2.5).
 
-Run the command at a terminal, from the root of a checkout of `main`, on
-a machine that holds `.credentials/` and names the kit in
-`$KLUSTER_KDBX` ([README](../README.md), "Working on it"). Give it the
-name of the surface you connect, here `claude`:
+Run the command at a terminal, from the root of a checkout of `main`
+(or from the branch when adding a new row in §3), on a machine that
+holds `.credentials/` and names the kit in `$KLUSTER_KDBX`
+([README](../README.md), "Working on it"), substituting the row's
+`name` from `conventions.sso.CONNECTORS`:
 
-    mise x uv -- uv run credentials derived connector-secrets generate --only claude
+    mise x uv -- uv run credentials derived connector-secrets generate --only <connector>
 
 It prints the server address, the identifier and the secret, and writes a
-digest of the secret, sealed, into `Pulumi.apps.yaml`. Paste the three
-into the surface, then clear the terminal, with what it has scrolled past.
+digest of the secret, sealed, into `Pulumi.apps.yaml`. Paste them into
+the surface, then clear the terminal, with what it has scrolled past.
 
 **A connector has one secret, and drawing it again replaces it
 everywhere.** The command warns where one is drawn already. That is what
-you want when the secret is lost, or for one more machine that runs
-Antigravity: paste the new secret in every place that held the old one.
-To back out, restore `Pulumi.apps.yaml` before it is committed.
+you want when the secret is lost, or for one more machine running a
+local client such as Antigravity: paste the new secret in every place
+that held the old one. To back out, restore `Pulumi.apps.yaml` before it
+is committed.
+
+**For a row whose `redirects` is `Redirects.SEALED`, seal its redirect
+address too** before merging `Pulumi.apps.yaml`. Copy the address where
+the vendor's settings show it; where the vendor saves nothing before
+sign-in, keep its settings open until the deploy finishes (§2.2):
+
+    mise x uv -- uv run credentials derived connector-secrets record-redirect <connector>
+
+Where the settings do not show the address, run the command first and
+follow what it prints: open browser developer tools at **Network** with
+**Preserve log** (**Persist Logs** in Firefox) on, and start the
+sign-in. The portal refuses it; give the command the full URL of the
+request to the portal's authorization endpoint.
 
 ### 2.2 Merge it, and wait for the deploy
 
@@ -112,7 +120,7 @@ and not with an API key.
 3.  For the sign-in choose **OAuth**, or **Sign in now**. For the OAuth
     client choose **Your own OAuth client** (**Use your own OAuth
     client** in the other form of the dialog), even where another choice
-    is marked **Detected**. Enter the identifier `claude` and the secret,
+    is marked **Detected**. Enter the identifier and secret from §2.1,
     and click **Add**.
 4.  After the deploy, click **Connect** and sign in.
 
@@ -129,14 +137,15 @@ The App, the CLI and the IDE on one machine share a file,
 `~/.gemini/config/mcp_config.json`. Each machine has its own copy, and
 each copy holds the same secret.
 
-1.  Add the server to the file, beside any that are there:
+1.  Add the server to the file, beside any that are there, using the
+    values from §2.1:
 
         {
           "mcpServers": {
             "memory": {
-              "serverUrl": "https://memory.unlimited-code.works/mcp",
+              "serverUrl": "<server address>",
               "oauth": {
-                "clientId": "antigravity",
+                "clientId": "<client identifier>",
                 "clientSecret": "<the secret>"
               }
             }
@@ -151,8 +160,8 @@ each copy holds the same secret.
 4.  The browser ends on a page that shows a code. Copy it back into the
     CLI or the App.
 
-Remote agents sign in at an address of their own, which the row holds
-too, and take the same three values.
+Remote agents sign in at their own callback address in the row and take
+the same server address, identifier and secret.
 
 Vendor's page:
 [Model Context Protocol](https://antigravity.google/docs/mcp).
@@ -163,42 +172,60 @@ Google offers custom apps to a personal account in the United States,
 in English, with **History** on. A custom app is added on the web and
 then works in the mobile app too.
 
-**Gemini takes a redirect address too.** Google makes a new one each
-time the app is added, and the portal accepts only the one it was told.
-So an app added again needs a new secret and its new address.
+**Gemini issues a fresh redirect address per app.** Adding the app again
+requires a new secret and sealing its new redirect address.
 
-1.  Draw the secret (§2.1):
-
-        mise x uv -- uv run credentials derived connector-secrets generate --only gemini
-
+1.  Draw the secret (§2.1).
 2.  At [gemini.google.com](https://gemini.google.com), open
-    **Settings**, then **Connected Apps**. Where it is not there, it is
-    under **Personal Intelligence**. Under **Custom apps**, choose to add
-    a custom app, and enter the server address. Beside **Advanced
-    features**, click **Show more**, and enter the identifier `gemini`
-    and the secret.
+    **Settings**, then **Connected Apps** (or **Personal Intelligence**).
+    Under **Custom apps**, choose to add a custom app, enter the server
+    address, expand **Advanced features** (**Show more**), and enter the
+    identifier and secret from §2.1.
 3.  Copy the redirect URI with the button the dialog has for it. Do not
     click **Next** yet, and keep the dialog open until step 6: the app is
     not saved, so closing the dialog loses the secret and the address. A
     new dialog makes a new address, so start again from step 1.
-4.  Seal the address. The command asks for it and does not echo it:
-
-        mise x uv -- uv run credentials derived connector-secrets record-redirect gemini
-
-5.  Merge `Pulumi.apps.yaml`, which now has the digest and the address,
-    and wait for the deploy (§2.2).
+4.  Seal the address with `record-redirect` (§2.1).
+5.  Merge `Pulumi.apps.yaml`, which now holds the digest and the
+    address, and wait for the deploy (§2.2).
 6.  Click **Next** in the dialog and sign in.
 
 In a chat, enter `@` and select the app: Gemini does not load it by
 itself. It also asks for a confirmation before each write.
 
-The address names a connector of the operator's, and this repository is
-public, so it goes into no commit, issue or pull request in the clear.
+The redirect address names a connector of the operator's, and this
+repository is public, so it goes into no commit, issue or pull request
+in the clear.
 
 Vendor's page:
 [Connect & manage custom apps](https://support.google.com/gemini/answer/17209137).
 
-### 2.6 See that it works
+### 2.6 ChatGPT
+
+1.  Open [ChatGPT Plugins](https://chatgpt.com/plugins), select **Add**,
+    then **Add custom MCP server**.
+2.  Enter a name such as `memory`, choose **Server URL**, and paste the
+    server address from §2.1.
+3.  For **Authentication**, choose **OAuth**, open **Advanced OAuth
+    settings**, select a pre-registered OAuth client, and enter the
+    identifier and secret from §2.1 (and the scopes from
+    `kluster.components.apps.memhub.server.SCOPES` if the form asks for
+    them).
+4.  Review the risk warning and select **I understand and want to
+    continue**.
+5.  After the deploy (§2.2), select **Create as a plugin**, complete the
+    sign-in, and install the resulting plugin from your personal
+    plugins.
+
+In a chat, enter `@` and select the plugin. Write calls prompt for
+confirmation by default.
+
+Vendor's pages:
+[Add custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server)
+and
+[Authentication](https://developers.openai.com/plugins/build/auth).
+
+### 2.7 See that it works
 
 Give the surface its standing instructions first (§5). Then ask it, in a
 new conversation:
@@ -219,79 +246,40 @@ writes that line itself, from the token.
 to do instead with one that cannot.
 
 1.  **Find two facts in the vendor's documentation**: the redirect
-    address it sends the browser back to, also called callback URL, and
-    whether it sends the client secret in the form body
-    (`client_secret_post`) or in the `Authorization` header
-    (`client_secret_basic`). Where the second is not documented, start
-    with `client_secret_post`. A wrong guess fails at the sign-in, and the
-    portal's log then names the method the surface used (§7).
+    address it sends the browser back to (callback URL), and whether it
+    sends the client secret in the form body (`client_secret_post`) or
+    in the `Authorization` header (`client_secret_basic`). Where the
+    second is not documented, start with `client_secret_post`; a wrong
+    guess fails at sign-in and the portal's log names the method the
+    surface used (§7).
 
 2.  **Add the row**, on a branch, to `CONNECTORS` in
-    `src/kluster/conventions/sso.py`:
+    `src/kluster/conventions/sso.py` following `Connector`'s contract
+    there. List every fixed redirect address the vendor names, or use
+    `Redirects.SEALED` where the vendor issues a per-connector address.
+    Record any vendor-specific setup, instruction, removal or
+    tool-refresh steps in §2, §5, §6 and §7 here.
 
-        Connector(
-            'example',
-            MEMORY_APPLICATION,
-            redirects=('https://vendor.example/oauth/callback',),
-            policy=_MEMORY_USERS,
-            token_endpoint_auth=TokenEndpointAuth.POST,
-        ),
+3.  **Draw the secret from this branch** (§2.1), and paste it into the
+    vendor's settings as it is shown. The command reads `CONNECTORS`
+    from the checkout it runs in, so running it on `main` before the row
+    is merged fails with `invalid choice`. For a row with
+    `Redirects.SEALED`, seal its redirect address from this branch too
+    (§2.1).
 
-    The name is the client identifier and the `source` of the notes the
-    surface writes: lower-case words joined by `-`, used by no other
-    connector and by no application in `CLIENTS`. List every redirect
-    address the vendor names, each whole and exactly as written there.
-    Where the vendor makes an address for each connector, as Google does,
-    write `redirects=Redirects.SEALED` instead, and step 4 records it.
-
-3.  **Run the tests.** Those that read the row follow the census, so none
-    needs an edit. Those that run the portal's image are skipped where
-    there is no `podman`:
+4.  **Run the tests** once `Pulumi.apps.yaml` holds the new digest
+    (tests that run the portal's image skip where there is no `podman`):
 
         timeout 3600 mise x uv -- uv run pytest
 
-    In the same change, name the vendor in
-    [threat-model.md](threat-model.md) §2.6 where it is a new one, and
-    give the surface a section beside §2.3 to §2.5 here, and its name in
-    the opening lines of this page and of §2, in the rows of §1, and in the
-    lists of §5, §6 and §7.
-
-4.  **Draw the secret from this branch**, and paste it into the vendor's
-    settings as it is shown:
-
-        mise x uv -- uv run credentials derived connector-secrets generate --only example
-
-    The command knows the connectors of the checkout it runs in. On
-    `main`, before the row is merged, it answers `invalid choice:
-    'example'`.
-
-    **For a row with `Redirects.SEALED`, record the address too**, on this
-    branch. Copy it where the vendor's settings show it. Where the vendor
-    saves nothing before the sign-in, as Gemini does, keep its settings
-    open until step 7. This takes the address:
-
-        mise x uv -- uv run credentials derived connector-secrets record-redirect example
-
-    Where the settings do not show it, the request that starts the
-    sign-in carries it. Run the command first, and read what it prints
-    before you paste: it says what has to be on before the sign-in, and
-    what to do with an address too long for the terminal. Then open the
-    browser's developer tools at **Network**, turn on **Preserve log**
-    (**Persist Logs** in Firefox), and start the sign-in. The portal
-    refuses it. Give the command the whole address of the request to
-    `https://auth.unlimited-code.works/api/oidc/authorization`.
-
-5.  **Commit the row and `Pulumi.apps.yaml` together**, in one pull
-    request. The portal reads a digest for every row, so a row without
-    its digest stops the `apps` stack. Such a pull request passes its
-    tests, but its `preview (apps)` job fails with:
-
-        sealedSecrets["connector-secrets"]["example-digest"] must be a non-empty string, and is NoneType
+5.  **Commit the row, the docs and `Pulumi.apps.yaml` together**, in one
+    pull request. The portal reads a digest for every row, so a row
+    without its digest fails `preview (apps)` and the sealing tests.
 
 6.  **Merge it when `preview (apps)` is green**, and wait for the deploy
     (§2.2).
 
-7.  **Sign in at the vendor**, and make the check of §2.6.
+7.  **Sign in at the vendor**, and make the check of §2.7.
 
 ## 4. What an agent must be able to do
 
@@ -309,14 +297,12 @@ That leaves some agents out:
 
 | Agent | What refuses it | What to do instead |
 | --- | --- | --- |
-| A program on a laptop whose redirect address is `http://localhost`, or a scheme of its own such as `app://` | `vendor_redirect_fault` in `conventions.sso` takes a whole `https` address alone | Sync the vault to the machine, and let it read the files (§8). Claude Code on a machine without the vault uses the connector of the claude.ai account (§2.3) |
-| One that takes only a fixed key or a header | `Tokens` in `kluster.components.apps.memhub.server` takes only an access token the portal signed, and that lasts an hour | Sync the vault |
-| One that insists on registering itself (Dynamic Client Registration, or a Client ID Metadata Document) | The portal registers the rows of `conventions.sso.CONNECTORS` and offers no registration | Look for an advanced setting that takes your own client. Without one, sync the vault |
-| One that takes an identifier and no secret | The portal registers every connector with a secret; `TokenEndpointAuth` has no other method | Sync the vault |
+| A program on a laptop whose redirect address is `http://localhost`, or a scheme of its own such as `app://` | `vendor_redirect_fault` in `conventions.sso` | Sync the vault to the machine, and let it read the files (§8). Claude Code on a machine without the vault uses the connector of the claude.ai account (§2.3) |
+| One that takes only a fixed key or a header | `Tokens` in `kluster.components.apps.memhub.server` accepts only short-lived portal access tokens (`CONNECTOR_ACCESS_TOKEN` in `kluster.components.apps.authelia`) | Sync the vault |
+| One that insists on registering itself (Dynamic Client Registration, or a Client ID Metadata Document) | The portal registers `conventions.sso.CONNECTORS` alone and offers no registration | Look for an advanced setting that takes your own client. Without one, sync the vault |
+| One that takes an identifier and no secret | Every connector is confidential (`TokenEndpointAuth`) | Sync the vault |
 | One that speaks only the older SSE transport, or only runs local servers | The service answers streamable HTTP alone | Sync the vault |
-| A job with no person to sign it in | The portal gives a connector no grant but the authorization code and the refresh token | Sync the vault to where it runs |
-
-What syncing the vault takes, and what the agent then does, is §8.
+| A job with no person to sign it in | A connector holds no grant other than authorization code and refresh token | Sync the vault to where it runs |
 
 ## 5. What to tell the agent
 
@@ -330,7 +316,7 @@ Paste this into the surface's standing instructions:
 > there is none. Use this memory only, and not a memory feature of your
 > own.
 
-Where that is:
+Where each vendor keeps standing instructions:
 
 -   Claude: **Settings**, the field for instructions to Claude
     ([personalization](https://support.claude.com/en/articles/10185728-understanding-claude-s-personalization-features)).
@@ -340,35 +326,13 @@ Where that is:
     Gemini**
     ([help](https://support.google.com/gemini/answer/16598406)). Name the
     app with `@` in the chat all the same.
+-   ChatGPT: **Settings**, **Personalization**, **Custom instructions**
+    ([custom instructions](https://help.openai.com/en/articles/8096356-chatgpt-custom-instructions)).
+    Select the plugin with `@` in the chat as well.
 
-The tools:
-
--   `bootstrap` returns the operator's rules, then the index of the
-    notes, `memory/MEMORY.md`, and the path, name and description of each
-    note the index does not lead to. The index leads to the notes it
-    links to, and to those that an entry note links to, which is a note
-    whose line there is marked `【入口`.
--   `search` finds the notes that hold every word of a query.
--   `read` returns one note whole, with its hash.
--   `write` creates a note, or replaces one whole when it is given the
-    hash `read` returned. A new note opens with front matter that has a
-    `name` and a `description`.
--   `edit` replaces one passage of a note, given the passage as it stands.
-    Another agent may have changed the rest of the note meanwhile, so the
-    answer gives no hash: `read` the note again before a `write` or a
-    `delete` of it.
--   `delete` takes a note away for good, given the hash `read` returned.
-    Its answer names the files that still link to the note. A wiki link
-    names a note by its name alone, so one of them may mean another note of
-    that name, and stays.
-
-The index is written like any other note. The answer to a `write` or an
-`edit` says what is left to do. Where nothing leads to the note, it is to
-give it a line in the index, or, for a rule every surface has to load, an
-import in the rules' file. For the index itself, the answer says how full
-it is, and to shorten it only where a session of Claude Code would not
-load it whole: the lines of one subject move into an entry note, which
-one line leads to.
+The tools the service exposes, their contracts and the note and index
+invariants are defined in `kluster.components.apps.memhub.server` and
+`kluster.components.apps.memhub.store`.
 
 ## 6. Cut one off
 
@@ -376,49 +340,50 @@ one line leads to.
 `Pulumi.apps.yaml` (§2.2). That ends a surface that is signed in, and
 the only other thing that does is the removal of its row (below), until
 a row of that name comes back with the old digest. Taking the account
-out of `memory-users`, or changing its password, does not: the portal
-reads the account at a sign-in alone, and a surface in use only
-refreshes the one it has.
+out of the connectors' group, or changing its password, does not: the
+portal reads the account at sign-in alone, and a surface in use only
+refreshes the grant it already holds.
 
 What still works, and for how long:
 
 -   Until the portal has restarted on the new digest (§2.2), everything.
--   From then on no sign-in and no refresh succeeds, but an access token
-    already issued works until it expires, at most an hour after it was
-    issued (`CONNECTOR_ACCESS_TOKEN` in
-    `kluster.components.apps.authelia`).
+-   From then on no sign-in and no refresh succeeds, while an access
+    token already issued works until it expires
+    (`CONNECTOR_ACCESS_TOKEN` in `kluster.components.apps.authelia`).
 -   The notes it wrote stay. On a machine that syncs the vault, this
-    lists the notes it was the last to write, from inside
+    lists the notes a connector was the last to write, from inside
     `Notes/Claude/`:
 
-        grep -rlE '^source: "?claude"?$' --include='*.md' .
+        grep -rlE '^source: "?<connector>"?$' --include='*.md' .
 
-**When an hour is too long**, stop the service. That cuts every surface
-off at once and leaves the files alone:
+**When waiting for `CONNECTOR_ACCESS_TOKEN` to expire is too long**,
+stop the service. That cuts every surface off at once and leaves the
+files alone:
 
     mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" -n memhub scale deployment memhub --replicas=0
 
-Start it again with `--replicas=1`, an hour after the portal has
-restarted on the new digest. Until then the drift run reports the
-Deployment.
+Start it again with `--replicas=1` once `CONNECTOR_ACCESS_TOKEN` has
+elapsed after the portal restarted on the new digest. Until then the
+drift run reports the Deployment.
 
 Then remove the connector at the vendor, which drops the secret and the
 tokens there: in Claude, **Remove** in its three-dot menu; in
 Antigravity, **Sign Out** under `/mcp` and the entry in
 `mcp_config.json`, on each machine; in Gemini, **Remove app** under
-**More details**. That alone is not a cut: it does not reach a copy
-somebody else holds.
+**More details**; in ChatGPT, remove the custom server under
+**Plugins**. That alone is not a cut: it does not reach a copy somebody
+else holds.
 
 **To remove a connector for good**, delete its row in `CONNECTORS` and
-its keys under `connector-secrets` in `Pulumi.apps.yaml`,
-`<name>-digest` and, where it has one, `<name>-redirect`, in one pull
-request. The timing is the same. `tests/test_derived.py` needs one row
-whose address is sealed, so removing Gemini's takes an edit there too.
+its keys under `connector-secrets` in `Pulumi.apps.yaml` in one pull
+request. The timing is the same. `tests/test_derived.py` exercises the
+sealed-redirect path through the census, so removing the last
+`Redirects.SEALED` row takes an edit there too.
 
 Where another may hold its secret, **draw it again and merge that
 first**, as above. The portal keeps a grant until it has gone unused for
-30 days (`CONNECTOR_REFRESH_TOKEN`), and a revert that brings the row
-back brings its last digest with it, which makes the grant work again
+`CONNECTOR_REFRESH_TOKEN`, and a revert that brings the row back brings
+its last digest with it, which makes the grant work again
 ([threat-model.md](threat-model.md) §2.10).
 
 ## 7. When it does not work
@@ -431,37 +396,39 @@ says which connector wrote what:
 
 | What you see | Cause | Fix |
 | --- | --- | --- |
-| The surface cannot reach the server or reports `404`, and no sign-in page opens | The address has a slash at its end, or no `/mcp` | Paste the address of §1 again |
+| The surface cannot reach the server or reports `404`, and no sign-in page opens | The address has a trailing slash, or lacks `conventions.sso.MCP_PATH` | Paste the address from §2.1 again |
 | The surface reports `503` | The NAS does not answer, or the service is stopped | It comes back with the NAS. Where it was stopped by §6, start it |
-| The portal shows an error before it asks for a password; its log says `did not match 'redirect_uri' value` | The surface sent a redirect address the row does not hold. For Gemini, the app was added again | Gemini: give the address the log quotes, without its quotation marks, to the command of §2.5, step 4, and merge. After the deploy, sign in again from the same app; one added again has a new address. Any other: correct the row |
+| The portal shows an error before asking for a password; its log says `did not match 'redirect_uri' value` | The surface sent a redirect address the row does not hold (for a `Redirects.SEALED` surface, the app was added again) | For a `Redirects.SEALED` row: pass the address the log quotes, without quotation marks, to `record-redirect` (§2.1), merge and sign in again from the same dialog. Any other: correct the row |
 | The same, and the log says `The requested OAuth 2.0 Client does not exist` | The identifier is misspelled, or the row is not deployed yet | Correct it, or wait for the deploy (§2.2) |
-| You sign in, and the surface then reports `access_denied`; the log says `is not authorized to use this client` | The account is not in the group `memory-users`, or the browser's session at the portal is older than that | Add it (§2), then sign out of the portal and in again |
+| You sign in, and the surface then reports `access_denied`; the log says `is not authorized to use this client` | The account is not in the connectors' group, or the browser's session at the portal predates that change | Add it (§2), then sign out of the portal and in again |
 | You sign in and consent, and the surface then fails; the log says `The provided client secret did not match` | A wrong secret, or a new one that is not deployed yet | Wait for the deploy. If it still fails, draw it again (§2.1) |
 | The same, and the log says `client registration does not allow this method` | The surface sends the secret the other way | Change `token_endpoint_auth` in the row. The secret stays |
-| It worked, and now asks to sign in again | It was not used for 30 days (`CONNECTOR_REFRESH_TOKEN`), or its secret was drawn again | Sign in again, or paste the new secret |
-| It asks to sign in again every hour | It did not ask for `offline_access`, so it holds no refresh token | Enter the scopes of §1 where the surface has a field for them |
-| The surface lacks a tool that §5 lists | It keeps the list of tools it read before the service had that one | Have it read the list again, as below the table |
-| `write` or `edit` answers ``the front matter needs `name` `` or `description` | A note with front matter needs both, a line each, of at most 100 and 1,000 characters | The agent adds them and tries again |
-| `write` or `edit` answers that the note is over the bytes a note may have | A note is at most 128 KiB | Split it |
-| `write` or `delete` answers `has changed since it was read` | Another agent or machine changed the note meanwhile, or the agent itself did, by an `edit` | The agent reads it again. It merges and writes with the new hash, or deletes with it if the note should still go |
-| `edit` answers that `old_text` is not in the note, or is there more than once | The passage was changed since it was read, or was not copied exactly, its line ends among it; or it does not tell one place from another | The agent reads the note again and copies the passage, and a longer one where it is there more than once |
-| `write` or `edit` answers `is a conflict copy` | A conflict copy is read and deleted, and not written | The agent reads it, puts what is worth keeping into its note, or into a new note of that name where the note is gone, and only then deletes it |
-| `delete` answers `is loaded by every surface` | The index and the rules' own file are not deleted | The agent edits the file |
-| `write` answers `there is no directory` | The service makes no directories | Use one that exists, or make it on a machine that syncs the vault |
+| It worked, and now asks to sign in again | It went unused for `CONNECTOR_REFRESH_TOKEN`, or its secret was drawn again | Sign in again, or paste the new secret |
+| It asks to sign in again each time `CONNECTOR_ACCESS_TOKEN` elapses | It did not ask for `offline_access`, so it holds no refresh token | Enter `SCOPES` (§1) where the surface has a field for them |
+| The surface lacks a tool `kluster.components.apps.memhub.server` exposes | It cached the tool list from before that tool existed | Have it read the list again, as below |
+| `write` or `edit` rejects the front matter | Missing or oversized `name` / `description` (`MAX_NAME`, `MAX_DESCRIPTION` in `kluster.components.apps.memhub.store`) | The agent fixes the front matter and tries again |
+| `write` or `edit` rejects the note's size | Over `MAX_BYTES` in `kluster.components.apps.memhub.store` | Split the note |
+| `write` or `delete` answers `has changed since it was read` | Another agent or machine changed the note meanwhile, or the agent itself did, by an `edit` | The agent reads it again, merges and writes with the new hash, or deletes with it |
+| `edit` answers that `old_text` is not in the note, or is there more than once | The passage changed since it was read, was not copied verbatim, or matches more than one place | The agent reads the note again and copies a unique passage |
+| `write` or `edit` answers `is a conflict copy` | A conflict copy is read and deleted, never written | The agent merges what is worth keeping into the note (or recreates it if deleted), then deletes the conflict copy |
+| `delete` answers `is loaded by every surface` | The index and the rules file cannot be deleted | The agent edits the file |
+| `write` answers `there is no directory` | The service creates no directories | Use an existing directory, or create it on a machine that syncs the vault |
 | A tool answers `the memory directory did not answer` | The NAS is away or slow | Try again later. After a `write`, an `edit` or a `delete`, read the note first |
 
-**To have a surface read the list of tools again**, with the sign-in and the
-secret it has:
+**To have a surface read the list of tools again**, with the sign-in and
+the secret it has:
 
 -   Claude, once for the account (§2.3): on the web, at
-    [your connectors](https://claude.ai/customize/connectors/yours), select
-    the connector, open its three-dot menu and click **Refresh tools list**
+    [your connectors](https://claude.ai/customize/connectors/yours),
+    select the connector, open its three-dot menu and click **Refresh
+    tools list**
     ([vendor's page](https://claude.com/docs/connectors/building/mcp-apps/entry-points#refresh-the-tools-list-after-you-change-an-entry-point)).
--   Claude Code on a machine: make that refresh first. A session that was
-    open keeps the tools it started with all the same. In it, run `/mcp`,
-    select the server and choose **Reconnect**.
--   Antigravity, by the [vendor's page](https://antigravity.google/docs/mcp)
-    alone: in the CLI, run `/mcp`, select the server, press Enter and choose
+-   Claude Code on a machine: make that refresh first. A session that
+    was open keeps the tools it started with all the same. In it, run
+    `/mcp`, select the server and choose **Reconnect**.
+-   Antigravity, by the
+    [vendor's page](https://antigravity.google/docs/mcp) alone: in the
+    CLI, run `/mcp`, select the server, press Enter and choose
     **Restart**, which reconnects and reloads it. In the App, open
     **Plugins**, then **Installed**, and choose **Restart** under **More
     actions** beside the server.
@@ -469,85 +436,76 @@ secret it has:
     [vendor's page](https://developers.google.com/connected-apps/mcp/dev-mode)
     alone: on the web, open **Settings**, then **Gemini Apps Developer
     Mode**, and select the app. Under **Tool Schemas**, click **Sync
-    schema**. The page does not say whether a chat outside that mode then has
-    the tool.
+    schema**. The page does not say whether a chat outside that mode
+    then has the tool.
+-   ChatGPT, by the
+    [vendor's page](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata)
+    alone: open the connection at
+    [ChatGPT Plugins](https://chatgpt.com/plugins), select **Refresh**,
+    and start a new conversation.
 
 ## 8. An agent on a machine that syncs the vault
 
-Claude Code on a workstation is the case in use. It reads and writes the
-files under `Notes/Claude/`, with no connector, no sign-in and no
-network. So it keeps its memory while the cluster is down.
+A local agent on a workstation reads and writes the files under
+`Notes/Claude/` directly, with no connector, no sign-in and no network,
+so it keeps its memory while the cluster is down.
 
-**Point it at the files.** For Claude Code the steps, with the files they
-go in, are in the vault itself, `Notes/Claude/README.md`, once for each
-machine. They amount to two settings: the rules, imported at the start of
-a session, and `autoMemoryDirectory`, which makes `Notes/Claude/memory/`
-the directory its own memory feature writes. Any other agent that can
-read files is told two things: start with `global/GLOBAL.md` and the
-files it imports, and then `memory/MEMORY.md`, which is what `bootstrap`
-returns, in that order; and look for other notes by the `description` in
-their front matter.
+**Point it at the files.** Per-machine setup lives in `Notes/Claude/README.md`
+in the vault itself. Any local agent follows the same order `bootstrap`
+uses: load `global/GLOBAL.md` with its imports, then `memory/MEMORY.md`,
+and read individual notes by the `description` in their front matter.
 
 **Let it use one way.** Claude Code signed in with the claude.ai account
-has the connector's tools as well (§2.3), and the service tells whatever
-connects to call `bootstrap` first. On such a machine, keep the connector
-out of Claude Code with this entry in its user or managed settings, which
-leaves the account's other connectors alone
+sees the account's connector too (§2.3). On a machine with the vault,
+keep that connector out of Claude Code with this entry in its user or
+managed settings, substituting the server address from §1
 ([managed MCP settings](https://code.claude.com/docs/en/managed-mcp)):
 
-    "deniedMcpServers": [{ "serverUrl": "https://memory.unlimited-code.works/mcp" }]
+    "deniedMcpServers": [{ "serverUrl": "<server address>" }]
 
-Do not give it the text of §5 either: its own memory feature writes these
-very notes, and that text tells it not to use one.
+Do not give a local agent the text of §5 either: Claude Code's own
+memory feature writes these very notes, and that text tells it not to
+use one.
 
-**How the two ways meet.** The service writes the same files, on the NAS,
-and the vault's sync carries them to each machine, in seconds while both
-are online. What to know there:
+**How the two ways meet.** The service writes the same files on the NAS,
+and syncthing carries them to each machine while both are online:
 
--   **Both keep the one index**, `memory/MEMORY.md`. It is the file
-    Claude Code loads at the start of a session, its first 200 lines or
-    25 KB, whichever comes first
-    ([How Claude remembers your project](https://code.claude.com/docs/en/memory),
-    "How it works"), and the one `bootstrap` returns. Whoever creates a
-    note gives it a line there, or links it from its entry note, and
-    whoever loads the index may tidy it. A connector is told of a note
-    that has neither when it writes it, and `bootstrap` lists each such
-    note; nothing tells an agent on a machine.
--   **No change sees one the sync has not carried yet.** Two changes of one
-    note on two sides, the second made before the sync carried the first
-    across, leave the older of them in a copy named
-    `<note>.sync-conflict-<date>-<time>-<device>.md`, whichever sides made
-    them. `bootstrap` names such copies, and so does
-    `find . -name '*.sync-conflict-*'` in `Notes/Claude/`. An agent on
-    either side reads the copy, puts what is worth keeping into its note,
-    and deletes it. **The note may be gone**, where the newer change was a
-    deletion. The copy is then the only text left: it is read first, and
-    kept as the note, under the note's own name, where it is worth keeping.
--   **On the NAS's own host there is no copy.** An agent there works on the
-    very files the service writes, so the last change of a note replaces
-    the one before it, and nothing says so. The service refuses to
-    replace or delete a note that changed there since it was read, and an
-    `edit` is made in the note as it stands. It looks at the note once more
-    right before it changes it, so what it can still lose is a change made
-    between that look and its own, which is one read of the note and one
-    rename. No lock closes that, since no other program takes one.
--   **Nothing checks the front matter of a note written there.**
-    `bootstrap` lists a note without a `name` and a `description` by its
-    path alone, where the index does not lead to it, and `search` finds it
-    only by the words of its body. A connector's `write` or `edit` of a
-    note whose front matter lacks either is refused until it has both.
+-   **Both keep the one index** (`INDEX_FILE` in
+    `kluster.components.apps.memhub.store`). Claude Code loads only the
+    head of it (`LOADED_LINES` / `LOADED_BYTES`, matching
+    [How Claude remembers your project](https://code.claude.com/docs/en/memory),
+    "How it works"). Whoever creates a note gives it a line there or
+    links it from an entry note, and whoever loads the index may tidy
+    it. A connector is told of an unlinked note when it writes one, and
+    `bootstrap` lists each such note; nothing tells an agent on a
+    machine.
+-   **Concurrent edits across machines leave conflict copies.** Two
+    changes of one note on two sides before syncthing carries the first
+    across leave the older change in a copy named
+    `<note>.sync-conflict-<date>-<time>-<device>.md`. `bootstrap` names
+    such copies, and so does `find . -name '*.sync-conflict-*'` in
+    `Notes/Claude/`. Read the copy, merge what is worth keeping into the
+    note (or recreate the note under its own name where the newer change
+    was a deletion), and delete the copy.
+-   **On the NAS's own host there is no copy.** Local edits there touch
+    the same files the service writes, so the last write wins with no
+    conflict copy (`kluster.components.apps.memhub.store` documents the
+    compare-and-swap boundary).
+-   **Local writes are not validated by the service.** A note without
+    `name` and `description` is listed by path alone in `bootstrap` when
+    unlinked and found by body text alone in `search`, whereas the
+    service rejects a `write` or `edit` missing either.
 
-**A deletion through the service is final**: neither it nor the NAS keeps
-the note, and the sync carries the deletion to each machine. A machine
-that holds a change of the note the sync has not carried yet is the
-exception: the newer of the two is kept, so the note comes back, or its
-text is left in a conflict copy
+**A deletion through the service is final**: neither it nor the NAS
+keeps the note, and syncthing carries the deletion to each machine. A
+machine holding a change of the note that syncthing has not carried yet
+is the exception: the newer of the two wins, so the note comes back, or
+its text stays in a conflict copy
 ([`WinsConflict`](https://github.com/syncthing/syncthing/blob/v2.1.2/lib/protocol/bep_fileinfo.go#L210-L227)
 in syncthing's source).
 
-On either side, whoever deletes a note takes its line out of
-`memory/MEMORY.md` and out of any other note that links to it. `delete`
-names those files. On a machine this lists the ones that spell the name
-out, from inside `Notes/Claude/`:
+On either side, whoever deletes a note removes its line from the index
+and from any other note that links to it. `delete` names those files; on
+a machine, from inside `Notes/Claude/`:
 
     grep -rlF '<name of the file, without .md>' --include='*.md' .

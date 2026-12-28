@@ -631,4 +631,13 @@ CONNECTORS: tuple[Connector, ...] = (
         policy=_MEMORY_USERS,
         token_endpoint_auth=TokenEndpointAuth.POST,
     ),
+    # Stable redirect under RFC 9207 issuer identification, which the portal
+    # publishes (`authorization_response_iss_parameter_supported`).
+    Connector(
+        'chatgpt',
+        MEMORY_APPLICATION,
+        redirects=('https://chatgpt.com/connector_platform_oauth_redirect',),
+        policy=_MEMORY_USERS,
+        token_endpoint_auth=TokenEndpointAuth.BASIC,
+    ),
 )
