@@ -638,6 +638,6 @@ CONNECTORS: tuple[Connector, ...] = (
         MEMORY_APPLICATION,
         redirects=('https://chatgpt.com/connector_platform_oauth_redirect',),
         policy=_MEMORY_USERS,
-        token_endpoint_auth=TokenEndpointAuth.BASIC,
+        token_endpoint_auth=TokenEndpointAuth.POST,
     ),
 )

@@ -208,9 +208,11 @@ Vendor's page:
     server address from §2.1.
 3.  For **Authentication**, choose **OAuth**, open **Advanced OAuth
     settings**, select a pre-registered OAuth client, and enter the
-    identifier and secret from §2.1 (and the scopes from
-    `kluster.components.apps.memhub.server.SCOPES` if the form asks for
-    them).
+    identifier and secret from §2.1. Keep the default scopes at
+    `kluster.components.apps.memhub.server.SCOPES` and turn off the OIDC
+    option under OpenID support: with it on, ChatGPT adds extra OIDC
+    scopes from the portal's discovery document, which the portal
+    refuses for a connector.
 4.  Review the risk warning and select **I understand and want to
     continue**.
 5.  After the deploy (§2.2), select **Create as a plugin**, complete the
