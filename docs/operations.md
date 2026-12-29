@@ -7617,7 +7617,7 @@ stands outside this document, `BackupStale`'s, in cluster/storage.md §5.
 | §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
 | §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
 | §10.5 here | `MailQueueStuck` |
-| §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
+| §11.1 here | `NodeGpuUnavailable` |
 | §12.1 here, an entry each | `BackupEmpty`; `BackupFilesUnread` |
 | §12.2 here | `ClaimPending` |
 | §12.3 here, an entry each | `PoolMissing`; `PoolFilling` |
@@ -7665,7 +7665,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The mail relay's own alert (a queue that holds a message through two retry intervals) | §10.5 here |
-| The GPU canary (a run that was not handed the GPU, or could not do its work on it, or a canary gone stale), and whether an application's work ran on the GPU | §11 here |
+| The GPU plugin (a node that stops offering Intel GPU allocatable capacity), and whether an application's work ran on the GPU | §11 here |
 | The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up; a disk's read or write that failed, by a node's kernel) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly; a device's name timing out while the device answers at home) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
@@ -10775,208 +10775,98 @@ password as HTTP Basic:
 
 ## 11. The GPU's playbooks
 
-What to do when the GPU canary reports that a pod which starts now would
-not get the GPU, or could not do its work on it, and how to read whether
-an application's own work ran there. The canary is `components.gpu`'s
-(`kluster.components.gpu.canary`), and the `apps` program declares it
-even while no application it wires uses the GPU. The GPU is offered
-by the Intel device plugin, whose DaemonSet, `intel-gpu-plugin-gpu`, runs
-in the namespace `inteldeviceplugins-system` on a node NFD labels
-`intel.feature.node.kubernetes.io/gpu=true`
-([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
-item 7). The commands below run from the root of the checkout.
+What to do when a node stops offering its Intel GPU (`NodeGpuUnavailable`),
+and how to read whether an application's own work ran on the GPU (§11.2).
+The GPU is offered by the Intel device plugin, whose DaemonSet,
+`intel-gpu-plugin-gpu`, runs in the namespace `inteldeviceplugins-system`
+on a node NFD labels `intel.feature.node.kubernetes.io/gpu=true`
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §1, item 7).
+The commands below run from the root of the checkout.
 
-### 11.1 The GPU canary failed or is stale
+### 11.1 A node stops offering its Intel GPU
 
-**Trigger: `GpuCanaryStale` and `GpuCanaryFailed`**, the scheduled-job
-family's two alerts on the CronJob `gpu-canary` in the namespace
-`gpu-canary`, both `routine`, which the canary's component declares
-beside it from its `ScheduledJob`,
-`kluster.components.gpu.canary.GPU_CANARY`. `GpuCanaryFailed`: its last
-run, scheduled after its last success, has not succeeded within the
-three minutes a run is cut off at. `GpuCanaryStale`: it has not
-succeeded for one and a half of its ten-minute periods.
+**Trigger: `NodeGpuUnavailable`**, `routine`, one alert per node, by its
+`node` label: for five minutes kube-state-metrics has reported the node's
+allocatable `gpu.intel.com/i915` capacity (`gpu_intel_com_i915`) as `0`, or
+absent while `gpu.intel.com/monitoring` (`gpu_intel_com_monitoring`) stays
+positive. Both series are read through their last value across a short
+scrape gap, so a restart of kube-state-metrics neither starts the hold over
+nor resolves the alert (§6.4).
 
-A run is a pod of two containers, each of which requests the GPU through
-the request every pod that uses the GPU states it through, at the held
-priority, and it passes when both exit 0. `video`, in the image of
-immich's server, opens a render node, `/dev/dri/renderD*`, for reading
-and encodes a second of video on it with `ffmpeg`. `compute`, in the
-image of immich's machine learning, multiplies two matrices on the GPU
-through `onnxruntime`, which runs immich's models. Both run as the user
-and group 65534, which own no render node, so the node's mode for other
-users decides whether they open it, and neither does its work on the CPU
-instead.
-
-A pod that already runs on the GPU keeps its device, so a run that was
-not handed the GPU is the GPU a consumer's next pod would wait for: a
-rollout, or a node's restart, leaves that pod Pending or failing to
-start until this is answered. A run that was handed it and failed is a
-GPU that immich does not use either: it makes its videos and runs its
-models on the CPU meanwhile, slower and with no error of its own, while
-a transcode of jellyfin's fails in front of its viewer.
+A pod that already runs on the GPU keeps its device, which the kubelet's
+checkpoint holds, so existing consumers keep serving silently while the
+node offers no GPU. The first pod that starts, restarts or rolls onto a
+replacement stays `Pending` with `Insufficient gpu.intel.com/i915` until
+registration is restored.
 
 **Gist**:
 
-1. **Which alert.** `GpuCanaryFailed` is a run that failed, and the
-   steps from step 2 on find why. `GpuCanaryStale` firing without it is
-   a job no run of which was scheduled after its last success:
-   `mise x -- kubectl -n gpu-canary get cronjob gpu-canary` shows
-   whether it is suspended, and its last schedule. A run the controller
-   could not start within a minute of its time is skipped rather than
-   run late, and leaves no Job.
-2. **Read the last run.**
-   `mise x -- kubectl -n gpu-canary get jobs --sort-by=.metadata.creationTimestamp`
-   lists the runs from the oldest, and
-   `mise x -- kubectl -n gpu-canary describe job <run>` says why one
-   failed.
-   - **`BackoffLimitExceeded`** is a run whose containers ended by
-     themselves. Its log,
-     `mise x -- kubectl -n gpu-canary logs job/<run> --all-containers --prefix`,
-     holds one line from each that opens `gpu-canary:`, and goes on
-     `ok` or `FAILED`. A `FAILED` line is steps 5 to 8, and a container
-     with neither is step 9.
-   - **`DeadlineExceeded`** is a run cut off at its three minutes, and
-     its pod is deleted with it. What its containers printed is in the
-     log store, which `vl`, of §8.7, reads over the last hour:
-
-         vl '_time:1h kubernetes.pod_namespace:="gpu-canary" | sort by (_time) | fields _time, kubernetes.pod_name, kubernetes.container_name, _msg'
-
-     The check with no line there is the one that held the run, and a
-     manual run, the last step's, tells how while it waits:
-     `mise x -- kubectl -n gpu-canary get pods -o wide` has its pod
-     `Pending`, step 3; with a container that never started, step 4; or
-     `Running`, a GPU that hangs, step 10.
-3. **`Pending`, with `Insufficient gpu.intel.com/i915`** among the
-   events of `mise x -- kubectl -n gpu-canary describe pod <pod>`: no
-   node has a share of the GPU to hand to each of the run's two
-   containers. Read what the worker offers,
-   `mise x -- kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.gpu\.intel\.com/i915'`,
+1. **Read what the node offers and check the plugin pod.** Read the node's
+   allocatable GPU resources,
+   `mise x -- kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.gpu\.intel\.com/i915,MON:.status.allocatable.gpu\.intel\.com/monitoring'`,
    and the plugin's pod,
    `mise x -- kubectl -n inteldeviceplugins-system get pods -o wide`:
-   - **An offer of `0`, or none, beside a plugin pod `Running` on the
-     worker** is the plugin having lost its registration with the
-     kubelet. Its log,
-     `mise x -- kubectl -n inteldeviceplugins-system logs daemonset/intel-gpu-plugin-gpu`,
+   - **An offer of `0`, or none, beside a plugin pod `Running` on the node**
+     is usually the plugin having lost its registration with the kubelet
+     (for example after a kubelet restart). Its log,
+     `mise x -- kubectl -n inteldeviceplugins-system logs <pod>`,
      shows the `i915` socket shut down with no registration after it.
      Delete that pod,
      `mise x -- kubectl -n inteldeviceplugins-system delete pod <pod>`:
      the DaemonSet starts another, which registers again, and the pods
-     already on the GPU keep their devices, which the kubelet's
-     checkpoint holds.
-   - **No plugin pod on the worker** is a worker without the label its
-     DaemonSet selects, which
-     `mise x -- kubectl get nodes -L intel.feature.node.kubernetes.io/gpu`
-     shows. NFD sets it on a node whose Intel GPU has `i915` or `xe`
-     loaded, so a worker without it is one whose A380 is not bound to
-     `i915` ([physical/homelab-host.md](physical/homelab-host.md) §3),
-     or one NFD's worker is not running on:
-     `mise x -- kubectl -n node-feature-discovery get pods -o wide`.
-   - **An offer with fewer than two shares free**, which
-     `mise x -- kubectl describe node <worker>` shows under
-     `Allocated resources`, is more containers requesting the GPU at
-     once than the plugin's share cap admits. The cap and its reason
-     are `components.gpu`'s `_SHARE_CAP`, raised there in a pull
-     request.
-4. **A container that never started**, the pod in `ContainerCreating`
-   or `CreateContainerError`: the events of
-   `mise x -- kubectl -n gpu-canary describe pod <pod>` name what it
-   waited on. A device the plugin mapped that is missing on the host
-   fails the container: the dangling `simpledrm` link of
-   [physical/homelab-host.md](physical/homelab-host.md) §3 is the known
-   one. An image still being pulled is a run on a node that does not
-   hold the images yet: the canary's first, or the first on a new worker.
-   Where `apps` wires immich, a release of it is no such run, since the
-   canary moves to its images only once immich's own pods run on them;
-   where it does not, a run pulls each release. The deadline ends the
-   pull under way with the run, so the next run finds the images whose
-   pull had finished, and pulls the rest. Runs that keep ending here are
-   a node that cannot pull an image inside the deadline, and each image
-   that `mise x -- kubectl -n gpu-canary get cronjob gpu-canary -o jsonpath='{range .spec.jobTemplate.spec.template.spec.containers[*]}{.image}{"\n"}{end}'`
-   names is then pulled outside a run,
-   `mise x -- talosctl -n <worker> image pull <image>`, for the next run
-   to find. An image that does not pull there either is the pin of
-   immich's image that container runs, or the worker's way out to the
-   registry, as the error says.
-5. **`FAILED — no render node under /dev/dri`.** The container was
-   handed no render node, and the `ls -ln /dev/dri` printed above the
-   line shows what it was handed instead: the plugin offered a GPU it
-   then did not map. The plugin's log for the pod's start, step 3's
-   command, says what it found on the node.
-6. **`FAILED — could not open /dev/dri/renderD<n> for reading as uid
-   65534, gid 65534`.** The node is there, and its mode refuses a user
-   outside its group: the `ls -ln /dev/dri` above the line gives its
-   owner, group and mode. The plugin's devices reach the container with
-   the host's owner and mode, which containerd keeps unless its
-   `device_ownership_from_security_context` is set, so a mode that
-   refuses this user refuses every consumer that runs as a user outside
-   the node's group, and the remedy is the worker's: its Talos
-   configuration, in the `physical` stack.
-7. **`FAILED — ffmpeg could not encode on /dev/dri/renderD<n>`**, from
-   `video`. The render node opened, and the driver in the image could
-   not encode on it; `ffmpeg`'s own error is above the line. Step 10
-   finds the cause.
-8. **A `FAILED` line from `compute`**, by what follows it:
-   - **`ONNX Runtime could not multiply on the GPU`** gives the error of
-     `onnxruntime`, with its log above it. `Device GPU is not available`
-     there is a GPU not found through the driver in the image, and the
-     error at the end of the line is then the refusal to run on the CPU
-     instead. Step 10 finds the cause. An error that names an option of
-     the session, `session.…`, as one to set is a release of
-     `onnxruntime` that renamed it, and the program is repaired.
-   - **`the GPU multiplied wrong`** is a GPU or a driver that answers
-     and cannot be trusted: step 10.
-   - **`ONNX Runtime multiplied on [...], not on the GPU`** is a release
-     of `onnxruntime` that no longer takes the option the program
-     forbids the CPU with, `session.disable_cpu_ep_fallback`, on top of a
-     GPU that was not found or did not take the model. The option is
-     repaired in `src/kluster/components/gpu/templates/compute.py`, and
-     step 10 finds the cause of the rest.
-9. **A container that ended with neither line** was killed, and the
-   exit code in `mise x -- kubectl -n gpu-canary describe pod <pod>`
-   says by what: 139 is a driver that crashed the program, step 10, and
-   137 beside `OOMKilled` is the memory limit the canary declares.
-10. **What the GPU failed on is in the worker's kernel log**, the lines
-    of the GPU's driver, `i915`, and of `mei`, which its media firmware
-    loads through:
+     already on the GPU keep their devices through the kubelet's
+     checkpoint. If the log shows no registration drop, or the replacement
+     pod still offers no `gpu.intel.com/i915`, continue with step 3.
+   - **No plugin pod on the node, or a plugin pod that is not `Running`**
+     goes to step 2.
+2. **Check the NFD label and the plugin pod's own state.** Read the node's
+   label,
+   `mise x -- kubectl get nodes -L intel.feature.node.kubernetes.io/gpu`.
+   NFD sets `intel.feature.node.kubernetes.io/gpu=true` on a node whose
+   Intel GPU has `i915` or `xe` loaded:
+   - **Label missing:** check whether NFD's worker is running on the node,
+     `mise x -- kubectl -n node-feature-discovery get pods -o wide`. If
+     NFD's worker is healthy, the worker's A380 is not bound to `i915`
+     ([physical/homelab-host.md](physical/homelab-host.md) §3): continue
+     with step 3.
+   - **Label present, plugin pod failing:** inspect its events and logs,
+     `mise x -- kubectl -n inteldeviceplugins-system describe pod <pod>`
+     and
+     `mise x -- kubectl -n inteldeviceplugins-system logs <pod>`, then
+     check the kernel log in step 3 if the plugin cannot find or open
+     the GPU device on the node.
+3. **Read the worker's kernel log**, the lines of the GPU's driver, `i915`,
+   and of `mei`, which its media firmware loads through:
 
-        log=$(mise x -- talosctl -n <worker> dmesg) && head -n 1 <<<"$log" && grep -E 'i915|mei' <<<"$log"
+       log=$(mise x -- talosctl -n <worker> dmesg) && head -n 1 <<<"$log" && grep -E 'i915|mei' <<<"$log"
 
-    The first line it prints is the oldest the log holds, with its time.
-    The log is a ring that Talos writes its services' lines into as well,
-    so on a worker long up the boot's lines are overwritten. The log
-    holds what broke the GPU in either of two cases:
+   The first line it prints is the oldest the log holds, with its time. The
+   log is a ring that Talos writes its services' lines into as well, so on
+   a worker long up the boot's lines are overwritten:
 
-    - the first line holds `Linux version`: the log reaches back to the
-      boot, and the driver's start is in it. No line of `i915` or `mei`
-      is then a worker without the GPU or its driver
-      ([physical/homelab-host.md](physical/homelab-host.md) §3), and not
-      a driver without errors;
-    - the canary's last success is later than the first line: the GPU
-      worked since that line, so what broke it came after it, and no line
-      of `i915` or `mei` is a driver that reported no error. The success
-      is the time
-      `mise x -- kubectl -n gpu-canary get cronjob gpu-canary -o jsonpath='{.status.lastSuccessfulTime}'`
-      prints.
+   - the first line holds `Linux version`: the log reaches back to the
+     boot, and the driver's start is in it. No line of `i915` or `mei` is
+     then a worker without the GPU or its driver
+     ([physical/homelab-host.md](physical/homelab-host.md) §3), and not a
+     driver without errors;
+   - the first line is later than boot: an earlier error can be among the
+     lines overwritten, so an empty match is no clean reading. Restart the
+     worker, its pods drained as §3.2's window drains them, and read the
+     log again once it is back.
 
-    In neither case, an error can be among the lines overwritten, and a
-    log with none is no reading. Restart the worker then, as the table's
-    row on a hung GPU says, and where the next run still fails, read the
-    log again, which reaches back to that boot.
+   | The lines show | Cause | Answer |
+   | --- | --- | --- |
+   | a `dg2_*` firmware blob that did not load | the Talos image, or the extensions in it ([physical/homelab-host.md](physical/homelab-host.md) §3) | revert the release that moved them (§2) |
+   | a `GPU HANG`, or a reset that failed | a hung GPU | restart the worker, its pods drained as §3.2's window drains them, and where the fault persists, the homelab host |
 
-    | The lines show | Cause | Answer |
-    | --- | --- | --- |
-    | a `dg2_*` firmware blob that did not load | the Talos image, or the extensions in it ([physical/homelab-host.md](physical/homelab-host.md) §3) | revert the release that moved them (§2) |
-    | a `GPU HANG`, or a reset that failed | a hung GPU | restart the worker, its pods drained as §3.2's window drains them, and where the next run still fails, the homelab host |
-    | no error of the driver's | the driver inside the image of the check that failed | revert the release of immich that moved the image, unless it migrated immich's database, which the release before it may not read: immich then serves on its CPU until a release that repairs the driver |
-
-    **Not established, and read by the first hang**: whether a restart
-    of the worker clears a hung GPU, or only one of the host does.
-11. **Done when** both lines of a run open `gpu-canary: ok`, and both
-    alerts resolve at the next evaluation after the CronJob records a
-    success. A manual run,
-    `mise x -- kubectl -n gpu-canary create job --from=cronjob/gpu-canary gpu-canary-manual-<stamp>`,
-    reads it without waiting for the next period.
+   **Not established, and read by the first hang**: whether a restart of
+   the worker clears a hung GPU, or only one of the host does.
+4. **Done when**
+   `mise x -- kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.gpu\.intel\.com/i915'`
+   shows the plugin's share cap (`_SHARE_CAP` in `components.gpu`) on the
+   node again and `NodeGpuUnavailable` resolves at the next evaluation. To
+   confirm an application's own work uses the GPU once capacity is back,
+   run the readings of §11.2.
 
 ### 11.2 Whether an application's work ran on the GPU
 

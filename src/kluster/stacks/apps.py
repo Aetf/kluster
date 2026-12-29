@@ -56,12 +56,7 @@ naming it. The rows the program hands out are those of the applications
 `NAMESPACES` names. From them it holds that no two publish one name
 (`kluster.components.apps.exposure.published_once`), and derives the
 namespaces whose routes the gate guards, those whose rows carry a gate, which
-the portal's grant names. **The GPU
-canary is declared beside the applications, whether or not one of them uses
-the GPU** (`kluster.components.gpu.canary`), so a GPU that cannot do its
-consumers' work is found ahead of them. It runs in immich's images, immich
-being the consumer that goes on serving without the GPU. The
-Kubernetes provider is opened with the
+the portal's grant names. The Kubernetes provider is opened with the
 cluster-admin kubeconfig, which `credentials derived sync --only kubeconfig`
 copies there out of the `physical` stack's state, a StackReference being unable
 to carry a secret across `physical`'s own passphrase (rfc-005 §5.1); it is read
@@ -121,7 +116,6 @@ from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.syncthing import Syncthing, webdav
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import internet_pool_members
-from kluster.components.gpu.canary import GpuCanary
 from kluster.lib import stack_addresses, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, Ciphertext, kubeconfig_from, sealed_ciphertext
 from kluster.lib.versions import versions
@@ -184,9 +178,6 @@ NAMESPACES: Mapping[str, str] = {
 #: identifier and no secret.
 RETIRED_DEVICES = ('D7JNTDE-HPOQNUH-E6634MO-L6CIYFS-KT2DK4C-FD7XA3M-S575FBE-H7RKYQT',)
 
-#: The GPU canary's name.
-GPU_CANARY = 'gpu-canary'
-
 
 async def main() -> None:
     config = pulumi.Config()
@@ -241,23 +232,6 @@ async def main() -> None:
             for application, exposure in exposures.items()
             if any(authelia.gated_routes(exposure))
         ],
-        fronts=fronts,
-        opts=opts,
-    )
-    photos = Immich(
-        IMMICH,
-        exposure=exposures[IMMICH],
-        client=conventions.sso.client_of(IMMICH),
-        issuer=issuer,
-        server_image=versions.image['immich-server'],
-        ml_image=versions.image['immich-machine-learning'],
-        redis_image=versions.image['immich-redis'],
-        exporter_image=versions.image['immich-redis-exporter'],
-        database_image=versions.image['immich-database'],
-        drill_image=versions.image['database-restore-drill'],
-        redis=sealed_ciphertext(immich.REDIS, sealed),
-        config=sealed_ciphertext(immich.CONFIG, sealed),
-        writer_key=_writer_key(immich.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
         fronts=fronts,
         opts=opts,
     )
@@ -378,7 +352,23 @@ async def main() -> None:
             fronts=fronts,
             opts=opts,
         ),
-        photos,
+        Immich(
+            IMMICH,
+            exposure=exposures[IMMICH],
+            client=conventions.sso.client_of(IMMICH),
+            issuer=issuer,
+            server_image=versions.image['immich-server'],
+            ml_image=versions.image['immich-machine-learning'],
+            redis_image=versions.image['immich-redis'],
+            exporter_image=versions.image['immich-redis-exporter'],
+            database_image=versions.image['immich-database'],
+            drill_image=versions.image['database-restore-drill'],
+            redis=sealed_ciphertext(immich.REDIS, sealed),
+            config=sealed_ciphertext(immich.CONFIG, sealed),
+            writer_key=_writer_key(immich.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
+            fronts=fronts,
+            opts=opts,
+        ),
         Memhub(
             MEMHUB,
             exposure=exposures[MEMHUB],
@@ -409,13 +399,6 @@ async def main() -> None:
         ),
         Library(LIBRARY, exposure=exposures[LIBRARY], image=versions.image['webdav'], fronts=fronts, opts=opts),
     ]
-    _ = GpuCanary(
-        GPU_CANARY,
-        video_image=versions.image['immich-server'],
-        compute_image=versions.image['immich-machine-learning'],
-        after=[photos],
-        opts=opts,
-    )
 
 
 def _writer_key(

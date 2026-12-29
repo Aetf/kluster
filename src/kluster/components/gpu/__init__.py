@@ -20,11 +20,6 @@ and under the plugin it declares nothing and renders `GPU_RESOURCE` on the
 container. So no component names the resource, and what the GPU is requested
 as changes in this module alone.
 
-**The GPU canary** (`kluster.components.gpu.canary`) is a CronJob whose pod
-requests the GPU through the same request and does the work its consumers do
-on it, so a GPU that a starting pod would not be handed, or could not work on,
-fails a run. The `apps` program declares it.
-
 **The plugin hands one GPU to several containers at once**, up to its share
 cap (`gpu_values`), a removable layer of one value described where it is
 written.
@@ -273,14 +268,10 @@ def gpu_values() -> dict[str, object]:
 
 #: How many containers the plugin hands one GPU to at once. It is a cap and
 #: not a budget: the plugin divides nothing of the card among them, so the
-#: value bounds only how many hold it, and it stands above the most that
-#: request it at once, each rollout's successor beside its predecessor
-#: included. Today those are immich's machine-learning service, two while it
-#: rolls, immich's server and jellyfin, one each, since each stops before its
-#: successor starts, and the GPU canary's run, two, one for each container,
-#: since its CronJob starts no run while another runs: six. The two above them
-#: are for the run its playbook starts by hand, which can meet a scheduled one
-#: (operations.md §11.1), so the next consumer raises the cap.
+#: value bounds only how many containers may hold the GPU concurrently. It is
+#: set above the standing GPU consumers — rollouts whose successor starts
+#: beside its predecessor included — with headroom for additional consumers
+#: and ad-hoc runs without moving the cap.
 _SHARE_CAP = 8
 
 

@@ -130,6 +130,7 @@ from kluster.lib.monitoring.jobs import (
     LOG_STORE_JOB,
     NODE_EXPORTER_JOB,
     SCRAPE_INTERVAL,
+    SERIES_BRIDGE,
     TARGET_DOWN_PENDING,
     TOPOLVM_NODE_JOB,
 )
@@ -780,6 +781,7 @@ def nodes(group: Group) -> Iterator[Case]:
         ],
     )
     yield from _boots(group)
+    yield from _gpu(group)
 
 
 def _boot_times(
@@ -938,6 +940,159 @@ def _boots(group: Group) -> Iterator[Case]:
             Check(again + scraped + MARGIN, rule['alert'], [booted('node-a', again)]),
             Check(boot + window + MARGIN, rule['alert'], [booted('node-a', again)]),
             *quiet(again + window + MARGIN),
+        ],
+    )
+
+
+def _gpu_allocatable(
+    node: str,
+    *,
+    i915: Mapping[dt.timedelta, Point] | None = None,
+    monitoring: Mapping[dt.timedelta, Point] | None = None,
+    until: dt.timedelta,
+    publisher: Labels = KSM,
+    stops: dt.timedelta | None = None,
+) -> list[Series]:
+    """A GPU node's allocatable Intel GPU resources as kube-state-metrics publishes them."""
+    built: list[Series] = []
+    for resource, points in (('gpu_intel_com_i915', i915), ('gpu_intel_com_monitoring', monitoring)):
+        if points is None:
+            continue
+        samples = dict(points)
+        if stops is not None:
+            samples[stops] = STALE
+        built.append(
+            series('kube_node_status_allocatable', {'node': node, 'resource': resource, **publisher}, samples, until)
+        )
+    return built
+
+
+def _gpu(group: Group) -> Iterator[Case]:
+    """A node that stops offering Intel GPU allocatable capacity raises one alert per node.
+
+    Fires when `gpu_intel_com_i915` reads 0 for `pending` (with or without a
+    `gpu_intel_com_monitoring` series), or when `gpu_intel_com_i915` is absent
+    while `gpu_intel_com_monitoring` stays positive. Stays silent when
+    `gpu_intel_com_i915 > 0`, when the drop lasts for two scrapes or less than
+    `pending`, and on nodes carrying no Intel GPU series. The two-scrape case
+    is timed by the program's scrape and evaluation intervals rather than by
+    the rule, so it holds the floor of whatever `for` the rule declares.
+    Survives a restart or move of kube-state-metrics without resetting the hold
+    or duplicating the alert.
+    """
+    rule = group.rule('NodeGpuUnavailable')
+    unavailable = Alert(rule, {'node': 'worker'}, 'worker')
+    pending = _pending(rule)
+    assert pending > MARGIN, f'{rule["alert"]}: pending {pending} must exceed {MARGIN}'
+    start = dt.timedelta(0)
+    until = _minutes(40)
+    other = [series('kube_node_status_allocatable', {'node': 'cp-1', 'resource': 'cpu', **KSM}, {start: 4}, until)]
+
+    yield Case(
+        'a node offers the Intel GPU and another node has none',
+        [*_gpu_allocatable('worker', i915={start: 8}, monitoring={start: 1}, until=until), *other],
+        [Check(_minutes(30), rule['alert'])],
+    )
+    down = _minutes(5)
+    yield Case(
+        'a node reports zero Intel GPU allocatable capacity',
+        [*_gpu_allocatable('worker', i915={start: 8, down: 0}, monitoring={start: 1}, until=until), *other],
+        [
+            Check(down + pending - MARGIN, rule['alert']),
+            Check(down + pending + MARGIN, rule['alert'], [unavailable]),
+        ],
+    )
+    yield Case(
+        'a node reports zero Intel GPU allocatable capacity without a monitoring series',
+        [*_gpu_allocatable('worker', i915={start: 8, down: 0}, monitoring=None, until=until), *other],
+        [
+            Check(down + pending - MARGIN, rule['alert']),
+            Check(down + pending + MARGIN, rule['alert'], [unavailable]),
+        ],
+    )
+    yield Case(
+        'Intel GPU allocatable capacity drops to zero for less than the pending',
+        [
+            *_gpu_allocatable(
+                'worker', i915={start: 8, down: 0, down + pending - MARGIN: 8}, monitoring={start: 1}, until=until
+            ),
+            *other,
+        ],
+        [
+            Check(down + pending - 2 * MARGIN, rule['alert']),
+            Check(down + pending + MARGIN, rule['alert']),
+        ],
+    )
+    # Zero GPU capacity for two scrapes is read for at most two scrapes and an
+    # evaluation, which no `for` worth declaring fires inside.
+    blip = 2 * SCRAPE_INTERVAL
+    yield Case(
+        'Intel GPU allocatable capacity drops to zero for two scrapes',
+        [
+            *_gpu_allocatable('worker', i915={start: 8, down: 0, down + blip: 8}, monitoring={start: 1}, until=until),
+            *other,
+        ],
+        [
+            Check(down + EVALUATION_INTERVAL * k, rule['alert'])
+            for k in range((blip + EVALUATION_INTERVAL) // EVALUATION_INTERVAL + 1)
+        ],
+    )
+    yield Case(
+        'Intel GPU monitoring is present while i915 is absent from the start',
+        [*_gpu_allocatable('worker', i915=None, monitoring={start: 1}, until=until), *other],
+        [
+            Check(start + pending - MARGIN, rule['alert']),
+            Check(start + pending + MARGIN, rule['alert'], [unavailable]),
+        ],
+    )
+    yield Case(
+        'Intel GPU i915 disappears while monitoring stays positive',
+        [*_gpu_allocatable('worker', i915={start: 8, down: STALE}, monitoring={start: 1}, until=until), *other],
+        [
+            Check(down + TARGET_DOWN_PENDING + pending - MARGIN, rule['alert']),
+            Check(down + SERIES_BRIDGE + pending + MARGIN, rule['alert'], [unavailable]),
+        ],
+    )
+    yield Case(
+        'a node without i915 as two kube-state-metrics pods report it',
+        [
+            *_gpu_allocatable('worker', i915={start: 8, down: 0}, monitoring={start: 1}, until=until),
+            *_gpu_allocatable('worker', i915={start: 8, down: 0}, monitoring={start: 1}, until=until, publisher=MOVED),
+            *other,
+        ],
+        [Check(down + pending + MARGIN, rule['alert'], [unavailable])],
+    )
+    inside = down + pending / 2
+    firing = down + pending + 2 * MARGIN
+    again = {**KSM, 'instance': '10.0.0.3:8080'}
+    yield Case(
+        'kube-state-metrics moves to a new pod inside the hold of a node GPU unavailable, and again while it fires',
+        [
+            *_gpu_allocatable('worker', i915={start: 8, down: 0}, monitoring={start: 1}, until=until, stops=inside),
+            *_gpu_allocatable(
+                'worker',
+                i915={inside + RESTART: 0},
+                monitoring={inside + RESTART: 1},
+                until=until,
+                publisher=MOVED,
+                stops=firing,
+            ),
+            *_gpu_allocatable(
+                'worker',
+                i915={firing + RESTART: 0},
+                monitoring={firing + RESTART: 1},
+                until=until,
+                publisher=again,
+            ),
+            *other,
+        ],
+        [
+            Check(down + pending - MARGIN, rule['alert']),
+            Check(down + pending + MARGIN, rule['alert'], [unavailable]),
+            *(
+                Check(firing + EVALUATION_INTERVAL * k, rule['alert'], [unavailable])
+                for k in range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+            ),
         ],
     )
 

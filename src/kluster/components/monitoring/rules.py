@@ -138,9 +138,9 @@ at all, and while it holds the per-job alerts hold back (operations.md §6.4).
 **Every alert reads kube-state-metrics' series over a range**, so a restart
 of it, which leaves a gap in every one of them, changes no alert's verdict:
 an alert that reads a series' value at a moment reads its last value across
-the gap (`jobs.bridged`), today `NodeNotReady`, `BackupStale`, the
-scheduled-job family, `CertificateRenewalOverdue`, `ClaimPending` and
-`ClaimFilling`; an alert over a reading
+the gap (`jobs.bridged`), today `NodeNotReady`, `NodeGpuUnavailable`,
+`BackupStale`, the scheduled-job family, `CertificateRenewalOverdue`,
+`ClaimPending` and `ClaimFilling`; an alert over a reading
 reads what the reading does, over its window and, at the window's start,
 through the same bridge. What decides a series is kube-state-metrics' is the
 job it is read from, by its `job` or by the job's `exports`, and `inputs`
@@ -155,6 +155,13 @@ boot, so a boot later than that is a firing of its own, and one sooner keeps
 the alert firing. It reads the node's boot time over the whole window, so a gap in the
 node exporter's series neither ends the alert nor starts it. It is `routine`,
 and its playbook is operations.md §3.
+
+**A node that stops offering its Intel GPU raises `NodeGpuUnavailable`**: one
+alert per node, firing after five minutes when `gpu_intel_com_i915` allocatable
+capacity reads zero, or disappears while `gpu_intel_com_monitoring` remains
+positive. Both series are read through the bridge (`jobs.bridged`), so a
+restart of kube-state-metrics neither resets the hold nor resolves the alert.
+It is `routine`, and its playbook is operations.md §11.1.
 
 **A rule whose evaluation goes on failing raises `RuleEvaluationFailing`**
 (`RULE_EVALUATION_FAILING`), whatever program declares it: vmalert counts the
@@ -1799,6 +1806,17 @@ _NOTIFICATIONS = conventions.duration(_NOTIFICATIONS_WINDOW)
 #: does not.
 _NODE_READY = 'kube_node_status_condition{condition="Ready",status="true"}'
 
+#: Each GPU node's allocatable Intel GPU resource (`gpu.intel.com/i915`) and
+#: its companion monitoring resource (`gpu.intel.com/monitoring`), as
+#: kube-state-metrics publishes them. When the device plugin drops `i915`
+#: registration after a kubelet restart, `gpu_intel_com_i915` falls to 0 or
+#: disappears while `gpu_intel_com_monitoring` stays positive; a node without
+#: an Intel GPU carries neither series.
+_NODE_GPU_I915 = 'kube_node_status_allocatable{resource="gpu_intel_com_i915"}'
+_NODE_GPU_MONITORING = 'kube_node_status_allocatable{resource="gpu_intel_com_monitoring"}'
+_NODE_GPU_I915_ALLOCATABLE = f'max by (node) ({bridged(_NODE_GPU_I915)})'
+_NODE_GPU_MONITORING_ALLOCATABLE = f'max by (node) ({bridged(_NODE_GPU_MONITORING)})'
+
 #: How long after a node's boot `NodeBooted` fires, and how far back it reads
 #: the boot time. The one length for both is what holds a boot to one firing:
 #: a scrape made since the boot is read until the alert's end, whatever gap
@@ -2041,6 +2059,29 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 first_step='先确认这个时间有没有安排过升级、重启或换机。',
                 reading='{{ $value | humanizeTimestamp }} 启动',
                 playbook=Citation('docs/operations.md', '3'),
+            ),
+            # One alert per node, its identity: kube-state-metrics' `instance`
+            # and `pod` are dropped by `max by (node)`, and every selector is
+            # bridged across a restart of kube-state-metrics. Naming no node
+            # keeps this an invariant over every GPU node: `i915` dropping to 0
+            # fires directly, and `i915` disappearing while `monitoring` stays
+            # positive catches dropped registration where the resource leaves
+            # `status.allocatable` altogether.
+            AlertRule(
+                alert='NodeGpuUnavailable',
+                expr=(
+                    f'({_NODE_GPU_I915_ALLOCATABLE} == 0)'
+                    f' or ({_NODE_GPU_MONITORING_ALLOCATABLE} > 0'
+                    f' unless on (node) {_NODE_GPU_I915_ALLOCATABLE} > 0)'
+                ),
+                tier=Tier.ROUTINE,
+                subject='{{ $labels.node }}',
+                title='节点 GPU 不可用',
+                meaning='这台节点不再提供 Intel GPU；正在跑的 GPU 应用暂时不受影响，但新起或重启的会一直起不来。',
+                first_step='先看这台节点当前上报的 GPU 数量，再看 intel-gpu-plugin 是否还在它上面运行。',
+                reading=None,
+                playbook=Citation('docs/operations.md', '11.1'),
+                pending=dt.timedelta(minutes=5),
             ),
         ),
     ),

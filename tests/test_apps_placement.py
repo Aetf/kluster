@@ -34,11 +34,10 @@ pod fails here whichever component it is:
 -   a pod that serves a client of the portal reaches the issuer's name at the
     issuer's addresses.
 
-Both runs, and one of the GPU canary, which neither declares, are under the
-autonaming monitor. A workload's or a CronJob's pod in any of them names each
-ConfigMap it reads by the name the provider generates for one the run declares
-immutable with no stated name (style/pulumi.md, "Resources and their
-contents").
+Both runs are under the autonaming monitor. A workload's or a CronJob's pod
+in either of them names each ConfigMap it reads by the name the provider
+generates for one the run declares immutable with no stated name
+(style/pulumi.md, "Resources and their contents").
 
 Literals written here are the upstream projects' contracts: the key the GPU's
 device plugin offers, Kubernetes' and CloudNativePG's field names, VolSync's.
@@ -68,10 +67,8 @@ from kluster.components import apps
 from kluster.components.apps import storage
 from kluster.components.apps.authelia import Authelia
 from kluster.components.gpu import GPU_RESOURCE
-from kluster.components.gpu.canary import GpuCanary
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.sso import Client
-from kluster.lib.versions import ImagePin
 from putils import Component
 
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
@@ -267,16 +264,6 @@ async def program() -> Program:
         [await _declared(monitor, it) for found in declared.values() for it in found],
         monitor,
     )
-
-
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def canary() -> Recorder:
-    """The GPU canary, which the `apps` program declares beside its applications."""
-    monitor = await run_with(Autonaming(), stack='apps')
-    image = ImagePin('registry.example.invalid/canary', 'v9.38.0', f'sha256:{"c" * 64}')
-    async with declaring():
-        _ = GpuCanary('gpu-canary', video_image=image, compute_image=image, after=[])
-    return monitor
 
 
 class _OptionalClient:
@@ -707,7 +694,7 @@ def _pod_specs(monitor: Recorder) -> Iterator[tuple[str, str, Mapping[str, Any]]
 
 
 def test_each_configmap_a_pod_names_is_one_the_run_declares_immutable_under_a_generated_name(
-    program: Program, applied: Run, canary: Recorder
+    program: Program, applied: Run
 ) -> None:
     """A pod reaches what the program writes for it by the name the provider generates, so each template names the object written with it.
 
@@ -724,7 +711,7 @@ def test_each_configmap_a_pod_names_is_one_the_run_declares_immutable_under_a_ge
     run, and neither does a pod that names one the program declares under a
     stated name, or declares mutable.
     """
-    runs = {'apps': program.monitor, 'k8s-base': applied.monitor, 'gpu canary': canary}
+    runs = {'apps': program.monitor, 'k8s-base': applied.monitor}
     specs = {label: list(_pod_specs(monitor)) for label, monitor in runs.items()}
     specs['k8s-base'] += [
         (conventions.MONITORING_NAMESPACE, store, _store(applied, store)) for store in ('recent', 'history', 'logs')
