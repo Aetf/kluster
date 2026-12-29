@@ -2995,7 +2995,7 @@ assigned to nothing:
 4.  **Neither holds it.** The run's commit is in `jj op log` on the
     workstation that ran it, addressable by its commit id after its
     bookmark is gone: `jj new <id>` revives it with its files
-    ([framework/dispatch.md](../framework/dispatch.md) §2 rule 8). Land
+    ([framework/dispatch.md](../framework/dispatch.md) §2 rule 7). Land
     the checkpoint it holds byte for byte, as step 3 does.
 5.  **Nothing holds it.** The stack's state is lost for this box: take
     "A lost stack state" of §7.5, "Losing it". Every resource but the

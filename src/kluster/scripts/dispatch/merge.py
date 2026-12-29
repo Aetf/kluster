@@ -631,7 +631,7 @@ def built_on(forge: MergeForge, repository: Repository, pull: PullRequest, head:
         raise StackUntold(
             f'{head} holds a commit of {", ".join(others)} that no review of a head it is built on names, so nothing '
             'says where the commits of its own begin: it goes back to the agent that opened it, to be rebased onto '
-            'main, or onto the reviewed head of the pull request under it, as a fix cycle (§2 rule 4)'
+            'main, or onto the reviewed head of the pull request under it, as a fix cycle (§2 rule 3)'
         )
     return found
 
@@ -651,7 +651,7 @@ def parted(forge: MergeForge, repository: Repository, on: int, start: str) -> st
     came_to = 'landed as another change' if lower.state == MERGED else 'is closed without a merge'
     return (
         f'it is built on {start}, and #{on} {came_to}: it goes back to the agent that opened it, to be rebased onto '
-        'main as a fix cycle (§2 rule 4)'
+        'main as a fix cycle (§2 rule 3)'
     )
 
 
@@ -922,7 +922,7 @@ def _moved(forge: MergeForge, repository: Repository, pull: PullRequest, stands:
         if repository.base(stands.head, stands.start, pull.head) is None:
             return (
                 f"#{pull.number}'s head on the forge is {pull.head}, neither the reviewed {stands.head} nor an exact "
-                "rebase of it: someone else moved the branch (§2 rule 8), and the forge's timeline names when"
+                "rebase of it: someone else moved the branch (§2 rule 7), and the forge's timeline names when"
             )
     except NotLinear as exc:
         return f'{exc}, and what lands is rebased commit by commit'

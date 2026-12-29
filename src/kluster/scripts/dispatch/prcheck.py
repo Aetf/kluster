@@ -623,7 +623,7 @@ def gates(forge: PullForge, git: Git, number: int) -> Report:
     missing = [sha for sha in (pull.head, pull.base) if not git.has(sha)]
     if missing:
         raise PullUnreadable(
-            f'the local store holds no commit {", ".join(missing)} of #{number}: fetch first, which §2 rule 5 '
+            f'the local store holds no commit {", ".join(missing)} of #{number}: fetch first, which §2 rule 4 '
             "follows with the primary's rebase"
         )
     base = git.merge_base(pull.base, pull.head)

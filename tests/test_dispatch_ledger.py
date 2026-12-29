@@ -4,8 +4,7 @@ Each check's pair from the gates design (Aetf/kluster-ops#917, D§5) is here: a
 case it must catch, taken from what slipped, and a case it must pass. The
 forge is `memory_forge`'s, which keeps issues, comments, milestones and pull
 requests in memory, so a claim's record is written and read back through the
-same calls `dispatch` makes of GitHub. The serialized set is read from this
-checkout's AGENTS.md, the statement `dispatch` reads.
+same calls `dispatch` makes of GitHub.
 """
 
 from __future__ import annotations
@@ -22,7 +21,7 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster import conventions
-from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, ready, record, serialized
+from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milestones, ready, record
 from kluster.scripts.dispatch.claim import Precondition
 from kluster.scripts.dispatch.forge import LEDGER, QUEUE, Comment, ForgeError, Milestone, Pull, PullRequest, Update
 from kluster.scripts.dispatch.paths import OwnedPath
@@ -101,14 +100,14 @@ def _refused(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> set[P
     """What refuses the claim; the forge's issues are left exactly as they were."""
     before = {n: (set(i.labels), list(i.comments)) for n, i in forge.issues_.items()}
     with pytest.raises(claim.Refused) as refused:
-        _ = claim.claim(forge, dispatch, number, serialized.read(), text_of=CHECKOUT.get)
+        _ = claim.claim(forge, dispatch, number, text_of=CHECKOUT.get)
     assert {n: (set(i.labels), list(i.comments)) for n, i in forge.issues_.items()} == before
     return {r.precondition for r in refused.value.refusals}
 
 
 def _claimed(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> record.Dispatch:
     """Claim, and the live dispatch of the brief the forge then holds."""
-    _ = claim.claim(forge, dispatch, number, serialized.read(), text_of=CHECKOUT.get)
+    _ = claim.claim(forge, dispatch, number, text_of=CHECKOUT.get)
     name = record.Name.of(dispatch.brief.front)
     (live,) = [found for found in ledger.claims(forge).live[number] if found.name == name]
     return live
@@ -170,7 +169,7 @@ def test_the_audit_lists_the_closed_issues_that_carry_the_claim_label(forge: Mem
     """Closed by hand, or by a merge made outside `dispatch merge`, under a live dispatch or none."""
     for number in (1, 2, 3):
         forge.add(number, *LABELS)
-    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py'), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py'), 1)
     forge.relabel(2, add=[ledger.CLAIMED])
     for number in (1, 2, 3):
         forge.issues_[number].open = False
@@ -186,7 +185,7 @@ def test_the_audit_lists_each_close_out_that_is_owed_and_none_that_is_not(forge:
     for number, state in ((1, 'MERGED'), (2, 'OPEN'), (3, 'MERGED')):
         forge.add(number, *LABELS)
         built = _dispatch(number, f'tests/test_{number}.py', workspace=f'b-{number}', branch=f'the-{number}')
-        _ = claim.claim(forge, built, number, serialized.read())
+        _ = claim.claim(forge, built, number)
         body = f'Closes {LEDGER}#{number}'
         forge.requests[number + 10] = PullRequest(
             number + 10, 'the work', body, state, f'the-{number}', 'a' * 40, '', ()
@@ -234,7 +233,7 @@ def _requeued_and_landed(forge: MemoryForge) -> None:
 def _queued_once(forge: MemoryForge) -> None:
     """It was queued and left out, and its review alone has ended."""
     forge.comment(1, ready.Ready(SESSION, 11, 'a' * 40).render())
-    _ = claim.claim(forge, _dispatch(1, role='review', pr=11), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, role='review', pr=11), 1)
     _ = claim.abandon(forge, 1, SESSION, None, 'review-1')
 
 
@@ -266,7 +265,7 @@ def test_the_audit_lists_a_pull_request_that_merged_past_the_queue(
 ) -> None:
     """Merged by `gh pr merge`, or in the forge's UI; and what ends its dispatch, where anything can."""
     forge.add(1, *LABELS)
-    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='the-1'), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='the-1'), 1)
     body = f'Refs {LEDGER}#1'
     forge.requests[11] = PullRequest(11, 'the work', body, 'MERGED', 'the-1', 'a' * 40, '', ())
     then(forge)
@@ -280,7 +279,7 @@ def test_the_audit_lists_a_pull_request_that_merged_past_the_queue(
 def test_the_audit_lists_a_merged_pull_request_that_no_dispatch_opened(forge: MemoryForge) -> None:
     """The issue's own dispatch is of another branch, and another names no issue at all."""
     forge.add(1, *LABELS)
-    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='the-1'), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='the-1'), 1)
     _ = claim.abandon(forge, 1, SESSION, None)
     for number, body in ((11, f'Refs {LEDGER}#1'), (12, 'A change.')):
         forge.requests[number] = PullRequest(number, 'the work', body, 'MERGED', f'by-{number}', 'a' * 40, '', ())
@@ -297,7 +296,7 @@ def test_the_audit_passes_an_alert_with_no_kind_label(forge: MemoryForge) -> Non
 
 def test_the_audit_lists_a_workspace_no_live_record_names(forge: MemoryForge) -> None:
     forge.add(1, *LABELS)
-    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-one'), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-one'), 1)
     found = _found(forge, ['default', 'b-one', 'b-gone'])
     assert {about for anomaly, about in found if anomaly is audit.Anomaly.WORKSPACE_WITHOUT_RECORD} == {
         'workspace b-gone'
@@ -311,8 +310,8 @@ def test_the_audit_lists_a_directory_no_live_dispatch_names(forge: MemoryForge, 
     stays live until the merge ends it, its workspace long removed.
     """
     forge.add(1, *LABELS)
-    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-live'), 1, serialized.read())
-    _ = claim.claim(forge, _dispatch(1, role='review', workspace='r-live', pr=7), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-live'), 1)
+    _ = claim.claim(forge, _dispatch(1, role='review', workspace='r-live', pr=7), 1)
     built = Products(tmp_path)
     for workspace in ('b-live', 'r-live', 'b-done'):
         (built.of(workspace) / 'venv').mkdir(parents=True)
@@ -803,7 +802,7 @@ def test_a_claim_refuses_a_section_its_file_does_not_hold_once_and_says_what_to_
 ) -> None:
     forge.add(17, *LABELS)
     dispatch = _dispatch(17, 'docs/operations.md#§3.5', owned)
-    verdict = claim.check(forge, dispatch, 17, serialized.read(), CHECKOUT.get)
+    verdict = claim.check(forge, dispatch, 17, CHECKOUT.get)
     assert [r.precondition for r in verdict.refusals] == [Precondition.SECTION]
     assert verdict.refusals[0].detail.startswith(f'{owned}: ')
     if suggests is not None:
@@ -819,34 +818,16 @@ def test_a_record_naming_a_section_no_claim_would_take_still_reads(forge: Memory
     assert len(overlaps) == 1 and '#30' in overlaps[0]
 
 
-# -- the serialized files ------------------------------------------------------
+# -- shared files settle at merge ----------------------------------------------
 
 
-def test_a_claim_refuses_a_serialized_file_an_open_pull_request_touches(forge: MemoryForge) -> None:
-    """A claim owning AGENTS.md while an open pull request touches it (D§5)."""
+def test_a_claim_on_shared_files_records_overlap_without_refusing(forge: MemoryForge) -> None:
     forge.add(23, *LABELS)
     forge.pulls_.append(
         Pull(number=931, body='Closes Aetf/kluster-ops#930', files=frozenset({'AGENTS.md'}), by_bot=False)
     )
-    assert Precondition.SERIALIZED in _refused(forge, _dispatch(23, 'AGENTS.md'), 23)
-
-
-def test_a_claim_owning_a_serialized_file_passes_once_the_pull_request_touching_it_merged(forge: MemoryForge) -> None:
-    forge.add(23, *LABELS)
-    assert _claimed(forge, _dispatch(23, 'AGENTS.md'), 23).live.session == SESSION
-
-
-def test_a_serialized_file_serializes_claims_on_different_sections_of_it(forge: MemoryForge) -> None:
-    forge.add(17, *LABELS)
-    forge.add(23, *LABELS)
-    _ = _claimed(forge, _dispatch(17, 'AGENTS.md#The gate'), 17)
-    refused = _refused(forge, _dispatch(23, 'AGENTS.md#Writing the code', session=OTHER_SESSION), 23)
-    assert refused == {Precondition.SERIALIZED}
-
-
-def test_the_serialized_set_refuses_a_text_that_names_none() -> None:
-    with pytest.raises(serialized.SetUnreadable):
-        _ = serialized.parse('* Shared files are listed nowhere.\n')
+    overlaps = _claimed(forge, _dispatch(23, 'AGENTS.md'), 23).live.overlaps
+    assert overlaps == ('AGENTS.md owns AGENTS.md, open in #931',)
 
 
 # -- the claim itself ----------------------------------------------------------
@@ -920,7 +901,7 @@ def test_a_claim_label_with_no_record_is_ended_on_the_operators_word_and_claimed
 def _says(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> str:
     """What the one refusal of the claim says."""
     with pytest.raises(claim.Refused) as refused:
-        _ = claim.claim(forge, dispatch, number, serialized.read(), text_of=CHECKOUT.get)
+        _ = claim.claim(forge, dispatch, number, text_of=CHECKOUT.get)
     (refusal,) = refused.value.refusals
     return refusal.detail
 
@@ -1026,7 +1007,7 @@ def test_a_claim_whose_record_failed_to_post_is_retried_by_its_own_session() -> 
     forge = FlakyForge()
     forge.add(17, *LABELS)
     with pytest.raises(ForgeError):
-        _ = claim.claim(forge, _dispatch(17, 'tests/test_one.py'), 17, serialized.read())
+        _ = claim.claim(forge, _dispatch(17, 'tests/test_one.py'), 17)
     assert _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17).live.session == SESSION
 
 
@@ -1046,7 +1027,7 @@ def test_a_brief_claimed_again_after_an_edit_amends_its_dispatch(forge: MemoryFo
     forge.add(17, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_one.py', workspace='b-one', branch='b-one-work'), 17)
     edited = _dispatch(17, 'tests/test_one.py', 'tests/test_two.py', workspace='b-one', branch='b-one-work')
-    _ = claim.claim(forge, edited, 17, serialized.read())
+    _ = claim.claim(forge, edited, 17)
     (live,) = ledger.claims(forge).live[17]
     assert (len(live.records), live.live.brief) == (2, edited.brief.sha256)
 
@@ -1174,8 +1155,8 @@ def test_the_audit_lists_a_claimed_build_with_no_open_pull_request_and_when_it_w
 ) -> None:
     forge.add(1, *LABELS)
     forge.add(2, *LABELS)
-    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='b-one'), 1, serialized.read())
-    _ = claim.claim(forge, _dispatch(2, 'tests/test_two.py'), 2, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', branch='b-one'), 1)
+    _ = claim.claim(forge, _dispatch(2, 'tests/test_two.py'), 2)
     forge.pulls_.append(Pull(number=9, body='Closes Aetf/kluster-ops#2', files=frozenset(), by_bot=False))
     forge.moves['b-one'] = [Update('a' * 40, 'b' * 40, forge.clock.now, mine=True)]
     [found] = [
@@ -1219,27 +1200,20 @@ def test_the_audit_names_the_issue_whose_record_does_not_read(forge: MemoryForge
 
 
 @pytest.mark.parametrize('body', [UNREADABLE['newer version'], None], ids=['unreadable record', 'no record'])
-def test_a_serialized_claim_refuses_while_a_claimed_issues_paths_cannot_be_read(
-    forge: MemoryForge, body: str | None
-) -> None:
-    """P3b and P3c of the second review: the unread claim may hold the serialized file."""
+def test_a_claim_notes_a_claimed_issue_whose_paths_cannot_be_read(forge: MemoryForge, body: str | None) -> None:
     if body is None:
         forge.add(30, *LABELS, ledger.CLAIMED)
     else:
         _plant(forge, 30, body)
     forge.add(23, *LABELS)
-    with pytest.raises(claim.Refused) as refused:
-        _ = claim.claim(forge, _dispatch(23, 'AGENTS.md'), 23, serialized.read())
-    assert [r.precondition for r in refused.value.refusals] == [Precondition.SERIALIZED]
-    assert '#30' in refused.value.refusals[0].detail
-    assert _claimed(forge, _dispatch(23, 'tests/test_x.py'), 23).live.overlaps
+    assert _claimed(forge, _dispatch(23, 'AGENTS.md'), 23).live.overlaps == ("#30's paths are unknown",)
 
 
 @pytest.mark.parametrize('body', UNREADABLE.values(), ids=UNREADABLE.keys())
 def test_an_unreadable_records_refusal_names_its_issue(forge: MemoryForge, body: str) -> None:
     _plant(forge, 30, body)
     with pytest.raises(claim.Refused) as refused:
-        _ = claim.claim(forge, _dispatch(30, 'tests/test_y.py'), 30, serialized.read())
+        _ = claim.claim(forge, _dispatch(30, 'tests/test_y.py'), 30)
     assert all('#30' in r.detail for r in refused.value.refusals)
 
 

@@ -57,7 +57,7 @@ name: sdk-regenerate
 # is the tree, so a new entry, a removed one and a moved pin all count.
 #
 # **Only renovate's branches, and only this repository's.** A person's branch
-# is theirs to push to (dispatch.md §2 rule 4), and a fork's is one the token
+# is theirs to push to (dispatch.md §2 rule 3), and a fork's is one the token
 # cannot push to. The login is in the census `conventions/forge.py` carries,
 # and a test holds this file to it.
 

@@ -122,7 +122,7 @@ def _claimed(tmp_path: Path, owned: str) -> MemoryForge:
         f'branch: {BRANCH}\n---\n\nWrite the runbook.\n'
     )
     dispatch = claim.Dispatch(brief=brief.read(path.read_bytes()), session=SESSION)
-    _ = claim.claim(forge, dispatch, ISSUE, frozenset({'AGENTS.md'}), text_of=BASE.get)
+    _ = claim.claim(forge, dispatch, ISSUE, text_of=BASE.get)
     return forge
 
 
@@ -159,7 +159,7 @@ def _claim(forge: MemoryForge, tmp_path: Path, *fronts: str) -> None:
         number, _, rest = front.partition('\n')
         _ = path.write_text(f'---\nissue: {number}\ndone: It is done.\n{rest}\n---\n')
         dispatch = claim.Dispatch(brief=brief.read(path.read_bytes()), session=SESSION)
-        _ = claim.claim(forge, dispatch, int(number), frozenset({'AGENTS.md'}), text_of=BASE.get)
+        _ = claim.claim(forge, dispatch, int(number), text_of=BASE.get)
 
 
 def _end(forge: MemoryForge, *workspaces: str) -> None:

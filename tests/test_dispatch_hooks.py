@@ -32,7 +32,7 @@ from memory_forge import MemoryForge, repositories
 from memory_forge import run as run_cmd
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import brief, claim, hooks, serialized
+from kluster.scripts.dispatch import brief, claim, hooks
 from kluster.scripts.dispatch.forge import ForgeError, PullRequest
 from kluster.scripts.dispatch.products import Products
 
@@ -94,7 +94,7 @@ def _brief(tmp_path: Path, issue: int) -> Path:
 def _claimed(forge: MemoryForge, path: Path) -> None:
     """`dispatch claim` of the brief at `path`, as the dispatcher runs it."""
     read = brief.read(path.read_bytes())
-    _ = claim.claim(forge, claim.Dispatch(brief=read, session='session-a'), read.front.issue, serialized.read())
+    _ = claim.claim(forge, claim.Dispatch(brief=read, session='session-a'), read.front.issue)
 
 
 def _event(tool: str, tool_input: Mapping[str, object], *, agent_type: str | None = None, cwd: Path) -> str:

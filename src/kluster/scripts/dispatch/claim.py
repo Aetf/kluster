@@ -97,7 +97,7 @@ class Precondition(enum.StrEnum):
     CLAIMED = 'claimed'
     #: A review of an issue this dispatcher holds no live dispatch of (§3), an
     #: abandonment of a dispatch no live one is named by, or a merge of a pull
-    #: request whose live dispatch another dispatcher session holds (§2 rule 4).
+    #: request whose live dispatch another dispatcher session holds (§2 rule 3).
     NOT_HELD = 'not-held'
     #: A brief naming neither a workspace nor a branch, which would leave its
     #: dispatch without a name to amend it or end it by alone (§2.1).
@@ -120,9 +120,6 @@ class Precondition(enum.StrEnum):
     #: The design that the issue's milestone names is not approved, or is
     #: blocked by an open issue (§3.1; `milestones`).
     DESIGN = 'design'
-    #: A serialized file is already held by another claim or an open pull
-    #: request (§2 rule 3).
-    SERIALIZED = 'serialized'
     #: The pull request a merge lands is closed without a merge.
     CLOSED = 'closed'
     #: An issue the merge closes carries a live dispatch the merge does not
@@ -132,7 +129,7 @@ class Precondition(enum.StrEnum):
     #: The description of the pull request a merge lands does not hold its form (§1.1).
     DESCRIPTION = 'description'
     #: The head a merge is given is not a full SHA, or the forge's head is
-    #: neither it nor an exact rebase of it (§2 rule 8).
+    #: neither it nor an exact rebase of it (§2 rule 7).
     HEAD = 'head'
     #: No review was dispatched for the pull request, or none names the head a merge is given (§3).
     REVIEW = 'review'
@@ -310,15 +307,13 @@ def _overlaps(
     claims: Collection[record.Dispatch],
     unknown: Collection[int],
     pulls: Collection[Pull],
-    serialized: frozenset[str],
     text_of: Callable[[str], str | None],
-) -> tuple[list[Refusal], list[str]]:
-    """The serialized files' refusals, and the deduplicated overlaps with other claims and pull requests, which only note.
+) -> list[str]:
+    """The deduplicated overlaps with other claims and pull requests, which only note.
 
     `claims` are the live dispatches of every claimed issue, and `unknown`
     the claimed issues whose paths cannot be read: a record that does not
-    read, or a claim label with no live dispatch. A claim of a serialized file
-    refuses while any stands, since any of them may hold it. A bot's pull
+    read, or a claim label with no live dispatch. A bot's pull
     request holds no paths: it is a pin or a lock file moving, whose conflict
     the next rebase answers.
 
@@ -354,25 +349,7 @@ def _overlaps(
             if touched:
                 suffix = ' (queued)' if pull.queued else ''
                 notes.append(f'{path} owns {", ".join(touched)}, open in #{pull.number}{suffix}')
-    refusals: list[Refusal] = []
-    held = sorted(name for name in serialized if any(path.owns(name) for path in owned))
-    refusals += [
-        Refusal(Precondition.SERIALIZED, f"{name} is serialized and #{n}'s paths cannot be read")
-        for name in held
-        for n in unread
-    ]
-    for name in held:
-        refusals += [
-            Refusal(Precondition.SERIALIZED, f'{name} is serialized and #{other.issue} owns it')
-            for other in others
-            if any(theirs.owns(name) for theirs in other.owned)
-        ]
-        refusals += [
-            Refusal(Precondition.SERIALIZED, f'{name} is serialized and open pull request #{pull.number} touches it')
-            for pull in strangers
-            if name in pull.files
-        ]
-    return refusals, list(dict.fromkeys(notes))
+    return list(dict.fromkeys(notes))
 
 
 def _checkout(path: str) -> str | None:
@@ -413,7 +390,6 @@ def check(
     forge: Forge,
     dispatch: Dispatch,
     number: int,
-    serialized: frozenset[str],
     text_of: Callable[[str], str | None] = _checkout,
     now: datetime | None = None,
 ) -> Verdict:
@@ -474,10 +450,7 @@ def check(
     claims = [live for found in read.live.values() for live in found]
     refusals += _one_issue(dispatch, number, claims)
     unknown = [n for n, found in read.live.items() if not found] + list(read.unreadable)
-    serial, overlaps = _overlaps(
-        front.owned, number, dispatch.session, claims, unknown, forge.pulls(), serialized, text_of
-    )
-    refusals += serial
+    overlaps = _overlaps(front.owned, number, dispatch.session, claims, unknown, forge.pulls(), text_of)
     return Verdict(
         issue=issue,
         refusals=tuple(refusals),
@@ -609,7 +582,6 @@ def claim(
     forge: Forge,
     dispatch: Dispatch,
     number: int,
-    serialized: frozenset[str],
     asking: Asking | None = None,
     built: Products | None = None,
     text_of: Callable[[str], str | None] = _checkout,
@@ -625,7 +597,7 @@ def claim(
     since then, it is reopened (`_settle`). A review's claim posts the record
     alone. `text_of` and `now` are `check`'s.
     """
-    verdict = check(forge, dispatch, number, serialized, text_of, now)
+    verdict = check(forge, dispatch, number, text_of, now)
     body = _record(dispatch, Event.CLAIM, verdict)
     if refusals := [*verdict.refusals, *_too_long(body)]:
         raise Refused(refusals)

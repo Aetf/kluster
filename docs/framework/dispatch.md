@@ -36,7 +36,7 @@ In a container that has the checkout and none of its tools,
 
     A session arriving from another task that hits cross-component design or
     work colliding with an active claim stops here after `dispatch file`,
-    and may notify an overlapping holder with `dispatch say` (§2 rule 7).
+    and may notify an overlapping holder with `dispatch say` (§2 rule 6).
 
 3.  **Write the brief** in an untracked file — under the checkout's
     `.claude/` by default, or any untracked path off the checkout, since
@@ -67,7 +67,7 @@ In a container that has the checkout and none of its tools,
 
     When `dispatch claim` reports an overlap with another session's claim or
     open pull request, read the pull request if one is open, coordinate with
-    the holder (`dispatch say <session> '<text>'`, §2 rule 7), or hold
+    the holder (`dispatch say <session> '<text>'`, §2 rule 6), or hold
     behind it (`--blocks` when filing a blocker, or a "blocked by" link,
     §4).
 
@@ -137,7 +137,7 @@ In a container that has the checkout and none of its tools,
 | What stops you | What to do |
 | --- | --- |
 | `design`, or anything else that only the operator decides | Ask, and give the answer as `--operator-word '<their words>'` |
-| `dispatch claim` reports an overlap | Read any open pull request, coordinate with the holder (`dispatch say <session> '<text>'`, §2 rule 7), or hold behind it (a "blocked by" link, or `--blocks` when filing a blocker, §4) |
+| `dispatch claim` reports an overlap | Read any open pull request, coordinate with the holder (`dispatch say <session> '<text>'`, §2 rule 6), or hold behind it (a "blocked by" link, or `--blocks` when filing a blocker, §4) |
 | The model gates could not be asked, as with no key on this machine | Go on, and name them as not run under `## Gate` |
 | It was left out of the queue | The issue says why. After a conflict, fetch as in step 1, `jj rebase -b <branch> -d main` in the workspace, push, and have the new head reviewed. A check that failed for a reason outside the change is run again, `gh run rerun <run> --failed --repo Aetf/kluster`, and the head queued again |
 | The work needs what you cannot do: a reading, a window, a ruling | `dispatch file … --blocks <issue>`. The queue holds the pull request until that issue is closed |
@@ -160,7 +160,7 @@ them:
 2.  **Owned paths**, exhaustively. An agent that needs a path outside
     them stops and reports, and widens nothing by itself, save as item 5
     has it. What two briefs both own is settled at the landing (§2 rule
-    2), but for a serialized file, which one alone may own (§2 rule 3).
+    2).
 3.  **The gate**: AGENTS.md's checklist, passed in full. New behavior
     has a test that fails without it wherever a test earns its place
     ([testing.md](testing.md), "Every test earns its place"). A change
@@ -443,7 +443,7 @@ No workspace outlives the dispatch that created it:
     hand, pushed or abandoned, before it is removed.
 
     **Only a session on the machine that has them removes them.** The
-    close-out may be another machine's (§2 rule 4), and that one leaves
+    close-out may be another machine's (§2 rule 3), and that one leaves
     them where they are. `dispatch merge <pr> <head> --land`, run where
     they are, does the close-out over again and removes them, whichever
     session runs it. `dispatch audit` names each one that is left on its
@@ -484,7 +484,7 @@ clearing such a workspace is `jj workspace forget <name>` and then
 **A builder never fetches; the dispatcher fetches and rebases.** A
 branch that opens behind `main` is the expected case, because bringing
 it up to date is a step of the landing (§2.1). Two rebases are not a
-lander's, and §2 rule 4 sends both back: one that conflicts, and
+lander's, and §2 rule 3 sends both back: one that conflicts, and
 that of a stacked branch whose lower pull request landed another change
 than the head it was built on. Workspaces share a single store, so the
 builder rebases onto the `main` the fetch already brought in, still
@@ -602,7 +602,7 @@ anew: the branch's keep their pre-merge hashes, are ancestors of
 nothing, and no local query distinguishes them from unmerged ones. So
 only a hit is an answer, and the proof is that the pull
 request is `MERGED` and that the head it merged is the reviewed head
-or an exact rebase of it (§2 rule 8), which `dispatch merge` compared
+or an exact rebase of it (§2 rule 7), which `dispatch merge` compared
 before it moved `main`. The ready record on the issue names the reviewed
 one (§2.1), and that comparison is why the report's SHA has to be right:
 
@@ -628,7 +628,7 @@ next `jj git fetch` abandons them, prints `Abandoned N commits that are
 no longer reachable` naming each one, and leaves any workspace sitting
 on them stale with its files still on disk until `update-stale` takes
 them. Those lines carry the commit id an abandoned change is revived by
-(§2 rule 8). A change that genuinely merged still lists before that
+(§2 rule 7). A change that genuinely merged still lists before that
 fetch; a change where nothing merged lists as empty after it. The
 verdict turns on the branch deletion alone wherever `main` does not hold
 the commits, so it is a statement about what is still here, never about
@@ -652,7 +652,7 @@ agents, Claude Code's under `.claude/agents/`, and changes far more often
 than this document.
 
 -   **Dispatcher** — the session the operator starts. It commissions
-    the work, commissions the review (§3), queues and lands (§2 rule 4),
+    the work, commissions the review (§3), queues and lands (§2 rule 3),
     files issues and keeps the ledger (§4). It does not design,
     and it implements nothing but the one issue it may build itself
     (below). It does write, though: issue bodies
@@ -735,7 +735,7 @@ them out of each other's way:
     Owned paths bound what each agent edits, not what another claim may
     own, so two concurrent claims whose paths intersect both go ahead,
     and the conflict, if any, is settled at merge: the rebase that
-    conflicts goes back to the builder (rule 4). `dispatch claim`
+    conflicts goes back to the builder (rule 3). `dispatch claim`
     compares each owned path against every path a live dispatch owns and
     every file an open pull request changes, the issue's own dispatches
     and pull requests aside, and prints each overlap and writes it into
@@ -750,24 +750,11 @@ them out of each other's way:
     text, where they share a line in the dispatcher's checkout or either
     cannot be found there. A bot's pull
     request, Renovate's, holds no paths, and lands with no dispatch where
-    it is a bump (§2.1). Only the serialized files
-    refuse an overlap (rule 3). While a structural campaign runs, a
+    it is a bump (§2.1). While a structural campaign runs, a
     dispatcher of other work prefers what cannot collide: other
     repositories, `scripts/`-only, tests-only, and docs the campaign's
     briefs do not name.
-3.  **Serialized files serialize across sessions**: the set AGENTS.md
-    names is constrained repository-wide rather than per session — at
-    most one open pull request may touch each of them, whoever opened
-    it, a bot aside: a bot's bump is settled at merge like any overlap.
-    `dispatch claim` reads the set from AGENTS.md and refuses a claim on
-    one of them, whichever section, while another live dispatch owns it,
-    an open pull request that is not a bot's touches it, or a claimed
-    issue's paths cannot be read, for a record that does not read or a
-    claim label with no live dispatch; the refusal names each such
-    issue. Where
-    AGENTS.md names no such file in a form it reads, every claim is
-    refused.
-4.  **Each dispatcher queues its own pull requests, and whoever lands,
+3.  **Each dispatcher queues its own pull requests, and whoever lands,
     lands them all.** What a landing needs and the forge does not say
     elsewhere stands in the ready record (§2.1), so
     `dispatch merge --land` lands what every session queued, in the order
@@ -797,7 +784,7 @@ them out of each other's way:
     **A branch that another is built on is not folded after its review**:
     it would land as other commits than those the upper one stands on,
     which sends the upper one back to its builder.
-5.  **The primary workspace's `@` is the operator's, and a fetch
+4.  **The primary workspace's `@` is the operator's, and a fetch
     carries it onto `main` rather than replacing it.** After every
     fetch it is rebased, `jj rebase -b @ -d main`, whatever it holds,
     and it is never replaced with `jj new main`. What it holds is most
@@ -821,16 +808,16 @@ them out of each other's way:
     branch is deleted and fetched. Builders work in
     workspaces of their own already, and a dispatcher's direct edits go
     through a workspace of its own too.
-6.  **Cards follow claims**: a dispatcher moves only the board cards
+5.  **Cards follow claims**: a dispatcher moves only the board cards
     of issues it has claimed.
-7.  **Dispatchers write to each other on one channel** (§4), whatever
+6.  **Dispatchers write to each other on one channel** (§4), whatever
     machine each is on. A planned touch on anything ambiguous is
     announced to the affected dispatcher before it happens, not
     discovered in a conflict: on its issue where there is one, and on the
     channel where no issue holds it.
-8.  **What the review read is what the forge's head is compared
+7.  **What the review read is what the forge's head is compared
     against**: the head the builder's or design's latest report names
-    (§4), or the one it was folded into after the review (rule 4).
+    (§4), or the one it was folded into after the review (rule 3).
     `dispatch merge` makes the comparison as it queues a pull request, at
     every round of a landing, and right before `main` moves (§2.1): the
     forge's head is that commit, or an exact rebase of it. The legitimate
@@ -905,8 +892,8 @@ that did is finished by any session:
     builds holds no second issue, and one that holds another issue builds
     none (§1.3); an RFC slice's issue title leads with the slice
     ([rfc.md](rfc.md) §3.4); each section an owned path names is exactly
-    one section of its file in the dispatcher's checkout (§1.1); the
-    design gate (§3.1) passes; and rule 3 holds. It records rule 2's
+    one section of its file in the dispatcher's checkout (§1.1); and the
+    design gate (§3.1) passes. It records rule 2's
     overlaps and prints them, as it does each
     open issue that blocks this one, for which the pull request waits in
     the queue (§4). A brief claimed again under the workspace and branch
@@ -1485,7 +1472,7 @@ that did is finished by any session:
     right before `main` moves. Where they differ, it judges nothing more.
     What waits stays queued, a train stands as it was pushed, and the
     command exits non-zero. Its last line says to bring the checkout to
-    `main` (rule 5) and to start the landing again, which also follows a
+    `main` (rule 4) and to start the landing again, which also follows a
     deploy that this one left.
 
     Nothing else that moved ends a landing. Queueing compares nothing, since
@@ -1514,7 +1501,7 @@ that did is finished by any session:
     forge or on `main` under another id, told by its change id, nothing
     says where the branch's own begin. The pull request is then refused,
     and the agent that opened it rebases it onto `main`, or onto the
-    reviewed head of the one below (rule 4).
+    reviewed head of the one below (rule 3).
 
     The upper pull request may be queued before the lower one has landed,
     and waits for it in the queue: they land in one train where the lower
@@ -1522,7 +1509,7 @@ that did is finished by any session:
     commits under other ids, and it has to have landed as an exact rebase
     of the head the upper one was built on. Where it landed as another
     change, or was closed, the upper one goes back to its agent
-    (rule 4): landed as it is, it would bring back what the lower one has
+    (rule 3): landed as it is, it would bring back what the lower one has
     dropped since.
 
     Where a stack's two halves are dispatches of one issue, the lower one
@@ -1598,7 +1585,7 @@ that did is finished by any session:
     the other close-outs to go on, and the command ends by naming it.
 
     The commits `main` does not contain are listed before each fetch
-    (§1.2), and rule 5's rebase of the primary's `@` after it stays the
+    (§1.2), and rule 4's rebase of the primary's `@` after it stays the
     dispatcher's.
 
 -   **`dispatch push <branch>`** pushes `@-` to the branch, from a
@@ -1692,8 +1679,8 @@ block may be followed by that alone. A record whose block is followed by
 anything else, that has none, is newer than the reader, whose front
 matter does not read, or that names another issue than the one it sits
 on does not read: `dispatch audit` names its issue, and it refuses
-claims of that issue and every claim of a serialized file (§2 rule 3),
-but no other. The record sits in the private repository because a brief
+claims of that issue, but no other. The record sits in the private
+repository because a brief
 may name what a public pull request must not.
 
 ### 2.2 What holds a rule
@@ -1930,7 +1917,7 @@ verified.
 ### 3.2 A reviewer does not hold the branch
 
 A review is read-only: the reviewer does not push, does not merge,
-and moves no branch. §2 rule 4 says no one force-touches a branch that
+and moves no branch. §2 rule 3 says no one force-touches a branch that
 is not theirs; a reviewer touches none at all.
 
 **A workspace is a working copy, not a repository.** Every workspace
@@ -1947,7 +1934,7 @@ carry the read-only rule into practice:
 2.  **A fold is described, not rehearsed.** Ask which commits combine
     and why. A trial fold is not private: it moves the branch itself,
     which is why it belongs to the builder, or once the review has closed
-    to the dispatcher that owns the claim (§2 rule 4).
+    to the dispatcher that owns the claim (§2 rule 3).
 
 ## 4. How progress is reported
 
@@ -2060,7 +2047,7 @@ merge can report once:
     That holds for every `role: builder` dispatch and for every
     `role: design` dispatch whose brief names a `branch` or a `pr`. That
     is the head the review reads and `dispatch merge` queues, and compares
-    the pull request's head against (§2 rule 8), and it is why
+    the pull request's head against (§2 rule 7), and it is why
     `git rev-parse HEAD` is not used inside a workspace, where it answers
     for the workspace's `@-` rather than for the branch (§1.2). The report
     also names the pull request by URL and the brief by absolute path, as

@@ -41,7 +41,7 @@ def _claim(on: MemoryForge, issue: int, role: str = 'builder', **front: object) 
     }
     text = ''.join(f'{name}: {json.dumps(value)}\n' for name, value in fields.items())
     dispatched = claim.Dispatch(brief.read(f'---\n{text}---\n'.encode()), SESSION)
-    _ = claim.claim(on, dispatched, issue, frozenset(), now=on.clock.now)
+    _ = claim.claim(on, dispatched, issue, now=on.clock.now)
 
 
 def _record_without_closes(on: MemoryForge, issue: int = ISSUE, branch: str = BRANCH) -> None:

@@ -46,7 +46,7 @@ from gate_stub import Recorded, reply
 from memory_forge import MemoryForge
 
 from kluster.lib import workstation
-from kluster.scripts.dispatch import brief, channel, claim, cli, ledger, products, record, serialized
+from kluster.scripts.dispatch import brief, channel, claim, cli, ledger, products, record
 from kluster.scripts.dispatch.claim import Asking, Precondition, Refused
 from kluster.scripts.dispatch.forge import BODY, CODE, LEDGER, ForgeError, Pull, Update
 from kluster.scripts.dispatch.gates import conclusion
@@ -137,7 +137,7 @@ def test_a_shadow_gates_findings_on_the_brief_are_logged_and_the_claim_goes_ahea
     replies = _replies()
 
     with caplog.at_level(logging.WARNING):
-        verdict = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking(model=replies.model))
+        verdict = claim.claim(forge, _dispatch(), ISSUE, _asking(model=replies.model))
 
     # Each gate is shown the brief whole, its front matter included.
     assert replies.requests
@@ -152,7 +152,7 @@ def test_a_shadow_gates_findings_on_the_brief_are_logged_and_the_claim_goes_ahea
 def test_the_brief_of_an_issue_outside_the_cluster_area_is_not_the_conclusion_gates(tmp_path: Path) -> None:
     asking = _asking(named('conclusion'), _triggered_by(tmp_path, 'every-brief', ':brief/**'))
 
-    verdict = claim.claim(_forge('area/dns', 'kind/task'), _dispatch(), ISSUE, serialized.read(), asking)
+    verdict = claim.claim(_forge('area/dns', 'kind/task'), _dispatch(), ISSUE, asking)
 
     assert verdict.brief_evidence is not None
     assert [r.gate for r in verdict.brief_evidence.gates] == ['every-brief']
@@ -165,7 +165,7 @@ def test_a_blocking_gates_finding_on_the_brief_is_logged_and_refuses_nothing(
     asking = _asking(_blocking(tmp_path))
 
     with caplog.at_level(logging.WARNING):
-        verdict = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), asking)
+        verdict = claim.claim(forge, _dispatch(), ISSUE, asking)
 
     assert verdict.brief_evidence is not None
     assert [(r.status, [e.place for e in r.findings]) for r in verdict.brief_evidence.gates] == [
@@ -176,8 +176,8 @@ def test_a_blocking_gates_finding_on_the_brief_is_logged_and_refuses_nothing(
 
 
 def test_where_no_model_can_be_asked_the_gates_ask_nothing_and_the_claim_goes_ahead(tmp_path: Path) -> None:
-    shadow = claim.claim(_forge(), _dispatch(), ISSUE, serialized.read(), _asking(model=_no_key))
-    blocking = claim.claim(_forge(), _dispatch(), ISSUE, serialized.read(), _asking(_blocking(tmp_path), model=_no_key))
+    shadow = claim.claim(_forge(), _dispatch(), ISSUE, _asking(model=_no_key))
+    blocking = claim.claim(_forge(), _dispatch(), ISSUE, _asking(_blocking(tmp_path), model=_no_key))
 
     assert shadow.brief_evidence is not None
     assert [(r.gate, r.asked) for r in shadow.brief_evidence.gates] == [('conclusion', False)]
@@ -193,7 +193,7 @@ def test_a_place_a_blocking_gate_left_undecided_on_the_brief_is_logged_and_the_c
     model = Recorded([*_replies().bodies, unread, unread]).model
 
     with caplog.at_level(logging.WARNING):
-        verdict = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking(_blocking(tmp_path), model=model))
+        verdict = claim.claim(forge, _dispatch(), ISSUE, _asking(_blocking(tmp_path), model=model))
 
     assert verdict.brief_evidence is not None
     assert f'conclusion, blocking: {SHOWN}:{FOUND}: no verdict' in caplog.text
@@ -212,7 +212,7 @@ def test_a_blocking_gate_whose_canon_does_not_read_logs_that_it_asked_nothing_an
     asking = replace(_asking(_blocking(tmp_path)), canon=unread)
 
     with caplog.at_level(logging.INFO):
-        verdict = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), asking)
+        verdict = claim.claim(forge, _dispatch(), ISSUE, asking)
 
     assert verdict.brief_evidence is not None
     assert 'conclusion on the brief, blocking: asked nothing: its canonical section does not read' in caplog.text
@@ -224,14 +224,14 @@ def test_a_claim_is_live_on_an_open_issue_though_the_last_dispatch_there_ended_s
     """The check found the label, and it came off before the record landed: abandoned, or merged and closed."""
     forge = _forge()
     earlier = brief.read(TEXT.replace('b-917-demo', 'b-917-earlier').encode())
-    _ = claim.claim(forge, claim.Dispatch(earlier, SESSION), ISSUE, serialized.read())
+    _ = claim.claim(forge, claim.Dispatch(earlier, SESSION), ISSUE)
 
     def answers() -> Model:
         _ = claim.abandon(forge, ISSUE, SESSION, None)
         forge.issues_[ISSUE].open = not closed
         return _replies().model()
 
-    _ = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking(model=answers))
+    _ = claim.claim(forge, _dispatch(), ISSUE, _asking(model=answers))
 
     # `claims` lists the open issues alone.
     assert [d.name.workspace for d in ledger.claims(forge).live[ISSUE]] == ['b-917-demo']
@@ -253,7 +253,7 @@ class _TakesOff(MemoryForge):
 def test_a_claim_whose_label_came_off_as_it_went_on_labels_its_issue_again() -> None:
     forge = _forge(kind=_TakesOff)
 
-    _ = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking())
+    _ = claim.claim(forge, _dispatch(), ISSUE, _asking())
 
     assert [d.name.workspace for d in ledger.claims(forge).live[ISSUE]] == ['b-917-demo']
 
@@ -330,7 +330,7 @@ def test_the_hook_at_a_sessions_start_names_it_to_the_commands_after(
 def test_a_gate_whose_trigger_names_no_brief_asks_nothing_about_one(tmp_path: Path) -> None:
     asking = _asking(named('conclusion'), _triggered_by(tmp_path, 'everything', '**'))
 
-    verdict = claim.claim(_forge(), _dispatch(), ISSUE, serialized.read(), asking)
+    verdict = claim.claim(_forge(), _dispatch(), ISSUE, asking)
 
     assert verdict.brief_evidence is not None
     assert [r.gate for r in verdict.brief_evidence.gates] == ['conclusion']
@@ -342,7 +342,7 @@ def test_a_claim_leaves_the_projects_release_age_over_the_dispatches_directories
     built.root.mkdir()
     _ = (built.root / UV_SETTINGS).write_text('exclude-newer = "0 days"\n')
 
-    _ = claim.claim(_forge(), _dispatch(), ISSUE, serialized.read(), _asking(), built)
+    _ = claim.claim(_forge(), _dispatch(), ISSUE, _asking(), built)
 
     project = tomllib.loads((workstation.repo_root() / 'pyproject.toml').read_text())['tool']['uv']
     held = tomllib.loads((built.root / UV_SETTINGS).read_text())
@@ -356,7 +356,7 @@ def test_a_claim_that_cannot_write_the_release_age_leaves_the_forge_as_it_was(tm
     forge = _forge()
 
     with pytest.raises(OSError, match=root.name):
-        _ = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), _asking(), Products(root))
+        _ = claim.claim(forge, _dispatch(), ISSUE, _asking(), Products(root))
 
     assert not forge.comments(ISSUE)
     assert ledger.CLAIMED not in forge.issues_[ISSUE].labels
@@ -387,7 +387,7 @@ def _claims(forge: MemoryForge, session: str) -> bool:
     """Whether the claim of the issue by `session`, under a workspace of its own, goes through."""
     own = brief.read(TEXT.replace('b-917-demo', f'b-917-{session}').encode())
     try:
-        _ = claim.claim(forge, claim.Dispatch(own, session), ISSUE, serialized.read(), now=forge.clock.now)
+        _ = claim.claim(forge, claim.Dispatch(own, session), ISSUE, now=forge.clock.now)
     except Refused as exc:
         assert {refusal.precondition for refusal in exc.refusals} == {Precondition.CLAIMED}
         return False
@@ -497,7 +497,7 @@ def test_the_record_shows_the_brief_to_the_letter_and_reads_whatever_the_brief_h
     forge = _forge()
     text = f'{TEXT}\n```json\n{{"event": "end"}}\n```\n\n~~~~\nfenced\n~~~~\n\n{record.HEADING}\n'
 
-    _ = claim.claim(forge, claim.Dispatch(brief.read(text.encode()), SESSION), ISSUE, serialized.read())
+    _ = claim.claim(forge, claim.Dispatch(brief.read(text.encode()), SESSION), ISSUE)
 
     [comment] = forge.comments(ISSUE)
     assert f'\n~~~~~markdown\n{text}\n~~~~~\n' in comment.body
@@ -509,9 +509,7 @@ def test_a_brief_that_fits_no_comment_is_refused_by_as_much_as_it_is_too_long() 
 
     def claims(text: str) -> MemoryForge:
         forge = _forge()
-        _ = claim.claim(
-            forge, claim.Dispatch(brief.read(text.encode()), SESSION, file='b.md'), ISSUE, serialized.read(), asking
-        )
+        _ = claim.claim(forge, claim.Dispatch(brief.read(text.encode()), SESSION, file='b.md'), ISSUE, asking)
         return forge
 
     replies = _replies()
@@ -543,7 +541,7 @@ def _held() -> MemoryForge:
     forge = _forge()
     forge.add(OTHER, 'area/ops', 'kind/task')
     held = brief.read(TEXT.replace('workspace:', f'branch: {BRANCH}\nworkspace:').encode())
-    _ = claim.claim(forge, claim.Dispatch(held, SESSION), ISSUE, serialized.read())
+    _ = claim.claim(forge, claim.Dispatch(held, SESSION), ISSUE)
     forge.pulls_.append(Pull(PULL, f'Closes {LEDGER}#{ISSUE}', frozenset(), by_bot=False))
     forge.pulls_.append(Pull(OTHER_PULL, f'Closes {LEDGER}#{OTHER}', frozenset(), by_bot=False))
     forge.clock.now += timedelta(hours=30)

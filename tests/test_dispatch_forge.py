@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import pytest
 from memory_forge import Clock
 
-from kluster.scripts.dispatch import audit, brief, channel, claim, forge, ledger, products, serialized
+from kluster.scripts.dispatch import audit, brief, channel, claim, forge, ledger, products
 from kluster.scripts.dispatch.forge import CODE, LEDGER, QUEUE, Bucket, ForgeError, Gh
 
 ISSUE = 917
@@ -254,7 +254,7 @@ def gh(github: _GitHub, tmp_path: Path) -> Gh:
 
 
 def _claimed(gh: Gh) -> None:
-    _ = claim.claim(gh, claim.Dispatch(brief=brief.read(BRIEF.encode()), session='session-a'), ISSUE, serialized.read())
+    _ = claim.claim(gh, claim.Dispatch(brief=brief.read(BRIEF.encode()), session='session-a'), ISSUE)
 
 
 def test_a_session_claims_an_issue_and_ends_its_claim_where_graphql_is_refused(github: _GitHub, gh: Gh) -> None:

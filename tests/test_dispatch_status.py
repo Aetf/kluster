@@ -40,7 +40,7 @@ def _claim(on: MemoryForge, issue: int, session: str, role: str, **front: object
     fields: dict[str, object] = {'issue': issue, 'role': role, 'done': 'It lands.', 'owned': [], **front}
     text = ''.join(f'{name}: {json.dumps(value)}\n' for name, value in fields.items())
     dispatched = claim.Dispatch(brief.read(f'---\n{text}---\n'.encode()), session)
-    _ = claim.claim(on, dispatched, issue, frozenset(), now=on.clock.now)
+    _ = claim.claim(on, dispatched, issue, now=on.clock.now)
 
 
 def _claim_build(on: MemoryForge, issue: int, session: str, branch: str, **front: object) -> None:

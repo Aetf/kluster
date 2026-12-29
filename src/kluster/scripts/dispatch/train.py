@@ -383,7 +383,7 @@ class _Lander:
         if differ:
             raise Stopped(
                 f'`main` has other rules than this landing runs ({", ".join(differ)}), so it judges nothing '
-                'more, and what waits is still queued. Bring this checkout to `main` (dispatch.md §2 rule 5), and '
+                'more, and what waits is still queued. Bring this checkout to `main` (dispatch.md §2 rule 4), and '
                 'start `dispatch merge --land` again'
             )
 
@@ -607,7 +607,7 @@ class _Lander:
                 repair = (
                     'Renovate writes the branch anew, and that head takes a review (dispatch.md §2.1).'
                     if member.dispatch is None
-                    else 'it goes back to the agent that opened it as a fix cycle (dispatch.md §2 rule 4).'
+                    else 'it goes back to the agent that opened it as a fix cycle (dispatch.md §2 rule 3).'
                 )
                 self._leave_out(member, f'It conflicts with `main` at {self.main}: {repair}')
             elif member.number in self.apart or verdict is Verdict.SILENT:

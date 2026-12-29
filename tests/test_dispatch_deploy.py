@@ -344,7 +344,7 @@ def test_the_alert_issue_of_the_chain_is_claimed_as_it_is_and_no_other_alert(wor
         front = f'issue: {issue}\nrole: builder\ndone: It deploys.\nowned: [a.txt]\ncloses: false\nbranch: repair\n'
         _ = path.write_text(f'---\n{front}workspace: b-repair-{issue}\n---\n')
         dispatch = claim.Dispatch(brief.read(path.read_bytes()), SESSION)
-        _ = claim.claim(world.forge, dispatch, issue, frozenset({'AGENTS.md'}))
+        _ = claim.claim(world.forge, dispatch, issue)
 
     claims(alert)
     assert ledger.claimed(world.forge.issue(alert))

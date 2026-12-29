@@ -60,7 +60,6 @@ from . import (
     products,
     push,
     record,
-    serialized,
     status,
     train,
 )
@@ -546,7 +545,7 @@ def _run(args: argparse.Namespace) -> int:
         return _listen(forge, args, session)
     file = Path(args.brief)
     dispatch = claim.Dispatch(brief.read(file.read_bytes()), session, args.operator_word, file.name)
-    verdict = claim.claim(forge, dispatch, args.issue, serialized.read(), built=products.Products())
+    verdict = claim.claim(forge, dispatch, args.issue, built=products.Products())
     for passed in verdict.passed:
         log.warning("past on the operator's word: %s", passed)
     for overlap in verdict.overlaps:
@@ -589,7 +588,6 @@ def main(argv: list[str] | None = None) -> int:
         filing.FilingRefused,
         prcheck.PullUnreadable,
         record.RecordUnreadable,
-        serialized.SetUnreadable,
         ForgeError,
         Refused,
         OSError,

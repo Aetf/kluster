@@ -203,10 +203,9 @@ ships with it rather than after it.
     or a `jj squash --into @-` — is what can leave one behind:
     [dispatch.md](docs/framework/dispatch.md) §1.2.
   - **A dictionary entry is for a term this repository owns.** Anything
-    else gets the prose reworded instead. The word lists are **not** in
-    the serialized set below; what keeps them out of contention is that a
-    change about something else does not grow them — that is scope this
-    repository would rather not take.
+    else gets the prose reworded instead. What keeps the word lists out of
+    contention is that a change about something else does not grow them —
+    that is scope this repository would rather not take.
   - Disable a rule only when it is systematically wrong for this repo (a
     firewall `ACCEPT`, a `.phd` domain, `key id`, the dot in `A1.Flex`,
     alice/bob as instance names). A one-off gets the prose fixed instead.
@@ -302,9 +301,6 @@ These references are not provenance, and stay:
   one thing that list already permits is a new file the gate demands and
   no owned path can hold, disclosed in the pull request —
   [dispatch.md](docs/framework/dispatch.md) §1.1.
-* Shared files — `AGENTS.md`, `docs/framework/ci.md`, `pyproject.toml` —
-  are **serialized**: at most one open pull request may touch each of
-  them, whoever opened it, a bot aside.
 * **A change to a domain a legacy tracker still owns lands in that
   tracker first**, and here second in the same sitting, never applied
   until the domain's row flips. Which tracker owns each domain, and what

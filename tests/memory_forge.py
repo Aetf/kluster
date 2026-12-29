@@ -787,7 +787,7 @@ class World:
         path = self.checkout.parent / 'brief.md'
         _ = path.write_text(f'---\n{front}---\n')
         dispatch = claim.Dispatch(brief.read(path.read_bytes()), SESSION)
-        _ = claim.claim(self.forge, dispatch, issue, frozenset({'AGENTS.md'}))
+        _ = claim.claim(self.forge, dispatch, issue)
 
     def queue(
         self,

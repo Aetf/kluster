@@ -833,7 +833,7 @@ since the file records every step that finished. From `M`, the forge's
     (`jj new M --no-edit`, the files restored into it from `@`), so the
     operator's `@` and its files are untouched. `@` keeps its own diff
     of the checkpoint against `M` until the landing merges, and the
-    rebase after the fetch ([dispatch.md](dispatch.md) §2, rule 5)
+    rebase after the fetch ([dispatch.md](dispatch.md) §2, rule 4)
     empties it, both sides holding the same bytes. The commit is
     parented on `M` rather than split off `@`, because `@-` may hold
     work of the operator's own that is not yet pushed, which a split

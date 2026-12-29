@@ -128,7 +128,7 @@ class World:
         _ = run(self.checkout, 'jj', 'workspace', 'add', '-r', 'main', f'.claude/workspaces/{SIBLING}')
         front = f'issue: {ISSUE}\nrole: builder\ndone: Its slice lands.\nowned: [other.txt]\ncloses: false\n'
         sibling = _brief(self.checkout.parent, f'---\n{front}workspace: {SIBLING}\nbranch: {SIBLING_BRANCH}\n---\n')
-        _ = claim.claim(self.forge, claim.Dispatch(sibling, SESSION), ISSUE, frozenset({'AGENTS.md'}))
+        _ = claim.claim(self.forge, claim.Dispatch(sibling, SESSION), ISSUE)
         return sibling
 
 
@@ -184,7 +184,7 @@ def _world(
         tmp_path,
         f'---\n{front}{opener}\nowned: [work.txt]\ncloses: {str(closes).lower()}\n---\n',
     )
-    _ = claim.claim(forge, claim.Dispatch(built, SESSION), ISSUE, frozenset({'AGENTS.md'}))
+    _ = claim.claim(forge, claim.Dispatch(built, SESSION), ISSUE)
     line = (
         f'Closes Aetf/kluster-ops#{ISSUE}, closes Aetf/kluster-ops#{OTHER}'
         if closes
@@ -192,7 +192,7 @@ def _world(
     )
     forge.requests[PULL] = PullRequest(PULL, 'dispatch: the merge', BODY.format(line=line), 'OPEN', BRANCH, '', '', ())
     reviewing = _brief(tmp_path, f'---\n{front}role: review\nowned: []\npr: {PULL}\n---\n')
-    _ = claim.claim(forge, claim.Dispatch(reviewing, SESSION), ISSUE, frozenset({'AGENTS.md'}))
+    _ = claim.claim(forge, claim.Dispatch(reviewing, SESSION), ISSUE)
     built = Products(tmp_path / 'dispatch')
     return World(remote, checkout, forge, reviewed, built)
 
@@ -385,7 +385,7 @@ def test_a_rerun_leaves_open_the_issue_whatever_a_design_claimed_since_says(
         f'issue: {ISSUE}\ndone: It lands.\nworkspace: tl-later\n{DESIGN_BY_NUMBER}\nowned: [other.txt]\ncloses: true\n'
     )
     later = _brief(tmp_path, f'---\n{front}---\n')
-    _ = claim.claim(world.forge, claim.Dispatch(later, SESSION), ISSUE, frozenset({'AGENTS.md'}))
+    _ = claim.claim(world.forge, claim.Dispatch(later, SESSION), ISSUE)
 
     _ = world.merge(remains='the rest')
 
@@ -576,7 +576,7 @@ def _claim_other(world: World) -> None:
     """A builder dispatch on #918, which the description closes beside the dispatch's own issue."""
     front = f'issue: {OTHER}\nrole: builder\ndone: Its work lands.\nowned: [other.txt]\ncloses: true\n'
     other = _brief(world.checkout.parent, f'---\n{front}workspace: b-918\nbranch: b-918-work\n---\n')
-    _ = claim.claim(world.forge, claim.Dispatch(other, SESSION), OTHER, frozenset({'AGENTS.md'}))
+    _ = claim.claim(world.forge, claim.Dispatch(other, SESSION), OTHER)
 
 
 def test_the_close_out_of_a_merged_pull_request_leaves_another_issue_open_under_its_live_dispatch(
@@ -637,7 +637,7 @@ def test_a_merge_ends_its_own_dispatch_and_leaves_the_issues_other_one_live(
     # Every reader of the ledger still holds the other slice live: the claim
     # amends it, the hooks pass its spawn, report and pull request, the gates
     # find its dispatch, and the audit finds its workspace named.
-    assert not claim.check(world.forge, claim.Dispatch(sibling, SESSION), ISSUE, frozenset({'AGENTS.md'})).refusals
+    assert not claim.check(world.forge, claim.Dispatch(sibling, SESSION), ISSUE).refusals
     assert isinstance(hooks.dispatch_record(world.forge, sibling), record.Record)
     body = tmp_path / 'sibling.md'
     _ = body.write_text(BODY.format(line=f'Refs Aetf/kluster-ops#{ISSUE}'))
@@ -658,7 +658,7 @@ def _beside(world: World, workspace: str, branch: str, closes: bool) -> brief.Br
 def _claim_beside(world: World, workspace: str, branch: str, closes: bool) -> brief.Brief:
     """`_beside`'s dispatch, claimed; its brief."""
     beside = _beside(world, workspace, branch, closes)
-    _ = claim.claim(world.forge, claim.Dispatch(beside, SESSION), ISSUE, frozenset({'AGENTS.md'}))
+    _ = claim.claim(world.forge, claim.Dispatch(beside, SESSION), ISSUE)
     return beside
 
 
@@ -810,9 +810,7 @@ def test_a_review_of_the_pull_request_claimed_while_the_merge_runs_ends_with_it(
     world = _world(tmp_path, monkeypatch)
     world.review(world.reviewed)
     angle = _second_angle(world)
-    world.forge.clock.in_pause = [
-        lambda: claim.claim(world.forge, claim.Dispatch(angle, SESSION), ISSUE, frozenset({'AGENTS.md'}))
-    ]
+    world.forge.clock.in_pause = [lambda: claim.claim(world.forge, claim.Dispatch(angle, SESSION), ISSUE)]
 
     _ = world.merge()
 
@@ -1162,7 +1160,7 @@ def test_a_reviewed_pull_request_is_handed_over_and_landed_from_the_forge_alone(
     _ = claim.abandon(world.forge, ISSUE, SESSION, None, note='reviewed, and not queued')
 
     taken = claim.Dispatch(brief.read(claimed.encode()), ELSEWHERE)
-    _ = claim.claim(world.forge, taken, ISSUE, frozenset({'AGENTS.md'}))
+    _ = claim.claim(world.forge, taken, ISSUE)
     _ = world.merge(repository=Jj(cloned(world.remote, 'elsewhere')), session=ELSEWHERE)
 
     assert 'reviewed, and not queued' in _ended_by(world, SESSION)
@@ -1197,7 +1195,7 @@ def test_work_goes_on_under_another_branch_from_a_copy_while_the_old_one_stands(
     front = f'issue: {ISSUE}\ndone: It lands.\nworkspace: b-917-on\ncloses: true\nbranch: {branch}\n'
     for role in ('role: builder\nowned: [work.txt, rest.txt]', f'role: review\nowned: []\npr: {PULL + 1}'):
         taken = _brief(tmp_path, f'---\n{front}{role}\n---\n')
-        _ = claim.claim(world.forge, claim.Dispatch(taken, ELSEWHERE), ISSUE, frozenset({'AGENTS.md'}))
+        _ = claim.claim(world.forge, claim.Dispatch(taken, ELSEWHERE), ISSUE)
     review = Comment(f'## Review\n\nReviewed head: `{head}`.', mine=True)
     old = world.forge.requests[PULL]
     world.forge.requests[PULL + 1] = replace(old, number=PULL + 1, state='OPEN', branch=branch, comments=(review,))

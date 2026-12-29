@@ -46,7 +46,7 @@ branch: b-{issue}-work
 def _claimed(forge: MemoryForge, issue: int, pull: int, session: str) -> None:
     forge.add(issue, 'area/ops', 'kind/task')
     dispatch = claim.Dispatch(brief.read(BRIEF.format(issue=issue).encode()), session)
-    _ = claim.claim(forge, dispatch, issue, frozenset())
+    _ = claim.claim(forge, dispatch, issue)
     body = f'Closes Aetf/kluster-ops#{issue}'
     forge.requests[pull] = PullRequest(pull, 'work', body, 'OPEN', f'b-{issue}-work', 'a' * 40, 'b' * 40, ())
 
@@ -320,7 +320,7 @@ def test_a_ruling_on_a_held_issue_is_heard(forge: MemoryForge, place: Place) -> 
 
 def test_what_dispatch_posts_for_a_session_is_its_own(forge: MemoryForge, place: Place) -> None:
     again = claim.Dispatch(brief.read(BRIEF.format(issue=HELD).encode()), A)
-    _ = claim.claim(forge, again, HELD, frozenset())
+    _ = claim.claim(forge, again, HELD)
     holds.hold(forge, HELD, 'a reading is taken', A)
     holds.lift(forge, HELD, None, A)
     assert _texts(forge, A, place) == []
