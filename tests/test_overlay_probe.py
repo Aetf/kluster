@@ -35,18 +35,15 @@ from __future__ import annotations
 import difflib
 import hashlib
 import importlib
-import json
 import pkgutil
 import re
-import subprocess
 import textwrap
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network, summarize_address_range
 from pathlib import Path
 from typing import Any, cast
 
-import pinned_tools
-import process_sessions
+import flow_rules_compiler
 import pulumi
 import pytest
 import pytest_asyncio
@@ -73,11 +70,6 @@ IDENTITY = 'zerotier:index/identity:Identity'
 #: client installs a managed address or route outside it only under
 #: `allowGlobal`, which is off by default.
 PRIVATE_SCOPE = (IPv4Network('10.0.0.0/8'), IPv4Network('172.16.0.0/12'), IPv4Network('192.168.0.0/16'))
-
-#: The vendored ZeroTier rule compiler `test_flow_rules_compile` runs, and the
-#: bound one compile runs under, as there.
-COMPILER = Path(__file__).parent / 'vendor' / 'zerotier-rule-compiler' / 'cli.js'
-COMPILE_TIMEOUT = 20
 
 #: A dotted-quad address in a rule program, `/32` and all left beside it.
 ADDRESS = re.compile(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])')
@@ -204,18 +196,6 @@ def production_networks() -> tuple[IPv4Network, ...]:
 def ci_nodes(run: Run) -> dict[str, str]:
     """The node address each continuous-integration stand-in was written on."""
     return {name: str(run.members[name]['memberId']) for name in conventions.overlay.CI_MEMBERS}
-
-
-def compile_rules(text: str, directory: Path) -> subprocess.CompletedProcess[str]:
-    """ZeroTier's own compiler over `text`, as Central compiles a `rulesSource`."""
-    source = directory / 'flow-rules.zt'
-    _ = source.write_text(text)
-    return process_sessions.run(
-        [pinned_tools.located('node'), str(COMPILER), str(source)],
-        text=True,
-        timeout=COMPILE_TIMEOUT,
-        check=False,
-    )
 
 
 def test_the_network_is_created_and_no_existing_one_is_read(runs: dict[str, Run]) -> None:
@@ -351,9 +331,7 @@ def test_every_scratch_range_is_private_and_clear_of_the_installations_networks(
 
 
 @pytest.mark.parametrize('control', ['tags', 'arp'])
-def test_each_control_changes_only_the_drops_it_names_and_compiles(
-    runs: dict[str, Run], control: str, tmp_path: Path
-) -> None:
+def test_each_control_changes_only_the_drops_it_names_and_compiles(runs: dict[str, Run], control: str) -> None:
     """A control weakens one kind of drop and nothing else, so what it lets through is that drop's work.
 
     `tags` keys the closing drops on the role tag instead of the node address
@@ -377,9 +355,8 @@ def test_each_control_changes_only_the_drops_it_names_and_compiles(
     else:
         assert added == []
 
-    compiled = compile_rules(weakened.rules, tmp_path)
-    assert compiled.returncode == 0, compiled.stderr or compiled.stdout
-    assert json.loads(compiled.stdout)['config']['rules']
+    compiled = flow_rules_compiler.compile_rules(weakened.rules)
+    assert compiled.rules
 
 
 @pytest.mark.asyncio(loop_scope='module')

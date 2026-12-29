@@ -6,11 +6,10 @@ physical stack inside a cutover window at worst. `test_flow_rules` holds what
 the rules mean; this holds that they are rules at all, in the language as the
 release the CI member runs compiles it.
 
-The compiler is ZeroTier's `rule-compiler/`, vendored under
-`tests/vendor/zerotier-rule-compiler/` at that release — `source.toml` there
-records which, and how to take it again — and run with the `node` `mise.toml`
-pins. Nothing here reaches the network. A missing `node` fails rather than
-skips: a skip would leave the gate green with nothing compiled.
+The compiler is ZeroTier's `rule-compiler.js`, vendored under
+`tests/vendor/zerotier-rule-compiler/` at that release -- `source.toml` there
+records which, and how to take it again -- and executed in-process through
+`flow_rules_compiler` (`quickjs-ng`). Nothing here reaches the network.
 
 The program is rendered in both shapes it is handed addresses in: the suite's
 literals (`overlay_flow_rules`), and the physical stack's own inputs, read
@@ -22,46 +21,16 @@ in state.
 from __future__ import annotations
 
 import hashlib
-import json
-import subprocess
 import tomllib
 from collections.abc import Callable
-from pathlib import Path
 from typing import cast
 
-import pinned_tools
-import process_sessions
+import flow_rules_compiler
 import pytest
 from overlay_flow_rules import NODE_IDS, rules
 
 from kluster import conventions
 from kluster.components.overlay.flow_rules import flow_rules
-
-#: The vendored compiler and the record of where it came from.
-VENDOR = Path(__file__).parent / 'vendor' / 'zerotier-rule-compiler'
-SOURCE = VENDOR / 'source.toml'
-
-#: The one bound a compile runs under: well over the fraction of a second a
-#: compile takes under a loaded run, and below the 60 s case bound, so a hung
-#: compiler is named by its own timeout rather than by the case's.
-TIMEOUT = 20
-
-
-def node() -> str:
-    """The `node` the compiler runs on: the one `mise.toml` pins, found on the `PATH` `mise x` builds."""
-    return pinned_tools.located('node')
-
-
-def compile_rules(program: str, directory: Path) -> subprocess.CompletedProcess[str]:
-    """Run the vendored `cli.js` over `program`, as Central compiles a `rulesSource`."""
-    source = directory / 'flow-rules.zt'
-    source.write_text(program)
-    return process_sessions.run(
-        [node(), str(VENDOR / 'cli.js'), str(source)],
-        text=True,
-        timeout=TIMEOUT,
-        check=False,
-    )
 
 
 def stack_program() -> str:
@@ -74,31 +43,36 @@ def stack_program() -> str:
 
 
 @pytest.mark.parametrize('program', [rules, stack_program], ids=['literals', 'stack'])
-def test_zerotier_compiles_the_rendered_flow_rules(program: Callable[[], str], tmp_path: Path) -> None:
-    compiled = compile_rules(program(), tmp_path)
+def test_zerotier_compiles_the_rendered_flow_rules(program: Callable[[], str]) -> None:
+    compiled = flow_rules_compiler.compile_rules(program())
 
-    assert compiled.returncode == 0, compiled.stderr or compiled.stdout
     # Not vacuous: the program compiled to rules, not to an empty network.
-    assert json.loads(compiled.stdout)['config']['rules']
+    assert compiled.rules
 
 
-def test_a_program_zerotier_refuses_fails_by_line(tmp_path: Path) -> None:
+def test_a_program_zerotier_refuses_fails_by_line() -> None:
     """The control: the harness reads the compiler's refusal, so a green case above is a compiled program."""
     broken = rules().replace('accept;', 'acept;')
     assert broken != rules()
+    bad_line = next(number for number, line in enumerate(broken.splitlines(), start=1) if 'acept;' in line)
 
-    compiled = compile_rules(broken, tmp_path)
+    with pytest.raises(flow_rules_compiler.CompileError) as raised:
+        _ = flow_rules_compiler.compile_rules(broken)
 
-    assert compiled.returncode != 0
-    assert 'line' in compiled.stderr, compiled.stderr
+    assert raised.value.line == bad_line
+    assert raised.value.column > 0
+    assert raised.value.message
+    assert f'line {bad_line}' in str(raised.value)
 
 
 def test_the_vendored_compiler_is_the_copy_its_record_names() -> None:
     """A copy edited by hand, or taken from another tag without its record, fails by name."""
-    source = tomllib.loads(SOURCE.read_text())
+    source = tomllib.loads(flow_rules_compiler.SOURCE.read_text())
     recorded = cast('dict[str, str]', source['sha256'])
-    on_disk = {path.name for path in VENDOR.iterdir() if path.name != SOURCE.name}
+    on_disk = {
+        path.name for path in flow_rules_compiler.VENDOR.iterdir() if path.name != flow_rules_compiler.SOURCE.name
+    }
 
     assert set(recorded) == on_disk
     for name, digest in recorded.items():
-        assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, name
+        assert hashlib.sha256((flow_rules_compiler.VENDOR / name).read_bytes()).hexdigest() == digest, name

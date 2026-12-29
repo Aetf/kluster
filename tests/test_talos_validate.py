@@ -33,8 +33,8 @@ if that release does it. It is stricter than a node on warnings, which a
 node's apply returns without refusing the document, and it does not reach the
 checks a node makes against its own running state on top of the document.
 A missing binary fails rather than skips
--- a skip would leave `checks` green with nothing validated, and `checks`
-installs every tool `mise.toml` pins.
+-- a skip would leave `checks` green with nothing validated, and the test
+jobs of `checks` install the tools the test suite runs.
 
 The shapes `talosctl` judges are built here, from the inputs the physical
 stack passes, and rendered through `talos.patches`, the component's public

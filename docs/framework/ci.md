@@ -599,6 +599,21 @@ weekly  drift.yml:          drift-physical (physical, also reads Kubernetes agai
     pinned version, and its log names the buildah that podman carries
     and every runtime piece by path and version, which is what a case
     that fails in that run ran on.
+-   **Each job of `checks.yml` installs only the mise tools it executes,
+    with `MISE_EXEC_AUTO_INSTALL=false` at workflow level.** Each
+    `jdx/mise-action` step passes `install_args` naming its own subset so
+    neither install nor cache carries tools the job never invokes:
+    `static` installs `uv` alone, `prose` installs `uv` and
+    `github:ltex-plus/ltex-ls-plus`, and each `tests-<n>` part (with
+    `MISE_ENV: ci`) installs every tool pinned in `mise.toml` and
+    `mise.ci.toml` except the workstation-only tools (`cmctl`, `doggo`,
+    `gh`). Setting `MISE_EXEC_AUTO_INSTALL: 'false'` in the workflow's
+    `env` keeps later `mise x -- ...` invocations — `prose`'s calls to
+    `ltex-cli-plus` and the test suite's tool lookups — from installing
+    the omitted tools from `mise.toml`. `tests/test_workflow_shape.py`
+    holds every `jdx/mise-action` step of `checks.yml` to a non-empty
+    `install_args`, `MISE_EXEC_AUTO_INSTALL=false`, and exact membership
+    against `mise.toml` and `mise.ci.toml`.
 
 -   **Every job that runs a stack's program sets up through one action,
     `stack-tools`.** A stack job — every job of `deploy.yml` but

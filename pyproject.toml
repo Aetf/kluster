@@ -151,6 +151,9 @@ dev = [
     # What `tests/renovate_config.py` parses `renovate.json5` with: JSON5 as
     # renovate's `JSON5.parse` reads it.
     "json5>=0.17.3,<0.18",
+    # The JavaScript engine `tests/flow_rules_compiler.py` runs ZeroTier's
+    # vendored `rule-compiler.js` in, in the test process.
+    "quickjs-ng>=0.18.0.2,<0.19",
 ]
 # The build environments' pins, `[tool.uv] build-constraint-dependencies`
 # below, written a second time to put the packages in `uv.lock`, where they do

@@ -169,29 +169,78 @@ jq = "1.8.2"
 #
 # mise's `http` backend does not unpack a `.deb`: it installs the package file
 # itself, here as `usr/bin/dash`, and the `postinstall` replaces that file with
-# the binary the package's data archive holds at that path, read by the
-# `bsdtar` of the `conda:libarchive` pin below. The binary alone is taken,
+# the binary the package's data archive holds at that path, unpacked in pure
+# Python standard library (`python3 -I -S`) by walking the POSIX `ar` container
+# and extracting `usr/bin/dash` from `data.tar.*`. The binary alone is taken,
 # because the package's `usr/bin/sh` link would put dash ahead of a host's `sh`
-# for everything run under `mise x`. That layer is `bin`, `depends`,
-# `postinstall` and the `conda:libarchive` pin. It goes once mise unpacks a
-# `.deb` and can install one executable out of it; a mise that does unpack it
-# fails this install by name, since `bsdtar` is then handed an executable
-# instead of a package. mise's safe mode (`MISE_SAFE=1`) refuses an install
-# that runs a tool's `postinstall`; a `mise lock` is no install, so renovate's,
-# which runs in that mode, passes.
+# for everything run under `mise x`. That layer is `bin` and `postinstall`. It
+# goes once mise unpacks a `.deb` and can install one executable out of it; a
+# mise that does unpack it fails this install by name, since `postinstall`
+# verifies the `!<arch>\n` magic and refuses an executable. mise's safe mode
+# (`MISE_SAFE=1`) refuses an install that runs a tool's `postinstall`; a
+# `mise lock` is no install, so renovate's, which runs in that mode, passes.
 "http:dash".version = "0.5.12-12"
 "http:dash".bin_path = "usr/bin"
 "http:dash".bin = "dash"
-"http:dash".depends = ["conda:libarchive"]
-"http:dash".postinstall = 'cd "$MISE_TOOL_INSTALL_PATH" && bsdtar -xOf usr/bin/dash "data.tar.*" | bsdtar -xf - ./usr/bin/dash'
+"http:dash".postinstall = '''
+cd "$MISE_TOOL_INSTALL_PATH" && python3 -I -S -c '
+import io, os, sys, tarfile, tempfile
+
+target = "usr/bin/dash"
+with open(target, "rb") as deb:
+    if deb.read(8) != b"!<arch>\n":
+        sys.exit("http:dash postinstall: expected Debian ar archive at usr/bin/dash")
+    data_body = None
+    while True:
+        hdr = deb.read(60)
+        if not hdr:
+            break
+        if len(hdr) != 60 or hdr[58:60] != b"\x60\n":
+            sys.exit("http:dash postinstall: malformed ar header in deb archive")
+        name = hdr[:16].decode("ascii").rstrip(" /")
+        size = int(hdr[48:58].decode("ascii").strip())
+        if size < 0:
+            sys.exit("http:dash postinstall: negative ar member size")
+        body = deb.read(size)
+        if len(body) != size:
+            sys.exit("http:dash postinstall: truncated ar member in deb archive")
+        if size % 2:
+            deb.read(1)
+        if name == "data.tar" or name.startswith("data.tar."):
+            data_body = body
+            break
+    if data_body is None:
+        sys.exit("http:dash postinstall: no data.tar.* member in deb archive")
+
+with tarfile.open(fileobj=io.BytesIO(data_body), mode="r:*") as tf:
+    extracted = None
+    for member in tf.getmembers():
+        if member.name.removeprefix("./").removeprefix("/") == target:
+            if not member.isreg():
+                sys.exit("http:dash postinstall: usr/bin/dash in data archive is not a regular file")
+            stream = tf.extractfile(member)
+            if stream is None:
+                sys.exit("http:dash postinstall: could not read usr/bin/dash from data archive")
+            extracted = stream.read()
+            break
+    if extracted is None:
+        sys.exit("http:dash postinstall: usr/bin/dash not found in data archive")
+
+tmp_path = None
+try:
+    with tempfile.NamedTemporaryFile(dir="usr/bin", prefix=".dash.", delete=False) as tmp:
+        tmp_path = tmp.name
+        tmp.write(extracted)
+    os.chmod(tmp_path, 0o755)
+    os.replace(tmp_path, target)
+except BaseException:
+    if tmp_path is not None and os.path.exists(tmp_path):
+        os.unlink(tmp_path)
+    raise
+'
+'''
 "http:dash".platforms.linux-x64.url = "https://snapshot.debian.org/archive/debian/20250204T211159Z/pool/main/d/dash/dash_{{ version }}_amd64.deb"
 "http:dash".platforms.linux-x64.checksum = "sha256:a8902cb6d8650134764a25fb80aec8589d858ef71ece1680a62e84816c37bb04"
-# The `bsdtar` that takes dash's binary out of its Debian package, in the
-# `http:dash` pin's `postinstall` above, and nothing else: libarchive reads
-# both the package's `ar` container and the compressed `tar` inside it. It is
-# part of that pin's layer and goes with it. libarchive publishes source alone,
-# so it comes from the `conda-forge` channel like the Postgres client.
-"conda:libarchive" = { version = "3.8.11", channel = "conda-forge" }
 
 # jj is the version control a workstation runs, and the operator-stack driver
 # reads a jj checkout's working copy through it, so the cases that hold that
@@ -315,12 +364,6 @@ helm = "3.20.2"
 # the repository, which is how mise's GitHub backend names a tool. Its
 # releases are static binaries.
 "github:VictoriaMetrics/VictoriaMetrics" = { version = "1.150.0", matching_regex = '^vmutils-[a-z0-9]+-[a-z0-9]+-v[0-9.]+\.(tar\.gz|zip)$', rename_exe = { "vmctl-prod" = "vmctl", "vmalert-tool-prod" = "vmalert-tool" }, filter_bins = "vmctl,vmalert-tool" }
-# node runs ZeroTier's own rule compiler, which the suite asks whether Central
-# would accept the overlay's rendered flow rules. The compiler is JavaScript
-# with no dependencies, vendored at the release the CI member runs
-# (tests/vendor/zerotier-rule-compiler/source.toml), so node is the whole of
-# what it needs installed.
-node = "24.24.0"
 # The prose checker AGENTS.md's gate runs over every markdown file but the
 # generated SDKs' under `sdks/`, and the one gate tool no registry carries: it
 # is pinned straight to its GitHub release, whose `linux-x64` archive bundles

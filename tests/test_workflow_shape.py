@@ -64,7 +64,10 @@ read as that subcommand.
 And `checks`, the one job of the gate branch protection requires, answers for
 every other job of its workflow (framework/ci.md §3): it needs each of them
 but the alert, runs for a pull request whatever they came to, and passes only
-when all of them succeeded.
+when all of them succeeded. Every `jdx/mise-action` step in `checks.yml`
+scopes its tools with `install_args` under `MISE_EXEC_AUTO_INSTALL=false`,
+with every pin of `mise.toml` and `mise.ci.toml` classified against the
+`tests-*` jobs.
 
 And every `Up` step that applies a stack whose objects start pods on the
 control planes runs `pulumi up` at the parallelism the workflow's own `env`
@@ -490,6 +493,73 @@ def test_only_physical_environment_jobs_deny_the_actions_cache() -> None:
 CHECKS = GITHUB / 'workflows' / 'checks.yml'
 #: One job's own result, as an expression reads it.
 NEEDED_RESULT = re.compile(r'\$\{\{ needs\.([\w-]+)\.result \}\}')
+#: Tools pinned in `mise.toml` for workstation workflows alone, omitted from
+#: `checks.yml`'s test jobs. Adding a pin to `mise.toml` or `mise.ci.toml`
+#: fails `test_checks_scopes_every_mise_install` until it is added to the test
+#: jobs' `install_args` or classified here.
+WORKSTATION_ONLY_TOOLS = frozenset({'cmctl', 'doggo', 'gh'})
+
+
+def test_checks_scopes_every_mise_install() -> None:
+    """Every `jdx/mise-action` step in `checks.yml` scopes its tools via `install_args` with auto-install off.
+
+    Without `install_args`, `static` and `prose` install the whole toolchain;
+    without `MISE_EXEC_AUTO_INSTALL=false`, later `mise x -- ...` calls install
+    the omitted tools anyway (framework/ci.md §3). Classifying every tool in
+    `mise.toml` and `mise.ci.toml` against `tests-*` keeps a newly added pin
+    from drifting out of sync with the suite's install list.
+    """
+    document = read_workflow(CHECKS)
+    workflow_env = mapping(document.get('env', {}), 'checks.yml env:')
+    jobs = workflow_jobs(document, 'checks.yml')
+    mise_tools = set(tomllib.loads((ROOT / 'mise.toml').read_text())['tools'])
+    mise_ci_tools = set(tomllib.loads((ROOT / 'mise.ci.toml').read_text())['tools'])
+
+    assert mise_tools >= WORKSTATION_ONLY_TOOLS, (
+        f'WORKSTATION_ONLY_TOOLS names tools absent from mise.toml: {sorted(WORKSTATION_ONLY_TOOLS - mise_tools)}'
+    )
+
+    scoped: dict[str, set[str]] = {}
+    for name, job in jobs.items():
+        if 'uses' in job:
+            continue
+        mise_steps = [
+            step
+            for step in _steps(job, f'checks.yml: {name}')
+            if str(step.get('uses', '')).startswith(MISE_ACTION_PREFIX)
+        ]
+        if not mise_steps:
+            continue
+        assert len(mise_steps) == 1, f'checks.yml: {name} has {len(mise_steps)} jdx/mise-action steps'
+        effective_env = {**workflow_env, **mapping(job.get('env', {}), f'checks.yml: {name} env:')}
+        assert effective_env.get('MISE_EXEC_AUTO_INSTALL') == 'false', (
+            f'checks.yml: {name} runs jdx/mise-action without MISE_EXEC_AUTO_INSTALL=false'
+        )
+        inputs = mapping(mise_steps[0].get('with', {}), f'checks.yml: {name} jdx/mise-action with:')
+        raw_args = inputs.get('install_args')
+        assert isinstance(raw_args, str) and raw_args.strip(), (
+            f'checks.yml: {name} jdx/mise-action step must set non-empty install_args'
+        )
+        listed = raw_args.split()
+        assert len(listed) == len(set(listed)), f'checks.yml: {name} install_args repeats a tool: {listed}'
+        tools = set(listed)
+        declared = mise_tools | mise_ci_tools if effective_env.get('MISE_ENV') == 'ci' else mise_tools
+        unknown = sorted(tools - declared)
+        assert not unknown, f'checks.yml: {name} install_args names undeclared tools: {unknown}'
+        scoped[name] = tools
+
+    test_jobs = sorted(name for name in scoped if name.startswith('tests-'))
+    assert test_jobs, 'checks.yml has no tests-* job running jdx/mise-action'
+    assert set(scoped) == {'static', 'prose', *test_jobs}, sorted(scoped)
+    assert scoped['static'] == {'uv'}
+    assert scoped['prose'] == {'uv', 'github:ltex-plus/ltex-ls-plus'}
+    expected_test_tools = (mise_tools | mise_ci_tools) - WORKSTATION_ONLY_TOOLS
+    for name in test_jobs:
+        assert scoped[name] == expected_test_tools, (
+            f'checks.yml: {name} install_args drifted: '
+            f'missing={sorted(expected_test_tools - scoped[name])}, '
+            f'extra={sorted(scoped[name] - expected_test_tools)}'
+        )
 
 
 def test_the_parts_of_the_suite_are_the_whole_of_it() -> None:
