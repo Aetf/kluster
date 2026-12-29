@@ -243,11 +243,11 @@ config:
   # in two flavours, which a test holds, and move in a pull request of their
   # own, the `immich` group's; the machine-learning flavour is OpenVINO, for
   # the worker's Intel GPU, and may publish amd64 alone. Its queue store is a
-  # Redis of its own, with its metrics exporter beside it.
-  versions:image-immich-server: ghcr.io/immich-app/immich-server:v3.3.3@sha256:bae7664ff3aa4c2c1fcbdcdd86b40b105643c5f861f3e6a770fc760089f25862
-  versions:image-immich-machine-learning: ghcr.io/immich-app/immich-machine-learning:v3.3.3-openvino@sha256:43b6b964c6cc458b624ec9b7ed2af0231e19e3bcfaaa68fba8a2668353c48251
-  versions:image-immich-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47
-  versions:image-immich-redis-exporter: docker.io/oliver006/redis_exporter:v1.75.0@sha256:bbc0b673a89296eab36d6c6c2bde8571ee868dc4059306be482c03d7b05aa662
+  # Valkey of its own (Redis-compatible), with its metrics exporter beside it.
+  versions:image-immich-server: ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907
+  versions:image-immich-machine-learning: ghcr.io/immich-app/immich-machine-learning:v4.0.1-openvino@sha256:c2134c95f5c721825a799852f27be7399bbb3fe84744425dc24ee9c998017ff4
+  versions:image-immich-redis: docker.io/valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+  versions:image-immich-redis-exporter: docker.io/oliver006/redis_exporter:v1.100.0@sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9
   # immich's database: upstream CloudNativePG's `standard-bookworm` operand
   # with VectorChord mounted as a CNPG `ImageVolume` extension. Both pins share
   # one PostgreSQL major (`immich-vchord`'s `-<major>` suffix matches

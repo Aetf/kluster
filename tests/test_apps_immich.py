@@ -10,10 +10,10 @@ the census or the pins happen to say.
 
 Literals written here are the upstream projects' contracts: the environment
 the server reads its settings and its peers from and the keys of its
-configuration file (immich's `config.repository.ts` and `config.dto.ts` at
-v3.3.3), its mobile app's redirect scheme, the cache folder the
-machine-learning image sets (`MACHINE_LEARNING_CACHE_FOLDER` in its
-`Dockerfile`), Redis's command line, CloudNativePG's fields and its `-app`
+configuration file (immich's `config.repository.ts`, `config.dto.ts` and
+`utils/config.ts` at v4.0.1), its mobile app's redirect scheme, the cache
+folder the machine-learning image sets (`MACHINE_LEARNING_CACHE_FOLDER` in its
+`Dockerfile`), Valkey's command line, CloudNativePG's fields and its `-app`
 Secret, the library VectorChord asks to be preloaded, CloudNativePG's
 `ImageVolume` extension mount and `Database` resource, Kubernetes' Pod
 Security label, and the Gateway API's spellings.
@@ -30,6 +30,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import pod_containers
 import process_sessions
 import pulumi
 import pytest
@@ -60,14 +61,13 @@ from pinned_image import (
     pulled,
     require_podman,
 )
+from rendered_pods import SecretKey
 
 from kluster import conventions
 from kluster.components.apps import exim
 from kluster.components.apps import immich as immich_app
-from kluster.components.apps.immich import CONFIG, Immich
-from kluster.components.apps.immich import watchdog as watchdog_layer
+from kluster.components.apps.immich import Immich
 from kluster.components.gpu import GPU_RESOURCE
-from kluster.components.monitoring.operator_objects import type_token
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -78,35 +78,14 @@ CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
-ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:Role'
-ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:RoleBinding'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 SEALED = 'crds:bitnami.com/v1alpha1:SealedSecret'
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
 DATABASE = 'crds:postgresql.cnpg.io/v1:Database'
-VMRULE = type_token('VMRule')
-
-
-#: One action of the controller's template: a Go string constant, a sealed
-#: key's decrypted value, or that value written by sprig's `toJson`.
-ACTION = re.compile(
-    r'\{\{ (?:(?P<constant>"(?:[^"\\]|\\.)*")|index \. "(?P<key>[^"]+)"|toJson \(index \. "(?P<json>[^"]+)"\)) \}\}'
-)
-
-
-def decrypted(key: str) -> str:
-    """What stands in for a sealed key's decrypted value: a quote and a backslash in it, which a JSON string escapes."""
-    return f'decrypted "{key}" \\ value'
-
 
 #: The label a container started here carries, and so the census of what a run
 #: has left: `podman ps --all --filter label=kluster-test=test_apps_immich`.
 LABEL = f'kluster-test={Path(__file__).stem}'
-
-#: The watchdog's script, which reads its settings with `env('<NAME>')`.
-SCRIPT = Path(immich_app.__file__).parent / 'templates' / watchdog_layer.SCRIPT
-#: What the kubelet sets in every container, beside what the pod states.
-KUBELET_SET = frozenset({'KUBERNETES_SERVICE_HOST', 'KUBERNETES_SERVICE_PORT'})
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
@@ -132,13 +111,9 @@ def pod_of(monitor: Recorder, deployment: str) -> dict[str, Any]:
     return named(monitor, DEPLOYMENT, deployment)['spec']['template']
 
 
-def watchdog_pod(monitor: Recorder) -> dict[str, Any]:
-    return named(monitor, CRONJOB, watchdog_layer.NAME)['spec']['jobTemplate']['spec']['template']
-
-
 def every_pod(monitor: Recorder) -> list[dict[str, Any]]:
-    """The pods the component states itself: its Deployments' and its watchdog's."""
-    return [*(it['spec']['template'] for it in in_namespace(monitor, DEPLOYMENT)), watchdog_pod(monitor)]
+    """The pods the component states itself: its Deployments'."""
+    return [it['spec']['template'] for it in in_namespace(monitor, DEPLOYMENT)]
 
 
 def only(pod: dict[str, Any], name: str | None = None) -> dict[str, Any]:
@@ -192,51 +167,29 @@ def served_by(service: dict[str, Any], pod: dict[str, Any]) -> int:
     return int(port['port'])
 
 
-def go_template(template: str) -> str:
-    """The text the controller renders a template into, each sealed key's value standing in as `decrypted(<key>)`.
-
-    Go's templates open an action at every `{{` and read a lone `}}` as text, so
-    a `{{` that opens no action the controller reads fails the rendering here,
-    as it fails the controller's.
-    """
-    rendered: list[str] = []
-    position = 0
-    for action in ACTION.finditer(template):
-        literal = template[position : action.start()]
-        assert '{{' not in literal, literal
-        rendered.append(literal)
-        constant, key, as_json = action['constant'], action['key'], action['json']
-        if constant is not None:
-            rendered.append(json.loads(constant))
-        elif key is not None:
-            rendered.append(decrypted(key))
-        else:
-            rendered.append(json.dumps(decrypted(as_json)))
-        position = action.end()
-    tail = template[position:]
-    assert '{{' not in tail, tail
-    return ''.join([*rendered, tail])
+def config_map(monitor: Recorder) -> dict[str, Any]:
+    """The immutable ConfigMap the server's configuration volume names."""
+    path = Path(server_env(monitor)['IMMICH_CONFIG_FILE'])
+    mounted = mounts(server(monitor))[str(path.parent)]['volume']['configMap']['name']
+    (found,) = [
+        it.inputs
+        for it in monitor.of_type(CONFIG_MAP)
+        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == mounted
+    ]
+    return found
 
 
-def config_secret(monitor: Recorder) -> dict[str, Any]:
-    """The SealedSecret the server's configuration volume names."""
-    (volume,) = [it for it in server(monitor)['spec']['volumes'] if 'secret' in it]
-    return named(monitor, SEALED, volume['secret']['secretName'])
+def raw_configuration(monitor: Recorder) -> str:
+    """The raw JSON text of `IMMICH_CONFIG_FILE` in the server's ConfigMap."""
+    path = Path(server_env(monitor)['IMMICH_CONFIG_FILE'])
+    text: str = config_map(monitor)['data'][path.name]
+    return text
 
 
 def configuration(monitor: Recorder) -> dict[str, Any]:
-    """The file the server reads as `IMMICH_CONFIG_FILE`, as the controller renders it."""
-    path = Path(server_env(monitor)['IMMICH_CONFIG_FILE'])
-    secret = mounts(server(monitor))[str(path.parent)]['volume']['secret']
-    (item,) = [it for it in secret['items'] if it['path'] == path.name]
-    template = config_secret(monitor)['spec']['template']['data'][item['key']]
-    loaded: dict[str, Any] = json.loads(go_template(template))
+    """The parsed file the server reads as `IMMICH_CONFIG_FILE`."""
+    loaded: dict[str, Any] = json.loads(raw_configuration(monitor))
     return loaded
-
-
-def selected(selector: str, labels: dict[str, str]) -> bool:
-    """Whether a `key=value,…` label selector selects a pod carrying `labels`."""
-    return all(labels.get(key) == value for key, value in (term.split('=', 1) for term in selector.split(',')))
 
 
 # -- the pods --------------------------------------------------------------------
@@ -260,13 +213,11 @@ def test_every_pod_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing
 
 
 def test_each_workload_runs_the_pin_it_is_handed(declared: Recorder) -> None:
-    """The watchdog runs the server's image, whose Redis client and dependency versions it reads."""
     (cluster,) = in_namespace(declared, CLUSTER)
-    (drill,) = [it for it in in_namespace(declared, CRONJOB) if it['metadata']['name'] != watchdog_layer.NAME]
+    (drill,) = in_namespace(declared, CRONJOB)
     drill_pod = drill['spec']['jobTemplate']['spec']['template']
 
     assert only(server(declared))['image'] == str(SERVER_IMAGE)
-    assert only(watchdog_pod(declared))['image'] == str(SERVER_IMAGE)
     assert only(pod_of(declared, immich_app.ML_SERVICE))['image'] == str(ML_IMAGE)
     assert only(pod_of(declared, immich_app.REDIS_SERVICE), 'redis')['image'] == str(REDIS_IMAGE)
     assert only(pod_of(declared, immich_app.REDIS_SERVICE), 'exporter')['image'] == str(EXPORTER_IMAGE)
@@ -341,6 +292,7 @@ def test_the_server_reaches_redis_with_the_password_redis_requires(declared: Rec
     sealed = named(declared, SEALED, secret['name'])
 
     assert int(env['REDIS_PORT']) == served_by(service, redis_pod)
+    assert 'command' not in redis
     assert environment(redis)['REDIS_PASSWORD'] == env['REDIS_PASSWORD']
     assert redis['args'][redis['args'].index('--requirepass') + 1] == '$(REDIS_PASSWORD)'
     assert sealed['spec']['encryptedData'] == {secret['key']: REDIS_DATA[secret['key']]}
@@ -357,7 +309,7 @@ def test_the_server_starts_after_the_database_and_the_redis_it_dials(declared: R
 
 
 def test_what_dials_redis_is_declared_behind_the_deployment_its_service_selects(declared: Recorder) -> None:
-    """The server and the watchdog's run alike, so an apply that rolls either beside Redis rolls Redis first."""
+    """An apply that rolls the server beside its queue store rolls the queue store first."""
     selector = named(declared, SERVICE, server_env(declared)['REDIS_HOSTNAME'])['spec']['selector']
     (redis,) = [
         it.name
@@ -365,16 +317,17 @@ def test_what_dials_redis_is_declared_behind_the_deployment_its_service_selects(
         if selector.items() <= it.inputs['spec']['template']['metadata']['labels'].items()
     ]
 
-    for name, typ in (('immich-server', DEPLOYMENT), ('immich-watchdog', CRONJOB)):
-        behind = declared.depends_on(name, typ)
-        assert [urn for urn in behind if urn.endswith(f'{DEPLOYMENT}::{redis}')], (name, behind)
+    behind = declared.depends_on('immich-server', DEPLOYMENT)
+    assert [urn for urn in behind if urn.endswith(f'{DEPLOYMENT}::{redis}')], behind
 
 
 def test_redis_keeps_nothing_across_a_restart(declared: Recorder) -> None:
-    """A lost queue re-runs, so Redis writes no snapshot and no append-only file, on no claim."""
+    """A lost queue re-runs, so Valkey writes no snapshot and no append-only file, on no claim, under its own entrypoint."""
     pod = pod_of(declared, immich_app.REDIS_SERVICE)
-    args = only(pod, 'redis')['args']
+    redis = only(pod, 'redis')
+    args = redis['args']
 
+    assert 'command' not in redis
     assert args[args.index('--save') + 1] == ''
     assert args[args.index('--appendonly') + 1] == 'no'
     assert all('emptyDir' in it for it in pod['spec']['volumes'])
@@ -391,7 +344,10 @@ def test_the_exporter_reads_the_redis_beside_it_with_its_password(declared: Reco
 
 
 def test_the_server_reaches_the_machine_learning_service_by_its_service(declared: Recorder) -> None:
-    url = re.fullmatch(r'http://(?P<host>[^:/]+):(?P<port>\d+)', server_env(declared)['IMMICH_MACHINE_LEARNING_URL'])
+    """`IMMICH_CONFIG_MACHINE_LEARNING_URLS` replaces the deprecated `IMMICH_MACHINE_LEARNING_URL`."""
+    env = server_env(declared)
+    assert 'IMMICH_MACHINE_LEARNING_URL' not in env
+    url = re.fullmatch(r'http://(?P<host>[^:/]+):(?P<port>\d+)', env['IMMICH_CONFIG_MACHINE_LEARNING_URLS'])
     assert url is not None
     service = named(declared, SERVICE, url['host'])
 
@@ -428,6 +384,23 @@ def test_the_models_are_on_a_node_claim_where_the_image_keeps_them(declared: Rec
 
     assert cache in {it['metadata']['name'] for it in in_namespace(declared, CLAIM)} - nas
     assert environment(only(pod))['MACHINE_LEARNING_CACHE_FOLDER'] == '/cache'
+
+
+def test_the_server_mounts_an_unbacked_local_cache_claim_with_shared_disk_constraints(declared: Recorder) -> None:
+    """The server mounts a writable unbacked `local` claim at `/cache` and carries its shared-disk blockio annotation and held priority."""
+    pod = server(declared)
+    cache = mounts(pod)['/cache']
+    claim_name = cache['volume']['persistentVolumeClaim']['claimName']
+    claim_obj = named(declared, CLAIM, claim_name)
+    nas = {it.inputs['spec']['claimRef']['name'] for it in declared.of_type(VOLUME)}
+    backed = {it['spec']['sourcePVC'] for it in in_namespace(declared, SOURCE)}
+
+    assert not cache['mount'].get('readOnly', False)
+    assert claim_name not in nas
+    assert claim_name not in backed
+    assert claim_obj['spec']['storageClassName'] == conventions.SC_LOCAL
+    assert pod['metadata']['annotations'][conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
+    assert pod['spec']['priorityClassName'] == conventions.HELD_PRIORITY_CLASS
 
 
 # -- the database ------------------------------------------------------------------
@@ -473,26 +446,28 @@ def test_the_database_resource_declares_all_extensions_in_dependency_order(decla
 # -- the configuration ---------------------------------------------------------------
 
 
-def test_the_server_reads_the_rendered_file_of_the_secret_alone(declared: Recorder) -> None:
-    """Its configuration volume carries one item, so the sealed key is never a file in the container."""
-    path = Path(server_env(declared)['IMMICH_CONFIG_FILE'])
-    secret = mounts(server(declared))[str(path.parent)]['volume']['secret']
-    sealed = config_secret(declared)
+def test_the_server_reads_configuration_from_an_immutable_configmap_and_client_secret_from_sealed_secret(
+    declared: Recorder,
+) -> None:
+    """Non-secret configuration lives in an immutable ConfigMap; the client secret comes from the untemplated SealedSecret via `IMMICH_CONFIG_OAUTH_CLIENT_SECRET`."""
+    env = server_env(declared)
+    path = Path(env['IMMICH_CONFIG_FILE'])
+    mount = mounts(server(declared))[str(path.parent)]
+    cm = config_map(declared)
+    secret_ref = env['IMMICH_CONFIG_OAUTH_CLIENT_SECRET']['secretKeyRef']
+    sealed = named(declared, SEALED, secret_ref['name'])
+    deployment = named(declared, DEPLOYMENT, immich_app.SERVER_SERVICE)
 
-    assert [it['path'] for it in secret['items']] == [path.name]
-    assert set(sealed['spec']['template']['data']) == {it['key'] for it in secret['items']}
-    assert sealed['spec']['encryptedData'] == CONFIG_DATA
-
-
-def test_the_configuration_holds_the_decrypted_client_secret_and_parses(declared: Recorder) -> None:
-    """The secret is written as a JSON string, so a quote or a backslash in it leaves the file whole."""
-    (key,) = CONFIG.keys
-
-    assert configuration(declared)['oauth']['clientSecret'] == decrypted(key)
+    assert mount['mount']['readOnly'] is True
+    assert cm['immutable'] is True
+    assert 'clientSecret' not in configuration(declared)['oauth']
+    assert sealed['spec']['encryptedData'] == {secret_ref['key']: CONFIG_DATA[secret_ref['key']]}
+    assert sealed['spec'].get('template', {}).get('data') is None
+    assert deployment['metadata']['annotations']['reloader.stakater.com/auto'] == 'true'
 
 
 def test_the_storage_template_reaches_the_server_with_its_braces(declared: Recorder) -> None:
-    """immich's storage template is written in double braces, which the controller would read as its own actions."""
+    """immich's storage template keeps its double braces intact in the rendered JSON."""
     template = configuration(declared)['storageTemplate']['template']
 
     assert re.search(r'\{\{y\}\}', template)
@@ -519,13 +494,16 @@ def test_mail_goes_to_the_relay_in_the_clear_from_the_one_pod_it_admits(declared
 
 
 def test_sign_in_is_the_portals_alone_as_the_client_asks_for_it(declared: Recorder) -> None:
-    oauth = configuration(declared)['oauth']
+    """Both password login and local passkeys are disabled so authentication stays on the portal alone."""
+    config = configuration(declared)
+    oauth = config['oauth']
 
     assert oauth['enabled'] is True
     assert oauth['issuerUrl'] == ISSUER.url
     assert oauth['scope'].split() == [scope.value for scope in CLIENT.scopes]
     assert oauth['tokenEndpointAuthMethod'] == CLIENT.token_endpoint_auth.value
-    assert configuration(declared)['passwordLogin']['enabled'] is False
+    assert config['passwordLogin']['enabled'] is False
+    assert config['passkey']['enabled'] is False
 
 
 # -- the exposure ------------------------------------------------------------------
@@ -547,154 +525,232 @@ def test_the_route_attaches_at_each_gateway_its_row_sets_and_reaches_the_server_
         assert rule['backendRefs'] == [{'name': service['metadata']['name'], 'port': port}]
 
 
-# -- the watchdog ----------------------------------------------------------------------
+# -- the server configuration schema on the pinned server image --------------------
 
+#: Node script run inside the pinned `immich-server` image to validate every
+#: rendered config key against `configFields`, verify `getConfigEnvName` for
+#: the declared `IMMICH_CONFIG_*` env vars, and resolve the merged config
+#: through immich's own `getResolvedConfig` and `AdminConfigDto.schema`.
+_SERVER_CONFIG_CHECK = r"""
+import { readFileSync } from 'node:fs';
+import { AdminConfigDto, configFields } from '/usr/src/app/server/dist/dtos/config.dto.js';
+import { clearConfigCache, getConfigEnvName, getResolvedConfig } from '/usr/src/app/server/dist/utils/config.js';
 
-def called_verbs() -> set[str]:
-    """The verbs of the calls the script makes to the API, each on the namespace's pods, as RBAC names them.
+const { configText, configEnv } = JSON.parse(readFileSync(0, 'utf8'));
+const fileConfig = JSON.parse(configText);
 
-    A call is `kube('<method>', `<path>`)`: a `GET` of the collection is
-    `list`, a `GET` of one pod `get`, and a `DELETE` of one pod `delete`.
-    """
-    verbs: set[str] = set()
-    for method, path in re.findall(r"kube\('([A-Z]+)',\s*`([^`]*)`", SCRIPT.read_text()):
-        resource = path.split('?')[0].split('/namespaces/${NAMESPACE}/')[1]
-        assert resource.split('/')[0] == 'pods', path
-        one = '/' in resource
-        verbs.add({('GET', False): 'list', ('GET', True): 'get', ('DELETE', True): 'delete'}[method, one])
-    return verbs
+const fieldsByKey = new Map(configFields.map((field) => [field.key, field.schema]));
+const envNames = new Set(configFields.map((field) => getConfigEnvName(field.key)));
+const errors = [];
 
+for (const required of ['oauth.clientSecret', 'machineLearning.urls', 'passkey.enabled']) {
+  if (!fieldsByKey.has(required)) {
+    errors.push(`missing expected field in configFields: ${required}`);
+  }
+}
 
-def test_the_watchdog_deletes_the_servers_pods_and_nothing_else(declared: Recorder) -> None:
-    """Its role allows on pods exactly the calls its script makes, and its selector picks the server's pods alone."""
-    pod = watchdog_pod(declared)
-    role = named(declared, ROLE, watchdog_layer.NAME)
-    (binding,) = [
-        it for it in in_namespace(declared, ROLE_BINDING) if it['roleRef']['name'] == role['metadata']['name']
-    ]
-    selector = environment(only(pod))['SERVER_SELECTOR']
+const walk = (node, prefix) => {
+  for (const [key, value] of Object.entries(node)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      walk(value, path);
+    } else {
+      const schema = fieldsByKey.get(path);
+      if (!schema) {
+        errors.push(`unknown config key: ${path}`);
+      } else {
+        const parsed = schema.safeParse(value);
+        if (!parsed.success) {
+          errors.push(`invalid value for ${path}: ${JSON.stringify(parsed.error.issues)}`);
+        }
+      }
+    }
+  }
+};
+walk(fileConfig, '');
 
-    (rule,) = role['rules']
-    assert (rule['apiGroups'], rule['resources']) == ([''], ['pods'])
-    assert set(rule['verbs']) == called_verbs()
-    assert [subject['name'] for subject in binding['subjects']] == [pod['spec']['serviceAccountName']]
-    assert selected(selector, server(declared)['metadata']['labels'])
-    for other in (immich_app.ML_SERVICE, immich_app.REDIS_SERVICE):
-        assert not selected(selector, pod_of(declared, other)['metadata']['labels'])
+for (const expectedField of ['oauth.clientSecret', 'machineLearning.urls']) {
+  const envName = getConfigEnvName(expectedField);
+  if (!(envName in configEnv)) {
+    errors.push(`server env missing ${envName} (for ${expectedField})`);
+  }
+}
+for (const envName of Object.keys(configEnv)) {
+  if (!envNames.has(envName)) {
+    errors.push(`unknown config env variable: ${envName}`);
+  }
+}
 
+const warnings = [];
+const loggerErrors = [];
+clearConfigCache();
+const { config } = await getResolvedConfig(
+  {
+    configRepo: { getEnv: () => ({ configFile: '/config/immich-config.json', configOverrides: configEnv }) },
+    metadataRepo: { get: async () => ({}), readFile: async () => configText },
+    logger: {
+      warn: (...args) => warnings.push(args.join(' ')),
+      error: (...args) => loggerErrors.push(args.join(' ')),
+    },
+  },
+  { withCache: false },
+);
 
-def test_the_watchdog_calls_the_api_from_a_pod_the_namespace_lets_through(declared: Recorder) -> None:
-    pod = watchdog_pod(declared)
+if (warnings.length > 0) errors.push(`warnings: ${warnings.join('; ')}`);
+if (loggerErrors.length > 0) errors.push(`logger errors: ${loggerErrors.join('; ')}`);
 
-    assert conventions.API_CLIENT_LABEL.items() <= pod['metadata']['labels'].items()
-    assert pod['spec']['automountServiceAccountToken'] is True
+const full = AdminConfigDto.schema.safeParse(config);
+if (!full.success) {
+  errors.push(`AdminConfigDto validation failed: ${JSON.stringify(full.error.issues)}`);
+}
+if (config.oauth.clientSecret !== configEnv[getConfigEnvName('oauth.clientSecret')]) {
+  errors.push('resolved oauth.clientSecret does not match env override');
+}
+if (config.passkey.enabled !== false) {
+  errors.push(`expected passkey.enabled === false, got ${config.passkey.enabled}`);
+}
+if (config.passwordLogin.enabled !== false) {
+  errors.push(`expected passwordLogin.enabled === false, got ${config.passwordLogin.enabled}`);
+}
+const expectedMlUrl = configEnv[getConfigEnvName('machineLearning.urls')];
+if (!Array.isArray(config.machineLearning.urls) || config.machineLearning.urls.length !== 1 || config.machineLearning.urls[0] !== expectedMlUrl) {
+  errors.push(`unexpected machineLearning.urls: ${JSON.stringify(config.machineLearning.urls)}`);
+}
 
-
-def test_the_watchdog_reads_the_queues_the_server_writes(declared: Recorder) -> None:
-    watched = environment(only(watchdog_pod(declared)))
-    env = server_env(declared)
-
-    for variable in ('REDIS_HOSTNAME', 'REDIS_PORT', 'REDIS_PASSWORD'):
-        assert watched[variable] == env[variable], variable
-
-
-def test_a_run_of_the_watchdog_starts_after_the_redis_it_reads(declared: Recorder) -> None:
-    """A run that cannot reach Redis fails, and is reported as a leak is."""
-    pod = watchdog_pod(declared)
-    env = environment(only(pod))
-
-    assert waited_for(pod) == {(env['REDIS_HOSTNAME'], env['REDIS_PORT'])}
-
-
-def test_the_watchdogs_script_is_given_every_setting_it_reads(declared: Recorder) -> None:
-    """The script stops at its first unset variable, so each it reads is set on its container or by the kubelet."""
-    read = set(re.findall(r"""env\('([A-Z_]+)'\)""", SCRIPT.read_text()))
-    pod = watchdog_pod(declared)
-    container = only(pod)
-    (mounted,) = [it['configMap']['name'] for it in pod['spec']['volumes'] if 'configMap' in it]
-    (script,) = [
-        it.inputs
-        for it in declared.of_type(CONFIG_MAP)
-        if 'name' not in it.inputs['metadata'] and f'{it.name}-{AUTONAME_SUFFIX}' == mounted
-    ]
-
-    assert read
-    assert read <= set(environment(container)) | KUBELET_SET
-    assert script['data'] == {watchdog_layer.SCRIPT: SCRIPT.read_text()}
+if (errors.length > 0) {
+  console.error(errors.join('\n'));
+  process.exit(1);
+}
+console.log('valid');
+"""
 
 
 @pytest.mark.timeout(LARGE_PULL_TIMEOUT + 3 * COMMAND_TIMEOUT)
-def test_the_pinned_server_still_ships_the_postgres_js_that_leaks_slots() -> None:
-    """The layer's tripwire: red on the bump of the server's pin that ships the fix, and where the script's path moved.
-
-    The version is read where the watchdog's script reads it, from the pinned
-    server image, pulled where it is not local, so the pull request that bumps
-    the pin runs it on CI's runner.
-    """
-    require_podman("the watchdog's tripwire reads the pinned server image")
+def test_the_declared_configuration_and_config_env_vars_match_the_pinned_server_schema(declared: Recorder) -> None:
+    """Every key in `immich-config.json` and every `IMMICH_CONFIG_*` env var validates against the pinned `immich-server` schema."""
+    require_podman('the server configuration schema is checked against the pinned immich-server image')
     # The server image's download is over half a gigabyte.
     reference = pulled(pinned('immich-server'), timeout=LARGE_PULL_TIMEOUT)
-    container = f'kluster-test-immich-server-{uuid.uuid4().hex[:12]}'
+    env = server_env(declared)
+    config_env: dict[str, str] = {}
+    for name, value in env.items():
+        if name.startswith('IMMICH_CONFIG_') and name != 'IMMICH_CONFIG_FILE':
+            config_env[name] = value if isinstance(value, str) else 'test-oauth-client-secret'
+    payload = json.dumps({'configText': raw_configuration(declared), 'configEnv': config_env}).encode()
+    container = f'kluster-test-immich-config-{uuid.uuid4().hex[:12]}'
     with process_sessions.removing(container, timeout=COMMAND_TIMEOUT):
         done = process_sessions.run(
             [
-                'podman', 'run', '--rm', f'--label={LABEL}', process_sessions.LOG_TO_FILE, f'--name={container}',
-                '--entrypoint', 'cat',
-                reference, watchdog_layer.POSTGRES_PACKAGE,
+                'podman', 'run', '--rm', '--network=none', f'--timeout={CONTAINER_TIMEOUT}', f'--label={LABEL}',
+                process_sessions.LOG_TO_FILE, f'--name={container}', '--interactive',
+                '--entrypoint=node', reference, '--input-type=module', '-e', _SERVER_CONFIG_CHECK,
+            ],
+            input=payload,
+            timeout=COMMAND_TIMEOUT,
+        )  # fmt: skip
+    output = (done.stdout + done.stderr).decode(errors='replace')
+
+    assert done.returncode == 0, output
+    assert output.strip() == 'valid', output
+
+
+# -- the queue store on its pinned Valkey image ------------------------------------
+
+
+@pytest.mark.timeout(PULL_TIMEOUT + 3 * COMMAND_TIMEOUT)
+def test_the_pinned_valkey_boots_non_root_read_only_with_declared_args_and_answers_ping(declared: Recorder) -> None:
+    """The pinned Valkey image starts under the declared pod security context and args and enforces the password."""
+    require_podman('the queue store pod spec is run against the pinned Valkey image')
+    reference = pulled(pinned('immich-redis'))
+    redis_pod = pod_of(declared, immich_app.REDIS_SERVICE)
+    redis = only(redis_pod, 'redis')
+    password = 'test-valkey-password'
+    expanded_args = [arg.replace('$(REDIS_PASSWORD)', password) for arg in redis['args']]
+    container_spec = {**redis, 'args': expanded_args}
+    container = f'kluster-test-immich-valkey-{uuid.uuid4().hex[:12]}'
+    secret_key = SecretKey(immich_app.REDIS.name, immich_app.REDIS.keys[0])
+
+    with process_sessions.removing(container, timeout=COMMAND_TIMEOUT):
+        pod_containers.create(
+            reference,
+            redis_pod,
+            container_spec,
+            name=container,
+            label=LABEL,
+            secrets={secret_key: password},
+        )
+        started = process_sessions.run(['podman', 'start', container], timeout=COMMAND_TIMEOUT)
+        assert started.returncode == 0, (started.stdout + started.stderr).decode(errors='replace')
+
+        seen: list[str] = []
+        ready = False
+        with process_sessions.started(
+            ['podman', 'logs', '--follow', container],
+            stdout=process_sessions.PIPE,
+            stderr=process_sessions.STDOUT,
+        ) as logs:
+            assert logs.stdout is not None
+            for raw in logs.stdout:
+                line = raw.decode(errors='replace')
+                seen.append(line)
+                if 'Ready to accept connections' in line:
+                    ready = True
+                    break
+        assert ready, ''.join(seen)
+
+        pid1 = process_sessions.run(
+            ['podman', 'exec', container, 'cat', '/proc/1/comm'], timeout=COMMAND_TIMEOUT, check=True
+        )
+        assert pid1.stdout.decode().strip() == 'tini'
+
+        ping = process_sessions.run(
+            ['podman', 'exec', container, 'valkey-cli', '-a', password, '--no-auth-warning', 'PING'],
+            timeout=COMMAND_TIMEOUT,
+        )
+        assert ping.returncode == 0, (ping.stdout + ping.stderr).decode(errors='replace')
+        assert ping.stdout.decode().strip() == 'PONG'
+
+        noauth = process_sessions.run(
+            ['podman', 'exec', container, 'valkey-cli', 'PING'],
+            timeout=COMMAND_TIMEOUT,
+        )
+        assert 'NOAUTH' in (noauth.stdout + noauth.stderr).decode(errors='replace')
+
+        appendonly = process_sessions.run(
+            [
+                'podman',
+                'exec',
+                container,
+                'valkey-cli',
+                '-a',
+                password,
+                '--no-auth-warning',
+                'CONFIG',
+                'GET',
+                'appendonly',
             ],
             timeout=COMMAND_TIMEOUT,
             check=True,
-        )  # fmt: skip
-    version = json.loads(done.stdout)['version']
+        )
+        assert appendonly.stdout.decode().splitlines() == ['appendonly', 'no']
 
-    assert int(version.split('.')[0]) < watchdog_layer.FIXED_POSTGRES_MAJOR, (
-        f'the pinned server ships postgres.js {version}, which carries the fix: remove the layer that '
-        '`kluster.components.apps.immich.watchdog` describes'
-    )
-
-
-def test_the_server_never_recycles_a_database_connection(declared: Recorder) -> None:
-    """A recycled connection is what leaks a slot on the client's side.
-
-    postgres.js reads `PG<OPTION>` from the environment for each option its
-    caller leaves unset, and a `max_lifetime` of 0 recycles no connection.
-    """
-    assert server_env(declared)['PGMAX_LIFETIME'] == '0'
-
-
-def test_the_watchdog_is_watched_by_the_scheduled_job_familys_rules_on_its_cronjob(declared: Recorder) -> None:
-    """A run that restarts the server fails, so the failed alert is what reports a leak; the stale one, a watchdog that stopped."""
-    job = watchdog_layer.watchdog_job(immich_app.NAMESPACE)
-    cronjob = named(declared, CRONJOB, job.cronjob)
-    (rules,) = [it for it in in_namespace(declared, VMRULE) if it['metadata']['name'] == job.cronjob]
-    (group,) = rules['spec']['groups']
-
-    assert {rule['alert'] for rule in group['rules']} == {f'{job.alert}Stale', f'{job.alert}Failed'}
-    for rule in group['rules']:
-        assert f'cronjob="{job.cronjob}"' in rule['expr']
-        assert f'namespace="{job.namespace}"' in rule['expr']
-        assert rule['annotations']['playbook'] == str(job.playbook)
-    assert int(cronjob['spec']['jobTemplate']['spec']['activeDeadlineSeconds']) == job.deadline.total_seconds()
-    assert job.starting_deadline is not None
-    assert int(cronjob['spec']['startingDeadlineSeconds']) == job.starting_deadline.total_seconds()
-
-
-def test_the_watchdogs_playbook_is_a_section_of_its_document() -> None:
-    """An alert whose response is not written down is not shipped (operations.md §5)."""
-    playbook = watchdog_layer.PLAYBOOK
-    text = (Path(__file__).resolve().parents[1] / playbook.document).read_text()
-
-    assert re.search(rf'^#+ {re.escape(playbook.section)} ', text, re.M)
-
-
-def test_the_watchdog_runs_on_the_cadence_its_rules_read(declared: Recorder) -> None:
-    """The stale alert is derived from the job's period, so the schedule fires once in each period."""
-    job = watchdog_layer.watchdog_job(immich_app.NAMESPACE)
-    schedule = named(declared, CRONJOB, job.cronjob)['spec']['schedule']
-    minute = re.fullmatch(r'\*/(?P<every>\d+) \* \* \* \*', schedule)
-
-    assert minute is not None
-    assert int(minute['every']) * 60 == job.period.total_seconds()
+        save = process_sessions.run(
+            [
+                'podman',
+                'exec',
+                container,
+                'valkey-cli',
+                '-a',
+                password,
+                '--no-auth-warning',
+                'CONFIG',
+                'GET',
+                'save',
+            ],
+            timeout=COMMAND_TIMEOUT,
+            check=True,
+        )
+        assert save.stdout.decode().splitlines() == ['save', '']
 
 
 # -- the database on its pinned operand ---------------------------------------------
@@ -717,7 +773,7 @@ CNPG_PG_HBA = 'local all all peer\nhost all all all scram-sha-256\n'
 #: The owner's password the stand-in database is made with.
 PASSWORD = 'stub-owner-password'
 
-#: What immich v3.3.3 runs as the owner at its start that creates an
+#: What immich v4.0.1 runs as the owner at its start that creates an
 #: extension, in order: its database service's creation of the vector extension
 #: it finds, VectorChord, whose failure it logs as fatal and stops on
 #: (`database.service.ts`, `database.repository.ts`), then its first

@@ -319,8 +319,9 @@ is not, so the head of the wave that lands such an application reads the
 owner and re-owns the path on the host.
 
 Worked examples: immich = CNPG (db) + `nas_claim('Immich')`, the one
-media root whole (originals, thumbnails and encoded video) + a claim,
-`off`, for the ML model cache; qbittorrent = `nas_claim('')`, the whole
+media root whole (originals, thumbnails and encoded video) + unbacked
+claims (`off`) for the server's `/cache` and the ML model cache;
+qbittorrent = `nas_claim('')`, the whole
 export, since hard links into `Media` need one mount + a claim,
 `STANDARD`, for its config/state; syncthing, the one instance, with
 dav beside it = `nas_claim('Sync')` + a claim, `STANDARD`, for its index

@@ -127,6 +127,7 @@ DEPLOYED = (
     'hath',
     'hath-exporter',
     'immich-database',
+    'immich-redis',
     'immich-server',
     'immich-vchord',
     'issue-receiver',

@@ -7,9 +7,9 @@ the ported ciphertexts are sealed to it (declarative/workloads.md §5):
     API, and runs the jobs that derive thumbnails, transcodes and metadata;
 -   **its machine-learning service**, which the server asks for search
     embeddings, faces and text in images, at `ML_SERVICE`;
--   **its queue store**, a Redis of its own, which BullMQ keeps the jobs in,
-    holding nothing a restart should keep: a lost queue re-runs. Its metrics
-    exporter runs beside it, on `REDIS_METRICS`;
+-   **its queue store**, a Valkey of its own (Redis-compatible), which BullMQ
+    keeps the jobs in, holding nothing a restart should keep: a lost queue
+    re-runs. Its metrics exporter runs beside it, on `REDIS_METRICS`;
 -   **its database**, the application base's shape
     (`kluster.components.apps.database`), on CloudNativePG's
     `standard-bookworm` operand with VectorChord mounted as an
@@ -21,16 +21,16 @@ server states the NAS claim's constraints (`NasClaim.constraints`). Both the
 server and the machine-learning service use the GPU, through the namespace's
 one request of it (`kluster.components.gpu.gpu_request`), the server for
 ffmpeg's QSV transcodes and the service for OpenVINO, which keeps each to the
-node offering it (`kluster.components.apps.GPU_HOLD`), where the service's
-cache claim binds with it. The component declares nothing else that holds it to
-a site (`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places its Redis and
-the watchdog on any node, and the database on any of its architecture. The
+node offering it (`kluster.components.apps.GPU_HOLD`), where the server's and
+service's cache claims bind with them. The component declares nothing else that
+holds it to a site (`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places
+its queue store on any node, and the database on any of its architecture. The
 server's rollout is `Recreate`, since it migrates the database as it starts,
 which a predecessor still serving would run against (`_STOP_FIRST`). The
-service's and Redis's rollouts start the successor beside its predecessor, the
-Deployment's default: the GPU is shared among the containers that request it
-(`kluster.components.gpu.gpu_values`), so the service's successor starts while
-its predecessor still holds it.
+service's and queue store's rollouts start the successor beside its
+predecessor, the Deployment's default: the GPU is shared among the containers
+that request it (`kluster.components.gpu.gpu_values`), so the service's
+successor starts while its predecessor still holds it.
 
 **What it keeps, and where** (rfc-008 §4.2):
 
@@ -39,6 +39,8 @@ its predecessor still holds it.
     legacy pod mounted it: every path the database records is under it. The
     server keeps the root it last ran with, and started under another it
     rewrites every recorded path to it;
+-   the server's cache, mounted at `CACHE`, in an unbacked `local` claim
+    (`off`);
 -   the models, 11 GiB that the service downloads again, in a claim nothing
     backs up (`off`), so the namespace has no restic repository;
 -   the database, archived by barman under `PRECIOUS`, which is the
@@ -56,23 +58,23 @@ cannot drift. The instance preloads `vchord` alone and archives under
 vector extensions immich searches with, `vchord` and `vector`. The server
 reaches the database as its owner, by the `Database` the call returns.
 
-**The server starts after its database and its Redis**
-(`kluster.components.apps.startup`). By its source, at the pinned v3.3.3, it
+**The server starts after its database and its queue store**
+(`kluster.components.apps.startup`). By its source, at the pinned v4.0.1, it
 exits at its start without either: its first query is awaited by nothing that
 catches its failure (`server/src/main.ts`), and neither are the subscriptions
 of its websocket adapter (`server/src/middleware/websocket.adapter.ts`). Its
 machine-learning service is no need of its start: it polls that service's
 health and logs a change.
 
-**The configuration is the component's, whole**, a file the server reads at
-`CONFIG_FILE` (`IMMICH_CONFIG_FILE`), which makes the admin interface's
-settings read-only. It is JSON, which the server reads as YAML, around the
-one secret it holds: the client secret, which immich reads from that file
-alone (immich-app/immich#14815 was declined). So the file is the template of
-the ported ciphertext's Secret (`CONFIG`), which the sealed-secrets controller
-renders with the decrypted secret in its place, written by `toJson` as the
-legacy file wrote it, so whatever the secret holds stays one JSON string.
-What the file says beyond immich's defaults:
+**The configuration is the component's, whole**: non-secret settings live in an
+immutable `ConfigMap` mounted read-only at `_CONFIG_DIRECTORY`, which the
+server reads at `CONFIG_FILE` (`IMMICH_CONFIG_FILE`), making the admin
+interface's settings read-only. Immich merges `IMMICH_CONFIG_*` environment
+variables on top of `IMMICH_CONFIG_FILE` per field, so the OAuth client secret
+stays in the ported `SealedSecret` (`CONFIG`, exposed through `CONFIG_SECRET`
+as `IMMICH_CONFIG_OAUTH_CLIENT_SECRET`), and the machine-learning service URL
+is passed as `IMMICH_CONFIG_MACHINE_LEARNING_URLS`. What the file says beyond
+immich's defaults:
 
 -   the server's external address, its client's (`Client.served`);
 -   mail through the cluster's relay, `exim.HOST` on `exim.PORT`, in the
@@ -80,11 +82,12 @@ What the file says beyond immich's defaults:
     relay's account, which Gmail keeps as From; the server's pods carry
     `conventions.MAIL_SENDER_LABEL`, which is how the relay admits them;
 -   sign-in through the portal alone, as the census's client (`client`), with
-    the password login off: every account is linked to a portal identity.
-    The issuer is the portal's, and the scopes and the token endpoint's
-    authentication are the client's. A browser comes back to the client's
-    host, and the mobile app to `MOBILE_REDIRECT`, so a client that does not
-    register each of them is refused (`kluster.components.apps.sign_in`);
+    password login and local passkeys off: every account is linked to a portal
+    identity. The issuer is the portal's, and the scopes and the token
+    endpoint's authentication are the client's. A browser comes back to the
+    client's host, and the mobile app to `MOBILE_REDIRECT`, so a client that
+    does not register each of them is refused
+    (`kluster.components.apps.sign_in`);
 -   the job concurrency, the transcoding and the storage template the
     legacy file states, each with its reason beside it in
     `server_configuration`.
@@ -95,20 +98,14 @@ portal session. That holds of every client's host (`conventions.sso`). The row
 is `Direct` on `internet`, since the proxy refuses an upload over its body
 limit and immich sends an asset whole (rfc-008 §4.1); that is the row's to say.
 
-**Its queue watchdog is a layer of its own** (`watchdog`): a CronJob that
-restarts the server when a job slot has leaked, watched by the scheduled-job
-family's rules, and the server's connection setting that keeps the leak from
-starting on the client's side. It works
-around an upstream bug and goes with it.
-
 The images are `immich-server`, `immich-machine-learning` in its OpenVINO
-flavour, the official `redis` with `redis_exporter` beside it, upstream
+flavour, the official `valkey` with `redis_exporter` beside it, upstream
 CloudNativePG's `standard-bookworm` operand, and the `vchord` `ImageVolume`
-extension image. None of the first three states a numeric user, so each pod
-states one, as the namespace's `restricted` level requires (rfc-008 §10.2):
-the server and the service run as `USER`, which writes the NAS as the export's
-anonymous user whatever it is, and Redis's pod as the image's `redis`, by
-number.
+extension image. The server, machine-learning, and queue-store images state no
+numeric user, so each pod states one, as the namespace's `restricted` level
+requires (rfc-008 §10.2): the server and the service run as `USER`, which
+writes the NAS as the export's anonymous user whatever it is, and the queue
+store's pod as the image's `valkey`, by number.
 """
 
 from __future__ import annotations
@@ -133,7 +130,6 @@ from kluster.components.apps import (
     issuer_aliases,
 )
 from kluster.components.apps.database import Database, Drill, ExtensionImage, ManagedExtension, OwnArchive, database
-from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.startup import Store, starts_after
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
@@ -151,11 +147,10 @@ from kluster.lib.k8s import (
     Memory,
     PortedSecret,
     Resources,
-    SecretTemplate,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
-    sealed_secret,
     sealed_value,
 )
 from kluster.lib.versions import ImagePin
@@ -166,6 +161,7 @@ __all__ = (
     'CLIENT_ID',
     'CONFIG',
     'CONFIG_FILE',
+    'CONFIG_SECRET',
     'DATABASE',
     'DATABASE_SERVER',
     'DBNAME',
@@ -208,20 +204,21 @@ ML_SERVICE = 'immich-machine-learning'
 ML_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': ML_SERVICE}
 ML_PORT = 3003
 
-#: The queues' Redis: its Deployment and Service, its labels, its port, and
-#: its user and group, the official image's `redis`, by number.
+#: The queues' Valkey (Redis-compatible): its Deployment and Service, its
+#: labels, its port, and its user and group, the official image's `valkey`, by
+#: number.
 REDIS_SERVICE = 'immich-redis'
 REDIS_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': REDIS_SERVICE}
 REDIS_PORT = 6379
 REDIS_USER = 999
 
-#: The port Redis's exporter serves its metrics on, its default, named
+#: The port the queue store's exporter serves its metrics on, its default, named
 #: `metrics` on its container.
 REDIS_METRICS = 9121
 
-#: The user and group the server, its watchdog and the machine-learning
-#: service run as. Neither image names one; any user that is not root serves,
-#: since the NAS takes every write as its anonymous user.
+#: The user and group the server and the machine-learning service run as.
+#: Neither image names one; any user that is not root serves, since the NAS
+#: takes every write as its anonymous user.
 USER = 1000
 
 #: The path under the export that holds the library, where its files already
@@ -230,21 +227,23 @@ USER = 1000
 LIBRARY = 'Immich'
 MEDIA = '/data'
 
-#: Where the machine-learning service keeps its models: the image's
-#: `MACHINE_LEARNING_CACHE_FOLDER`, under which it also points the caches of
-#: the libraries it loads.
+#: Where the server and machine-learning service mount their unbacked local
+#: cache claims (for the service, the image's `MACHINE_LEARNING_CACHE_FOLDER`,
+#: under which it also points the caches of the libraries it loads).
 CACHE = '/cache'
 
-#: The ported Secret of the queues' Redis password, which the server, the
-#: watchdog and Redis read.
+#: The ported Secret of the queue store's password, which the server, Valkey
+#: and its exporter read.
 REDIS = PortedSecret(name='immich', namespace=NAMESPACE, keys=('redis_pass',))
 (_REDIS_KEY,) = REDIS.keys
 REDIS_SECRET = k8s.core.v1.SecretKeySelectorArgs(name=REDIS.name, key=_REDIS_KEY)
 
-#: The ported Secret of the client secret, which the configuration file is
-#: rendered around, and the file's name in it.
+#: The ported Secret of the OAuth client secret, read via
+#: `IMMICH_CONFIG_OAUTH_CLIENT_SECRET`, and the non-secret configuration file's
+#: path in its immutable ConfigMap.
 CONFIG = PortedSecret(name='immich-config', namespace=NAMESPACE, keys=('oauth_client_secret',))
 (_CLIENT_SECRET_KEY,) = CONFIG.keys
+CONFIG_SECRET = k8s.core.v1.SecretKeySelectorArgs(name=CONFIG.name, key=_CLIENT_SECRET_KEY)
 _CONFIG_KEY = 'immich-config.json'
 _CONFIG_DIRECTORY = '/config'
 CONFIG_FILE = f'{_CONFIG_DIRECTORY}/{_CONFIG_KEY}'
@@ -290,6 +289,9 @@ _MAIL_FROM = f'"kluster immich" <kluster@{conventions.ZONE_PRIMARY}>'
 #: The claim of the models, in GiB: 11 GiB of them, with room to download a
 #: changed model beside the old one.
 _CACHE_GIB = 16
+
+#: The server's unbacked cache claim, in GiB, mounted at `CACHE`.
+_SERVER_CACHE_GIB = 2
 
 #: The database's claim, in GiB. It holds 2 GiB: 1.5 GiB of data, and 512 MB of
 #: WAL, which the operator keeps (`wal_keep_size`) whatever the archive has
@@ -381,7 +383,7 @@ _ML_RESOURCES = Resources(
 #: vector indexes at once, each on four threads, when the extension is upgraded
 #: or a table has outgrown its index's lists
 #: (`server/src/repositories/database.repository.ts`, `updateVectorExtension`
-#: and `reindexVectorsIfNeeded`, at the pinned v3.3.3), and its startup probe
+#: and `reindexVectorsIfNeeded`, at the pinned v4.0.1), and its startup probe
 #: stops it after 300 seconds, so a rebuild that takes longer begins again at
 #: every restart. One core would make the eight threads take up to twice as long
 #: as two do, and no reading shows that they would end in time. Two cores are an
@@ -404,15 +406,16 @@ _DATABASE_RESOURCES = Resources(
     ),
 )
 
-#: Redis's, on whichever node the scheduler places its pod. Its mean working
-#: set is 29 MiB and the 99th percentile of its CPU rate 0.026 cores, of the
-#: i9, which are no cores of A1 (cluster/nodes.md §4.4). Its CPU follows the
-#: queues in bursts: held to a twentieth of a core, it throttles into failed
-#: probes whenever they get busy. It runs its commands on one thread, which one
-#: core is all the CPU of, so the CPU limit is one core: it leaves the queues'
-#: bursts alone, and stops Redis from taking both of a control plane's two. The
-#: memory limit is over twice the peak, and stops queues that grow without end;
-#: the kill it ends in loses them, and their jobs re-run.
+#: The queue store's (Valkey), on whichever node the scheduler places its pod.
+#: Its mean working set is 29 MiB and the 99th percentile of its CPU rate 0.026
+#: cores, of the i9, which are no cores of A1 (cluster/nodes.md §4.4). Its CPU
+#: follows the queues in bursts: held to a twentieth of a core, it throttles
+#: into failed probes whenever they get busy. It runs its commands on one
+#: thread, which one core is all the CPU of, so the CPU limit is one core: it
+#: leaves the queues' bursts alone, and stops Valkey from taking both of a
+#: control plane's two. The memory limit is over twice the peak, and stops
+#: queues that grow without end; the kill it ends in loses them, and their jobs
+#: re-run.
 _REDIS_RESOURCES = Resources(
     Memory(request=32, limit=256),
     Cpu(request=30, limit=1000),
@@ -428,16 +431,16 @@ _REDIS_RESOURCES = Resources(
     ),
 )
 
-#: The exporter's, beside Redis. Its mean working set is 23 MiB and the 99th
-#: percentile of its CPU rate 0.003 cores, of the i9 as Redis's are, so on a
-#: control plane the same scrape takes another share of a period. The legacy
-#: one ran into its 50m CPU limit: it was throttled in 64 % of its periods
-#: while its five-minute rate never passed 8m, since its work comes in bursts
-#: inside a period. So that limit shows where it stood and not the need, and
-#: this one is ten times it, 50 ms of a core in each 100 ms period, an estimate
-#: until a reading under it throttles fewer than 5 % of the periods. It stops
-#: an exporter that spins. The memory limit is half as much again as the peak,
-#: and stops a leak.
+#: The exporter's, beside Valkey. Its mean working set is 23 MiB and the 99th
+#: percentile of its CPU rate 0.003 cores, of the i9 as the queue store's are,
+#: so on a control plane the same scrape takes another share of a period. The
+#: legacy one ran into its 50m CPU limit: it was throttled in 64 % of its
+#: periods while its five-minute rate never passed 8m, since its work comes in
+#: bursts inside a period. So that limit shows where it stood and not the need,
+#: and this one is ten times it, 50 ms of a core in each 100 ms period, an
+#: estimate until a reading under it throttles fewer than 5 % of the periods.
+#: It stops an exporter that spins. The memory limit is half as much again as
+#: the peak, and stops a leak.
 _EXPORTER_RESOURCES = Resources(
     Memory(request=24, limit=64),
     Cpu(request=10, limit=500),
@@ -458,7 +461,7 @@ _EXPORTER_RESOURCES = Resources(
 #: migrations, updates the vector extension and drops the ones it no longer
 #: uses, all inside `withLock(DatabaseLock.Migrations)`
 #: (`server/src/services/database.service.ts`, `onBootstrap`, at the pinned
-#: v3.3.3). That lock is a Postgres advisory lock held for the bootstrap alone
+#: v4.0.1). That lock is a Postgres advisory lock held for the bootstrap alone
 #: (`acquireLock` in `server/src/repositories/database.repository.ts`), so it
 #: keeps a second start out and not a server already serving. A successor of
 #: another version started beside its predecessor would change the schema
@@ -520,26 +523,18 @@ _DRILL = Drill(table='asset', extensions=('vchord', 'vector'))
 
 #: Who in the namespace calls the API, and why.
 _API_CLIENTS = ApiClients(
-    reason=(
-        "the database's instances keep their cluster's status, its restore drill recovers a cluster of its own, "
-        "and the job-slot watchdog restarts the server's pods"
-    )
+    reason=("the database's instances keep their cluster's status, and its restore drill recovers a cluster of its own")
 )
-
-#: Where the configuration holds the client secret before the controller
-#: renders it: one JSON string, which `_configuration_template` replaces with
-#: the action that writes the decrypted secret.
-_SECRET_STANDIN = 'the client secret, which the controller renders in'
 
 
 # -- the configuration -------------------------------------------------------------
 
 
-def server_configuration(served: str, client: Client, *, issuer: str, client_secret: str) -> dict[str, Any]:
-    """immich's settings beyond its defaults, for the server reached at `served` and signing in as `client`.
+def server_configuration(served: str, client: Client, *, issuer: str) -> dict[str, Any]:
+    """immich's non-secret settings beyond its defaults, for the server reached at `served` and signing in as `client`.
 
-    `served` is the server's address, `https://<name>`; `client_secret` is what
-    the file holds where the client secret goes.
+    `served` is the server's address, `https://<name>`. The OAuth client secret
+    is omitted here and supplied separately via `IMMICH_CONFIG_OAUTH_CLIENT_SECRET`.
     """
     return {
         'server': {'externalDomain': served},
@@ -598,44 +593,17 @@ def server_configuration(served: str, client: Client, *, issuer: str, client_sec
             # the callback at all.
             'autoRegister': False,
             'clientId': CLIENT_ID,
-            'clientSecret': client_secret,
             'scope': ' '.join(scope.value for scope in client.scopes),
             'tokenEndpointAuthMethod': client.token_endpoint_auth.value,
         },
-        # Every account is linked to a portal identity, so a local password is a
-        # second, weaker way in. With the configuration a file, the recovery
-        # from a broken sign-in is turning this on in it: `immich-admin
-        # enable-password-login` writes the database's copy, which the server
-        # ignores while it reads a file.
+        # Every account is linked to a portal identity, so local passwords and
+        # passkeys are second ways in. With the configuration a file, the
+        # recovery from a broken sign-in is turning password login on in it:
+        # `immich-admin enable-password-login` writes the database's copy,
+        # which the server ignores while it reads a file.
         'passwordLogin': {'enabled': False},
+        'passkey': {'enabled': False},
     }
-
-
-def _configuration_template(served: str, client: Client, *, issuer: str) -> str:
-    """The configuration as the controller's template: JSON, with the client secret written in by `toJson`.
-
-    This and `_constant` are a private copy of
-    `kluster.lib.k8s.rendered_template`, which renders a field of a sealed key
-    as its value alone and has no conversion that writes it as a JSON string.
-    They go once it has one, and the configuration then moves to a template
-    file and `sealed_value(rendered=...)` (Aetf/kluster-ops#875).
-
-    The controller renders the template as Go's `text/template`, with sprig's
-    functions, and a decrypted key as `index . "<key>"`. `toJson` writes the
-    secret as a JSON string, its quotes and escapes with it. Every other part
-    of the file is a Go string constant, quoted as JSON, whose escapes Go
-    reads: unquoted, a brace of the JSON beside an action, or the storage
-    template's own double braces, would be read as part of one.
-    """
-    text = json.dumps(server_configuration(served, client, issuer=issuer, client_secret=_SECRET_STANDIN), indent=2)
-    before, after = text.split(json.dumps(_SECRET_STANDIN))
-    secret = f'{{{{ toJson (index . "{_CLIENT_SECRET_KEY}") }}}}'
-    return ''.join([_constant(before), secret, _constant(after)])
-
-
-def _constant(text: str) -> str:
-    """`text` as a Go template that renders it as it is: `rendered_template`'s quoting of a literal chunk, copied (above)."""
-    return f'{{{{ {json.dumps(text, ensure_ascii=False)} }}}}' if text else ''
 
 
 # -- the pods --------------------------------------------------------------------------
@@ -662,20 +630,22 @@ def _server(
     database: Database,
     redis: Store,
     library: NasClaim,
+    cache: Claim,
     config: pulumi.Input[str],
     constraints: Constraints,
     issuer: Issuer,
     gpu: GpuRequest,
 ) -> k8s.core.v1.PodSpecArgs:
-    """The server's pod, started after the database and Redis: the library at `MEDIA`, the configuration at `CONFIG_FILE`, the service by name, the issuer at its alias, the GPU."""
+    """The server's pod, started after the database and queue store: the library at `MEDIA`, its cache at `CACHE`, the configuration at `CONFIG_FILE`, the service by name, the issuer at its alias, the GPU."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/api/server/ping', port='http')
     container = k8s.core.v1.ContainerArgs(
         name='server',
         image=str(image),
         env=[
             _env('IMMICH_CONFIG_FILE', CONFIG_FILE),
+            _secret_env('IMMICH_CONFIG_OAUTH_CLIENT_SECRET', CONFIG_SECRET),
             _env('IMMICH_MEDIA_LOCATION', MEDIA),
-            _env('IMMICH_MACHINE_LEARNING_URL', f'http://{ML_SERVICE}:{ML_PORT}'),
+            _env('IMMICH_CONFIG_MACHINE_LEARNING_URLS', f'http://{ML_SERVICE}:{ML_PORT}'),
             _env('DB_HOSTNAME', database.host),
             _env('DB_PORT', str(database.port)),
             _env('DB_DATABASE_NAME', DBNAME),
@@ -684,7 +654,6 @@ def _server(
             _env('REDIS_HOSTNAME', redis.host),
             _env('REDIS_PORT', redis.port),
             _secret_env('REDIS_PASSWORD', REDIS_SECRET),
-            *(_env(variable, value) for variable, value in watchdog.SERVER_ENV.items()),
         ],
         ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=SERVER_PORT, protocol='TCP')],
         # The ping answers at once while idle and times out only while the job
@@ -697,13 +666,14 @@ def _server(
         security_context=restricted_container(read_only=False),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='library', mount_path=MEDIA),
-            k8s.core.v1.VolumeMountArgs(name='config', mount_path=_CONFIG_DIRECTORY, read_only=True),
+            k8s.core.v1.VolumeMountArgs(name='cache', mount_path=CACHE),
+            k8s.core.v1.VolumeMountArgs(name='config-file', mount_path=_CONFIG_DIRECTORY, read_only=True),
         ],
     )
     return k8s.core.v1.PodSpecArgs(
         automount_service_account_token=False,
         enable_service_links=False,
-        **(constraints & library.constraints & GPU_HOLD).pod_fields(),
+        **(constraints & library.constraints & cache.constraints & GPU_HOLD).pod_fields(),
         **gpu.pod_fields(),
         host_aliases=issuer_aliases(issuer),
         security_context=restricted_pod(USER, fs_group=USER),
@@ -711,15 +681,10 @@ def _server(
         containers=[container],
         volumes=[
             _claim_volume('library', library.claim.metadata.name),
+            _claim_volume('cache', cache.claim.metadata.name),
             k8s.core.v1.VolumeArgs(
-                name='config',
-                secret=k8s.core.v1.SecretVolumeSourceArgs(
-                    secret_name=config,
-                    # The rendered file alone: the sealed key stays out of the
-                    # container's filesystem.
-                    items=[k8s.core.v1.KeyToPathArgs(key=_CONFIG_KEY, path=_CONFIG_KEY)],
-                    default_mode=0o440,
-                ),
+                name='config-file',
+                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config),
             ),
         ],
     )
@@ -762,12 +727,13 @@ def _machine_learning(
 
 
 def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
-    """Redis's pod: the queues in memory alone, behind the ported password, with its metrics exporter beside it."""
+    """The queue store's pod (Valkey): the queues in memory alone, behind the ported password, with its metrics exporter beside it."""
     container = k8s.core.v1.ContainerArgs(
         name='redis',
         image=str(image),
-        command=['redis-server'],
-        # The kubelet expands a variable defined in the container's `env`. No
+        # No `command` override: Valkey's `tini -- docker-entrypoint.sh`
+        # detects the leading `-` in `args` and execs `valkey-server`. The
+        # kubelet expands a variable defined in the container's `env`. No
         # snapshot and no append-only file: a lost queue re-runs.
         args=['--requirepass', '$(REDIS_PASSWORD)', '--save', '', '--appendonly', 'no'],
         env=[_secret_env('REDIS_PASSWORD', REDIS_SECRET)],
@@ -808,7 +774,7 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
 
 
 class Immich(Component, pulumi_type='kluster:apps:Immich'):
-    """The photo library: its namespace, database, configuration and storage, its Deployments, its watchdog and its exposure.
+    """The photo library: its namespace, database, configuration and storage, its Deployments and its exposure.
 
     `exposure` is its row of the route census and `client` its row of the
     single sign-on census; `issuer` is the portal's issuer, whose URL the
@@ -827,8 +793,10 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     namespace: ApplicationNamespace
     redis_password: crds.bitnami.v1alpha1.SealedSecret
     config: crds.bitnami.v1alpha1.SealedSecret
+    config_map: k8s.core.v1.ConfigMap
     gpu: GpuRequest
     library: NasClaim
+    server_cache: Claim
     cache: Claim
     database: Database
     redis: k8s.apps.v1.Deployment
@@ -861,7 +829,6 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         # Refused before anything is registered.
         refuse_sign_in(client, _SIGN_IN)
         vchord_version = _vchord_version(vchord_image, database_image)
-        template = _configuration_template(client.served, client, issuer=issuer.url)
         super().__init__(name, opts=opts)
 
         self.namespace = application_namespace(
@@ -876,17 +843,24 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         self.gpu = gpu_request(f'{name}-gpu', namespace=namespace, opts=self.child_opts())
 
         self.redis_password = sealed_value(f'{name}-redis-password', REDIS, ciphertext=redis, opts=behind)
-        self.config = sealed_secret(
+        self.config = sealed_value(f'{name}-config', CONFIG, ciphertext=config, opts=behind)
+        self.config_map = immutable_config_map(
             f'{name}-config',
-            name=CONFIG.name,
-            namespace=CONFIG.namespace,
-            encrypted_data=config.of(CONFIG),
-            template=SecretTemplate(data={_CONFIG_KEY: template}),
-            scope=CONFIG.scope,
-            opts=behind,
+            namespace=namespace,
+            data={_CONFIG_KEY: json.dumps(server_configuration(client.served, client, issuer=issuer.url), indent=2)},
+            opts=self.child_opts(),
         )
         self.library = nas_claim(
             f'{name}-library', 'library', LIBRARY, namespace=NAMESPACE, read_only=False, opts=behind
+        )
+        self.server_cache = claim(
+            f'{name}-server-cache',
+            'server-cache',
+            _SERVER_CACHE_GIB,
+            off("the server's cache, which it rebuilds"),
+            namespace=NAMESPACE,
+            uid=USER,
+            opts=behind,
         )
         self.cache = claim(
             f'{name}-cache',
@@ -952,7 +926,8 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
                 database=self.database,
                 redis=queues,
                 library=self.library,
-                config=self.config.metadata.name,
+                cache=self.server_cache,
+                config=self.config_map.metadata.name,
                 constraints=self.constraints,
                 issuer=issuer,
                 gpu=self.gpu,
@@ -961,19 +936,9 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             strategy=_STOP_FIRST,
             selector=SERVER_LABELS,
             reload=True,
+            annotations=self.server_cache.pod_annotations,
         )
         self.service = self._service(f'{name}-server', SERVER_SERVICE, SERVER_LABELS, SERVER_PORT, 'http', namespace)
-        watchdog.job_slot_watchdog(
-            f'{name}-watchdog',
-            namespace=NAMESPACE,
-            image=server_image,
-            server_labels=SERVER_LABELS,
-            redis=queues,
-            redis_password=REDIS_SECRET,
-            user=USER,
-            constraints=self.constraints,
-            opts=behind,
-        )
         expose(
             name,
             exposure,
